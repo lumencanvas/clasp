@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio_tungstenite::{
-    connect_async,
+    connect_async_with_config,
     tungstenite::{
         handshake::{
             client::generate_key,
@@ -32,13 +32,27 @@ use clasp_core::WS_SUBPROTOCOL;
 /// Larger buffers help prevent message drops under load
 pub const DEFAULT_CHANNEL_BUFFER_SIZE: usize = 1000;
 
+/// Default maximum WebSocket message size (16 MiB).
+///
+/// This bounds the memory a single inbound message can consume so a peer
+/// cannot exhaust the node, while staying far above any realistic CLASP
+/// signal payload. Override via [`WebSocketConfig::max_message_size`].
+pub const DEFAULT_MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
+
+/// Default maximum WebSocket frame size (4 MiB).
+pub const DEFAULT_MAX_FRAME_SIZE: usize = 4 * 1024 * 1024;
+
 /// WebSocket configuration
 #[derive(Debug, Clone)]
 pub struct WebSocketConfig {
     /// Subprotocol to use
     pub subprotocol: String,
-    /// Maximum message size
+    /// Maximum size of a reassembled message. Inbound messages larger than
+    /// this are rejected by the protocol layer with a capacity error rather
+    /// than silently buffered, and the connection is closed.
     pub max_message_size: usize,
+    /// Maximum size of a single frame.
+    pub max_frame_size: usize,
     /// Ping interval in seconds
     pub ping_interval: u64,
     /// Channel buffer size for send/receive queues
@@ -49,11 +63,26 @@ impl Default for WebSocketConfig {
     fn default() -> Self {
         Self {
             subprotocol: WS_SUBPROTOCOL.to_string(),
-            max_message_size: 64 * 1024, // 64KB
+            max_message_size: DEFAULT_MAX_MESSAGE_SIZE,
+            max_frame_size: DEFAULT_MAX_FRAME_SIZE,
             ping_interval: 30,
             channel_buffer_size: DEFAULT_CHANNEL_BUFFER_SIZE,
         }
     }
+}
+
+/// Build a tungstenite protocol config from a [`WebSocketConfig`], wiring the
+/// message and frame size limits so they are actually enforced.
+// tungstenite's WebSocketConfig is `#[non_exhaustive]`, so struct-update
+// syntax is not available to us and field assignment is the only option.
+#[allow(clippy::field_reassign_with_default)]
+fn tungstenite_config(
+    config: &WebSocketConfig,
+) -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+    let mut ws_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+    ws_config.max_message_size = Some(config.max_message_size);
+    ws_config.max_frame_size = Some(config.max_frame_size);
+    ws_config
 }
 
 /// WebSocket transport
@@ -171,8 +200,10 @@ impl Transport for WebSocketTransport {
             .body(())
             .map_err(|e| TransportError::InvalidUrl(e.to_string()))?;
 
-        // Connect
-        let (ws_stream, response) = connect_async(request)
+        // Connect, enforcing the same message/frame size limits as the server
+        // and disabling Nagle for low-latency small messages.
+        let ws_config = tungstenite_config(&WebSocketConfig::default());
+        let (ws_stream, response) = connect_async_with_config(request, Some(ws_config), true)
             .await
             .map_err(|e| TransportError::ConnectionFailed(e.to_string()))?;
 
@@ -319,6 +350,10 @@ impl TransportServer for WebSocketServer {
     type Sender = WebSocketSender;
     type Receiver = WebSocketReceiver;
 
+    // The tungstenite handshake callback returns a Result whose Err variant
+    // (an HTTP error response) is large; this is tungstenite's API shape, not
+    // ours.
+    #[allow(clippy::result_large_err)]
     async fn accept(&mut self) -> Result<(Self::Sender, Self::Receiver, SocketAddr)> {
         let (stream, addr) = loop {
             let (mut stream, addr) = self
@@ -389,9 +424,17 @@ impl TransportServer for WebSocketServer {
 
         debug!("Accepted TCP connection from {}", addr);
 
-        // Upgrade to WebSocket with subprotocol negotiation
+        // Disable Nagle so small signal messages are not delayed waiting to
+        // coalesce. CLASP is latency-sensitive and does its own batching.
+        if let Err(e) = stream.set_nodelay(true) {
+            warn!("Failed to set TCP_NODELAY on {}: {}", addr, e);
+        }
+
+        // Upgrade to WebSocket with subprotocol negotiation, enforcing the
+        // configured message and frame size limits.
         let subprotocol = self.config.subprotocol.clone();
-        let ws_stream = tokio_tungstenite::accept_hdr_async(
+        let ws_config = tungstenite_config(&self.config);
+        let ws_stream = tokio_tungstenite::accept_hdr_async_with_config(
             stream,
             |req: &HsRequest, mut response: HsResponse| {
                 // Check if client requested our subprotocol
@@ -410,6 +453,7 @@ impl TransportServer for WebSocketServer {
                 }
                 Ok(response)
             },
+            Some(ws_config),
         )
         .await
         .map_err(|e| TransportError::ConnectionFailed(e.to_string()))?;

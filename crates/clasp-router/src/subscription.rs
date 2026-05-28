@@ -482,6 +482,45 @@ mod tests {
     }
 
     #[test]
+    fn test_prefix_globstar_matches_single_trailing_segment() {
+        // Regression for the 2026-01-25 stress report, which found that a
+        // `/prefix/**` pattern failed to match `/prefix/<single-segment>`.
+        // A multi-segment prefix followed by `**` must match the prefix
+        // itself (zero trailing segments) and any depth of trailing path.
+        let manager = SubscriptionManager::new();
+        manager.add(
+            Subscription::new(
+                1,
+                "s".to_string(),
+                "/stress-test/run/patterns/**",
+                vec![],
+                SubscribeOptions::default(),
+            )
+            .unwrap(),
+        );
+
+        for addr in [
+            "/stress-test/run/patterns/a",
+            "/stress-test/run/patterns/a/b/c",
+            "/stress-test/run/patterns",
+        ] {
+            assert!(
+                manager
+                    .find_subscribers(addr, None)
+                    .contains(&"s".to_string()),
+                "/stress-test/run/patterns/** should match {addr}"
+            );
+        }
+
+        assert!(
+            !manager
+                .find_subscribers("/stress-test/other", None)
+                .contains(&"s".to_string()),
+            "/stress-test/run/patterns/** should not match a different prefix"
+        );
+    }
+
+    #[test]
     fn test_multiple_globstar_patterns() {
         // Test multiple globstar patterns coexisting
         let manager = SubscriptionManager::new();
