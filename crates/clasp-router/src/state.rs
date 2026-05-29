@@ -5,7 +5,7 @@ use clasp_core::{ParamValue, SetMessage, SignalDefinition, SnapshotMessage, Valu
 use dashmap::DashMap;
 use std::time::{Duration, Instant};
 
-use crate::state_backend::{InMemoryStateBackend, StateBackend};
+use crate::state_backend::{InMemoryStateBackend, ParamBackend, StateBackend};
 
 #[cfg(feature = "journal")]
 use clasp_core::SignalType;
@@ -66,8 +66,8 @@ type ListenerFn = Box<dyn Fn(&str, &Value) + Send + Sync>;
 pub struct RouterState {
     /// Parameter state store, accessed through the `StateBackend` trait. The
     /// default in-memory backend is sharded by address to avoid a global write
-    /// lock.
-    params: InMemoryStateBackend,
+    /// lock; an optional durable backend is selected via the dispatch enum.
+    params: ParamBackend,
     /// Change listeners (for reactive updates)
     listeners: DashMap<String, Vec<ListenerFn>>,
     /// Signal registry (announced signals from clients) with timestamps
@@ -87,7 +87,21 @@ impl RouterState {
     /// Create with specific configuration
     pub fn with_config(config: RouterStateConfig) -> Self {
         Self {
-            params: InMemoryStateBackend::new(config.param_config.clone()),
+            params: ParamBackend::InMemory(InMemoryStateBackend::new(config.param_config.clone())),
+            listeners: DashMap::new(),
+            signals: DashMap::new(),
+            config,
+            #[cfg(feature = "journal")]
+            journal: None,
+        }
+    }
+
+    /// Build router state over a pre-constructed parameter backend, such as the
+    /// DefraDB-backed durable store. Used by `Router::with_defra_state`.
+    #[cfg(feature = "defra-state")]
+    pub(crate) fn with_backend(params: ParamBackend, config: RouterStateConfig) -> Self {
+        Self {
+            params,
             listeners: DashMap::new(),
             signals: DashMap::new(),
             config,

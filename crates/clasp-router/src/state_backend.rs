@@ -165,3 +165,92 @@ impl StateBackend for InMemoryStateBackend {
         }
     }
 }
+
+/// Parameter storage selected at construction. The default build compiles only
+/// the in-memory variant, so this is a single-variant enum and the match is
+/// monomorphic and inlinable (zero overhead, confirmed by the `router_scaling`
+/// SET benches). The durable variant is added behind the `defra-state` feature
+/// and boxed so the common in-memory variant stays small.
+pub(crate) enum ParamBackend {
+    InMemory(InMemoryStateBackend),
+    #[cfg(feature = "defra-state")]
+    Defra(Box<crate::state_defra::DefraStateBackend>),
+}
+
+impl StateBackend for ParamBackend {
+    #[inline]
+    fn get(&self, address: &str) -> Option<Value> {
+        match self {
+            Self::InMemory(b) => b.get(address),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.get(address),
+        }
+    }
+
+    #[inline]
+    fn get_state(&self, address: &str) -> Option<ParamState> {
+        match self {
+            Self::InMemory(b) => b.get_state(address),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.get_state(address),
+        }
+    }
+
+    #[inline]
+    fn set(
+        &self,
+        address: &str,
+        value: Value,
+        writer: &str,
+        revision: Option<u64>,
+        lock: bool,
+        unlock: bool,
+        ttl: Option<Ttl>,
+    ) -> Result<u64, UpdateError> {
+        match self {
+            Self::InMemory(b) => b.set(address, value, writer, revision, lock, unlock, ttl),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.set(address, value, writer, revision, lock, unlock, ttl),
+        }
+    }
+
+    fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)> {
+        match self {
+            Self::InMemory(b) => b.get_matching(pattern),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.get_matching(pattern),
+        }
+    }
+
+    fn cleanup_stale(&self, ttl: Duration) -> usize {
+        match self {
+            Self::InMemory(b) => b.cleanup_stale(ttl),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.cleanup_stale(ttl),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::InMemory(b) => b.len(),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::InMemory(b) => b.is_empty(),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.is_empty(),
+        }
+    }
+
+    fn clear(&self) {
+        match self {
+            Self::InMemory(b) => b.clear(),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.clear(),
+        }
+    }
+}

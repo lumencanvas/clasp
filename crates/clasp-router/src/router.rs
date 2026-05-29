@@ -414,6 +414,29 @@ impl Router {
         self
     }
 
+    /// Create a router whose parameter state is durable, backed by DefraDB.
+    ///
+    /// Connects to DefraDB at `defra_url`, provisions the schema, preloads the
+    /// cached parameter state (so a restarted node reloads its state), and
+    /// starts the background write-back worker. This replaces the default
+    /// in-memory parameter store; sessions, subscriptions, and routing are
+    /// unchanged. Available with the `defra-state` feature.
+    #[cfg(feature = "defra-state")]
+    pub async fn with_defra_state(
+        mut self,
+        defra_url: &str,
+        defra_config: clasp_state_defra::DefraStateConfig,
+    ) -> crate::Result<Self> {
+        let backend = crate::state_defra::DefraStateBackend::new(defra_url, defra_config)
+            .await
+            .map_err(|e| crate::RouterError::State(e.to_string()))?;
+        self.state = Arc::new(RouterState::with_backend(
+            crate::state_backend::ParamBackend::Defra(Box::new(backend)),
+            self.config.state_config.clone(),
+        ));
+        Ok(self)
+    }
+
     /// Create a router with a rules engine for server-side automation.
     ///
     /// Rules are evaluated after SET and PUBLISH operations, allowing

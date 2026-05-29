@@ -97,6 +97,8 @@ pub mod router;
 pub mod session;
 pub mod state;
 pub mod state_backend;
+#[cfg(feature = "defra-state")]
+pub mod state_defra;
 pub mod subscription;
 
 // Protocol adapters (feature-gated)
@@ -115,6 +117,10 @@ pub use router::{
 pub use session::{Session, SessionId};
 pub use state::{RouterState, RouterStateConfig};
 pub use state_backend::{InMemoryStateBackend, StateBackend};
+#[cfg(feature = "defra-state")]
+pub use clasp_state_defra::DefraStateConfig;
+#[cfg(feature = "defra-state")]
+pub use state_defra::DefraStateBackend;
 pub use subscription::SubscriptionManager;
 
 #[cfg(feature = "rules")]

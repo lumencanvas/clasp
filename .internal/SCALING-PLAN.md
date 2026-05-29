@@ -170,6 +170,8 @@ Files: `state.rs`, `clasp-state-defra/src/store.rs`, router wiring in `router.rs
 
 Done when: a single node with the feature restarts and reloads its Param state, the two-node CRDT convergence integration test in `clasp-state-defra` still passes, and the default build is unchanged with no new linked dependencies.
 
+Deferred to Phase 3 (discovered during implementation): `DefraStateStore::start_sync` clones the cache `DashMap` by value, so the background poll-sync writes remote changes into a disconnected copy the store never reads. `DefraStateBackend` therefore does not start the poll-sync task; restart-and-reload works via the preload path (`load_from_defra` into the live cache). Live cross-node Param convergence needs the cache shared (wrap it in an `Arc<DashMap>` so the store and the sync task hold the same map) and the poll-sync re-enabled. This belongs with the Phase 3 cross-node work since live convergence is a cross-pod concern.
+
 ### Phase 3: Real-time horizontal fanout. The signal bus.
 
 The half DefraDB cannot do. Cross-pod Event, Stream, Gesture, Timeline delivery, and immediate Param-change propagation that does not wait for the 5s CRDT poll.
