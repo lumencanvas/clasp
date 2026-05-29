@@ -96,6 +96,7 @@ pub mod p2p;
 pub mod router;
 pub mod session;
 pub mod state;
+pub mod state_backend;
 pub mod subscription;
 
 // Protocol adapters (feature-gated)
@@ -113,6 +114,7 @@ pub use router::{
 };
 pub use session::{Session, SessionId};
 pub use state::{RouterState, RouterStateConfig};
+pub use state_backend::{InMemoryStateBackend, StateBackend};
 pub use subscription::SubscriptionManager;
 
 #[cfg(feature = "rules")]

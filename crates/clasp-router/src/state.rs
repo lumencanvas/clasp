@@ -1,10 +1,11 @@
 //! Router state management
 
-use clasp_core::state::{ParamState, StateStore, StateStoreConfig, UpdateError};
+use clasp_core::state::{ParamState, StateStoreConfig, UpdateError};
 use clasp_core::{ParamValue, SetMessage, SignalDefinition, SnapshotMessage, Value};
 use dashmap::DashMap;
-use parking_lot::RwLock;
 use std::time::{Duration, Instant};
+
+use crate::state_backend::{InMemoryStateBackend, StateBackend};
 
 #[cfg(feature = "journal")]
 use clasp_core::SignalType;
@@ -61,54 +62,12 @@ impl RouterStateConfig {
 /// Listener callback type
 type ListenerFn = Box<dyn Fn(&str, &Value) + Send + Sync>;
 
-/// Number of parameter store shards. Each shard is an independent `StateStore`
-/// behind its own lock, so concurrent SETs to different addresses do not
-/// serialize through a single global writer lock. Power of two for masking.
-const STATE_SHARD_COUNT: usize = 16;
-
-/// Address-sharded parameter store. Replaces a single global write lock with
-/// `STATE_SHARD_COUNT` independent `StateStore`s keyed by address hash.
-/// Revisions are per-parameter, so there is no cross-shard invariant to keep:
-/// an address always maps to the same shard, and that shard owns its params'
-/// revision and TTL state in full.
-struct ShardedParams {
-    shards: Box<[RwLock<StateStore>]>,
-}
-
-impl ShardedParams {
-    fn new(config: StateStoreConfig) -> Self {
-        // Divide the capacity limit across shards so the aggregate limit is
-        // preserved rather than multiplied by the shard count.
-        let per_shard = StateStoreConfig {
-            max_params: config
-                .max_params
-                .map(|m| m.div_ceil(STATE_SHARD_COUNT).max(1)),
-            ..config
-        };
-        let shards = (0..STATE_SHARD_COUNT)
-            .map(|_| RwLock::new(StateStore::with_config(per_shard.clone())))
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
-        Self { shards }
-    }
-
-    /// Select the shard owning `address` via an FNV-1a hash masked to the
-    /// (power-of-two) shard count.
-    #[inline]
-    fn shard(&self, address: &str) -> &RwLock<StateStore> {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in address.as_bytes() {
-            hash ^= *b as u64;
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        &self.shards[(hash as usize) & (STATE_SHARD_COUNT - 1)]
-    }
-}
-
 /// Global router state
 pub struct RouterState {
-    /// Parameter state store, sharded by address to avoid a global write lock
-    params: ShardedParams,
+    /// Parameter state store, accessed through the `StateBackend` trait. The
+    /// default in-memory backend is sharded by address to avoid a global write
+    /// lock.
+    params: InMemoryStateBackend,
     /// Change listeners (for reactive updates)
     listeners: DashMap<String, Vec<ListenerFn>>,
     /// Signal registry (announced signals from clients) with timestamps
@@ -128,7 +87,7 @@ impl RouterState {
     /// Create with specific configuration
     pub fn with_config(config: RouterStateConfig) -> Self {
         Self {
-            params: ShardedParams::new(config.param_config.clone()),
+            params: InMemoryStateBackend::new(config.param_config.clone()),
             listeners: DashMap::new(),
             signals: DashMap::new(),
             config,
@@ -200,22 +159,14 @@ impl RouterState {
     /// Remove stale params using the configured TTL
     /// Returns the number of params removed
     pub fn cleanup_stale_params(&self, ttl: Duration) -> usize {
-        self.params
-            .shards
-            .iter()
-            .map(|s| s.write().cleanup_stale(ttl))
-            .sum()
+        self.params.cleanup_stale(ttl)
     }
 
     /// Run all cleanup operations using configured TTLs
     /// Returns (params_removed, signals_removed)
     pub fn cleanup_stale(&self) -> (usize, usize) {
         let params_removed = if let Some(ttl) = self.config.param_config.param_ttl {
-            self.params
-                .shards
-                .iter()
-                .map(|s| s.write().cleanup_stale(ttl))
-                .sum()
+            self.params.cleanup_stale(ttl)
         } else {
             0
         };
@@ -231,16 +182,12 @@ impl RouterState {
 
     /// Get a parameter value
     pub fn get(&self, address: &str) -> Option<Value> {
-        self.params
-            .shard(address)
-            .read()
-            .get_value(address)
-            .cloned()
+        self.params.get(address)
     }
 
     /// Get full parameter state
     pub fn get_state(&self, address: &str) -> Option<ParamState> {
-        self.params.shard(address).read().get(address).cloned()
+        self.params.get_state(address)
     }
 
     /// Set a parameter value
@@ -260,15 +207,9 @@ impl RouterState {
         // listening on this address; otherwise move the value straight in and
         // skip the clone. The listener probe costs the same lookup either way.
         let result = if self.listeners.contains_key(address) {
-            let result = self.params.shard(address).write().set(
-                address,
-                value.clone(),
-                writer,
-                revision,
-                lock,
-                unlock,
-                ttl,
-            )?;
+            let result =
+                self.params
+                    .set(address, value.clone(), writer, revision, lock, unlock, ttl)?;
             if let Some(listeners) = self.listeners.get(address) {
                 for listener in listeners.iter() {
                     listener(address, &value);
@@ -277,8 +218,6 @@ impl RouterState {
             result
         } else {
             self.params
-                .shard(address)
-                .write()
                 .set(address, value, writer, revision, lock, unlock, ttl)?
         };
 
@@ -342,17 +281,7 @@ impl RouterState {
 
     /// Get all parameters matching a pattern
     pub fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)> {
-        self.params
-            .shards
-            .iter()
-            .flat_map(|s| {
-                s.read()
-                    .get_matching(pattern)
-                    .into_iter()
-                    .map(|(k, v)| (k.to_string(), v.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+        self.params.get_matching(pattern)
     }
 
     /// Create a snapshot of all params matching a pattern
@@ -465,19 +394,17 @@ impl RouterState {
 
     /// Number of parameters
     pub fn len(&self) -> usize {
-        self.params.shards.iter().map(|s| s.read().len()).sum()
+        self.params.len()
     }
 
     /// Check if empty
     pub fn is_empty(&self) -> bool {
-        self.params.shards.iter().all(|s| s.read().is_empty())
+        self.params.is_empty()
     }
 
     /// Clear all state
     pub fn clear(&self) {
-        for shard in self.params.shards.iter() {
-            shard.write().clear();
-        }
+        self.params.clear()
     }
 }
 
