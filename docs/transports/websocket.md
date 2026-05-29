@@ -161,9 +161,22 @@ Caddy handles WebSocket upgrade automatically.
 | Throughput | 50,000+ msg/sec per connection |
 | Memory per connection | ~10KB |
 
+## Message Size Limits
+
+The relay caps the size of a single WebSocket message to bound the memory one connection can consume. The default is 16 MiB per message and 4 MiB per frame, configurable through `WebSocketConfig`:
+
+- `max_message_size` -- maximum size of a reassembled message
+- `max_frame_size` -- maximum size of a single frame
+
+A message larger than the limit is rejected at the protocol layer and the connection is closed with an error, rather than failing silently. CLASP signal payloads are normally small, so raise the limit only if you knowingly send large blobs, and lower it to tighten per-connection memory under high connection counts.
+
+`TCP_NODELAY` is set on every connection so small messages are sent without Nagle delay.
+
 ## Troubleshooting
 
 **Connection refused** -- Relay isn't running, or wrong port. Check `clasp-relay` is listening on the expected port.
+
+**Connection closed with a size error** -- The message exceeded `max_message_size`. Send smaller payloads or raise the limit in the relay's `WebSocketConfig`.
 
 **Connection closed immediately** -- TLS mismatch. If relay has TLS enabled, client must use `wss://`. If not, use `ws://`.
 
