@@ -5,7 +5,8 @@
 //! flushed to DefraDB by a background worker task. A separate sync task polls
 //! DefraDB for remote changes (from P2P peers) and merges them into the cache.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clasp_core::state::{ParamState, UpdateError};
@@ -13,12 +14,12 @@ use clasp_core::{Ttl, Value};
 use clasp_journal_defra::DefraClient;
 use dashmap::DashMap;
 use serde_json::json;
-use tokio::sync::mpsc;
 use tracing::{debug, error, trace, warn};
 
 use crate::convert::{defra_to_param, param_to_defra};
 use crate::error::{DefraStateError, Result};
 use crate::schema::CLASP_PARAM_SCHEMA;
+use crate::write_queue::{CoalescingWriteQueue, WriteOp};
 
 /// Configuration for the DefraDB state store.
 #[derive(Debug, Clone)]
@@ -31,6 +32,13 @@ pub struct DefraStateConfig {
     pub preload: bool,
     /// Maximum number of write ops to batch in a single flush.
     pub write_batch_size: usize,
+    /// Maximum number of distinct addresses held in the write-back queue before
+    /// the oldest pending write is evicted. Writes coalesce per address, so the
+    /// queue is normally bounded by the live address count well below this; the
+    /// cap is a backstop against a flood of distinct addresses while DefraDB is
+    /// slow or unreachable. Trades guaranteed durability of evicted
+    /// intermediates for bounded memory.
+    pub max_pending_writes: usize,
 }
 
 impl Default for DefraStateConfig {
@@ -40,6 +48,7 @@ impl Default for DefraStateConfig {
             sync_interval: Duration::from_secs(5),
             preload: true,
             write_batch_size: 100,
+            max_pending_writes: 100_000,
         }
     }
 }
@@ -55,13 +64,12 @@ pub struct CacheStats {
     pub cache_hits: u64,
     /// Total number of cache misses since startup.
     pub cache_misses: u64,
-}
-
-/// Internal write operation queued for the background worker.
-#[allow(clippy::large_enum_variant)]
-enum WriteOp {
-    Set { address: String, state: ParamState },
-    Delete { address: String },
+    /// Total write-back pushes that coalesced onto a pending op for the same
+    /// address since startup.
+    pub write_coalesced: u64,
+    /// Total pending write-back ops evicted at the queue capacity cap since
+    /// startup.
+    pub write_evicted: u64,
 }
 
 /// A DefraDB-backed state store with an in-memory write-through cache.
@@ -74,10 +82,10 @@ pub struct DefraStateStore {
     cache: DashMap<String, ParamState>,
     /// DefraDB client for persistence.
     client: DefraClient,
-    /// Channel for async write-through.
-    write_tx: mpsc::UnboundedSender<WriteOp>,
-    /// Receiver end -- taken by `start_writer`.
-    write_rx: tokio::sync::Mutex<Option<mpsc::UnboundedReceiver<WriteOp>>>,
+    /// Bounded, coalescing write-back queue drained by the background worker.
+    write_queue: Arc<CoalescingWriteQueue>,
+    /// Guards `start_writer` against spawning more than one worker.
+    writer_started: AtomicBool,
     /// Configuration.
     config: DefraStateConfig,
     /// Stats counters.
@@ -96,13 +104,11 @@ impl DefraStateStore {
             .await
             .map_err(|e| DefraStateError::Schema(e.to_string()))?;
 
-        let (write_tx, write_rx) = mpsc::unbounded_channel();
-
         let store = Self {
             cache: DashMap::new(),
             client,
-            write_tx,
-            write_rx: tokio::sync::Mutex::new(Some(write_rx)),
+            write_queue: Arc::new(CoalescingWriteQueue::new(config.max_pending_writes)),
+            writer_started: AtomicBool::new(false),
             config: config.clone(),
             cache_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
@@ -125,47 +131,29 @@ impl DefraStateStore {
     /// This must only be called once. Subsequent calls return a task that
     /// completes immediately.
     pub fn start_writer(&self) -> tokio::task::JoinHandle<()> {
-        // Try to take the receiver. If already taken, return a no-op handle.
-        let rx = {
-            let mut guard = self
-                .write_rx
-                .try_lock()
-                .expect("write_rx lock should not be contended");
-            guard.take()
-        };
-
-        let Some(mut rx) = rx else {
+        // Only one worker may drain the queue; later calls are no-ops.
+        if self.writer_started.swap(true, Ordering::SeqCst) {
             return tokio::spawn(async {});
-        };
+        }
 
         let client = DefraClient::new(self.client.base_url());
         let batch_size = self.config.write_batch_size;
+        let queue = Arc::clone(&self.write_queue);
 
         tokio::spawn(async move {
-            let mut batch: Vec<WriteOp> = Vec::with_capacity(batch_size);
-
             loop {
-                // Wait for the first op
-                match rx.recv().await {
-                    Some(op) => batch.push(op),
-                    None => break, // Channel closed
-                }
-
-                // Drain up to batch_size without blocking
-                while batch.len() < batch_size {
-                    match rx.try_recv() {
-                        Ok(op) => batch.push(op),
-                        Err(_) => break,
+                // Drain everything currently queued, oldest first, in batches.
+                loop {
+                    let batch = queue.drain(batch_size);
+                    if batch.is_empty() {
+                        break;
                     }
-                }
-
-                // Process the batch
-                for op in batch.drain(..) {
-                    match op {
-                        WriteOp::Set { address, state } => {
-                            let doc = param_to_defra(&address, &state);
-                            let mutation = format!(
-                                r#"mutation {{
+                    for op in batch {
+                        match op {
+                            WriteOp::Set { address, state } => {
+                                let doc = param_to_defra(&address, &state);
+                                let mutation = format!(
+                                    r#"mutation {{
                                     add_ClaspParam(input: {{
                                         address: {address}
                                         value: {value}
@@ -183,39 +171,48 @@ impl DefraStateStore {
                                         _docID
                                     }}
                                 }}"#,
-                                address = json!(doc["address"]),
-                                value = json!(doc["value"]),
-                                value_type = json!(doc["valueType"]),
-                                revision = doc["revision"],
-                                writer = json!(doc["writer"]),
-                                timestamp = doc["timestamp"],
-                                last_accessed = doc["lastAccessed"],
-                                strategy = json!(doc["strategy"]),
-                                lock_holder = json!(doc["lockHolder"]),
-                                origin = json!(doc["origin"]),
-                                ttl_mode = json!(doc["ttlMode"]),
-                                ttl_secs = doc["ttlSecs"],
-                            );
+                                    address = json!(doc["address"]),
+                                    value = json!(doc["value"]),
+                                    value_type = json!(doc["valueType"]),
+                                    revision = doc["revision"],
+                                    writer = json!(doc["writer"]),
+                                    timestamp = doc["timestamp"],
+                                    last_accessed = doc["lastAccessed"],
+                                    strategy = json!(doc["strategy"]),
+                                    lock_holder = json!(doc["lockHolder"]),
+                                    origin = json!(doc["origin"]),
+                                    ttl_mode = json!(doc["ttlMode"]),
+                                    ttl_secs = doc["ttlSecs"],
+                                );
 
-                            // Try upsert: first try to find existing doc, then create or update
-                            if let Err(e) = upsert_param(&client, &address, &doc).await {
-                                error!(address = %address, error = %e, "Failed to write param to DefraDB");
-                            } else {
-                                trace!(address = %address, "Flushed param to DefraDB");
+                                // Try upsert: first try to find existing doc, then create or update
+                                if let Err(e) = upsert_param(&client, &address, &doc).await {
+                                    error!(address = %address, error = %e, "Failed to write param to DefraDB");
+                                } else {
+                                    trace!(address = %address, "Flushed param to DefraDB");
+                                }
+                                // Suppress unused variable warning -- we build the mutation string
+                                // for documentation but use the upsert helper instead.
+                                let _ = mutation;
                             }
-                            // Suppress unused variable warning -- we build the mutation string
-                            // for documentation but use the upsert helper instead.
-                            let _ = mutation;
-                        }
-                        WriteOp::Delete { address } => {
-                            if let Err(e) = delete_param(&client, &address).await {
-                                error!(address = %address, error = %e, "Failed to delete param from DefraDB");
-                            } else {
-                                trace!(address = %address, "Deleted param from DefraDB");
+                            WriteOp::Delete { address } => {
+                                if let Err(e) = delete_param(&client, &address).await {
+                                    error!(address = %address, error = %e, "Failed to delete param from DefraDB");
+                                } else {
+                                    trace!(address = %address, "Deleted param from DefraDB");
+                                }
                             }
                         }
                     }
                 }
+
+                // Nothing left to drain. Exit if closed, otherwise wait for the
+                // next push. A push that raced ahead stored a permit, so this
+                // does not miss a wake-up.
+                if queue.is_closed() && queue.pending_len() == 0 {
+                    break;
+                }
+                queue.notified().await;
             }
 
             debug!("Write-through worker shut down");
@@ -387,7 +384,7 @@ impl DefraStateStore {
 
         // Queue async write-through
         if let Some(state) = self.cache.get(address) {
-            let _ = self.write_tx.send(WriteOp::Set {
+            self.write_queue.push(WriteOp::Set {
                 address: address.to_string(),
                 state: state.value().clone(),
             });
@@ -409,7 +406,7 @@ impl DefraStateStore {
     pub fn remove(&self, address: &str) -> Option<ParamState> {
         let removed = self.cache.remove(address).map(|(_, v)| v);
         if removed.is_some() {
-            let _ = self.write_tx.send(WriteOp::Delete {
+            self.write_queue.push(WriteOp::Delete {
                 address: address.to_string(),
             });
         }
@@ -462,9 +459,11 @@ impl DefraStateStore {
     pub fn cache_stats(&self) -> CacheStats {
         CacheStats {
             cached_params: self.cache.len(),
-            pending_writes: 0, // Cannot observe channel length from sender side
+            pending_writes: self.write_queue.pending_len(),
             cache_hits: self.cache_hits.load(Ordering::Relaxed),
             cache_misses: self.cache_misses.load(Ordering::Relaxed),
+            write_coalesced: self.write_queue.coalesced_count(),
+            write_evicted: self.write_queue.evicted_count(),
         }
     }
 
@@ -523,7 +522,7 @@ impl DefraStateStore {
 
         for key in expired {
             if self.cache.remove(&key).is_some() {
-                let _ = self.write_tx.send(WriteOp::Delete { address: key });
+                self.write_queue.push(WriteOp::Delete { address: key });
                 removed += 1;
             }
         }
@@ -544,6 +543,16 @@ impl DefraStateStore {
             // Note: we do NOT delete from DefraDB on cache eviction.
             // The param persists in DefraDB and can be re-fetched.
         }
+    }
+}
+
+impl Drop for DefraStateStore {
+    /// Signal the write-back worker to drain remaining ops and exit. The worker
+    /// holds its own `Arc` to the queue, so dropping the store no longer closes
+    /// it implicitly the way dropping the old channel sender did; close it here
+    /// to avoid leaking the worker task.
+    fn drop(&mut self) {
+        self.write_queue.close();
     }
 }
 
@@ -705,16 +714,63 @@ mod tests {
 
     /// Helper: create a store with no DefraDB connection (cache-only for unit tests).
     fn test_store() -> DefraStateStore {
-        let (write_tx, write_rx) = mpsc::unbounded_channel();
+        test_store_with_config(DefraStateConfig::default())
+    }
+
+    fn test_store_with_config(config: DefraStateConfig) -> DefraStateStore {
         DefraStateStore {
             cache: DashMap::new(),
             client: DefraClient::new("http://localhost:0"),
-            write_tx,
-            write_rx: tokio::sync::Mutex::new(Some(write_rx)),
-            config: DefraStateConfig::default(),
+            write_queue: Arc::new(CoalescingWriteQueue::new(config.max_pending_writes)),
+            writer_started: AtomicBool::new(false),
+            config,
             cache_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
         }
+    }
+
+    #[test]
+    fn pending_writes_coalesce_per_address() {
+        // No writer started, so nothing drains. Repeated SETs to one address
+        // must collapse to a single pending write rather than growing the
+        // backlog with the write rate (the old unbounded-channel failure mode).
+        let store = test_store();
+        for i in 0..5_000 {
+            store
+                .set("/hot", Value::Int(i), "s1", None, false, false, None)
+                .unwrap();
+        }
+        let stats = store.cache_stats();
+        assert_eq!(stats.pending_writes, 1);
+        assert_eq!(stats.write_coalesced, 4_999);
+        assert_eq!(stats.write_evicted, 0);
+        // The cache still holds the latest value.
+        assert_eq!(store.get("/hot"), Some(Value::Int(4_999)));
+    }
+
+    #[test]
+    fn pending_writes_stay_bounded_under_distinct_address_flood() {
+        let config = DefraStateConfig {
+            max_pending_writes: 64,
+            ..Default::default()
+        };
+        let store = test_store_with_config(config);
+        for i in 0..1_000 {
+            store
+                .set(
+                    &format!("/p/{i}"),
+                    Value::Int(i),
+                    "s1",
+                    None,
+                    false,
+                    false,
+                    None,
+                )
+                .unwrap();
+        }
+        let stats = store.cache_stats();
+        assert_eq!(stats.pending_writes, 64);
+        assert_eq!(stats.write_evicted, 1_000 - 64);
     }
 
     #[test]
