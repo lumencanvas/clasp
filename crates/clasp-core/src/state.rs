@@ -204,7 +204,12 @@ impl ParamState {
         // Apply update
         self.value = new_value;
         self.revision += 1;
-        self.writer = writer.to_string();
+        // Reallocate the writer only when it actually changed. Real-time params
+        // are updated repeatedly by the same writer, so the common case skips a
+        // string allocation per update.
+        if self.writer != writer {
+            self.writer = writer.to_string();
+        }
         self.timestamp = timestamp;
         self.last_accessed = timestamp;
 

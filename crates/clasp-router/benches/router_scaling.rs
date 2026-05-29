@@ -345,6 +345,52 @@ fn find_under_churn(c: &mut Criterion) {
     group.finish();
 }
 
+/// Repeated SETs to a small set of existing parameters with a stable writer,
+/// modeling real-time parameter streaming (a slider updating one address at high
+/// rate). Unlike `concurrent_set` (distinct addresses, new-param inserts), every
+/// SET here hits the update path, where the writer string was reallocated on each
+/// update. Measures that hot-path update throughput.
+fn set_hot_repeated_address(c: &mut Criterion) {
+    const HOT_ADDRS: usize = 64;
+    // A realistic writer identity (session-id length), so its per-update
+    // reallocation cost is representative rather than a one-byte string.
+    const WRITER: &str = "session-00000000-0000-0000-0000-000000000000";
+
+    let addrs: Vec<String> = (0..HOT_ADDRS).map(|i| format!("/hot/p{i}")).collect();
+    // Build the writer identity once; passing it by reference keeps writer-string
+    // formatting out of the timed loop.
+    let writer = WRITER.to_string();
+
+    let mut group = c.benchmark_group("set_hot_repeated_address");
+    group.sample_size(10);
+    group.warm_up_time(Duration::from_secs(1));
+    group.measurement_time(Duration::from_secs(3));
+    group.throughput(Throughput::Elements(OPS_PER_THREAD));
+
+    group.bench_function("single_writer", |b| {
+        let state = RouterState::new();
+        // Pre-populate so every timed SET takes the update path, not insert.
+        for addr in &addrs {
+            let _ = state.set(addr, Value::Int(0), &writer, None, false, false, None);
+        }
+        b.iter(|| {
+            for i in 0..OPS_PER_THREAD {
+                let addr = &addrs[i as usize % HOT_ADDRS];
+                let _ = state.set(
+                    addr,
+                    Value::Int(i as i64),
+                    &writer,
+                    None,
+                    false,
+                    false,
+                    None,
+                );
+            }
+        });
+    });
+    group.finish();
+}
+
 /// A/B comparison at full core count: the sharded store versus the old single
 /// global `RwLock<StateStore>` design. This isolates the value of sharding from
 /// other per-op costs (allocation) that bound both designs equally. The sharded
@@ -441,6 +487,7 @@ fn set_lock_comparison(c: &mut Criterion) {
 criterion_group!(
     benches,
     concurrent_set,
+    set_hot_repeated_address,
     concurrent_find,
     subscribe_unsubscribe_churn,
     find_under_churn,
