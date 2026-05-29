@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use clasp_core::address::Address;
 use tokio::sync::Mutex;
 use tracing::warn;
@@ -53,7 +54,7 @@ impl BusInterest {
     /// Publish a locally-originated encoded signal to the bus for other pods.
     /// The caller should gate on [`is_active`](Self::is_active) to avoid the
     /// payload copy on the in-process default path.
-    pub(crate) async fn publish(&self, address: &str, encoded: Vec<u8>) {
+    pub(crate) async fn publish(&self, address: &str, encoded: Bytes) {
         if !self.is_active() {
             return;
         }
@@ -139,7 +140,7 @@ mod tests {
 
     #[async_trait]
     impl SignalBus for RecordingBus {
-        async fn publish(&self, _subject: &str, _payload: Vec<u8>) -> BusResult<()> {
+        async fn publish(&self, _subject: &str, _payload: Bytes) -> BusResult<()> {
             Ok(())
         }
         async fn subscribe(&self, subject: &str) -> BusResult<()> {
@@ -222,6 +223,6 @@ mod tests {
         // No panic, no work.
         interest.add_pattern("/room/**").await;
         interest.remove_pattern("/room/**").await;
-        interest.publish("/room/1", b"x".to_vec()).await;
+        interest.publish("/room/1", Bytes::from_static(b"x")).await;
     }
 }

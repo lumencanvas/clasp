@@ -37,6 +37,9 @@ struct BusEnvelope {
 }
 
 impl BusEnvelope {
+    /// Owned-encode, used only by tests for roundtrip checks; the publish path
+    /// uses the borrowing [`BusEnvelopeRef`].
+    #[cfg(test)]
     fn encode(&self) -> Result<Vec<u8>, rmp_serde::encode::Error> {
         rmp_serde::to_vec(self)
     }
@@ -44,6 +47,16 @@ impl BusEnvelope {
     fn decode(bytes: &[u8]) -> Result<Self, rmp_serde::decode::Error> {
         rmp_serde::from_slice(bytes)
     }
+}
+
+/// Borrowing form of [`BusEnvelope`] for the publish hot path: serializes the
+/// already-encoded payload by reference, so wrapping it adds no copy of the
+/// message bytes (only the msgpack framing). Field order matches `BusEnvelope`,
+/// so it decodes back into one.
+#[derive(Serialize)]
+struct BusEnvelopeRef<'a> {
+    origin: &'a str,
+    payload: &'a [u8],
 }
 
 /// Turn a raw inbound NATS payload into a deliverable signal, applying loop
@@ -105,14 +118,14 @@ impl NatsSignalBus {
 
 #[async_trait]
 impl SignalBus for NatsSignalBus {
-    async fn publish(&self, subject: &str, payload: Vec<u8>) -> BusResult<()> {
-        let envelope = BusEnvelope {
-            origin: self.origin.clone(),
-            payload,
+    async fn publish(&self, subject: &str, payload: Bytes) -> BusResult<()> {
+        // Wrap by reference so the already-encoded payload is not copied; only
+        // the msgpack framing is allocated.
+        let envelope = BusEnvelopeRef {
+            origin: &self.origin,
+            payload: &payload,
         };
-        let bytes = envelope
-            .encode()
-            .map_err(|e| BusError::Publish(e.to_string()))?;
+        let bytes = rmp_serde::to_vec(&envelope).map_err(|e| BusError::Publish(e.to_string()))?;
         self.client
             .publish(subject.to_string(), Bytes::from(bytes))
             .await
@@ -257,7 +270,10 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
 
         // A publishes; B must receive it, A must NOT (loop prevention).
-        bus_a.publish(&subject, b"hello".to_vec()).await.unwrap();
+        bus_a
+            .publish(&subject, Bytes::from_static(b"hello"))
+            .await
+            .unwrap();
         bus_a.client.flush().await.unwrap();
 
         let got = tokio::time::timeout(Duration::from_secs(2), rx_b.recv())

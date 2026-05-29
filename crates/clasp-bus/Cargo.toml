@@ -15,7 +15,6 @@ nats = [
     "dep:tokio",
     "dep:rmp-serde",
     "dep:serde",
-    "dep:bytes",
     "dep:futures",
 ]
 
@@ -23,11 +22,13 @@ nats = [
 clasp-core = { workspace = true }
 async-trait = { workspace = true }
 thiserror = { workspace = true }
+# bytes is non-optional: the SignalBus::publish signature uses Bytes (it is
+# lightweight and WASM-compatible).
+bytes = { workspace = true }
 async-nats = { version = "0.38", optional = true }
 tokio = { workspace = true, optional = true, features = ["rt", "sync", "macros"] }
 rmp-serde = { workspace = true, optional = true }
 serde = { workspace = true, optional = true, features = ["derive"] }
-bytes = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
 
 [dev-dependencies]

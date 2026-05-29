@@ -16,6 +16,7 @@
 //! skips all bus interaction.
 
 use async_trait::async_trait;
+use bytes::Bytes;
 
 /// A signal received from another pod, to be decoded and fanned out to local
 /// subscribers via the router's normal path.
@@ -55,7 +56,9 @@ pub type BusResult<T> = Result<T, BusError>;
 #[async_trait]
 pub trait SignalBus: Send + Sync {
     /// Publish an encoded signal to `subject` for other pods with interest.
-    async fn publish(&self, subject: &str, payload: Vec<u8>) -> BusResult<()>;
+    /// Takes `Bytes` so the already-encoded message is moved, not copied, on
+    /// the cross-pod hot path.
+    async fn publish(&self, subject: &str, payload: Bytes) -> BusResult<()>;
 
     /// Register interest in `subject` so inbound signals on it are received.
     /// Implementations are idempotent; the caller refcounts overlapping
@@ -87,7 +90,7 @@ impl LocalSignalBus {
 
 #[async_trait]
 impl SignalBus for LocalSignalBus {
-    async fn publish(&self, _subject: &str, _payload: Vec<u8>) -> BusResult<()> {
+    async fn publish(&self, _subject: &str, _payload: Bytes) -> BusResult<()> {
         Ok(())
     }
 
@@ -112,7 +115,10 @@ mod tests {
     async fn local_bus_is_local_and_inert() {
         let bus = LocalSignalBus::new();
         assert!(bus.is_local());
-        assert!(bus.publish("clasp.a.b", b"payload".to_vec()).await.is_ok());
+        assert!(bus
+            .publish("clasp.a.b", Bytes::from_static(b"payload"))
+            .await
+            .is_ok());
         assert!(bus.subscribe("clasp.a.>").await.is_ok());
         assert!(bus.unsubscribe("clasp.a.>").await.is_ok());
     }
@@ -121,6 +127,6 @@ mod tests {
     async fn usable_as_trait_object() {
         let bus: Box<dyn SignalBus> = Box::new(LocalSignalBus::new());
         assert!(bus.is_local());
-        assert!(bus.publish("clasp.x", Vec::new()).await.is_ok());
+        assert!(bus.publish("clasp.x", Bytes::new()).await.is_ok());
     }
 }

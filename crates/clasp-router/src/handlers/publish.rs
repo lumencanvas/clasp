@@ -180,9 +180,7 @@ pub(crate) async fn handle(
         // single node is unaffected. The receiving pod re-matches against its
         // local trie.
         if ctx.bus_interest.is_active() {
-            ctx.bus_interest
-                .publish(&pub_msg.address, bytes.to_vec())
-                .await;
+            ctx.bus_interest.publish(&pub_msg.address, bytes).await;
         }
     }
 
