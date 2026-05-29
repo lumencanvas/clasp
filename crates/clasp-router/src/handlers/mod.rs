@@ -223,10 +223,15 @@ pub(crate) async fn send_chunked_snapshot(
 const CONCURRENT_BROADCAST_THRESHOLD: usize = 10;
 
 /// Try to send a message to a session with drop tracking.
+///
+/// `signal` is the signal type of the dropped message, used to attribute drops
+/// per type (both in the per-session counters and the `clasp_signal_drops_total`
+/// metric).
 pub(crate) fn try_send_with_drop_tracking_sync(
     session: &Arc<Session>,
     data: Bytes,
     session_id: &SessionId,
+    signal: clasp_core::SignalType,
 ) {
     if let Err(e) = session.try_send(data) {
         warn!(
@@ -234,7 +239,14 @@ pub(crate) fn try_send_with_drop_tracking_sync(
             session_id, e
         );
 
-        if session.record_drop() {
+        #[cfg(feature = "metrics")]
+        metrics::counter!(
+            "clasp_signal_drops_total",
+            "type" => crate::session::signal_label(signal)
+        )
+        .increment(1);
+
+        if session.record_drop(signal) {
             let session = Arc::clone(session);
             let session_id = session_id.clone();
             let drops = session.drops_in_window();
@@ -273,6 +285,7 @@ pub(crate) fn broadcast_to_subscribers(
     data: &Bytes,
     sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
     exclude: &SessionId,
+    signal: clasp_core::SignalType,
 ) {
     // Collect handles in one DashMap pass, then release all shard locks.
     let targets: Vec<(SessionId, Arc<Session>)> = sessions
@@ -286,12 +299,12 @@ pub(crate) fn broadcast_to_subscribers(
         let data = data.clone();
         tokio::spawn(async move {
             for (session_id, session) in targets {
-                try_send_with_drop_tracking_sync(&session, data.clone(), &session_id);
+                try_send_with_drop_tracking_sync(&session, data.clone(), &session_id, signal);
             }
         });
     } else {
         for (session_id, session) in targets {
-            try_send_with_drop_tracking_sync(&session, data.clone(), &session_id);
+            try_send_with_drop_tracking_sync(&session, data.clone(), &session_id, signal);
         }
     }
 }
@@ -312,6 +325,7 @@ pub(crate) fn broadcast_to_subscriber_list(
     subscriber_ids: &[SessionId],
     sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
     exclude: Option<&SessionId>,
+    signal: clasp_core::SignalType,
 ) {
     // Collect Arc<Session> handles in one pass over the DashMap, then release locks.
     let targets: Vec<(SessionId, Arc<Session>)> = subscriber_ids
@@ -331,12 +345,12 @@ pub(crate) fn broadcast_to_subscriber_list(
         let data = data.clone();
         tokio::spawn(async move {
             for (session_id, session) in targets {
-                try_send_with_drop_tracking_sync(&session, data.clone(), &session_id);
+                try_send_with_drop_tracking_sync(&session, data.clone(), &session_id, signal);
             }
         });
     } else {
         for (session_id, session) in &targets {
-            try_send_with_drop_tracking_sync(session, data.clone(), session_id);
+            try_send_with_drop_tracking_sync(session, data.clone(), session_id, signal);
         }
     }
 }

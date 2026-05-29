@@ -135,7 +135,13 @@ pub(crate) async fn handle(
                 let broadcast_msg = Message::Set(updated_set);
 
                 if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                    broadcast_to_subscriber_list(&bytes, &subscribers, ctx.sessions, None);
+                    broadcast_to_subscriber_list(
+                        &bytes,
+                        &subscribers,
+                        ctx.sessions,
+                        None,
+                        SignalType::Param,
+                    );
                 }
             }
             Err(e) => {
@@ -151,7 +157,13 @@ pub(crate) async fn handle(
 
         let inner_msg = Message::Publish((*pub_msg).clone());
         if let Ok(bytes) = codec::encode(&inner_msg) {
-            broadcast_to_subscriber_list(&bytes, &subscribers, ctx.sessions, Some(&session.id));
+            broadcast_to_subscriber_list(
+                &bytes,
+                &subscribers,
+                ctx.sessions,
+                Some(&session.id),
+                pub_msg.signal.unwrap_or(SignalType::Event),
+            );
         }
     }
 

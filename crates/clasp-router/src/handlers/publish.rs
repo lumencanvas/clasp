@@ -111,7 +111,13 @@ pub(crate) async fn handle(
 
             let subscribers = ctx.subscriptions.find_subscribers(&pub_msg.address, None);
             if let Ok(bytes) = codec::encode(original_msg) {
-                broadcast_to_subscriber_list(&bytes, &subscribers, ctx.sessions, Some(&session.id));
+                broadcast_to_subscriber_list(
+                    &bytes,
+                    &subscribers,
+                    ctx.sessions,
+                    Some(&session.id),
+                    pub_msg.signal.unwrap_or(SignalType::Event),
+                );
             }
             return Some(MessageResult::None);
         }
@@ -136,6 +142,7 @@ pub(crate) async fn handle(
                                 &subscribers,
                                 ctx.sessions,
                                 Some(&session.id),
+                                signal_type.unwrap_or(SignalType::Event),
                             );
                         }
                     }
@@ -157,7 +164,13 @@ pub(crate) async fn handle(
     metrics::histogram!("clasp_broadcast_fanout").record(subscribers.len() as f64);
 
     if let Ok(bytes) = codec::encode(original_msg) {
-        broadcast_to_subscriber_list(&bytes, &subscribers, ctx.sessions, Some(&session.id));
+        broadcast_to_subscriber_list(
+            &bytes,
+            &subscribers,
+            ctx.sessions,
+            Some(&session.id),
+            signal_type.unwrap_or(SignalType::Event),
+        );
     }
 
     #[cfg(feature = "journal")]

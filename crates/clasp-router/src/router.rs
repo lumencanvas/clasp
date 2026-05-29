@@ -559,6 +559,7 @@ impl Router {
                                     sub_session.value(),
                                     bytes.clone(),
                                     &sub_session_id,
+                                    SignalType::Gesture,
                                 );
                             }
                         }
@@ -1209,7 +1210,10 @@ impl Router {
                                             }
                                             handlers::MessageResult::Broadcast(bytes, exclude) => {
                                                 handlers::broadcast_to_subscribers(
-                                                    &bytes, &sessions, &exclude,
+                                                    &bytes,
+                                                    &sessions,
+                                                    &exclude,
+                                                    SignalType::Event,
                                                 );
                                             }
                                             handlers::MessageResult::Disconnect => {
@@ -1340,6 +1344,7 @@ pub fn execute_rule_actions(
                                         sub_session.value(),
                                         bytes.clone(),
                                         &sub_session_id,
+                                        SignalType::Param,
                                     );
                                 }
                             }
@@ -1376,6 +1381,7 @@ pub fn execute_rule_actions(
                                 sub_session.value(),
                                 bytes.clone(),
                                 &sub_session_id,
+                                signal,
                             );
                         }
                     }
@@ -1412,6 +1418,7 @@ pub fn execute_rule_actions(
                                             sub_session.value(),
                                             bytes.clone(),
                                             &sub_session_id,
+                                            SignalType::Param,
                                         );
                                     }
                                 }

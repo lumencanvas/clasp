@@ -105,7 +105,13 @@ pub(crate) async fn handle(
             let broadcast_msg = Message::Set(updated_set);
 
             if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                broadcast_to_subscriber_list(&bytes, &subscribers, ctx.sessions, None);
+                broadcast_to_subscriber_list(
+                    &bytes,
+                    &subscribers,
+                    ctx.sessions,
+                    None,
+                    SignalType::Param,
+                );
             }
 
             #[cfg(feature = "rules")]

@@ -1,7 +1,7 @@
 //! Session management
 
 use bytes::Bytes;
-use clasp_core::{Action, Message, Scope, WelcomeMessage, PROTOCOL_VERSION};
+use clasp_core::{Action, Message, Scope, SignalType, WelcomeMessage, PROTOCOL_VERSION};
 use clasp_transport::TransportSender;
 use parking_lot::RwLock;
 use std::collections::HashSet;
@@ -17,6 +17,36 @@ pub type SessionId = String;
 const DROP_NOTIFICATION_THRESHOLD: u32 = 100; // Drops before notification
 const DROP_WINDOW_SECONDS: u64 = 10; // Time window for counting drops
 const DROP_NOTIFICATION_COOLDOWN_SECONDS: u64 = 10; // Min time between notifications
+
+/// Number of [`SignalType`] variants, sizing the per-type drop counter array.
+const SIGNAL_TYPE_COUNT: usize = 5;
+
+/// Stable index for a signal type into the per-type counter array.
+///
+/// Kept as an explicit match (not `as usize`) so reordering or extending the
+/// `SignalType` enum cannot silently shift counters into the wrong bucket.
+fn signal_index(signal: SignalType) -> usize {
+    match signal {
+        SignalType::Param => 0,
+        SignalType::Event => 1,
+        SignalType::Stream => 2,
+        SignalType::Gesture => 3,
+        SignalType::Timeline => 4,
+    }
+}
+
+/// Lowercase metric label for a signal type, matching the `clasp_messages_total`
+/// label convention. Only referenced when the `metrics` feature is enabled.
+#[cfg(feature = "metrics")]
+pub(crate) fn signal_label(signal: SignalType) -> &'static str {
+    match signal {
+        SignalType::Param => "param",
+        SignalType::Event => "event",
+        SignalType::Stream => "stream",
+        SignalType::Gesture => "gesture",
+        SignalType::Timeline => "timeline",
+    }
+}
 
 /// A connected client session
 pub struct Session {
@@ -54,6 +84,10 @@ pub struct Session {
     last_drop_notification: AtomicU64,
     /// Total drops since session started
     total_drops: AtomicU64,
+    /// Total drops since session started, partitioned by signal type. Indexed by
+    /// [`signal_index`]. Used by drop diagnostics and, later, by the per-type
+    /// drop policy (e.g. disconnecting a persistently slow Event consumer).
+    drops_by_type: [AtomicU64; SIGNAL_TYPE_COUNT],
     /// Whether this session is a federation peer (advertised "federation" feature in HELLO)
     #[cfg(feature = "federation")]
     federation_peer: bool,
@@ -128,6 +162,7 @@ impl Session {
             drop_window_start: AtomicU64::new(0),
             last_drop_notification: AtomicU64::new(0),
             total_drops: AtomicU64::new(0),
+            drops_by_type: std::array::from_fn(|_| AtomicU64::new(0)),
             #[cfg(feature = "federation")]
             federation_peer: is_federation_peer,
             #[cfg(feature = "federation")]
@@ -279,16 +314,18 @@ impl Session {
         self.messages_this_second.load(Ordering::Relaxed)
     }
 
-    /// Record a dropped message and check if notification is needed.
-    /// Returns true if a drop notification should be sent to the client.
-    pub fn record_drop(&self) -> bool {
+    /// Record a dropped message of the given signal type and check if a
+    /// notification is needed. Returns true if a drop notification should be
+    /// sent to the client.
+    pub fn record_drop(&self, signal: SignalType) -> bool {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
 
-        // Increment total drops
+        // Increment total drops, both overall and per signal type.
         self.total_drops.fetch_add(1, Ordering::Relaxed);
+        self.drops_by_type[signal_index(signal)].fetch_add(1, Ordering::Relaxed);
 
         // Check if we're in a new window
         let window_start = self.drop_window_start.load(Ordering::Relaxed);
@@ -322,6 +359,11 @@ impl Session {
     /// Get the drops in the current window
     pub fn drops_in_window(&self) -> u32 {
         self.drops_in_window.load(Ordering::Relaxed)
+    }
+
+    /// Get the total number of dropped messages of the given signal type.
+    pub fn drops_by_type(&self, signal: SignalType) -> u64 {
+        self.drops_by_type[signal_index(signal)].load(Ordering::Relaxed)
     }
 
     /// Check if this session is a federation peer
@@ -365,5 +407,32 @@ impl std::fmt::Debug for Session {
             .field("subject", &self.subject)
             .field("scopes", &self.scopes.len())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn record_drop_partitions_by_signal_type() {
+        let session = Session::stub(None);
+
+        for _ in 0..3 {
+            session.record_drop(SignalType::Event);
+        }
+        for _ in 0..2 {
+            session.record_drop(SignalType::Param);
+        }
+        session.record_drop(SignalType::Stream);
+
+        assert_eq!(session.drops_by_type(SignalType::Event), 3);
+        assert_eq!(session.drops_by_type(SignalType::Param), 2);
+        assert_eq!(session.drops_by_type(SignalType::Stream), 1);
+        assert_eq!(session.drops_by_type(SignalType::Gesture), 0);
+        assert_eq!(session.drops_by_type(SignalType::Timeline), 0);
+
+        // The per-type counters must sum to the overall total.
+        assert_eq!(session.total_drops(), 6);
     }
 }
