@@ -60,6 +60,7 @@ pub(crate) struct HandlerContext<'a> {
     pub write_validator: &'a Option<Arc<dyn WriteValidator>>,
     pub snapshot_filter: &'a Option<Arc<dyn SnapshotFilter>>,
     pub transforms: &'a Option<Arc<dyn SignalTransform>>,
+    pub signal_bus: &'a Arc<dyn clasp_bus::SignalBus>,
     #[cfg(feature = "rules")]
     pub rules_engine: &'a Option<Arc<parking_lot::Mutex<RulesEngine>>>,
 }
@@ -441,6 +442,39 @@ pub(crate) fn broadcast_to_subscriber_list(
     }
 }
 
+/// Fan a signal received from the cross-pod bus out to local subscribers via
+/// the normal path. Decodes the encoded message, matches it against local
+/// subscriptions, and delivers to matching sessions.
+///
+/// This does NOT publish back to the bus: the bus already dropped this pod's
+/// own echoed signals (origin filtering), and inbound delivery must not echo or
+/// it would loop. Only PUBLISH signals cross the bus today.
+pub(crate) fn deliver_inbound(
+    payload: &[u8],
+    subscriptions: &Arc<SubscriptionManager>,
+    sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
+) {
+    let Ok((msg, _frame)) = codec::decode(payload) else {
+        return;
+    };
+    let Message::Publish(pub_msg) = &msg else {
+        return;
+    };
+    let subscribers = subscriptions.find_subscribers(&pub_msg.address, pub_msg.signal);
+    if subscribers.is_empty() {
+        return;
+    }
+    let data = Bytes::copy_from_slice(payload);
+    broadcast_to_subscriber_list(
+        &data,
+        &subscribers,
+        sessions,
+        None,
+        pub_msg.signal.unwrap_or(clasp_core::SignalType::Event),
+        None,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,6 +517,121 @@ mod tests {
             "mock".to_string(),
             vec![],
         ))
+    }
+
+    /// A sender that records every send, so a fan-out test can assert which
+    /// sessions were reached.
+    struct RecordingSender {
+        recorded: std::sync::Arc<std::sync::Mutex<Vec<Bytes>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl TransportSender for RecordingSender {
+        async fn send(&self, data: Bytes) -> clasp_transport::Result<()> {
+            self.recorded.lock().unwrap().push(data);
+            Ok(())
+        }
+        fn try_send(&self, data: Bytes) -> clasp_transport::Result<()> {
+            self.recorded.lock().unwrap().push(data);
+            Ok(())
+        }
+        fn try_send_classified(
+            &self,
+            data: Bytes,
+            _policy: DropPolicy,
+            _key: Option<std::sync::Arc<str>>,
+        ) -> clasp_transport::Result<PushOutcome> {
+            self.recorded.lock().unwrap().push(data);
+            Ok(PushOutcome::Queued)
+        }
+        fn is_connected(&self) -> bool {
+            true
+        }
+        async fn close(&self) -> clasp_transport::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn recording_session(recorded: std::sync::Arc<std::sync::Mutex<Vec<Bytes>>>) -> Arc<Session> {
+        Arc::new(Session::new(
+            Arc::new(RecordingSender { recorded }),
+            "rec".to_string(),
+            vec![],
+        ))
+    }
+
+    #[test]
+    fn deliver_inbound_fans_out_to_matching_local_subscribers() {
+        use crate::subscription::{Subscription, SubscriptionManager};
+        use clasp_core::{PublishMessage, SubscribeOptions, Value};
+
+        let subscriptions = Arc::new(SubscriptionManager::new());
+        subscriptions.add(
+            Subscription::new(
+                1,
+                "s1".to_string(),
+                "/room/**",
+                vec![],
+                SubscribeOptions::default(),
+            )
+            .unwrap(),
+        );
+        subscriptions.add(
+            Subscription::new(
+                1,
+                "s2".to_string(),
+                "/other/**",
+                vec![],
+                SubscribeOptions::default(),
+            )
+            .unwrap(),
+        );
+
+        let sessions: Arc<DashMap<SessionId, Arc<Session>>> = Arc::new(DashMap::new());
+        let rec1 = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let rec2 = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        sessions.insert("s1".to_string(), recording_session(rec1.clone()));
+        sessions.insert("s2".to_string(), recording_session(rec2.clone()));
+
+        let pub_msg = PublishMessage {
+            address: "/room/42".to_string(),
+            signal: Some(SignalType::Event),
+            value: Some(Value::Int(7)),
+            payload: None,
+            samples: None,
+            rate: None,
+            id: None,
+            phase: None,
+            timestamp: None,
+            timeline: None,
+        };
+        let payload = codec::encode(&Message::Publish(pub_msg)).unwrap();
+
+        deliver_inbound(&payload, &subscriptions, &sessions);
+
+        assert_eq!(
+            rec1.lock().unwrap().len(),
+            1,
+            "the matching subscriber receives the inbound signal"
+        );
+        assert!(
+            rec2.lock().unwrap().is_empty(),
+            "a non-matching subscriber is not delivered to"
+        );
+    }
+
+    #[test]
+    fn deliver_inbound_ignores_non_publish_and_garbage() {
+        use crate::subscription::SubscriptionManager;
+
+        let subscriptions = Arc::new(SubscriptionManager::new());
+        let sessions: Arc<DashMap<SessionId, Arc<Session>>> = Arc::new(DashMap::new());
+
+        // Garbage bytes: decode fails, no panic, no-op.
+        deliver_inbound(b"\xff\xff not a frame", &subscriptions, &sessions);
+        // A non-PUBLISH message is ignored.
+        let ping = codec::encode(&Message::Ping).unwrap();
+        deliver_inbound(&ping, &subscriptions, &sessions);
     }
 
     #[test]

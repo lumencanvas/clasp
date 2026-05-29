@@ -105,6 +105,7 @@ pub mod subscription;
 #[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
 pub mod adapters;
 
+pub use clasp_bus::{InboundSignal, LocalSignalBus, SignalBus};
 #[cfg(feature = "defra-state")]
 pub use clasp_state_defra::DefraStateConfig;
 pub use error::{Result, RouterError};

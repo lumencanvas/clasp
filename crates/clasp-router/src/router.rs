@@ -323,6 +323,10 @@ pub struct Router {
     snapshot_filter: Option<Arc<dyn SnapshotFilter>>,
     /// Signal transform pipeline for SET values
     transforms: Option<Arc<dyn SignalTransform>>,
+    /// Cross-pod signal bus. Defaults to the in-process `LocalSignalBus` (a
+    /// no-op), so a single node behaves exactly as before; `with_signal_bus`
+    /// swaps in a real backend (NATS) for the symmetric cluster.
+    signal_bus: Arc<dyn clasp_bus::SignalBus>,
     /// Rules engine for server-side automation
     #[cfg(feature = "rules")]
     rules_engine: Option<Arc<parking_lot::Mutex<RulesEngine>>>,
@@ -356,6 +360,7 @@ impl Router {
             write_validator: None,
             snapshot_filter: None,
             transforms: None,
+            signal_bus: Arc::new(clasp_bus::LocalSignalBus::new()),
             #[cfg(feature = "rules")]
             rules_engine: None,
         }
@@ -398,6 +403,30 @@ impl Router {
     /// Used by LensVM to apply WASM transforms on the router's hot path.
     pub fn with_transforms(mut self, transforms: Arc<dyn SignalTransform>) -> Self {
         self.transforms = Some(transforms);
+        self
+    }
+
+    /// Use a cross-pod signal bus (e.g. NATS) for real-time signal delivery
+    /// between router pods, replacing the in-process default.
+    ///
+    /// Spawns a background task that fans signals received from the bus out to
+    /// local subscribers via the normal delivery path (without re-publishing).
+    /// `inbound` is the receiver returned alongside the bus by its constructor
+    /// (e.g. `NatsSignalBus::connect`). Must be called within a Tokio runtime.
+    pub fn with_signal_bus(
+        mut self,
+        bus: Arc<dyn clasp_bus::SignalBus>,
+        mut inbound: tokio::sync::mpsc::Receiver<clasp_bus::InboundSignal>,
+    ) -> Self {
+        self.signal_bus = bus;
+        let subscriptions = Arc::clone(&self.subscriptions);
+        let sessions = Arc::clone(&self.sessions);
+        tokio::spawn(async move {
+            while let Some(signal) = inbound.recv().await {
+                handlers::deliver_inbound(&signal.payload, &subscriptions, &sessions);
+            }
+            tracing::debug!("Signal bus inbound fan-out task stopped");
+        });
         self
     }
 
@@ -1031,6 +1060,7 @@ impl Router {
             write_validator: self.write_validator.clone(),
             snapshot_filter: self.snapshot_filter.clone(),
             transforms: self.transforms.clone(),
+            signal_bus: Arc::clone(&self.signal_bus),
             #[cfg(feature = "rules")]
             rules_engine: self.rules_engine.clone(),
         }
@@ -1064,6 +1094,7 @@ impl Router {
         let write_validator = self.write_validator.clone();
         let snapshot_filter = self.snapshot_filter.clone();
         let transforms = self.transforms.clone();
+        let signal_bus = Arc::clone(&self.signal_bus);
         #[cfg(feature = "rules")]
         let rules_engine = self.rules_engine.clone();
 
@@ -1145,6 +1176,7 @@ impl Router {
                         write_validator: &write_validator,
                         snapshot_filter: &snapshot_filter,
                         transforms: &transforms,
+                        signal_bus: &signal_bus,
                         #[cfg(feature = "rules")]
                         rules_engine: &rules_engine,
                     };
@@ -1234,6 +1266,7 @@ impl Router {
                                         write_validator: &write_validator,
                                         snapshot_filter: &snapshot_filter,
                                         transforms: &transforms,
+                                        signal_bus: &signal_bus,
                                         #[cfg(feature = "rules")]
                                         rules_engine: &rules_engine,
                                     };

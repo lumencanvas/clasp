@@ -39,10 +39,15 @@ metrics = ["dep:metrics"]
 # Optional and native-only: the default build links no DefraDB code and stays
 # WASM-compatible.
 defra-state = ["dep:clasp-state-defra"]
+# NATS cross-pod signal bus (scaling plan Phase 3). Enables the NATS backend in
+# clasp-bus; the default build uses the in-process LocalSignalBus and links no
+# NATS code.
+nats = ["clasp-bus/nats"]
 
 [dependencies]
 clasp-core = { workspace = true }
 clasp-transport = { workspace = true }
+clasp-bus = { workspace = true }
 clasp-journal = { workspace = true, optional = true }
 clasp-rules = { workspace = true, optional = true }
 clasp-state-defra = { workspace = true, optional = true }
