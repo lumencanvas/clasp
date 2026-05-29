@@ -44,6 +44,13 @@ services:
     volumes:
       - /var/lib/clasp:/data
     restart: unless-stopped
+    # Raise the file-descriptor limit so the relay is not capped near 1000
+    # connections by the default soft limit. See deploy/relay/README.md
+    # (Scaling and production tuning).
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
 
   {{METRICS_SERVICE}}
 

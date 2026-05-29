@@ -192,6 +192,76 @@ When multiple protocols are enabled, they share the same router state:
 |----------|-------------|
 | `RUST_LOG` | Log level: error, warn, info, debug, trace |
 
+## Scaling and production tuning
+
+A single tuned relay handles low thousands to low tens of thousands of
+well-behaved WebSocket connections. The binary alone does not get you there: an
+untuned host caps out near 1000 connections on file descriptors regardless of
+the code. State these tuning assumptions next to any capacity figure you publish.
+
+### File descriptors (the first ceiling)
+
+Every connection consumes a file descriptor. The default soft limit (often 1024)
+caps you near 1000 connections.
+
+- systemd unit: `LimitNOFILE=1048576`
+- shell: `ulimit -n 1048576`
+- Docker Compose: `ulimits: { nofile: { soft: 1048576, hard: 1048576 } }`
+
+### Listen backlog
+
+Raise `net.core.somaxconn` to meet or exceed your expected accept burst so the
+listen backlog is not the bottleneck during connection storms (connection churn,
+not idle count, is the real CPU cost at scale).
+
+### Socket buffers (the dominant per-connection memory cost)
+
+Per-socket send and receive buffers dominate memory at scale, so this trades RAM
+for connection count. For many small-message connections, size them down rather
+than up: `net.core.rmem_max`, `net.core.wmem_max`, `net.ipv4.tcp_rmem`,
+`net.ipv4.tcp_wmem`.
+
+### Conntrack (only behind NAT or a stateful firewall)
+
+Raise `net.netfilter.nf_conntrack_max` only if conntrack is in the path;
+otherwise it is a non-issue. A server accepting inbound on one port is not
+ephemeral-port-limited by connection count (the ~64K limit is per
+client-IP/server-port pair, not per server).
+
+Example `/etc/sysctl.d/99-clasp.conf`:
+
+```
+net.core.somaxconn = 4096
+net.core.rmem_max = 262144
+net.core.wmem_max = 262144
+```
+
+## Backpressure and limits
+
+The relay applies per-connection backpressure so one slow consumer cannot stall
+the others. This is transparent on upgrade.
+
+- **Message size.** WebSocket messages are bounded (16 MiB default, configurable).
+  An oversized message is rejected with a defined error and the connection is
+  closed, not silently dropped.
+- **Outbound queue and drop policy.** Each connection has a bounded outbound
+  queue (256 by default). When it fills, behavior depends on signal type:
+  - Parameters coalesce to their latest value per address. You never lose the
+    current value, only superseded intermediates.
+  - Streams, gestures, and timelines drop the oldest queued message to keep the
+    real-time tail.
+  - Events are never silently coalesced. A persistently slow event consumer is
+    disconnected with a 503 reason so it reconnects and resyncs rather than
+    leaking events.
+- **Low latency.** TCP_NODELAY is set on all connections.
+- **Graceful shutdown.** On stop the relay stops accepting and closes
+  connections cleanly, draining queued writes.
+
+Two behavior changes to note when upgrading: the effective WebSocket message
+limit is 16 MiB (previously the unbounded tungstenite default), and a consumer
+dropping a sustained flood of events is now disconnected rather than left to leak
+events indefinitely.
+
 ## Security
 
 ### Authentication
