@@ -176,15 +176,13 @@ pub(crate) async fn handle(
         );
 
         // Cross-pod fan-out: forward to other pods with interest. Skipped
-        // entirely for the in-process default bus (is_local), so a single node
-        // is unaffected. The receiving pod re-matches against its local trie.
-        if !ctx.signal_bus.is_local() {
-            if let Ok(address) = clasp_core::address::Address::parse(&pub_msg.address) {
-                let subject = clasp_bus::publish_subject(clasp_bus::DEFAULT_SUBJECT_ROOT, &address);
-                if let Err(e) = ctx.signal_bus.publish(&subject, bytes.to_vec()).await {
-                    warn!("Signal bus publish to {} failed: {}", pub_msg.address, e);
-                }
-            }
+        // entirely for the in-process default bus (is_active is false), so a
+        // single node is unaffected. The receiving pod re-matches against its
+        // local trie.
+        if ctx.bus_interest.is_active() {
+            ctx.bus_interest
+                .publish(&pub_msg.address, bytes.to_vec())
+                .await;
         }
     }
 

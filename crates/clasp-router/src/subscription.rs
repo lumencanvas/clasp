@@ -360,11 +360,19 @@ impl SubscriptionManager {
         }
     }
 
-    /// Remove all subscriptions for a session
-    pub fn remove_session(&self, session_id: &SessionId) {
+    /// Remove all subscriptions for a session, returning their patterns (used to
+    /// release the session's cross-pod bus interest).
+    pub fn remove_session(&self, session_id: &SessionId) -> Vec<String> {
         let mut inner = self.inner.write();
+        let patterns: Vec<String> = inner
+            .subscriptions
+            .iter()
+            .filter(|((sid, _), _)| sid == session_id)
+            .map(|(_, sub)| sub.pattern.address().as_str().to_string())
+            .collect();
         inner.subscriptions.retain(|k, _| k.0 != *session_id);
         inner.root.remove_session(session_id);
+        patterns
     }
 
     /// Find all sessions subscribed to an address

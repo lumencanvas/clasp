@@ -61,6 +61,9 @@ pub(crate) async fn handle_subscribe(
         Ok(subscription) => {
             ctx.subscriptions.add(subscription);
             session.add_subscription(sub.id);
+            // Register cross-pod interest so signals matching this pattern from
+            // other pods reach us (no-op on the in-process default bus).
+            ctx.bus_interest.add_pattern(&sub.pattern).await;
             #[cfg(feature = "metrics")]
             metrics::gauge!("clasp_subscriptions_active").increment(1.0);
             debug!("Session {} subscribed to {}", session.id, sub.pattern);
@@ -94,7 +97,12 @@ pub(crate) async fn handle_unsubscribe(
     ctx: &HandlerContext<'_>,
 ) -> Option<MessageResult> {
     let session = ctx.session.as_ref()?;
-    ctx.subscriptions.remove(&session.id, unsub.id);
+    if let Some(removed) = ctx.subscriptions.remove(&session.id, unsub.id) {
+        // Release cross-pod interest for this pattern (no-op on the default bus).
+        ctx.bus_interest
+            .remove_pattern(removed.pattern.address().as_str())
+            .await;
+    }
     session.remove_subscription(unsub.id);
     #[cfg(feature = "metrics")]
     metrics::gauge!("clasp_subscriptions_active").decrement(1.0);

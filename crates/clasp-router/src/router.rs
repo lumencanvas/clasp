@@ -323,10 +323,11 @@ pub struct Router {
     snapshot_filter: Option<Arc<dyn SnapshotFilter>>,
     /// Signal transform pipeline for SET values
     transforms: Option<Arc<dyn SignalTransform>>,
-    /// Cross-pod signal bus. Defaults to the in-process `LocalSignalBus` (a
-    /// no-op), so a single node behaves exactly as before; `with_signal_bus`
-    /// swaps in a real backend (NATS) for the symmetric cluster.
-    signal_bus: Arc<dyn clasp_bus::SignalBus>,
+    /// Cross-pod signal bus plus its subject-interest reference counts.
+    /// Defaults to the in-process `LocalSignalBus` (a no-op), so a single node
+    /// behaves exactly as before; `with_signal_bus` swaps in a real backend
+    /// (NATS) for the symmetric cluster.
+    bus_interest: Arc<crate::bus_interest::BusInterest>,
     /// Rules engine for server-side automation
     #[cfg(feature = "rules")]
     rules_engine: Option<Arc<parking_lot::Mutex<RulesEngine>>>,
@@ -360,7 +361,9 @@ impl Router {
             write_validator: None,
             snapshot_filter: None,
             transforms: None,
-            signal_bus: Arc::new(clasp_bus::LocalSignalBus::new()),
+            bus_interest: Arc::new(crate::bus_interest::BusInterest::new(Arc::new(
+                clasp_bus::LocalSignalBus::new(),
+            ))),
             #[cfg(feature = "rules")]
             rules_engine: None,
         }
@@ -418,12 +421,29 @@ impl Router {
         bus: Arc<dyn clasp_bus::SignalBus>,
         mut inbound: tokio::sync::mpsc::Receiver<clasp_bus::InboundSignal>,
     ) -> Self {
-        self.signal_bus = bus;
+        self.bus_interest = Arc::new(crate::bus_interest::BusInterest::new(bus));
         let subscriptions = Arc::clone(&self.subscriptions);
         let sessions = Arc::clone(&self.sessions);
+        let mut shutdown_rx = self.shutdown.subscribe();
         tokio::spawn(async move {
-            while let Some(signal) = inbound.recv().await {
-                handlers::deliver_inbound(&signal.payload, &subscriptions, &sessions);
+            loop {
+                tokio::select! {
+                    changed = shutdown_rx.changed() => {
+                        // Router shut down (signalled true) or dropped (sender
+                        // gone, changed() errors); stop and release our handles.
+                        if changed.is_err() || *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    signal = inbound.recv() => {
+                        match signal {
+                            Some(signal) => {
+                                handlers::deliver_inbound(&signal.payload, &subscriptions, &sessions)
+                            }
+                            None => break, // bus dropped, channel closed
+                        }
+                    }
+                }
             }
             tracing::debug!("Signal bus inbound fan-out task stopped");
         });
@@ -649,6 +669,7 @@ impl Router {
     fn start_session_cleanup_task(&self) {
         let sessions = Arc::clone(&self.sessions);
         let subscriptions = Arc::clone(&self.subscriptions);
+        let bus_interest = Arc::clone(&self.bus_interest);
         let running = Arc::clone(&self.running);
         let timeout_secs = self.config.session_timeout;
 
@@ -678,7 +699,9 @@ impl Router {
                             id,
                             session.idle_duration()
                         );
-                        subscriptions.remove_session(&id);
+                        for pattern in subscriptions.remove_session(&id) {
+                            bus_interest.remove_pattern(&pattern).await;
+                        }
                     }
                 }
             }
@@ -1060,7 +1083,7 @@ impl Router {
             write_validator: self.write_validator.clone(),
             snapshot_filter: self.snapshot_filter.clone(),
             transforms: self.transforms.clone(),
-            signal_bus: Arc::clone(&self.signal_bus),
+            bus_interest: Arc::clone(&self.bus_interest),
             #[cfg(feature = "rules")]
             rules_engine: self.rules_engine.clone(),
         }
@@ -1094,7 +1117,7 @@ impl Router {
         let write_validator = self.write_validator.clone();
         let snapshot_filter = self.snapshot_filter.clone();
         let transforms = self.transforms.clone();
-        let signal_bus = Arc::clone(&self.signal_bus);
+        let bus_interest = Arc::clone(&self.bus_interest);
         #[cfg(feature = "rules")]
         let rules_engine = self.rules_engine.clone();
 
@@ -1176,7 +1199,7 @@ impl Router {
                         write_validator: &write_validator,
                         snapshot_filter: &snapshot_filter,
                         transforms: &transforms,
-                        signal_bus: &signal_bus,
+                        bus_interest: &bus_interest,
                         #[cfg(feature = "rules")]
                         rules_engine: &rules_engine,
                     };
@@ -1266,7 +1289,7 @@ impl Router {
                                         write_validator: &write_validator,
                                         snapshot_filter: &snapshot_filter,
                                         transforms: &transforms,
-                                        signal_bus: &signal_bus,
+                                        bus_interest: &bus_interest,
                                         #[cfg(feature = "rules")]
                                         rules_engine: &rules_engine,
                                     };
@@ -1334,7 +1357,9 @@ impl Router {
                 if let Some(s) = session {
                     info!("Removing session {}", s.id);
                     sessions.remove(&s.id);
-                    subscriptions.remove_session(&s.id);
+                    for pattern in subscriptions.remove_session(&s.id) {
+                        bus_interest.remove_pattern(&pattern).await;
+                    }
                     p2p_capabilities.unregister(&s.id);
                     #[cfg(feature = "metrics")]
                     metrics::gauge!("clasp_sessions_active").decrement(1.0);

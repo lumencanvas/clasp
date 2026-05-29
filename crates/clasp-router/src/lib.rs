@@ -89,6 +89,7 @@
 //! - [`gesture`] - Gesture move coalescing for bandwidth optimization
 //! - [`error`] - Error types
 
+mod bus_interest;
 pub mod error;
 pub mod gesture;
 pub mod handlers;

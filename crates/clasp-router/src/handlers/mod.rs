@@ -60,7 +60,7 @@ pub(crate) struct HandlerContext<'a> {
     pub write_validator: &'a Option<Arc<dyn WriteValidator>>,
     pub snapshot_filter: &'a Option<Arc<dyn SnapshotFilter>>,
     pub transforms: &'a Option<Arc<dyn SignalTransform>>,
-    pub signal_bus: &'a Arc<dyn clasp_bus::SignalBus>,
+    pub bus_interest: &'a Arc<crate::bus_interest::BusInterest>,
     #[cfg(feature = "rules")]
     pub rules_engine: &'a Option<Arc<parking_lot::Mutex<RulesEngine>>>,
 }
