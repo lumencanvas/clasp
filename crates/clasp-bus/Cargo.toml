@@ -1,0 +1,16 @@
+[package]
+name = "clasp-bus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Signal bus abstraction for CLASP: in-process by default, NATS for cross-pod fanout"
+
+[features]
+default = []
+# NATS-backed cross-pod signal bus (scaling plan Phase 3). Optional and
+# native-only; the default build is dependency-free and WASM-compatible.
+nats = []
+
+[dependencies]
+clasp-core = { workspace = true }
