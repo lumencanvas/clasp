@@ -61,10 +61,54 @@ impl RouterStateConfig {
 /// Listener callback type
 type ListenerFn = Box<dyn Fn(&str, &Value) + Send + Sync>;
 
+/// Number of parameter store shards. Each shard is an independent `StateStore`
+/// behind its own lock, so concurrent SETs to different addresses do not
+/// serialize through a single global writer lock. Power of two for masking.
+const STATE_SHARD_COUNT: usize = 16;
+
+/// Address-sharded parameter store. Replaces a single global write lock with
+/// `STATE_SHARD_COUNT` independent `StateStore`s keyed by address hash.
+/// Revisions are per-parameter, so there is no cross-shard invariant to keep:
+/// an address always maps to the same shard, and that shard owns its params'
+/// revision and TTL state in full.
+struct ShardedParams {
+    shards: Box<[RwLock<StateStore>]>,
+}
+
+impl ShardedParams {
+    fn new(config: StateStoreConfig) -> Self {
+        // Divide the capacity limit across shards so the aggregate limit is
+        // preserved rather than multiplied by the shard count.
+        let per_shard = StateStoreConfig {
+            max_params: config
+                .max_params
+                .map(|m| m.div_ceil(STATE_SHARD_COUNT).max(1)),
+            ..config
+        };
+        let shards = (0..STATE_SHARD_COUNT)
+            .map(|_| RwLock::new(StateStore::with_config(per_shard.clone())))
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        Self { shards }
+    }
+
+    /// Select the shard owning `address` via an FNV-1a hash masked to the
+    /// (power-of-two) shard count.
+    #[inline]
+    fn shard(&self, address: &str) -> &RwLock<StateStore> {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in address.as_bytes() {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        &self.shards[(hash as usize) & (STATE_SHARD_COUNT - 1)]
+    }
+}
+
 /// Global router state
 pub struct RouterState {
-    /// Parameter state store
-    params: RwLock<StateStore>,
+    /// Parameter state store, sharded by address to avoid a global write lock
+    params: ShardedParams,
     /// Change listeners (for reactive updates)
     listeners: DashMap<String, Vec<ListenerFn>>,
     /// Signal registry (announced signals from clients) with timestamps
@@ -84,7 +128,7 @@ impl RouterState {
     /// Create with specific configuration
     pub fn with_config(config: RouterStateConfig) -> Self {
         Self {
-            params: RwLock::new(StateStore::with_config(config.param_config.clone())),
+            params: ShardedParams::new(config.param_config.clone()),
             listeners: DashMap::new(),
             signals: DashMap::new(),
             config,
@@ -156,14 +200,22 @@ impl RouterState {
     /// Remove stale params using the configured TTL
     /// Returns the number of params removed
     pub fn cleanup_stale_params(&self, ttl: Duration) -> usize {
-        self.params.write().cleanup_stale(ttl)
+        self.params
+            .shards
+            .iter()
+            .map(|s| s.write().cleanup_stale(ttl))
+            .sum()
     }
 
     /// Run all cleanup operations using configured TTLs
     /// Returns (params_removed, signals_removed)
     pub fn cleanup_stale(&self) -> (usize, usize) {
         let params_removed = if let Some(ttl) = self.config.param_config.param_ttl {
-            self.params.write().cleanup_stale(ttl)
+            self.params
+                .shards
+                .iter()
+                .map(|s| s.write().cleanup_stale(ttl))
+                .sum()
         } else {
             0
         };
@@ -179,12 +231,16 @@ impl RouterState {
 
     /// Get a parameter value
     pub fn get(&self, address: &str) -> Option<Value> {
-        self.params.read().get_value(address).cloned()
+        self.params
+            .shard(address)
+            .read()
+            .get_value(address)
+            .cloned()
     }
 
     /// Get full parameter state
     pub fn get_state(&self, address: &str) -> Option<ParamState> {
-        self.params.read().get(address).cloned()
+        self.params.shard(address).read().get(address).cloned()
     }
 
     /// Set a parameter value
@@ -199,10 +255,15 @@ impl RouterState {
         unlock: bool,
         ttl: Option<clasp_core::Ttl>,
     ) -> Result<u64, UpdateError> {
-        let result =
-            self.params
-                .write()
-                .set(address, value.clone(), writer, revision, lock, unlock, ttl)?;
+        let result = self.params.shard(address).write().set(
+            address,
+            value.clone(),
+            writer,
+            revision,
+            lock,
+            unlock,
+            ttl,
+        )?;
 
         // Notify listeners
         if let Some(listeners) = self.listeners.get(address) {
@@ -272,10 +333,15 @@ impl RouterState {
     /// Get all parameters matching a pattern
     pub fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)> {
         self.params
-            .read()
-            .get_matching(pattern)
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v.clone()))
+            .shards
+            .iter()
+            .flat_map(|s| {
+                s.read()
+                    .get_matching(pattern)
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect::<Vec<_>>()
+            })
             .collect()
     }
 
@@ -389,17 +455,19 @@ impl RouterState {
 
     /// Number of parameters
     pub fn len(&self) -> usize {
-        self.params.read().len()
+        self.params.shards.iter().map(|s| s.read().len()).sum()
     }
 
     /// Check if empty
     pub fn is_empty(&self) -> bool {
-        self.params.read().is_empty()
+        self.params.shards.iter().all(|s| s.read().is_empty())
     }
 
     /// Clear all state
     pub fn clear(&self) {
-        self.params.write().clear();
+        for shard in self.params.shards.iter() {
+            shard.write().clear();
+        }
     }
 }
 
@@ -412,6 +480,97 @@ impl Default for RouterState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+
+    #[test]
+    fn test_sharded_params_distinct_addresses() {
+        // Many distinct addresses written concurrently must all land, and the
+        // aggregate count across shards must equal the number written.
+        let state = Arc::new(RouterState::new());
+        const WRITERS: usize = 8;
+        const PER_WRITER: usize = 500;
+
+        let handles: Vec<_> = (0..WRITERS)
+            .map(|w| {
+                let state = Arc::clone(&state);
+                thread::spawn(move || {
+                    for i in 0..PER_WRITER {
+                        let addr = format!("/w{}/addr{}", w, i);
+                        state
+                            .set(
+                                &addr,
+                                Value::Int(i as i64),
+                                &format!("session{}", w),
+                                None,
+                                false,
+                                false,
+                                None,
+                            )
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        assert_eq!(state.len(), WRITERS * PER_WRITER);
+        // Spot-check values across the shard space.
+        assert_eq!(state.get("/w0/addr0"), Some(Value::Int(0)));
+        assert_eq!(state.get("/w7/addr499"), Some(Value::Int(499)));
+        // A full snapshot must see every param regardless of shard.
+        assert_eq!(state.full_snapshot().params.len(), WRITERS * PER_WRITER);
+    }
+
+    #[test]
+    fn test_sharded_params_same_address_lww() {
+        // Concurrent writes to the SAME address (same shard) must serialize to
+        // a consistent final state with a monotonic revision.
+        let state = Arc::new(RouterState::new());
+        let accepted = Arc::new(AtomicU64::new(0));
+        const WRITERS: usize = 8;
+        const PER_WRITER: usize = 200;
+
+        let handles: Vec<_> = (0..WRITERS)
+            .map(|w| {
+                let state = Arc::clone(&state);
+                let accepted = Arc::clone(&accepted);
+                thread::spawn(move || {
+                    for i in 0..PER_WRITER {
+                        // No optimistic lock: last-writer-wins. Tally accepted
+                        // writes rather than assuming all succeed.
+                        if state
+                            .set(
+                                "/contended",
+                                Value::Int(i as i64),
+                                &format!("session{}", w),
+                                None,
+                                false,
+                                false,
+                                None,
+                            )
+                            .is_ok()
+                        {
+                            accepted.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        // One address routes to one shard, so exactly one param exists, and its
+        // revision must equal the number of accepted writes: no lost updates and
+        // no double counting across the shard lock.
+        assert_eq!(state.len(), 1);
+        let st = state.get_state("/contended").unwrap();
+        assert_eq!(st.revision, accepted.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn test_basic_state() {
