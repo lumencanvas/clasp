@@ -27,7 +27,7 @@ use crate::{
     gesture::GestureRegistry,
     p2p::P2PCapabilities,
     router::{RouterConfig, SignalTransform, SnapshotFilter, WriteValidator},
-    session::{Session, SessionId},
+    session::{DropOutcome, Session, SessionId},
     state::RouterState,
     subscription::SubscriptionManager,
 };
@@ -246,31 +246,61 @@ pub(crate) fn try_send_with_drop_tracking_sync(
         )
         .increment(1);
 
-        if session.record_drop(signal) {
-            let session = Arc::clone(session);
-            let session_id = session_id.clone();
-            let drops = session.drops_in_window();
-            tokio::spawn(async move {
-                let error = Message::Error(ErrorMessage {
-                    code: 503,
-                    message: format!(
-                        "Buffer overflow: messages being dropped ({} drops in last 10 seconds)",
-                        drops
-                    ),
-                    address: None,
-                    correlation_id: None,
-                });
-                if let Ok(error_bytes) = codec::encode(&error) {
-                    if let Err(e) = session.send(error_bytes).await {
-                        warn!("Failed to send drop notification to {}: {}", session_id, e);
-                    } else {
-                        info!(
-                            "Sent buffer overflow notification to session {} ({} drops)",
-                            session_id, drops
-                        );
+        match session.record_drop(signal) {
+            DropOutcome::Notify => {
+                let session = Arc::clone(session);
+                let session_id = session_id.clone();
+                let drops = session.drops_in_window();
+                tokio::spawn(async move {
+                    let error = Message::Error(ErrorMessage {
+                        code: 503,
+                        message: format!(
+                            "Buffer overflow: messages being dropped ({} drops in last 10 seconds)",
+                            drops
+                        ),
+                        address: None,
+                        correlation_id: None,
+                    });
+                    if let Ok(error_bytes) = codec::encode(&error) {
+                        if let Err(e) = session.send(error_bytes).await {
+                            warn!("Failed to send drop notification to {}: {}", session_id, e);
+                        } else {
+                            info!(
+                                "Sent buffer overflow notification to session {} ({} drops)",
+                                session_id, drops
+                            );
+                        }
                     }
-                }
-            });
+                });
+            }
+            DropOutcome::Disconnect => {
+                // Persistently slow Event consumer: tell it why, then close the
+                // connection so it can reconnect and resync instead of leaking
+                // events indefinitely.
+                let session = Arc::clone(session);
+                let session_id = session_id.clone();
+                let dropped = session.drops_by_type(clasp_core::SignalType::Event);
+                warn!(
+                    "Disconnecting session {}: persistently slow Event consumer ({} events dropped)",
+                    session_id, dropped
+                );
+                #[cfg(feature = "metrics")]
+                metrics::counter!("clasp_slow_consumer_disconnects_total").increment(1);
+                tokio::spawn(async move {
+                    let error = Message::Error(ErrorMessage {
+                        code: 503,
+                        message: "Disconnected: too many events dropped. Reconnect to resync."
+                            .to_string(),
+                        address: None,
+                        correlation_id: None,
+                    });
+                    if let Ok(error_bytes) = codec::encode(&error) {
+                        let _ = session.send(error_bytes).await;
+                    }
+                    let _ = session.close().await;
+                });
+            }
+            DropOutcome::Silent => {}
         }
     }
 }

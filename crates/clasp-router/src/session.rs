@@ -5,7 +5,7 @@ use clasp_core::{Action, Message, Scope, SignalType, WelcomeMessage, PROTOCOL_VE
 use clasp_transport::TransportSender;
 use parking_lot::RwLock;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use uuid::Uuid;
@@ -17,6 +17,26 @@ pub type SessionId = String;
 const DROP_NOTIFICATION_THRESHOLD: u32 = 100; // Drops before notification
 const DROP_WINDOW_SECONDS: u64 = 10; // Time window for counting drops
 const DROP_NOTIFICATION_COOLDOWN_SECONDS: u64 = 10; // Min time between notifications
+
+/// Number of dropped Event signals within one drop window that marks a consumer
+/// as persistently slow and triggers a disconnect. Events are discrete triggers
+/// that must not be silently lost, so a consumer shedding this many in a single
+/// window is disconnected (with a reason) rather than leaking events forever; it
+/// can reconnect and resync. Deliberately high so transient bursts do not trip
+/// it. Conservative starting value; not yet configurable.
+const EVENT_DROP_DISCONNECT_THRESHOLD: u32 = 1000;
+
+/// Action the caller should take after recording a dropped message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropOutcome {
+    /// Drop recorded; no further action.
+    Silent,
+    /// Notify the client that messages are being dropped (503 overflow).
+    Notify,
+    /// The consumer is persistently dropping Events; disconnect it. Returned at
+    /// most once per session so the connection is torn down a single time.
+    Disconnect,
+}
 
 /// Number of [`SignalType`] variants, sizing the per-type drop counter array.
 const SIGNAL_TYPE_COUNT: usize = 5;
@@ -85,9 +105,14 @@ pub struct Session {
     /// Total drops since session started
     total_drops: AtomicU64,
     /// Total drops since session started, partitioned by signal type. Indexed by
-    /// [`signal_index`]. Used by drop diagnostics and, later, by the per-type
-    /// drop policy (e.g. disconnecting a persistently slow Event consumer).
+    /// [`signal_index`]. Used by drop diagnostics and the per-type drop policy.
     drops_by_type: [AtomicU64; SIGNAL_TYPE_COUNT],
+    /// Dropped Event signals in the current drop window. Resets with the window
+    /// and drives the slow-consumer disconnect escalation.
+    event_drops_in_window: AtomicU32,
+    /// Set once a disconnect has been initiated for this session so the teardown
+    /// is triggered a single time even as more drops arrive concurrently.
+    disconnect_initiated: AtomicBool,
     /// Whether this session is a federation peer (advertised "federation" feature in HELLO)
     #[cfg(feature = "federation")]
     federation_peer: bool,
@@ -163,6 +188,8 @@ impl Session {
             last_drop_notification: AtomicU64::new(0),
             total_drops: AtomicU64::new(0),
             drops_by_type: std::array::from_fn(|_| AtomicU64::new(0)),
+            event_drops_in_window: AtomicU32::new(0),
+            disconnect_initiated: AtomicBool::new(false),
             #[cfg(feature = "federation")]
             federation_peer: is_federation_peer,
             #[cfg(feature = "federation")]
@@ -273,6 +300,14 @@ impl Session {
         self.sender.is_connected()
     }
 
+    /// Close the transport for this session. Queues a transport-level close so
+    /// the client observes a clean shutdown; the connection's read loop then
+    /// tears down and removes the session. Used to disconnect a persistently
+    /// slow consumer.
+    pub async fn close(&self) -> Result<(), clasp_transport::TransportError> {
+        self.sender.close().await
+    }
+
     /// Touch to update last activity
     pub fn touch(&self) {
         *self.last_activity.write() = Instant::now();
@@ -314,10 +349,10 @@ impl Session {
         self.messages_this_second.load(Ordering::Relaxed)
     }
 
-    /// Record a dropped message of the given signal type and check if a
-    /// notification is needed. Returns true if a drop notification should be
-    /// sent to the client.
-    pub fn record_drop(&self, signal: SignalType) -> bool {
+    /// Record a dropped message of the given signal type and decide what the
+    /// caller should do about it: nothing, send a 503 overflow notification, or
+    /// disconnect a persistently slow Event consumer.
+    pub fn record_drop(&self, signal: SignalType) -> DropOutcome {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -326,29 +361,48 @@ impl Session {
         // Increment total drops, both overall and per signal type.
         self.total_drops.fetch_add(1, Ordering::Relaxed);
         self.drops_by_type[signal_index(signal)].fetch_add(1, Ordering::Relaxed);
+        let is_event = matches!(signal, SignalType::Event);
 
-        // Check if we're in a new window
+        // Check if we're in a new window.
         let window_start = self.drop_window_start.load(Ordering::Relaxed);
         if now >= window_start + DROP_WINDOW_SECONDS {
-            // New window, reset counter
+            // New window: reset the all-type and Event-specific counters.
             self.drops_in_window.store(1, Ordering::Relaxed);
+            self.event_drops_in_window
+                .store(u32::from(is_event), Ordering::Relaxed);
             self.drop_window_start.store(now, Ordering::Relaxed);
-            return false; // First drop in new window, don't notify yet
+            return DropOutcome::Silent; // First drop in new window.
         }
 
-        // Same window, increment and check threshold
+        // Same window: increment the all-type counter, and the Event counter
+        // when this drop is an Event.
         let drops = self.drops_in_window.fetch_add(1, Ordering::Relaxed) + 1;
+        let event_drops = if is_event {
+            self.event_drops_in_window.fetch_add(1, Ordering::Relaxed) + 1
+        } else {
+            self.event_drops_in_window.load(Ordering::Relaxed)
+        };
+
+        // Escalate a persistently slow Event consumer to a disconnect rather
+        // than silently leaking events. Trigger the teardown at most once.
+        if is_event
+            && event_drops >= EVENT_DROP_DISCONNECT_THRESHOLD
+            && !self.disconnect_initiated.swap(true, Ordering::Relaxed)
+        {
+            return DropOutcome::Disconnect;
+        }
+
+        // Otherwise notify the client of overflow, subject to threshold and
+        // cooldown.
         if drops >= DROP_NOTIFICATION_THRESHOLD {
-            // Check cooldown
             let last_notification = self.last_drop_notification.load(Ordering::Relaxed);
             if now >= last_notification + DROP_NOTIFICATION_COOLDOWN_SECONDS {
-                // Update notification time and signal to send notification
                 self.last_drop_notification.store(now, Ordering::Relaxed);
-                return true;
+                return DropOutcome::Notify;
             }
         }
 
-        false
+        DropOutcome::Silent
     }
 
     /// Get the total number of dropped messages for this session
@@ -434,5 +488,50 @@ mod tests {
 
         // The per-type counters must sum to the overall total.
         assert_eq!(session.total_drops(), 6);
+    }
+
+    #[test]
+    fn persistent_event_drops_escalate_to_disconnect() {
+        let session = Session::stub(None);
+
+        // Below the threshold, an Event consumer is never disconnected.
+        for _ in 0..(EVENT_DROP_DISCONNECT_THRESHOLD - 1) {
+            assert!(!matches!(
+                session.record_drop(SignalType::Event),
+                DropOutcome::Disconnect
+            ));
+        }
+
+        // Crossing the threshold within one window escalates to disconnect.
+        assert!(matches!(
+            session.record_drop(SignalType::Event),
+            DropOutcome::Disconnect
+        ));
+
+        // Disconnect is initiated only once; further drops do not re-trigger it.
+        assert!(!matches!(
+            session.record_drop(SignalType::Event),
+            DropOutcome::Disconnect
+        ));
+    }
+
+    #[test]
+    fn non_event_drops_never_disconnect() {
+        // Streams, gestures, and timelines drop silently and must never trigger
+        // a disconnect no matter how many are shed.
+        for signal in [
+            SignalType::Param,
+            SignalType::Stream,
+            SignalType::Gesture,
+            SignalType::Timeline,
+        ] {
+            let session = Session::stub(None);
+            for _ in 0..(EVENT_DROP_DISCONNECT_THRESHOLD + 10) {
+                assert!(!matches!(
+                    session.record_drop(signal),
+                    DropOutcome::Disconnect
+                ));
+            }
+        }
     }
 }
