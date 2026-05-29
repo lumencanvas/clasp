@@ -5,9 +5,10 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::{
     connect_async_with_config,
     tungstenite::{
@@ -22,6 +23,7 @@ use tokio_tungstenite::{
 use tracing::{debug, error, info, warn};
 
 use crate::error::{Result, TransportError};
+use crate::outbound::{DropPolicy, OutboundQueue, PushOutcome};
 use crate::traits::{
     Transport, TransportEvent, TransportReceiver, TransportSender, TransportServer,
 };
@@ -91,30 +93,82 @@ fn tungstenite_config(
 /// fan-out load (one flush per wake instead of one per message).
 async fn write_drain_loop<S>(
     mut write: S,
-    mut send_rx: mpsc::Receiver<WsMessage>,
+    queue: Arc<Mutex<OutboundQueue<WsMessage>>>,
+    notify: Arc<Notify>,
+    closed: Arc<AtomicBool>,
     connected: Arc<Mutex<bool>>,
 ) where
     S: futures_util::Sink<WsMessage> + Unpin,
     <S as futures_util::Sink<WsMessage>>::Error: std::fmt::Display,
 {
-    'outer: while let Some(first) = send_rx.recv().await {
-        if let Err(e) = write.feed(first).await {
-            error!("WebSocket write error: {}", e);
-            break;
+    loop {
+        // Pull the whole backlog out under one lock, then write it without the
+        // lock held so producers can keep enqueuing while we drain.
+        let batch = queue.lock().take_all();
+
+        if batch.is_empty() {
+            // The sender was dropped or closed and there is nothing left to send.
+            if closed.load(Ordering::Acquire) {
+                break;
+            }
+            // notify_one stores a permit if a producer enqueued between the
+            // take_all above and here, so this never misses a wake-up.
+            notify.notified().await;
+            continue;
         }
-        // Feed any frames already queued so they share a single flush.
-        while let Ok(msg) = send_rx.try_recv() {
+
+        let mut write_err = false;
+        for msg in batch {
             if let Err(e) = write.feed(msg).await {
                 error!("WebSocket write error: {}", e);
-                break 'outer;
+                write_err = true;
+                break;
             }
         }
-        if let Err(e) = write.flush().await {
-            error!("WebSocket write flush error: {}", e);
+        // One flush amortizes the write syscall over the whole drained batch.
+        if !write_err {
+            if let Err(e) = write.flush().await {
+                error!("WebSocket write flush error: {}", e);
+                write_err = true;
+            }
+        }
+        if write_err {
             break;
         }
     }
+
+    // Best-effort: flush and close the sink so a clean Close reaches the peer.
+    let _ = write.flush().await;
+    let _ = write.close().await;
     *connected.lock() = false;
+}
+
+/// Create the outbound policy queue and writer task for one connection, and
+/// return the [`WebSocketSender`] that feeds it. Shared by the client and server
+/// paths so both use the same queue-and-drain machinery.
+fn spawn_writer<S>(write: S, capacity: usize, connected: Arc<Mutex<bool>>) -> WebSocketSender
+where
+    S: futures_util::Sink<WsMessage> + Unpin + Send + 'static,
+    <S as futures_util::Sink<WsMessage>>::Error: std::fmt::Display,
+{
+    let queue = Arc::new(Mutex::new(OutboundQueue::new(capacity)));
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(AtomicBool::new(false));
+
+    tokio::spawn(write_drain_loop(
+        write,
+        Arc::clone(&queue),
+        Arc::clone(&notify),
+        Arc::clone(&closed),
+        Arc::clone(&connected),
+    ));
+
+    WebSocketSender {
+        queue,
+        notify,
+        closed,
+        connected,
+    }
 }
 
 /// WebSocket transport
@@ -141,9 +195,15 @@ impl Default for WebSocketTransport {
     }
 }
 
-/// WebSocket sender
+/// WebSocket sender.
+///
+/// Outbound frames go through a bounded [`OutboundQueue`] drained by a writer
+/// task. A `Notify` wakes the writer when frames are enqueued, and `closed`
+/// tells it to drain and exit once the sender is closed or dropped.
 pub struct WebSocketSender {
-    tx: mpsc::Sender<WsMessage>,
+    queue: Arc<Mutex<OutboundQueue<WsMessage>>>,
+    notify: Arc<Notify>,
+    closed: Arc<AtomicBool>,
     connected: Arc<Mutex<bool>>,
 }
 
@@ -154,23 +214,44 @@ impl TransportSender for WebSocketSender {
             return Err(TransportError::NotConnected);
         }
 
-        self.tx
-            .send(WsMessage::Binary(data.to_vec()))
-            .await
-            .map_err(|e| TransportError::SendFailed(e.to_string()))
+        // Control and other reliable messages are never dropped: admit them past
+        // the capacity bound. Reliable traffic is low volume, so the queue stays
+        // bounded in practice, and this avoids blocking the caller (and the
+        // deadlock surface of an async backpressure wait).
+        self.queue
+            .lock()
+            .push_unbounded(WsMessage::Binary(data.to_vec()), None);
+        self.notify.notify_one();
+        Ok(())
     }
 
     fn try_send(&self, data: Bytes) -> Result<()> {
+        // Default droppable path: reject the newest message when full, matching
+        // the prior plain-FIFO behavior.
+        match self.try_send_classified(data, DropPolicy::DropNewest, None)? {
+            PushOutcome::Rejected => Err(TransportError::BufferFull),
+            _ => Ok(()),
+        }
+    }
+
+    fn try_send_classified(
+        &self,
+        data: Bytes,
+        policy: DropPolicy,
+        key: Option<Arc<str>>,
+    ) -> Result<PushOutcome> {
         if !self.is_connected() {
             return Err(TransportError::NotConnected);
         }
 
-        self.tx
-            .try_send(WsMessage::Binary(data.to_vec()))
-            .map_err(|e| match e {
-                mpsc::error::TrySendError::Full(_) => TransportError::BufferFull,
-                mpsc::error::TrySendError::Closed(_) => TransportError::ConnectionClosed,
-            })
+        let outcome = self
+            .queue
+            .lock()
+            .push(WsMessage::Binary(data.to_vec()), policy, key);
+        // Wake the writer for anything that landed in the queue. Rejected and
+        // WouldBlock did not enqueue, but an extra wake-up is harmless.
+        self.notify.notify_one();
+        Ok(outcome)
     }
 
     fn is_connected(&self) -> bool {
@@ -178,9 +259,25 @@ impl TransportSender for WebSocketSender {
     }
 
     async fn close(&self) -> Result<()> {
-        let _ = self.tx.send(WsMessage::Close(None)).await;
+        // Queue a Close frame so the peer sees a clean shutdown, then signal the
+        // writer to drain and exit.
+        self.queue
+            .lock()
+            .push_unbounded(WsMessage::Close(None), None);
+        self.closed.store(true, Ordering::Release);
+        self.notify.notify_one();
         *self.connected.lock() = false;
         Ok(())
+    }
+}
+
+impl Drop for WebSocketSender {
+    fn drop(&mut self) {
+        // When the sender goes away without an explicit close, tell the writer to
+        // drain any remaining frames and exit (the old mpsc did this implicitly
+        // when its last sender dropped).
+        self.closed.store(true, Ordering::Release);
+        self.notify.notify_one();
     }
 }
 
@@ -249,16 +346,14 @@ impl Transport for WebSocketTransport {
         // Split the WebSocket stream
         let (write, read) = ws_stream.split();
 
-        // Create channels with larger buffers for better load handling
-        let (send_tx, send_rx) = mpsc::channel::<WsMessage>(DEFAULT_CHANNEL_BUFFER_SIZE);
+        // Inbound event channel; the outbound side uses the policy queue below.
         let (event_tx, event_rx) = mpsc::channel::<TransportEvent>(DEFAULT_CHANNEL_BUFFER_SIZE);
 
         let connected = Arc::new(Mutex::new(true));
-        let connected_write = connected.clone();
         let connected_read = connected.clone();
 
-        // Spawn writer task with batched draining (one flush per wake).
-        tokio::spawn(write_drain_loop(write, send_rx, connected_write));
+        // Outbound: policy queue drained by a writer task (one flush per wake).
+        let sender = spawn_writer(write, DEFAULT_CHANNEL_BUFFER_SIZE, connected);
 
         // Spawn reader task
         let event_tx_clone = event_tx.clone();
@@ -322,11 +417,6 @@ impl Transport for WebSocketTransport {
 
             *connected_read.lock() = false;
         });
-
-        let sender = WebSocketSender {
-            tx: send_tx,
-            connected,
-        };
 
         let receiver = WebSocketReceiver { rx: event_rx };
 
@@ -486,17 +576,15 @@ impl TransportServer for WebSocketServer {
         // Split the stream
         let (write, read) = ws_stream.split();
 
-        // Create channels with configurable buffer size for better load handling
+        // Inbound event channel; the outbound side uses the policy queue below.
         let buffer_size = self.config.channel_buffer_size;
-        let (send_tx, send_rx) = mpsc::channel::<WsMessage>(buffer_size);
         let (event_tx, event_rx) = mpsc::channel::<TransportEvent>(buffer_size);
 
         let connected = Arc::new(Mutex::new(true));
-        let connected_write = connected.clone();
         let connected_read = connected.clone();
 
-        // Spawn writer task with batched draining (one flush per wake).
-        tokio::spawn(write_drain_loop(write, send_rx, connected_write));
+        // Outbound: policy queue drained by a writer task (one flush per wake).
+        let sender = spawn_writer(write, buffer_size, connected);
 
         // Spawn reader task
         let event_tx_clone = event_tx.clone();
@@ -541,11 +629,6 @@ impl TransportServer for WebSocketServer {
 
             *connected_read.lock() = false;
         });
-
-        let sender = WebSocketSender {
-            tx: send_tx,
-            connected,
-        };
 
         let receiver = WebSocketReceiver { rx: event_rx };
 

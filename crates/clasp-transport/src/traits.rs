@@ -3,8 +3,10 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use crate::error::Result;
+use crate::outbound::{DropPolicy, PushOutcome};
 
 /// Events that can occur on a transport
 #[derive(Debug, Clone)]
@@ -28,6 +30,31 @@ pub trait TransportSender: Send + Sync {
     /// Try to send data without blocking
     /// Returns Ok(()) if sent, Err with BufferFull if the channel is full
     fn try_send(&self, data: Bytes) -> Result<()>;
+
+    /// Try to send data without blocking, applying a per-message drop policy
+    /// when the outbound queue is full.
+    ///
+    /// `policy` chooses what happens under pressure (coalesce by `key`, drop the
+    /// oldest queued message, or drop this one) and the returned [`PushOutcome`]
+    /// reports what happened so the caller can account for any dropped or
+    /// coalesced message. `key` is the coalesce key (e.g. a parameter address)
+    /// and is only consulted for [`DropPolicy::Coalesce`].
+    ///
+    /// The default implementation ignores the policy and behaves like
+    /// [`try_send`](Self::try_send): a plain FIFO mailbox that rejects the new
+    /// message when full. Transports with a policy-aware queue override this.
+    fn try_send_classified(
+        &self,
+        data: Bytes,
+        _policy: DropPolicy,
+        _key: Option<Arc<str>>,
+    ) -> Result<PushOutcome> {
+        match self.try_send(data) {
+            Ok(()) => Ok(PushOutcome::Queued),
+            Err(crate::error::TransportError::BufferFull) => Ok(PushOutcome::Rejected),
+            Err(e) => Err(e),
+        }
+    }
 
     /// Check if connected
     fn is_connected(&self) -> bool;
