@@ -85,3 +85,10 @@ serde_json = { workspace = true }
 rmp-serde = { workspace = true }
 clasp-client = { workspace = true }
 clasp-test-utils = { workspace = true }
+clasp-core = { workspace = true }
+criterion = { workspace = true }
+parking_lot = { workspace = true }
+
+[[bench]]
+name = "router_scaling"
+harness = false
