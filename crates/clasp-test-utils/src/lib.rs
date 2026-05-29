@@ -119,12 +119,21 @@ impl TestRouter {
 
     /// Start a test router with custom configuration
     pub async fn start_with_config(config: RouterConfig) -> Self {
+        Self::start_with_router(Router::new(config)).await
+    }
+
+    /// Start a test router serving a pre-built router.
+    ///
+    /// Unlike [`start_with_config`](Self::start_with_config), which constructs
+    /// the router internally, this serves a router the caller has already
+    /// configured with builder methods that the config alone cannot express,
+    /// such as `Router::with_signal_bus` for a cross-pod signal bus. The
+    /// router is served on a freshly allocated loopback port.
+    pub async fn start_with_router(router: Router) -> Self {
         let port = find_available_port().await;
         let addr = format!("127.0.0.1:{}", port);
         let ready = Arc::new(AtomicBool::new(false));
         let ready_clone = ready.clone();
-
-        let router = Router::new(config);
 
         let handle = tokio::spawn(async move {
             ready_clone.store(true, Ordering::SeqCst);
