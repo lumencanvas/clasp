@@ -85,6 +85,38 @@ fn tungstenite_config(
     ws_config
 }
 
+/// Drain the outbound channel and write every currently-queued frame before
+/// flushing once. Batching the flush across the drained frames amortizes the
+/// write syscall over the whole queue, which is the dominant cost under
+/// fan-out load (one flush per wake instead of one per message).
+async fn write_drain_loop<S>(
+    mut write: S,
+    mut send_rx: mpsc::Receiver<WsMessage>,
+    connected: Arc<Mutex<bool>>,
+) where
+    S: futures_util::Sink<WsMessage> + Unpin,
+    <S as futures_util::Sink<WsMessage>>::Error: std::fmt::Display,
+{
+    'outer: while let Some(first) = send_rx.recv().await {
+        if let Err(e) = write.feed(first).await {
+            error!("WebSocket write error: {}", e);
+            break;
+        }
+        // Feed any frames already queued so they share a single flush.
+        while let Ok(msg) = send_rx.try_recv() {
+            if let Err(e) = write.feed(msg).await {
+                error!("WebSocket write error: {}", e);
+                break 'outer;
+            }
+        }
+        if let Err(e) = write.flush().await {
+            error!("WebSocket write flush error: {}", e);
+            break;
+        }
+    }
+    *connected.lock() = false;
+}
+
 /// WebSocket transport
 pub struct WebSocketTransport {
     #[allow(dead_code)]
@@ -218,24 +250,15 @@ impl Transport for WebSocketTransport {
         let (write, read) = ws_stream.split();
 
         // Create channels with larger buffers for better load handling
-        let (send_tx, mut send_rx) = mpsc::channel::<WsMessage>(DEFAULT_CHANNEL_BUFFER_SIZE);
+        let (send_tx, send_rx) = mpsc::channel::<WsMessage>(DEFAULT_CHANNEL_BUFFER_SIZE);
         let (event_tx, event_rx) = mpsc::channel::<TransportEvent>(DEFAULT_CHANNEL_BUFFER_SIZE);
 
         let connected = Arc::new(Mutex::new(true));
         let connected_write = connected.clone();
         let connected_read = connected.clone();
 
-        // Spawn writer task
-        tokio::spawn(async move {
-            let mut write = write;
-            while let Some(msg) = send_rx.recv().await {
-                if let Err(e) = write.send(msg).await {
-                    error!("WebSocket write error: {}", e);
-                    break;
-                }
-            }
-            *connected_write.lock() = false;
-        });
+        // Spawn writer task with batched draining (one flush per wake).
+        tokio::spawn(write_drain_loop(write, send_rx, connected_write));
 
         // Spawn reader task
         let event_tx_clone = event_tx.clone();
@@ -465,24 +488,15 @@ impl TransportServer for WebSocketServer {
 
         // Create channels with configurable buffer size for better load handling
         let buffer_size = self.config.channel_buffer_size;
-        let (send_tx, mut send_rx) = mpsc::channel::<WsMessage>(buffer_size);
+        let (send_tx, send_rx) = mpsc::channel::<WsMessage>(buffer_size);
         let (event_tx, event_rx) = mpsc::channel::<TransportEvent>(buffer_size);
 
         let connected = Arc::new(Mutex::new(true));
         let connected_write = connected.clone();
         let connected_read = connected.clone();
 
-        // Spawn writer task
-        tokio::spawn(async move {
-            let mut write = write;
-            while let Some(msg) = send_rx.recv().await {
-                if let Err(e) = write.send(msg).await {
-                    error!("WebSocket write error: {}", e);
-                    break;
-                }
-            }
-            *connected_write.lock() = false;
-        });
+        // Spawn writer task with batched draining (one flush per wake).
+        tokio::spawn(write_drain_loop(write, send_rx, connected_write));
 
         // Spawn reader task
         let event_tx_clone = event_tx.clone();

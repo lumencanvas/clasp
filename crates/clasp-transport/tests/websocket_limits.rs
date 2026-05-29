@@ -61,6 +61,47 @@ async fn small_message_under_limit_is_delivered() {
 }
 
 #[tokio::test]
+async fn burst_of_messages_all_delivered_in_order() {
+    // Exercises the batched write-drain path: many frames queued between wakes
+    // must all be flushed and arrive, in order.
+    let (url, mut server) = bind_server(WebSocketConfig::default()).await;
+    const N: usize = 500;
+
+    let accept = tokio::spawn(async move {
+        let (_sender, mut receiver, _addr) = server.accept().await.expect("accept");
+        let mut seq = Vec::with_capacity(N);
+        while seq.len() < N {
+            match receiver.recv().await {
+                Some(TransportEvent::Data(data)) => {
+                    // First 4 bytes are a big-endian index.
+                    let idx = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+                    seq.push(idx);
+                }
+                Some(TransportEvent::Connected) => continue,
+                Some(TransportEvent::Disconnected { .. }) | None => break,
+                _ => continue,
+            }
+        }
+        seq
+    });
+
+    let (sender, _receiver) = WebSocketTransport::connect(&url).await.expect("connect");
+    for i in 0..N as u32 {
+        let mut payload = i.to_be_bytes().to_vec();
+        payload.extend_from_slice(&[0u8; 60]);
+        sender.send(Bytes::from(payload)).await.expect("send");
+    }
+
+    let seq = timeout(Duration::from_secs(10), accept)
+        .await
+        .expect("accept timeout")
+        .expect("join");
+    assert_eq!(seq.len(), N, "all messages should be delivered");
+    let in_order: Vec<u32> = (0..N as u32).collect();
+    assert_eq!(seq, in_order, "messages should arrive in order");
+}
+
+#[tokio::test]
 async fn oversized_message_surfaces_an_error_not_silence() {
     let config = WebSocketConfig {
         max_message_size: 1024,
