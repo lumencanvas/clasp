@@ -14,6 +14,7 @@
 //! - WebRTC (P2P, NAT traversal, low-latency)
 
 pub mod error;
+pub mod outbound;
 pub mod traits;
 
 // Native WebSocket (uses tokio-tungstenite)
@@ -44,6 +45,7 @@ pub mod ble;
 pub mod webrtc;
 
 pub use error::{Result, TransportError};
+pub use outbound::{DropPolicy, OutboundQueue, PushOutcome};
 pub use traits::{Transport, TransportEvent, TransportReceiver, TransportSender, TransportServer};
 
 // Native WebSocket exports
