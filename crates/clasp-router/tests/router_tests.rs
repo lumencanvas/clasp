@@ -130,6 +130,125 @@ mod websocket_tests {
         router_handle.abort();
     }
 
+    /// Graceful shutdown: stop() must promptly unblock the accept loop and
+    /// terminate idle connection read loops, instead of leaving them parked in
+    /// accept()/recv() until the next network event.
+    #[tokio::test]
+    async fn test_graceful_shutdown_unblocks_serve_and_connections() {
+        use clasp_transport::TransportEvent;
+        use std::sync::Arc;
+
+        let port = find_available_port().await;
+        let addr = format!("127.0.0.1:{}", port);
+
+        let router = Arc::new(Router::default());
+
+        let serve_handle = {
+            let router = Arc::clone(&router);
+            let addr = addr.clone();
+            tokio::spawn(async move { router.serve_websocket(&addr).await })
+        };
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        // Connect an idle client and complete the handshake so a connection
+        // read loop is parked in recv() with no further traffic.
+        let url = format!("ws://{}", addr);
+        let (sender, mut receiver) = WebSocketTransport::connect(&url).await.unwrap();
+        let hello = Message::Hello(HelloMessage {
+            version: 2,
+            name: "idle".to_string(),
+            features: vec![],
+            capabilities: None,
+            token: None,
+        });
+        sender.send(codec::encode(&hello).unwrap()).await.unwrap();
+
+        // Drain the WELCOME so the read loop is genuinely idle.
+        let welcomed = timeout(Duration::from_secs(2), async {
+            loop {
+                match receiver.recv().await {
+                    Some(TransportEvent::Data(_)) => return true,
+                    Some(TransportEvent::Connected) => continue,
+                    _ => return false,
+                }
+            }
+        })
+        .await;
+        assert_eq!(welcomed, Ok(true), "client should receive WELCOME");
+
+        // Stop the router. The accept loop and the idle read loop must both
+        // unblock without waiting for any further network event.
+        router.stop();
+
+        // The serve task must return promptly (accept loop unblocked).
+        let served = timeout(Duration::from_secs(2), serve_handle).await;
+        assert!(
+            served.is_ok(),
+            "serve_websocket did not return after stop()"
+        );
+
+        // The idle client's connection must be closed cleanly by the server.
+        let closed = timeout(Duration::from_secs(2), async {
+            loop {
+                match receiver.recv().await {
+                    Some(TransportEvent::Disconnected { .. }) | None => return true,
+                    _ => continue,
+                }
+            }
+        })
+        .await;
+        assert_eq!(
+            closed,
+            Ok(true),
+            "idle connection was not closed after stop()"
+        );
+    }
+
+    /// Re-serving a router after stop() must keep accepting connections. The
+    /// shutdown signal is never reset on serve start (resetting would race
+    /// across concurrent transports under serve_multi), so this verifies that
+    /// a fresh accept loop does not inherit the prior run's shutdown.
+    #[tokio::test]
+    async fn test_router_reserves_after_stop() {
+        use std::sync::Arc;
+
+        let router = Arc::new(Router::default());
+
+        // First serve session: start, then stop.
+        let port1 = find_available_port().await;
+        let addr1 = format!("127.0.0.1:{}", port1);
+        let serve1 = {
+            let router = Arc::clone(&router);
+            let addr = addr1.clone();
+            tokio::spawn(async move { router.serve_websocket(&addr).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        router.stop();
+        let stopped = timeout(Duration::from_secs(2), serve1).await;
+        assert!(stopped.is_ok(), "first serve session did not stop");
+
+        // Second serve session on the same router must accept connections.
+        let port2 = find_available_port().await;
+        let addr2 = format!("127.0.0.1:{}", port2);
+        let serve2 = {
+            let router = Arc::clone(&router);
+            let addr = addr2.clone();
+            tokio::spawn(async move { router.serve_websocket(&addr).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let url = format!("ws://{}", addr2);
+        let connected = timeout(Duration::from_secs(2), WebSocketTransport::connect(&url)).await;
+        assert!(
+            connected.is_ok() && connected.unwrap().is_ok(),
+            "router should accept connections after being re-served"
+        );
+
+        router.stop();
+        let _ = timeout(Duration::from_secs(2), serve2).await;
+    }
+
     /// Test HELLO/WELCOME handshake
     #[tokio::test]
     async fn test_hello_welcome_handshake() {

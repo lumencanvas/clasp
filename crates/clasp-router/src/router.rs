@@ -306,6 +306,11 @@ pub struct Router {
     state: Arc<RouterState>,
     /// Running flag
     running: Arc<RwLock<bool>>,
+    /// Broadcast shutdown signal. Sending `true` wakes the accept loop and every
+    /// connection read loop so they exit promptly instead of staying parked in
+    /// `accept()`/`recv()` until the next network event. Wrapped in an `Arc` so
+    /// `clone_internal` shares one sender across all transport tasks.
+    shutdown: Arc<tokio::sync::watch::Sender<bool>>,
     /// Token validator (None = always reject in authenticated mode)
     token_validator: Option<Arc<dyn TokenValidator>>,
     /// P2P capabilities tracker
@@ -336,12 +341,15 @@ impl Router {
 
         let state = Arc::new(RouterState::with_config(config.state_config.clone()));
 
+        let (shutdown, _) = tokio::sync::watch::channel(false);
+
         Self {
             config,
             sessions: Arc::new(DashMap::new()),
             subscriptions: Arc::new(SubscriptionManager::new()),
             state,
             running: Arc::new(RwLock::new(false)),
+            shutdown: Arc::new(shutdown),
             token_validator: None,
             p2p_capabilities: Arc::new(P2PCapabilities::new()),
             gesture_registry,
@@ -479,29 +487,37 @@ impl Router {
         // Start state cleanup task (removes stale params and signals)
         self.start_state_cleanup_task();
 
+        let mut shutdown_rx = self.shutdown.subscribe();
         while *self.running.read() {
-            match server.accept().await {
-                Ok((sender, receiver, addr)) => {
-                    // Enforce max_sessions limit
-                    let current_sessions = self.sessions.len();
-                    if current_sessions >= self.config.max_sessions {
-                        warn!(
-                            "Rejecting connection from {}: max sessions reached ({}/{})",
-                            addr, current_sessions, self.config.max_sessions
-                        );
-                        // Connection will be closed when sender/receiver are dropped
+            let (sender, receiver, addr) = tokio::select! {
+                _ = shutdown_rx.changed() => {
+                    info!("Router shutting down, no longer accepting connections");
+                    break;
+                }
+                accepted = server.accept() => match accepted {
+                    Ok(conn) => conn,
+                    Err(e) => {
+                        warn!("Accept error: {}", e);
                         continue;
                     }
+                },
+            };
 
-                    info!("New connection from {}", addr);
-                    #[cfg(feature = "metrics")]
-                    metrics::gauge!("clasp_sessions_active").increment(1.0);
-                    self.handle_connection(Arc::new(sender), receiver, addr);
-                }
-                Err(e) => {
-                    warn!("Accept error: {}", e);
-                }
+            // Enforce max_sessions limit
+            let current_sessions = self.sessions.len();
+            if current_sessions >= self.config.max_sessions {
+                warn!(
+                    "Rejecting connection from {}: max sessions reached ({}/{})",
+                    addr, current_sessions, self.config.max_sessions
+                );
+                // Connection will be closed when sender/receiver are dropped
+                continue;
             }
+
+            info!("New connection from {}", addr);
+            #[cfg(feature = "metrics")]
+            metrics::gauge!("clasp_sessions_active").increment(1.0);
+            self.handle_connection(Arc::new(sender), receiver, addr);
         }
 
         Ok(())
@@ -708,24 +724,32 @@ impl Router {
     async fn serve_quic_transport(&self, server: QuicTransport) -> Result<()> {
         *self.running.write() = true;
 
+        let mut shutdown_rx = self.shutdown.subscribe();
         while *self.running.read() {
-            match server.accept().await {
-                Ok(connection) => {
-                    let addr = connection.remote_address();
-                    info!("QUIC connection from {}", addr);
-
-                    // Accept bidirectional stream for CLASP protocol
-                    match connection.accept_bi().await {
-                        Ok((sender, receiver)) => {
-                            self.handle_connection(Arc::new(sender), receiver, addr);
-                        }
-                        Err(e) => {
-                            error!("QUIC stream accept error: {}", e);
-                        }
+            let connection = tokio::select! {
+                _ = shutdown_rx.changed() => {
+                    info!("Router shutting down, no longer accepting QUIC connections");
+                    break;
+                }
+                accepted = server.accept() => match accepted {
+                    Ok(conn) => conn,
+                    Err(e) => {
+                        error!("QUIC accept error: {}", e);
+                        continue;
                     }
+                },
+            };
+
+            let addr = connection.remote_address();
+            info!("QUIC connection from {}", addr);
+
+            // Accept bidirectional stream for CLASP protocol
+            match connection.accept_bi().await {
+                Ok((sender, receiver)) => {
+                    self.handle_connection(Arc::new(sender), receiver, addr);
                 }
                 Err(e) => {
-                    error!("QUIC accept error: {}", e);
+                    error!("QUIC stream accept error: {}", e);
                 }
             }
         }
@@ -957,6 +981,7 @@ impl Router {
             subscriptions: Arc::clone(&self.subscriptions),
             state: Arc::clone(&self.state),
             running: Arc::clone(&self.running),
+            shutdown: Arc::clone(&self.shutdown),
             token_validator: self.token_validator.clone(),
             p2p_capabilities: Arc::clone(&self.p2p_capabilities),
             gesture_registry: self.gesture_registry.clone(),
@@ -988,6 +1013,7 @@ impl Router {
         let state = Arc::clone(&self.state);
         let config = self.config.clone();
         let running = Arc::clone(&self.running);
+        let mut shutdown_rx = self.shutdown.subscribe();
         let token_validator = self.token_validator.clone();
         let security_mode = self.config.security_mode;
         let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
@@ -1108,8 +1134,17 @@ impl Router {
                 }
 
                 // Phase 2: Main message loop (after successful handshake)
+                let mut shutting_down = false;
                 while *running.read() {
-                    match receiver.recv().await {
+                    let event = tokio::select! {
+                        _ = shutdown_rx.changed() => {
+                            info!("Closing connection {} due to router shutdown", addr);
+                            shutting_down = true;
+                            break;
+                        }
+                        event = receiver.recv() => event,
+                    };
+                    match event {
                         Some(TransportEvent::Data(data)) => {
                             // Check rate limit before processing
                             if config.rate_limiting_enabled {
@@ -1208,6 +1243,13 @@ impl Router {
                     }
                 }
 
+                // On a router-initiated shutdown, close the transport cleanly so
+                // the client observes a close rather than a dropped socket. The
+                // write-drain loop flushes any queued frames as the sender drops.
+                if shutting_down {
+                    let _ = sender.close().await;
+                }
+
                 // Cleanup session
                 if let Some(s) = session {
                     info!("Removing session {}", s.id);
@@ -1222,9 +1264,16 @@ impl Router {
         );
     }
 
-    /// Stop the router
+    /// Stop the router.
+    ///
+    /// Flips the running flag and broadcasts a shutdown signal so the accept
+    /// loop stops accepting and every connection read loop breaks promptly.
+    /// In-flight queued sends drain as each connection's sender is dropped.
     pub fn stop(&self) {
         *self.running.write() = false;
+        // Wake the accept loop and all connection read loops. Ignore the error
+        // returned when there are no live receivers (nothing was serving).
+        let _ = self.shutdown.send(true);
     }
 
     /// Get session count
