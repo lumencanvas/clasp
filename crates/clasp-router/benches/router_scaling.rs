@@ -391,6 +391,61 @@ fn set_hot_repeated_address(c: &mut Criterion) {
     group.finish();
 }
 
+/// The same repeated-update hot path as `set_hot_repeated_address`, but with
+/// heap-allocating `String` values instead of `Int`. `RouterState::set` retained
+/// the incoming value (a clone) to hand to change listeners after the store took
+/// its own copy. With no listeners registered (the common case) that clone is
+/// wasted, and for a heap value it is a per-update allocation. This isolates that
+/// cost: the gap between this and the `Int` variant is the value clone, and
+/// eliding the clone when no listeners are present should close it.
+fn set_hot_repeated_address_string(c: &mut Criterion) {
+    const HOT_ADDRS: usize = 64;
+    const WRITER: &str = "session-00000000-0000-0000-0000-000000000000";
+    // A representative string param value (status text, short id), long enough
+    // that its allocation is the dominant per-clone cost.
+    const VALUE: &str = "state:active/connected/region-us-east-1";
+
+    let addrs: Vec<String> = (0..HOT_ADDRS).map(|i| format!("/hot/p{i}")).collect();
+    let writer = WRITER.to_string();
+
+    let mut group = c.benchmark_group("set_hot_repeated_address_string");
+    group.sample_size(10);
+    group.warm_up_time(Duration::from_secs(1));
+    group.measurement_time(Duration::from_secs(3));
+    group.throughput(Throughput::Elements(OPS_PER_THREAD));
+
+    group.bench_function("single_writer", |b| {
+        let state = RouterState::new();
+        // Pre-populate so every timed SET takes the update path, not insert.
+        for addr in &addrs {
+            let _ = state.set(
+                addr,
+                Value::String(VALUE.to_string()),
+                &writer,
+                None,
+                false,
+                false,
+                None,
+            );
+        }
+        b.iter(|| {
+            for i in 0..OPS_PER_THREAD {
+                let addr = &addrs[i as usize % HOT_ADDRS];
+                let _ = state.set(
+                    addr,
+                    Value::String(VALUE.to_string()),
+                    &writer,
+                    None,
+                    false,
+                    false,
+                    None,
+                );
+            }
+        });
+    });
+    group.finish();
+}
+
 /// A/B comparison at full core count: the sharded store versus the old single
 /// global `RwLock<StateStore>` design. This isolates the value of sharding from
 /// other per-op costs (allocation) that bound both designs equally. The sharded
@@ -488,6 +543,7 @@ criterion_group!(
     benches,
     concurrent_set,
     set_hot_repeated_address,
+    set_hot_repeated_address_string,
     concurrent_find,
     subscribe_unsubscribe_churn,
     find_under_churn,
