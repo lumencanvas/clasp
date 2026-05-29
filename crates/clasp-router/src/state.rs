@@ -255,22 +255,32 @@ impl RouterState {
         unlock: bool,
         ttl: Option<clasp_core::Ttl>,
     ) -> Result<u64, UpdateError> {
-        let result = self.params.shard(address).write().set(
-            address,
-            value.clone(),
-            writer,
-            revision,
-            lock,
-            unlock,
-            ttl,
-        )?;
-
-        // Notify listeners
-        if let Some(listeners) = self.listeners.get(address) {
-            for listener in listeners.iter() {
-                listener(address, &value);
+        // The store consumes the value. Listeners need it afterwards by
+        // reference, so only retain a clone when something is actually
+        // listening on this address; otherwise move the value straight in and
+        // skip the clone. The listener probe costs the same lookup either way.
+        let result = if self.listeners.contains_key(address) {
+            let result = self.params.shard(address).write().set(
+                address,
+                value.clone(),
+                writer,
+                revision,
+                lock,
+                unlock,
+                ttl,
+            )?;
+            if let Some(listeners) = self.listeners.get(address) {
+                for listener in listeners.iter() {
+                    listener(address, &value);
+                }
             }
-        }
+            result
+        } else {
+            self.params
+                .shard(address)
+                .write()
+                .set(address, value, writer, revision, lock, unlock, ttl)?
+        };
 
         Ok(result)
     }
