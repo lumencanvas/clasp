@@ -36,6 +36,25 @@ chmod +x /etc/update-motd.d/99-one-click
 chmod -x /etc/update-motd.d/10-help-text 2>/dev/null || true
 chmod -x /etc/update-motd.d/50-motd-news 2>/dev/null || true
 
+echo "==> Applying host network tuning (sysctl)"
+# See deploy/relay/README.md (Scaling and production tuning). The container
+# raises its file-descriptor limit via docker-compose; these host sysctls cover
+# the listen backlog and socket buffer caps a container cannot set for itself.
+cat > /etc/sysctl.d/99-clasp.conf <<'EOF'
+# CLASP relay host network tuning
+# See deploy/relay/README.md (Scaling and production tuning).
+
+# Listen backlog: meet or exceed the accept burst during connection storms.
+net.core.somaxconn = 4096
+
+# Socket buffer caps. Per-socket buffers dominate memory at scale, so these are
+# sized for many small-message connections, trading buffer size for connection
+# count. Raise only if the relay carries large payloads.
+net.core.rmem_max = 262144
+net.core.wmem_max = 262144
+EOF
+sysctl --system >/dev/null
+
 echo "==> Configuring firewall"
 ufw default deny incoming
 ufw default allow outgoing

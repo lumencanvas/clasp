@@ -92,6 +92,11 @@ build {
     script = "scripts/03-ufw.sh"
   }
 
+  # Apply host network tuning (listen backlog, socket buffer caps)
+  provisioner "shell" {
+    script = "scripts/04-sysctl.sh"
+  }
+
   # DigitalOcean image cleanup (required for marketplace)
   provisioner "shell" {
     script = "scripts/90-cleanup.sh"

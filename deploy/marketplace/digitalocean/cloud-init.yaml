@@ -12,7 +12,31 @@ packages:
   - gnupg
   - ufw
 
+# Host network tuning. The container raises its file-descriptor limit via
+# docker-compose; these host sysctls cover the listen backlog and socket
+# buffer caps a container cannot set for itself. See deploy/relay/README.md
+# (Scaling and production tuning).
+write_files:
+  - path: /etc/sysctl.d/99-clasp.conf
+    permissions: '0644'
+    content: |
+      # CLASP relay host network tuning
+      # See deploy/relay/README.md (Scaling and production tuning).
+
+      # Listen backlog: meet or exceed the accept burst during connection storms.
+      net.core.somaxconn = 4096
+
+      # Socket buffer caps. Per-socket buffers dominate memory at scale, so these
+      # are sized for many small-message connections, trading buffer size for
+      # connection count. Raise only if the relay carries large payloads.
+      net.core.rmem_max = 262144
+      net.core.wmem_max = 262144
+
 runcmd:
+  # Apply host network tuning written above
+  - sysctl --system
+
+
   # Install Docker
   - install -m 0755 -d /etc/apt/keyrings
   - curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
