@@ -1,0 +1,70 @@
+---
+title: Scaling and Tuning
+description: Host tuning and backpressure behavior for high-connection relay deployments
+order: 7
+---
+
+# Scaling and Tuning
+
+A single tuned relay handles low thousands to low tens of thousands of well-behaved WebSocket connections. The binary alone does not get you there. An untuned host caps out near 1000 connections on file descriptors regardless of the code, so state these tuning assumptions next to any capacity figure you publish.
+
+The [DigitalOcean 1-Click Deploy](digitalocean-marketplace.md) image and the `bootstrap.sh` installer apply the file-descriptor limit and the host sysctls below for you. Apply them by hand on any other host.
+
+## File descriptors (the first ceiling)
+
+Every connection consumes a file descriptor. The default soft limit, often 1024, caps you near 1000 connections.
+
+| Target          | Setting                                                  |
+| --------------- | -------------------------------------------------------- |
+| systemd unit    | `LimitNOFILE=1048576`                                    |
+| Shell           | `ulimit -n 1048576`                                      |
+| Docker Compose  | `ulimits: { nofile: { soft: 1048576, hard: 1048576 } }`  |
+
+The container image ships with the Compose `nofile` limit already raised.
+
+## Listen backlog
+
+Raise `net.core.somaxconn` to meet or exceed your expected accept burst so the listen backlog is not the bottleneck during connection storms. Connection churn, not idle count, is the real CPU cost at scale.
+
+## Socket buffers (the dominant per-connection memory cost)
+
+Per-socket send and receive buffers dominate memory at scale, so this trades RAM for connection count. For many small-message connections, size them down rather than up: `net.core.rmem_max`, `net.core.wmem_max`, `net.ipv4.tcp_rmem`, and `net.ipv4.tcp_wmem`.
+
+## Conntrack (only behind NAT or a stateful firewall)
+
+Raise `net.netfilter.nf_conntrack_max` only if conntrack is in the path; otherwise it is a non-issue. A server accepting inbound on one port is not ephemeral-port-limited by connection count. The roughly 64K limit is per client-IP and server-port pair, not per server.
+
+## Host sysctl example
+
+Drop this into `/etc/sysctl.d/99-clasp.conf` and apply it with `sysctl --system`:
+
+```
+net.core.somaxconn = 4096
+net.core.rmem_max = 262144
+net.core.wmem_max = 262144
+```
+
+## Backpressure and limits
+
+The relay applies per-connection backpressure so one slow consumer cannot stall the others. This is transparent on upgrade.
+
+- **Message size.** WebSocket messages are bounded (16 MiB default, configurable). An oversized message is rejected with a defined error and the connection is closed, not silently dropped.
+- **Outbound queue and drop policy.** Each connection has a bounded outbound queue (256 by default). When it fills, behavior depends on signal type:
+  - Parameters coalesce to their latest value per address. You never lose the current value, only superseded intermediates.
+  - Streams, gestures, and timelines drop the oldest queued message to keep the real-time tail.
+  - Events are never silently coalesced. A persistently slow event consumer is disconnected with a 503 reason so it reconnects and resyncs rather than leaking events.
+- **Low latency.** `TCP_NODELAY` is set on all connections.
+- **Graceful shutdown.** On stop the relay stops accepting and closes connections cleanly, draining queued writes. See `--drain-timeout` on the [Relay Server](relay.md) page.
+
+## Upgrade behavior changes
+
+Two backpressure defaults changed and are worth noting when upgrading an existing deployment:
+
+- The effective WebSocket message limit is now 16 MiB, where it was previously the unbounded library default. This is far above any real CLASP payload, but a deployment that relied on multi-megabyte messages should raise the limit explicitly.
+- A consumer that drops a sustained flood of events is now disconnected with a reason rather than left to leak events indefinitely. A bursty-but-not-sustained consumer reaches the drop policy sooner than it did with the old 1000-slot buffer; the current parameter value and the real-time tail are always preserved.
+
+## Next Steps
+
+- [Relay Server](relay.md): configuration flags and graceful shutdown
+- [Production Checklist](production-checklist.md): verify your deployment
+- [DigitalOcean 1-Click Deploy](digitalocean-marketplace.md): pre-tuned image

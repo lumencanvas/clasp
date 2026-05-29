@@ -63,6 +63,8 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] Firewall configured: allow 80/443, block direct relay ports
 - [ ] DNS records point to the server or load balancer
 - [ ] WebSocket upgrade headers forwarded by reverse proxy / load balancer
+- [ ] File-descriptor limit raised so connections are not capped near 1000 (`LimitNOFILE`, `ulimit -n`, or Compose `nofile`)
+- [ ] Host sysctls tuned for the connection target (`net.core.somaxconn`, socket buffer caps). See [Scaling and Tuning](scaling.md)
 
 ## Optional Features
 
