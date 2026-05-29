@@ -12,9 +12,13 @@
 //! feature.
 
 pub mod bus;
+#[cfg(feature = "nats")]
+pub mod nats;
 pub mod subject;
 
 pub use bus::{BusError, BusResult, InboundSignal, LocalSignalBus, SignalBus};
+#[cfg(feature = "nats")]
+pub use nats::NatsSignalBus;
 pub use subject::{
     decode_segment, encode_segment, publish_subject, subscribe_interest, SubjectInterest,
     DEFAULT_SUBJECT_ROOT,

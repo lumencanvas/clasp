@@ -10,12 +10,25 @@ description = "Signal bus abstraction for CLASP: in-process by default, NATS for
 default = []
 # NATS-backed cross-pod signal bus (scaling plan Phase 3). Optional and
 # native-only; the default build is dependency-free and WASM-compatible.
-nats = []
+nats = [
+    "dep:async-nats",
+    "dep:tokio",
+    "dep:rmp-serde",
+    "dep:serde",
+    "dep:bytes",
+    "dep:futures",
+]
 
 [dependencies]
 clasp-core = { workspace = true }
 async-trait = { workspace = true }
 thiserror = { workspace = true }
+async-nats = { version = "0.38", optional = true }
+tokio = { workspace = true, optional = true, features = ["rt", "sync", "macros"] }
+rmp-serde = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive"] }
+bytes = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "sync", "macros"] }
