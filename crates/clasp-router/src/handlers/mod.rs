@@ -348,33 +348,35 @@ pub(crate) fn broadcast_to_subscribers(
     signal: clasp_core::SignalType,
     key: Option<std::sync::Arc<str>>,
 ) {
-    // Collect handles in one DashMap pass, then release all shard locks.
-    let targets: Vec<(SessionId, Arc<Session>)> = sessions
+    // Collect handles in one DashMap pass, then release all shard locks. The
+    // session carries its own id, so there is no need to clone the key per
+    // target; the id is read from the session only when a drop is reported.
+    let targets: Vec<Arc<Session>> = sessions
         .iter()
         .filter(|entry| entry.key() != exclude)
-        .map(|entry| (entry.key().clone(), Arc::clone(entry.value())))
+        .map(|entry| Arc::clone(entry.value()))
         .collect();
 
     if targets.len() > CONCURRENT_BROADCAST_THRESHOLD {
         // Spawn a task to perform the fan-out off the caller's hot path.
         let data = data.clone();
         tokio::spawn(async move {
-            for (session_id, session) in targets {
+            for session in targets {
                 try_send_with_drop_tracking_sync(
                     &session,
                     data.clone(),
-                    &session_id,
+                    &session.id,
                     signal,
                     key.clone(),
                 );
             }
         });
     } else {
-        for (session_id, session) in targets {
+        for session in &targets {
             try_send_with_drop_tracking_sync(
-                &session,
+                session,
                 data.clone(),
-                &session_id,
+                &session.id,
                 signal,
                 key.clone(),
             );
@@ -401,39 +403,37 @@ pub(crate) fn broadcast_to_subscriber_list(
     signal: clasp_core::SignalType,
     key: Option<std::sync::Arc<str>>,
 ) {
-    // Collect Arc<Session> handles in one pass over the DashMap, then release locks.
-    let targets: Vec<(SessionId, Arc<Session>)> = subscriber_ids
+    // Collect Arc<Session> handles in one pass over the DashMap, then release
+    // locks. The session carries its own id, so the subscriber id is not cloned
+    // per target; the id is read from the session only when a drop is reported.
+    let targets: Vec<Arc<Session>> = subscriber_ids
         .iter()
         .filter(|id| match exclude {
             Some(ex) => *id != ex,
             None => true,
         })
-        .filter_map(|id| {
-            sessions
-                .get(id)
-                .map(|entry| (id.clone(), Arc::clone(entry.value())))
-        })
+        .filter_map(|id| sessions.get(id).map(|entry| Arc::clone(entry.value())))
         .collect();
 
     if targets.len() > CONCURRENT_BROADCAST_THRESHOLD {
         let data = data.clone();
         tokio::spawn(async move {
-            for (session_id, session) in targets {
+            for session in targets {
                 try_send_with_drop_tracking_sync(
                     &session,
                     data.clone(),
-                    &session_id,
+                    &session.id,
                     signal,
                     key.clone(),
                 );
             }
         });
     } else {
-        for (session_id, session) in &targets {
+        for session in &targets {
             try_send_with_drop_tracking_sync(
                 session,
                 data.clone(),
-                session_id,
+                &session.id,
                 signal,
                 key.clone(),
             );
