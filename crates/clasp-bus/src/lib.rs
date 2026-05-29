@@ -6,12 +6,15 @@
 //! a symmetric cluster, the same trait is implemented over NATS so a signal
 //! published on one pod reaches subscribers on another (scaling plan Phase 3).
 //!
-//! This crate currently provides the address-to-subject mapping
-//! ([`subject`]); the `SignalBus` trait and its in-process and NATS
-//! implementations build on top of it.
+//! This crate provides the [`SignalBus`] trait with the in-process
+//! [`LocalSignalBus`] default, plus the address-to-subject mapping
+//! ([`subject`]). The NATS implementation builds on these behind a `nats`
+//! feature.
 
+pub mod bus;
 pub mod subject;
 
+pub use bus::{BusError, BusResult, InboundSignal, LocalSignalBus, SignalBus};
 pub use subject::{
     decode_segment, encode_segment, publish_subject, subscribe_interest, SubjectInterest,
     DEFAULT_SUBJECT_ROOT,

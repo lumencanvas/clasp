@@ -1,0 +1,126 @@
+//! The signal bus: cross-pod transport for real-time signals.
+//!
+//! The bus moves signals BETWEEN router pods. Local fanout to a pod's own
+//! subscribers continues to use the router's existing per-connection send path
+//! (the bus does not own session mailboxes). A pod:
+//!
+//! - registers interest in the NATS subjects covering its local subscriptions
+//!   ([`SignalBus::subscribe`] / [`SignalBus::unsubscribe`]),
+//! - publishes locally-originated signals so other interested pods receive them
+//!   ([`SignalBus::publish`]), and
+//! - delivers inbound cross-pod signals ([`InboundSignal`]) through its existing
+//!   local fanout.
+//!
+//! The default [`LocalSignalBus`] does nothing and reports [`SignalBus::is_local`]
+//! as true, so a single process behaves exactly as a non-clustered router and
+//! skips all bus interaction.
+
+use async_trait::async_trait;
+
+/// A signal received from another pod, to be decoded and fanned out to local
+/// subscribers via the router's normal path.
+#[derive(Debug, Clone)]
+pub struct InboundSignal {
+    /// The NATS subject the signal arrived on (diagnostic; the authoritative
+    /// address is inside `payload`).
+    pub subject: String,
+    /// The encoded CLASP message (a `Publish`) to decode and deliver locally.
+    pub payload: Vec<u8>,
+}
+
+/// Errors from a signal bus backend.
+#[derive(Debug, thiserror::Error)]
+pub enum BusError {
+    /// Publishing a signal to the bus failed.
+    #[error("signal bus publish failed: {0}")]
+    Publish(String),
+    /// Registering or dropping interest failed.
+    #[error("signal bus subscribe failed: {0}")]
+    Subscribe(String),
+    /// Connecting to the bus backend failed.
+    #[error("signal bus connection failed: {0}")]
+    Connection(String),
+}
+
+/// Result alias for bus operations.
+pub type BusResult<T> = Result<T, BusError>;
+
+/// Cross-pod transport for real-time signals.
+///
+/// Implementations carry encoded CLASP signals between router pods keyed by
+/// NATS-style subject. Local delivery is the router's responsibility; this
+/// trait only crosses the pod boundary. The trait is intentionally a thin
+/// transport: subject mapping lives in [`crate::subject`], and the receiving
+/// pod re-runs its local subscription trie to deliver precisely.
+#[async_trait]
+pub trait SignalBus: Send + Sync {
+    /// Publish an encoded signal to `subject` for other pods with interest.
+    async fn publish(&self, subject: &str, payload: Vec<u8>) -> BusResult<()>;
+
+    /// Register interest in `subject` so inbound signals on it are received.
+    /// Implementations are idempotent; the caller refcounts overlapping
+    /// subscriptions across local subscribers.
+    async fn subscribe(&self, subject: &str) -> BusResult<()>;
+
+    /// Drop interest in `subject`.
+    async fn unsubscribe(&self, subject: &str) -> BusResult<()>;
+
+    /// Whether this bus performs no cross-pod work. When true, the router skips
+    /// all bus interaction (the single-process default).
+    fn is_local(&self) -> bool;
+}
+
+/// The default in-process bus: a no-op null object.
+///
+/// Signals never leave the process, so every method succeeds without doing
+/// anything and [`SignalBus::is_local`] is true. A router with this bus behaves
+/// exactly as a non-clustered router; it produces no [`InboundSignal`]s.
+#[derive(Debug, Default, Clone)]
+pub struct LocalSignalBus;
+
+impl LocalSignalBus {
+    /// Create the default in-process bus.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl SignalBus for LocalSignalBus {
+    async fn publish(&self, _subject: &str, _payload: Vec<u8>) -> BusResult<()> {
+        Ok(())
+    }
+
+    async fn subscribe(&self, _subject: &str) -> BusResult<()> {
+        Ok(())
+    }
+
+    async fn unsubscribe(&self, _subject: &str) -> BusResult<()> {
+        Ok(())
+    }
+
+    fn is_local(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn local_bus_is_local_and_inert() {
+        let bus = LocalSignalBus::new();
+        assert!(bus.is_local());
+        assert!(bus.publish("clasp.a.b", b"payload".to_vec()).await.is_ok());
+        assert!(bus.subscribe("clasp.a.>").await.is_ok());
+        assert!(bus.unsubscribe("clasp.a.>").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn usable_as_trait_object() {
+        let bus: Box<dyn SignalBus> = Box::new(LocalSignalBus::new());
+        assert!(bus.is_local());
+        assert!(bus.publish("clasp.x", Vec::new()).await.is_ok());
+    }
+}
