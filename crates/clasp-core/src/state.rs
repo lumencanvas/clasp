@@ -221,6 +221,44 @@ impl ParamState {
         Ok(self.revision)
     }
 
+    /// Apply a write that originated on another node and already resolved its
+    /// conflict, lock, and optimistic-revision checks there.
+    ///
+    /// The origin's `revision` is treated as a logical clock: the write applies
+    /// only when it is strictly newer than the local revision, so a stale or
+    /// duplicate cross-node write never overwrites a newer local value and the
+    /// revision never goes backwards. Local optimistic-lock and lock-holder
+    /// checks are intentionally bypassed (the origin enforced its own), and the
+    /// local lock holder is left untouched. Returns whether the value changed.
+    ///
+    /// Two nodes that both write the same address within the propagation window
+    /// can land on the same revision and then ignore each other (last local
+    /// writer wins per node) until a later write or a durable backend resolves
+    /// it; this is the documented best-effort semantic of bus propagation.
+    pub fn apply_remote(
+        &mut self,
+        value: Value,
+        revision: u64,
+        writer: &str,
+        ttl: Option<Ttl>,
+    ) -> bool {
+        if revision <= self.revision {
+            return false;
+        }
+        let now = current_timestamp();
+        self.value = value;
+        self.revision = revision;
+        if self.writer != writer {
+            self.writer = writer.to_string();
+        }
+        self.timestamp = now;
+        self.last_accessed = now;
+        if ttl.is_some() {
+            self.ttl = ttl;
+        }
+        true
+    }
+
     /// Check if value is within range (if specified)
     pub fn validate_range(&self, value: &Value) -> bool {
         if let Some(meta) = &self.meta {
@@ -384,6 +422,41 @@ impl StateStore {
             let rev = param.revision;
             self.params.insert(address.to_string(), param);
             Ok(rev)
+        }
+    }
+
+    /// Apply a cross-node write, adopting the origin's `revision` as a logical
+    /// clock (see [`ParamState::apply_remote`]).
+    ///
+    /// An existing param is updated only when `revision` is strictly newer. An
+    /// absent param is created at `revision` (subject to the same capacity and
+    /// eviction policy as [`set`](Self::set)). Returns whether state changed.
+    pub fn apply_remote(
+        &mut self,
+        address: &str,
+        value: Value,
+        revision: u64,
+        writer: &str,
+        ttl: Option<Ttl>,
+    ) -> bool {
+        if let Some(param) = self.params.get_mut(address) {
+            param.apply_remote(value, revision, writer, ttl)
+        } else {
+            // Mirror set()'s capacity and eviction handling for new params.
+            if let Some(max) = self.config.max_params {
+                if self.params.len() >= max {
+                    match self.config.eviction {
+                        EvictionStrategy::RejectNew => return false,
+                        EvictionStrategy::Lru => self.evict_lru(),
+                        EvictionStrategy::OldestFirst => self.evict_oldest(),
+                    }
+                }
+            }
+            let mut param = ParamState::new(value, writer.to_string());
+            param.revision = revision;
+            param.ttl = ttl;
+            self.params.insert(address.to_string(), param);
+            true
         }
     }
 
@@ -735,5 +808,62 @@ mod tests {
         state.touch();
 
         assert!(state.last_accessed > initial_accessed);
+    }
+
+    #[test]
+    fn apply_remote_adopts_strictly_newer_revision() {
+        // Local first write yields revision 1.
+        let mut state = ParamState::new(Value::Float(0.1), "local".to_string());
+        assert_eq!(state.revision, 1);
+
+        // A strictly newer remote revision is adopted verbatim (not incremented).
+        assert!(state.apply_remote(Value::Float(0.9), 5, "remote", None));
+        assert_eq!(state.revision, 5);
+        assert_eq!(state.value, Value::Float(0.9));
+        assert_eq!(state.writer, "remote");
+    }
+
+    #[test]
+    fn apply_remote_ignores_stale_or_equal_revision() {
+        let mut state = ParamState::new(Value::Float(0.1), "local".to_string());
+        state
+            .try_update(Value::Float(0.2), "local", None, false, false, None)
+            .unwrap();
+        assert_eq!(state.revision, 2);
+
+        // Equal revision: ignored (no overwrite, never goes backwards).
+        assert!(!state.apply_remote(Value::Float(9.9), 2, "remote", None));
+        assert_eq!(state.value, Value::Float(0.2));
+        assert_eq!(state.revision, 2);
+
+        // Older revision: ignored.
+        assert!(!state.apply_remote(Value::Float(9.9), 1, "remote", None));
+        assert_eq!(state.value, Value::Float(0.2));
+        assert_eq!(state.revision, 2);
+    }
+
+    #[test]
+    fn apply_remote_bypasses_local_lock() {
+        let mut state = ParamState::new(Value::Float(0.1), "owner".to_string());
+        state.lock_holder = Some("owner".to_string());
+
+        // A strictly newer remote write applies despite the local lock, and
+        // leaves the local lock holder untouched (locks are not cross-node).
+        assert!(state.apply_remote(Value::Float(0.5), 7, "remote", None));
+        assert_eq!(state.value, Value::Float(0.5));
+        assert_eq!(state.lock_holder.as_deref(), Some("owner"));
+    }
+
+    #[test]
+    fn store_apply_remote_creates_absent_param_at_revision() {
+        let mut store = StateStore::new();
+        assert!(store.apply_remote("/r/x", Value::Int(3), 4, "remote", None));
+        let state = store.get("/r/x").unwrap();
+        assert_eq!(state.revision, 4);
+        assert_eq!(state.value, Value::Int(3));
+
+        // A stale remote write to an existing param is rejected.
+        assert!(!store.apply_remote("/r/x", Value::Int(99), 2, "remote", None));
+        assert_eq!(store.get("/r/x").unwrap().value, Value::Int(3));
     }
 }

@@ -422,6 +422,7 @@ impl Router {
         mut inbound: tokio::sync::mpsc::Receiver<clasp_bus::InboundSignal>,
     ) -> Self {
         self.bus_interest = Arc::new(crate::bus_interest::BusInterest::new(bus));
+        let state = Arc::clone(&self.state);
         let subscriptions = Arc::clone(&self.subscriptions);
         let sessions = Arc::clone(&self.sessions);
         let mut shutdown_rx = self.shutdown.subscribe();
@@ -437,9 +438,12 @@ impl Router {
                     }
                     signal = inbound.recv() => {
                         match signal {
-                            Some(signal) => {
-                                handlers::deliver_inbound(&signal.payload, &subscriptions, &sessions)
-                            }
+                            Some(signal) => handlers::deliver_inbound(
+                                &signal.payload,
+                                &state,
+                                &subscriptions,
+                                &sessions,
+                            ),
                             None => break, // bus dropped, channel closed
                         }
                     }

@@ -269,6 +269,27 @@ impl RouterState {
         Ok(result)
     }
 
+    /// Apply a Param write that arrived from another pod over the signal bus.
+    ///
+    /// Revision-aware (adopts the origin's revision, strictly-newer wins) and
+    /// bypasses optimistic-lock and lock checks, since the origin already
+    /// resolved them; see
+    /// [`StateBackend::apply_remote`](crate::state_backend::StateBackend::apply_remote).
+    /// Returns whether state changed. The remote apply is deliberately not
+    /// journaled: the origin pod journaled the authoritative write, exactly as
+    /// inbound bus Events are not re-journaled on the receiving pod.
+    pub fn apply_remote(
+        &self,
+        address: &str,
+        value: Value,
+        revision: u64,
+        writer: &str,
+        ttl: Option<clasp_core::Ttl>,
+    ) -> bool {
+        self.params
+            .apply_remote(address, value, revision, writer, ttl)
+    }
+
     /// Record a PUBLISH event in the journal (fire-and-forget)
     #[cfg(feature = "journal")]
     pub fn journal_publish(

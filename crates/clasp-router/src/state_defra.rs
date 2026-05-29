@@ -14,6 +14,15 @@
 //! be inert, and live cross-node Param convergence is Phase 3 of the plan.
 //! Restart-and-reload works without it via the preload path. Fixing the
 //! sync cache-sharing and enabling live convergence is tracked for Phase 3.
+//!
+//! Convergence note (Phase 3b): the signal bus now delivers cross-pod Param
+//! changes here via `apply_remote`, giving immediate propagation without
+//! waiting for a poll-sync interval. That bus path is best-effort (a dropped
+//! bus message is not retried), so until the poll-sync healing is re-enabled
+//! (the deferred cache-sharing fix above) it is the SOLE live cross-node
+//! convergence path for a durable node: a pod that misses a bus message stays
+//! stale on that address until the next write to it. DefraDB remains the
+//! durable source of truth; the gap is only in live healing.
 
 use std::time::Duration;
 
@@ -67,6 +76,19 @@ impl StateBackend for DefraStateBackend {
     ) -> Result<u64, UpdateError> {
         self.store
             .set(address, value, writer, revision, lock, unlock, ttl)
+    }
+
+    #[inline]
+    fn apply_remote(
+        &self,
+        address: &str,
+        value: Value,
+        revision: u64,
+        writer: &str,
+        ttl: Option<Ttl>,
+    ) -> bool {
+        self.store
+            .apply_remote(address, value, revision, writer, ttl)
     }
 
     fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)> {

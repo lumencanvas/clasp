@@ -442,37 +442,82 @@ pub(crate) fn broadcast_to_subscriber_list(
     }
 }
 
+/// Writer recorded for a Param applied from another pod. The bus SET broadcast
+/// carries no origin session id, so a sentinel marks the value as cross-pod.
+/// The `@` prefix keeps it from colliding with a real session id.
+pub(crate) const REMOTE_WRITER: &str = "@remote";
+
 /// Fan a signal received from the cross-pod bus out to local subscribers via
 /// the normal path. Decodes the encoded message, matches it against local
 /// subscriptions, and delivers to matching sessions.
 ///
 /// This does NOT publish back to the bus: the bus already dropped this pod's
 /// own echoed signals (origin filtering), and inbound delivery must not echo or
-/// it would loop. Only PUBLISH signals cross the bus today.
+/// it would loop. A PUBLISH (Event/Stream/Gesture/Timeline) is fanned out as
+/// is. A SET is first applied to local Param state revision-aware (so this
+/// pod's cache converges and reads are correct) and only delivered if it was
+/// not stale. Inbound writes are never re-journaled here: the origin pod
+/// journaled the authoritative write.
 pub(crate) fn deliver_inbound(
     payload: &[u8],
+    state: &Arc<RouterState>,
     subscriptions: &Arc<SubscriptionManager>,
     sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
 ) {
     let Ok((msg, _frame)) = codec::decode(payload) else {
         return;
     };
-    let Message::Publish(pub_msg) = &msg else {
-        return;
-    };
-    let subscribers = subscriptions.find_subscribers(&pub_msg.address, pub_msg.signal);
-    if subscribers.is_empty() {
-        return;
+    match &msg {
+        Message::Publish(pub_msg) => {
+            let subscribers = subscriptions.find_subscribers(&pub_msg.address, pub_msg.signal);
+            if subscribers.is_empty() {
+                return;
+            }
+            let data = Bytes::copy_from_slice(payload);
+            broadcast_to_subscriber_list(
+                &data,
+                &subscribers,
+                sessions,
+                None,
+                pub_msg.signal.unwrap_or(clasp_core::SignalType::Event),
+                None,
+            );
+        }
+        Message::Set(set_msg) => {
+            // The broadcast SET always carries its assigned revision; without
+            // one the write cannot be ordered, so drop it.
+            let Some(revision) = set_msg.revision else {
+                return;
+            };
+            // Adopt the remote value into local Param state (revision-aware). A
+            // stale or duplicate write applies nothing and is not delivered, so
+            // a subscriber never sees an older value than its cache already has.
+            if !state.apply_remote(
+                &set_msg.address,
+                set_msg.value.clone(),
+                revision,
+                REMOTE_WRITER,
+                set_msg.ttl,
+            ) {
+                return;
+            }
+            let subscribers = subscriptions
+                .find_subscribers(&set_msg.address, Some(clasp_core::SignalType::Param));
+            if subscribers.is_empty() {
+                return;
+            }
+            let data = Bytes::copy_from_slice(payload);
+            broadcast_to_subscriber_list(
+                &data,
+                &subscribers,
+                sessions,
+                None,
+                clasp_core::SignalType::Param,
+                Some(std::sync::Arc::from(set_msg.address.as_str())),
+            );
+        }
+        _ => {}
     }
-    let data = Bytes::copy_from_slice(payload);
-    broadcast_to_subscriber_list(
-        &data,
-        &subscribers,
-        sessions,
-        None,
-        pub_msg.signal.unwrap_or(clasp_core::SignalType::Event),
-        None,
-    );
 }
 
 #[cfg(test)]
@@ -607,7 +652,8 @@ mod tests {
         };
         let payload = codec::encode(&Message::Publish(pub_msg)).unwrap();
 
-        deliver_inbound(&payload, &subscriptions, &sessions);
+        let state = Arc::new(RouterState::new());
+        deliver_inbound(&payload, &state, &subscriptions, &sessions);
 
         assert_eq!(
             rec1.lock().unwrap().len(),
@@ -626,12 +672,92 @@ mod tests {
 
         let subscriptions = Arc::new(SubscriptionManager::new());
         let sessions: Arc<DashMap<SessionId, Arc<Session>>> = Arc::new(DashMap::new());
+        let state = Arc::new(RouterState::new());
 
         // Garbage bytes: decode fails, no panic, no-op.
-        deliver_inbound(b"\xff\xff not a frame", &subscriptions, &sessions);
-        // A non-PUBLISH message is ignored.
+        deliver_inbound(b"\xff\xff not a frame", &state, &subscriptions, &sessions);
+        // A message that is neither PUBLISH nor SET is ignored.
         let ping = codec::encode(&Message::Ping).unwrap();
-        deliver_inbound(&ping, &subscriptions, &sessions);
+        deliver_inbound(&ping, &state, &subscriptions, &sessions);
+    }
+
+    #[test]
+    fn deliver_inbound_applies_remote_set_and_fans_out_when_fresh() {
+        use crate::subscription::{Subscription, SubscriptionManager};
+        use clasp_core::{SetMessage, SubscribeOptions, Value};
+
+        let subscriptions = Arc::new(SubscriptionManager::new());
+        subscriptions.add(
+            Subscription::new(
+                1,
+                "s1".to_string(),
+                "/state/**",
+                vec![],
+                SubscribeOptions::default(),
+            )
+            .unwrap(),
+        );
+        let sessions: Arc<DashMap<SessionId, Arc<Session>>> = Arc::new(DashMap::new());
+        let rec1 = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        sessions.insert("s1".to_string(), recording_session(rec1.clone()));
+        let state = Arc::new(RouterState::new());
+
+        // A remote SET carrying its assigned revision applies to local state and
+        // fans out to the matching Param subscriber.
+        let set_msg = SetMessage {
+            address: "/state/x".to_string(),
+            value: Value::Int(42),
+            revision: Some(5),
+            lock: false,
+            unlock: false,
+            ttl: None,
+        };
+        let payload = codec::encode(&Message::Set(set_msg)).unwrap();
+        deliver_inbound(&payload, &state, &subscriptions, &sessions);
+
+        assert_eq!(
+            state.get("/state/x"),
+            Some(Value::Int(42)),
+            "cache converged"
+        );
+        assert_eq!(rec1.lock().unwrap().len(), 1, "fresh remote SET delivered");
+
+        // A stale SET (lower revision) neither overwrites state nor delivers.
+        let stale = SetMessage {
+            address: "/state/x".to_string(),
+            value: Value::Int(99),
+            revision: Some(3),
+            lock: false,
+            unlock: false,
+            ttl: None,
+        };
+        let stale_payload = codec::encode(&Message::Set(stale)).unwrap();
+        deliver_inbound(&stale_payload, &state, &subscriptions, &sessions);
+
+        assert_eq!(
+            state.get("/state/x"),
+            Some(Value::Int(42)),
+            "stale remote SET does not overwrite newer local value"
+        );
+        assert_eq!(
+            rec1.lock().unwrap().len(),
+            1,
+            "a stale remote SET is not delivered"
+        );
+
+        // A SET with no revision cannot be ordered and is dropped.
+        let no_rev = SetMessage {
+            address: "/state/x".to_string(),
+            value: Value::Int(7),
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        };
+        let no_rev_payload = codec::encode(&Message::Set(no_rev)).unwrap();
+        deliver_inbound(&no_rev_payload, &state, &subscriptions, &sessions);
+        assert_eq!(state.get("/state/x"), Some(Value::Int(42)));
+        assert_eq!(rec1.lock().unwrap().len(), 1);
     }
 
     #[test]

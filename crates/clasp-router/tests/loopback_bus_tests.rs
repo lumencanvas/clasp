@@ -284,6 +284,15 @@ async fn subscribe_on_b(pods: &TwoPods, pattern: &str) -> (Clasp, ValueCollector
     (client, collector)
 }
 
+/// GET an address through a brand-new connection, so the value round-trips to
+/// the router rather than coming from a client-side cache.
+async fn fresh_get(url: &str, address: &str) -> clasp_core::Value {
+    let reader = Clasp::connect_to(url).await.expect("reader connect failed");
+    let value = reader.get(address).await.expect("get failed");
+    reader.close().await;
+    value
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -308,6 +317,63 @@ async fn event_crosses_from_pod_a_to_pod_b() {
     let received = collector.values();
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].0, "/room/42");
+}
+
+#[tokio::test]
+async fn set_param_crosses_pods_and_converges_cache() {
+    let pods = TwoPods::start().await;
+    let (_sub, collector) = subscribe_on_b(&pods, "/state/**").await;
+
+    let writer = Clasp::connect_to(&pods.pod_a.url())
+        .await
+        .expect("pod A writer connect failed");
+    writer
+        .set("/state/x", 42.0)
+        .await
+        .expect("set on pod A failed");
+
+    // The Param update reaches pod B's subscriber in real time.
+    assert!(
+        collector.wait_for_count(1, Duration::from_secs(5)).await,
+        "pod B subscriber should receive the cross-pod Param update"
+    );
+    assert_eq!(collector.values()[0].0, "/state/x");
+
+    // Pod B's cache converged: a GET on B returns the value written on A, even
+    // though no client ever wrote it on B. The fan-out fires only after
+    // apply_remote, so once the subscriber has seen the update the value is
+    // already in B's state. A fresh client is used because `Clasp::get` returns
+    // a client-side cached value when present; a new connection forces the GET
+    // to round-trip to pod B's router.
+    assert_eq!(
+        fresh_get(&pods.pod_b.url(), "/state/x").await,
+        clasp_core::Value::Float(42.0),
+        "pod B's cache should hold the value set on pod A"
+    );
+
+    // A second SET on A bumps the revision; pod B adopts the newer value.
+    writer
+        .set("/state/x", 100.0)
+        .await
+        .expect("second set on pod A failed");
+    assert!(
+        collector.wait_for_count(2, Duration::from_secs(5)).await,
+        "pod B should receive the updated Param"
+    );
+    assert_eq!(
+        fresh_get(&pods.pod_b.url(), "/state/x").await,
+        clasp_core::Value::Float(100.0),
+        "pod B's cache should converge to the newer value"
+    );
+
+    // The Param subject crossed the bus to B.
+    assert!(
+        pods.broker
+            .forwarded_to("B")
+            .iter()
+            .any(|s| s == "clasp.state.x"),
+        "the Param SET subject should be forwarded across the bus to B"
+    );
 }
 
 #[tokio::test]

@@ -285,6 +285,39 @@ impl DefraStateStore {
         })
     }
 
+    /// Apply a cross-node write to the cache, adopting the origin's `revision`
+    /// as a logical clock (strictly-newer wins; see
+    /// `clasp_core::state::ParamState::apply_remote`).
+    ///
+    /// This updates only the cache; DefraDB is not written. The origin pod
+    /// already persisted the authoritative value to the shared backend, and
+    /// CRDT convergence reconciles durable state. The bus carries this write so
+    /// a subscriber on this pod sees it immediately rather than after the next
+    /// poll-sync interval. Returns whether the cache changed.
+    pub fn apply_remote(
+        &self,
+        address: &str,
+        value: Value,
+        revision: u64,
+        writer: &str,
+        ttl: Option<Ttl>,
+    ) -> bool {
+        if let Some(mut entry) = self.cache.get_mut(address) {
+            entry.value_mut().apply_remote(value, revision, writer, ttl)
+        } else {
+            if let Some(max) = self.config.max_cache_size {
+                if self.cache.len() >= max {
+                    self.evict_lru();
+                }
+            }
+            let mut state = ParamState::new(value, writer.to_string());
+            state.revision = revision;
+            state.ttl = ttl;
+            self.cache.insert(address.to_string(), state);
+            true
+        }
+    }
+
     /// Get a parameter value (cache-first, returns None on miss).
     ///
     /// This is the hot path -- purely synchronous DashMap lookup.

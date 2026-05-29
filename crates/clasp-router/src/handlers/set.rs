@@ -113,6 +113,15 @@ pub(crate) async fn handle(
                     SignalType::Param,
                     Some(std::sync::Arc::from(set.address.as_str())),
                 );
+
+                // Cross-pod propagation: forward the Param change (with its
+                // assigned revision) to other pods with interest. Skipped on the
+                // in-process default bus (is_active is false), so a single node
+                // is unaffected. The receiving pod applies it revision-aware and
+                // re-matches against its own local trie.
+                if ctx.bus_interest.is_active() {
+                    ctx.bus_interest.publish(&set.address, bytes).await;
+                }
             }
 
             #[cfg(feature = "rules")]

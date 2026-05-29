@@ -40,6 +40,21 @@ pub trait StateBackend: Send + Sync {
         ttl: Option<Ttl>,
     ) -> Result<u64, UpdateError>;
 
+    /// Apply a cross-pod write that originated on another node, adopting the
+    /// origin's `revision` as a logical clock (strictly-newer wins, optimistic
+    /// and lock checks bypassed; see
+    /// [`StateStore::apply_remote`](clasp_core::state::StateStore::apply_remote)).
+    /// Returns whether state changed. Used by the signal bus for immediate
+    /// Param propagation; the default in-process build never calls it.
+    fn apply_remote(
+        &self,
+        address: &str,
+        value: Value,
+        revision: u64,
+        writer: &str,
+        ttl: Option<Ttl>,
+    ) -> bool;
+
     /// All parameters whose address matches the glob `pattern`.
     fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)>;
 
@@ -131,6 +146,20 @@ impl StateBackend for InMemoryStateBackend {
             .set(address, value, writer, revision, lock, unlock, ttl)
     }
 
+    #[inline]
+    fn apply_remote(
+        &self,
+        address: &str,
+        value: Value,
+        revision: u64,
+        writer: &str,
+        ttl: Option<Ttl>,
+    ) -> bool {
+        self.shard(address)
+            .write()
+            .apply_remote(address, value, revision, writer, ttl)
+    }
+
     fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)> {
         self.shards
             .iter()
@@ -211,6 +240,22 @@ impl StateBackend for ParamBackend {
             Self::InMemory(b) => b.set(address, value, writer, revision, lock, unlock, ttl),
             #[cfg(feature = "defra-state")]
             Self::Defra(b) => b.set(address, value, writer, revision, lock, unlock, ttl),
+        }
+    }
+
+    #[inline]
+    fn apply_remote(
+        &self,
+        address: &str,
+        value: Value,
+        revision: u64,
+        writer: &str,
+        ttl: Option<Ttl>,
+    ) -> bool {
+        match self {
+            Self::InMemory(b) => b.apply_remote(address, value, revision, writer, ttl),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.apply_remote(address, value, revision, writer, ttl),
         }
     }
 
