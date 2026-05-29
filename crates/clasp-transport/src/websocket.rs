@@ -557,4 +557,27 @@ mod tests {
         let config = WebSocketConfig::default();
         assert_eq!(config.subprotocol, "clasp");
     }
+
+    #[test]
+    fn test_default_size_limits_are_bounded() {
+        // The defaults must be bounded (to prevent node exhaustion) and well
+        // above any realistic CLASP payload. Pins the 64KB-to-16MiB change.
+        let config = WebSocketConfig::default();
+        assert_eq!(config.max_message_size, DEFAULT_MAX_MESSAGE_SIZE);
+        assert_eq!(config.max_frame_size, DEFAULT_MAX_FRAME_SIZE);
+        assert_eq!(config.max_message_size, 16 * 1024 * 1024);
+        assert!(config.max_frame_size <= config.max_message_size);
+    }
+
+    #[test]
+    fn test_tungstenite_config_wires_limits() {
+        let config = WebSocketConfig {
+            max_message_size: 4096,
+            max_frame_size: 2048,
+            ..Default::default()
+        };
+        let ws = tungstenite_config(&config);
+        assert_eq!(ws.max_message_size, Some(4096));
+        assert_eq!(ws.max_frame_size, Some(2048));
+    }
 }
