@@ -129,13 +129,16 @@ pub fn subscribe_interest(root: &str, pattern: &Address) -> SubjectInterest {
 
     for (i, seg) in segs.iter().enumerate() {
         if seg == "**" {
-            if i == segs.len() - 1 {
-                // Trailing `**` matches zero or more segments. NATS `>` covers
-                // one or more, so add the bare prefix for the zero case too
-                // (skipped when the prefix is just the root, since no address
-                // has zero segments).
-                let mut with_gt = tokens.clone();
-                with_gt.push(">".to_string());
+            // Each `**` (and every further `**`) can match zero segments, so the
+            // remaining pattern matches zero-or-more segments exactly when every
+            // segment from here on is `**`. In that case the bare prefix (zero
+            // trailing segments) is itself a match, like a plain trailing `**`.
+            let mut with_gt = tokens.clone();
+            with_gt.push(">".to_string());
+            if segs[i..].iter().all(|s| s == "**") {
+                // NATS `>` covers one-or-more; add the bare prefix for the zero
+                // case (skipped when the prefix is just the root, since every
+                // address has at least one segment). This is an exact cover.
                 let mut subjects = vec![with_gt.join(".")];
                 if tokens.len() > 1 {
                     subjects.push(tokens.join("."));
@@ -145,10 +148,10 @@ pub fn subscribe_interest(root: &str, pattern: &Address) -> SubjectInterest {
                     needs_local_filter,
                 };
             }
-            // Mid-pattern `**` has no NATS equivalent (`>` is end-only).
-            // Subscribe to everything under the prefix and filter locally.
-            let mut with_gt = tokens.clone();
-            with_gt.push(">".to_string());
+            // A required segment (`*`, literal, or partial) follows the `**`, so
+            // any match has at least one segment past the prefix and `prefix.>`
+            // covers it. NATS cannot express the mid-pattern `**` exactly, so
+            // this is a superset filtered locally.
             return SubjectInterest {
                 subjects: vec![with_gt.join(".")],
                 needs_local_filter: true,
@@ -271,12 +274,46 @@ mod tests {
         assert!(!i.needs_local_filter);
     }
 
-    /// The core safety property: for every pattern, every address the CLASP
-    /// matcher accepts must be covered by at least one mapped NATS subject (no
-    /// missed cross-pod deliveries). When `needs_local_filter` is false, the
+    /// Reference matcher modeling the router's authoritative delivery matcher
+    /// (`SubscriptionManager`'s segment trie + `glob_match` for partial
+    /// wildcards), NOT `Address::matches`: `*` matches exactly one segment, `**`
+    /// matches zero or more segments (including consecutive `**`), an embedded
+    /// `*` is a within-segment glob, and a literal is exact.
+    fn router_matches(pat: &[&str], addr: &[&str]) -> bool {
+        match pat.split_first() {
+            None => addr.is_empty(),
+            Some((&"**", rest)) => (0..=addr.len()).any(|k| router_matches(rest, &addr[k..])),
+            Some((&"*", rest)) => !addr.is_empty() && router_matches(rest, &addr[1..]),
+            Some((p, rest)) if p.contains('*') => {
+                !addr.is_empty()
+                    && glob_seg(p.as_bytes(), addr[0].as_bytes())
+                    && router_matches(rest, &addr[1..])
+            }
+            Some((p, rest)) => {
+                !addr.is_empty() && *p == addr[0] && router_matches(rest, &addr[1..])
+            }
+        }
+    }
+
+    /// Within-segment glob where `*` matches zero or more characters.
+    fn glob_seg(pat: &[u8], seg: &[u8]) -> bool {
+        match pat.split_first() {
+            None => seg.is_empty(),
+            Some((b'*', rest)) => (0..=seg.len()).any(|k| glob_seg(rest, &seg[k..])),
+            Some((&c, rest)) => !seg.is_empty() && seg[0] == c && glob_seg(rest, &seg[1..]),
+        }
+    }
+
+    fn segs(s: &str) -> Vec<String> {
+        addr(s).segments().to_vec()
+    }
+
+    /// The core safety property: for every pattern, every address the router's
+    /// matcher would deliver must be covered by at least one mapped NATS subject
+    /// (no missed cross-pod deliveries). When `needs_local_filter` is false, the
     /// mapping must also be exact (no surplus).
     #[test]
-    fn subjects_are_a_superset_of_clasp_matches() {
+    fn subjects_are_a_superset_of_router_matches() {
         let patterns = [
             "/lumen/scene/*/opacity",
             "/lumen/**",
@@ -285,8 +322,16 @@ mod tests {
             "/zone5*/level",
             "/a/b/c",
             "/midi/*/cc/*",
+            // Consecutive globstars: the tail matches zero, so the bare prefix
+            // must be covered (regression for the missed-delivery blocker).
+            "/a/**/**",
+            "/a/b/**/**",
+            "/*/**/**",
+            "/a/**/b/**",
         ];
         let addresses = [
+            "/a",
+            "/b",
             "/lumen",
             "/lumen/opacity",
             "/lumen/scene/0/opacity",
@@ -295,29 +340,34 @@ mod tests {
             "/zone5/level",
             "/zone51/level",
             "/zone/level",
+            "/a/b",
             "/a/b/c",
             "/a/b/c/d",
+            "/a/b/x",
             "/midi/dev/cc/74",
         ];
 
         for p in patterns {
             let pat = addr(p);
             let interest = subscribe_interest("clasp", &pat);
+            let pat_segs = segs(p);
+            let pat_refs: Vec<&str> = pat_segs.iter().map(|s| s.as_str()).collect();
             for a in addresses {
-                let address = addr(a);
-                let clasp_hit = address.matches(&pat);
-                let subj = publish_subject("clasp", &address);
+                let addr_segs = segs(a);
+                let addr_refs: Vec<&str> = addr_segs.iter().map(|s| s.as_str()).collect();
+                let router_hit = router_matches(&pat_refs, &addr_refs);
+                let subj = publish_subject("clasp", &addr(a));
                 let nats_hit = any_subject_matches(&interest, &subj);
-                if clasp_hit {
+                if router_hit {
                     assert!(
                         nats_hit,
-                        "pattern {p} matches {a} in CLASP but no NATS subject in {:?} matches {subj}",
+                        "pattern {p} delivers to {a} but no NATS subject in {:?} matches {subj}",
                         interest.subjects
                     );
                 }
                 if !interest.needs_local_filter {
                     assert_eq!(
-                        clasp_hit, nats_hit,
+                        router_hit, nats_hit,
                         "exact mapping mismatch: pattern {p} vs {a} (subject {subj})"
                     );
                 }
