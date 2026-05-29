@@ -30,9 +30,20 @@ use crate::traits::{
 
 use clasp_core::WS_SUBPROTOCOL;
 
-/// Default channel buffer size for WebSocket connections
-/// Larger buffers help prevent message drops under load
-pub const DEFAULT_CHANNEL_BUFFER_SIZE: usize = 1000;
+/// Default per-connection outbound queue capacity for WebSocket connections.
+///
+/// Paired with the signal-type drop policy: a slow consumer's queue fills at this
+/// bound, then the policy keeps the right messages per type (coalesce parameters,
+/// keep the stream tail, reject and eventually disconnect on events) rather than
+/// buffering a large stale backlog. 256 matches the reference cluster
+/// implementation's per-connection default.
+///
+/// Behavior change (was 1000): a bursty-but-not-sustained consumer now reaches
+/// the drop policy sooner. For parameters and the real-time signal types this is
+/// not a loss (latest value / real-time tail are preserved); for events it means
+/// overflow feedback and slow-consumer disconnect arrive sooner. Override via
+/// [`WebSocketConfig::channel_buffer_size`].
+pub const DEFAULT_CHANNEL_BUFFER_SIZE: usize = 256;
 
 /// Default maximum WebSocket message size (16 MiB).
 ///
