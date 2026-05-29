@@ -407,10 +407,18 @@ impl Router {
     /// and REPLAY message support.
     #[cfg(feature = "journal")]
     pub fn with_journal(mut self, journal: Arc<dyn Journal>) -> Self {
-        // We need to recreate the state with journal support
-        let mut state = RouterState::with_config(self.config.state_config.clone());
-        state.set_journal(journal);
-        self.state = Arc::new(state);
+        // Set the journal on the existing state so a previously configured
+        // parameter backend (e.g. `with_defra_state`) is preserved. At builder
+        // time the state Arc is unshared; fall back to rebuilding only if it has
+        // already been shared (which would drop a non-default backend).
+        match Arc::get_mut(&mut self.state) {
+            Some(state) => state.set_journal(journal),
+            None => {
+                let mut state = RouterState::with_config(self.config.state_config.clone());
+                state.set_journal(journal);
+                self.state = Arc::new(state);
+            }
+        }
         self
     }
 
@@ -420,7 +428,9 @@ impl Router {
     /// cached parameter state (so a restarted node reloads its state), and
     /// starts the background write-back worker. This replaces the default
     /// in-memory parameter store; sessions, subscriptions, and routing are
-    /// unchanged. Available with the `defra-state` feature.
+    /// unchanged. A journal configured by `with_journal` is carried forward, so
+    /// the two builders compose in either order. Available with the
+    /// `defra-state` feature.
     #[cfg(feature = "defra-state")]
     pub async fn with_defra_state(
         mut self,
@@ -430,10 +440,18 @@ impl Router {
         let backend = crate::state_defra::DefraStateBackend::new(defra_url, defra_config)
             .await
             .map_err(|e| crate::RouterError::State(e.to_string()))?;
-        self.state = Arc::new(RouterState::with_backend(
+        // `mut` is only used when the journal feature carries a journal forward.
+        #[cfg_attr(not(feature = "journal"), allow(unused_mut))]
+        let mut state = RouterState::with_backend(
             crate::state_backend::ParamBackend::Defra(Box::new(backend)),
             self.config.state_config.clone(),
-        ));
+        );
+        // Carry a previously configured journal forward across the rebuild.
+        #[cfg(feature = "journal")]
+        if let Some(journal) = self.state.journal().cloned() {
+            state.set_journal(journal);
+        }
+        self.state = Arc::new(state);
         Ok(self)
     }
 

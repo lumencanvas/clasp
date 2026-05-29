@@ -1,9 +1,9 @@
 //! Write-through state store backed by DefraDB.
 //!
 //! The hot path (`get`, `set`) operates on a local DashMap cache and completes
-//! synchronously in sub-100us. Writes are queued to an unbounded channel and
-//! flushed to DefraDB by a background worker task. A separate sync task polls
-//! DefraDB for remote changes (from P2P peers) and merges them into the cache.
+//! synchronously in sub-100us. Writes are queued to a bounded, coalescing
+//! write-back queue and flushed to DefraDB by a background worker task. A
+//! separate sync task can poll DefraDB for remote changes (from P2P peers).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -125,8 +125,8 @@ impl DefraStateStore {
 
     /// Start the background write-through worker.
     ///
-    /// Consumes write ops from the channel and batches them into DefraDB
-    /// mutations. Returns a JoinHandle for the worker task.
+    /// Drains the coalescing write-back queue oldest-first and batches the ops
+    /// into DefraDB mutations. Returns a JoinHandle for the worker task.
     ///
     /// This must only be called once. Subsequent calls return a task that
     /// completes immediately.
@@ -223,6 +223,11 @@ impl DefraStateStore {
     ///
     /// Returns a JoinHandle for the sync task. The task runs until `shutdown`
     /// signals true.
+    ///
+    /// Known limitation: this clones the cache by value, so merged remote
+    /// changes land in a disconnected copy rather than the store's live cache.
+    /// Live cross-node convergence needs the cache shared (Arc) before this is
+    /// relied upon; the router's DefraDB backend does not start this task yet.
     pub fn start_sync(
         &self,
         mut shutdown: tokio::sync::watch::Receiver<bool>,
@@ -444,13 +449,14 @@ impl DefraStateStore {
         Ok(count)
     }
 
-    /// Flush all pending writes to DefraDB.
+    /// Best-effort flush hint for pending writes.
     ///
-    /// This drains the write channel and processes all pending ops synchronously.
+    /// The background writer task owns the queue drain, so this does not drain
+    /// it directly; it yields to give the writer a chance to make progress.
+    /// Callers needing a hard durability barrier should await the writer task.
     pub async fn flush(&self) -> Result<()> {
-        // We cannot drain from the receiver here (it belongs to the writer task).
-        // Instead, send a barrier and wait. For now, just yield to let the writer
-        // task process pending ops.
+        // The write-back queue is drained by the writer task, not here. Yield so
+        // that task can run and flush pending ops.
         tokio::task::yield_now().await;
         Ok(())
     }

@@ -105,6 +105,8 @@ pub mod subscription;
 #[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
 pub mod adapters;
 
+#[cfg(feature = "defra-state")]
+pub use clasp_state_defra::DefraStateConfig;
 pub use error::{Result, RouterError};
 pub use gesture::{GestureRegistry, GestureResult};
 pub use p2p::{analyze_address, P2PAddressType, P2PCapabilities};
@@ -117,8 +119,6 @@ pub use router::{
 pub use session::{Session, SessionId};
 pub use state::{RouterState, RouterStateConfig};
 pub use state_backend::{InMemoryStateBackend, StateBackend};
-#[cfg(feature = "defra-state")]
-pub use clasp_state_defra::DefraStateConfig;
 #[cfg(feature = "defra-state")]
 pub use state_defra::DefraStateBackend;
 pub use subscription::SubscriptionManager;
