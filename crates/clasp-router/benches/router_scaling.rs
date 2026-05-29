@@ -10,9 +10,16 @@
 //!   Concurrent matches do not serialize against each other, which is the
 //!   evidence that the subscription trie does not need sharding for the
 //!   publish/match hot path (only subscribe/unsubscribe churn contends).
+//! - `subscribe_unsubscribe_churn` exercises the one path that takes the trie's
+//!   single write lock, measuring the write-lock ceiling and its scaling. This
+//!   is the evidence for deciding whether the trie needs sharding (#14).
+//! - `find_under_churn` measures match throughput while a background thread
+//!   churns subscriptions, showing how much sustained write activity stalls the
+//!   read/match hot path through lock contention and trie-mutation cache traffic.
 //!
 //! Run with: cargo bench -p clasp-router
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -153,6 +160,191 @@ fn concurrent_find(c: &mut Criterion) {
     group.finish();
 }
 
+/// Subscribe/unsubscribe churn: the one path that contends on the subscription
+/// trie's single `RwLock<TrieInner>` write lock. Each thread repeatedly adds a
+/// subscription and immediately removes it, so every operation takes the write
+/// lock. This measures the write-lock ceiling and how it scales with threads,
+/// which is the evidence needed to decide whether the trie needs sharding (#14).
+///
+/// Interpretation: if the ceiling stays far above any realistic churn rate (real
+/// clients subscribe/unsubscribe a handful of times per session, not thousands
+/// of times per second), the single write lock is not a practical bottleneck and
+/// sharding is not worth its correctness risk. If throughput collapses with more
+/// threads, sharding is justified.
+fn subscribe_unsubscribe_churn(c: &mut Criterion) {
+    let mut group = c.benchmark_group("subscribe_unsubscribe_churn");
+    group.sample_size(10);
+    group.warm_up_time(Duration::from_secs(1));
+    group.measurement_time(Duration::from_secs(3));
+
+    for &threads in &THREAD_COUNTS {
+        // Distinct address per thread so there is no logical conflict; all
+        // threads still serialize on the one trie write lock.
+        let addrs: Arc<Vec<String>> = Arc::new(
+            (0..threads)
+                .map(|t| format!("/zone{}/light/{}/level", t % 16, t))
+                .collect(),
+        );
+
+        // Each churn cycle is one add plus one remove: two write-lock operations.
+        group.throughput(Throughput::Elements(2 * OPS_PER_THREAD * threads as u64));
+        group.bench_with_input(
+            BenchmarkId::from_parameter(threads),
+            &threads,
+            |b, &threads| {
+                b.iter_custom(|iters| {
+                    let mut elapsed = Duration::ZERO;
+                    for _ in 0..iters {
+                        // Fresh manager so removed subscriptions do not accumulate.
+                        let mgr = Arc::new(SubscriptionManager::new());
+                        let start = Instant::now();
+                        std::thread::scope(|s| {
+                            for t in 0..threads {
+                                let mgr = Arc::clone(&mgr);
+                                let addrs = Arc::clone(&addrs);
+                                s.spawn(move || {
+                                    let session = format!("s{t}");
+                                    let addr = &addrs[t];
+                                    for i in 0..OPS_PER_THREAD {
+                                        let id = i as u32;
+                                        mgr.add(
+                                            Subscription::new(
+                                                id,
+                                                session.clone(),
+                                                addr,
+                                                vec![],
+                                                SubscribeOptions::default(),
+                                            )
+                                            .unwrap(),
+                                        );
+                                        mgr.remove(&session, id);
+                                    }
+                                });
+                            }
+                        });
+                        elapsed += start.elapsed();
+                    }
+                    elapsed
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
+/// Match throughput while one background thread churns subscriptions. The match
+/// path takes a read lock and churn takes the write lock, so this measures how
+/// much subscribe/unsubscribe activity stalls the publish/match hot path. Compare
+/// the numbers against `concurrent_find` (same reader setup, no churn): if they
+/// are close, churn does not meaningfully block matching and sharding is not
+/// needed; a large drop would justify sharding (#14).
+fn find_under_churn(c: &mut Criterion) {
+    // Same realistic literal + wildcard subscription set as `concurrent_find`.
+    let mgr = Arc::new(SubscriptionManager::new());
+    for i in 0..1000u32 {
+        mgr.add(
+            Subscription::new(
+                i,
+                format!("s{i}"),
+                &format!("/zone{}/light/{}/level", i % 16, i),
+                vec![],
+                SubscribeOptions::default(),
+            )
+            .unwrap(),
+        );
+    }
+    for i in 0..50u32 {
+        mgr.add(
+            Subscription::new(
+                10_000 + i,
+                format!("w{i}"),
+                &format!("/zone{}/**", i % 16),
+                vec![],
+                SubscribeOptions::default(),
+            )
+            .unwrap(),
+        );
+    }
+
+    let mut group = c.benchmark_group("find_under_churn");
+    group.sample_size(10);
+    group.warm_up_time(Duration::from_secs(1));
+    group.measurement_time(Duration::from_secs(3));
+
+    // Cap readers so the background churn thread plus readers stay within core
+    // count; otherwise CPU oversubscription, not lock contention, dominates.
+    for &readers in &[1usize, 2, 4] {
+        let queries: Arc<Vec<Vec<String>>> = Arc::new(
+            (0..readers)
+                .map(|t| {
+                    (0..OPS_PER_THREAD)
+                        .map(|i| format!("/zone{}/light/{}/level", (t as u64 + i) % 16, i % 1000))
+                        .collect()
+                })
+                .collect(),
+        );
+
+        // Throughput counts reader matches; the churn thread is interference.
+        group.throughput(Throughput::Elements(OPS_PER_THREAD * readers as u64));
+        group.bench_with_input(
+            BenchmarkId::from_parameter(readers),
+            &readers,
+            |b, &readers| {
+                b.iter_custom(|iters| {
+                    let mut elapsed = Duration::ZERO;
+                    for _ in 0..iters {
+                        let stop = Arc::new(AtomicBool::new(false));
+                        let start = Instant::now();
+                        std::thread::scope(|s| {
+                            // Background writer: churn subscriptions until readers finish.
+                            let mgr_w = Arc::clone(&mgr);
+                            let stop_w = Arc::clone(&stop);
+                            s.spawn(move || {
+                                let session = "churn".to_string();
+                                let mut id = 100_000u32;
+                                while !stop_w.load(Ordering::Relaxed) {
+                                    mgr_w.add(
+                                        Subscription::new(
+                                            id,
+                                            session.clone(),
+                                            "/zone0/churn/x",
+                                            vec![],
+                                            SubscribeOptions::default(),
+                                        )
+                                        .unwrap(),
+                                    );
+                                    mgr_w.remove(&session, id);
+                                    id = id.wrapping_add(1);
+                                }
+                            });
+
+                            // Timed readers: join them explicitly, then stop the
+                            // writer so the scope can join it.
+                            let mut handles = Vec::with_capacity(readers);
+                            for t in 0..readers {
+                                let mgr_r = Arc::clone(&mgr);
+                                let queries = Arc::clone(&queries);
+                                handles.push(s.spawn(move || {
+                                    for addr in &queries[t] {
+                                        let _ = mgr_r.find_subscribers(addr, None);
+                                    }
+                                }));
+                            }
+                            for h in handles {
+                                let _ = h.join();
+                            }
+                            stop.store(true, Ordering::Relaxed);
+                        });
+                        elapsed += start.elapsed();
+                    }
+                    elapsed
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
 /// A/B comparison at full core count: the sharded store versus the old single
 /// global `RwLock<StateStore>` design. This isolates the value of sharding from
 /// other per-op costs (allocation) that bound both designs equally. The sharded
@@ -250,6 +442,8 @@ criterion_group!(
     benches,
     concurrent_set,
     concurrent_find,
+    subscribe_unsubscribe_churn,
+    find_under_churn,
     set_lock_comparison
 );
 criterion_main!(benches);
