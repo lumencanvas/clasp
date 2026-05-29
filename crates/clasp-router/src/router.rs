@@ -560,6 +560,7 @@ impl Router {
                                     bytes.clone(),
                                     &sub_session_id,
                                     SignalType::Gesture,
+                                    None,
                                 );
                             }
                         }
@@ -1214,6 +1215,7 @@ impl Router {
                                                     &sessions,
                                                     &exclude,
                                                     SignalType::Event,
+                                                    None,
                                                 );
                                             }
                                             handlers::MessageResult::Disconnect => {
@@ -1338,6 +1340,7 @@ pub fn execute_rule_actions(
                             ttl: None,
                         });
                         if let Ok(bytes) = codec::encode(&set_msg) {
+                            let key: std::sync::Arc<str> = std::sync::Arc::from(address.as_str());
                             for sub_session_id in subscribers {
                                 if let Some(sub_session) = sessions.get(&sub_session_id) {
                                     crate::handlers::try_send_with_drop_tracking_sync(
@@ -1345,6 +1348,7 @@ pub fn execute_rule_actions(
                                         bytes.clone(),
                                         &sub_session_id,
                                         SignalType::Param,
+                                        Some(key.clone()),
                                     );
                                 }
                             }
@@ -1382,6 +1386,7 @@ pub fn execute_rule_actions(
                                 bytes.clone(),
                                 &sub_session_id,
                                 signal,
+                                None,
                             );
                         }
                     }
@@ -1412,6 +1417,8 @@ pub fn execute_rule_actions(
                                 ttl: None,
                             });
                             if let Ok(bytes) = codec::encode(&set_msg) {
+                                let key: std::sync::Arc<str> =
+                                    std::sync::Arc::from(address.as_str());
                                 for sub_session_id in subscribers {
                                     if let Some(sub_session) = sessions.get(&sub_session_id) {
                                         crate::handlers::try_send_with_drop_tracking_sync(
@@ -1419,6 +1426,7 @@ pub fn execute_rule_actions(
                                             bytes.clone(),
                                             &sub_session_id,
                                             SignalType::Param,
+                                            Some(key.clone()),
                                         );
                                     }
                                 }

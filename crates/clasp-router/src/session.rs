@@ -259,6 +259,21 @@ impl Session {
         Ok(())
     }
 
+    /// Try to send without blocking, applying a per-message drop policy when the
+    /// outbound queue is full. Returns the `PushOutcome` so the caller can
+    /// account for any dropped or coalesced message. `key` is the coalesce key
+    /// (a parameter address) used only by `DropPolicy::Coalesce`.
+    pub fn try_send_classified(
+        &self,
+        data: Bytes,
+        policy: clasp_transport::DropPolicy,
+        key: Option<Arc<str>>,
+    ) -> Result<clasp_transport::PushOutcome, clasp_transport::TransportError> {
+        let outcome = self.sender.try_send_classified(data, policy, key)?;
+        *self.last_activity.write() = Instant::now();
+        Ok(outcome)
+    }
+
     /// Send a Clasp message
     pub async fn send_message(&self, message: &Message) -> Result<(), clasp_core::Error> {
         let data = clasp_core::codec::encode(message)?;

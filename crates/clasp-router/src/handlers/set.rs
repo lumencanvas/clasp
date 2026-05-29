@@ -111,6 +111,7 @@ pub(crate) async fn handle(
                     ctx.sessions,
                     None,
                     SignalType::Param,
+                    Some(std::sync::Arc::from(set.address.as_str())),
                 );
             }
 

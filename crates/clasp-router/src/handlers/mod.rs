@@ -222,21 +222,51 @@ pub(crate) async fn send_chunked_snapshot(
 /// via `tokio::spawn` to reduce DashMap lock contention on the sending path.
 const CONCURRENT_BROADCAST_THRESHOLD: usize = 10;
 
-/// Try to send a message to a session with drop tracking.
+/// Map a signal type to the outbound queue drop policy that suits it.
 ///
-/// `signal` is the signal type of the dropped message, used to attribute drops
-/// per type (both in the per-session counters and the `clasp_signal_drops_total`
-/// metric).
+/// Params coalesce to their latest value per address, the real-time signal types
+/// keep their tail by dropping the oldest queued message, and events are rejected
+/// when full so a persistently slow consumer is surfaced (and disconnected) by
+/// the drop accounting rather than silently losing events.
+fn policy_for(signal: clasp_core::SignalType) -> clasp_transport::DropPolicy {
+    use clasp_core::SignalType;
+    use clasp_transport::DropPolicy;
+    match signal {
+        SignalType::Param => DropPolicy::Coalesce,
+        SignalType::Stream | SignalType::Gesture | SignalType::Timeline => DropPolicy::DropOldest,
+        SignalType::Event => DropPolicy::DropNewest,
+    }
+}
+
+/// Try to send a message to a session, applying the signal type's drop policy and
+/// tracking anything that is not delivered.
+///
+/// `signal` selects the drop policy (see [`policy_for`]) and attributes drops per
+/// type. `key` is the coalesce key (the parameter address) used only for the
+/// `Coalesce` policy; pass `None` for non-parameter signals.
+///
+/// A coalesced message is not counted as a drop: superseding an older queued
+/// parameter value with a newer one is the intended behavior, not a loss. An
+/// evicted (drop-oldest), rejected (drop-newest), or undeliverable message is
+/// counted, and for events that drives the slow-consumer disconnect.
 pub(crate) fn try_send_with_drop_tracking_sync(
     session: &Arc<Session>,
     data: Bytes,
     session_id: &SessionId,
     signal: clasp_core::SignalType,
+    key: Option<std::sync::Arc<str>>,
 ) {
-    if let Err(e) = session.try_send(data) {
+    use clasp_transport::PushOutcome;
+
+    let delivered = matches!(
+        session.try_send_classified(data, policy_for(signal), key),
+        Ok(PushOutcome::Queued) | Ok(PushOutcome::Coalesced)
+    );
+
+    if !delivered {
         warn!(
-            "Failed to send to {}: {} (buffer full, dropping)",
-            session_id, e
+            "Dropping {:?} message to {} (outbound queue full)",
+            signal, session_id
         );
 
         #[cfg(feature = "metrics")]
@@ -316,6 +346,7 @@ pub(crate) fn broadcast_to_subscribers(
     sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
     exclude: &SessionId,
     signal: clasp_core::SignalType,
+    key: Option<std::sync::Arc<str>>,
 ) {
     // Collect handles in one DashMap pass, then release all shard locks.
     let targets: Vec<(SessionId, Arc<Session>)> = sessions
@@ -329,12 +360,24 @@ pub(crate) fn broadcast_to_subscribers(
         let data = data.clone();
         tokio::spawn(async move {
             for (session_id, session) in targets {
-                try_send_with_drop_tracking_sync(&session, data.clone(), &session_id, signal);
+                try_send_with_drop_tracking_sync(
+                    &session,
+                    data.clone(),
+                    &session_id,
+                    signal,
+                    key.clone(),
+                );
             }
         });
     } else {
         for (session_id, session) in targets {
-            try_send_with_drop_tracking_sync(&session, data.clone(), &session_id, signal);
+            try_send_with_drop_tracking_sync(
+                &session,
+                data.clone(),
+                &session_id,
+                signal,
+                key.clone(),
+            );
         }
     }
 }
@@ -356,6 +399,7 @@ pub(crate) fn broadcast_to_subscriber_list(
     sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
     exclude: Option<&SessionId>,
     signal: clasp_core::SignalType,
+    key: Option<std::sync::Arc<str>>,
 ) {
     // Collect Arc<Session> handles in one pass over the DashMap, then release locks.
     let targets: Vec<(SessionId, Arc<Session>)> = subscriber_ids
@@ -375,12 +419,107 @@ pub(crate) fn broadcast_to_subscriber_list(
         let data = data.clone();
         tokio::spawn(async move {
             for (session_id, session) in targets {
-                try_send_with_drop_tracking_sync(&session, data.clone(), &session_id, signal);
+                try_send_with_drop_tracking_sync(
+                    &session,
+                    data.clone(),
+                    &session_id,
+                    signal,
+                    key.clone(),
+                );
             }
         });
     } else {
         for (session_id, session) in &targets {
-            try_send_with_drop_tracking_sync(session, data.clone(), session_id, signal);
+            try_send_with_drop_tracking_sync(
+                session,
+                data.clone(),
+                session_id,
+                signal,
+                key.clone(),
+            );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clasp_core::SignalType;
+    use clasp_transport::{DropPolicy, PushOutcome, TransportSender};
+
+    /// A sender whose classified-send always reports a fixed outcome, so the
+    /// drop-accounting branch can be tested deterministically.
+    struct MockSender {
+        outcome: PushOutcome,
+    }
+
+    #[async_trait::async_trait]
+    impl TransportSender for MockSender {
+        async fn send(&self, _data: Bytes) -> clasp_transport::Result<()> {
+            Ok(())
+        }
+        fn try_send(&self, _data: Bytes) -> clasp_transport::Result<()> {
+            Ok(())
+        }
+        fn try_send_classified(
+            &self,
+            _data: Bytes,
+            _policy: DropPolicy,
+            _key: Option<std::sync::Arc<str>>,
+        ) -> clasp_transport::Result<PushOutcome> {
+            Ok(self.outcome)
+        }
+        fn is_connected(&self) -> bool {
+            true
+        }
+        async fn close(&self) -> clasp_transport::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn session_with(outcome: PushOutcome) -> Arc<Session> {
+        Arc::new(Session::new(
+            Arc::new(MockSender { outcome }),
+            "mock".to_string(),
+            vec![],
+        ))
+    }
+
+    #[test]
+    fn policy_for_maps_each_signal_type() {
+        assert_eq!(policy_for(SignalType::Param), DropPolicy::Coalesce);
+        assert_eq!(policy_for(SignalType::Stream), DropPolicy::DropOldest);
+        assert_eq!(policy_for(SignalType::Gesture), DropPolicy::DropOldest);
+        assert_eq!(policy_for(SignalType::Timeline), DropPolicy::DropOldest);
+        assert_eq!(policy_for(SignalType::Event), DropPolicy::DropNewest);
+    }
+
+    #[test]
+    fn delivered_and_coalesced_are_not_drops() {
+        for outcome in [PushOutcome::Queued, PushOutcome::Coalesced] {
+            let session = session_with(outcome);
+            let id = session.id.clone();
+            try_send_with_drop_tracking_sync(&session, Bytes::new(), &id, SignalType::Param, None);
+            assert_eq!(
+                session.total_drops(),
+                0,
+                "{outcome:?} must not count as a drop"
+            );
+        }
+    }
+
+    #[test]
+    fn evicted_and_rejected_are_drops() {
+        // Drop-oldest eviction of a stream sample is counted (never disconnects).
+        let session = session_with(PushOutcome::DroppedOldest);
+        let id = session.id.clone();
+        try_send_with_drop_tracking_sync(&session, Bytes::new(), &id, SignalType::Stream, None);
+        assert_eq!(session.drops_by_type(SignalType::Stream), 1);
+
+        // A rejected event is counted and feeds the slow-consumer disconnect.
+        let session = session_with(PushOutcome::Rejected);
+        let id = session.id.clone();
+        try_send_with_drop_tracking_sync(&session, Bytes::new(), &id, SignalType::Event, None);
+        assert_eq!(session.drops_by_type(SignalType::Event), 1);
     }
 }

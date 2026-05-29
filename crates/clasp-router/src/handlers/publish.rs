@@ -117,6 +117,7 @@ pub(crate) async fn handle(
                     ctx.sessions,
                     Some(&session.id),
                     pub_msg.signal.unwrap_or(SignalType::Event),
+                    None,
                 );
             }
             return Some(MessageResult::None);
@@ -143,6 +144,7 @@ pub(crate) async fn handle(
                                 ctx.sessions,
                                 Some(&session.id),
                                 signal_type.unwrap_or(SignalType::Event),
+                                None,
                             );
                         }
                     }
@@ -170,6 +172,7 @@ pub(crate) async fn handle(
             ctx.sessions,
             Some(&session.id),
             signal_type.unwrap_or(SignalType::Event),
+            None,
         );
     }
 

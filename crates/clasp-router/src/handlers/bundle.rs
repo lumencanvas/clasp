@@ -141,6 +141,7 @@ pub(crate) async fn handle(
                         ctx.sessions,
                         None,
                         SignalType::Param,
+                        Some(std::sync::Arc::from(set.address.as_str())),
                     );
                 }
             }
@@ -163,6 +164,7 @@ pub(crate) async fn handle(
                 ctx.sessions,
                 Some(&session.id),
                 pub_msg.signal.unwrap_or(SignalType::Event),
+                None,
             );
         }
     }
