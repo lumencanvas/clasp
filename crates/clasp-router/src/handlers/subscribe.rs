@@ -59,8 +59,16 @@ pub(crate) async fn handle_subscribe(
         sub.options.clone().unwrap_or_default(),
     ) {
         Ok(subscription) => {
-            ctx.subscriptions.add(subscription);
+            // Adding can displace a prior subscription that reused this id with a
+            // different pattern; release that old pattern's cross-pod interest so
+            // it does not leak a bus subscription.
+            let displaced = ctx.subscriptions.add(subscription);
             session.add_subscription(sub.id);
+            if let Some(old) = displaced {
+                ctx.bus_interest
+                    .remove_pattern(old.pattern.address().as_str())
+                    .await;
+            }
             // Register cross-pod interest so signals matching this pattern from
             // other pods reach us (no-op on the in-process default bus).
             ctx.bus_interest.add_pattern(&sub.pattern).await;

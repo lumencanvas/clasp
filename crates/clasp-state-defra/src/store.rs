@@ -254,11 +254,15 @@ impl DefraStateStore {
 
         let client = DefraClient::new(self.client.base_url());
         let interval = self.config.sync_interval;
+        let max_cache_size = self.config.max_cache_size;
         let cache = Arc::clone(&self.cache);
 
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(interval);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // Log a sync failure once per failure streak (warn on the first,
+            // debug while it persists) instead of spamming every interval.
+            let mut sync_failing = false;
 
             loop {
                 tokio::select! {
@@ -273,46 +277,35 @@ impl DefraStateStore {
                     }
                 }
 
-                // Query all params from DefraDB
+                // Query all params from DefraDB, but race the query against
+                // shutdown so a slow or hung DefraDB does not delay stopping.
                 let query = r#"{ ClaspParam { address revision value valueType writer timestamp lastAccessed strategy lockHolder origin ttlMode ttlSecs } }"#;
-                match client.graphql(query, None).await {
+                let result = tokio::select! {
+                    biased;
+                    changed = shutdown.changed() => {
+                        if changed.is_err() || *shutdown.borrow() {
+                            break;
+                        }
+                        continue;
+                    }
+                    res = client.graphql(query, None) => res,
+                };
+                match result {
                     Ok(data) => {
+                        if sync_failing {
+                            debug!("DefraDB sync recovered");
+                            sync_failing = false;
+                        }
                         if let Some(docs) = data.get("ClaspParam").and_then(|v| v.as_array()) {
                             for doc in docs {
                                 match defra_to_param(doc) {
                                     Ok((addr, remote_state)) => {
-                                        // Merge revision-aware and atomically,
-                                        // matching the bus apply path. Holding the
-                                        // entry guard across the revision check
-                                        // stops a concurrent newer write (a local
-                                        // SET or a bus apply_remote) from being
-                                        // clobbered by this older snapshot, and the
-                                        // field-merge preserves local lock state
-                                        // rather than resurrecting the DefraDB row's.
-                                        use dashmap::mapref::entry::Entry;
-                                        match cache.entry(addr) {
-                                            Entry::Occupied(mut e) => {
-                                                let rev = remote_state.revision;
-                                                if e.get_mut().apply_remote(
-                                                    remote_state.value,
-                                                    rev,
-                                                    &remote_state.writer,
-                                                    remote_state.ttl,
-                                                ) {
-                                                    trace!(revision = rev, "Synced remote param");
-                                                }
-                                            }
-                                            // A param absent locally is created
-                                            // from the full remote row (no local
-                                            // state to preserve).
-                                            Entry::Vacant(e) => {
-                                                trace!(
-                                                    revision = remote_state.revision,
-                                                    "Synced new remote param"
-                                                );
-                                                e.insert(remote_state);
-                                            }
-                                        }
+                                        merge_synced_param(
+                                            &cache,
+                                            max_cache_size,
+                                            addr,
+                                            remote_state,
+                                        );
                                     }
                                     Err(e) => {
                                         warn!(error = %e, "Failed to convert DefraDB doc to ParamState");
@@ -322,7 +315,12 @@ impl DefraStateStore {
                         }
                     }
                     Err(e) => {
-                        warn!(error = %e, "Failed to sync from DefraDB");
+                        if !sync_failing {
+                            warn!(error = %e, "DefraDB sync failing");
+                            sync_failing = true;
+                        } else {
+                            debug!(error = %e, "DefraDB sync still failing");
+                        }
                     }
                 }
             }
@@ -617,17 +615,9 @@ impl DefraStateStore {
 
     /// Evict the least recently accessed param from cache.
     fn evict_lru(&self) {
-        let oldest = self
-            .cache
-            .iter()
-            .min_by_key(|entry| entry.value().last_accessed)
-            .map(|entry| entry.key().clone());
-
-        if let Some(key) = oldest {
-            self.cache.remove(&key);
-            // Note: we do NOT delete from DefraDB on cache eviction.
-            // The param persists in DefraDB and can be re-fetched.
-        }
+        // Note: we do NOT delete from DefraDB on cache eviction. The param
+        // persists in DefraDB and can be re-fetched.
+        evict_lru_from(&self.cache);
     }
 }
 
@@ -638,6 +628,50 @@ impl Drop for DefraStateStore {
     /// to avoid leaking the worker task.
     fn drop(&mut self) {
         self.write_queue.close();
+    }
+}
+
+/// Merge a poll-synced remote param into the shared cache, mirroring the bus
+/// apply path. An existing param is merged revision-aware under its write guard,
+/// so a concurrent newer write (a local SET or a bus apply_remote) is not
+/// clobbered by an older snapshot and the local lock state is preserved. An
+/// absent param is created from the full remote row, honoring the cache
+/// capacity bound (the same eviction `set` and `apply_remote` apply).
+fn merge_synced_param(
+    cache: &DashMap<String, ParamState>,
+    max_cache_size: Option<usize>,
+    address: String,
+    remote_state: ParamState,
+) {
+    if let Some(mut entry) = cache.get_mut(&address) {
+        let rev = remote_state.revision;
+        if entry.value_mut().apply_remote(
+            remote_state.value,
+            rev,
+            &remote_state.writer,
+            remote_state.ttl,
+        ) {
+            trace!(revision = rev, "Synced remote param");
+        }
+    } else {
+        if let Some(max) = max_cache_size {
+            if cache.len() >= max {
+                evict_lru_from(cache);
+            }
+        }
+        trace!(revision = remote_state.revision, "Synced new remote param");
+        cache.insert(address, remote_state);
+    }
+}
+
+/// Remove the least-recently-accessed cache entry to honor the cache cap.
+fn evict_lru_from(cache: &DashMap<String, ParamState>) {
+    let oldest = cache
+        .iter()
+        .min_by_key(|entry| entry.value().last_accessed)
+        .map(|entry| entry.key().clone());
+    if let Some(key) = oldest {
+        cache.remove(&key);
     }
 }
 

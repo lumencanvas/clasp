@@ -318,8 +318,15 @@ impl SubscriptionManager {
         }
     }
 
-    /// Add a subscription
-    pub fn add(&self, sub: Subscription) {
+    /// Add a subscription.
+    ///
+    /// If `(session_id, id)` already had a subscription, its stale trie entry is
+    /// removed first (so the old pattern stops matching) and the displaced
+    /// subscription is returned, so the caller can release any per-pattern state
+    /// it tracked for it (e.g. cross-pod bus interest). Without this, a client
+    /// re-using a subscription id with a new pattern would leave the old
+    /// pattern's bus interest pinned forever.
+    pub fn add(&self, sub: Subscription) -> Option<Subscription> {
         let pattern_segments: Vec<String> = sub.pattern.address().segments().to_vec();
         let segments: Vec<&str> = pattern_segments.iter().map(|s| s.as_str()).collect();
 
@@ -342,8 +349,17 @@ impl SubscriptionManager {
 
         let key = (sub.session_id.clone(), sub.id);
         let mut inner = self.inner.write();
+        // Evict any prior subscription under the same (session, id): remove its
+        // trie entry so the old pattern no longer matches, and hand it back.
+        let displaced = inner.subscriptions.remove(&key);
+        if let Some(ref old) = displaced {
+            let old_segments: Vec<String> = old.pattern.address().segments().to_vec();
+            let old_refs: Vec<&str> = old_segments.iter().map(|s| s.as_str()).collect();
+            inner.root.remove(&old_refs, &sub.session_id, sub.id);
+        }
         inner.root.insert(&segments, entry);
         inner.subscriptions.insert(key, sub);
+        displaced
     }
 
     /// Remove a subscription
@@ -451,6 +467,52 @@ mod tests {
 
         let subscribers = manager.find_subscribers("/test/foo/bar", None);
         assert!(subscribers.contains(&"session1".to_string()));
+    }
+
+    #[test]
+    fn add_displaces_prior_subscription_reusing_the_same_id() {
+        let manager = SubscriptionManager::new();
+        let sub_a = Subscription::new(
+            1,
+            "s1".to_string(),
+            "/room/a/**",
+            vec![],
+            SubscribeOptions::default(),
+        )
+        .unwrap();
+        let sub_b = Subscription::new(
+            1,
+            "s1".to_string(),
+            "/room/b/**",
+            vec![],
+            SubscribeOptions::default(),
+        )
+        .unwrap();
+
+        assert!(manager.add(sub_a).is_none(), "first add displaces nothing");
+
+        // Re-using id 1 with a new pattern returns the displaced subscription
+        // (so the caller can release its old cross-pod interest)...
+        let displaced = manager
+            .add(sub_b)
+            .expect("re-using the id should displace the prior subscription");
+        assert_eq!(displaced.pattern.address().as_str(), "/room/a/**");
+
+        // ...and the old pattern must no longer match for this session, while the
+        // new one does. Without the displacement cleanup the old trie entry would
+        // leak and keep matching.
+        assert!(
+            !manager
+                .find_subscribers("/room/a/1", None)
+                .contains(&"s1".to_string()),
+            "the displaced pattern must stop matching"
+        );
+        assert!(
+            manager
+                .find_subscribers("/room/b/1", None)
+                .contains(&"s1".to_string()),
+            "the new pattern matches"
+        );
     }
 
     #[test]
