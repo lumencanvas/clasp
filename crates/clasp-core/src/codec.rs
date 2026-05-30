@@ -895,7 +895,7 @@ fn decode_v3_binary(bytes: &[u8]) -> Result<Message> {
     }
 
     let mut buf = bytes;
-    let msg_type = buf.get_u8();
+    let msg_type = try_get_u8(&mut buf)?;
 
     match msg_type {
         msg::HELLO => decode_hello(&mut buf),
@@ -923,7 +923,7 @@ fn decode_v3_binary(bytes: &[u8]) -> Result<Message> {
 
 #[inline]
 fn decode_set(buf: &mut &[u8]) -> Result<Message> {
-    let flags = buf.get_u8();
+    let flags = try_get_u8(buf)?;
     let vtype = flags & 0x0F;
     let has_rev = (flags & 0x80) != 0;
     let lock = (flags & 0x40) != 0;
@@ -933,10 +933,14 @@ fn decode_set(buf: &mut &[u8]) -> Result<Message> {
     let address = decode_string(buf)?;
     let value = decode_value_data(buf, vtype)?;
 
-    let revision = if has_rev { Some(buf.get_u64()) } else { None };
+    let revision = if has_rev {
+        Some(try_get_u64(buf)?)
+    } else {
+        None
+    };
 
     let ttl = if has_ttl {
-        let raw = buf.get_u32();
+        let raw = try_get_u32(buf)?;
         if raw == 0 {
             Some(Ttl::Never)
         } else if raw & 0x8000_0000 != 0 {
@@ -959,7 +963,7 @@ fn decode_set(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_publish(buf: &mut &[u8]) -> Result<Message> {
-    let flags = buf.get_u8();
+    let flags = try_get_u8(buf)?;
     let sig_code = (flags >> 5) & 0x07;
     let has_ts = (flags & 0x10) != 0;
     let has_id = (flags & 0x08) != 0;
@@ -968,31 +972,39 @@ fn decode_publish(buf: &mut &[u8]) -> Result<Message> {
     let address = decode_string(buf)?;
 
     // Value indicator
-    let value_indicator = buf.get_u8();
+    let value_indicator = try_get_u8(buf)?;
     let (value, payload, samples) = match value_indicator {
         0 => (None, None, None),
         1 => {
-            let vtype = buf.get_u8();
+            let vtype = try_get_u8(buf)?;
             let v = decode_value_data(buf, vtype)?;
             (Some(v), None, None)
         }
         2 => {
-            let count = buf.get_u16() as usize;
+            let count = try_get_u16(buf)? as usize;
             let mut s = Vec::with_capacity(count);
             for _ in 0..count {
-                s.push(buf.get_f64());
+                s.push(try_get_f64(buf)?);
             }
             (None, None, Some(s))
         }
         _ => (None, None, None),
     };
 
-    let timestamp = if has_ts { Some(buf.get_u64()) } else { None };
-    let id = if has_id { Some(buf.get_u32()) } else { None };
+    let timestamp = if has_ts {
+        Some(try_get_u64(buf)?)
+    } else {
+        None
+    };
+    let id = if has_id {
+        Some(try_get_u32(buf)?)
+    } else {
+        None
+    };
 
     // Rate (if remaining bytes)
     let rate = if buf.remaining() >= 4 {
-        Some(buf.get_u32())
+        Some(try_get_u32(buf)?)
     } else {
         None
     };
@@ -1015,8 +1027,8 @@ fn decode_publish(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_hello(buf: &mut &[u8]) -> Result<Message> {
-    let version = buf.get_u8();
-    let feature_flags = buf.get_u8();
+    let version = try_get_u8(buf)?;
+    let feature_flags = try_get_u8(buf)?;
 
     let mut features = Vec::new();
     if feature_flags & 0x80 != 0 {
@@ -1056,8 +1068,8 @@ fn decode_hello(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_welcome(buf: &mut &[u8]) -> Result<Message> {
-    let version = buf.get_u8();
-    let feature_flags = buf.get_u8();
+    let version = try_get_u8(buf)?;
+    let feature_flags = try_get_u8(buf)?;
 
     let mut features = Vec::new();
     if feature_flags & 0x80 != 0 {
@@ -1076,7 +1088,7 @@ fn decode_welcome(buf: &mut &[u8]) -> Result<Message> {
         features.push("timeline".to_string());
     }
 
-    let time = buf.get_u64();
+    let time = try_get_u64(buf)?;
     let session = decode_string(buf)?;
     let name = decode_string(buf)?;
 
@@ -1099,13 +1111,13 @@ fn decode_welcome(buf: &mut &[u8]) -> Result<Message> {
 
 fn decode_announce(buf: &mut &[u8]) -> Result<Message> {
     let namespace = decode_string(buf)?;
-    let count = buf.get_u16() as usize;
+    let count = try_get_u16(buf)? as usize;
 
     let mut signals = Vec::with_capacity(count);
     for _ in 0..count {
         let address = decode_string(buf)?;
-        let sig_code = buf.get_u8();
-        let opt_flags = buf.get_u8();
+        let sig_code = try_get_u8(buf)?;
+        let opt_flags = try_get_u8(buf)?;
 
         let datatype = if opt_flags & 0x01 != 0 {
             Some(decode_string(buf)?)
@@ -1119,7 +1131,7 @@ fn decode_announce(buf: &mut &[u8]) -> Result<Message> {
         };
 
         let meta = if opt_flags & 0x04 != 0 {
-            let meta_flags = buf.get_u8();
+            let meta_flags = try_get_u8(buf)?;
 
             let unit = if meta_flags & 0x01 != 0 {
                 Some(decode_string(buf)?)
@@ -1127,14 +1139,14 @@ fn decode_announce(buf: &mut &[u8]) -> Result<Message> {
                 None
             };
             let range = if meta_flags & 0x02 != 0 {
-                let min = buf.get_f64();
-                let max = buf.get_f64();
+                let min = try_get_f64(buf)?;
+                let max = try_get_f64(buf)?;
                 Some((min, max))
             } else {
                 None
             };
             let default = if meta_flags & 0x04 != 0 {
-                let vtype = buf.get_u8();
+                let vtype = try_get_u8(buf)?;
                 Some(decode_value_data(buf, vtype)?)
             } else {
                 None
@@ -1172,9 +1184,9 @@ fn decode_announce(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_subscribe(buf: &mut &[u8]) -> Result<Message> {
-    let id = buf.get_u32();
+    let id = try_get_u32(buf)?;
     let pattern = decode_string(buf)?;
-    let type_mask = buf.get_u8();
+    let type_mask = try_get_u8(buf)?;
 
     let mut types = Vec::new();
     if type_mask == 0xFF {
@@ -1197,25 +1209,25 @@ fn decode_subscribe(buf: &mut &[u8]) -> Result<Message> {
         }
     }
 
-    let opt_flags = buf.get_u8();
+    let opt_flags = try_get_u8(buf)?;
     let options = if opt_flags != 0 {
         let max_rate = if opt_flags & 0x01 != 0 {
-            Some(buf.get_u32())
+            Some(try_get_u32(buf)?)
         } else {
             None
         };
         let epsilon = if opt_flags & 0x02 != 0 {
-            Some(buf.get_f64())
+            Some(try_get_f64(buf)?)
         } else {
             None
         };
         let history = if opt_flags & 0x04 != 0 {
-            Some(buf.get_u32())
+            Some(try_get_u32(buf)?)
         } else {
             None
         };
         let window = if opt_flags & 0x08 != 0 {
-            Some(buf.get_u32())
+            Some(try_get_u32(buf)?)
         } else {
             None
         };
@@ -1239,7 +1251,7 @@ fn decode_subscribe(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_unsubscribe(buf: &mut &[u8]) -> Result<Message> {
-    let id = buf.get_u32();
+    let id = try_get_u32(buf)?;
     Ok(Message::Unsubscribe(UnsubscribeMessage { id }))
 }
 
@@ -1249,15 +1261,15 @@ fn decode_get(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_snapshot(buf: &mut &[u8]) -> Result<Message> {
-    let count = buf.get_u16() as usize;
+    let count = try_get_u16(buf)? as usize;
     let mut params = Vec::with_capacity(count);
 
     for _ in 0..count {
         let address = decode_string(buf)?;
-        let vtype = buf.get_u8();
+        let vtype = try_get_u8(buf)?;
         let value = decode_value_data(buf, vtype)?;
-        let revision = buf.get_u64();
-        let opt_flags = buf.get_u8();
+        let revision = try_get_u64(buf)?;
+        let opt_flags = try_get_u8(buf)?;
 
         let writer = if opt_flags & 0x01 != 0 {
             Some(decode_string(buf)?)
@@ -1265,7 +1277,7 @@ fn decode_snapshot(buf: &mut &[u8]) -> Result<Message> {
             None
         };
         let timestamp = if opt_flags & 0x02 != 0 {
-            Some(buf.get_u64())
+            Some(try_get_u64(buf)?)
         } else {
             None
         };
@@ -1283,18 +1295,30 @@ fn decode_snapshot(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_replay(buf: &mut &[u8]) -> Result<Message> {
-    let flags = buf.get_u8();
+    let flags = try_get_u8(buf)?;
     let has_from = (flags & 0x80) != 0;
     let has_to = (flags & 0x40) != 0;
     let has_limit = (flags & 0x20) != 0;
 
     let pattern = decode_string(buf)?;
 
-    let from = if has_from { Some(buf.get_u64()) } else { None };
-    let to = if has_to { Some(buf.get_u64()) } else { None };
-    let limit = if has_limit { Some(buf.get_u32()) } else { None };
+    let from = if has_from {
+        Some(try_get_u64(buf)?)
+    } else {
+        None
+    };
+    let to = if has_to {
+        Some(try_get_u64(buf)?)
+    } else {
+        None
+    };
+    let limit = if has_limit {
+        Some(try_get_u32(buf)?)
+    } else {
+        None
+    };
 
-    let type_mask = buf.get_u8();
+    let type_mask = try_get_u8(buf)?;
     let mut types = Vec::new();
     if type_mask != 0xFF {
         if type_mask & 0x01 != 0 {
@@ -1324,7 +1348,7 @@ fn decode_replay(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_federation_sync(buf: &mut &[u8]) -> Result<Message> {
-    let op_byte = buf.get_u8();
+    let op_byte = try_get_u8(buf)?;
     let op = match op_byte {
         0x01 => FederationOp::DeclareNamespaces,
         0x02 => FederationOp::RequestSync,
@@ -1334,25 +1358,25 @@ fn decode_federation_sync(buf: &mut &[u8]) -> Result<Message> {
     };
 
     // Decode patterns
-    let pattern_count = buf.get_u16() as usize;
+    let pattern_count = try_get_u16(buf)? as usize;
     let mut patterns = Vec::with_capacity(pattern_count);
     for _ in 0..pattern_count {
         patterns.push(decode_string(buf)?);
     }
 
     // Decode revisions map
-    let revision_count = buf.get_u16() as usize;
+    let revision_count = try_get_u16(buf)? as usize;
     let mut revisions = std::collections::HashMap::with_capacity(revision_count);
     for _ in 0..revision_count {
         let key = decode_string(buf)?;
-        let val = buf.get_u64();
+        let val = try_get_u64(buf)?;
         revisions.insert(key, val);
     }
 
     // Flags: [has_since:1][has_origin:1][rsv:6]
-    let flags = buf.get_u8();
+    let flags = try_get_u8(buf)?;
     let since_revision = if flags & 0x80 != 0 {
-        Some(buf.get_u64())
+        Some(try_get_u64(buf)?)
     } else {
         None
     };
@@ -1372,15 +1396,25 @@ fn decode_federation_sync(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_bundle(buf: &mut &[u8]) -> Result<Message> {
-    let flags = buf.get_u8();
+    let flags = try_get_u8(buf)?;
     let has_ts = (flags & 0x80) != 0;
-    let count = buf.get_u16() as usize;
+    let count = try_get_u16(buf)? as usize;
 
-    let timestamp = if has_ts { Some(buf.get_u64()) } else { None };
+    let timestamp = if has_ts {
+        Some(try_get_u64(buf)?)
+    } else {
+        None
+    };
 
     let mut messages = Vec::with_capacity(count);
     for _ in 0..count {
-        let len = buf.get_u16() as usize;
+        let len = try_get_u16(buf)? as usize;
+        if buf.remaining() < len {
+            return Err(Error::BufferTooSmall {
+                needed: len,
+                have: buf.remaining(),
+            });
+        }
         let inner_bytes = &buf[..len];
         buf.advance(len);
         messages.push(decode_v3_binary(inner_bytes)?);
@@ -1393,15 +1427,15 @@ fn decode_bundle(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_sync(buf: &mut &[u8]) -> Result<Message> {
-    let flags = buf.get_u8();
-    let t1 = buf.get_u64();
+    let flags = try_get_u8(buf)?;
+    let t1 = try_get_u64(buf)?;
     let t2 = if flags & 0x01 != 0 {
-        Some(buf.get_u64())
+        Some(try_get_u64(buf)?)
     } else {
         None
     };
     let t3 = if flags & 0x02 != 0 {
-        Some(buf.get_u64())
+        Some(try_get_u64(buf)?)
     } else {
         None
     };
@@ -1410,7 +1444,7 @@ fn decode_sync(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_ack(buf: &mut &[u8]) -> Result<Message> {
-    let flags = buf.get_u8();
+    let flags = try_get_u8(buf)?;
 
     let address = if flags & 0x01 != 0 {
         Some(decode_string(buf)?)
@@ -1418,12 +1452,12 @@ fn decode_ack(buf: &mut &[u8]) -> Result<Message> {
         None
     };
     let revision = if flags & 0x02 != 0 {
-        Some(buf.get_u64())
+        Some(try_get_u64(buf)?)
     } else {
         None
     };
     let locked = if flags & 0x04 != 0 {
-        Some(buf.get_u8() != 0)
+        Some(try_get_u8(buf)? != 0)
     } else {
         None
     };
@@ -1433,7 +1467,7 @@ fn decode_ack(buf: &mut &[u8]) -> Result<Message> {
         None
     };
     let correlation_id = if flags & 0x10 != 0 {
-        Some(buf.get_u32())
+        Some(try_get_u32(buf)?)
     } else {
         None
     };
@@ -1448,9 +1482,9 @@ fn decode_ack(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_error(buf: &mut &[u8]) -> Result<Message> {
-    let code = buf.get_u16();
+    let code = try_get_u16(buf)?;
     let message = decode_string(buf)?;
-    let flags = buf.get_u8();
+    let flags = try_get_u8(buf)?;
 
     let address = if flags & 0x01 != 0 {
         Some(decode_string(buf)?)
@@ -1458,7 +1492,7 @@ fn decode_error(buf: &mut &[u8]) -> Result<Message> {
         None
     };
     let correlation_id = if flags & 0x02 != 0 {
-        Some(buf.get_u32())
+        Some(try_get_u32(buf)?)
     } else {
         None
     };
@@ -1477,13 +1511,13 @@ fn decode_query(buf: &mut &[u8]) -> Result<Message> {
 }
 
 fn decode_result(buf: &mut &[u8]) -> Result<Message> {
-    let count = buf.get_u16() as usize;
+    let count = try_get_u16(buf)? as usize;
     let mut signals = Vec::with_capacity(count);
 
     for _ in 0..count {
         let address = decode_string(buf)?;
-        let sig_code = buf.get_u8();
-        let opt_flags = buf.get_u8();
+        let sig_code = try_get_u8(buf)?;
+        let opt_flags = try_get_u8(buf)?;
 
         let datatype = if opt_flags & 0x01 != 0 {
             Some(decode_string(buf)?)
@@ -1512,6 +1546,40 @@ fn decode_result(buf: &mut &[u8]) -> Result<Message> {
 // VALUE DECODING HELPERS
 // ============================================================================
 
+// Bounds-checked scalar reads for the v3 binary decoder.
+//
+// `bytes::Buf::get_*` PANICS on buffer underflow. The frame layer validates the
+// outer payload length, but a frame's payload can still be internally short (a
+// flag claims a field that is not present), so a malformed or truncated frame
+// must decode to an `Err`, never panic. With the workspace built `panic =
+// "abort"`, an unchecked read on hostile bytes would abort the whole process;
+// these helpers return `BufferTooSmall` instead. See the `decode_*` functions.
+macro_rules! try_get {
+    ($name:ident, $ty:ty, $get:ident, $width:expr) => {
+        #[inline]
+        fn $name(buf: &mut &[u8]) -> Result<$ty> {
+            if buf.remaining() < $width {
+                return Err(Error::BufferTooSmall {
+                    needed: $width,
+                    have: buf.remaining(),
+                });
+            }
+            Ok(buf.$get())
+        }
+    };
+}
+
+try_get!(try_get_u8, u8, get_u8, 1);
+try_get!(try_get_u16, u16, get_u16, 2);
+try_get!(try_get_u32, u32, get_u32, 4);
+try_get!(try_get_u64, u64, get_u64, 8);
+try_get!(try_get_i8, i8, get_i8, 1);
+try_get!(try_get_i16, i16, get_i16, 2);
+try_get!(try_get_i32, i32, get_i32, 4);
+try_get!(try_get_i64, i64, get_i64, 8);
+try_get!(try_get_f32, f32, get_f32, 4);
+try_get!(try_get_f64, f64, get_f64, 8);
+
 #[inline(always)]
 fn decode_string(buf: &mut &[u8]) -> Result<String> {
     if buf.remaining() < 2 {
@@ -1520,7 +1588,7 @@ fn decode_string(buf: &mut &[u8]) -> Result<String> {
             have: buf.remaining(),
         });
     }
-    let len = buf.get_u16() as usize;
+    let len = try_get_u16(buf)? as usize;
     if buf.remaining() < len {
         return Err(Error::BufferTooSmall {
             needed: len,
@@ -1537,31 +1605,31 @@ fn decode_value_data(buf: &mut &[u8], vtype: u8) -> Result<Value> {
     match vtype {
         val::NULL => Ok(Value::Null),
         val::BOOL => {
-            let b = buf.get_u8();
+            let b = try_get_u8(buf)?;
             Ok(Value::Bool(b != 0))
         }
         val::I8 => {
-            let i = buf.get_i8() as i64;
+            let i = try_get_i8(buf)? as i64;
             Ok(Value::Int(i))
         }
         val::I16 => {
-            let i = buf.get_i16() as i64;
+            let i = try_get_i16(buf)? as i64;
             Ok(Value::Int(i))
         }
         val::I32 => {
-            let i = buf.get_i32() as i64;
+            let i = try_get_i32(buf)? as i64;
             Ok(Value::Int(i))
         }
         val::I64 => {
-            let i = buf.get_i64();
+            let i = try_get_i64(buf)?;
             Ok(Value::Int(i))
         }
         val::F32 => {
-            let f = buf.get_f32() as f64;
+            let f = try_get_f32(buf)? as f64;
             Ok(Value::Float(f))
         }
         val::F64 => {
-            let f = buf.get_f64();
+            let f = try_get_f64(buf)?;
             Ok(Value::Float(f))
         }
         val::STRING => {
@@ -1575,7 +1643,7 @@ fn decode_value_data(buf: &mut &[u8], vtype: u8) -> Result<Value> {
                     have: buf.remaining(),
                 });
             }
-            let len = buf.get_u16() as usize;
+            let len = try_get_u16(buf)? as usize;
             if buf.remaining() < len {
                 return Err(Error::BufferTooSmall {
                     needed: len,
@@ -1587,20 +1655,20 @@ fn decode_value_data(buf: &mut &[u8], vtype: u8) -> Result<Value> {
             Ok(Value::Bytes(bytes))
         }
         val::ARRAY => {
-            let count = buf.get_u16() as usize;
+            let count = try_get_u16(buf)? as usize;
             let mut arr = Vec::with_capacity(count);
             for _ in 0..count {
-                let item_type = buf.get_u8();
+                let item_type = try_get_u8(buf)?;
                 arr.push(decode_value_data(buf, item_type)?);
             }
             Ok(Value::Array(arr))
         }
         val::MAP => {
-            let count = buf.get_u16() as usize;
+            let count = try_get_u16(buf)? as usize;
             let mut map = HashMap::with_capacity(count);
             for _ in 0..count {
                 let key = decode_string(buf)?;
-                let val_type = buf.get_u8();
+                let val_type = try_get_u8(buf)?;
                 let val = decode_value_data(buf, val_type)?;
                 map.insert(key, val);
             }
@@ -2001,5 +2069,81 @@ mod tests {
             }
             _ => panic!("Expected Subscribe message"),
         }
+    }
+
+    #[test]
+    fn decode_never_panics_on_arbitrary_bytes() {
+        // A malformed or truncated frame must decode to Ok or Err, never panic.
+        // With panic = "abort" a panicking decoder would abort the whole process
+        // on hostile input (a client frame, or a cross-pod bus frame). Sweep
+        // many pseudo-random buffers through both decode entry points.
+        for seed in [
+            0x9e37_79b9_7f4a_7c15u64,
+            0xd1b5_4a32_d192_ed03,
+            0x1,
+            0xffff_ffff_ffff_ffff,
+        ] {
+            let mut state = seed;
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state
+            };
+            for len in 0..128usize {
+                for _ in 0..120 {
+                    let bytes: Vec<u8> = (0..len).map(|_| (next() & 0xff) as u8).collect();
+                    // Both entry points must return without panicking
+                    // (decode() also drives the frame layer).
+                    let _ = decode_message(&bytes);
+                    let _ = decode(&bytes);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decode_message_rejects_truncated_bodies_without_panic() {
+        // Every binary message type, given a deliberately short body, must be a
+        // decode error rather than a panic (the inner-body underflow the frame
+        // length check cannot catch).
+        let types = [
+            msg::HELLO,
+            msg::WELCOME,
+            msg::ANNOUNCE,
+            msg::SUBSCRIBE,
+            msg::UNSUBSCRIBE,
+            msg::PUBLISH,
+            msg::SET,
+            msg::GET,
+            msg::SNAPSHOT,
+            msg::FEDERATION_SYNC,
+            msg::REPLAY,
+            msg::BUNDLE,
+            msg::SYNC,
+            msg::ACK,
+            msg::ERROR,
+            msg::QUERY,
+            msg::RESULT,
+        ];
+        for &t in &types {
+            for body_len in 0..10usize {
+                let mut bytes = vec![t];
+                bytes.resize(1 + body_len, 0xff);
+                // Must not panic; Ok or Err are both acceptable.
+                let _ = decode_message(&bytes);
+            }
+        }
+    }
+
+    #[test]
+    fn decode_set_claiming_absent_revision_is_error_not_panic() {
+        // SET, flags = has_rev set with NULL value type, empty address, but no
+        // 8 bytes for the promised revision -> a clean error, never a panic.
+        let bytes = vec![msg::SET, 0x80, 0x00, 0x00];
+        assert!(
+            decode_message(&bytes).is_err(),
+            "a SET promising a revision it does not carry must be a decode error"
+        );
     }
 }
