@@ -890,6 +890,13 @@ fn gesture_phase_code(phase: GesturePhase) -> u8 {
 // ============================================================================
 
 fn decode_v3_binary(bytes: &[u8]) -> Result<Message> {
+    decode_v3_binary_at_depth(bytes, 0)
+}
+
+fn decode_v3_binary_at_depth(bytes: &[u8], depth: usize) -> Result<Message> {
+    if depth > MAX_DECODE_DEPTH {
+        return Err(Error::DecodeError("message nesting too deep".to_string()));
+    }
     if bytes.is_empty() {
         return Err(Error::BufferTooSmall { needed: 1, have: 0 });
     }
@@ -909,7 +916,7 @@ fn decode_v3_binary(bytes: &[u8]) -> Result<Message> {
         msg::SNAPSHOT => decode_snapshot(&mut buf),
         msg::REPLAY => decode_replay(&mut buf),
         msg::FEDERATION_SYNC => decode_federation_sync(&mut buf),
-        msg::BUNDLE => decode_bundle(&mut buf),
+        msg::BUNDLE => decode_bundle(&mut buf, depth),
         msg::SYNC => decode_sync(&mut buf),
         msg::PING => Ok(Message::Ping),
         msg::PONG => Ok(Message::Pong),
@@ -1395,7 +1402,7 @@ fn decode_federation_sync(buf: &mut &[u8]) -> Result<Message> {
     }))
 }
 
-fn decode_bundle(buf: &mut &[u8]) -> Result<Message> {
+fn decode_bundle(buf: &mut &[u8], depth: usize) -> Result<Message> {
     let flags = try_get_u8(buf)?;
     let has_ts = (flags & 0x80) != 0;
     let count = try_get_u16(buf)? as usize;
@@ -1417,7 +1424,7 @@ fn decode_bundle(buf: &mut &[u8]) -> Result<Message> {
         }
         let inner_bytes = &buf[..len];
         buf.advance(len);
-        messages.push(decode_v3_binary(inner_bytes)?);
+        messages.push(decode_v3_binary_at_depth(inner_bytes, depth + 1)?);
     }
 
     Ok(Message::Bundle(BundleMessage {
@@ -1600,8 +1607,21 @@ fn decode_string(buf: &mut &[u8]) -> Result<String> {
     String::from_utf8(bytes.to_vec()).map_err(|e| Error::DecodeError(e.to_string()))
 }
 
+/// Maximum container/message nesting the binary decoder will descend before
+/// returning an error, so a deeply nested hostile frame cannot recurse the
+/// stack to exhaustion (which aborts under panic = "abort"). 32 is far above any
+/// real message and well under the stack budget.
+const MAX_DECODE_DEPTH: usize = 32;
+
 #[inline]
 fn decode_value_data(buf: &mut &[u8], vtype: u8) -> Result<Value> {
+    decode_value_at_depth(buf, vtype, 0)
+}
+
+fn decode_value_at_depth(buf: &mut &[u8], vtype: u8, depth: usize) -> Result<Value> {
+    if depth > MAX_DECODE_DEPTH {
+        return Err(Error::DecodeError("value nesting too deep".to_string()));
+    }
     match vtype {
         val::NULL => Ok(Value::Null),
         val::BOOL => {
@@ -1659,7 +1679,7 @@ fn decode_value_data(buf: &mut &[u8], vtype: u8) -> Result<Value> {
             let mut arr = Vec::with_capacity(count);
             for _ in 0..count {
                 let item_type = try_get_u8(buf)?;
-                arr.push(decode_value_data(buf, item_type)?);
+                arr.push(decode_value_at_depth(buf, item_type, depth + 1)?);
             }
             Ok(Value::Array(arr))
         }
@@ -1669,7 +1689,7 @@ fn decode_value_data(buf: &mut &[u8], vtype: u8) -> Result<Value> {
             for _ in 0..count {
                 let key = decode_string(buf)?;
                 let val_type = try_get_u8(buf)?;
-                let val = decode_value_data(buf, val_type)?;
+                let val = decode_value_at_depth(buf, val_type, depth + 1)?;
                 map.insert(key, val);
             }
             Ok(Value::Map(map))
@@ -1712,7 +1732,116 @@ fn is_msgpack_map(byte: u8) -> bool {
 }
 
 fn decode_v2_msgpack(bytes: &[u8]) -> Result<Message> {
+    // rmp-serde deserializes self-describing msgpack recursively with no depth
+    // limit, so a deeply nested array/map chain (a few bytes per level) would
+    // recurse the stack to exhaustion and abort the process. Bound the nesting
+    // iteratively before handing the bytes to the recursive deserializer.
+    if msgpack_exceeds_depth(bytes, MAX_DECODE_DEPTH) {
+        return Err(Error::DecodeError("msgpack nesting too deep".to_string()));
+    }
     rmp_serde::from_slice(bytes).map_err(|e| Error::DecodeError(e.to_string()))
+}
+
+/// Iteratively walk a msgpack byte stream and report whether container nesting
+/// exceeds `max`. This never recurses, so it is safe on hostile input; it only
+/// needs to UPPER-BOUND the nesting (a truncated or malformed stream just stops
+/// the walk and lets the real deserializer return the error).
+fn msgpack_exceeds_depth(bytes: &[u8], max: usize) -> bool {
+    // Read a big-endian length of `n` bytes at `i`, advancing `i`; 0 if short.
+    fn read_len(bytes: &[u8], i: &mut usize, n: usize) -> u64 {
+        if *i + n > bytes.len() {
+            *i = bytes.len();
+            return 0;
+        }
+        let mut v: u64 = 0;
+        for _ in 0..n {
+            v = (v << 8) | bytes[*i] as u64;
+            *i += 1;
+        }
+        v
+    }
+
+    // `stack` holds the count of child VALUES still to be read at each open
+    // container level; its length is the current nesting depth.
+    let mut stack: Vec<u64> = vec![1]; // one root value to read
+    let mut i = 0usize;
+    while let Some(top) = stack.last_mut() {
+        if *top == 0 {
+            stack.pop();
+            continue;
+        }
+        *top -= 1;
+        if i >= bytes.len() {
+            return false; // truncated; the deserializer will report it
+        }
+        let marker = bytes[i];
+        i += 1;
+        // (bytes to skip after the marker, child values opened) per marker.
+        let (skip, children): (u64, u64) = match marker {
+            0x00..=0x7f | 0xe0..=0xff => (0, 0), // fixint (pos/neg)
+            0xc0..=0xc3 => (0, 0),               // nil, (unused), false, true
+            0x80..=0x8f => (0, 2 * (marker & 0x0f) as u64), // fixmap
+            0x90..=0x9f => (0, (marker & 0x0f) as u64), // fixarray
+            0xa0..=0xbf => ((marker & 0x1f) as u64, 0), // fixstr
+            0xcc | 0xd0 => (1, 0),               // uint8 / int8
+            0xcd | 0xd1 => (2, 0),               // uint16 / int16
+            0xce | 0xd2 | 0xca => (4, 0),        // uint32 / int32 / f32
+            0xcf | 0xd3 | 0xcb => (8, 0),        // uint64 / int64 / f64
+            0xd4 => (2, 0),                      // fixext1 (type+1)
+            0xd5 => (3, 0),                      // fixext2
+            0xd6 => (5, 0),                      // fixext4
+            0xd7 => (9, 0),                      // fixext8
+            0xd8 => (17, 0),                     // fixext16
+            0xc4 | 0xd9 => {
+                let n = read_len(bytes, &mut i, 1);
+                (n, 0)
+            } // bin8 / str8
+            0xc5 | 0xda => {
+                let n = read_len(bytes, &mut i, 2);
+                (n, 0)
+            } // bin16 / str16
+            0xc6 | 0xdb => {
+                let n = read_len(bytes, &mut i, 4);
+                (n, 0)
+            } // bin32 / str32
+            0xc7 => {
+                let n = read_len(bytes, &mut i, 1);
+                (n + 1, 0)
+            } // ext8 (len+type)
+            0xc8 => {
+                let n = read_len(bytes, &mut i, 2);
+                (n + 1, 0)
+            } // ext16
+            0xc9 => {
+                let n = read_len(bytes, &mut i, 4);
+                (n + 1, 0)
+            } // ext32
+            0xdc => {
+                let n = read_len(bytes, &mut i, 2);
+                (0, n)
+            } // array16
+            0xdd => {
+                let n = read_len(bytes, &mut i, 4);
+                (0, n)
+            } // array32
+            0xde => {
+                let n = read_len(bytes, &mut i, 2);
+                (0, 2 * n)
+            } // map16
+            0xdf => {
+                let n = read_len(bytes, &mut i, 4);
+                (0, 2 * n)
+            } // map32
+        };
+        i = i.saturating_add(skip as usize);
+        if children > 0 {
+            stack.push(children);
+            if stack.len() > max {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 // ============================================================================
@@ -2144,6 +2273,60 @@ mod tests {
         assert!(
             decode_message(&bytes).is_err(),
             "a SET promising a revision it does not carry must be a decode error"
+        );
+    }
+
+    #[test]
+    fn deeply_nested_array_value_is_rejected_not_overflowed() {
+        // SET whose value is an array nested far past MAX_DECODE_DEPTH. Without
+        // the depth cap this recurses the stack to a SIGABRT (panic = abort).
+        let mut bytes = vec![msg::SET, val::ARRAY, 0x00, 0x00]; // SET, vtype ARRAY, empty addr
+        for _ in 0..200 {
+            bytes.extend_from_slice(&[0x00, 0x01, val::ARRAY]); // array(count=1, item=ARRAY)
+        }
+        bytes.extend_from_slice(&[0x00, 0x00]); // innermost empty array
+        assert!(
+            decode_message(&bytes).is_err(),
+            "an over-nested array value must be a decode error, not a stack overflow"
+        );
+    }
+
+    #[test]
+    fn deeply_nested_bundle_is_rejected_not_overflowed() {
+        // A bundle wrapping a bundle wrapping ... far past MAX_DECODE_DEPTH.
+        let mut inner = vec![msg::PING];
+        for _ in 0..200 {
+            let len = inner.len() as u16;
+            let mut wrap = vec![msg::BUNDLE, 0x00, 0x00, 0x01]; // bundle, no-ts, count=1
+            wrap.extend_from_slice(&len.to_be_bytes());
+            wrap.extend_from_slice(&inner);
+            inner = wrap;
+        }
+        assert!(
+            decode_message(&inner).is_err(),
+            "an over-nested bundle must be a decode error, not a stack overflow"
+        );
+    }
+
+    #[test]
+    fn msgpack_depth_check_allows_shallow_rejects_deep() {
+        // Shallow fixmap(1){ "": nil } is allowed.
+        assert!(!msgpack_exceeds_depth(
+            &[0x81, 0xa0, 0xc0],
+            MAX_DECODE_DEPTH
+        ));
+        // 200 nested fixmaps are rejected before rmp-serde recurses on them.
+        let mut deep = vec![0xc0];
+        for _ in 0..200 {
+            let mut wrap = vec![0x81, 0xa0];
+            wrap.extend_from_slice(&deep);
+            deep = wrap;
+        }
+        assert!(msgpack_exceeds_depth(&deep, MAX_DECODE_DEPTH));
+        // ...and routed through the public decoder it is a clean error.
+        assert!(
+            decode_message(&deep).is_err(),
+            "an over-nested msgpack frame must be a decode error, not a stack overflow"
         );
     }
 }
