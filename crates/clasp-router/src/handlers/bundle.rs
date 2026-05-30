@@ -143,6 +143,13 @@ pub(crate) async fn handle(
                         SignalType::Param,
                         Some(std::sync::Arc::from(set.address.as_str())),
                     );
+
+                    // Cross-pod: forward the bundled Param change (with its
+                    // assigned revision) to interested pods, as set.rs does for a
+                    // standalone SET. Skipped on the default in-process bus.
+                    if ctx.bus_interest.is_active() {
+                        ctx.bus_interest.publish(&set.address, bytes).await;
+                    }
                 }
             }
             Err(e) => {
@@ -166,6 +173,13 @@ pub(crate) async fn handle(
                 pub_msg.signal.unwrap_or(SignalType::Event),
                 None,
             );
+
+            // Cross-pod: forward the bundled event to interested pods, as
+            // publish.rs does for a standalone PUBLISH. Skipped on the default
+            // in-process bus.
+            if ctx.bus_interest.is_active() {
+                ctx.bus_interest.publish(&pub_msg.address, bytes).await;
+            }
         }
     }
 

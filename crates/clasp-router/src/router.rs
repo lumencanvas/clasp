@@ -626,6 +626,7 @@ impl Router {
 
         let sessions = Arc::clone(&self.sessions);
         let subscriptions = Arc::clone(&self.subscriptions);
+        let bus_interest = Arc::clone(&self.bus_interest);
         let running = Arc::clone(&self.running);
         let flush_interval = Duration::from_millis(self.config.gesture_coalesce_interval_ms);
 
@@ -657,6 +658,13 @@ impl Router {
                                     None,
                                 );
                             }
+                        }
+
+                        // Cross-pod: forward the coalesced move to interested
+                        // pods, matching the inline Forward path in publish.rs.
+                        // Skipped on the default in-process bus.
+                        if bus_interest.is_active() {
+                            bus_interest.publish(&pub_msg.address, bytes).await;
                         }
                     }
                 }

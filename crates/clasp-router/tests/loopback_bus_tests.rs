@@ -503,3 +503,120 @@ async fn single_segment_wildcard_does_not_cross_extra_depth() {
         "a subject too deep for `clasp.sensors.*` must not be forwarded across the bus, got {forwarded:?}"
     );
 }
+
+#[tokio::test]
+async fn bundle_set_and_publish_cross_pods() {
+    let pods = TwoPods::start().await;
+    let (_sub, collector) = subscribe_on_b(&pods, "/**").await;
+
+    let writer = Clasp::connect_to(&pods.pod_a.url())
+        .await
+        .expect("pod A writer connect failed");
+
+    // A bundle carries a Param SET and an Event PUBLISH; both inner messages
+    // must cross the bus as individual signals to their own subjects.
+    let messages = vec![
+        clasp_core::Message::Set(clasp_core::SetMessage {
+            address: "/state/y".to_string(),
+            value: clasp_core::Value::Int(11),
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        }),
+        clasp_core::Message::Publish(clasp_core::PublishMessage {
+            address: "/room/9".to_string(),
+            signal: Some(clasp_core::SignalType::Event),
+            value: None,
+            payload: Some(clasp_core::Value::Int(99)),
+            samples: None,
+            rate: None,
+            id: None,
+            phase: None,
+            timestamp: None,
+            timeline: None,
+        }),
+    ];
+    writer.bundle(messages).await.expect("bundle failed");
+
+    assert!(
+        collector.wait_for_count(2, Duration::from_secs(5)).await,
+        "both bundled messages should cross to pod B"
+    );
+    let addrs: Vec<String> = collector.values().into_iter().map(|(a, _)| a).collect();
+    assert!(
+        addrs.contains(&"/state/y".to_string()),
+        "the bundled SET should cross, got {addrs:?}"
+    );
+    assert!(
+        addrs.contains(&"/room/9".to_string()),
+        "the bundled PUBLISH should cross, got {addrs:?}"
+    );
+
+    // The bundled SET also converged pod B's cache.
+    assert_eq!(
+        fresh_get(&pods.pod_b.url(), "/state/y").await,
+        clasp_core::Value::Int(11),
+        "the bundled SET should converge pod B's cache"
+    );
+}
+
+#[tokio::test]
+async fn gesture_forward_crosses_pods() {
+    let pods = TwoPods::start().await;
+    let (_sub, collector) = subscribe_on_b(&pods, "/input/**").await;
+
+    let writer = Clasp::connect_to(&pods.pod_a.url())
+        .await
+        .expect("pod A writer connect failed");
+
+    // A gesture Start is forwarded immediately (the `Forward` branch), not
+    // buffered, so it must cross the bus right away.
+    writer
+        .gesture("/input/touch", 1, clasp_core::GesturePhase::Start, 0.5)
+        .await
+        .expect("gesture start failed");
+
+    assert!(
+        collector.wait_for_count(1, Duration::from_secs(5)).await,
+        "a gesture Start should cross to pod B"
+    );
+    assert_eq!(collector.values()[0].0, "/input/touch");
+}
+
+#[tokio::test]
+async fn buffered_gesture_move_crosses_pods_via_flush() {
+    let pods = TwoPods::start().await;
+    let (_sub, collector) = subscribe_on_b(&pods, "/drag/**").await;
+
+    let writer = Clasp::connect_to(&pods.pod_a.url())
+        .await
+        .expect("pod A writer connect failed");
+
+    // Start registers the gesture (and crosses via the Forward branch). The
+    // Move is buffered by coalescing and only emitted by the background flush
+    // task after the coalesce interval, so it exercises the flush-task bus hop.
+    writer
+        .gesture("/drag/x", 7, clasp_core::GesturePhase::Start, 0.1)
+        .await
+        .expect("gesture start failed");
+    writer
+        .gesture("/drag/x", 7, clasp_core::GesturePhase::Move, 0.9)
+        .await
+        .expect("gesture move failed");
+
+    // The buffered Move (value 0.9) must reach pod B via the flush task.
+    assert!(
+        wait_for(
+            || async {
+                collector
+                    .values_for("/drag/x")
+                    .contains(&clasp_core::Value::Float(0.9))
+            },
+            DEFAULT_CHECK_INTERVAL,
+            Duration::from_secs(5),
+        )
+        .await,
+        "the buffered gesture move should cross to pod B via the flush task"
+    );
+}

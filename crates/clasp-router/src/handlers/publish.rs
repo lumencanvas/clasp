@@ -146,6 +146,14 @@ pub(crate) async fn handle(
                                 signal_type.unwrap_or(SignalType::Event),
                                 None,
                             );
+
+                            // Cross-pod: forward this coalesced gesture frame to
+                            // interested pods. The receiving pod fans it out as
+                            // is (it does not re-coalesce). Skipped on the
+                            // default in-process bus.
+                            if ctx.bus_interest.is_active() {
+                                ctx.bus_interest.publish(&forward_msg.address, bytes).await;
+                            }
                         }
                     }
                     return Some(MessageResult::None);
