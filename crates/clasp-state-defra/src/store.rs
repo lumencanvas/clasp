@@ -78,14 +78,18 @@ pub struct CacheStats {
 /// immediately and queue an async flush to DefraDB. A background sync task
 /// pulls remote changes from DefraDB peers.
 pub struct DefraStateStore {
-    /// In-memory cache for hot path.
-    cache: DashMap<String, ParamState>,
+    /// In-memory cache for hot path, shared with the background sync task via
+    /// `Arc` so poll-synced remote changes land in the live map the store reads
+    /// (not a disconnected copy).
+    cache: Arc<DashMap<String, ParamState>>,
     /// DefraDB client for persistence.
     client: DefraClient,
     /// Bounded, coalescing write-back queue drained by the background worker.
     write_queue: Arc<CoalescingWriteQueue>,
     /// Guards `start_writer` against spawning more than one worker.
     writer_started: AtomicBool,
+    /// Guards `start_sync` against spawning more than one poll-sync task.
+    sync_started: AtomicBool,
     /// Configuration.
     config: DefraStateConfig,
     /// Stats counters.
@@ -105,10 +109,11 @@ impl DefraStateStore {
             .map_err(|e| DefraStateError::Schema(e.to_string()))?;
 
         let store = Self {
-            cache: DashMap::new(),
+            cache: Arc::new(DashMap::new()),
             client,
             write_queue: Arc::new(CoalescingWriteQueue::new(config.max_pending_writes)),
             writer_started: AtomicBool::new(false),
+            sync_started: AtomicBool::new(false),
             config: config.clone(),
             cache_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
@@ -222,19 +227,34 @@ impl DefraStateStore {
     /// Start the background sync worker that pulls remote changes from DefraDB.
     ///
     /// Returns a JoinHandle for the sync task. The task runs until `shutdown`
-    /// signals true.
+    /// signals true or all of its senders are dropped (so the owner can stop it
+    /// by dropping the channel).
     ///
-    /// Known limitation: this clones the cache by value, so merged remote
-    /// changes land in a disconnected copy rather than the store's live cache.
-    /// Live cross-node convergence needs the cache shared (Arc) before this is
-    /// relied upon; the router's DefraDB backend does not start this task yet.
+    /// This must only be called once. Subsequent calls return a task that
+    /// completes immediately.
+    ///
+    /// The task shares the store's live cache through `Arc`, so a remote change
+    /// whose revision is newer than the local one is merged into the same map
+    /// the store serves reads from. This is the durable healing path for live
+    /// cross-node convergence: the signal bus propagates Param changes
+    /// immediately and best-effort, and this catches anything a bus message
+    /// missed on the next interval.
+    ///
+    /// Cost: each tick pulls every `ClaspParam` row and revision-checks it. That
+    /// is O(all params) per `sync_interval`; a revision watermark filter is the
+    /// future optimization for large stores.
     pub fn start_sync(
         &self,
         mut shutdown: tokio::sync::watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
+        // Only one poll-sync task may run; later calls are no-ops.
+        if self.sync_started.swap(true, Ordering::SeqCst) {
+            return tokio::spawn(async {});
+        }
+
         let client = DefraClient::new(self.client.base_url());
         let interval = self.config.sync_interval;
-        let cache = self.cache.clone();
+        let cache = Arc::clone(&self.cache);
 
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(interval);
@@ -243,8 +263,11 @@ impl DefraStateStore {
             loop {
                 tokio::select! {
                     _ = tick.tick() => {}
-                    Ok(()) = shutdown.changed() => {
-                        if *shutdown.borrow() {
+                    changed = shutdown.changed() => {
+                        // Stop on an explicit true or when the sender is dropped
+                        // (changed() then errors), so the owner can end the task
+                        // either way.
+                        if changed.is_err() || *shutdown.borrow() {
                             break;
                         }
                     }
@@ -258,14 +281,37 @@ impl DefraStateStore {
                             for doc in docs {
                                 match defra_to_param(doc) {
                                     Ok((addr, remote_state)) => {
-                                        // Only update cache if remote revision is newer
-                                        let should_update = match cache.get(&addr) {
-                                            Some(local) => remote_state.revision > local.revision,
-                                            None => true,
-                                        };
-                                        if should_update {
-                                            trace!(address = %addr, revision = remote_state.revision, "Synced remote param");
-                                            cache.insert(addr, remote_state);
+                                        // Merge revision-aware and atomically,
+                                        // matching the bus apply path. Holding the
+                                        // entry guard across the revision check
+                                        // stops a concurrent newer write (a local
+                                        // SET or a bus apply_remote) from being
+                                        // clobbered by this older snapshot, and the
+                                        // field-merge preserves local lock state
+                                        // rather than resurrecting the DefraDB row's.
+                                        use dashmap::mapref::entry::Entry;
+                                        match cache.entry(addr) {
+                                            Entry::Occupied(mut e) => {
+                                                let rev = remote_state.revision;
+                                                if e.get_mut().apply_remote(
+                                                    remote_state.value,
+                                                    rev,
+                                                    &remote_state.writer,
+                                                    remote_state.ttl,
+                                                ) {
+                                                    trace!(revision = rev, "Synced remote param");
+                                                }
+                                            }
+                                            // A param absent locally is created
+                                            // from the full remote row (no local
+                                            // state to preserve).
+                                            Entry::Vacant(e) => {
+                                                trace!(
+                                                    revision = remote_state.revision,
+                                                    "Synced new remote param"
+                                                );
+                                                e.insert(remote_state);
+                                            }
                                         }
                                     }
                                     Err(e) => {
@@ -758,10 +804,11 @@ mod tests {
 
     fn test_store_with_config(config: DefraStateConfig) -> DefraStateStore {
         DefraStateStore {
-            cache: DashMap::new(),
+            cache: Arc::new(DashMap::new()),
             client: DefraClient::new("http://localhost:0"),
             write_queue: Arc::new(CoalescingWriteQueue::new(config.max_pending_writes)),
             writer_started: AtomicBool::new(false),
+            sync_started: AtomicBool::new(false),
             config,
             cache_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
@@ -1044,6 +1091,74 @@ mod tests {
         assert_eq!(store.len(), 2);
         store.clear_cache();
         assert!(store.is_empty());
+    }
+
+    #[test]
+    fn cache_is_shared_so_a_handle_clone_writes_through() {
+        // The sync task captures `Arc::clone(&self.cache)`; a write through that
+        // handle must be visible to the store's reads. With the old by-value
+        // DashMap this clone was a disconnected copy and the store saw nothing,
+        // which is exactly the poll-sync inertness this share fixes.
+        let store = test_store();
+        let shared = Arc::clone(&store.cache);
+        shared.insert(
+            "/synced/x".to_string(),
+            ParamState::new(Value::Int(7), "remote".to_string()),
+        );
+        assert_eq!(
+            store.get("/synced/x"),
+            Some(Value::Int(7)),
+            "the store must read writes made through a shared cache handle"
+        );
+    }
+
+    #[test]
+    fn apply_remote_is_revision_aware_on_the_cache() {
+        let store = test_store();
+        // Absent address: created at the remote revision.
+        assert!(store.apply_remote("/r/x", Value::Int(1), 3, "remote", None));
+        assert_eq!(store.get_state("/r/x").unwrap().revision, 3);
+
+        // Strictly newer: adopted.
+        assert!(store.apply_remote("/r/x", Value::Int(2), 4, "remote", None));
+        assert_eq!(store.get("/r/x"), Some(Value::Int(2)));
+
+        // Stale or equal: ignored.
+        assert!(!store.apply_remote("/r/x", Value::Int(9), 4, "remote", None));
+        assert!(!store.apply_remote("/r/x", Value::Int(9), 2, "remote", None));
+        assert_eq!(store.get("/r/x"), Some(Value::Int(2)));
+    }
+
+    #[tokio::test]
+    async fn start_sync_stops_when_shutdown_sender_drops() {
+        // The poll-sync task must terminate when its only shutdown sender is
+        // dropped (the lifecycle the DefraDB backend relies on to stop the task
+        // when it is dropped). This guards the changed()-errors break arm
+        // without needing a DefraDB. The store URL is unroutable, so any tick
+        // that races ahead fails fast rather than blocking.
+        let store = test_store();
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let handle = store.start_sync(rx);
+        drop(tx);
+        tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("sync task should stop promptly after its shutdown sender drops")
+            .expect("sync task panicked");
+    }
+
+    #[tokio::test]
+    async fn start_sync_is_idempotent() {
+        // A second start_sync must not spawn a second poll loop; it returns an
+        // already-finished task.
+        let store = test_store();
+        let (_tx, rx1) = tokio::sync::watch::channel(false);
+        let _first = store.start_sync(rx1);
+        let (_tx2, rx2) = tokio::sync::watch::channel(false);
+        let second = store.start_sync(rx2);
+        tokio::time::timeout(Duration::from_secs(1), second)
+            .await
+            .expect("the second start_sync should return an immediately-complete task")
+            .expect("task panicked");
     }
 
     // -- Integration tests (require a running DefraDB instance) ----------------

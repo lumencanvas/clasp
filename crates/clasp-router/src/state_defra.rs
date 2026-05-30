@@ -7,22 +7,16 @@
 //! bounded, coalescing write-back queue. On construction the store preloads its
 //! cache from DefraDB, so a restarted node reloads its parameter state.
 //!
-//! Scope note: this wires the durable single-node path (scaling plan Phase 2).
-//! The store's background poll-sync task is intentionally NOT started here. It
-//! currently syncs remote changes into a disconnected clone of the cache
-//! (`DefraStateStore::start_sync` clones the `DashMap` by value), so it would
-//! be inert, and live cross-node Param convergence is Phase 3 of the plan.
-//! Restart-and-reload works without it via the preload path. Fixing the
-//! sync cache-sharing and enabling live convergence is tracked for Phase 3.
-//!
-//! Convergence note (Phase 3b): the signal bus now delivers cross-pod Param
-//! changes here via `apply_remote`, giving immediate propagation without
-//! waiting for a poll-sync interval. That bus path is best-effort (a dropped
-//! bus message is not retried), so until the poll-sync healing is re-enabled
-//! (the deferred cache-sharing fix above) it is the SOLE live cross-node
-//! convergence path for a durable node: a pod that misses a bus message stays
-//! stale on that address until the next write to it. DefraDB remains the
-//! durable source of truth; the gap is only in live healing.
+//! Cross-node convergence (Phase 3): a durable node converges on remote Param
+//! state by two complementary paths. The signal bus delivers Param changes
+//! immediately via `apply_remote` (best-effort: a dropped bus message is not
+//! retried). The background poll-sync task (started here) is the healing path:
+//! it merges any params whose DefraDB revision is newer than the local cache on
+//! each `sync_interval`, into the store's live cache (shared via `Arc`, the fix
+//! that makes poll-sync effective). So a pod that misses a bus message catches
+//! up on the next sync rather than staying stale. DefraDB remains the durable
+//! source of truth. On restart, the preload path reloads cached state before
+//! serving.
 
 use std::time::Duration;
 
@@ -35,20 +29,34 @@ use crate::state_backend::StateBackend;
 /// Durable parameter backend backed by DefraDB.
 pub struct DefraStateBackend {
     store: DefraStateStore,
+    /// Holding the sync task's shutdown sender ends the background poll-sync
+    /// when this backend is dropped (the task stops on send(true) or, as here,
+    /// when the only sender drops and its `changed()` errors).
+    _sync_shutdown: tokio::sync::watch::Sender<bool>,
 }
 
 impl DefraStateBackend {
     /// Connect to DefraDB at `defra_url`, provision the schema, preload cached
-    /// state, and start the background write-back worker.
+    /// state, and start the background write-back and poll-sync workers.
     ///
-    /// The write-back worker is detached; it drains the bounded queue and exits
-    /// when this backend (and its store) is dropped.
+    /// Both workers are detached. The write-back worker drains the bounded queue
+    /// and exits when the store is dropped (the store's `Drop` closes the
+    /// queue). The poll-sync worker merges newer remote params into the shared
+    /// cache each interval and exits when this backend drops the sync shutdown
+    /// sender it holds.
     pub async fn new(defra_url: &str, config: DefraStateConfig) -> clasp_state_defra::Result<Self> {
         let store = DefraStateStore::new(defra_url, config).await?;
-        // Drain write-back to DefraDB in the background. The poll-sync task is
-        // intentionally not started; see the module docs.
+        // Drain write-back to DefraDB in the background.
         let _writer = store.start_writer();
-        Ok(Self { store })
+        // Live cross-node convergence: poll-sync merges remote changes into the
+        // store's live cache (shared via Arc). The signal bus propagates Param
+        // changes immediately and best-effort; this heals anything it missed.
+        let (sync_shutdown, sync_rx) = tokio::sync::watch::channel(false);
+        let _sync = store.start_sync(sync_rx);
+        Ok(Self {
+            store,
+            _sync_shutdown: sync_shutdown,
+        })
     }
 }
 
