@@ -8,15 +8,18 @@
 //!
 //! This crate provides the [`SignalBus`] trait with the in-process
 //! [`LocalSignalBus`] default, plus the address-to-subject mapping
-//! ([`subject`]). The NATS implementation builds on these behind a `nats`
-//! feature.
+//! ([`subject`]) and the [`SignalDeduper`] that a transport delivering once per
+//! matching subscription uses to forward each signal once. The NATS
+//! implementation builds on these behind a `nats` feature.
 
 pub mod bus;
+pub mod dedup;
 #[cfg(feature = "nats")]
 pub mod nats;
 pub mod subject;
 
 pub use bus::{BusError, BusResult, InboundSignal, LocalSignalBus, SignalBus};
+pub use dedup::{SignalDeduper, DEFAULT_DEDUP_MAX_ORIGINS, DEFAULT_DEDUP_WINDOW};
 #[cfg(feature = "nats")]
 pub use nats::NatsSignalBus;
 pub use subject::{
