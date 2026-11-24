@@ -69,6 +69,7 @@ fn inbound_from(subject: String, payload: &[u8], my_origin: &str) -> Option<Inbo
     }
     Some(InboundSignal {
         subject,
+        origin: envelope.origin,
         payload: envelope.payload,
     })
 }
@@ -239,6 +240,7 @@ mod tests {
         let bytes = env.encode().unwrap();
         let got = inbound_from("clasp.a".into(), &bytes, "me").expect("deliver foreign signal");
         assert_eq!(got.subject, "clasp.a");
+        assert_eq!(got.origin, "other", "the publisher's pod id is carried");
         assert_eq!(got.payload, b"sig".to_vec());
     }
 
@@ -281,6 +283,8 @@ mod tests {
             .expect("B receives within timeout")
             .expect("B inbound channel open");
         assert_eq!(got.payload, b"hello".to_vec());
+        assert_eq!(got.origin, "pod-a");
+        assert_eq!(got.subject, subject);
 
         assert!(
             tokio::time::timeout(Duration::from_millis(300), rx_a.recv())

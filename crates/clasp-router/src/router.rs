@@ -337,6 +337,9 @@ impl Drop for BackgroundTaskGuard {
 /// Clasp router
 pub struct Router {
     config: RouterConfig,
+    /// Identity of this process incarnation in the cluster. See
+    /// [`Router::pod_id`].
+    pod_id: String,
     /// Active sessions
     sessions: Arc<DashMap<SessionId, Arc<Session>>>,
     /// Subscription manager
@@ -392,6 +395,7 @@ impl Router {
 
         Self {
             config,
+            pod_id: uuid::Uuid::new_v4().to_string(),
             sessions: Arc::new(DashMap::new()),
             subscriptions: Arc::new(SubscriptionManager::new()),
             state,
@@ -410,6 +414,38 @@ impl Router {
             #[cfg(feature = "rules")]
             rules_engine: None,
         }
+    }
+
+    /// Set this router's pod id, replacing the generated default.
+    ///
+    /// See [`pod_id`](Self::pod_id) for the two rules the value must satisfy:
+    /// it must equal the origin given to the signal bus, and it must be unique
+    /// per process start.
+    pub fn with_pod_id(mut self, pod_id: impl Into<String>) -> Self {
+        self.pod_id = pod_id.into();
+        self
+    }
+
+    /// The pod id: the identity of this process incarnation in a cluster.
+    ///
+    /// `Router::new` generates a random UUID v4. A single node never needs to
+    /// change it. In a cluster two rules apply:
+    ///
+    /// - It must equal the origin passed to the signal bus constructor (for
+    ///   NATS, the `origin` argument of `NatsSignalBus::connect`). Other pods
+    ///   see that origin as `InboundSignal::origin` and treat it as this pod's
+    ///   identity, so the two must be the same string. The usual pattern is to
+    ///   build the router first and connect the bus with `router.pod_id()`, or
+    ///   to choose one id and give it to both.
+    /// - It must be unique per process start. A restarted pod must not reuse
+    ///   the id of its previous incarnation. Peers key per-origin bookkeeping
+    ///   (such as duplicate suppression of bus messages, whose sequence numbers
+    ///   restart from zero in a new process) on this id, so a reused id makes
+    ///   them mistake the new process for the old one and drop its signals. Do
+    ///   not derive it from a stable hostname or StatefulSet ordinal alone; add
+    ///   a per-start random or time component, or keep the generated default.
+    pub fn pod_id(&self) -> &str {
+        &self.pod_id
     }
 
     /// Create a router with a token validator for authenticated mode
@@ -482,7 +518,7 @@ impl Router {
                     signal = inbound.recv() => {
                         match signal {
                             Some(signal) => handlers::deliver_inbound(
-                                &signal.payload,
+                                &signal,
                                 &state,
                                 &subscriptions,
                                 &sessions,
@@ -1155,6 +1191,7 @@ impl Router {
     fn clone_internal(&self) -> Self {
         Self {
             config: self.config.clone(),
+            pod_id: self.pod_id.clone(),
             sessions: Arc::clone(&self.sessions),
             subscriptions: Arc::clone(&self.subscriptions),
             state: Arc::clone(&self.state),
@@ -2335,6 +2372,37 @@ mod transform_tests {
         // Value is 22.5, NOT 45.0 -- state.set() bypasses the transform pipeline
         let stored = router.state().get("/sensors/temp").unwrap();
         assert_eq!(stored, Value::Float(22.5));
+    }
+}
+
+#[cfg(test)]
+mod pod_id_tests {
+    use super::*;
+
+    #[test]
+    fn default_pod_id_is_a_fresh_uuid_per_router() {
+        let a = Router::default();
+        let b = Router::default();
+        assert_ne!(a.pod_id(), b.pod_id(), "each incarnation gets its own id");
+        assert!(
+            uuid::Uuid::parse_str(a.pod_id()).is_ok(),
+            "default pod id should be a UUID, got {}",
+            a.pod_id()
+        );
+    }
+
+    #[test]
+    fn with_pod_id_overrides_the_default() {
+        let router = Router::default().with_pod_id("pod-7");
+        assert_eq!(router.pod_id(), "pod-7");
+    }
+
+    #[test]
+    fn internal_clones_share_the_pod_id() {
+        let router = Router::default();
+        assert_eq!(router.clone_internal().pod_id(), router.pod_id());
+        let named = Router::default().with_pod_id(String::from("pod-x"));
+        assert_eq!(named.clone_internal().pod_id(), "pod-x");
     }
 }
 

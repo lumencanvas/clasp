@@ -155,6 +155,7 @@ impl LoopbackBroker {
             // missing delivery, so a dropped try_send is acceptable here.
             let _ = tx.try_send(InboundSignal {
                 subject: subject.to_string(),
+                origin: origin.to_string(),
                 payload: payload.to_vec(),
             });
         }

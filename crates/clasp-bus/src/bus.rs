@@ -22,10 +22,20 @@ use bytes::Bytes;
 /// subscribers via the router's normal path.
 #[derive(Debug, Clone)]
 pub struct InboundSignal {
-    /// The NATS subject the signal arrived on (diagnostic; the authoritative
-    /// address is inside `payload`).
+    /// The bus subject the signal arrived on. This is load-bearing for
+    /// dispatch: the router's inbound task hands it to delivery so a reserved
+    /// subject (for example a per-pod mailbox) can be routed differently from
+    /// an address-derived subject. For an address-derived subject the
+    /// authoritative CLASP address is still the one inside `payload`.
     pub subject: String,
-    /// The encoded CLASP message (a `Publish`) to decode and deliver locally.
+    /// The pod id of the publisher, as carried by the transport (for NATS, the
+    /// `origin` given to `NatsSignalBus::connect`, which must equal the
+    /// publishing router's pod id). It is never this pod's own id: a bus drops
+    /// its own echoed signals before they become an `InboundSignal`. It gives
+    /// the receiver a deterministic, cluster-wide tiebreak between pods.
+    pub origin: String,
+    /// The encoded CLASP message (a `Publish` or `Set`) to decode and deliver
+    /// locally.
     pub payload: Vec<u8>,
 }
 

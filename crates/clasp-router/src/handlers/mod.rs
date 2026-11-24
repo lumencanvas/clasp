@@ -451,6 +451,13 @@ pub(crate) const REMOTE_WRITER: &str = "@remote";
 /// the normal path. Decodes the encoded message, matches it against local
 /// subscriptions, and delivers to matching sessions.
 ///
+/// The whole [`clasp_bus::InboundSignal`] is taken, not only its payload: the
+/// subject the signal arrived on and the publishing pod's id are part of the
+/// dispatch input. Today every subject is address-derived and is delivered the
+/// same way, so neither changes the outcome yet. They are threaded through so a
+/// reserved subject can be routed differently and the origin can serve as a
+/// deterministic tiebreak without another signature change.
+///
 /// This does NOT publish back to the bus: the bus already dropped this pod's
 /// own echoed signals (origin filtering), and inbound delivery must not echo or
 /// it would loop. A PUBLISH (Event/Stream/Gesture/Timeline) is fanned out as
@@ -459,11 +466,12 @@ pub(crate) const REMOTE_WRITER: &str = "@remote";
 /// not stale. Inbound writes are never re-journaled here: the origin pod
 /// journaled the authoritative write.
 pub(crate) fn deliver_inbound(
-    payload: &[u8],
+    signal: &clasp_bus::InboundSignal,
     state: &Arc<RouterState>,
     subscriptions: &Arc<SubscriptionManager>,
     sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
 ) {
+    let payload: &[u8] = &signal.payload;
     let Ok((msg, _frame)) = codec::decode(payload) else {
         return;
     };
@@ -597,6 +605,15 @@ mod tests {
         }
     }
 
+    /// Wrap an encoded message as the bus would hand it to the router.
+    fn inbound(payload: &[u8]) -> clasp_bus::InboundSignal {
+        clasp_bus::InboundSignal {
+            subject: "clasp.test".to_string(),
+            origin: "pod-remote".to_string(),
+            payload: payload.to_vec(),
+        }
+    }
+
     fn recording_session(recorded: std::sync::Arc<std::sync::Mutex<Vec<Bytes>>>) -> Arc<Session> {
         Arc::new(Session::new(
             Arc::new(RecordingSender { recorded }),
@@ -641,7 +658,7 @@ mod tests {
             timeline: None,
         });
         deliver_inbound(
-            &codec::encode(&publish).unwrap(),
+            &inbound(&codec::encode(&publish).unwrap()),
             &state,
             &subscriptions,
             &sessions,
@@ -656,7 +673,7 @@ mod tests {
             ttl: None,
         });
         deliver_inbound(
-            &codec::encode(&set).unwrap(),
+            &inbound(&codec::encode(&set).unwrap()),
             &state,
             &subscriptions,
             &sessions,
@@ -713,7 +730,7 @@ mod tests {
         let payload = codec::encode(&Message::Publish(pub_msg)).unwrap();
 
         let state = Arc::new(RouterState::new());
-        deliver_inbound(&payload, &state, &subscriptions, &sessions);
+        deliver_inbound(&inbound(&payload), &state, &subscriptions, &sessions);
 
         assert_eq!(
             rec1.lock().unwrap().len(),
@@ -735,10 +752,15 @@ mod tests {
         let state = Arc::new(RouterState::new());
 
         // Garbage bytes: decode fails, no panic, no-op.
-        deliver_inbound(b"\xff\xff not a frame", &state, &subscriptions, &sessions);
+        deliver_inbound(
+            &inbound(b"\xff\xff not a frame"),
+            &state,
+            &subscriptions,
+            &sessions,
+        );
         // A message that is neither PUBLISH nor SET is ignored.
         let ping = codec::encode(&Message::Ping).unwrap();
-        deliver_inbound(&ping, &state, &subscriptions, &sessions);
+        deliver_inbound(&inbound(&ping), &state, &subscriptions, &sessions);
     }
 
     #[test]
@@ -773,7 +795,7 @@ mod tests {
             ttl: None,
         };
         let payload = codec::encode(&Message::Set(set_msg)).unwrap();
-        deliver_inbound(&payload, &state, &subscriptions, &sessions);
+        deliver_inbound(&inbound(&payload), &state, &subscriptions, &sessions);
 
         assert_eq!(
             state.get("/state/x"),
@@ -792,7 +814,7 @@ mod tests {
             ttl: None,
         };
         let stale_payload = codec::encode(&Message::Set(stale)).unwrap();
-        deliver_inbound(&stale_payload, &state, &subscriptions, &sessions);
+        deliver_inbound(&inbound(&stale_payload), &state, &subscriptions, &sessions);
 
         assert_eq!(
             state.get("/state/x"),
@@ -815,7 +837,7 @@ mod tests {
             ttl: None,
         };
         let no_rev_payload = codec::encode(&Message::Set(no_rev)).unwrap();
-        deliver_inbound(&no_rev_payload, &state, &subscriptions, &sessions);
+        deliver_inbound(&inbound(&no_rev_payload), &state, &subscriptions, &sessions);
         assert_eq!(state.get("/state/x"), Some(Value::Int(42)));
         assert_eq!(rec1.lock().unwrap().len(), 1);
     }
