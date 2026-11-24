@@ -334,6 +334,36 @@ impl Drop for BackgroundTaskGuard {
     }
 }
 
+/// The inbound half of a cross-pod signal bus, shared by a router and its
+/// internal clones.
+type BusInbound = Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<clasp_bus::InboundSignal>>>;
+
+/// Reports how the bus inbound task ended.
+///
+/// The task marks a clean end itself (the router stopped or was dropped). Any
+/// other end leaves the pod deaf to the bus, so it is logged as an error: a
+/// panic that escaped the per-signal guard, or the bus closing the channel.
+/// A task dropped unfinished without a panic was cancelled by its runtime
+/// shutting down, which is not a fault.
+struct InboundExitGuard {
+    clean: bool,
+}
+
+impl Drop for InboundExitGuard {
+    fn drop(&mut self) {
+        if self.clean {
+            debug!("Signal bus inbound task stopped");
+        } else if std::thread::panicking() {
+            error!(
+                "Signal bus inbound task panicked outside signal delivery; this pod no longer \
+                 receives cross-pod signals until it is served again"
+            );
+        } else {
+            debug!("Signal bus inbound task cancelled");
+        }
+    }
+}
+
 /// Clasp router
 pub struct Router {
     config: RouterConfig,
@@ -370,6 +400,12 @@ pub struct Router {
     /// behaves exactly as before; `with_signal_bus` swaps in a real backend
     /// (NATS) for the symmetric cluster.
     bus_interest: Arc<crate::bus_interest::BusInterest>,
+    /// Receiver for signals arriving from the cross-pod bus, set by
+    /// `with_signal_bus`. The inbound task started at serve time holds the
+    /// lock for as long as it runs and releases it when it ends, so a later
+    /// serve can pick the same receiver up again. Shared across
+    /// `clone_internal`. `None` on the default in-process bus.
+    bus_inbound: Option<BusInbound>,
     /// Start-once guard and live count for the background maintenance tasks,
     /// shared across `clone_internal`.
     background: Arc<BackgroundTasks>,
@@ -410,6 +446,7 @@ impl Router {
             bus_interest: Arc::new(crate::bus_interest::BusInterest::new(Arc::new(
                 clasp_bus::LocalSignalBus::new(),
             ))),
+            bus_inbound: None,
             background: Arc::new(BackgroundTasks::default()),
             #[cfg(feature = "rules")]
             rules_engine: None,
@@ -491,45 +528,24 @@ impl Router {
     /// Use a cross-pod signal bus (e.g. NATS) for real-time signal delivery
     /// between router pods, replacing the in-process default.
     ///
-    /// Spawns a background task that fans signals received from the bus out to
-    /// local subscribers via the normal delivery path (without re-publishing).
     /// `inbound` is the receiver returned alongside the bus by its constructor
-    /// (e.g. `NatsSignalBus::connect`). Must be called within a Tokio runtime.
+    /// (e.g. `NatsSignalBus::connect`). The bus origin must be this router's
+    /// [`pod_id`](Self::pod_id).
+    ///
+    /// This only stores the bus and the receiver. The task that fans received
+    /// signals out to local subscribers (via the normal delivery path, without
+    /// re-publishing) is one of the router's background tasks: it starts when
+    /// the router is first served and reads the state the router has then. So
+    /// this builder composes with the state-replacing builders (`with_journal`,
+    /// `with_defra_state`) in any order, and needs no runtime. Signals that
+    /// arrive before the router is served wait in the bus's bounded channel.
     pub fn with_signal_bus(
         mut self,
         bus: Arc<dyn clasp_bus::SignalBus>,
-        mut inbound: tokio::sync::mpsc::Receiver<clasp_bus::InboundSignal>,
+        inbound: tokio::sync::mpsc::Receiver<clasp_bus::InboundSignal>,
     ) -> Self {
         self.bus_interest = Arc::new(crate::bus_interest::BusInterest::new(bus));
-        let state = Arc::clone(&self.state);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let sessions = Arc::clone(&self.sessions);
-        let mut shutdown_rx = self.shutdown.subscribe();
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    changed = shutdown_rx.changed() => {
-                        // Router shut down (signalled true) or dropped (sender
-                        // gone, changed() errors); stop and release our handles.
-                        if changed.is_err() || *shutdown_rx.borrow() {
-                            break;
-                        }
-                    }
-                    signal = inbound.recv() => {
-                        match signal {
-                            Some(signal) => handlers::deliver_inbound(
-                                &signal,
-                                &state,
-                                &subscriptions,
-                                &sessions,
-                            ),
-                            None => break, // bus dropped, channel closed
-                        }
-                    }
-                }
-            }
-            tracing::debug!("Signal bus inbound fan-out task stopped");
-        });
+        self.bus_inbound = Some(Arc::new(tokio::sync::Mutex::new(inbound)));
         self
     }
 
@@ -714,6 +730,91 @@ impl Router {
 
         // State cleanup (removes stale params and signals).
         self.start_state_cleanup_task();
+
+        // Cross-pod inbound fan-out, if a signal bus is configured.
+        if let Some(ref inbound) = self.bus_inbound {
+            self.start_bus_inbound_task(Arc::clone(inbound));
+        }
+    }
+
+    /// Start the background task that fans signals received from the
+    /// cross-pod bus out to local subscribers.
+    ///
+    /// Started here, at serve time, and not by `with_signal_bus`, so it holds
+    /// the state the router actually serves: a builder that replaces
+    /// `self.state` after the bus was configured cannot leave this task
+    /// applying remote SETs to an orphaned state.
+    fn start_bus_inbound_task(&self, inbound: BusInbound) {
+        let state = Arc::clone(&self.state);
+        let subscriptions = Arc::clone(&self.subscriptions);
+        let sessions = Arc::clone(&self.sessions);
+        let alive = BackgroundTaskGuard::new(&self.background);
+
+        let mut shutdown_rx = self.shutdown.subscribe();
+
+        tokio::spawn(async move {
+            let _alive = alive;
+            let mut exit = InboundExitGuard { clean: false };
+
+            // The task of a previous run (ended by `stop()`) may still be
+            // letting go of the receiver; wait for it rather than give up.
+            let mut inbound = tokio::select! {
+                biased;
+                _ = shutdown_rx.changed() => {
+                    exit.clean = true;
+                    return;
+                }
+                guard = inbound.lock() => guard,
+            };
+
+            loop {
+                let signal = tokio::select! {
+                    biased;
+                    // Router stopped (signalled) or dropped (sender gone and
+                    // `changed` errors): end and release the receiver.
+                    _ = shutdown_rx.changed() => {
+                        exit.clean = true;
+                        break;
+                    }
+                    signal = inbound.recv() => signal,
+                };
+                let Some(signal) = signal else {
+                    // Every sender is gone, so the bus dropped its side while
+                    // the router is still serving. Nothing more can arrive.
+                    error!(
+                        "Signal bus inbound channel closed while the router is serving; this \
+                         pod no longer receives cross-pod signals"
+                    );
+                    exit.clean = true;
+                    break;
+                };
+
+                // A panic while delivering one signal must cost that signal
+                // only. Left to unwind it would end this task and leave the
+                // pod deaf to the bus until restart. Delivery is synchronous
+                // and the state it touches (DashMap, parking_lot locks) does
+                // not poison, so carrying on after a caught panic is sound.
+                // This needs an unwinding build: with `panic = "abort"` the
+                // process ends at the panic instead.
+                let delivered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    handlers::deliver_inbound(&signal, &state, &subscriptions, &sessions)
+                }));
+                if let Err(panic) = delivered {
+                    let reason = panic
+                        .downcast_ref::<&str>()
+                        .map(|s| s.to_string())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "non-string panic payload".to_string());
+                    error!(
+                        subject = %signal.subject,
+                        origin = %signal.origin,
+                        "Panic while delivering a cross-pod signal; the signal is dropped and \
+                         the inbound task continues: {}",
+                        reason
+                    );
+                }
+            }
+        });
     }
 
     /// Start background task to flush stale gesture moves
@@ -1204,6 +1305,7 @@ impl Router {
             snapshot_filter: self.snapshot_filter.clone(),
             transforms: self.transforms.clone(),
             bus_interest: Arc::clone(&self.bus_interest),
+            bus_inbound: self.bus_inbound.clone(),
             background: Arc::clone(&self.background),
             #[cfg(feature = "rules")]
             rules_engine: self.rules_engine.clone(),
@@ -2403,6 +2505,273 @@ mod pod_id_tests {
         assert_eq!(router.clone_internal().pod_id(), router.pod_id());
         let named = Router::default().with_pod_id(String::from("pod-x"));
         assert_eq!(named.clone_internal().pod_id(), "pod-x");
+    }
+}
+
+#[cfg(all(test, feature = "websocket"))]
+mod bus_inbound_tests {
+    use super::*;
+    use bytes::Bytes;
+    use clasp_core::{PublishMessage, SetMessage, SubscribeOptions, Value};
+    use std::sync::atomic::Ordering;
+    use tokio::sync::mpsc;
+
+    /// A bus that is not local, so the router treats it as a real cross-pod
+    /// bus. The tests feed the inbound channel by hand.
+    struct ActiveBus;
+
+    #[async_trait::async_trait]
+    impl clasp_bus::SignalBus for ActiveBus {
+        async fn publish(&self, _subject: &str, _payload: Bytes) -> clasp_bus::BusResult<()> {
+            Ok(())
+        }
+        async fn subscribe(&self, _subject: &str) -> clasp_bus::BusResult<()> {
+            Ok(())
+        }
+        async fn unsubscribe(&self, _subject: &str) -> clasp_bus::BusResult<()> {
+            Ok(())
+        }
+        fn is_local(&self) -> bool {
+            false
+        }
+    }
+
+    /// A connection whose transport panics on every send, standing in for any
+    /// bug on the delivery path of one signal.
+    struct PanickingSender;
+
+    #[async_trait::async_trait]
+    impl TransportSender for PanickingSender {
+        async fn send(&self, _data: Bytes) -> clasp_transport::Result<()> {
+            panic!("injected delivery panic");
+        }
+        fn try_send(&self, _data: Bytes) -> clasp_transport::Result<()> {
+            panic!("injected delivery panic");
+        }
+        fn is_connected(&self) -> bool {
+            true
+        }
+        async fn close(&self) -> clasp_transport::Result<()> {
+            Ok(())
+        }
+    }
+
+    async fn free_port() -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    async fn eventually(check: impl Fn() -> bool) -> bool {
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_secs(3) {
+            if check() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        check()
+    }
+
+    /// Serve `router` on a loopback WebSocket port and wait until its
+    /// background tasks (the inbound task among them) have been started.
+    async fn serve(router: &Arc<Router>) -> tokio::task::JoinHandle<()> {
+        let addr = format!("127.0.0.1:{}", free_port().await);
+        let handle = {
+            let router = Arc::clone(router);
+            tokio::spawn(async move {
+                let _ = router.serve_websocket(&addr).await;
+            })
+        };
+        assert!(
+            eventually(|| router.background.started.load(Ordering::SeqCst)).await,
+            "router did not start serving"
+        );
+        handle
+    }
+
+    async fn stop(router: &Arc<Router>, handle: tokio::task::JoinHandle<()>) {
+        router.stop();
+        let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+    }
+
+    fn signal(msg: Message) -> clasp_bus::InboundSignal {
+        clasp_bus::InboundSignal {
+            subject: "clasp.test".to_string(),
+            origin: "pod-remote".to_string(),
+            payload: codec::encode(&msg).unwrap().to_vec(),
+        }
+    }
+
+    fn remote_set(address: &str, value: i64, revision: u64) -> clasp_bus::InboundSignal {
+        signal(Message::Set(SetMessage {
+            address: address.to_string(),
+            value: Value::Int(value),
+            revision: Some(revision),
+            lock: false,
+            unlock: false,
+            ttl: None,
+        }))
+    }
+
+    fn remote_event(address: &str) -> clasp_bus::InboundSignal {
+        signal(Message::Publish(PublishMessage {
+            address: address.to_string(),
+            signal: Some(SignalType::Event),
+            value: Some(Value::Int(1)),
+            payload: None,
+            samples: None,
+            rate: None,
+            id: None,
+            phase: None,
+            timestamp: None,
+            timeline: None,
+        }))
+    }
+
+    /// `with_signal_bus` used to spawn the inbound task on the spot, holding a
+    /// clone of the state the router had at that moment. `with_journal` then
+    /// found the state shared and replaced it, so remote SETs were applied to
+    /// a state nothing served.
+    #[cfg(feature = "journal")]
+    #[tokio::test]
+    async fn inbound_set_lands_in_served_state_when_bus_is_wired_before_journal() {
+        let (tx, rx) = mpsc::channel(8);
+        let router = Arc::new(
+            Router::default()
+                .with_signal_bus(Arc::new(ActiveBus), rx)
+                .with_journal(Arc::new(clasp_journal::MemoryJournal::new(64))),
+        );
+        assert!(
+            router.state().journal().is_some(),
+            "the served state carries the journal"
+        );
+        let handle = serve(&router).await;
+
+        tx.send(remote_set("/state/x", 42, 1)).await.unwrap();
+
+        assert!(
+            eventually(|| router.state().get("/state/x") == Some(Value::Int(42))).await,
+            "the remote SET never reached the state the router serves"
+        );
+
+        stop(&router, handle).await;
+    }
+
+    /// The signal bus builder only stores the bus and its receiver. It starts
+    /// nothing, so it needs no runtime and cannot capture state that a later
+    /// builder replaces.
+    #[test]
+    fn with_signal_bus_starts_nothing_and_needs_no_runtime() {
+        let (_tx, rx) = mpsc::channel(8);
+        let router = Router::default().with_signal_bus(Arc::new(ActiveBus), rx);
+        assert_eq!(router.background.alive.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            Arc::strong_count(&router.state),
+            1,
+            "no task may hold the state before the router is served"
+        );
+    }
+
+    /// One signal whose delivery panics used to kill the inbound task, after
+    /// which the pod received nothing from the bus until restart.
+    #[tokio::test]
+    async fn panic_while_delivering_one_signal_does_not_deafen_the_pod() {
+        let (tx, rx) = mpsc::channel(8);
+        let router = Arc::new(Router::default().with_signal_bus(Arc::new(ActiveBus), rx));
+
+        // A local subscriber to /boom/** whose transport panics on send.
+        router.subscriptions.add(
+            crate::subscription::Subscription::new(
+                1,
+                "s-panic".to_string(),
+                "/boom/**",
+                vec![],
+                SubscribeOptions::default(),
+            )
+            .unwrap(),
+        );
+        router.sessions.insert(
+            "s-panic".to_string(),
+            Arc::new(Session::new(
+                Arc::new(PanickingSender),
+                "panicker".to_string(),
+                vec![],
+            )),
+        );
+
+        let handle = serve(&router).await;
+
+        tx.send(remote_event("/boom/1")).await.unwrap();
+        tx.send(remote_set("/state/after", 7, 1)).await.unwrap();
+
+        assert!(
+            eventually(|| router.state().get("/state/after") == Some(Value::Int(7))).await,
+            "the pod stopped processing bus signals after one delivery panicked"
+        );
+
+        // It keeps surviving panics and keeps delivering.
+        tx.send(remote_event("/boom/2")).await.unwrap();
+        tx.send(remote_set("/state/after", 8, 2)).await.unwrap();
+        assert!(eventually(|| router.state().get("/state/after") == Some(Value::Int(8))).await);
+
+        stop(&router, handle).await;
+    }
+
+    /// The inbound task follows the serve lifecycle like the other background
+    /// tasks: it ends on stop() and a later serve starts it again on the same
+    /// receiver.
+    #[tokio::test]
+    async fn inbound_task_resumes_when_the_router_is_served_again() {
+        let (tx, rx) = mpsc::channel(8);
+        let router = Arc::new(Router::default().with_signal_bus(Arc::new(ActiveBus), rx));
+
+        let handle = serve(&router).await;
+        tx.send(remote_set("/state/x", 1, 1)).await.unwrap();
+        assert!(eventually(|| router.state().get("/state/x") == Some(Value::Int(1))).await);
+
+        stop(&router, handle).await;
+        assert!(
+            eventually(|| router.background.alive.load(Ordering::SeqCst) == 0).await,
+            "background tasks should end on stop()"
+        );
+        assert!(!tx.is_closed(), "the receiver survives stop()");
+
+        let handle = serve(&router).await;
+        tx.send(remote_set("/state/x", 2, 2)).await.unwrap();
+        assert!(
+            eventually(|| router.state().get("/state/x") == Some(Value::Int(2))).await,
+            "the pod stayed deaf to the bus after being served again"
+        );
+
+        stop(&router, handle).await;
+    }
+
+    /// The inbound task is one of the start-once background tasks: several
+    /// transports serving one router share a single task.
+    #[tokio::test]
+    async fn concurrent_serves_start_one_inbound_task() {
+        let (_tx, rx) = mpsc::channel::<clasp_bus::InboundSignal>(8);
+        let plain = Arc::new(Router::default());
+        let bused = Arc::new(Router::default().with_signal_bus(Arc::new(ActiveBus), rx));
+
+        let mut handles = Vec::new();
+        for router in [&plain, &plain, &bused, &bused] {
+            handles.push(serve(router).await);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let alive = |r: &Arc<Router>| r.background.alive.load(Ordering::SeqCst);
+        assert_eq!(
+            alive(&bused),
+            alive(&plain) + 1,
+            "a signal bus adds exactly one background task"
+        );
+
+        plain.stop();
+        bused.stop();
+        for handle in handles {
+            let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+        }
     }
 }
 
