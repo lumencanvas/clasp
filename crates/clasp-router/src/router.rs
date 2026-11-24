@@ -663,9 +663,14 @@ impl Router {
         info!("Router accepting connections");
         *self.running.write() = true;
 
+        // Subscribe before starting the background tasks. Each task takes its
+        // own subscription as it is started, so a `stop()` that lands right
+        // after and ends those tasks is seen by this accept loop too. With
+        // the order reversed, the loop could miss that signal and keep
+        // accepting connections with no background tasks behind it.
+        let mut shutdown_rx = self.shutdown.subscribe();
         self.ensure_background_tasks();
 
-        let mut shutdown_rx = self.shutdown.subscribe();
         while *self.running.read() {
             let (sender, receiver, addr) = tokio::select! {
                 _ = shutdown_rx.changed() => {
@@ -1048,9 +1053,10 @@ impl Router {
         *self.running.write() = true;
 
         // A QUIC-only server needs the gesture flush and cleanup tasks too.
+        // Subscribe to shutdown first, for the reason given in `serve_on`.
+        let mut shutdown_rx = self.shutdown.subscribe();
         self.ensure_background_tasks();
 
-        let mut shutdown_rx = self.shutdown.subscribe();
         while *self.running.read() {
             let connection = tokio::select! {
                 _ = shutdown_rx.changed() => {
