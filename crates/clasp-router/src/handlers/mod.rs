@@ -516,12 +516,11 @@ pub(crate) const REMOTE_WRITER: &str = "@remote";
 /// the normal path. Decodes the encoded message, matches it against local
 /// subscriptions, and delivers to matching sessions.
 ///
-/// The whole [`clasp_bus::InboundSignal`] is taken, not only its payload: the
-/// subject the signal arrived on and the publishing pod's id are part of the
-/// dispatch input. Today every subject is address-derived and is delivered the
-/// same way, so neither changes the outcome yet. They are threaded through so a
-/// reserved subject can be routed differently and the origin can serve as a
-/// deterministic tiebreak without another signature change.
+/// The whole [`clasp_bus::InboundSignal`] is taken, not only its payload. Only
+/// address-derived subjects reach this function: the inbound task sends
+/// per-pod mailbox subjects to [`deliver_direct`] instead. The publishing pod's
+/// id is the tiebreak for a SET: when two writes carry the same revision, the
+/// one from the higher origin wins on every pod, so pods converge.
 ///
 /// This does NOT publish back to the bus: the bus already dropped this pod's
 /// own echoed signals (origin filtering), and inbound delivery must not echo or
