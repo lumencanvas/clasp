@@ -61,7 +61,13 @@ Features are opt-in via Cargo feature flags. Default features: `websocket`, `ren
 | Registry | `registry` | Persistent entity identity with REST API (`ent_` tokens) |
 | Rules | `rules` | Server-side reactive automation (OnChange, OnThreshold, OnEvent, OnInterval) |
 | Federation | `federation` | Multi-site state sync via leaf-hub topology |
-| Full | `full` | All features enabled |
+| NATS signal bus | `nats` | Cross-pod signal delivery for a cluster of relays (`--nats-url`) |
+| DefraDB state | `defra-state` | Durable, shared parameter state (`--state-backend defra`) |
+| Full | `full` | All features enabled, including `nats` and `defra-state` |
+
+`full` carries the cluster backends so one binary serves a single node and a
+cluster alike. They add build time and a few MB, and do nothing until selected
+at runtime with `--nats-url` or `--state-backend defra`.
 
 ```bash
 # Build with specific features
@@ -117,6 +123,24 @@ Rendezvous:
 Journal (requires --features journal):
       --journal <PATH>         SQLite journal path
       --journal-memory         Use in-memory journal (ring buffer)
+      --journal-backend <B>    sqlite or defra [default: sqlite]
+      --defra-url <URL>        DefraDB endpoint [default: http://localhost:9181]
+
+State (defra requires --features defra-state):
+      --state-backend <B>      Parameter state: memory or defra [default: memory].
+                               defra stores state in DefraDB at --defra-url.
+
+Cluster:
+      --pod-id <NAME>          Pod name [env: POD_ID]. A random boot suffix is
+                               always appended. Default: generated per start.
+      --nats-url <URL>         NATS URL, enables the cross-pod signal bus
+                               [env: NATS_URL] (requires --features nats)
+      --nats-user <USER>       NATS username [env: NATS_USER]
+      --nats-password <PASS>   NATS password [env: NATS_PASSWORD]
+      --nats-token <TOKEN>     NATS auth token [env: NATS_TOKEN]
+      --nats-creds <PATH>      NATS credentials file (.creds) [env: NATS_CREDS]
+      --nats-tls-ca <PATH>     CA certificate (PEM) for the NATS server
+      --nats-require-tls       Refuse to talk to NATS without TLS
 
 Capabilities (requires --features caps):
       --trust-anchor <PATH>    Trust anchor public key file (repeatable)
@@ -137,6 +161,11 @@ Federation (requires --features federation):
       --federation-id <ID>     Local router identity
       --federation-namespace <PAT>  Owned namespace pattern (repeatable)
       --federation-token <TOK> Auth token for hub connection
+
+Operations:
+      --metrics-port <PORT>    Prometheus /metrics port (requires --features metrics)
+      --health-port <PORT>     /healthz and /readyz port
+      --drain-timeout <SEC>    Upper bound on the shutdown drain [default: 30]
 ```
 
 ### Examples
@@ -191,6 +220,82 @@ When multiple protocols are enabled, they share the same router state:
 | Variable | Description |
 |----------|-------------|
 | `RUST_LOG` | Log level: error, warn, info, debug, trace |
+| `LOG_FORMAT` | Set to `json` for structured JSON logs |
+| `POD_ID` | Same as `--pod-id` |
+| `NATS_URL` | Same as `--nats-url` |
+| `NATS_USER`, `NATS_PASSWORD` | Same as `--nats-user`, `--nats-password` |
+| `NATS_TOKEN` | Same as `--nats-token` |
+| `NATS_CREDS` | Same as `--nats-creds` |
+
+Command-line arguments are visible to every user of the host in `ps`. Pass NATS
+secrets through the environment variables. A flag wins over its variable when
+both are set.
+
+## Running a cluster
+
+Several relays behind a load balancer act as one when they share a NATS server.
+A client connects to any pod; a signal published on one pod reaches matching
+subscribers on every pod.
+
+```bash
+# Build once with the cluster backend (or use --features full)
+cargo build --release --features nats
+
+# Every pod runs the same command
+NATS_URL=nats://nats.internal:4222 \
+NATS_USER=relay NATS_PASSWORD=... \
+clasp-relay --pod-id "$HOSTNAME" --health-port 8080
+```
+
+**NATS is required.** There is no cluster mode without it, and a relay given
+`--nats-url` refuses to start when NATS is unreachable or rejects its
+credentials. Plain core NATS is enough; JetStream is not used.
+
+**Keep the backbone isolated and authenticated.** The bus is trusted: a pod
+delivers whatever arrives on it to its subscribers without checking scopes or
+write rules again, because the origin pod already did. Anyone who can publish
+to NATS can therefore inject signals into every pod. Put NATS on a private
+network that only the relay pods reach, never expose it to clients, and turn on
+authentication (`--nats-user` with `--nats-password`, `--nats-token`, or
+`--nats-creds`) and TLS (`--nats-require-tls`, with `--nats-tls-ca` for a
+private CA).
+
+**Pod ids.** Each process start gets its own pod id. Peers use it to ignore
+their own messages and to suppress duplicates, so two live processes, or two
+incarnations of one pod, must never share one. The relay guarantees this by
+appending a random suffix: `--pod-id relay-0` runs as `relay-0-3fa9c1d2`, and
+with no flag the id is `relay-<random>`. Passing the Kubernetes pod name or
+`$HOSTNAME` is safe and makes logs and the NATS connection list readable. The
+pod id in use is printed at startup.
+
+**What crosses pods.** PUBLISH messages (events, streams, gestures, timelines),
+parameter SETs, and both of those inside bundles. A parameter SET that arrives
+from another pod is applied to local state when its revision is newer, then
+delivered to local subscribers.
+
+**Known limits.**
+
+- Delivery follows interest. A pod receives from the bus only the addresses its
+  own clients are subscribed to at that moment, so with the default
+  `--state-backend memory` a pod holds a parameter only if it had a matching
+  subscriber when the value was written. A GET, or the snapshot sent on
+  SUBSCRIBE, on another pod can miss values written before that. Use
+  `--state-backend defra` to give all pods one parameter store.
+- The MQTT and OSC adapters are pod-local. A message entering through
+  `--mqtt-port` or `--osc-port` reaches subscribers on that pod only.
+- Rule-engine actions (`--rules`) are pod-local. A SET or PUBLISH produced by a
+  rule is not sent to other pods.
+- `--persist` is per pod. Each pod restores its own snapshot file, so pods can
+  start out disagreeing. The relay warns when it is combined with `--nats-url`.
+- The bus is at-most-once. A signal published while a pod is disconnected from
+  NATS, or dropped because a pod cannot keep up (logged as a slow-consumer
+  event), is not redelivered to that pod.
+- Presence and session routing across pods are not wired into the relay yet.
+
+**Shutdown.** On SIGTERM a pod reports not ready on `/readyz`, stops accepting,
+closes its sessions and exits as soon as they are gone. Clients reconnect to
+another pod through the load balancer. Set the orchestrator's termination grace
+period above `--drain-timeout`.
 
 ## Scaling and production tuning
 
@@ -255,7 +360,8 @@ the others. This is transparent on upgrade.
     leaking events.
 - **Low latency.** TCP_NODELAY is set on all connections.
 - **Graceful shutdown.** On stop the relay stops accepting and closes
-  connections cleanly, draining queued writes.
+  connections cleanly, draining queued writes. It exits as soon as every
+  session is gone; `--drain-timeout` is the upper bound on that wait.
 
 Two behavior changes to note when upgrading: the effective WebSocket message
 limit is 16 MiB (previously the unbounded tungstenite default), and a consumer

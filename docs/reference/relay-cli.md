@@ -81,6 +81,35 @@ Requires: `--features journal`
 | `--journal` | none | SQLite journal path for state persistence and replay |
 | `--journal-memory` | off | Use in-memory journal (ring buffer, no on-disk persistence) |
 
+## State
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--state-backend` | `memory` | Parameter state backend: `memory` or `defra`. `defra` stores parameter state durably in DefraDB at `--defra-url` (default `http://localhost:9181`), so every relay pointed at the same DefraDB shares one parameter store. Requires `--features defra-state`. |
+
+## Cluster
+
+Requires: `--features nats` for the `--nats-*` flags. `--pod-id` works in every build.
+
+| Flag | Env | Default | Description |
+|------|-----|---------|-------------|
+| `--pod-id` | `POD_ID` | generated | Name of this relay process in a cluster. A random 8 character boot suffix is always appended (`relay-0` runs as `relay-0-3fa9c1d2`), so a restarted pod never reuses the id of its previous incarnation. Peers key signal-bus loop prevention and duplicate suppression on the pod id, and presence fencing keys session ownership on it; a reused id would make them mistake the new process for the old one and drop its signals. Without the flag the id is `relay-<16 random hex characters>`. |
+| `--nats-url` | `NATS_URL` | none | NATS server URL, for example `nats://nats:4222`. Enables the cross-pod signal bus. The relay exits at startup if it cannot connect. |
+| `--nats-user` | `NATS_USER` | none | NATS username. Requires `--nats-password`. |
+| `--nats-password` | `NATS_PASSWORD` | none | NATS password. Requires `--nats-user`. |
+| `--nats-token` | `NATS_TOKEN` | none | NATS auth token. |
+| `--nats-creds` | `NATS_CREDS` | none | Path to a NATS credentials file (`.creds`, JWT and NKey seed). |
+| `--nats-tls-ca` | none | none | PEM file with the CA certificate(s) that signed the NATS server certificate. |
+| `--nats-require-tls` | none | off | Refuse to talk to NATS without TLS. |
+
+Choose at most one of user and password, token, or credentials file. Giving any `--nats-*` option without `--nats-url` is an error. Command-line arguments are visible in `ps`, so pass secrets through the environment variables; a flag wins over its variable when both are set.
+
+The bus is trusted: a relay delivers what arrives on it without checking scopes or write rules again. NATS must be reachable by relay pods only, never by clients.
+
+Combining `--persist` with `--nats-url` logs a warning: each pod restores its own local snapshot, so pods can start with different values for the same address.
+
+Known limits of a cluster: delivery follows subscription interest, so with `--state-backend memory` a pod holds only the parameters its own clients were subscribed to when they were written; the MQTT and OSC adapters and rule-engine actions are pod-local; presence and session routing are not wired into the relay yet. See "Running a cluster" in the relay README.
+
 ## Capabilities
 
 Requires: `--features caps`
@@ -139,7 +168,7 @@ Requires: `--features federation`
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--drain-timeout` | `30` | Graceful shutdown drain timeout in seconds. After receiving SIGTERM, the server waits this long before force-closing connections. |
+| `--drain-timeout` | `30` | Graceful shutdown drain timeout in seconds. On SIGTERM or SIGINT the relay reports not ready, stops accepting, closes every session and exits as soon as they are gone. This is the upper bound on that wait, not a fixed delay. |
 
 ## Environment Variables
 
@@ -147,6 +176,11 @@ Requires: `--features federation`
 |----------|-------------|
 | `RUST_LOG` | Log level filter (e.g., `info`, `debug`, `clasp_router=trace`). Uses the standard `tracing-subscriber` `EnvFilter` syntax. |
 | `LOG_FORMAT` | Set to `json` for structured JSON log output. |
+| `POD_ID` | Same as `--pod-id`. |
+| `NATS_URL` | Same as `--nats-url`. |
+| `NATS_USER`, `NATS_PASSWORD` | Same as `--nats-user` and `--nats-password`. |
+| `NATS_TOKEN` | Same as `--nats-token`. |
+| `NATS_CREDS` | Same as `--nats-creds`. |
 
 ## Feature Flags
 
@@ -159,6 +193,8 @@ Compile-time features for `cargo build --features <flag>`:
 | `registry` | Entity registry with SQLite storage |
 | `rules` | JSON-based rules engine for declarative automation |
 | `federation` | Router-to-router federation (hub/leaf topology) |
+| `nats` | NATS signal bus for a cluster of relays (`--nats-url`) |
+| `defra-state` | DefraDB parameter state backend (`--state-backend defra`) |
 | `full` | All of the above |
 
 ## Examples
