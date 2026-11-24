@@ -207,7 +207,10 @@ pub struct RouterConfig {
     pub features: Vec<String>,
     /// Maximum sessions
     pub max_sessions: usize,
-    /// Session timeout (seconds)
+    /// Session idle timeout in seconds (0 disables it). A session with no
+    /// traffic in either direction for this long is torn down and its
+    /// connection is closed, so the client can reconnect. Clients that may
+    /// sit quiet for longer should send PING as a keepalive.
     pub session_timeout: u64,
     /// Security mode (Open or Authenticated)
     pub security_mode: SecurityMode,
@@ -752,6 +755,7 @@ impl Router {
         let sessions = Arc::clone(&self.sessions);
         let subscriptions = Arc::clone(&self.subscriptions);
         let bus_interest = Arc::clone(&self.bus_interest);
+        let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
         let running = Arc::clone(&self.running);
         let timeout_secs = self.config.session_timeout;
         let alive = BackgroundTaskGuard::new(&self.background);
@@ -775,24 +779,14 @@ impl Router {
                     break;
                 }
 
-                // Find and remove timed-out sessions
-                let timed_out: Vec<SessionId> = sessions
-                    .iter()
-                    .filter(|entry| entry.value().idle_duration() > timeout)
-                    .map(|entry| entry.key().clone())
-                    .collect();
-
-                for session_id in timed_out {
-                    if let Some((id, session)) = sessions.remove(&session_id) {
-                        info!(
-                            "Session {} timed out after {:?} idle",
-                            id,
-                            session.idle_duration()
-                        );
-                        subscriptions.remove_session(&id);
-                        bus_interest.remove_session(&id).await;
-                    }
-                }
+                evict_idle_sessions(
+                    timeout,
+                    &sessions,
+                    &subscriptions,
+                    &bus_interest,
+                    &p2p_capabilities,
+                )
+                .await;
             }
 
             debug!("Session cleanup task stopped");
@@ -1321,19 +1315,38 @@ impl Router {
                     return;
                 }
 
+                // The session this connection owns for the rest of its life.
+                // Nothing replaces it after the handshake.
+                let Some(conn_session) = session.clone() else {
+                    return;
+                };
+
                 // Phase 2: Main message loop (after successful handshake)
-                let mut shutting_down = false;
+                let mut close_transport = false;
                 while *running.read() {
                     let event = tokio::select! {
                         _ = shutdown_rx.changed() => {
                             info!("Closing connection {} due to router shutdown", addr);
-                            shutting_down = true;
+                            close_transport = true;
+                            break;
+                        }
+                        _ = conn_session.evicted() => {
+                            // The idle sweep already tore the session down.
+                            // Stop here rather than keep serving a session the
+                            // router no longer routes to.
+                            info!("Closing connection {}: session evicted", addr);
+                            close_transport = true;
                             break;
                         }
                         event = receiver.recv() => event,
                     };
                     match event {
                         Some(TransportEvent::Data(data)) => {
+                            // Any message from the client is activity. Without
+                            // this only outbound sends counted, so a client
+                            // that publishes but is sent nothing looked idle.
+                            conn_session.touch();
+
                             // Check rate limit before processing
                             if config.rate_limiting_enabled {
                                 if let Some(ref s) = session {
@@ -1447,23 +1460,26 @@ impl Router {
                     }
                 }
 
-                // On a router-initiated shutdown, close the transport cleanly so
-                // the client observes a close rather than a dropped socket. The
-                // write-drain loop flushes any queued frames as the sender drops.
-                if shutting_down {
+                // On a router-initiated close (shutdown or eviction), close the
+                // transport cleanly so the client observes a close rather than
+                // a dropped socket. The write-drain loop flushes any queued
+                // frames as the sender drops.
+                if close_transport {
                     let _ = sender.close().await;
                 }
 
-                // Cleanup session
-                if let Some(s) = session {
-                    info!("Removing session {}", s.id);
-                    sessions.remove(&s.id);
-                    subscriptions.remove_session(&s.id);
-                    bus_interest.remove_session(&s.id).await;
-                    p2p_capabilities.unregister(&s.id);
-                    #[cfg(feature = "metrics")]
-                    metrics::gauge!("clasp_sessions_active").decrement(1.0);
-                }
+                // Cleanup session. A no-op if the idle sweep got here first.
+                info!("Removing session {}", conn_session.id);
+                teardown_session(
+                    &conn_session.id,
+                    &sessions,
+                    &subscriptions,
+                    &bus_interest,
+                    &p2p_capabilities,
+                )
+                .await;
+                #[cfg(feature = "metrics")]
+                metrics::gauge!("clasp_sessions_active").decrement(1.0);
             }
             .instrument(conn_span),
         );
@@ -1506,6 +1522,95 @@ impl Default for Router {
     fn default() -> Self {
         Self::new(RouterConfig::default())
     }
+}
+
+/// Release everything the router holds for a session: its entry in the
+/// session map, its subscriptions, the cross-pod bus interest those
+/// registered, and its P2P capability. Returns the session if it was still in
+/// the map.
+///
+/// This is the single teardown used by both the connection close path and the
+/// idle sweep, so the two cannot drift apart. It is idempotent: a connection
+/// whose session the sweep already evicted runs it again on exit and finds
+/// nothing left to release.
+async fn teardown_session(
+    session_id: &SessionId,
+    sessions: &DashMap<SessionId, Arc<Session>>,
+    subscriptions: &SubscriptionManager,
+    bus_interest: &crate::bus_interest::BusInterest,
+    p2p_capabilities: &P2PCapabilities,
+) -> Option<Arc<Session>> {
+    let session = sessions.remove(session_id).map(|(_, session)| session);
+    subscriptions.remove_session(session_id);
+    bus_interest.remove_session(session_id).await;
+    p2p_capabilities.unregister(session_id);
+    session
+}
+
+/// Evict every session that has been idle for longer than `timeout`: tear it
+/// down exactly as a disconnect would, then close its connection. Returns how
+/// many were evicted.
+///
+/// Closing matters. Without it the connection task keeps running with a
+/// session the router no longer routes to: the client stays connected but
+/// silently receives nothing, with no cue to reconnect.
+async fn evict_idle_sessions(
+    timeout: Duration,
+    sessions: &DashMap<SessionId, Arc<Session>>,
+    subscriptions: &SubscriptionManager,
+    bus_interest: &crate::bus_interest::BusInterest,
+    p2p_capabilities: &P2PCapabilities,
+) -> usize {
+    let timed_out: Vec<SessionId> = sessions
+        .iter()
+        .filter(|entry| entry.value().idle_duration() > timeout)
+        .map(|entry| entry.key().clone())
+        .collect();
+
+    let mut evicted = 0;
+    for session_id in timed_out {
+        // Re-check under the map lock: the session may have become active
+        // since the scan above, in which case it stays.
+        let Some((_, session)) =
+            sessions.remove_if(&session_id, |_, session| session.idle_duration() > timeout)
+        else {
+            continue;
+        };
+        info!(
+            "Session {} timed out after {:?} idle",
+            session_id,
+            session.idle_duration()
+        );
+        teardown_session(
+            &session_id,
+            sessions,
+            subscriptions,
+            bus_interest,
+            p2p_capabilities,
+        )
+        .await;
+
+        // Tell the client why, without waiting on a peer that may be gone,
+        // then close. `evict` stops the connection task directly; the
+        // transport close alone would depend on the peer answering it, and an
+        // idle session is often one whose peer is no longer there.
+        let error = Message::Error(ErrorMessage {
+            code: 502,
+            message: format!(
+                "Session timed out after {} seconds idle. Reconnect to resume.",
+                timeout.as_secs()
+            ),
+            address: None,
+            correlation_id: None,
+        });
+        if let Ok(bytes) = codec::encode(&error) {
+            let _ = session.try_send(bytes);
+        }
+        session.evict();
+        let _ = session.close().await;
+        evicted += 1;
+    }
+    evicted
 }
 
 /// Execute pending actions produced by the rules engine.
@@ -2451,6 +2556,377 @@ mod background_task_tests {
             handle.await
         );
         assert_eq!(alive, ALL_TASKS);
+
+        router.stop();
+        let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+    }
+}
+
+#[cfg(test)]
+mod session_lifecycle_tests {
+    use super::*;
+    use bytes::Bytes;
+    use clasp_core::{HelloMessage, PublishMessage, SubscribeMessage};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::mpsc;
+
+    /// A bus that is not local, so the router tracks interest on it.
+    struct ActiveBus;
+
+    #[async_trait::async_trait]
+    impl clasp_bus::SignalBus for ActiveBus {
+        async fn publish(&self, _subject: &str, _payload: Bytes) -> clasp_bus::BusResult<()> {
+            Ok(())
+        }
+        async fn subscribe(&self, _subject: &str) -> clasp_bus::BusResult<()> {
+            Ok(())
+        }
+        async fn unsubscribe(&self, _subject: &str) -> clasp_bus::BusResult<()> {
+            Ok(())
+        }
+        fn is_local(&self) -> bool {
+            false
+        }
+    }
+
+    /// The server side of a connection whose peer the test scripts by hand.
+    /// Unlike a real client it never answers a close and never hangs up on
+    /// its own, like a peer on a dead or half-open link.
+    struct PeerSender {
+        sent: Arc<parking_lot::Mutex<Vec<Message>>>,
+        closes: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl TransportSender for PeerSender {
+        async fn send(&self, data: Bytes) -> clasp_transport::Result<()> {
+            self.try_send(data)
+        }
+        fn try_send(&self, data: Bytes) -> clasp_transport::Result<()> {
+            if let Ok((msg, _)) = codec::decode(&data) {
+                self.sent.lock().push(msg);
+            }
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            true
+        }
+        async fn close(&self) -> clasp_transport::Result<()> {
+            self.closes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    struct PeerReceiver(mpsc::Receiver<TransportEvent>);
+
+    #[async_trait::async_trait]
+    impl TransportReceiver for PeerReceiver {
+        async fn recv(&mut self) -> Option<TransportEvent> {
+            self.0.recv().await
+        }
+    }
+
+    /// Test handle on one scripted connection.
+    struct Peer {
+        /// Feeds the router's read loop. `is_closed()` turns true once the
+        /// connection task has exited and dropped its receiver.
+        inbound: mpsc::Sender<TransportEvent>,
+        sent: Arc<parking_lot::Mutex<Vec<Message>>>,
+        closes: Arc<AtomicUsize>,
+    }
+
+    impl Peer {
+        /// Open a connection on `router` and complete the handshake.
+        async fn connect(router: &Router) -> Self {
+            let (inbound, rx) = mpsc::channel(64);
+            let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+            let closes = Arc::new(AtomicUsize::new(0));
+            let sender = PeerSender {
+                sent: Arc::clone(&sent),
+                closes: Arc::clone(&closes),
+            };
+            *router.running.write() = true;
+            router.handle_connection(
+                Arc::new(sender),
+                PeerReceiver(rx),
+                "127.0.0.1:1".parse().unwrap(),
+            );
+            let peer = Self {
+                inbound,
+                sent,
+                closes,
+            };
+            peer.send(Message::Hello(HelloMessage {
+                version: 2,
+                name: "peer".to_string(),
+                features: vec![],
+                capabilities: None,
+                token: None,
+            }))
+            .await;
+            assert!(
+                eventually(|| peer
+                    .sent
+                    .lock()
+                    .iter()
+                    .any(|m| matches!(m, Message::Snapshot(_))))
+                .await,
+                "handshake did not complete"
+            );
+            peer
+        }
+
+        async fn send(&self, msg: Message) {
+            self.inbound
+                .send(TransportEvent::Data(codec::encode(&msg).unwrap()))
+                .await
+                .expect("connection task is gone");
+        }
+
+        fn publish(address: &str) -> Message {
+            Message::Publish(PublishMessage {
+                address: address.to_string(),
+                signal: None,
+                value: Some(clasp_core::Value::Int(1)),
+                payload: None,
+                samples: None,
+                rate: None,
+                id: None,
+                phase: None,
+                timestamp: None,
+                timeline: None,
+            })
+        }
+    }
+
+    async fn eventually(check: impl Fn() -> bool) -> bool {
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_secs(2) {
+            if check() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        check()
+    }
+
+    fn router_with_active_bus() -> (Router, mpsc::Sender<clasp_bus::InboundSignal>) {
+        let (tx, rx) = mpsc::channel(8);
+        let router = Router::default().with_signal_bus(Arc::new(ActiveBus), rx);
+        (router, tx)
+    }
+
+    /// Give a connection everything a session can hold in the router: a
+    /// subscription, its bus interest, and a P2P capability.
+    async fn populate(router: &Router, peer: &Peer) {
+        peer.send(Message::Subscribe(SubscribeMessage {
+            id: 1,
+            pattern: "/a/**".to_string(),
+            types: vec![],
+            options: None,
+        }))
+        .await;
+        peer.send(Peer::publish(clasp_core::P2P_ANNOUNCE)).await;
+        assert!(
+            eventually(|| router.subscriptions.len() == 1 && router.p2p_capabilities.count() == 1)
+                .await
+        );
+        assert_eq!(router.bus_interest.registration_count().await, 1);
+    }
+
+    async fn sweep(router: &Router, timeout: Duration) -> usize {
+        evict_idle_sessions(
+            timeout,
+            &router.sessions,
+            &router.subscriptions,
+            &router.bus_interest,
+            &router.p2p_capabilities,
+        )
+        .await
+    }
+
+    /// The idle sweep must release everything the disconnect path releases,
+    /// and the connection it evicted must not keep running with a session the
+    /// router no longer routes to.
+    #[tokio::test]
+    async fn idle_sweep_releases_everything_and_ends_the_connection() {
+        let (router, _bus) = router_with_active_bus();
+        let peer = Peer::connect(&router).await;
+        populate(&router, &peer).await;
+
+        assert_eq!(sweep(&router, Duration::ZERO).await, 1);
+
+        assert_eq!(router.sessions.len(), 0);
+        assert_eq!(router.subscriptions.len(), 0);
+        assert_eq!(router.bus_interest.registration_count().await, 0);
+        assert_eq!(
+            router.p2p_capabilities.count(),
+            0,
+            "the idle sweep must unregister P2P capabilities"
+        );
+
+        // The peer never answers or hangs up, yet the connection task ends.
+        assert!(
+            eventually(|| peer.inbound.is_closed()).await,
+            "the evicted connection kept running"
+        );
+        assert!(peer.closes.load(Ordering::SeqCst) >= 1, "transport closed");
+        assert!(
+            peer.sent
+                .lock()
+                .iter()
+                .any(|m| matches!(m, Message::Error(e) if e.code == 502)),
+            "the client is told why it was disconnected"
+        );
+        // The connection's own teardown ran after the sweep and found nothing
+        // left to release; it must not have disturbed anything either.
+        assert_eq!(router.sessions.len(), 0);
+    }
+
+    /// A normal disconnect goes through the same teardown and leaves nothing.
+    #[tokio::test]
+    async fn disconnect_releases_everything() {
+        let (router, _bus) = router_with_active_bus();
+        let peer = Peer::connect(&router).await;
+        populate(&router, &peer).await;
+
+        peer.inbound
+            .send(TransportEvent::Disconnected { reason: None })
+            .await
+            .unwrap();
+
+        assert!(eventually(|| router.sessions.is_empty()).await);
+        assert!(eventually(|| peer.inbound.is_closed()).await);
+        assert_eq!(router.subscriptions.len(), 0);
+        assert_eq!(router.p2p_capabilities.count(), 0);
+        assert_eq!(router.bus_interest.registration_count().await, 0);
+    }
+
+    /// Sessions inside the timeout are left alone, and evicting one session
+    /// does not touch another's state.
+    #[tokio::test]
+    async fn idle_sweep_only_evicts_sessions_past_the_timeout() {
+        let (router, _bus) = router_with_active_bus();
+        let idle = Peer::connect(&router).await;
+        populate(&router, &idle).await;
+
+        assert_eq!(sweep(&router, Duration::from_secs(3600)).await, 0);
+        assert_eq!(router.sessions.len(), 1);
+        assert!(!idle.inbound.is_closed());
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let fresh = Peer::connect(&router).await;
+        fresh
+            .send(Message::Subscribe(SubscribeMessage {
+                id: 1,
+                pattern: "/a/**".to_string(),
+                types: vec![],
+                options: None,
+            }))
+            .await;
+        assert!(eventually(|| router.subscriptions.len() == 2).await);
+
+        assert_eq!(sweep(&router, Duration::from_millis(250)).await, 1);
+        assert_eq!(router.sessions.len(), 1);
+        assert_eq!(router.subscriptions.len(), 1);
+        assert_eq!(router.bus_interest.registration_count().await, 1);
+        assert!(eventually(|| idle.inbound.is_closed()).await);
+        assert!(!fresh.inbound.is_closed(), "the active connection stays up");
+    }
+
+    /// Idle means no traffic in either direction. A client that only sends
+    /// (PUBLISH gets no reply) must not look idle, or the sweep would
+    /// disconnect an active publisher.
+    #[tokio::test]
+    async fn inbound_messages_count_as_activity() {
+        let router = Router::default();
+        let peer = Peer::connect(&router).await;
+        let session = Arc::clone(router.sessions.iter().next().unwrap().value());
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(session.idle_duration() >= Duration::from_millis(300));
+
+        peer.send(Peer::publish("/sensor/reading")).await;
+        assert!(
+            eventually(|| session.idle_duration() < Duration::from_millis(200)).await,
+            "a received message did not refresh the session's activity"
+        );
+        assert_eq!(sweep(&router, Duration::from_millis(250)).await, 0);
+    }
+
+    /// Over a real WebSocket, an evicted client is told why and then sees the
+    /// connection close, and the router keeps serving new connections.
+    #[cfg(feature = "websocket")]
+    #[tokio::test]
+    async fn evicted_websocket_client_sees_error_then_close() {
+        use clasp_transport::{Transport, WebSocketTransport};
+
+        let router = Arc::new(Router::default());
+        let port = {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let addr = format!("127.0.0.1:{}", port);
+        let handle = {
+            let router = Arc::clone(&router);
+            let addr = addr.clone();
+            tokio::spawn(async move { router.serve_websocket(&addr).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        async fn connect(url: &str) -> (impl TransportSender, impl TransportReceiver) {
+            let (sender, mut receiver) = WebSocketTransport::connect(url).await.unwrap();
+            let hello = Message::Hello(HelloMessage {
+                version: 2,
+                name: "ws".to_string(),
+                features: vec![],
+                capabilities: None,
+                token: None,
+            });
+            sender.send(codec::encode(&hello).unwrap()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if let Some(TransportEvent::Data(data)) = receiver.recv().await {
+                        if let Ok((Message::Snapshot(_), _)) = codec::decode(&data) {
+                            break;
+                        }
+                    }
+                }
+            })
+            .await
+            .expect("handshake");
+            (sender, receiver)
+        }
+
+        let url = format!("ws://{}", addr);
+        let (_sender, mut receiver) = connect(&url).await;
+        assert_eq!(router.session_count(), 1);
+
+        assert_eq!(sweep(&router, Duration::ZERO).await, 1);
+
+        let (got_error, closed) = tokio::time::timeout(Duration::from_secs(2), async {
+            let mut got_error = false;
+            loop {
+                match receiver.recv().await {
+                    Some(TransportEvent::Data(data)) => {
+                        if let Ok((Message::Error(e), _)) = codec::decode(&data) {
+                            got_error |= e.code == 502;
+                        }
+                    }
+                    Some(TransportEvent::Disconnected { .. }) | None => return (got_error, true),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap_or((false, false));
+        assert!(closed, "the evicted connection was not closed");
+        assert!(got_error, "the client was not told about the timeout");
+        assert_eq!(router.session_count(), 0);
+
+        // The router still accepts and serves a new connection.
+        let (_sender2, _receiver2) = connect(&url).await;
+        assert_eq!(router.session_count(), 1);
 
         router.stop();
         let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;

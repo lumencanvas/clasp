@@ -113,6 +113,10 @@ pub struct Session {
     /// Set once a disconnect has been initiated for this session so the teardown
     /// is triggered a single time even as more drops arrive concurrently.
     disconnect_initiated: AtomicBool,
+    /// Signalled when the router evicts this session (idle timeout) so the
+    /// connection task that owns it stops, even if the peer never answers the
+    /// transport close.
+    evicted: tokio::sync::Notify,
     /// Whether this session is a federation peer (advertised "federation" feature in HELLO)
     #[cfg(feature = "federation")]
     federation_peer: bool,
@@ -190,6 +194,7 @@ impl Session {
             drops_by_type: std::array::from_fn(|_| AtomicU64::new(0)),
             event_drops_in_window: AtomicU32::new(0),
             disconnect_initiated: AtomicBool::new(false),
+            evicted: tokio::sync::Notify::new(),
             #[cfg(feature = "federation")]
             federation_peer: is_federation_peer,
             #[cfg(feature = "federation")]
@@ -321,6 +326,19 @@ impl Session {
     /// slow consumer.
     pub async fn close(&self) -> Result<(), clasp_transport::TransportError> {
         self.sender.close().await
+    }
+
+    /// Tell the connection task that owns this session to stop. The signal is
+    /// retained if the task is not waiting at this moment, so it is seen at
+    /// the task's next wait.
+    pub(crate) fn evict(&self) {
+        self.evicted.notify_one();
+    }
+
+    /// Resolves once [`evict`](Self::evict) has been called. Awaited by the
+    /// session's single connection task.
+    pub(crate) async fn evicted(&self) {
+        self.evicted.notified().await
     }
 
     /// Touch to update last activity

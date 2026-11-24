@@ -181,6 +181,13 @@ impl BusInterest {
         }
     }
 
+    /// Number of live registrations across all sessions.
+    #[cfg(test)]
+    pub(crate) async fn registration_count(&self) -> usize {
+        let interest = self.interest.lock().await;
+        interest.registrations.values().map(|subs| subs.len()).sum()
+    }
+
     /// Decrement the counts one registration took, unsubscribing subjects that
     /// reach zero. Only ever called with subjects read back out of
     /// `registrations`, so each count is present and positive.
