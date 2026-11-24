@@ -14,6 +14,31 @@ pub(crate) async fn handle(
     hello: &clasp_core::HelloMessage,
     ctx: &HandlerContext<'_>,
 ) -> Option<MessageResult> {
+    // HELLO is valid once, as the first message on a connection. A repeat on
+    // an established connection is rejected and the existing session is left
+    // untouched. Creating a second session here would orphan the first one in
+    // the session map along with its subscriptions and bus interest (the
+    // connection only tears down the session it currently holds), would let a
+    // single connection fill `max_sessions` by repeating HELLO, and would let
+    // a client swap its identity, scopes, rate-limit and drop counters
+    // mid-connection. A client that wants a new session reconnects.
+    if let Some(existing) = ctx.session {
+        warn!(
+            "Session {} sent HELLO on an established connection; rejected",
+            existing.id
+        );
+        #[cfg(feature = "metrics")]
+        metrics::counter!("clasp_errors_total", "code" => "101").increment(1);
+        let error = Message::Error(ErrorMessage {
+            code: 101,
+            message: "HELLO already completed on this connection".to_string(),
+            address: None,
+            correlation_id: None,
+        });
+        let bytes = codec::encode(&error).ok()?;
+        return Some(MessageResult::Send(bytes));
+    }
+
     // Auth flow: In Open mode, skip validation entirely. In Authenticated mode,
     // require a token, run it through the validator chain (CPSK -> caps -> entity),
     // and reject on any failure before creating a session.

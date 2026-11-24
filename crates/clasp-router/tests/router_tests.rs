@@ -508,6 +508,144 @@ mod websocket_tests {
         router_handle.abort();
     }
 
+    /// A second HELLO on an established connection is rejected. It must not
+    /// create a second session: the first one (and its subscriptions) would be
+    /// orphaned in the router until idle timeout, and one connection could
+    /// fill max_sessions by repeating HELLO.
+    #[tokio::test]
+    async fn test_second_hello_is_rejected_and_leaks_no_session() {
+        use clasp_transport::TransportEvent;
+        use std::sync::Arc;
+
+        let port = find_available_port().await;
+        let addr = format!("127.0.0.1:{}", port);
+        let router = Arc::new(Router::default());
+        let router_handle = {
+            let router = Arc::clone(&router);
+            let addr = addr.clone();
+            tokio::spawn(async move {
+                let _ = router.serve_websocket(&addr).await;
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let url = format!("ws://{}", addr);
+        let (sender, mut receiver) = WebSocketTransport::connect(&url).await.unwrap();
+
+        let hello = |name: &str| {
+            Message::Hello(HelloMessage {
+                version: 2,
+                name: name.to_string(),
+                features: vec!["param".to_string()],
+                capabilities: None,
+                token: None,
+            })
+        };
+        sender
+            .send(codec::encode(&hello("first")).unwrap())
+            .await
+            .unwrap();
+        let first_session = timeout(Duration::from_secs(2), async {
+            let mut id = None;
+            loop {
+                if let Some(TransportEvent::Data(data)) = receiver.recv().await {
+                    match codec::decode(&data).unwrap().0 {
+                        Message::Welcome(w) => id = Some(w.session),
+                        Message::Snapshot(_) => return id.expect("WELCOME before SNAPSHOT"),
+                        _ => {}
+                    }
+                }
+            }
+        })
+        .await
+        .expect("handshake");
+
+        let subscribe = Message::Subscribe(SubscribeMessage {
+            id: 1,
+            pattern: "/a/**".to_string(),
+            types: vec![],
+            options: None,
+        });
+        sender
+            .send(codec::encode(&subscribe).unwrap())
+            .await
+            .unwrap();
+
+        // Second HELLO, twice, to show repeats do not accumulate either.
+        for _ in 0..2 {
+            sender
+                .send(codec::encode(&hello("second")).unwrap())
+                .await
+                .unwrap();
+            let reply = timeout(Duration::from_secs(2), async {
+                loop {
+                    if let Some(TransportEvent::Data(data)) = receiver.recv().await {
+                        return codec::decode(&data).unwrap().0;
+                    }
+                }
+            })
+            .await
+            .expect("a reply to the second HELLO");
+            match reply {
+                Message::Error(err) => assert_eq!(err.code, 101, "{:?}", err),
+                other => panic!("second HELLO must be rejected, got {:?}", other),
+            }
+        }
+        assert_eq!(router.session_count(), 1, "no second session");
+        assert_eq!(router.subscription_count(), 1);
+
+        // The original session is intact: its subscription still delivers and
+        // the SET is acknowledged.
+        let set = Message::Set(SetMessage {
+            address: "/a/x".to_string(),
+            value: Value::Int(5),
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        });
+        sender.send(codec::encode(&set).unwrap()).await.unwrap();
+        let (got_set, got_ack) = timeout(Duration::from_secs(2), async {
+            let (mut got_set, mut got_ack) = (false, false);
+            while !(got_set && got_ack) {
+                if let Some(TransportEvent::Data(data)) = receiver.recv().await {
+                    match codec::decode(&data).unwrap().0 {
+                        Message::Set(s) if s.address == "/a/x" => got_set = true,
+                        Message::Ack(_) => got_ack = true,
+                        other => panic!("unexpected message {:?}", other),
+                    }
+                }
+            }
+            (got_set, got_ack)
+        })
+        .await
+        .expect("subscription delivery and ACK on the original session");
+        assert!(got_set && got_ack);
+        assert_eq!(
+            router.state().get_state("/a/x").map(|p| p.writer),
+            Some(first_session),
+            "writes are still attributed to the original session"
+        );
+
+        // Closing the connection leaves nothing behind.
+        sender.close().await.unwrap();
+        drop(receiver);
+        let start = std::time::Instant::now();
+        while (router.session_count() != 0 || router.subscription_count() != 0)
+            && start.elapsed() < Duration::from_secs(3)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(router.session_count(), 0, "session leaked after disconnect");
+        assert_eq!(
+            router.subscription_count(),
+            0,
+            "subscription leaked after disconnect"
+        );
+
+        router_handle.abort();
+    }
+
     /// Test subscription and message delivery
     #[tokio::test]
     async fn test_subscription_message_delivery() {

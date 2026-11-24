@@ -1388,7 +1388,18 @@ impl Router {
                                     {
                                         match response {
                                             handlers::MessageResult::NewSession(s) => {
-                                                session = Some(s);
+                                                // Only the handshake creates a
+                                                // session; the HELLO handler
+                                                // rejects a repeat. If one is
+                                                // ever produced here, discard
+                                                // it instead of replacing the
+                                                // live session, which would
+                                                // orphan that session's state.
+                                                warn!(
+                                                    "Discarding unexpected new session {} on established connection {}",
+                                                    s.id, addr
+                                                );
+                                                sessions.remove(&s.id);
                                             }
                                             handlers::MessageResult::Send(bytes) => {
                                                 if let Err(e) = sender.send(bytes).await {
