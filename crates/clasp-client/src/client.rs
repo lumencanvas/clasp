@@ -283,6 +283,7 @@ impl Clasp {
         let reconnect_notify = Arc::clone(&self.reconnect_notify);
         let intentionally_closed = Arc::clone(&self.intentionally_closed);
         let reconnect_enabled = self.reconnect;
+        let outbound = self.sender.read().clone();
         #[cfg(feature = "p2p")]
         let p2p_manager = self.p2p_manager.clone();
 
@@ -296,6 +297,7 @@ impl Clasp {
                                 // Forward P2P signals to P2P manager (handled in subscription callback)
                                 // P2P announce is also handled in subscription
                             }
+                            answer_ping(&msg, outbound.as_ref());
                             handle_message(
                                 &msg,
                                 &params,
@@ -483,12 +485,14 @@ impl Clasp {
         let reconnect_notify = Arc::clone(&self.reconnect_notify);
         let intentionally_closed = Arc::clone(&self.intentionally_closed);
         let reconnect_enabled = self.reconnect;
+        let outbound = self.sender.read().clone();
 
         tokio::spawn(async move {
             while let Some(event) = receiver.recv().await {
                 match event {
                     TransportEvent::Data(data) => {
                         if let Ok((msg, _)) = codec::decode(&data) {
+                            answer_ping(&msg, outbound.as_ref());
                             handle_message(
                                 &msg,
                                 &params,
@@ -999,6 +1003,21 @@ impl Clasp {
     }
 }
 
+/// Answer a server PING with a PONG on the connection's send queue.
+///
+/// A router sends PING to ask an idle client whether it is still there and
+/// disconnects one that stays silent, so a client that is only quiet must
+/// answer. If the queue is full the client is busy sending, and that traffic
+/// already shows the router it is alive.
+fn answer_ping(msg: &Message, outbound: Option<&mpsc::Sender<Bytes>>) {
+    if !matches!(msg, Message::Ping) {
+        return;
+    }
+    if let (Some(outbound), Ok(pong)) = (outbound, codec::encode(&Message::Pong)) {
+        let _ = outbound.try_send(pong);
+    }
+}
+
 /// Handle incoming message
 fn handle_message(
     msg: &Message,
@@ -1140,11 +1159,10 @@ fn handle_message(
             }
         }
 
-        // Ping/Pong for keep-alive
+        // Ping/Pong for keep-alive. The receiver task answers a PING with
+        // `answer_ping` before it gets here.
         Message::Ping => {
             debug!("Received PING from server");
-            // Note: Pong response should be sent, but we don't have sender access here.
-            // A more complete implementation would use a channel to request pong be sent.
         }
 
         Message::Pong => {

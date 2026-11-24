@@ -1017,3 +1017,79 @@ async fn test_special_characters_in_address() {
 
     client.close().await;
 }
+
+// ============================================================================
+// Keepalive
+// ============================================================================
+
+/// A router sends PING to ask an idle client whether it is still there, and
+/// disconnects a client that does not answer. The client must reply PONG.
+///
+/// The server side here is scripted by hand so the test controls exactly when
+/// the PING is sent.
+#[tokio::test]
+async fn test_client_answers_server_ping_with_pong() {
+    use clasp_core::{codec, WelcomeMessage, PROTOCOL_VERSION};
+    use clasp_transport::{
+        TransportEvent, TransportReceiver, TransportSender, TransportServer, WebSocketServer,
+    };
+
+    let mut server = WebSocketServer::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", server.local_addr().unwrap());
+
+    let script = tokio::spawn(async move {
+        let (sender, mut receiver, _addr) = server.accept().await.unwrap();
+
+        // Handshake: wait for HELLO, answer WELCOME.
+        loop {
+            match receiver.recv().await {
+                Some(TransportEvent::Data(data)) => {
+                    if let Ok((Message::Hello(_), _)) = codec::decode(&data) {
+                        break;
+                    }
+                }
+                Some(_) => {}
+                None => panic!("client hung up before HELLO"),
+            }
+        }
+        let welcome = Message::Welcome(WelcomeMessage {
+            version: PROTOCOL_VERSION,
+            session: "scripted".to_string(),
+            name: "scripted".to_string(),
+            features: vec![],
+            time: clasp_core::time::now(),
+            token: None,
+        });
+        sender.send(codec::encode(&welcome).unwrap()).await.unwrap();
+
+        // Probe, then report whether a PONG comes back.
+        sender
+            .send(codec::encode(&Message::Ping).unwrap())
+            .await
+            .unwrap();
+        loop {
+            match receiver.recv().await {
+                Some(TransportEvent::Data(data)) => {
+                    if let Ok((Message::Pong, _)) = codec::decode(&data) {
+                        return true;
+                    }
+                }
+                Some(TransportEvent::Disconnected { .. }) | None => return false,
+                Some(_) => {}
+            }
+        }
+    });
+
+    let client = ClaspBuilder::new(&url)
+        .connect()
+        .await
+        .expect("Connect failed");
+
+    let answered = timeout(Duration::from_secs(2), script).await;
+    assert!(
+        matches!(answered, Ok(Ok(true))),
+        "the client did not answer the server's PING with a PONG"
+    );
+
+    client.close().await;
+}
