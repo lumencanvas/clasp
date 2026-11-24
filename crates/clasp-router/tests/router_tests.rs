@@ -389,6 +389,125 @@ mod websocket_tests {
         router_handle.abort();
     }
 
+    /// A client sends SET and PUBLISH with addresses that start with a
+    /// multibyte character (and so have no leading slash). The connection must
+    /// survive and still serve a following valid message. This used to panic
+    /// the connection task on a non-char-boundary slice.
+    #[tokio::test]
+    async fn test_multibyte_leading_address_does_not_kill_connection() {
+        use clasp_core::PublishMessage;
+        use clasp_transport::TransportEvent;
+
+        let port = find_available_port().await;
+        let addr = format!("127.0.0.1:{}", port);
+        let router = Router::default();
+        let router_handle = {
+            let addr = addr.clone();
+            tokio::spawn(async move {
+                let _ = router.serve_websocket(&addr).await;
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let url = format!("ws://{}", addr);
+        let (sender, mut receiver) = WebSocketTransport::connect(&url).await.unwrap();
+
+        let hello = Message::Hello(HelloMessage {
+            version: 2,
+            name: "Multibyte Client".to_string(),
+            features: vec!["param".to_string()],
+            capabilities: None,
+            token: None,
+        });
+        sender.send(codec::encode(&hello).unwrap()).await.unwrap();
+        timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(TransportEvent::Data(data)) = receiver.recv().await {
+                    let (msg, _) = codec::decode(&data).unwrap();
+                    if matches!(msg, Message::Snapshot(_)) {
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("handshake");
+
+        // A catch-all subscription so the bad addresses reach the trie lookup
+        // with a subscriber present.
+        let subscribe = Message::Subscribe(SubscribeMessage {
+            id: 1,
+            pattern: "/**".to_string(),
+            types: vec![],
+            options: None,
+        });
+        sender
+            .send(codec::encode(&subscribe).unwrap())
+            .await
+            .unwrap();
+
+        for bad in ["\u{e9}/x", "\u{1F600}"] {
+            let set = Message::Set(SetMessage {
+                address: bad.to_string(),
+                value: Value::Int(1),
+                revision: None,
+                lock: false,
+                unlock: false,
+                ttl: None,
+            });
+            sender.send(codec::encode(&set).unwrap()).await.unwrap();
+            let publish = Message::Publish(PublishMessage {
+                address: bad.to_string(),
+                signal: None,
+                value: Some(Value::Int(1)),
+                payload: None,
+                samples: None,
+                rate: None,
+                id: None,
+                phase: None,
+                timestamp: None,
+                timeline: None,
+            });
+            sender.send(codec::encode(&publish).unwrap()).await.unwrap();
+        }
+
+        // The same connection must still serve a valid SET.
+        let set = Message::Set(SetMessage {
+            address: "/after/bad".to_string(),
+            value: Value::Float(7.0),
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        });
+        sender.send(codec::encode(&set).unwrap()).await.unwrap();
+
+        let acked = timeout(Duration::from_secs(2), async {
+            loop {
+                match receiver.recv().await {
+                    Some(TransportEvent::Data(data)) => {
+                        let (msg, _) = codec::decode(&data).unwrap();
+                        if let Message::Ack(ack) = msg {
+                            if ack.address.as_deref() == Some("/after/bad") {
+                                return true;
+                            }
+                        }
+                    }
+                    Some(TransportEvent::Disconnected { .. }) | None => return false,
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        assert_eq!(
+            acked,
+            Ok(true),
+            "connection must survive the bad addresses and ACK the valid SET"
+        );
+
+        router_handle.abort();
+    }
+
     /// Test subscription and message delivery
     #[tokio::test]
     async fn test_subscription_message_delivery() {

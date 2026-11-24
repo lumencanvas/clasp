@@ -605,6 +605,66 @@ mod tests {
         ))
     }
 
+    /// A cross-pod signal whose address starts with a multibyte character must
+    /// not panic the bus inbound task (it would stop all cross-pod delivery).
+    #[test]
+    fn deliver_inbound_survives_multibyte_leading_address() {
+        use crate::subscription::{Subscription, SubscriptionManager};
+        use clasp_core::{PublishMessage, SetMessage, SubscribeOptions, Value};
+
+        let subscriptions = Arc::new(SubscriptionManager::new());
+        subscriptions.add(
+            Subscription::new(
+                1,
+                "s1".to_string(),
+                "/**",
+                vec![],
+                SubscribeOptions::default(),
+            )
+            .unwrap(),
+        );
+        let sessions: Arc<DashMap<SessionId, Arc<Session>>> = Arc::new(DashMap::new());
+        let rec = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        sessions.insert("s1".to_string(), recording_session(rec.clone()));
+        let state = Arc::new(RouterState::new());
+
+        let publish = Message::Publish(PublishMessage {
+            address: "\u{e9}/x".to_string(),
+            signal: Some(SignalType::Event),
+            value: Some(Value::Int(1)),
+            payload: None,
+            samples: None,
+            rate: None,
+            id: None,
+            phase: None,
+            timestamp: None,
+            timeline: None,
+        });
+        deliver_inbound(
+            &codec::encode(&publish).unwrap(),
+            &state,
+            &subscriptions,
+            &sessions,
+        );
+
+        let set = Message::Set(SetMessage {
+            address: "\u{1F600}".to_string(),
+            value: Value::Int(2),
+            revision: Some(1),
+            lock: false,
+            unlock: false,
+            ttl: None,
+        });
+        deliver_inbound(
+            &codec::encode(&set).unwrap(),
+            &state,
+            &subscriptions,
+            &sessions,
+        );
+
+        assert_eq!(rec.lock().unwrap().len(), 2);
+    }
+
     #[test]
     fn deliver_inbound_fans_out_to_matching_local_subscribers() {
         use crate::subscription::{Subscription, SubscriptionManager};

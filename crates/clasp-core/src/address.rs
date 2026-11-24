@@ -27,14 +27,14 @@ impl Address {
             return Err(Error::InvalidAddress("empty address".to_string()));
         }
 
-        if !s.starts_with('/') {
+        let Some(rest) = s.strip_prefix('/') else {
             return Err(Error::InvalidAddress(format!(
                 "address must start with '/': {}",
                 s
             )));
-        }
+        };
 
-        let segments: Vec<String> = s[1..].split('/').map(|s| s.to_string()).collect();
+        let segments: Vec<String> = rest.split('/').map(|s| s.to_string()).collect();
 
         // Validate segments
         for (i, seg) in segments.iter().enumerate() {
@@ -235,6 +235,22 @@ mod tests {
     fn test_parse_invalid() {
         assert!(Address::parse("").is_err());
         assert!(Address::parse("no/leading/slash").is_err());
+    }
+
+    #[test]
+    fn test_parse_multibyte_never_panics() {
+        // No leading slash: rejected, not sliced.
+        assert!(Address::parse("\u{e9}/x").is_err());
+        assert!(Address::parse("\u{1F600}").is_err());
+        assert!(Pattern::compile("\u{e9}/**").is_err());
+
+        // Multibyte segments after the slash are ordinary segments.
+        let addr = Address::parse("/\u{e9}/\u{65e5}\u{672c}").unwrap();
+        assert_eq!(addr.segments(), ["\u{e9}", "\u{65e5}\u{672c}"]);
+        let pattern = Pattern::compile("/\u{e9}/*").unwrap();
+        assert!(pattern.matches("/\u{e9}/x"));
+        assert!(!pattern.matches("\u{e9}/x"));
+        assert!(!glob_match("/**", "\u{e9}/x"));
     }
 
     #[test]

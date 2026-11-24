@@ -397,13 +397,23 @@ impl SubscriptionManager {
         address: &str,
         signal_type: Option<SignalType>,
     ) -> Vec<SessionId> {
-        // Split address into segments (strip leading '/')
-        let segments: Vec<&str> = if address.len() > 1 {
-            address[1..].split('/').collect()
-        } else {
-            // address is just "/"
-            vec![""]
-        };
+        // Split the address into segments. The address is untrusted input (a
+        // client PUBLISH/SET or a cross-pod bus signal) and is not validated
+        // by `Address::parse` before it gets here, so this must not index by
+        // byte offset: a leading multibyte character would make offset 1 a
+        // non-char boundary and panic.
+        //
+        // A leading '/' is stripped. An address without one is segmented as if
+        // it had one, so "foo/bar" is looked up like "/foo/bar". Such
+        // addresses are still accepted by SET/PUBLISH today, and this keeps
+        // them reaching catch-all subscribers as they always have while no
+        // longer discarding their first character. "" and "/" both yield the
+        // single empty segment that the root pattern "/" is stored under.
+        let segments: Vec<&str> = address
+            .strip_prefix('/')
+            .unwrap_or(address)
+            .split('/')
+            .collect();
 
         let mut results = HashSet::new();
         let inner = self.inner.read();
@@ -1010,5 +1020,84 @@ mod tests {
         manager.remove(&"s1".to_string(), 2);
         assert_eq!(manager.len(), 0);
         assert!(manager.is_empty());
+    }
+
+    fn sub(id: u32, session: &str, pattern: &str) -> Subscription {
+        Subscription::new(
+            id,
+            session.to_string(),
+            pattern,
+            vec![],
+            SubscribeOptions::default(),
+        )
+        .unwrap()
+    }
+
+    /// An address is untrusted input (client PUBLISH/SET, cross-pod bus). One
+    /// that starts with a multibyte character used to be byte-sliced at offset
+    /// 1, which is not a char boundary, and panicked.
+    #[test]
+    fn find_subscribers_does_not_panic_on_multibyte_first_char() {
+        let manager = SubscriptionManager::new();
+        manager.add(sub(1, "all", "/**"));
+        manager.add(sub(1, "x", "/x"));
+
+        for address in [
+            "\u{e9}/x",
+            "\u{e9}",
+            "\u{1F600}",
+            "\u{1F600}/a/b",
+            "\u{65e5}\u{672c}/\u{8a9e}",
+        ] {
+            // Must not panic; the catch-all still sees it.
+            let subs = manager.find_subscribers(address, None);
+            assert!(subs.contains(&"all".to_string()), "address {address:?}");
+        }
+
+        // The first character is part of the first segment, not discarded.
+        assert!(!manager
+            .find_subscribers("\u{e9}/x", None)
+            .contains(&"x".to_string()));
+    }
+
+    /// Multibyte segments after a leading slash are ordinary literal segments.
+    #[test]
+    fn find_subscribers_matches_multibyte_segments() {
+        let manager = SubscriptionManager::new();
+        manager.add(sub(1, "s1", "/\u{e9}/x"));
+        manager.add(sub(2, "s2", "/\u{e9}/*"));
+
+        let subs = manager.find_subscribers("/\u{e9}/x", None);
+        assert!(subs.contains(&"s1".to_string()));
+        assert!(subs.contains(&"s2".to_string()));
+        assert!(manager.find_subscribers("/e/x", None).is_empty());
+    }
+
+    /// An address with no leading slash is segmented as if it had one. The
+    /// first character must not be dropped: "foo/bar" used to be looked up as
+    /// "oo/bar" and reach subscribers of an unrelated address.
+    #[test]
+    fn find_subscribers_without_leading_slash_keeps_first_char() {
+        let manager = SubscriptionManager::new();
+        manager.add(sub(1, "foo", "/foo/bar"));
+        manager.add(sub(1, "oo", "/oo/bar"));
+        manager.add(sub(1, "all", "/**"));
+
+        let mut subs = manager.find_subscribers("foo/bar", None);
+        subs.sort();
+        assert_eq!(subs, vec!["all".to_string(), "foo".to_string()]);
+
+        // A single character with no slash is one segment, not the root.
+        manager.add(sub(2, "root", "/"));
+        let subs = manager.find_subscribers("x", None);
+        assert!(!subs.contains(&"root".to_string()));
+
+        // Empty and "/" both address the root, as before.
+        assert!(manager
+            .find_subscribers("", None)
+            .contains(&"root".to_string()));
+        assert!(manager
+            .find_subscribers("/", None)
+            .contains(&"root".to_string()));
     }
 }
