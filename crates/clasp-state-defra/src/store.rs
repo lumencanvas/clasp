@@ -374,6 +374,9 @@ impl DefraStateStore {
         writer: &str,
         ttl: Option<Ttl>,
     ) -> bool {
+        if !clasp_core::state::remote_revision_acceptable(revision) {
+            return false;
+        }
         // Existing param: one shard lookup, no key allocation.
         if let Some(mut entry) = self.cache.get_mut(address) {
             return entry
@@ -700,6 +703,11 @@ fn merge_synced_param(
     address: String,
     remote_state: ParamState,
 ) {
+    // A row above the revision ceiling (a corrupt or hostile write) is
+    // ignored rather than adopted, as on the bus path.
+    if remote_state.revision > clasp_core::state::MAX_REVISION {
+        return;
+    }
     // Make room before taking the entry: eviction scans the map and must not
     // run under a held shard lock.
     if !cache.contains_key(&address) {
@@ -1345,6 +1353,38 @@ mod tests {
         let store = test_store();
         assert!(store.apply_remote("/r/q", Value::Int(1), 3, Some("pod-b"), "remote", None));
         assert_eq!(store.cache_stats().pending_writes, 0);
+    }
+
+    #[test]
+    fn revisions_above_the_ceiling_are_rejected_on_both_cross_node_paths() {
+        let (_now, store) = cluster_store("pod-a", 500);
+        let huge = clasp_core::state::MAX_REVISION + 1;
+        // Bus path: an existing param and an absent one.
+        set_int(&store, "/t/x", 1);
+        for (address, revision) in [("/t/x", huge), ("/t/y", huge), ("/t/y", u64::MAX)] {
+            assert!(!store.apply_remote(
+                address,
+                Value::Int(9),
+                revision,
+                Some("pod-z"),
+                "r",
+                None
+            ));
+        }
+        assert_eq!(store.get("/t/x"), Some(Value::Int(1)));
+        assert_eq!(store.get("/t/y"), None);
+
+        // Poll-sync path: an existing param and an absent one.
+        for address in ["/t/x", "/t/z"] {
+            merge_synced_param(
+                &store.cache,
+                None,
+                address.to_string(),
+                remote_row(9, u64::MAX, Some("pod-z")),
+            );
+        }
+        assert_eq!(store.get("/t/x"), Some(Value::Int(1)));
+        assert_eq!(store.get("/t/z"), None);
     }
 
     #[test]

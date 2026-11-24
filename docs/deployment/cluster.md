@@ -96,7 +96,7 @@ WebSocket connections are long-lived, so the load balancer only spreads new conn
 
 ## Limits and known gaps
 
-- **The bus is trusted.** A pod delivers what arrives on NATS without checking scopes or write rules again, because the sending pod already did. Anyone who can publish to NATS can inject signals and parameter values into every pod, including into a single session through its mailbox. Keep NATS on a private network that only relay pods reach, and turn on authentication and TLS (`--nats-user`/`--nats-password`, `--nats-token` or `--nats-creds`; `--nats-require-tls`).
+- **The bus is trusted.** A pod delivers what arrives on NATS without checking scopes or write rules again, because the sending pod already did. Anyone who can publish to NATS can inject signals and parameter values into every pod, including into a single session through its mailbox, and can pin an address by sending a revision near the ceiling (revisions above 2^53 - 1 are rejected; there is no check against the receiving pod's clock, because a pod with a slow clock must still adopt writes from the rest of the cluster). Keep NATS on a private network that only relay pods reach, and turn on authentication and TLS (`--nats-user`/`--nats-password`, `--nats-token` or `--nats-creds`; `--nats-require-tls`).
 - **Read scope is checked at subscribe time, not at delivery.** A subscriber whose token loses read scope keeps receiving until it resubscribes or reconnects.
 - **The bus is at most once.** A signal published while a pod is disconnected from NATS, or dropped because a pod cannot keep up (logged as a slow-consumer event), is not redelivered to that pod.
 - **No strong read.** A GET reads the local pod's state.

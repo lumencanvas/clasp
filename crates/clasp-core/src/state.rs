@@ -85,6 +85,25 @@ pub type RevisionClockFn = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// Microseconds since the epoch are about 1.7e15 today, below 2^53, so a
 /// revision still survives a round trip through a JavaScript number. Optimistic
 /// locking is unaffected: a client echoes the revision it last observed.
+/// The highest revision a param can hold: 2^53 - 1. Revisions stay exactly
+/// representable as a JavaScript number and fit DefraDB's signed 64-bit
+/// field. A cross-node write above it is rejected and a mint never exceeds it.
+/// Wall-clock microseconds reach it around the year 2255.
+pub const MAX_REVISION: u64 = (1 << 53) - 1;
+
+/// Whether a cross-node write at `revision` may be applied: it must not be
+/// above [`MAX_REVISION`].
+///
+/// There is deliberately no check against this node's clock. A node whose
+/// clock runs slow must still adopt writes from nodes with correct clocks, or
+/// it would diverge from them; that robustness is part of the cluster
+/// revision contract. The cost is that a participant on the bus can pin an
+/// address with a revision just under the ceiling, which is why the bus must
+/// be reachable by trusted pods only.
+pub fn remote_revision_acceptable(revision: u64) -> bool {
+    revision <= MAX_REVISION
+}
+
 #[derive(Clone)]
 pub struct ClusterRevisions {
     origin: String,
@@ -131,7 +150,7 @@ impl ClusterRevisions {
     /// Mint the revision for a local write over a param currently at
     /// `current` (0 for a param that does not exist yet).
     pub fn mint(&self, current: u64) -> u64 {
-        current.saturating_add(1).max(self.now())
+        current.saturating_add(1).max(self.now()).min(MAX_REVISION)
     }
 }
 
@@ -399,7 +418,8 @@ impl ParamState {
         writer: &str,
         ttl: Option<Ttl>,
     ) -> bool {
-        if (revision, origin) <= (self.revision, self.origin.as_deref()) {
+        if revision > MAX_REVISION || (revision, origin) <= (self.revision, self.origin.as_deref())
+        {
             return false;
         }
         let now = current_timestamp();
@@ -626,6 +646,9 @@ impl StateStore {
         writer: &str,
         ttl: Option<Ttl>,
     ) -> bool {
+        if !remote_revision_acceptable(revision) {
+            return false;
+        }
         if let Some(param) = self.params.get_mut(address) {
             param.apply_remote(value, revision, origin, writer, ttl)
         } else {
@@ -1188,6 +1211,54 @@ mod tests {
             assert_eq!(state.revision, 500);
             assert_eq!(state.origin.as_deref(), Some("pod-b"));
         }
+    }
+
+    /// One hostile or buggy frame at u64::MAX used to be applied everywhere,
+    /// after which every local mint saturated at u64::MAX and ordering fell to
+    /// the origin alone: a pod whose id sorted lower kept its own writes while
+    /// every other pod rejected them, so the address diverged for good.
+    #[test]
+    fn a_revision_above_the_ceiling_is_rejected_and_pods_keep_converging() {
+        let (_now, mut a) = cluster_store("pod-a", 500);
+        let (_now, mut z) = cluster_store("pod-z", 500);
+        for store in [&mut a, &mut z] {
+            assert!(!store.apply_remote(
+                "/t/x",
+                Value::Int(9),
+                u64::MAX,
+                Some("pod-m"),
+                "remote",
+                None
+            ));
+            assert!(!store.apply_remote(
+                "/t/x",
+                Value::Int(9),
+                MAX_REVISION + 1,
+                Some("pod-m"),
+                "remote",
+                None
+            ));
+            assert!(store.get("/t/x").is_none(), "nothing was created");
+        }
+
+        let rev = set(&mut a, "/t/x", 1);
+        assert!(rev <= MAX_REVISION);
+        assert!(z.apply_remote("/t/x", Value::Int(1), rev, Some("pod-a"), "remote", None));
+        assert_eq!(z.get("/t/x").unwrap().value, Value::Int(1));
+
+        let mut state = ParamState::new(Value::Int(1), "w".to_string());
+        assert!(!state.apply_remote(Value::Int(2), u64::MAX, Some("pod-m"), "remote", None));
+        assert_eq!(state.value, Value::Int(1));
+    }
+
+    #[test]
+    fn mint_never_exceeds_the_ceiling() {
+        let cluster = ClusterRevisions::with_clock("pod-a", Arc::new(|| u64::MAX - 5));
+        assert_eq!(cluster.mint(0), MAX_REVISION);
+        assert_eq!(cluster.mint(u64::MAX), MAX_REVISION);
+        let real = ClusterRevisions::new("pod-a");
+        let minted = real.mint(0);
+        assert!(minted > 1_700_000_000_000_000 && minted < MAX_REVISION);
     }
 
     #[test]
