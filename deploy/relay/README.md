@@ -63,11 +63,12 @@ Features are opt-in via Cargo feature flags. Default features: `websocket`, `ren
 | Federation | `federation` | Multi-site state sync via leaf-hub topology |
 | NATS signal bus | `nats` | Cross-pod signal delivery for a cluster of relays (`--nats-url`) |
 | DefraDB state | `defra-state` | Durable, shared parameter state (`--state-backend defra`) |
-| Full | `full` | All features enabled, including `nats` and `defra-state` |
+| Redis presence | `presence-redis` | Cross-pod P2P signals via session presence (`--redis-url`); includes `nats` |
+| Full | `full` | All features enabled, including `nats`, `defra-state` and `presence-redis` |
 
 `full` carries the cluster backends so one binary serves a single node and a
 cluster alike. They add build time and a few MB, and do nothing until selected
-at runtime with `--nats-url` or `--state-backend defra`.
+at runtime with `--nats-url`, `--state-backend defra` or `--redis-url`.
 
 ```bash
 # Build with specific features
@@ -141,6 +142,12 @@ Cluster:
       --nats-creds <PATH>      NATS credentials file (.creds) [env: NATS_CREDS]
       --nats-tls-ca <PATH>     CA certificate (PEM) for the NATS server
       --nats-require-tls       Refuse to talk to NATS without TLS
+
+Presence (requires --features presence-redis and --nats-url):
+      --redis-url <URL>        Redis URL for session presence [env: REDIS_URL]
+      --presence-ttl <SECS>    Presence entry lifetime [default: 30]
+      --presence-heartbeat <SECS>
+                               Heartbeat interval, below the TTL [default: 15]
 
 Capabilities (requires --features caps):
       --trust-anchor <PATH>    Trust anchor public key file (repeatable)
@@ -269,9 +276,27 @@ with no flag the id is `relay-<random>`. Passing the Kubernetes pod name or
 pod id in use is printed at startup.
 
 **What crosses pods.** PUBLISH messages (events, streams, gestures, timelines),
-parameter SETs, and both of those inside bundles. A parameter SET that arrives
-from another pod is applied to local state when its revision is newer, then
-delivered to local subscribers.
+parameter SETs, both of those inside bundles, and P2P announces. A parameter
+SET that arrives from another pod is applied to local state when it is newer,
+then delivered to local subscribers. In a cluster, revisions follow a hybrid
+clock (the larger of the previous revision plus one and the wall clock in
+microseconds) and ties are broken by pod id, so every pod settles on the same
+value and a client that reconnects to another pod is not ignored when it
+writes again.
+
+**Presence (optional, needs Redis).** With `--redis-url`, each pod records which
+of its sessions are connected to it, refreshes them every `--presence-heartbeat`
+seconds, and lets them expire after `--presence-ttl` seconds if the pod dies.
+A P2P signal (`/clasp/p2p/signal/{session}`) for a session on another pod then
+goes straight to that pod's own mailbox subject on NATS, never through the
+address space, so no other pod or subscriber sees it. Without presence a
+signal reaches sessions on the same pod only.
+
+```bash
+cargo build --release --features presence-redis   # includes nats
+NATS_URL=nats://nats.internal:4222 REDIS_URL=redis://redis.internal:6379 \
+clasp-relay --pod-id "$HOSTNAME"
+```
 
 **Known limits.**
 
@@ -290,7 +315,12 @@ delivered to local subscribers.
 - The bus is at-most-once. A signal published while a pod is disconnected from
   NATS, or dropped because a pod cannot keep up (logged as a slow-consumer
   event), is not redelivered to that pod.
-- Presence and session routing across pods are not wired into the relay yet.
+- Direct messages are at-most-once. A P2P signal sent to a session whose pod
+  has just crashed is lost until that pod's presence entries expire
+  (`--presence-ttl`); after that the sender gets a 404.
+- Sessions do not resume. A client that reconnects, to the same pod or another
+  one, gets a new session id. Locks (`ConflictStrategy::Lock`) are held per pod
+  and are not coordinated across pods.
 
 **Shutdown.** On SIGTERM a pod reports not ready on `/readyz`, stops accepting,
 closes its sessions and exits as soon as they are gone. Clients reconnect to

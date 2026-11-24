@@ -108,7 +108,19 @@ The bus is trusted: a relay delivers what arrives on it without checking scopes 
 
 Combining `--persist` with `--nats-url` logs a warning: each pod restores its own local snapshot, so pods can start with different values for the same address.
 
-Known limits of a cluster: delivery follows subscription interest, so with `--state-backend memory` a pod holds only the parameters its own clients were subscribed to when they were written; the MQTT and OSC adapters and rule-engine actions are pod-local; presence and session routing are not wired into the relay yet. See "Running a cluster" in the relay README.
+Known limits of a cluster: delivery follows subscription interest, so with `--state-backend memory` a pod holds only the parameters its own clients were subscribed to when they were written; the MQTT and OSC adapters and rule-engine actions are pod-local; sessions do not resume across reconnects. See [Running a Cluster](../deployment/cluster.md).
+
+## Presence
+
+Requires: `--features presence-redis` (it includes `nats`) and `--nats-url`.
+
+| Flag | Env | Default | Description |
+|------|-----|---------|-------------|
+| `--redis-url` | `REDIS_URL` | none | Redis URL, for example `redis://redis:6379`. Records which pod each session is connected to, so a P2P signal for a session on another pod is delivered there. A URL can carry a password, so prefer the environment variable; the URL is redacted in logs. |
+| `--presence-ttl` | none | `30` | Seconds a presence entry lives without a heartbeat. After a pod dies, its sessions are unreachable for at most this long, then a signal to them gets a 404. |
+| `--presence-heartbeat` | none | `15` | Seconds between heartbeats. Must be above zero and below `--presence-ttl`. |
+
+`--redis-url` without `--nats-url` is an error: the signal travels over the bus. Redis 6.2 or later and Valkey both work.
 
 ## Capabilities
 
@@ -195,6 +207,7 @@ Compile-time features for `cargo build --features <flag>`:
 | `federation` | Router-to-router federation (hub/leaf topology) |
 | `nats` | NATS signal bus for a cluster of relays (`--nats-url`) |
 | `defra-state` | DefraDB parameter state backend (`--state-backend defra`) |
+| `presence-redis` | Redis session presence for cross-pod P2P signals (`--redis-url`); includes `nats` |
 | `full` | All of the above |
 
 ## Examples
