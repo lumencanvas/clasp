@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use clasp_core::state::{ParamState, StateStore, StateStoreConfig, UpdateError};
+use clasp_core::state::{ClusterRevisions, ParamState, StateStore, StateStoreConfig, UpdateError};
 use clasp_core::{Ttl, Value};
 use parking_lot::RwLock;
 
@@ -40,20 +40,30 @@ pub trait StateBackend: Send + Sync {
         ttl: Option<Ttl>,
     ) -> Result<u64, UpdateError>;
 
-    /// Apply a cross-pod write that originated on another node, adopting the
-    /// origin's `revision` as a logical clock (strictly-newer wins, optimistic
-    /// and lock checks bypassed; see
-    /// [`StateStore::apply_remote`](clasp_core::state::StateStore::apply_remote)).
-    /// Returns whether state changed. Used by the signal bus for immediate
-    /// Param propagation; the default in-process build never calls it.
+    /// Apply a cross-pod write that originated on the pod `origin` at
+    /// `revision`. It applies if and only if `(revision, origin)` is strictly
+    /// greater than the local pair, so every pod that receives the same writes
+    /// ends on the same one; optimistic and lock checks are bypassed. See
+    /// [`ParamState::apply_remote`](clasp_core::state::ParamState::apply_remote)
+    /// for the rule and its limits. Returns whether state changed. Used by the
+    /// signal bus for immediate Param propagation; the default in-process build
+    /// never calls it.
     fn apply_remote(
         &self,
         address: &str,
         value: Value,
         revision: u64,
+        origin: Option<&str>,
         writer: &str,
         ttl: Option<Ttl>,
     ) -> bool;
+
+    /// Switch cluster revision mode on: from now on a local write mints a
+    /// hybrid wall-clock revision and is stamped with this pod's id, instead of
+    /// the plain 1, 2, 3 counter. See
+    /// [`ClusterRevisions`](clasp_core::state::ClusterRevisions). Called once,
+    /// before the router serves; calling it again replaces the mode.
+    fn set_cluster_revisions(&self, cluster: ClusterRevisions);
 
     /// All parameters whose address matches the glob `pattern`.
     fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)>;
@@ -152,12 +162,22 @@ impl StateBackend for InMemoryStateBackend {
         address: &str,
         value: Value,
         revision: u64,
+        origin: Option<&str>,
         writer: &str,
         ttl: Option<Ttl>,
     ) -> bool {
         self.shard(address)
             .write()
-            .apply_remote(address, value, revision, writer, ttl)
+            .apply_remote(address, value, revision, origin, writer, ttl)
+    }
+
+    fn set_cluster_revisions(&self, cluster: ClusterRevisions) {
+        // Each shard mints for its own params, so each holds the mode. The
+        // shards are not switched atomically with respect to one another; this
+        // runs before the router serves, when there are no writers yet.
+        for shard in self.shards.iter() {
+            shard.write().set_cluster_revisions(Some(cluster.clone()));
+        }
     }
 
     fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)> {
@@ -249,13 +269,22 @@ impl StateBackend for ParamBackend {
         address: &str,
         value: Value,
         revision: u64,
+        origin: Option<&str>,
         writer: &str,
         ttl: Option<Ttl>,
     ) -> bool {
         match self {
-            Self::InMemory(b) => b.apply_remote(address, value, revision, writer, ttl),
+            Self::InMemory(b) => b.apply_remote(address, value, revision, origin, writer, ttl),
             #[cfg(feature = "defra-state")]
-            Self::Defra(b) => b.apply_remote(address, value, revision, writer, ttl),
+            Self::Defra(b) => b.apply_remote(address, value, revision, origin, writer, ttl),
+        }
+    }
+
+    fn set_cluster_revisions(&self, cluster: ClusterRevisions) {
+        match self {
+            Self::InMemory(b) => b.set_cluster_revisions(cluster),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.set_cluster_revisions(cluster),
         }
     }
 
@@ -297,5 +326,108 @@ impl StateBackend for ParamBackend {
             #[cfg(feature = "defra-state")]
             Self::Defra(b) => b.clear(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    fn backend() -> InMemoryStateBackend {
+        InMemoryStateBackend::new(StateStoreConfig::unlimited())
+    }
+
+    fn cluster_backend(origin: &str, now: &Arc<AtomicU64>) -> InMemoryStateBackend {
+        let b = backend();
+        let now = Arc::clone(now);
+        b.set_cluster_revisions(ClusterRevisions::with_clock(
+            origin,
+            Arc::new(move || now.load(Ordering::SeqCst)),
+        ));
+        b
+    }
+
+    fn set(b: &dyn StateBackend, address: &str, value: i64) -> u64 {
+        b.set(address, Value::Int(value), "s1", None, false, false, None)
+            .unwrap()
+    }
+
+    #[test]
+    fn default_backend_mints_the_plain_counter() {
+        let b = backend();
+        assert_eq!(set(&b, "/d/x", 1), 1);
+        assert_eq!(set(&b, "/d/x", 2), 2);
+        assert_eq!(set(&b, "/d/x", 3), 3);
+        assert_eq!(b.get_state("/d/x").unwrap().origin, None);
+    }
+
+    #[test]
+    fn cluster_revisions_reach_every_shard() {
+        // Enough distinct addresses to land in all sixteen shards: every one
+        // must mint from the clock and carry the pod id.
+        let now = Arc::new(AtomicU64::new(1_000_000));
+        let b = cluster_backend("pod-a", &now);
+        for i in 0..256 {
+            let address = format!("/s/{i}");
+            assert_eq!(set(&b, &address, i), 1_000_000, "{address}");
+            let state = b.get_state(&address).unwrap();
+            assert_eq!(state.origin.as_deref(), Some("pod-a"), "{address}");
+        }
+    }
+
+    #[test]
+    fn two_backends_converge_on_the_higher_origin_at_equal_revision() {
+        let now = Arc::new(AtomicU64::new(700));
+        let a = cluster_backend("pod-a", &now);
+        let b = cluster_backend("pod-b", &now);
+        assert_eq!(set(&a, "/t/x", 1), 700);
+        assert_eq!(set(&b, "/t/x", 2), 700);
+
+        // Cross-deliver, as the bus would, in both orders.
+        assert!(a.apply_remote("/t/x", Value::Int(2), 700, Some("pod-b"), "@remote", None));
+        assert!(!b.apply_remote("/t/x", Value::Int(1), 700, Some("pod-a"), "@remote", None));
+        // A redelivery is a duplicate on both.
+        assert!(!a.apply_remote("/t/x", Value::Int(2), 700, Some("pod-b"), "@remote", None));
+
+        assert_eq!(a.get("/t/x"), Some(Value::Int(2)));
+        assert_eq!(b.get("/t/x"), Some(Value::Int(2)));
+        assert_eq!(
+            a.get_state("/t/x").unwrap().origin,
+            b.get_state("/t/x").unwrap().origin
+        );
+    }
+
+    #[test]
+    fn a_pod_with_no_history_outranks_fifty_writes_elsewhere() {
+        let now = Arc::new(AtomicU64::new(1_000_000));
+        let a = cluster_backend("pod-a", &now);
+        let b = cluster_backend("pod-b", &now);
+        for i in 0..50 {
+            now.fetch_add(3, Ordering::SeqCst);
+            set(&a, "/m/x", i);
+        }
+        now.fetch_add(3, Ordering::SeqCst);
+        let rev = set(&b, "/m/x", 999);
+        assert!(a.apply_remote("/m/x", Value::Int(999), rev, Some("pod-b"), "@remote", None));
+        assert_eq!(a.get("/m/x"), Some(Value::Int(999)));
+    }
+
+    #[test]
+    fn a_skewed_pod_still_moves_forward_past_a_remote_revision() {
+        // Pod A's clock is far behind pod B's. After adopting B's write, A's
+        // next local write must outrank it, not fall back to A's own clock.
+        let slow = Arc::new(AtomicU64::new(1_000));
+        let a = cluster_backend("pod-a", &slow);
+        assert!(a.apply_remote(
+            "/k/x",
+            Value::Int(1),
+            9_000_000,
+            Some("pod-b"),
+            "@remote",
+            None
+        ));
+        assert_eq!(set(&a, "/k/x", 2), 9_000_001);
     }
 }

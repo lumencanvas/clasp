@@ -562,13 +562,17 @@ pub(crate) fn deliver_inbound(
             let Some(revision) = set_msg.revision else {
                 return;
             };
-            // Adopt the remote value into local Param state (revision-aware). A
-            // stale or duplicate write applies nothing and is not delivered, so
-            // a subscriber never sees an older value than its cache already has.
+            // Adopt the remote value into local Param state. It applies only
+            // when (revision, publishing pod id) is greater than what this pod
+            // holds, so two pods that wrote at the same revision settle on the
+            // same one. A stale or duplicate write applies nothing and is not
+            // delivered, so a subscriber never sees an older value than its
+            // cache already has.
             if !state.apply_remote(
                 &set_msg.address,
                 set_msg.value.clone(),
                 revision,
+                Some(signal.origin.as_str()),
                 REMOTE_WRITER,
                 set_msg.ttl,
             ) {
@@ -826,6 +830,62 @@ mod tests {
         // A message that is neither PUBLISH nor SET is ignored.
         let ping = codec::encode(&Message::Ping).unwrap();
         deliver_inbound(&inbound(&ping), &state, &subscriptions, &sessions);
+    }
+
+    #[test]
+    fn deliver_inbound_set_breaks_an_equal_revision_tie_by_publishing_pod() {
+        use crate::subscription::SubscriptionManager;
+        use clasp_core::state::ClusterRevisions;
+        use clasp_core::{SetMessage, Value};
+
+        let subscriptions = Arc::new(SubscriptionManager::new());
+        let sessions: Arc<DashMap<SessionId, Arc<Session>>> = Arc::new(DashMap::new());
+        let remote_set = |value: i64, origin: &str| {
+            let payload = codec::encode(&Message::Set(SetMessage {
+                address: "/tie/x".to_string(),
+                value: Value::Int(value),
+                revision: Some(500),
+                lock: false,
+                unlock: false,
+                ttl: None,
+            }))
+            .unwrap();
+            clasp_bus::InboundSignal {
+                subject: "clasp.tie.x".to_string(),
+                origin: origin.to_string(),
+                payload: payload.to_vec(),
+            }
+        };
+        // This pod is "pod-m" and wrote the address at revision 500.
+        let state = Arc::new(RouterState::new());
+        state.set_cluster_revisions(ClusterRevisions::with_clock("pod-m", Arc::new(|| 500)));
+        state
+            .set(
+                "/tie/x",
+                Value::Int(1),
+                &"s1".to_string(),
+                None,
+                false,
+                false,
+                None,
+            )
+            .unwrap();
+        assert_eq!(state.get_state("/tie/x").unwrap().revision, 500);
+
+        // The same revision from a lower pod id loses.
+        deliver_inbound(&remote_set(2, "pod-a"), &state, &subscriptions, &sessions);
+        assert_eq!(state.get("/tie/x"), Some(Value::Int(1)));
+
+        // The same revision from a higher pod id wins and records that pod.
+        deliver_inbound(&remote_set(3, "pod-z"), &state, &subscriptions, &sessions);
+        assert_eq!(state.get("/tie/x"), Some(Value::Int(3)));
+        let held = state.get_state("/tie/x").unwrap();
+        assert_eq!(held.revision, 500);
+        assert_eq!(held.origin.as_deref(), Some("pod-z"));
+
+        // A redelivery of that write is a duplicate.
+        deliver_inbound(&remote_set(4, "pod-z"), &state, &subscriptions, &sessions);
+        assert_eq!(state.get("/tie/x"), Some(Value::Int(3)));
     }
 
     #[test]

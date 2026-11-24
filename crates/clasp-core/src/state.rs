@@ -4,6 +4,7 @@
 
 use crate::{ConflictStrategy, Ttl, Value};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Eviction strategy when the state store reaches capacity
@@ -59,6 +60,90 @@ impl StateStoreConfig {
     }
 }
 
+/// Clock used to mint cluster revisions: microseconds since the Unix epoch.
+pub type RevisionClockFn = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// Cluster revision mode for a node that shares Param state with other nodes.
+///
+/// Without it (the default) a node mints revisions as a plain per-param counter
+/// (1, 2, 3 ...). That is exact and cheap on a single node, but two nodes that
+/// each count from 1 cannot order each other's writes: a node with no history
+/// for an address mints revision 1 and every node holding a longer history
+/// drops it.
+///
+/// With it, a local write mints a hybrid revision,
+/// `max(current_revision + 1, wall clock now in microseconds)`, and stamps the
+/// write with this node's `origin` id:
+///
+/// - a node with no history mints a revision above every earlier write made
+///   anywhere, given clocks that agree to within the gap between the writes;
+/// - a node that has already seen a higher revision (its clock is behind)
+///   still moves strictly forward, so revisions never repeat or go back;
+/// - two nodes that mint the same revision are ordered by `origin` (see
+///   [`ParamState::apply_remote`]), so every node picks the same winner.
+///
+/// Microseconds since the epoch are about 1.7e15 today, below 2^53, so a
+/// revision still survives a round trip through a JavaScript number. Optimistic
+/// locking is unaffected: a client echoes the revision it last observed.
+#[derive(Clone)]
+pub struct ClusterRevisions {
+    origin: String,
+    /// `None` reads the system clock directly.
+    clock: Option<RevisionClockFn>,
+}
+
+impl ClusterRevisions {
+    /// Cluster revisions for the node `origin`, read from the system clock.
+    ///
+    /// `origin` must be unique among the nodes sharing state and must be the id
+    /// the other nodes see this node's writes arrive under, or the equal
+    /// revision tiebreak is not the same on every node.
+    pub fn new(origin: impl Into<String>) -> Self {
+        Self {
+            origin: origin.into(),
+            clock: None,
+        }
+    }
+
+    /// Cluster revisions reading time from `clock` (microseconds since the Unix
+    /// epoch). For tests: a fixed or stepped clock makes minted revisions
+    /// deterministic and can simulate skew between nodes.
+    pub fn with_clock(origin: impl Into<String>, clock: RevisionClockFn) -> Self {
+        Self {
+            origin: origin.into(),
+            clock: Some(clock),
+        }
+    }
+
+    /// This node's origin id, stamped on every local write.
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    /// Current time in microseconds since the Unix epoch.
+    pub fn now(&self) -> u64 {
+        match &self.clock {
+            Some(clock) => clock(),
+            None => current_timestamp(),
+        }
+    }
+
+    /// Mint the revision for a local write over a param currently at
+    /// `current` (0 for a param that does not exist yet).
+    pub fn mint(&self, current: u64) -> u64 {
+        current.saturating_add(1).max(self.now())
+    }
+}
+
+impl std::fmt::Debug for ClusterRevisions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClusterRevisions")
+            .field("origin", &self.origin)
+            .field("injected_clock", &self.clock.is_some())
+            .finish()
+    }
+}
+
 /// State of a single parameter
 #[derive(Debug, Clone)]
 pub struct ParamState {
@@ -78,7 +163,10 @@ pub struct ParamState {
     pub lock_holder: Option<String>,
     /// Metadata
     pub meta: Option<ParamMeta>,
-    /// Origin router ID (for federation loop prevention)
+    /// Id of the node that minted the current revision. `None` on a node that
+    /// is not in cluster revision mode (see [`ClusterRevisions`]). Together
+    /// with `revision` it orders cross-node writes: the higher
+    /// `(revision, origin)` wins.
     pub origin: Option<String>,
     /// Per-param TTL (overrides server-wide TTL when set)
     pub ttl: Option<Ttl>,
@@ -110,6 +198,18 @@ impl ParamState {
         }
     }
 
+    /// Create a new param state for a local write, minting its first revision
+    /// from `cluster` when cluster revision mode is on. With `None` this is
+    /// exactly [`new`](Self::new) (revision 1, no origin).
+    pub fn new_local(value: Value, writer: String, cluster: Option<&ClusterRevisions>) -> Self {
+        let mut state = Self::new(value, writer);
+        if let Some(cluster) = cluster {
+            state.revision = cluster.mint(0);
+            state.origin = Some(cluster.origin().to_string());
+        }
+        state
+    }
+
     /// Update the last_accessed timestamp
     pub fn touch(&mut self) {
         self.last_accessed = current_timestamp();
@@ -139,6 +239,35 @@ impl ParamState {
         request_lock: bool,
         release_lock: bool,
         ttl: Option<Ttl>,
+    ) -> Result<u64, UpdateError> {
+        self.try_update_local(
+            new_value,
+            writer,
+            expected_revision,
+            request_lock,
+            release_lock,
+            ttl,
+            None,
+        )
+    }
+
+    /// [`try_update`](Self::try_update) with an explicit revision mode.
+    ///
+    /// With `cluster` set, an accepted write mints a hybrid revision and stamps
+    /// this node's origin (see [`ClusterRevisions`]). With `None` the revision
+    /// is the plain counter, exactly as `try_update`. Every check (optimistic
+    /// revision, lock, conflict strategy) is the same in both modes.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub fn try_update_local(
+        &mut self,
+        new_value: Value,
+        writer: &str,
+        expected_revision: Option<u64>,
+        request_lock: bool,
+        release_lock: bool,
+        ttl: Option<Ttl>,
+        cluster: Option<&ClusterRevisions>,
     ) -> Result<u64, UpdateError> {
         let timestamp = current_timestamp();
 
@@ -203,7 +332,15 @@ impl ParamState {
 
         // Apply update
         self.value = new_value;
-        self.revision += 1;
+        match cluster {
+            None => self.revision += 1,
+            Some(cluster) => {
+                self.revision = cluster.mint(self.revision);
+                if self.origin.as_deref() != Some(cluster.origin()) {
+                    self.origin = Some(cluster.origin().to_string());
+                }
+            }
+        }
         // Reallocate the writer only when it actually changed. Real-time params
         // are updated repeatedly by the same writer, so the common case skips a
         // string allocation per update.
@@ -224,30 +361,53 @@ impl ParamState {
     /// Apply a write that originated on another node and already resolved its
     /// conflict, lock, and optimistic-revision checks there.
     ///
-    /// The origin's `revision` is treated as a logical clock: the write applies
-    /// only when it is strictly newer than the local revision, so a stale or
-    /// duplicate cross-node write never overwrites a newer local value and the
-    /// revision never goes backwards. Local optimistic-lock and lock-holder
-    /// checks are intentionally bypassed (the origin enforced its own), and the
-    /// local lock holder is left untouched. Returns whether the value changed.
+    /// `revision` and `origin` are the remote write's revision and the id of the
+    /// node that minted it. The write applies if and only if
+    /// `(revision, origin)` is strictly greater than the local
+    /// `(revision, origin)`, comparing revisions first and origins (as strings)
+    /// only when the revisions are equal. A missing origin sorts below every
+    /// present one. So:
     ///
-    /// Two nodes that both write the same address within the propagation window
-    /// can land on the same revision and then ignore each other (last local
-    /// writer wins per node) until a later write or a durable backend resolves
-    /// it; this is the documented best-effort semantic of bus propagation.
+    /// - a lower revision never applies, and the revision never goes backwards;
+    /// - an equal revision from a higher origin applies, and from a lower
+    ///   origin does not, so two nodes that minted the same revision both end
+    ///   on the higher origin's value;
+    /// - an equal revision from the same origin is a duplicate and does not
+    ///   apply.
+    ///
+    /// Local optimistic-lock and lock-holder checks are intentionally bypassed
+    /// (the origin enforced its own), and the local lock holder is left
+    /// untouched. Returns whether the value changed.
+    ///
+    /// What this guarantees: once every node has received a given set of
+    /// writes to an address, in any order and with any duplication, all of
+    /// them hold the write with the highest `(revision, origin)`.
+    ///
+    /// What it does not guarantee:
+    /// - a node that never receives a write (it has no interest in the
+    ///   address, or the message was lost) holds no copy or a stale copy;
+    /// - locks are per node and are not coordinated across nodes;
+    /// - "highest revision" follows wall clocks in cluster revision mode (see
+    ///   [`ClusterRevisions`]). If two nodes' clocks differ by more than the
+    ///   time between their writes, the node with the faster clock wins even
+    ///   when its write happened first.
     pub fn apply_remote(
         &mut self,
         value: Value,
         revision: u64,
+        origin: Option<&str>,
         writer: &str,
         ttl: Option<Ttl>,
     ) -> bool {
-        if revision <= self.revision {
+        if (revision, origin) <= (self.revision, self.origin.as_deref()) {
             return false;
         }
         let now = current_timestamp();
         self.value = value;
         self.revision = revision;
+        if self.origin.as_deref() != origin {
+            self.origin = origin.map(str::to_string);
+        }
         if self.writer != writer {
             self.writer = writer.to_string();
         }
@@ -327,6 +487,8 @@ impl std::error::Error for CapacityError {}
 pub struct StateStore {
     params: HashMap<String, ParamState>,
     config: StateStoreConfig,
+    /// Cluster revision mode. `None` (the default) mints 1, 2, 3 ...
+    cluster: Option<ClusterRevisions>,
 }
 
 impl Default for StateStore {
@@ -334,6 +496,7 @@ impl Default for StateStore {
         Self {
             params: HashMap::new(),
             config: StateStoreConfig::unlimited(), // Backwards compatible default
+            cluster: None,
         }
     }
 }
@@ -349,7 +512,21 @@ impl StateStore {
         Self {
             params: HashMap::new(),
             config,
+            cluster: None,
         }
+    }
+
+    /// Switch cluster revision mode on (`Some`) or off (`None`). Off is the
+    /// default. See [`ClusterRevisions`]. Meant to be set once, before the
+    /// store takes writes; params already held keep their revisions and the
+    /// next local write to each moves it onto the new scheme.
+    pub fn set_cluster_revisions(&mut self, cluster: Option<ClusterRevisions>) {
+        self.cluster = cluster;
+    }
+
+    /// The cluster revision mode in effect, if any.
+    pub fn cluster_revisions(&self) -> Option<&ClusterRevisions> {
+        self.cluster.as_ref()
     }
 
     /// Get the current configuration
@@ -394,7 +571,15 @@ impl StateStore {
         ttl: Option<Ttl>,
     ) -> Result<u64, UpdateError> {
         if let Some(param) = self.params.get_mut(address) {
-            param.try_update(value, writer, revision, lock, unlock, ttl)
+            param.try_update_local(
+                value,
+                writer,
+                revision,
+                lock,
+                unlock,
+                ttl,
+                self.cluster.as_ref(),
+            )
         } else {
             // Check capacity before creating new param
             if let Some(max) = self.config.max_params {
@@ -414,7 +599,7 @@ impl StateStore {
             }
 
             // Create new param
-            let mut param = ParamState::new(value, writer.to_string());
+            let mut param = ParamState::new_local(value, writer.to_string(), self.cluster.as_ref());
             if lock {
                 param.lock_holder = Some(writer.to_string());
             }
@@ -425,22 +610,24 @@ impl StateStore {
         }
     }
 
-    /// Apply a cross-node write, adopting the origin's `revision` as a logical
-    /// clock (see [`ParamState::apply_remote`]).
+    /// Apply a cross-node write (see [`ParamState::apply_remote`] for the
+    /// ordering rule and what it does and does not guarantee).
     ///
-    /// An existing param is updated only when `revision` is strictly newer. An
-    /// absent param is created at `revision` (subject to the same capacity and
-    /// eviction policy as [`set`](Self::set)). Returns whether state changed.
+    /// An existing param is updated only when the remote `(revision, origin)`
+    /// is strictly greater than the local one. An absent param is created at
+    /// `revision` with `origin` (subject to the same capacity and eviction
+    /// policy as [`set`](Self::set)). Returns whether state changed.
     pub fn apply_remote(
         &mut self,
         address: &str,
         value: Value,
         revision: u64,
+        origin: Option<&str>,
         writer: &str,
         ttl: Option<Ttl>,
     ) -> bool {
         if let Some(param) = self.params.get_mut(address) {
-            param.apply_remote(value, revision, writer, ttl)
+            param.apply_remote(value, revision, origin, writer, ttl)
         } else {
             // Mirror set()'s capacity and eviction handling for new params.
             if let Some(max) = self.config.max_params {
@@ -454,6 +641,7 @@ impl StateStore {
             }
             let mut param = ParamState::new(value, writer.to_string());
             param.revision = revision;
+            param.origin = origin.map(str::to_string);
             param.ttl = ttl;
             self.params.insert(address.to_string(), param);
             true
@@ -817,7 +1005,7 @@ mod tests {
         assert_eq!(state.revision, 1);
 
         // A strictly newer remote revision is adopted verbatim (not incremented).
-        assert!(state.apply_remote(Value::Float(0.9), 5, "remote", None));
+        assert!(state.apply_remote(Value::Float(0.9), 5, Some("pod-b"), "remote", None));
         assert_eq!(state.revision, 5);
         assert_eq!(state.value, Value::Float(0.9));
         assert_eq!(state.writer, "remote");
@@ -832,12 +1020,12 @@ mod tests {
         assert_eq!(state.revision, 2);
 
         // Equal revision: ignored (no overwrite, never goes backwards).
-        assert!(!state.apply_remote(Value::Float(9.9), 2, "remote", None));
+        assert!(!state.apply_remote(Value::Float(9.9), 2, None, "remote", None));
         assert_eq!(state.value, Value::Float(0.2));
         assert_eq!(state.revision, 2);
 
         // Older revision: ignored.
-        assert!(!state.apply_remote(Value::Float(9.9), 1, "remote", None));
+        assert!(!state.apply_remote(Value::Float(9.9), 1, Some("pod-z"), "remote", None));
         assert_eq!(state.value, Value::Float(0.2));
         assert_eq!(state.revision, 2);
     }
@@ -849,7 +1037,7 @@ mod tests {
 
         // A strictly newer remote write applies despite the local lock, and
         // leaves the local lock holder untouched (locks are not cross-node).
-        assert!(state.apply_remote(Value::Float(0.5), 7, "remote", None));
+        assert!(state.apply_remote(Value::Float(0.5), 7, Some("pod-b"), "remote", None));
         assert_eq!(state.value, Value::Float(0.5));
         assert_eq!(state.lock_holder.as_deref(), Some("owner"));
     }
@@ -857,13 +1045,205 @@ mod tests {
     #[test]
     fn store_apply_remote_creates_absent_param_at_revision() {
         let mut store = StateStore::new();
-        assert!(store.apply_remote("/r/x", Value::Int(3), 4, "remote", None));
+        assert!(store.apply_remote("/r/x", Value::Int(3), 4, Some("pod-b"), "remote", None));
         let state = store.get("/r/x").unwrap();
         assert_eq!(state.revision, 4);
         assert_eq!(state.value, Value::Int(3));
 
         // A stale remote write to an existing param is rejected.
-        assert!(!store.apply_remote("/r/x", Value::Int(99), 2, "remote", None));
+        assert!(!store.apply_remote("/r/x", Value::Int(99), 2, None, "remote", None));
         assert_eq!(store.get("/r/x").unwrap().value, Value::Int(3));
+    }
+
+    // Cluster revision mode
+
+    /// A clock the test steps by hand.
+    fn manual_clock(start: u64) -> (Arc<std::sync::atomic::AtomicU64>, RevisionClockFn) {
+        let now = Arc::new(std::sync::atomic::AtomicU64::new(start));
+        let handle = Arc::clone(&now);
+        let clock: RevisionClockFn =
+            Arc::new(move || handle.load(std::sync::atomic::Ordering::SeqCst));
+        (now, clock)
+    }
+
+    fn cluster_store(origin: &str, start: u64) -> (Arc<std::sync::atomic::AtomicU64>, StateStore) {
+        let (now, clock) = manual_clock(start);
+        let mut store = StateStore::new();
+        store.set_cluster_revisions(Some(ClusterRevisions::with_clock(origin, clock)));
+        (now, store)
+    }
+
+    fn set(store: &mut StateStore, address: &str, value: i64) -> u64 {
+        store
+            .set(address, Value::Int(value), "s1", None, false, false, None)
+            .unwrap()
+    }
+
+    #[test]
+    fn default_mode_mints_one_two_three_and_no_origin() {
+        let mut store = StateStore::new();
+        assert!(store.cluster_revisions().is_none());
+        assert_eq!(set(&mut store, "/d/x", 1), 1);
+        assert_eq!(set(&mut store, "/d/x", 2), 2);
+        assert_eq!(set(&mut store, "/d/x", 3), 3);
+        assert_eq!(store.get("/d/x").unwrap().origin, None);
+    }
+
+    #[test]
+    fn cluster_mint_follows_the_wall_clock_for_a_new_param() {
+        let (_now, mut store) = cluster_store("pod-a", 1_700_000_000_000_000);
+        assert_eq!(set(&mut store, "/c/x", 1), 1_700_000_000_000_000);
+        let state = store.get("/c/x").unwrap();
+        assert_eq!(state.revision, 1_700_000_000_000_000);
+        assert_eq!(state.origin.as_deref(), Some("pod-a"));
+    }
+
+    #[test]
+    fn cluster_mint_is_strictly_monotonic_when_the_clock_stands_still_or_steps_back() {
+        let (now, mut store) = cluster_store("pod-a", 1_000);
+        assert_eq!(set(&mut store, "/c/x", 1), 1_000);
+        // Same instant: still strictly forward.
+        assert_eq!(set(&mut store, "/c/x", 2), 1_001);
+        // The clock steps back: the revision does not.
+        now.store(10, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(set(&mut store, "/c/x", 3), 1_002);
+        // The clock moves ahead: the revision jumps to it.
+        now.store(5_000, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(set(&mut store, "/c/x", 4), 5_000);
+    }
+
+    #[test]
+    fn cluster_mint_respects_a_higher_stored_revision() {
+        // A remote node with a faster clock wrote revision 9_000. This node's
+        // clock says 1_000; its next write must still land above 9_000.
+        let (_now, mut store) = cluster_store("pod-a", 1_000);
+        assert!(store.apply_remote("/c/x", Value::Int(7), 9_000, Some("pod-b"), "remote", None));
+        assert_eq!(set(&mut store, "/c/x", 8), 9_001);
+        let state = store.get("/c/x").unwrap();
+        assert_eq!(
+            state.origin.as_deref(),
+            Some("pod-a"),
+            "local write restamps the origin"
+        );
+    }
+
+    #[test]
+    fn cluster_mode_keeps_optimistic_locking() {
+        let (_now, mut store) = cluster_store("pod-a", 1_000);
+        let rev = set(&mut store, "/c/x", 1);
+        // A stale expected revision is refused.
+        let stale = store.set(
+            "/c/x",
+            Value::Int(2),
+            "s1",
+            Some(rev - 1),
+            false,
+            false,
+            None,
+        );
+        assert!(matches!(stale, Err(UpdateError::RevisionConflict { .. })));
+        // The observed revision is accepted.
+        let next = store
+            .set("/c/x", Value::Int(2), "s1", Some(rev), false, false, None)
+            .unwrap();
+        assert_eq!(next, rev + 1);
+    }
+
+    #[test]
+    fn a_node_with_no_history_outranks_a_long_local_history_elsewhere() {
+        // Pod A wrote fifty times; pod B has never seen the address.
+        let (now_a, mut a) = cluster_store("pod-a", 1_000_000);
+        let mut last = 0;
+        for i in 0..50 {
+            now_a.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+            last = set(&mut a, "/m/x", i);
+        }
+        let (_now_b, mut b) = cluster_store("pod-b", 1_000_000 + 10_000);
+        let rev_b = set(&mut b, "/m/x", 999);
+        assert!(rev_b > last, "B's first write must outrank A's fiftieth");
+        assert!(a.apply_remote(
+            "/m/x",
+            Value::Int(999),
+            rev_b,
+            Some("pod-b"),
+            "remote",
+            None
+        ));
+        assert_eq!(a.get("/m/x").unwrap().value, Value::Int(999));
+    }
+
+    #[test]
+    fn apply_remote_breaks_an_equal_revision_tie_by_origin() {
+        let (_now, mut a) = cluster_store("pod-a", 500);
+        let (_now, mut b) = cluster_store("pod-b", 500);
+        assert_eq!(set(&mut a, "/t/x", 1), 500);
+        assert_eq!(set(&mut b, "/t/x", 2), 500);
+
+        // Each receives the other's write. The higher origin wins on both.
+        assert!(a.apply_remote("/t/x", Value::Int(2), 500, Some("pod-b"), "remote", None));
+        assert!(!b.apply_remote("/t/x", Value::Int(1), 500, Some("pod-a"), "remote", None));
+        for store in [&a, &b] {
+            let state = store.get("/t/x").unwrap();
+            assert_eq!(state.value, Value::Int(2));
+            assert_eq!(state.revision, 500);
+            assert_eq!(state.origin.as_deref(), Some("pod-b"));
+        }
+    }
+
+    #[test]
+    fn apply_remote_equal_revision_and_origin_is_a_duplicate() {
+        let mut state = ParamState::new(Value::Int(1), "w".to_string());
+        assert!(state.apply_remote(Value::Int(2), 9, Some("pod-b"), "remote", None));
+        // The same write again, even carrying a different value, is a no-op.
+        assert!(!state.apply_remote(Value::Int(3), 9, Some("pod-b"), "remote", None));
+        assert_eq!(state.value, Value::Int(2));
+        assert_eq!(state.revision, 9);
+    }
+
+    #[test]
+    fn apply_remote_lower_revision_loses_whatever_its_origin() {
+        let mut state = ParamState::new(Value::Int(1), "w".to_string());
+        assert!(state.apply_remote(Value::Int(2), 9, Some("pod-a"), "remote", None));
+        assert!(!state.apply_remote(Value::Int(3), 8, Some("pod-z"), "remote", None));
+        assert_eq!(state.value, Value::Int(2));
+        assert_eq!(state.origin.as_deref(), Some("pod-a"));
+    }
+
+    #[test]
+    fn apply_remote_missing_local_origin_sorts_lowest() {
+        // A param written before cluster mode has no origin. An equal revision
+        // that carries one wins; one that carries none is a duplicate.
+        let mut state = ParamState::new(Value::Int(1), "w".to_string());
+        assert_eq!((state.revision, state.origin.clone()), (1, None));
+        assert!(!state.apply_remote(Value::Int(5), 1, None, "remote", None));
+        assert!(state.apply_remote(Value::Int(2), 1, Some("pod-a"), "remote", None));
+        assert_eq!(state.value, Value::Int(2));
+        assert_eq!(state.origin.as_deref(), Some("pod-a"));
+    }
+
+    #[test]
+    fn apply_remote_tiebreak_leaves_the_lock_holder_untouched() {
+        let (_now, mut store) = cluster_store("pod-a", 500);
+        store
+            .set("/l/x", Value::Int(1), "owner", None, true, false, None)
+            .unwrap();
+        // Equal revision, higher origin: applies, and the lock stays.
+        assert!(store.apply_remote("/l/x", Value::Int(2), 500, Some("pod-b"), "remote", None));
+        let state = store.get("/l/x").unwrap();
+        assert_eq!(state.value, Value::Int(2));
+        assert_eq!(state.lock_holder.as_deref(), Some("owner"));
+        // Equal revision, lower origin: does not apply, and the lock stays.
+        assert!(!store.apply_remote("/l/x", Value::Int(3), 500, Some("pod-a"), "remote", None));
+        assert_eq!(
+            store.get("/l/x").unwrap().lock_holder.as_deref(),
+            Some("owner")
+        );
+    }
+
+    #[test]
+    fn store_apply_remote_records_the_origin_of_a_new_param() {
+        let mut store = StateStore::new();
+        assert!(store.apply_remote("/n/x", Value::Int(1), 7, Some("pod-b"), "remote", None));
+        assert_eq!(store.get("/n/x").unwrap().origin.as_deref(), Some("pod-b"));
     }
 }

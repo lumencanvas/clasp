@@ -1,6 +1,6 @@
 //! Router state management
 
-use clasp_core::state::{ParamState, StateStoreConfig, UpdateError};
+use clasp_core::state::{ClusterRevisions, ParamState, StateStoreConfig, UpdateError};
 use clasp_core::{ParamValue, SetMessage, SignalDefinition, SnapshotMessage, Value};
 use dashmap::DashMap;
 use std::time::{Duration, Instant};
@@ -74,6 +74,10 @@ pub struct RouterState {
     signals: DashMap<String, SignalEntry>,
     /// Configuration
     config: RouterStateConfig,
+    /// Pod id the parameter store mints cluster revisions under, once cluster
+    /// revision mode is on. `None` is the single-node default. Read only when
+    /// the mode is switched on or inspected, never on the SET path.
+    cluster_origin: parking_lot::RwLock<Option<String>>,
     /// Optional journal for state persistence and replay
     #[cfg(feature = "journal")]
     journal: Option<Arc<dyn Journal>>,
@@ -91,6 +95,7 @@ impl RouterState {
             listeners: DashMap::new(),
             signals: DashMap::new(),
             config,
+            cluster_origin: parking_lot::RwLock::new(None),
             #[cfg(feature = "journal")]
             journal: None,
         }
@@ -105,9 +110,44 @@ impl RouterState {
             listeners: DashMap::new(),
             signals: DashMap::new(),
             config,
+            cluster_origin: parking_lot::RwLock::new(None),
             #[cfg(feature = "journal")]
             journal: None,
         }
+    }
+
+    /// Switch cluster revision mode on for this pod.
+    ///
+    /// From here on a local Param write mints a hybrid revision,
+    /// `max(current_revision + 1, wall clock in microseconds)`, and is stamped
+    /// with `pod_id` as its origin, so pods that share state over a signal bus
+    /// can order each other's writes (see
+    /// [`ClusterRevisions`](clasp_core::state::ClusterRevisions) and
+    /// [`apply_remote`](Self::apply_remote)). Off by default: a single node
+    /// keeps the plain 1, 2, 3 sequence.
+    ///
+    /// The router calls this itself when it is served with a cross-pod signal
+    /// bus, passing its own pod id, so there is normally no reason to call it.
+    /// `pod_id` must be the id the bus delivers this pod's writes under.
+    pub fn enable_cluster_revisions(&self, pod_id: &str) {
+        self.set_cluster_revisions(ClusterRevisions::new(pod_id));
+    }
+
+    /// Switch cluster revision mode on with an explicit
+    /// [`ClusterRevisions`], which may carry an injected clock. For tests that
+    /// need deterministic revisions or simulated clock skew. When the router is
+    /// later served with a signal bus it keeps this mode as long as the origin
+    /// equals the router's pod id.
+    pub fn set_cluster_revisions(&self, cluster: ClusterRevisions) {
+        let mut origin = self.cluster_origin.write();
+        *origin = Some(cluster.origin().to_string());
+        self.params.set_cluster_revisions(cluster);
+    }
+
+    /// The pod id cluster revisions are minted under, or `None` when the state
+    /// is in the single-node default mode.
+    pub fn cluster_origin(&self) -> Option<String> {
+        self.cluster_origin.read().clone()
     }
 
     /// Set the journal for state persistence and replay
@@ -271,23 +311,40 @@ impl RouterState {
 
     /// Apply a Param write that arrived from another pod over the signal bus.
     ///
-    /// Revision-aware (adopts the origin's revision, strictly-newer wins) and
-    /// bypasses optimistic-lock and lock checks, since the origin already
-    /// resolved them; see
-    /// [`StateBackend::apply_remote`](crate::state_backend::StateBackend::apply_remote).
-    /// Returns whether state changed. The remote apply is deliberately not
-    /// journaled: the origin pod journaled the authoritative write, exactly as
-    /// inbound bus Events are not re-journaled on the receiving pod.
+    /// `revision` is the revision the publishing pod minted and `origin` is
+    /// that pod's id (the bus delivers it with the signal). The write applies
+    /// if and only if `(revision, origin)` is strictly greater than the pair
+    /// this pod holds for the address: a higher revision wins, and at an equal
+    /// revision the higher origin (string order) wins. Equal revision and equal
+    /// origin is a duplicate and is not applied. Optimistic-lock and lock
+    /// checks are bypassed, since the origin already resolved them. Returns
+    /// whether state changed.
+    ///
+    /// Guaranteed: once every pod has received a write, all of them hold the
+    /// write with the highest `(revision, origin)` for that address, whatever
+    /// the delivery order and however often a write is redelivered.
+    ///
+    /// Not guaranteed:
+    /// - a pod with no subscriber interest in the address is not sent the
+    ///   write, so it holds no copy or a stale copy;
+    /// - locks are not coordinated across pods;
+    /// - revisions follow each pod's wall clock, so with clock skew larger
+    ///   than the gap between two writes the pod with the faster clock wins.
+    ///
+    /// The remote apply is deliberately not journaled: the origin pod journaled
+    /// the authoritative write, exactly as inbound bus Events are not
+    /// re-journaled on the receiving pod.
     pub fn apply_remote(
         &self,
         address: &str,
         value: Value,
         revision: u64,
+        origin: Option<&str>,
         writer: &str,
         ttl: Option<clasp_core::Ttl>,
     ) -> bool {
         self.params
-            .apply_remote(address, value, revision, writer, ttl)
+            .apply_remote(address, value, revision, origin, writer, ttl)
     }
 
     /// Record a PUBLISH event in the journal (fire-and-forget)

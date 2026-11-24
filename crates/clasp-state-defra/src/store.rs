@@ -6,12 +6,13 @@
 //! separate sync task can poll DefraDB for remote changes (from P2P peers).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use clasp_core::state::{ParamState, UpdateError};
+use clasp_core::state::{ClusterRevisions, ParamState, UpdateError};
 use clasp_core::{Ttl, Value};
 use clasp_journal_defra::DefraClient;
+use dashmap::mapref::entry::Entry;
 use dashmap::DashMap;
 use serde_json::json;
 use tracing::{debug, error, trace, warn};
@@ -92,6 +93,9 @@ pub struct DefraStateStore {
     sync_started: AtomicBool,
     /// Configuration.
     config: DefraStateConfig,
+    /// Cluster revision mode. `None` (the default) mints 1, 2, 3 ... per
+    /// param. Set once before serving, read on every local write.
+    cluster: RwLock<Option<ClusterRevisions>>,
     /// Stats counters.
     cache_hits: AtomicU64,
     cache_misses: AtomicU64,
@@ -115,6 +119,7 @@ impl DefraStateStore {
             writer_started: AtomicBool::new(false),
             sync_started: AtomicBool::new(false),
             config: config.clone(),
+            cluster: RwLock::new(None),
             cache_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
         };
@@ -126,6 +131,14 @@ impl DefraStateStore {
         }
 
         Ok(store)
+    }
+
+    /// Switch cluster revision mode on: from now on a local write mints
+    /// `max(current_revision + 1, wall clock in microseconds)` and is stamped
+    /// with the node's origin id, instead of the plain 1, 2, 3 counter. See
+    /// [`ClusterRevisions`]. Off by default.
+    pub fn set_cluster_revisions(&self, cluster: ClusterRevisions) {
+        *self.cluster.write().unwrap_or_else(|e| e.into_inner()) = Some(cluster);
     }
 
     /// Start the background write-through worker.
@@ -329,36 +342,69 @@ impl DefraStateStore {
         })
     }
 
-    /// Apply a cross-node write to the cache, adopting the origin's `revision`
-    /// as a logical clock (strictly-newer wins; see
-    /// `clasp_core::state::ParamState::apply_remote`).
+    /// Apply a cross-node write to the cache. It applies if and only if the
+    /// remote `(revision, origin)` is strictly greater than the cached pair
+    /// (see `clasp_core::state::ParamState::apply_remote`): a higher revision
+    /// wins, an equal revision goes to the higher origin, and an equal pair is
+    /// a duplicate.
+    ///
+    /// Guaranteed: once every node has received a write, all hold the write
+    /// with the highest `(revision, origin)`. Not guaranteed: a node that is
+    /// never sent the write stays without it (until poll-sync brings the
+    /// durable row in); locks are not coordinated across nodes; and revisions
+    /// follow wall clocks, so with skew larger than the gap between two writes
+    /// the node with the faster clock wins.
+    ///
+    /// The check and the write happen under the cache entry's lock, for an
+    /// absent address as well, so a local SET racing this call is ordered
+    /// against it and never silently overwritten.
     ///
     /// This updates only the cache; DefraDB is not written. The origin pod
-    /// already persisted the authoritative value to the shared backend, and
-    /// CRDT convergence reconciles durable state. The bus carries this write so
-    /// a subscriber on this pod sees it immediately rather than after the next
-    /// poll-sync interval. Returns whether the cache changed.
+    /// persists the authoritative value to the shared backend. The bus carries
+    /// this write so a subscriber on this pod sees it immediately and does not
+    /// wait for the next poll-sync interval. Returns whether the cache changed.
     pub fn apply_remote(
         &self,
         address: &str,
         value: Value,
         revision: u64,
+        origin: Option<&str>,
         writer: &str,
         ttl: Option<Ttl>,
     ) -> bool {
+        // Existing param: one shard lookup, no key allocation.
         if let Some(mut entry) = self.cache.get_mut(address) {
-            entry.value_mut().apply_remote(value, revision, writer, ttl)
-        } else {
-            if let Some(max) = self.config.max_cache_size {
-                if self.cache.len() >= max {
-                    self.evict_lru();
-                }
+            return entry
+                .value_mut()
+                .apply_remote(value, revision, origin, writer, ttl);
+        }
+        self.make_room_for_new_param();
+        // The entry holds the shard lock across the check and the insert, so a
+        // param created in between by a concurrent writer is merged, not
+        // replaced.
+        match self.cache.entry(address.to_string()) {
+            Entry::Occupied(mut occupied) => occupied
+                .get_mut()
+                .apply_remote(value, revision, origin, writer, ttl),
+            Entry::Vacant(vacant) => {
+                let mut state = ParamState::new(value, writer.to_string());
+                state.revision = revision;
+                state.origin = origin.map(str::to_string);
+                state.ttl = ttl;
+                vacant.insert(state);
+                true
             }
-            let mut state = ParamState::new(value, writer.to_string());
-            state.revision = revision;
-            state.ttl = ttl;
-            self.cache.insert(address.to_string(), state);
-            true
+        }
+    }
+
+    /// Evict one param if the cache is at its cap. Called before taking a
+    /// cache entry for a new param, never while holding one: eviction scans
+    /// the whole map and would deadlock against a held shard lock.
+    fn make_room_for_new_param(&self) {
+        if let Some(max) = self.config.max_cache_size {
+            if self.cache.len() >= max {
+                self.evict_lru();
+            }
         }
     }
 
@@ -442,26 +488,33 @@ impl DefraStateStore {
         unlock: bool,
         ttl: Option<Ttl>,
     ) -> std::result::Result<u64, UpdateError> {
+        let cluster = self.cluster.read().unwrap_or_else(|e| e.into_inner());
+        let cluster = cluster.as_ref();
         let new_rev = if let Some(mut entry) = self.cache.get_mut(address) {
             entry
                 .value_mut()
-                .try_update(value, writer, revision, lock, unlock, ttl)?
+                .try_update_local(value, writer, revision, lock, unlock, ttl, cluster)?
         } else {
             // Check capacity before creating new param
-            if let Some(max) = self.config.max_cache_size {
-                if self.cache.len() >= max {
-                    self.evict_lru();
+            self.make_room_for_new_param();
+
+            // Take the entry so a param created since the lookup above (by a
+            // concurrent SET or a remote apply) is updated, not replaced.
+            match self.cache.entry(address.to_string()) {
+                Entry::Occupied(mut occupied) => occupied
+                    .get_mut()
+                    .try_update_local(value, writer, revision, lock, unlock, ttl, cluster)?,
+                Entry::Vacant(vacant) => {
+                    let mut state = ParamState::new_local(value, writer.to_string(), cluster);
+                    if lock {
+                        state.lock_holder = Some(writer.to_string());
+                    }
+                    state.ttl = ttl;
+                    let rev = state.revision;
+                    vacant.insert(state);
+                    rev
                 }
             }
-
-            let mut state = ParamState::new(value, writer.to_string());
-            if lock {
-                state.lock_holder = Some(writer.to_string());
-            }
-            state.ttl = ttl;
-            let rev = state.revision;
-            self.cache.insert(address.to_string(), state);
-            rev
         };
 
         // Queue async write-through
@@ -631,11 +684,13 @@ impl Drop for DefraStateStore {
     }
 }
 
-/// Merge a poll-synced remote param into the shared cache, mirroring the bus
-/// apply path. An existing param is merged revision-aware under its write guard,
-/// so a concurrent newer write (a local SET or a bus apply_remote) is not
-/// clobbered by an older snapshot and the local lock state is preserved. An
-/// absent param is created from the full remote row, honoring the cache
+/// Merge a poll-synced remote param into the shared cache, by the same rule as
+/// the bus apply path: the durable row replaces the cached param only when its
+/// `(revision, origin)` is strictly greater. The check and the write happen
+/// under the cache entry's lock, so a concurrent newer write (a local SET or a
+/// bus apply_remote) is not clobbered by an older snapshot, whether the param
+/// already existed or is created here, and the local lock state is preserved.
+/// An absent param is created from the full remote row, honoring the cache
 /// capacity bound (the same eviction `set` and `apply_remote` apply).
 fn merge_synced_param(
     cache: &DashMap<String, ParamState>,
@@ -643,24 +698,32 @@ fn merge_synced_param(
     address: String,
     remote_state: ParamState,
 ) {
-    if let Some(mut entry) = cache.get_mut(&address) {
-        let rev = remote_state.revision;
-        if entry.value_mut().apply_remote(
-            remote_state.value,
-            rev,
-            &remote_state.writer,
-            remote_state.ttl,
-        ) {
-            trace!(revision = rev, "Synced remote param");
-        }
-    } else {
+    // Make room before taking the entry: eviction scans the map and must not
+    // run under a held shard lock.
+    if !cache.contains_key(&address) {
         if let Some(max) = max_cache_size {
             if cache.len() >= max {
                 evict_lru_from(cache);
             }
         }
-        trace!(revision = remote_state.revision, "Synced new remote param");
-        cache.insert(address, remote_state);
+    }
+    match cache.entry(address) {
+        Entry::Occupied(mut occupied) => {
+            let rev = remote_state.revision;
+            if occupied.get_mut().apply_remote(
+                remote_state.value,
+                rev,
+                remote_state.origin.as_deref(),
+                &remote_state.writer,
+                remote_state.ttl,
+            ) {
+                trace!(revision = rev, "Synced remote param");
+            }
+        }
+        Entry::Vacant(vacant) => {
+            trace!(revision = remote_state.revision, "Synced new remote param");
+            vacant.insert(remote_state);
+        }
     }
 }
 
@@ -844,6 +907,7 @@ mod tests {
             writer_started: AtomicBool::new(false),
             sync_started: AtomicBool::new(false),
             config,
+            cluster: RwLock::new(None),
             cache_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
         }
@@ -1150,17 +1214,214 @@ mod tests {
     fn apply_remote_is_revision_aware_on_the_cache() {
         let store = test_store();
         // Absent address: created at the remote revision.
-        assert!(store.apply_remote("/r/x", Value::Int(1), 3, "remote", None));
+        assert!(store.apply_remote("/r/x", Value::Int(1), 3, None, "remote", None));
         assert_eq!(store.get_state("/r/x").unwrap().revision, 3);
 
         // Strictly newer: adopted.
-        assert!(store.apply_remote("/r/x", Value::Int(2), 4, "remote", None));
+        assert!(store.apply_remote("/r/x", Value::Int(2), 4, None, "remote", None));
         assert_eq!(store.get("/r/x"), Some(Value::Int(2)));
 
         // Stale or equal: ignored.
-        assert!(!store.apply_remote("/r/x", Value::Int(9), 4, "remote", None));
-        assert!(!store.apply_remote("/r/x", Value::Int(9), 2, "remote", None));
+        assert!(!store.apply_remote("/r/x", Value::Int(9), 4, None, "remote", None));
+        assert!(!store.apply_remote("/r/x", Value::Int(9), 2, None, "remote", None));
         assert_eq!(store.get("/r/x"), Some(Value::Int(2)));
+    }
+
+    /// A store in cluster revision mode whose clock the test steps by hand.
+    fn cluster_store(origin: &str, start: u64) -> (Arc<AtomicU64>, DefraStateStore) {
+        let now = Arc::new(AtomicU64::new(start));
+        let handle = Arc::clone(&now);
+        let store = test_store();
+        store.set_cluster_revisions(ClusterRevisions::with_clock(
+            origin,
+            Arc::new(move || handle.load(Ordering::SeqCst)),
+        ));
+        (now, store)
+    }
+
+    fn set_int(store: &DefraStateStore, address: &str, value: i64) -> u64 {
+        store
+            .set(address, Value::Int(value), "s1", None, false, false, None)
+            .unwrap()
+    }
+
+    fn remote_row(value: i64, revision: u64, origin: Option<&str>) -> ParamState {
+        let mut state = ParamState::new(Value::Int(value), "remote".to_string());
+        state.revision = revision;
+        state.origin = origin.map(str::to_string);
+        state
+    }
+
+    #[test]
+    fn cluster_mode_mints_from_the_clock_and_stamps_the_origin() {
+        let (now, store) = cluster_store("pod-a", 1_000_000);
+        // Cache miss: the first revision is the clock, not 1.
+        assert_eq!(set_int(&store, "/c/x", 1), 1_000_000);
+        // Clock stands still: strictly forward.
+        assert_eq!(set_int(&store, "/c/x", 2), 1_000_001);
+        now.store(2_000_000, Ordering::SeqCst);
+        assert_eq!(set_int(&store, "/c/x", 3), 2_000_000);
+        let state = store.get_state("/c/x").unwrap();
+        assert_eq!(state.origin.as_deref(), Some("pod-a"));
+    }
+
+    #[test]
+    fn cluster_mode_mints_past_a_higher_remote_revision() {
+        let (_now, store) = cluster_store("pod-a", 1_000);
+        assert!(store.apply_remote("/c/x", Value::Int(1), 9_000, Some("pod-b"), "remote", None));
+        assert_eq!(set_int(&store, "/c/x", 2), 9_001);
+    }
+
+    #[test]
+    fn apply_remote_breaks_an_equal_revision_tie_by_origin() {
+        let (_now, a) = cluster_store("pod-a", 500);
+        let (_now, b) = cluster_store("pod-b", 500);
+        assert_eq!(set_int(&a, "/t/x", 1), 500);
+        assert_eq!(set_int(&b, "/t/x", 2), 500);
+
+        assert!(a.apply_remote("/t/x", Value::Int(2), 500, Some("pod-b"), "remote", None));
+        assert!(!b.apply_remote("/t/x", Value::Int(1), 500, Some("pod-a"), "remote", None));
+        // Redelivery is a duplicate.
+        assert!(!a.apply_remote("/t/x", Value::Int(2), 500, Some("pod-b"), "remote", None));
+
+        assert_eq!(a.get("/t/x"), Some(Value::Int(2)));
+        assert_eq!(b.get("/t/x"), Some(Value::Int(2)));
+        assert_eq!(
+            a.get_state("/t/x").unwrap().origin.as_deref(),
+            Some("pod-b")
+        );
+    }
+
+    #[test]
+    fn apply_remote_does_not_queue_a_write_back() {
+        let store = test_store();
+        assert!(store.apply_remote("/r/q", Value::Int(1), 3, Some("pod-b"), "remote", None));
+        assert_eq!(store.cache_stats().pending_writes, 0);
+    }
+
+    #[test]
+    fn poll_sync_merge_uses_the_same_tiebreak() {
+        let (_now, store) = cluster_store("pod-a", 500);
+        assert_eq!(set_int(&store, "/t/x", 1), 500);
+
+        // A durable row at the same revision from a lower origin loses.
+        merge_synced_param(
+            &store.cache,
+            None,
+            "/t/x".to_string(),
+            remote_row(7, 500, Some("pod-0")),
+        );
+        assert_eq!(store.get("/t/x"), Some(Value::Int(1)));
+
+        // The same revision from a higher origin wins.
+        merge_synced_param(
+            &store.cache,
+            None,
+            "/t/x".to_string(),
+            remote_row(8, 500, Some("pod-b")),
+        );
+        assert_eq!(store.get("/t/x"), Some(Value::Int(8)));
+        assert_eq!(
+            store.get_state("/t/x").unwrap().origin.as_deref(),
+            Some("pod-b")
+        );
+
+        // A lower revision loses whatever its origin.
+        merge_synced_param(
+            &store.cache,
+            None,
+            "/t/x".to_string(),
+            remote_row(9, 499, Some("pod-z")),
+        );
+        assert_eq!(store.get("/t/x"), Some(Value::Int(8)));
+    }
+
+    #[test]
+    fn poll_sync_merge_creates_an_absent_param_with_its_origin() {
+        let store = test_store();
+        merge_synced_param(
+            &store.cache,
+            None,
+            "/new/x".to_string(),
+            remote_row(4, 77, Some("pod-b")),
+        );
+        let state = store.get_state("/new/x").unwrap();
+        assert_eq!(state.revision, 77);
+        assert_eq!(state.origin.as_deref(), Some("pod-b"));
+    }
+
+    #[test]
+    fn poll_sync_merge_honors_the_cache_cap_for_a_new_param() {
+        let config = DefraStateConfig {
+            max_cache_size: Some(2),
+            ..Default::default()
+        };
+        let store = test_store_with_config(config);
+        set_int(&store, "/cap/a", 1);
+        set_int(&store, "/cap/b", 2);
+        merge_synced_param(
+            &store.cache,
+            Some(2),
+            "/cap/c".to_string(),
+            remote_row(3, 5, None),
+        );
+        assert_eq!(store.len(), 2, "one param evicted to make room");
+        assert_eq!(store.get("/cap/c"), Some(Value::Int(3)));
+    }
+
+    #[test]
+    fn concurrent_first_set_and_remote_apply_keep_the_higher_write() {
+        // A local first SET and a remote apply of the same absent address race
+        // from two threads. Whichever order they land in, the cache must end on
+        // the higher (revision, origin). Before the entry API was used, the
+        // later blind insert could replace the earlier write whatever its rank.
+        for round in 0..200 {
+            let (_now, store) = cluster_store("pod-a", 500);
+            let store = Arc::new(store);
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let address = format!("/race/{round}");
+
+            let local = {
+                let (store, barrier, address) =
+                    (Arc::clone(&store), Arc::clone(&barrier), address.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    set_int(&store, &address, 1)
+                })
+            };
+            let remote = {
+                let (store, barrier, address) =
+                    (Arc::clone(&store), Arc::clone(&barrier), address.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    // Far above the local clock, so it must win in any order.
+                    store.apply_remote(
+                        &address,
+                        Value::Int(2),
+                        1_000_000,
+                        Some("pod-b"),
+                        "remote",
+                        None,
+                    )
+                })
+            };
+            let local_rev = local.join().unwrap();
+            let remote_applied = remote.join().unwrap();
+
+            let state = store.get_state(&address).unwrap();
+            if remote_applied {
+                // Remote landed first or second; a later local write mints
+                // above it, an earlier one is replaced by it.
+                assert!(
+                    (state.revision == 1_000_000 && state.value == Value::Int(2))
+                        || (state.revision == 1_000_001 && local_rev == 1_000_001),
+                    "round {round}: unexpected state {state:?} (local rev {local_rev})"
+                );
+            } else {
+                // The local write saw the remote one and minted past it.
+                panic!("round {round}: a remote write above the local clock was dropped");
+            }
+        }
     }
 
     #[tokio::test]
