@@ -29,11 +29,11 @@ websocket = ["clasp-router/websocket"]
 quic = ["clasp-router/quic", "rustls-pemfile"]
 # Full protocol support
 #
-# `full` includes the cluster backends (`nats`, `defra-state`). They cost build
-# time and a few MB of binary, but stay dormant until selected at runtime with
-# --nats-url / --state-backend, so one artifact serves both a single node and a
-# cluster.
-full = ["websocket", "quic", "mqtt-server", "osc-server", "rendezvous", "journal", "caps", "registry", "rules", "federation", "metrics", "lens", "defra", "nats", "defra-state"]
+# `full` includes the cluster backends (`nats`, `defra-state`,
+# `presence-redis`). They cost build time and a few MB of binary, but stay
+# dormant until selected at runtime with --nats-url, --state-backend and
+# --redis-url, so one artifact serves both a single node and a cluster.
+full = ["websocket", "quic", "mqtt-server", "osc-server", "rendezvous", "journal", "caps", "registry", "rules", "federation", "metrics", "lens", "defra", "nats", "defra-state", "presence-redis"]
 # MQTT server adapter (accept MQTT clients)
 mqtt-server = ["clasp-router/mqtt-server"]
 # OSC server adapter (accept OSC clients)
@@ -60,6 +60,10 @@ lens = ["clasp-lens"]
 nats = ["clasp-router/nats", "dep:clasp-bus", "clasp-bus/nats"]
 # Durable parameter state in DefraDB (enables --state-backend defra)
 defra-state = ["clasp-router/defra-state"]
+# Session presence in Redis (enables --redis-url). Direct session-targeted
+# messages, such as P2P signals, then reach a session on another pod. Needs
+# the NATS bus, so it pulls in `nats`. The redis crate needs Rust 1.88+.
+presence-redis = ["nats", "dep:clasp-presence", "clasp-presence/redis"]
 
 [dependencies]
 # Published crates from crates.io
@@ -75,6 +79,7 @@ clasp-transport = { version = "4.5", features = ["websocket"], optional = true }
 clasp-lens = { version = "4.5", optional = true }
 clasp-journal-defra = { version = "4.5", optional = true }
 clasp-bus = { version = "4.5", optional = true }
+clasp-presence = { version = "4.5", optional = true }
 
 # Runtime
 tokio = { version = "1", features = ["full"] }
@@ -136,4 +141,5 @@ clasp-transport = { path = "../../crates/clasp-transport" }
 clasp-lens = { path = "../../crates/clasp-lens" }
 clasp-journal-defra = { path = "../../crates/clasp-journal-defra" }
 clasp-bus = { path = "../../crates/clasp-bus" }
+clasp-presence = { path = "../../crates/clasp-presence" }
 clasp-client = { path = "../../crates/clasp-client" }

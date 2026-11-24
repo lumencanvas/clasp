@@ -198,8 +198,24 @@ pub struct Cli {
     pub nats_require_tls: bool,
 
     // -- Presence --
-    // PRESENCE: the presence and session-routing flags (presence store URL,
-    // heartbeat TTL) go here once the presence backend is wired into the relay.
+
+    /// Redis URL for session presence (e.g. redis://redis:6379). Records which
+    /// pod each session is connected to, so a direct message to a session on
+    /// another pod (a P2P signal) is routed to that pod. Requires --nats-url
+    /// and the `presence-redis` feature. A URL can carry a password; prefer the
+    /// REDIS_URL environment variable over the command line.
+    #[arg(long = "redis-url", env = "REDIS_URL", hide_env_values = true)]
+    pub redis_url: Option<String>,
+
+    /// Presence entry lifetime in seconds. A pod that dies without cleaning up
+    /// stops being the owner of its sessions after this long.
+    #[arg(long = "presence-ttl", default_value = "30")]
+    pub presence_ttl: u64,
+
+    /// Presence heartbeat interval in seconds. Must be shorter than
+    /// --presence-ttl; half of it tolerates one missed beat.
+    #[arg(long = "presence-heartbeat", default_value = "15")]
+    pub presence_heartbeat: u64,
 
     // -- Capability Tokens --
 
@@ -376,7 +392,12 @@ pub struct RelayConfig {
     pub nats_require_tls: bool,
 
     // -- Presence --
-    // PRESENCE: presence and session-routing fields go here.
+    /// Redis URL. `Some` enables cross-pod session presence.
+    pub redis_url: Option<String>,
+    /// Presence entry lifetime, seconds.
+    pub presence_ttl: u64,
+    /// Presence heartbeat interval, seconds.
+    pub presence_heartbeat: u64,
 
     // -- Capability Tokens --
     pub trust_anchor: Vec<PathBuf>,
@@ -457,6 +478,9 @@ impl Default for RelayConfig {
             nats_creds: None,
             nats_tls_ca: None,
             nats_require_tls: false,
+            redis_url: None,
+            presence_ttl: 30,
+            presence_heartbeat: 15,
             trust_anchor: Vec::new(),
             cap_max_depth: 5,
             registry_db: None,
@@ -550,6 +574,9 @@ impl From<Cli> for RelayConfig {
             nats_creds: cli.nats_creds,
             nats_tls_ca: cli.nats_tls_ca,
             nats_require_tls: cli.nats_require_tls,
+            redis_url: cli.redis_url,
+            presence_ttl: cli.presence_ttl,
+            presence_heartbeat: cli.presence_heartbeat,
             trust_anchor: cli.trust_anchor,
             cap_max_depth: cli.cap_max_depth,
             registry_db: cli.registry_db,
@@ -607,6 +634,21 @@ impl RelayConfig {
             && (!methods.is_empty() || self.nats_tls_ca.is_some() || self.nats_require_tls)
         {
             return Err("--nats-* options were given without --nats-url".into());
+        }
+
+        if self.redis_url.is_some() {
+            if self.nats_url.is_none() {
+                return Err(
+                    "--redis-url needs --nats-url: presence routes direct messages over the signal bus"
+                        .into(),
+                );
+            }
+            if self.presence_heartbeat == 0 || self.presence_heartbeat >= self.presence_ttl {
+                return Err(format!(
+                    "--presence-heartbeat ({}s) must be above zero and below --presence-ttl ({}s)",
+                    self.presence_heartbeat, self.presence_ttl
+                ));
+            }
         }
 
         Ok(())
@@ -965,6 +1007,59 @@ mod tests {
         };
         let err = config.validate_cluster().unwrap_err();
         assert!(err.contains("redis"), "{err}");
+    }
+
+    #[test]
+    fn cli_parses_presence_flags() {
+        let cli = Cli::try_parse_from([
+            "clasp-relay",
+            "--nats-url",
+            "nats://nats:4222",
+            "--redis-url",
+            "redis://redis:6379",
+            "--presence-ttl",
+            "20",
+            "--presence-heartbeat",
+            "5",
+        ])
+        .unwrap();
+        let config = RelayConfig::from(cli);
+        assert_eq!(config.redis_url.as_deref(), Some("redis://redis:6379"));
+        assert_eq!(config.presence_ttl, 20);
+        assert_eq!(config.presence_heartbeat, 5);
+        config.validate_cluster().unwrap();
+    }
+
+    #[test]
+    fn presence_defaults_are_off_with_a_30s_ttl() {
+        let config = RelayConfig::default();
+        assert!(config.redis_url.is_none());
+        assert_eq!(config.presence_ttl, 30);
+        assert_eq!(config.presence_heartbeat, 15);
+    }
+
+    #[test]
+    fn validate_cluster_rejects_presence_without_a_bus() {
+        let config = RelayConfig {
+            redis_url: Some("redis://redis:6379".into()),
+            ..Default::default()
+        };
+        let err = config.validate_cluster().unwrap_err();
+        assert!(err.contains("--nats-url"), "{err}");
+    }
+
+    #[test]
+    fn validate_cluster_rejects_a_heartbeat_not_below_the_ttl() {
+        for heartbeat in [0, 30, 45] {
+            let config = RelayConfig {
+                nats_url: Some("nats://nats:4222".into()),
+                redis_url: Some("redis://redis:6379".into()),
+                presence_heartbeat: heartbeat,
+                ..Default::default()
+            };
+            let err = config.validate_cluster().unwrap_err();
+            assert!(err.contains("--presence-heartbeat"), "{heartbeat}: {err}");
+        }
     }
 
     #[test]

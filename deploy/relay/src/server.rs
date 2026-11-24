@@ -160,8 +160,30 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         }
     }
 
-    // PRESENCE: wire the presence store and session routing here, after the
-    // signal bus and with the same `pod_id`.
+    // Session presence if --redis-url is set. The router registers each
+    // session under its pod id, heartbeats them, and routes a direct message
+    // for a session on another pod to that pod's mailbox on the signal bus.
+    // validate_cluster already rejected --redis-url without --nats-url.
+    if let Some(ref redis_url) = config.redis_url {
+        #[cfg(feature = "presence-redis")]
+        {
+            let ttl = Duration::from_secs(config.presence_ttl);
+            let store = clasp_presence::RedisPresence::connect(redis_url, ttl)
+                .await
+                .map_err(|e| anyhow::anyhow!("{}", e))
+                .with_context(|| {
+                    format!("Failed to connect to Redis presence at {}", redact_url(redis_url))
+                })?;
+            router = router
+                .with_presence(Arc::new(store))
+                .with_presence_heartbeat(Duration::from_secs(config.presence_heartbeat));
+        }
+        #[cfg(not(feature = "presence-redis"))]
+        {
+            let _ = redis_url;
+            anyhow::bail!("Redis presence requires the 'presence-redis' feature. Rebuild with --features presence-redis");
+        }
+    }
 
     // Wire journal if configured
     #[cfg(feature = "journal")]
@@ -679,6 +701,18 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             nats_auth
         ),
         None => tracing::info!("Signal bus: in-process (single node; use --nats-url to cluster)"),
+    }
+    match config.redis_url {
+        Some(ref url) => tracing::info!(
+            "Presence: Redis at {} (ttl {}s, heartbeat {}s, cross-pod direct messages enabled)",
+            redact_url(url),
+            config.presence_ttl,
+            config.presence_heartbeat
+        ),
+        None if config.nats_url.is_some() => tracing::info!(
+            "Presence: none (direct messages reach sessions on this pod only; use --redis-url)"
+        ),
+        None => {}
     }
     if config.no_ttl {
         tracing::info!("TTL: disabled (unlimited parameter lifetime)");
