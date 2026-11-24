@@ -17,6 +17,7 @@
 //! on several subscriptions is forwarded to the router once.
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -121,18 +122,39 @@ fn is_first_copy(foreign: &Foreign, dedup: &Mutex<SignalDeduper>) -> bool {
     }
 }
 
-/// Turn a raw inbound NATS payload into a deliverable signal: loop prevention
-/// followed by duplicate suppression. Returns `None` for this pod's own
-/// echoes, malformed payloads, and copies already forwarded.
-#[cfg(test)]
-fn inbound_from(
+/// Handle one message read from a subscription: loop prevention, duplicate
+/// suppression, then hand-off to the router's inbound channel. This is the
+/// whole body of a reader task's loop, kept as a function so tests drive the
+/// same code the readers run.
+///
+/// Returns `Break` when the router has dropped the receiver, which means the
+/// bus is shutting down and the reader should stop.
+async fn forward(
     subject: String,
     payload: &[u8],
     my_origin: &str,
     dedup: &Mutex<SignalDeduper>,
-) -> Option<InboundSignal> {
-    let foreign = foreign_from(subject, payload, my_origin)?;
-    is_first_copy(&foreign, dedup).then_some(foreign.signal)
+    inbound_tx: &mpsc::Sender<InboundSignal>,
+) -> ControlFlow<()> {
+    let Some(foreign) = foreign_from(subject, payload, my_origin) else {
+        return ControlFlow::Continue(());
+    };
+    // Take a channel slot BEFORE consulting the deduper. The bounded wait
+    // applies backpressure; an error means the router dropped the receiver.
+    //
+    // The order matters. Once this reader marks the signal as seen, every
+    // other reader drops its copy, so this reader must be certain to deliver.
+    // With the slot already held, marking and sending happen with no await
+    // between them, and a reader aborted by `unsubscribe` (aborts land only
+    // at an await) cannot take a marked but undelivered signal down with it
+    // while another subscription still wanted that signal.
+    let Ok(slot) = inbound_tx.reserve().await else {
+        return ControlFlow::Break(());
+    };
+    if is_first_copy(&foreign, dedup) {
+        slot.send(foreign.signal);
+    }
+    ControlFlow::Continue(())
 }
 
 /// Minimum time between two slow-consumer warnings. A slow consumer produces
@@ -380,26 +402,16 @@ impl SignalBus for NatsSignalBus {
         let dedup = Arc::clone(&self.dedup);
         let handle = tokio::spawn(async move {
             while let Some(msg) = subscriber.next().await {
-                let Some(foreign) = foreign_from(msg.subject.to_string(), &msg.payload, &origin)
-                else {
-                    continue;
-                };
-                // Take a channel slot BEFORE consulting the deduper. The
-                // bounded wait applies backpressure; an error means the router
-                // dropped the receiver, so the bus is shutting down.
-                //
-                // The order matters. Once this reader marks the signal as
-                // seen, every other reader drops its copy, so this reader must
-                // be certain to deliver. With the slot already held, marking
-                // and sending happen with no await between them, and a reader
-                // aborted by `unsubscribe` (aborts land only at an await)
-                // cannot take a marked but undelivered signal down with it
-                // while another subscription still wanted that signal.
-                let Ok(slot) = inbound_tx.reserve().await else {
+                let step = forward(
+                    msg.subject.to_string(),
+                    &msg.payload,
+                    &origin,
+                    &dedup,
+                    &inbound_tx,
+                )
+                .await;
+                if step.is_break() {
                     break;
-                };
-                if is_first_copy(&foreign, &dedup) {
-                    slot.send(foreign.signal);
                 }
             }
         });
@@ -456,6 +468,27 @@ mod tests {
 
     fn dedup() -> Mutex<SignalDeduper> {
         Mutex::new(SignalDeduper::new())
+    }
+
+    /// Run one payload through [`forward`], the function the reader tasks
+    /// run, and return what it handed to the router, if anything.
+    fn inbound_from(
+        subject: String,
+        payload: &[u8],
+        my_origin: &str,
+        dedup: &Mutex<SignalDeduper>,
+    ) -> Option<InboundSignal> {
+        let (tx, mut rx) = mpsc::channel(1);
+        let step = block_on(forward(subject, payload, my_origin, dedup, &tx));
+        assert!(step.is_continue(), "the receiver is still open");
+        rx.try_recv().ok()
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
     }
 
     fn envelope(origin: &str, seq: u64, payload: &[u8]) -> Vec<u8> {
@@ -571,6 +604,82 @@ mod tests {
     #[test]
     fn inbound_drops_malformed() {
         assert!(inbound_from("clasp.a".into(), b"\xff\xff not msgpack", "me", &dedup()).is_none());
+    }
+
+    /// Two readers, as two overlapping subscriptions would have, each handed
+    /// a copy of the same signals and feeding one inbound channel: the router
+    /// gets each signal once.
+    #[tokio::test]
+    async fn two_readers_forward_each_signal_once() {
+        let d = dedup();
+        let (tx, mut rx) = mpsc::channel(16);
+        for seq in 1..=3u64 {
+            let bytes = envelope("other", seq, &[seq as u8]);
+            // The wildcard subscription's reader and the literal one's.
+            for _reader in 0..2 {
+                let step = forward("clasp.a.b".into(), &bytes, "me", &d, &tx).await;
+                assert!(step.is_continue());
+            }
+        }
+        let mut got = Vec::new();
+        while let Ok(signal) = rx.try_recv() {
+            got.push(signal.payload);
+        }
+        assert_eq!(got, vec![vec![1], vec![2], vec![3]]);
+    }
+
+    /// Once the router has dropped the receiver the reader is told to stop.
+    #[tokio::test]
+    async fn forward_breaks_when_the_receiver_is_gone() {
+        let d = dedup();
+        let (tx, rx) = mpsc::channel(1);
+        drop(rx);
+        let bytes = envelope("other", 1, b"sig");
+        let step = forward("clasp.a".into(), &bytes, "me", &d, &tx).await;
+        assert!(step.is_break());
+    }
+
+    /// A reader takes its channel slot before it marks a signal as seen. A
+    /// reader that is aborted (by `unsubscribe`) while waiting for a slot has
+    /// therefore not marked anything, and the other subscription's reader
+    /// still forwards its copy of the same signal.
+    #[tokio::test]
+    async fn aborted_reader_does_not_swallow_a_signal_another_reader_wants() {
+        let d = Arc::new(dedup());
+        let (tx, mut rx) = mpsc::channel(1);
+
+        // Fill the channel so the next reader has to wait for a slot.
+        let filler = envelope("other", 1, b"filler");
+        assert!(forward("clasp.a.b".into(), &filler, "me", &d, &tx)
+            .await
+            .is_continue());
+
+        let wanted = envelope("other", 2, b"wanted");
+        let first = {
+            let (d, tx, wanted) = (Arc::clone(&d), tx.clone(), wanted.clone());
+            tokio::spawn(async move { forward("clasp.a.b".into(), &wanted, "me", &d, &tx).await })
+        };
+        // Let the first reader run up to its wait for a slot, then abort it
+        // as `unsubscribe` would.
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            !first.is_finished(),
+            "the reader should be waiting for a slot"
+        );
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+
+        // A slot frees, and the second subscription's reader gets its copy.
+        assert_eq!(rx.recv().await.unwrap().payload, b"filler".to_vec());
+        assert!(forward("clasp.a.b".into(), &wanted, "me", &d, &tx)
+            .await
+            .is_continue());
+        let got = rx
+            .try_recv()
+            .expect("the surviving reader must forward the signal");
+        assert_eq!(got.payload, b"wanted".to_vec());
     }
 
     #[test]
