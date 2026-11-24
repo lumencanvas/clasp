@@ -799,6 +799,18 @@ impl Router {
             return;
         }
 
+        // Cluster revisions, if a cross-pod signal bus is configured: local
+        // Param writes then mint wall-clock revisions stamped with this pod's
+        // id, so pods can order each other's writes. Resolved here, at serve
+        // time, so it reaches the state and the pod id the router ends up
+        // with, whatever order the builders ran in. A mode already set for
+        // this pod id is kept.
+        if self.bus_interest.is_active()
+            && self.state.cluster_origin().as_deref() != Some(self.pod_id.as_str())
+        {
+            self.state.enable_cluster_revisions(&self.pod_id);
+        }
+
         // Session cleanup, if a timeout is configured.
         if self.config.session_timeout > 0 {
             self.start_session_cleanup_task();
