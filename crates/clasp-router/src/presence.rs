@@ -125,6 +125,11 @@ impl SessionPresence {
         self.store.heartbeat(session_ids, &self.pod_id).await
     }
 
+    /// Which pod owns `session_id`, if any.
+    pub(crate) async fn find_pod(&self, session_id: &str) -> PresenceResult<Option<String>> {
+        self.store.find_pod(session_id).await
+    }
+
     /// Subscribe this pod's mailbox subject on the bus, unless it already is.
     /// Returns whether the mailbox is subscribed afterwards.
     ///

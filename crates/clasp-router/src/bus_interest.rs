@@ -103,6 +103,14 @@ impl BusInterest {
         self.bus.subscribe(subject).await
     }
 
+    /// Publish an already-built payload to a raw bus subject. The counterpart
+    /// of [`subscribe_subject`](Self::subscribe_subject): the caller names the
+    /// subject, no address mapping is applied, and the error is returned so
+    /// the caller can tell its client the frame was not handed over.
+    pub(crate) async fn publish_subject(&self, subject: &str, payload: Bytes) -> BusResult<()> {
+        self.bus.publish(subject, payload).await
+    }
+
     /// Register cross-pod interest for the local subscription `(session,
     /// sub_id)` with `pattern`, subscribing on the bus for any subject not
     /// already covered.

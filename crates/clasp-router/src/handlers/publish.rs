@@ -1,5 +1,6 @@
 //! PUBLISH message handler -- broadcasts events to subscribers.
 
+use bytes::Bytes;
 use clasp_core::{codec, Action, ErrorMessage, Message, SecurityMode, SignalType};
 use tracing::{debug, warn};
 
@@ -92,10 +93,24 @@ pub(crate) async fn handle(
                 if let Some(target) = ctx.sessions.get(&target_session) {
                     let _ = target.send(bytes).await;
                 } else {
-                    warn!("P2P signal target session not found: {}", target_session);
+                    // Not on this pod. In a cluster the target may be held by
+                    // another pod, which gets the exact frame a local target
+                    // would have been sent.
+                    let (code, message) =
+                        match forward_signal_to_owner(ctx, &target_session, bytes).await {
+                            RemoteSignal::Forwarded => return Some(MessageResult::None),
+                            RemoteSignal::NotFound => {
+                                warn!("P2P signal target session not found: {}", target_session);
+                                (404, format!("Target session not found: {}", target_session))
+                            }
+                            RemoteSignal::Unavailable => (
+                                501,
+                                format!("Target session could not be reached: {}", target_session),
+                            ),
+                        };
                     let error = Message::Error(ErrorMessage {
-                        code: 404,
-                        message: format!("Target session not found: {}", target_session),
+                        code,
+                        message,
                         address: Some(pub_msg.address.clone()),
                         correlation_id: None,
                     });
@@ -119,6 +134,19 @@ pub(crate) async fn handle(
                     pub_msg.signal.unwrap_or(SignalType::Event),
                     None,
                 );
+
+                // Cross-pod: an announce is how peers learn a session id, so
+                // it has to reach announce subscribers on every pod, exactly
+                // like an ordinary PUBLISH. The bus does not echo it back to
+                // this pod, and a receiving pod fans it out without publishing
+                // again, so it is delivered once per subscriber and cannot
+                // loop. Only the announce takes this route: a signal for one
+                // session never enters the address subject space (see
+                // `forward_signal_to_owner`). Skipped on the default
+                // in-process bus.
+                if ctx.bus_interest.is_active() {
+                    ctx.bus_interest.publish(&pub_msg.address, bytes).await;
+                }
             }
             return Some(MessageResult::None);
         }
@@ -225,4 +253,93 @@ pub(crate) async fn handle(
     }
 
     Some(MessageResult::None)
+}
+
+/// What became of a P2P signal whose target is not on this pod.
+enum RemoteSignal {
+    /// Handed to the bus for the pod that holds the target.
+    Forwarded,
+    /// No pod holds the target, as far as this pod can tell.
+    NotFound,
+    /// The lookup or the hand-over failed, so the target's state is unknown.
+    Unavailable,
+}
+
+/// Route a P2P signal to the pod that holds `target_session`.
+///
+/// Runs only after the caller's scope and write-validator checks passed and
+/// the local session map had no such session. Does nothing, and answers
+/// `NotFound`, unless cluster direct routing is active: a cross-pod bus AND a
+/// presence store. A single node therefore behaves exactly as before.
+///
+/// The frame travels inside a [`clasp_bus::DeliveryEnvelope`] on the owning
+/// pod's mailbox subject, and nowhere else. It is never published under the
+/// address subject space, so a client subscribed to `/clasp/p2p/signal/**` or
+/// `/**` on any pod cannot observe signals meant for another session.
+///
+/// Delivery is at most once. `Forwarded` means the bus accepted the frame,
+/// not that the target received it: if the owning pod crashed, its presence
+/// entries keep pointing at it until the store TTL runs out, and signals sent
+/// in that window are lost without an error. If the target disconnected on
+/// the way, the owning pod drops the frame and counts a miss. There is one
+/// hop only; the owning pod never forwards.
+async fn forward_signal_to_owner(
+    ctx: &HandlerContext<'_>,
+    target_session: &str,
+    frame: Bytes,
+) -> RemoteSignal {
+    if !ctx.presence.is_enabled() || !ctx.bus_interest.is_active() {
+        return RemoteSignal::NotFound;
+    }
+    // The envelope length field cannot carry a longer id, and no real
+    // session id comes near it.
+    if target_session.len() > clasp_bus::MAX_DELIVERY_TARGET_LEN {
+        return RemoteSignal::NotFound;
+    }
+    let owner = match ctx.presence.find_pod(target_session).await {
+        Ok(Some(owner)) => owner,
+        Ok(None) => return RemoteSignal::NotFound,
+        Err(e) => {
+            warn!(
+                "Presence lookup for P2P signal target {} failed: {}",
+                target_session, e
+            );
+            return RemoteSignal::Unavailable;
+        }
+    };
+    if owner == ctx.presence.pod_id() {
+        // The store says the session is here and the session map says it is
+        // not: the entry is stale (the session just ended, or its unregister
+        // failed). Publishing to our own mailbox would go nowhere.
+        debug!(
+            "Presence entry for {} points at this pod but the session is gone",
+            target_session
+        );
+        return RemoteSignal::NotFound;
+    }
+    let envelope = clasp_bus::DeliveryEnvelope {
+        target_session: target_session.to_string(),
+        frame,
+    };
+    let subject = clasp_bus::delivery_subject(&owner);
+    match ctx
+        .bus_interest
+        .publish_subject(&subject, envelope.encode())
+        .await
+    {
+        Ok(()) => {
+            debug!(
+                "P2P signal for {} forwarded to pod {}",
+                target_session, owner
+            );
+            RemoteSignal::Forwarded
+        }
+        Err(e) => {
+            warn!(
+                "Forwarding P2P signal for {} to pod {} failed: {}",
+                target_session, owner, e
+            );
+            RemoteSignal::Unavailable
+        }
+    }
 }
