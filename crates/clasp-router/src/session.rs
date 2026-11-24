@@ -117,6 +117,9 @@ pub struct Session {
     /// connection task that owns it stops, even if the peer never answers the
     /// transport close.
     evicted: tokio::sync::Notify,
+    /// When the idle sweep last sent this session a liveness probe. The probe
+    /// is unanswered for as long as `last_activity` is not later than this.
+    idle_probe: parking_lot::Mutex<Option<Instant>>,
     /// Whether this session is a federation peer (advertised "federation" feature in HELLO)
     #[cfg(feature = "federation")]
     federation_peer: bool,
@@ -195,6 +198,7 @@ impl Session {
             event_drops_in_window: AtomicU32::new(0),
             disconnect_initiated: AtomicBool::new(false),
             evicted: tokio::sync::Notify::new(),
+            idle_probe: parking_lot::Mutex::new(None),
             #[cfg(feature = "federation")]
             federation_peer: is_federation_peer,
             #[cfg(feature = "federation")]
@@ -339,6 +343,30 @@ impl Session {
     /// session's single connection task.
     pub(crate) async fn evicted(&self) {
         self.evicted.notified().await
+    }
+
+    /// Ask an idle client whether it is still there by sending it a PING.
+    ///
+    /// Unlike every other send this does not count as activity, or the probe
+    /// would itself make the session look alive. Any later activity (the
+    /// client's PONG, or anything else it sends) answers the probe.
+    pub(crate) fn send_idle_probe(&self) {
+        let Ok(ping) = clasp_core::codec::encode(&Message::Ping) else {
+            return;
+        };
+        *self.idle_probe.lock() = Some(Instant::now());
+        // A failed send leaves the probe unanswered, which is the right
+        // outcome for a connection that cannot be written to.
+        let _ = self.sender.try_send(ping);
+    }
+
+    /// Whether the idle sweep has probed this session and nothing has
+    /// happened on it since.
+    pub(crate) fn idle_probe_unanswered(&self) -> bool {
+        match *self.idle_probe.lock() {
+            Some(probed_at) => *self.last_activity.read() <= probed_at,
+            None => false,
+        }
     }
 
     /// Touch to update last activity

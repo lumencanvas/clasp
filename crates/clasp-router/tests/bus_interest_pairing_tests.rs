@@ -332,7 +332,8 @@ mod osc {
     /// sweep must not release interest held by a WebSocket client with the
     /// same pattern.
     ///
-    /// The sweep runs at most every 10 seconds, so this test takes that long.
+    /// The sweep runs at most every 10 seconds and evicts on the pass after
+    /// the one that probed the session, so this test takes about 20 seconds.
     #[tokio::test]
     async fn idle_sweep_of_osc_session_keeps_client_bus_interest() {
         let bus = Arc::new(RecordingBus::default());
@@ -427,7 +428,7 @@ mod osc {
 
         // Wait for the idle sweep to remove the OSC session.
         assert!(
-            eventually(Duration::from_secs(20), || router.session_count() == 1).await,
+            eventually(Duration::from_secs(35), || router.session_count() == 1).await,
             "idle sweep should remove the OSC session"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;

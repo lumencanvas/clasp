@@ -152,7 +152,7 @@ let osc_config = OscServerConfig {
 |-------|------|---------|-------------|
 | `name` | String | "CLASP Router" | Server name shown to clients |
 | `max_sessions` | usize | 1000 | Maximum concurrent connections |
-| `session_timeout` | u64 | 300 | Session timeout in seconds |
+| `session_timeout` | u64 | 300 | Idle time in seconds before the router checks a session is alive (0 = never). See [Idle sessions](#idle-sessions) |
 | `security_mode` | SecurityMode | Open | Authentication mode |
 | `max_subscriptions_per_session` | usize | 1000 | Max subscriptions per client |
 | `gesture_coalescing` | bool | true | Enable gesture move coalescing |
@@ -160,6 +160,23 @@ let osc_config = OscServerConfig {
 | `max_messages_per_second` | u32 | 1000 | Rate limit per client (0 = unlimited) |
 | `rate_limiting_enabled` | bool | true | Enable rate limiting |
 | `state_config` | RouterStateConfig | Default (1h TTL) | State store configuration |
+
+### Idle sessions
+
+A session is idle when nothing has been sent or received on it for
+`session_timeout` seconds. The router does not disconnect an idle session
+outright, because a client that is only quiet (a sensor that publishes every
+ten minutes, for example) is still a working client. Instead the idle sweep
+sends the session a `PING`. Any message from the client, including the `PONG`
+reply, keeps the session and its subscriptions. A session that is still silent
+at the next sweep receives `ERROR 502` and its connection is closed, so the
+client knows to reconnect.
+
+The sweep runs every `session_timeout / 4` seconds and no more often than
+every 10 seconds, so a dead connection is closed between one and two sweep
+intervals after it passes the timeout. Clients must answer `PING` with `PONG`
+to stay connected through long quiet periods. The Rust and JavaScript clients
+in this repository do.
 
 ### State Configuration (TTL)
 

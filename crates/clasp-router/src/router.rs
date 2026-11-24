@@ -1686,13 +1686,22 @@ async fn teardown_session(
     session
 }
 
-/// Evict every session that has been idle for longer than `timeout`: tear it
-/// down exactly as a disconnect would, then close its connection. Returns how
-/// many were evicted.
+/// One pass of the idle sweep over every session that has been idle for
+/// longer than `timeout`. Returns how many sessions were evicted.
 ///
-/// Closing matters. Without it the connection task keeps running with a
-/// session the router no longer routes to: the client stays connected but
-/// silently receives nothing, with no cue to reconnect.
+/// Idle is not the same as gone. A client that is quiet in both directions
+/// for longer than the timeout, such as a sensor that publishes every ten
+/// minutes, is still a working client. So the sweep asks before it evicts:
+/// the first pass that finds a session idle sends it a PING, and only a
+/// session that is still silent on a later pass is evicted. A client that
+/// answers (PONG, or anything else) keeps its session and its subscriptions.
+/// A session is therefore evicted one sweep interval after it passes the
+/// timeout, not at the timeout itself.
+///
+/// An evicted session is torn down exactly as a disconnect would, and then
+/// its connection is closed. Closing matters. Without it the connection task
+/// keeps running with a session the router no longer routes to: the client
+/// stays connected but silently receives nothing, with no cue to reconnect.
 async fn evict_idle_sessions(
     timeout: Duration,
     sessions: &DashMap<SessionId, Arc<Session>>,
@@ -1700,56 +1709,94 @@ async fn evict_idle_sessions(
     bus_interest: &crate::bus_interest::BusInterest,
     p2p_capabilities: &P2PCapabilities,
 ) -> usize {
-    let timed_out: Vec<SessionId> = sessions
-        .iter()
-        .filter(|entry| entry.value().idle_duration() > timeout)
-        .map(|entry| entry.key().clone())
-        .collect();
-
     let mut evicted = 0;
-    for session_id in timed_out {
-        // Re-check under the map lock: the session may have become active
-        // since the scan above, in which case it stays.
-        let Some((_, session)) =
-            sessions.remove_if(&session_id, |_, session| session.idle_duration() > timeout)
-        else {
-            continue;
-        };
-        info!(
-            "Session {} timed out after {:?} idle",
-            session_id,
-            session.idle_duration()
-        );
-        teardown_session(
+    for session_id in idle_sessions(timeout, sessions) {
+        if evict_if_still_idle(
             &session_id,
+            timeout,
             sessions,
             subscriptions,
             bus_interest,
             p2p_capabilities,
         )
-        .await;
-
-        // Tell the client why, without waiting on a peer that may be gone,
-        // then close. `evict` stops the connection task directly; the
-        // transport close alone would depend on the peer answering it, and an
-        // idle session is often one whose peer is no longer there.
-        let error = Message::Error(ErrorMessage {
-            code: 502,
-            message: format!(
-                "Session timed out after {} seconds idle. Reconnect to resume.",
-                timeout.as_secs()
-            ),
-            address: None,
-            correlation_id: None,
-        });
-        if let Ok(bytes) = codec::encode(&error) {
-            let _ = session.try_send(bytes);
+        .await
+        {
+            evicted += 1;
         }
-        session.evict();
-        let _ = session.close().await;
-        evicted += 1;
     }
     evicted
+}
+
+/// The sessions that have been idle for longer than `timeout` right now.
+fn idle_sessions(timeout: Duration, sessions: &DashMap<SessionId, Arc<Session>>) -> Vec<SessionId> {
+    sessions
+        .iter()
+        .filter(|entry| entry.value().idle_duration() > timeout)
+        .map(|entry| entry.key().clone())
+        .collect()
+}
+
+/// Handle one session the scan listed as idle. Evicts it and returns `true`
+/// if it is still idle and left an earlier probe unanswered. Otherwise the
+/// session stays, and if it is idle it is sent a probe for the next pass to
+/// judge.
+async fn evict_if_still_idle(
+    session_id: &SessionId,
+    timeout: Duration,
+    sessions: &DashMap<SessionId, Arc<Session>>,
+    subscriptions: &SubscriptionManager,
+    bus_interest: &crate::bus_interest::BusInterest,
+    p2p_capabilities: &P2PCapabilities,
+) -> bool {
+    // Re-check under the map lock: the session may have become active since
+    // the scan, in which case it stays.
+    let removed = sessions.remove_if(session_id, |_, session| {
+        session.idle_duration() > timeout && session.idle_probe_unanswered()
+    });
+    let Some((_, session)) = removed else {
+        let idle = sessions
+            .get(session_id)
+            .map(|entry| Arc::clone(entry.value()))
+            .filter(|session| session.idle_duration() > timeout);
+        if let Some(session) = idle {
+            debug!("Session {} is idle, probing before eviction", session_id);
+            session.send_idle_probe();
+        }
+        return false;
+    };
+    info!(
+        "Session {} timed out after {:?} idle",
+        session_id,
+        session.idle_duration()
+    );
+    teardown_session(
+        session_id,
+        sessions,
+        subscriptions,
+        bus_interest,
+        p2p_capabilities,
+    )
+    .await;
+
+    // Tell the client why, without waiting on a peer that may be gone, then
+    // close. `evict` stops the connection task directly; the transport close
+    // alone would depend on the peer answering it, and an idle session is
+    // often one whose peer is no longer there.
+    let error = Message::Error(ErrorMessage {
+        code: 502,
+        message: format!(
+            "Session timed out after {} seconds idle. Reconnect to resume.",
+            timeout.as_secs()
+        ),
+        address: None,
+        correlation_id: None,
+    });
+    if let Ok(bytes) = codec::encode(&error) {
+        let _ = session.try_send(bytes);
+    }
+    session.evict();
+    let _ = session.close().await;
+    true
 }
 
 /// Execute pending actions produced by the rules engine.
@@ -3191,6 +3238,14 @@ mod session_lifecycle_tests {
         let peer = Peer::connect(&router).await;
         populate(&router, &peer).await;
 
+        // The first pass only asks. Nothing is released yet.
+        assert_eq!(sweep(&router, Duration::ZERO).await, 0);
+        assert_eq!(pings_sent_to(&peer), 1);
+        assert_eq!(router.sessions.len(), 1);
+        assert_eq!(router.subscriptions.len(), 1);
+        assert!(!peer.inbound.is_closed());
+
+        // The peer stays silent, so the next pass evicts it.
         assert_eq!(sweep(&router, Duration::ZERO).await, 1);
 
         assert_eq!(router.sessions.len(), 0);
@@ -3263,6 +3318,11 @@ mod session_lifecycle_tests {
             .await;
         assert!(eventually(|| router.subscriptions.len() == 2).await);
 
+        // The idle session is probed on one pass and evicted on the next. The
+        // fresh one is neither probed nor evicted.
+        assert_eq!(sweep(&router, Duration::from_millis(250)).await, 0);
+        assert_eq!(pings_sent_to(&idle), 1);
+        assert_eq!(pings_sent_to(&fresh), 0);
         assert_eq!(sweep(&router, Duration::from_millis(250)).await, 1);
         assert_eq!(router.sessions.len(), 1);
         assert_eq!(router.subscriptions.len(), 1);
@@ -3289,10 +3349,106 @@ mod session_lifecycle_tests {
             "a received message did not refresh the session's activity"
         );
         assert_eq!(sweep(&router, Duration::from_millis(250)).await, 0);
+        assert_eq!(pings_sent_to(&peer), 0, "an active session is not probed");
+    }
+
+    fn pings_sent_to(peer: &Peer) -> usize {
+        peer.sent
+            .lock()
+            .iter()
+            .filter(|m| matches!(m, Message::Ping))
+            .count()
+    }
+
+    /// A client that is quiet in both directions for longer than the timeout
+    /// but is still there, such as a sensor that publishes every ten minutes,
+    /// must not be disconnected. The sweep asks before it evicts: it sends a
+    /// PING, and a client that answers keeps its session, its subscriptions,
+    /// and its next write.
+    #[tokio::test]
+    async fn idle_client_that_answers_the_probe_keeps_its_session() {
+        let (router, _bus) = router_with_active_bus();
+        let peer = Peer::connect(&router).await;
+        populate(&router, &peer).await;
+        let session = Arc::clone(router.sessions.iter().next().unwrap().value());
+
+        // Several sweep intervals pass with the client idle the whole time.
+        for round in 1..=3 {
+            assert_eq!(sweep(&router, Duration::ZERO).await, 0);
+            assert_eq!(pings_sent_to(&peer), round, "the sweep probes the client");
+            peer.send(Message::Pong).await;
+            assert!(
+                eventually(|| !session.idle_probe_unanswered()).await,
+                "the PONG did not count as an answer"
+            );
+        }
+
+        assert_eq!(router.sessions.len(), 1);
+        assert_eq!(router.subscriptions.len(), 1);
+        assert_eq!(router.bus_interest.registration_count().await, 1);
+        assert_eq!(router.p2p_capabilities.count(), 1);
+        assert!(!peer.inbound.is_closed());
+        assert!(!peer
+            .sent
+            .lock()
+            .iter()
+            .any(|m| matches!(m, Message::Error(e) if e.code == 502)));
+
+        // The write the client makes after its long silence is applied.
+        peer.send(Message::Set(clasp_core::SetMessage {
+            address: "/sensor/temp".to_string(),
+            value: clasp_core::Value::Int(7),
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        }))
+        .await;
+        assert!(
+            eventually(|| router.state.get("/sensor/temp") == Some(clasp_core::Value::Int(7)))
+                .await,
+            "the write after the idle gap was lost"
+        );
+    }
+
+    /// The sweep lists idle sessions first and removes them one by one. A
+    /// session that becomes active between the two steps must stay.
+    #[tokio::test]
+    async fn session_active_again_after_the_scan_is_kept() {
+        let (router, _bus) = router_with_active_bus();
+        let peer = Peer::connect(&router).await;
+        populate(&router, &peer).await;
+        let session = Arc::clone(router.sessions.iter().next().unwrap().value());
+
+        // Probed and silent: the next sweep would evict it.
+        assert_eq!(sweep(&router, Duration::ZERO).await, 0);
+        assert!(session.idle_probe_unanswered());
+        let listed = idle_sessions(Duration::ZERO, &router.sessions);
+        assert_eq!(listed, vec![session.id.clone()]);
+
+        // The client speaks after it was listed and before it is removed.
+        session.touch();
+
+        let evicted = evict_if_still_idle(
+            &listed[0],
+            Duration::ZERO,
+            &router.sessions,
+            &router.subscriptions,
+            &router.bus_interest,
+            &router.p2p_capabilities,
+        )
+        .await;
+        assert!(!evicted, "a session that became active was evicted");
+        assert_eq!(router.sessions.len(), 1);
+        assert_eq!(router.subscriptions.len(), 1);
+        assert!(!peer.inbound.is_closed());
     }
 
     /// Over a real WebSocket, an evicted client is told why and then sees the
-    /// connection close, and the router keeps serving new connections.
+    /// connection end, and the router keeps serving new connections. The
+    /// client cannot tell a close frame from a dropped socket here; that the
+    /// transport is closed is asserted by
+    /// `idle_sweep_releases_everything_and_ends_the_connection`.
     #[cfg(feature = "websocket")]
     #[tokio::test]
     async fn evicted_websocket_client_sees_error_then_close() {
@@ -3339,6 +3495,8 @@ mod session_lifecycle_tests {
         let (_sender, mut receiver) = connect(&url).await;
         assert_eq!(router.session_count(), 1);
 
+        // This raw client never answers the probe the first pass sends.
+        assert_eq!(sweep(&router, Duration::ZERO).await, 0);
         assert_eq!(sweep(&router, Duration::ZERO).await, 1);
 
         let (got_error, closed) = tokio::time::timeout(Duration::from_secs(2), async {
