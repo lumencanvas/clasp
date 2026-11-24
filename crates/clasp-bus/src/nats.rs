@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -134,6 +135,93 @@ fn inbound_from(
     is_first_copy(&foreign, dedup).then_some(foreign.signal)
 }
 
+/// Minimum time between two slow-consumer warnings. A slow consumer produces
+/// one event per dropped message, so an unthrottled log would flood exactly
+/// when the pod is already overloaded.
+const SLOW_CONSUMER_LOG_INTERVAL_MS: u64 = 5_000;
+
+/// Connection-event bookkeeping shared between the bus and the callback the
+/// NATS client runs for each connection event.
+struct ConnectionEvents {
+    /// Slow-consumer events seen since connect.
+    slow_consumer: AtomicU64,
+    /// When the last slow-consumer warning was logged, in milliseconds since
+    /// `started` plus one, so that zero means never.
+    last_slow_log_ms: AtomicU64,
+    /// The slow-consumer count at the last warning, to report how many events
+    /// each warning stands for.
+    slow_at_last_log: AtomicU64,
+    started: Instant,
+}
+
+impl ConnectionEvents {
+    fn new() -> Self {
+        Self {
+            slow_consumer: AtomicU64::new(0),
+            last_slow_log_ms: AtomicU64::new(0),
+            slow_at_last_log: AtomicU64::new(0),
+            started: Instant::now(),
+        }
+    }
+
+    /// Count one slow-consumer event. Returns `Some((total, since_last))` when
+    /// a warning is due: on the first event, and afterwards at most once per
+    /// [`SLOW_CONSUMER_LOG_INTERVAL_MS`]. `now_ms` is the time since `started`.
+    fn record_slow_consumer(&self, now_ms: u64) -> Option<(u64, u64)> {
+        let total = self.slow_consumer.fetch_add(1, Ordering::Relaxed) + 1;
+        let stamp = now_ms + 1;
+        let last = self.last_slow_log_ms.load(Ordering::Relaxed);
+        let due = last == 0 || stamp.saturating_sub(last) >= SLOW_CONSUMER_LOG_INTERVAL_MS;
+        if !due {
+            return None;
+        }
+        // Only one of several racing callers logs.
+        self.last_slow_log_ms
+            .compare_exchange(last, stamp, Ordering::Relaxed, Ordering::Relaxed)
+            .ok()?;
+        let previous = self.slow_at_last_log.swap(total, Ordering::Relaxed);
+        Some((total, total.saturating_sub(previous)))
+    }
+
+    /// Handle one connection event from the NATS client: count and log.
+    fn on_event(&self, origin: &str, event: async_nats::Event) {
+        use async_nats::Event;
+        match event {
+            Event::SlowConsumer(sid) => {
+                let now_ms = self.started.elapsed().as_millis() as u64;
+                if let Some((total, since_last)) = self.record_slow_consumer(now_ms) {
+                    tracing::warn!(
+                        pod = %origin,
+                        subscription = sid,
+                        total,
+                        since_last,
+                        "NATS slow consumer: this pod is not draining cross-pod signals fast \
+                         enough and the client is dropping them"
+                    );
+                }
+            }
+            Event::Disconnected => {
+                tracing::warn!(
+                    pod = %origin,
+                    "NATS disconnected; cross-pod signals are not delivered until it reconnects"
+                );
+            }
+            Event::Connected => tracing::info!(pod = %origin, "NATS connected"),
+            Event::LameDuckMode => {
+                tracing::warn!(pod = %origin, "NATS server entered lame duck mode")
+            }
+            Event::ServerError(err) => {
+                tracing::warn!(pod = %origin, "NATS server error: {err}")
+            }
+            Event::ClientError(err) => {
+                tracing::warn!(pod = %origin, "NATS client error: {err}")
+            }
+            Event::Draining => tracing::info!(pod = %origin, "NATS connection draining"),
+            Event::Closed => tracing::info!(pod = %origin, "NATS connection closed"),
+        }
+    }
+}
+
 /// NATS-backed signal bus. Created with [`NatsSignalBus::connect`], which also
 /// returns the inbound receiver the router drains to fan received signals out
 /// to local subscribers.
@@ -146,14 +234,25 @@ pub struct NatsSignalBus {
     /// Recently forwarded `(origin, seq)` pairs, shared by every reader task
     /// so a signal matching several subscriptions is forwarded once.
     dedup: Arc<Mutex<SignalDeduper>>,
+    /// Connection-event counters, shared with the client's event callback.
+    events: Arc<ConnectionEvents>,
     /// Per-subject reader task handles, aborted on `unsubscribe`/drop to release
     /// the underlying NATS subscription.
     subs: Mutex<HashMap<String, JoinHandle<()>>>,
 }
 
 impl NatsSignalBus {
-    /// Connect to NATS at `url`, tagging published signals with `origin` for
-    /// loop prevention. Returns the bus and the inbound receiver.
+    /// Connect to NATS at `url` with default client options, tagging
+    /// published signals with `origin` for loop prevention. Returns the bus
+    /// and the inbound receiver.
+    ///
+    /// `origin` is this pod's id. It must equal the pod id of the router the
+    /// bus is given to, and it must be unique per process start: peers key
+    /// duplicate suppression on it, and the sequence numbers a bus stamps
+    /// restart with the process.
+    ///
+    /// This connects without authentication or TLS. Use
+    /// [`connect_with_options`](Self::connect_with_options) to supply them.
     pub async fn connect(
         url: &str,
         origin: impl Into<String>,
@@ -168,19 +267,80 @@ impl NatsSignalBus {
         origin: impl Into<String>,
         inbound_capacity: usize,
     ) -> BusResult<(Self, mpsc::Receiver<InboundSignal>)> {
-        let client = async_nats::connect(url)
+        Self::connect_with_options(
+            url,
+            origin,
+            async_nats::ConnectOptions::new(),
+            inbound_capacity,
+        )
+        .await
+    }
+
+    /// Connect with caller-supplied NATS client options.
+    ///
+    /// This is how a deployment secures the pod-to-bus link: build an
+    /// `async_nats::ConnectOptions` (re-exported as `clasp_bus::async_nats`)
+    /// with the credentials and TLS settings the server requires, for example
+    /// `user_and_password`, `token`, `nkey`, `credentials_file`,
+    /// `require_tls`, `add_root_certificates`, and `name`, and pass it here.
+    /// [`DEFAULT_INBOUND_CAPACITY`](Self::DEFAULT_INBOUND_CAPACITY) is the
+    /// capacity `connect` uses.
+    ///
+    /// The bus installs its own `event_callback` on the options, to count
+    /// slow-consumer events (see
+    /// [`slow_consumer_events`](Self::slow_consumer_events)) and to log
+    /// slow consumers, disconnects and reconnects. The client holds a single
+    /// callback and does not expose one already set, so an `event_callback`
+    /// on the options passed in is replaced, not composed with.
+    pub async fn connect_with_options(
+        url: &str,
+        origin: impl Into<String>,
+        options: async_nats::ConnectOptions,
+        inbound_capacity: usize,
+    ) -> BusResult<(Self, mpsc::Receiver<InboundSignal>)> {
+        let origin = origin.into();
+        let events = Arc::new(ConnectionEvents::new());
+        let options = {
+            let events = Arc::clone(&events);
+            let origin = origin.clone();
+            options.event_callback(move |event| {
+                // Counting and logging are synchronous, so do them before the
+                // returned future rather than inside it.
+                events.on_event(&origin, event);
+                async {}
+            })
+        };
+        let client = options
+            .connect(url)
             .await
             .map_err(|e| BusError::Connection(e.to_string()))?;
         let (inbound_tx, inbound_rx) = mpsc::channel(inbound_capacity.max(1));
         let bus = Self {
             client,
-            origin: origin.into(),
+            origin,
             inbound_tx,
             next_seq: AtomicU64::new(1),
             dedup: Arc::new(Mutex::new(SignalDeduper::new())),
+            events,
             subs: Mutex::new(HashMap::new()),
         };
         Ok((bus, inbound_rx))
+    }
+
+    /// The inbound channel capacity [`connect`](Self::connect) uses.
+    pub const DEFAULT_INBOUND_CAPACITY: usize = DEFAULT_INBOUND_CAPACITY;
+
+    /// Number of slow-consumer events the NATS client has reported on this
+    /// connection since it was made.
+    ///
+    /// The client reports one each time it has to drop a message for a
+    /// subscription whose buffer is full, which happens when this pod's
+    /// inbound channel stays full because the router is not draining it. A
+    /// rising value means cross-pod signals are being lost on this pod. It is
+    /// a lower bound: the client's own event queue is bounded and sheds events
+    /// under heavy pressure.
+    pub fn slow_consumer_events(&self) -> u64 {
+        self.events.slow_consumer.load(Ordering::Relaxed)
     }
 }
 
@@ -413,6 +573,62 @@ mod tests {
         assert!(inbound_from("clasp.a".into(), b"\xff\xff not msgpack", "me", &dedup()).is_none());
     }
 
+    #[test]
+    fn slow_consumer_events_are_counted_and_warnings_throttled() {
+        let events = ConnectionEvents::new();
+        // The first event of a streak warns at once.
+        assert_eq!(events.record_slow_consumer(0), Some((1, 1)));
+        // A burst within the interval is counted but not logged.
+        for i in 0..99 {
+            assert_eq!(events.record_slow_consumer(1 + i), None);
+        }
+        assert_eq!(events.slow_consumer.load(Ordering::Relaxed), 100);
+        assert_eq!(
+            events.record_slow_consumer(SLOW_CONSUMER_LOG_INTERVAL_MS - 1),
+            None
+        );
+        // Once the interval has passed the next event warns again and reports
+        // how many events the warning stands for.
+        assert_eq!(
+            events.record_slow_consumer(SLOW_CONSUMER_LOG_INTERVAL_MS),
+            Some((102, 101))
+        );
+        assert_eq!(
+            events.record_slow_consumer(SLOW_CONSUMER_LOG_INTERVAL_MS + 1),
+            None
+        );
+        assert_eq!(
+            events.record_slow_consumer(3 * SLOW_CONSUMER_LOG_INTERVAL_MS),
+            Some((104, 2))
+        );
+    }
+
+    #[test]
+    fn connection_events_are_handled_without_panicking() {
+        let events = ConnectionEvents::new();
+        events.on_event("pod-a", async_nats::Event::Connected);
+        events.on_event("pod-a", async_nats::Event::Disconnected);
+        events.on_event("pod-a", async_nats::Event::LameDuckMode);
+        events.on_event("pod-a", async_nats::Event::Draining);
+        events.on_event("pod-a", async_nats::Event::Closed);
+        assert_eq!(events.slow_consumer.load(Ordering::Relaxed), 0);
+        events.on_event("pod-a", async_nats::Event::SlowConsumer(3));
+        events.on_event("pod-a", async_nats::Event::SlowConsumer(3));
+        assert_eq!(events.slow_consumer.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn connect_with_options_reports_connection_failure() {
+        // Nothing listens on port 1; the error must surface as a BusError and
+        // not hang, whatever options are supplied.
+        let options = async_nats::ConnectOptions::new()
+            .name("clasp-test")
+            .connection_timeout(std::time::Duration::from_millis(500));
+        let result =
+            NatsSignalBus::connect_with_options("nats://127.0.0.1:1", "pod-a", options, 8).await;
+        assert!(matches!(result, Err(BusError::Connection(_))));
+    }
+
     // -- Integration test (requires a running NATS server) ---------------------
 
     #[tokio::test]
@@ -512,6 +728,92 @@ mod tests {
         assert_eq!(
             got, expected,
             "each signal must arrive exactly once despite two matching subscriptions"
+        );
+    }
+
+    /// Caller-supplied options reach the client: a named connection works end
+    /// to end, and the default constructors still do.
+    #[tokio::test]
+    #[ignore = "requires a NATS server at nats://localhost:4222"]
+    async fn connect_with_options_delivers() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        let url = "nats://localhost:4222";
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let subject = format!("clasptest{nonce}x{}.opts", std::process::id());
+
+        let options = async_nats::ConnectOptions::new()
+            .name("clasp-bus-options-test")
+            // Replaced by the bus's own callback; must not break connecting.
+            .event_callback(|_| async {});
+        let (receiver, mut rx) = NatsSignalBus::connect_with_options(url, "opts-rx", options, 16)
+            .await
+            .unwrap();
+        let (publisher, _rx_pub) = NatsSignalBus::connect(url, "opts-tx").await.unwrap();
+
+        receiver.subscribe(&subject).await.unwrap();
+        receiver.client.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        publisher
+            .publish(&subject, Bytes::from_static(b"hi"))
+            .await
+            .unwrap();
+        publisher.client.flush().await.unwrap();
+
+        let got = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("signal arrives")
+            .expect("channel open");
+        assert_eq!(got.payload, b"hi".to_vec());
+        assert_eq!(receiver.slow_consumer_events(), 0);
+    }
+
+    /// A pod that does not drain its inbound channel makes the NATS client
+    /// drop messages; the bus counts those slow-consumer events.
+    #[tokio::test]
+    #[ignore = "requires a NATS server at nats://localhost:4222"]
+    async fn slow_consumer_events_are_counted_against_real_nats() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        let url = "nats://localhost:4222";
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let subject = format!("clasptest{nonce}x{}.slow", std::process::id());
+
+        // A one-message client buffer and a one-signal inbound channel that
+        // the test never drains: the reader stalls on the second signal.
+        let options = async_nats::ConnectOptions::new().subscription_capacity(1);
+        let (receiver, _rx_never_drained) =
+            NatsSignalBus::connect_with_options(url, "slow-rx", options, 1)
+                .await
+                .unwrap();
+        let (publisher, _rx_pub) = NatsSignalBus::connect(url, "slow-tx").await.unwrap();
+
+        receiver.subscribe(&subject).await.unwrap();
+        receiver.client.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(receiver.slow_consumer_events(), 0);
+
+        for _ in 0..200 {
+            publisher
+                .publish(&subject, Bytes::from_static(b"flood"))
+                .await
+                .unwrap();
+        }
+        publisher.client.flush().await.unwrap();
+
+        let start = std::time::Instant::now();
+        while receiver.slow_consumer_events() == 0 && start.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            receiver.slow_consumer_events() > 0,
+            "a stalled pod should surface slow-consumer events"
         );
     }
 }

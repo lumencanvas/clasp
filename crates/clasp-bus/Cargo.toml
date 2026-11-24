@@ -16,6 +16,7 @@ nats = [
     "dep:rmp-serde",
     "dep:serde",
     "dep:futures",
+    "dep:tracing",
 ]
 
 [dependencies]
@@ -30,6 +31,9 @@ tokio = { workspace = true, optional = true, features = ["rt", "sync", "macros"]
 rmp-serde = { workspace = true, optional = true }
 serde = { workspace = true, optional = true, features = ["derive"] }
 futures = { workspace = true, optional = true }
+# Logging for NATS connection events (slow consumer, disconnect, reconnect).
+# Optional and pulled in by the nats feature only.
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "sync", "macros"] }

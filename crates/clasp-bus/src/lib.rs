@@ -18,6 +18,12 @@ pub mod dedup;
 pub mod nats;
 pub mod subject;
 
+/// The NATS client crate, re-exported so a caller can build the
+/// `async_nats::ConnectOptions` taken by
+/// [`NatsSignalBus::connect_with_options`] without a dependency of its own on
+/// a matching version.
+#[cfg(feature = "nats")]
+pub use async_nats;
 pub use bus::{BusError, BusResult, InboundSignal, LocalSignalBus, SignalBus};
 pub use dedup::{SignalDeduper, DEFAULT_DEDUP_MAX_ORIGINS, DEFAULT_DEDUP_WINDOW};
 #[cfg(feature = "nats")]
