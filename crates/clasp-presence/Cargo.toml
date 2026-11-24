@@ -13,11 +13,20 @@ default = []
 # this feature from their dev-dependencies only; the default build stays
 # dependency-free and WASM-compatible.
 conformance = ["dep:tokio"]
+# RedisPresence: presence in Redis 6.2+ or Valkey. Optional, so the default
+# build never compiles the redis crate. The redis crate (1.8) needs Rust 1.88,
+# which is newer than the workspace rust-version (1.75); only builds that
+# enable this feature need the newer toolchain.
+redis = ["dep:redis", "dep:tokio"]
+# rediss:// URLs for RedisPresence, through rustls with the platform's native
+# root certificates.
+redis-tls = ["redis", "redis/tokio-rustls-comp"]
 
 [dependencies]
 async-trait = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, optional = true, features = ["time"] }
+redis = { version = "1.8", default-features = false, features = ["tokio-comp", "connection-manager", "script"], optional = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros", "time"] }
+tokio = { workspace = true, features = ["rt", "macros", "time", "net"] }

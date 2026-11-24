@@ -18,15 +18,30 @@
 //!
 //! The default build depends on `async-trait` and `thiserror` only and has no
 //! runtime dependency.
+//!
+//! # Cargo features
+//!
+//! - `conformance`: the shared conformance suite. Pulls in `tokio` (time).
+//! - `redis`: `RedisPresence`, a store backed by Redis 6.2 or newer, or by
+//!   Valkey. Pulls in the `redis` crate (1.8) and `tokio`. The `redis` crate
+//!   needs Rust 1.88, which is newer than the workspace `rust-version` of
+//!   1.75, so a build that enables this feature needs a 1.88 or newer
+//!   toolchain. The default build is not affected.
+//! - `redis-tls`: adds `rediss://` URL support to `RedisPresence` through
+//!   rustls with the platform's native root certificates.
 
 #[cfg(feature = "conformance")]
 pub mod conformance;
 pub mod memory;
+#[cfg(feature = "redis")]
+pub mod redis;
 pub mod store;
 
 use std::time::Duration;
 
 pub use memory::InMemoryPresence;
+#[cfg(feature = "redis")]
+pub use redis::RedisPresence;
 pub use store::{NoopPresence, PresenceError, PresenceResult, PresenceStore};
 
 /// Default lifetime of a presence entry that is not refreshed.
