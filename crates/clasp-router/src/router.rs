@@ -54,6 +54,7 @@ use crate::{
     gesture::GestureRegistry,
     handlers,
     p2p::P2PCapabilities,
+    presence::SessionPresence,
     session::{Session, SessionId},
     state::{RouterState, RouterStateConfig},
     subscription::SubscriptionManager,
@@ -406,6 +407,13 @@ pub struct Router {
     /// serve can pick the same receiver up again. Shared across
     /// `clone_internal`. `None` on the default in-process bus.
     bus_inbound: Option<BusInbound>,
+    /// Session presence: the store recording which pod owns each session,
+    /// this pod's mailbox subscription state and the direct-delivery miss
+    /// counter. Defaults to the no-op store, which disables all of it.
+    /// Shared across `clone_internal`.
+    presence: Arc<SessionPresence>,
+    /// How often the presence heartbeat refreshes this pod's sessions.
+    presence_heartbeat: Duration,
     /// Start-once guard and live count for the background maintenance tasks,
     /// shared across `clone_internal`.
     background: Arc<BackgroundTasks>,
@@ -428,10 +436,12 @@ impl Router {
         let state = Arc::new(RouterState::with_config(config.state_config.clone()));
 
         let (shutdown, _) = tokio::sync::watch::channel(false);
+        let pod_id = uuid::Uuid::new_v4().to_string();
+        let presence = Arc::new(SessionPresence::noop(&pod_id));
 
         Self {
             config,
-            pod_id: uuid::Uuid::new_v4().to_string(),
+            pod_id,
             sessions: Arc::new(DashMap::new()),
             subscriptions: Arc::new(SubscriptionManager::new()),
             state,
@@ -447,6 +457,8 @@ impl Router {
                 clasp_bus::LocalSignalBus::new(),
             ))),
             bus_inbound: None,
+            presence,
+            presence_heartbeat: clasp_presence::DEFAULT_HEARTBEAT_INTERVAL,
             background: Arc::new(BackgroundTasks::default()),
             #[cfg(feature = "rules")]
             rules_engine: None,
@@ -460,6 +472,8 @@ impl Router {
     /// per process start.
     pub fn with_pod_id(mut self, pod_id: impl Into<String>) -> Self {
         self.pod_id = pod_id.into();
+        // Presence entries and the mailbox subject carry the pod id.
+        self.presence = Arc::new(self.presence.with_pod_id(&self.pod_id));
         self
     }
 
@@ -547,6 +561,62 @@ impl Router {
         self.bus_interest = Arc::new(crate::bus_interest::BusInterest::new(bus));
         self.bus_inbound = Some(Arc::new(tokio::sync::Mutex::new(inbound)));
         self
+    }
+
+    /// Record this router's sessions in a shared presence store, so other
+    /// pods can find which pod holds a session.
+    ///
+    /// With a store configured the router claims each session it accepts
+    /// through HELLO under its [`pod_id`](Self::pod_id), refreshes all of them
+    /// from one heartbeat task (see
+    /// [`with_presence_heartbeat`](Self::with_presence_heartbeat)), and removes
+    /// each entry when its session ends. A session the store reports as owned
+    /// by another pod is evicted locally: the newest registration wins. MQTT
+    /// and OSC adapter sessions are not recorded.
+    ///
+    /// Cluster direct routing needs both this and a cross-pod bus
+    /// ([`with_signal_bus`](Self::with_signal_bus)). When both are set the
+    /// router subscribes its own mailbox subject at serve time, before it
+    /// accepts a connection, and a P2P signal for a session on another pod is
+    /// forwarded to that pod's mailbox instead of failing with 404. Delivery
+    /// is at most once: the forward is not acknowledged, so a signal sent to a
+    /// pod that has crashed is lost without an error until that pod's entries
+    /// pass the store TTL, after which the sender gets 404 again.
+    ///
+    /// Presence is advisory. A store error never drops a connection: it is
+    /// logged and the heartbeat tries again.
+    ///
+    /// This only stores the handle. Nothing is spawned and the store is not
+    /// called until the router is served. The default is
+    /// [`NoopPresence`](clasp_presence::NoopPresence), which turns all of the
+    /// above off.
+    pub fn with_presence(mut self, store: Arc<dyn clasp_presence::PresenceStore>) -> Self {
+        self.presence = Arc::new(SessionPresence::new(store, &self.pod_id));
+        self
+    }
+
+    /// Set how often the presence heartbeat refreshes this pod's sessions.
+    ///
+    /// Keep it at half the store TTL or less, so one missed heartbeat does not
+    /// expire a live session. The default is
+    /// [`DEFAULT_HEARTBEAT_INTERVAL`](clasp_presence::DEFAULT_HEARTBEAT_INTERVAL),
+    /// which pairs with the default TTL. A zero interval is raised to one
+    /// millisecond. Has no effect without
+    /// [`with_presence`](Self::with_presence).
+    pub fn with_presence_heartbeat(mut self, interval: Duration) -> Self {
+        self.presence_heartbeat = interval.max(Duration::from_millis(1));
+        self
+    }
+
+    /// How many direct frames arrived in this pod's mailbox for a session it
+    /// does not hold, since the router was built.
+    ///
+    /// A miss means the sender acted on presence that was out of date: the
+    /// target disconnected between the lookup and the delivery, or its entry
+    /// had not yet expired. The frame is dropped and never forwarded again. A
+    /// steady count is normal churn; a climbing one points at stale entries.
+    pub fn direct_delivery_misses(&self) -> u64 {
+        self.presence.direct_misses()
     }
 
     /// Create a router with a journal for state persistence.
@@ -660,6 +730,12 @@ impl Router {
         S::Sender: 'static,
         S::Receiver: 'static,
     {
+        // The mailbox has to exist before the first session is registered in
+        // the presence store, or a peer could look a session up and publish
+        // to a subject nobody receives yet. A no-op unless both a cross-pod
+        // bus and a presence store are configured.
+        self.presence.ensure_mailbox(&self.bus_interest).await;
+
         info!("Router accepting connections");
         *self.running.write() = true;
 
@@ -740,6 +816,69 @@ impl Router {
         if let Some(ref inbound) = self.bus_inbound {
             self.start_bus_inbound_task(Arc::clone(inbound));
         }
+
+        // Presence heartbeat, if a presence store is configured.
+        if self.presence.is_enabled() {
+            self.start_presence_heartbeat_task();
+        }
+    }
+
+    /// Start the one task that keeps this pod's presence entries alive.
+    ///
+    /// Each tick it refreshes every HELLO session in a single store call. The
+    /// store answers with the sessions another pod has since registered, and
+    /// those are evicted here: the newest registration wins. A failed
+    /// heartbeat is logged once per failure streak and retried on the next
+    /// tick; the task only ends with the router.
+    fn start_presence_heartbeat_task(&self) {
+        let sessions = Arc::clone(&self.sessions);
+        let subscriptions = Arc::clone(&self.subscriptions);
+        let bus_interest = Arc::clone(&self.bus_interest);
+        let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
+        let presence = Arc::clone(&self.presence);
+        let running = Arc::clone(&self.running);
+        let period = self.presence_heartbeat;
+        let alive = BackgroundTaskGuard::new(&self.background);
+
+        let mut shutdown_rx = self.shutdown.subscribe();
+
+        tokio::spawn(async move {
+            let _alive = alive;
+            // Sessions are registered as they connect, so the first refresh
+            // is due one period from now.
+            let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut failing = false;
+
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => break,
+                    _ = ticker.tick() => {}
+                }
+
+                if !*running.read() {
+                    break;
+                }
+
+                // A store call that hangs must not hold the task past a
+                // shutdown, so the pass is abandoned when the router stops.
+                tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => break,
+                    _ = presence_heartbeat_pass(
+                        &presence,
+                        &sessions,
+                        &subscriptions,
+                        &bus_interest,
+                        &p2p_capabilities,
+                        &mut failing,
+                    ) => {}
+                }
+            }
+
+            debug!("Presence heartbeat task stopped");
+        });
     }
 
     /// Start the background task that fans signals received from the
@@ -753,6 +892,7 @@ impl Router {
         let state = Arc::clone(&self.state);
         let subscriptions = Arc::clone(&self.subscriptions);
         let sessions = Arc::clone(&self.sessions);
+        let presence = Arc::clone(&self.presence);
         let alive = BackgroundTaskGuard::new(&self.background);
 
         let mut shutdown_rx = self.shutdown.subscribe();
@@ -801,8 +941,15 @@ impl Router {
                 // not poison, so carrying on after a caught panic is sound.
                 // This needs an unwinding build: with `panic = "abort"` the
                 // process ends at the panic instead.
+                //
+                // A mailbox subject carries a frame for one session and goes
+                // to that session only. It never reaches the address fan-out.
                 let delivered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    handlers::deliver_inbound(&signal, &state, &subscriptions, &sessions)
+                    if clasp_bus::is_delivery_subject(&signal.subject) {
+                        handlers::deliver_direct(&signal, &sessions, &presence)
+                    } else {
+                        handlers::deliver_inbound(&signal, &state, &subscriptions, &sessions)
+                    }
                 }));
                 if let Err(panic) = delivered {
                     let reason = panic
@@ -898,6 +1045,7 @@ impl Router {
         let subscriptions = Arc::clone(&self.subscriptions);
         let bus_interest = Arc::clone(&self.bus_interest);
         let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
+        let presence = Arc::clone(&self.presence);
         let running = Arc::clone(&self.running);
         let timeout_secs = self.config.session_timeout;
         let alive = BackgroundTaskGuard::new(&self.background);
@@ -927,6 +1075,7 @@ impl Router {
                     &subscriptions,
                     &bus_interest,
                     &p2p_capabilities,
+                    &presence,
                 )
                 .await;
             }
@@ -1050,6 +1199,9 @@ impl Router {
     /// so we need special handling.
     #[cfg(feature = "quic")]
     async fn serve_quic_transport(&self, server: QuicTransport) -> Result<()> {
+        // Mailbox before the first connection, as in `serve_on`.
+        self.presence.ensure_mailbox(&self.bus_interest).await;
+
         *self.running.write() = true;
 
         // A QUIC-only server needs the gesture flush and cleanup tasks too.
@@ -1312,6 +1464,8 @@ impl Router {
             transforms: self.transforms.clone(),
             bus_interest: Arc::clone(&self.bus_interest),
             bus_inbound: self.bus_inbound.clone(),
+            presence: Arc::clone(&self.presence),
+            presence_heartbeat: self.presence_heartbeat,
             background: Arc::clone(&self.background),
             #[cfg(feature = "rules")]
             rules_engine: self.rules_engine.clone(),
@@ -1347,6 +1501,7 @@ impl Router {
         let snapshot_filter = self.snapshot_filter.clone();
         let transforms = self.transforms.clone();
         let bus_interest = Arc::clone(&self.bus_interest);
+        let presence = Arc::clone(&self.presence);
         #[cfg(feature = "rules")]
         let rules_engine = self.rules_engine.clone();
 
@@ -1429,6 +1584,7 @@ impl Router {
                         snapshot_filter: &snapshot_filter,
                         transforms: &transforms,
                         bus_interest: &bus_interest,
+                        presence: &presence,
                         #[cfg(feature = "rules")]
                         rules_engine: &rules_engine,
                     };
@@ -1538,6 +1694,7 @@ impl Router {
                                         snapshot_filter: &snapshot_filter,
                                         transforms: &transforms,
                                         bus_interest: &bus_interest,
+                                        presence: &presence,
                                         #[cfg(feature = "rules")]
                                         rules_engine: &rules_engine,
                                     };
@@ -1621,6 +1778,7 @@ impl Router {
                     &subscriptions,
                     &bus_interest,
                     &p2p_capabilities,
+                    &presence,
                 )
                 .await;
                 #[cfg(feature = "metrics")]
@@ -1671,25 +1829,174 @@ impl Default for Router {
 
 /// Release everything the router holds for a session: its entry in the
 /// session map, its subscriptions, the cross-pod bus interest those
-/// registered, and its P2P capability. Returns the session if it was still in
-/// the map.
+/// registered, its P2P capability, and its presence entry. Returns the
+/// session if it was still in the map.
 ///
-/// This is the single teardown used by both the connection close path and the
-/// idle sweep, so the two cannot drift apart. It is idempotent: a connection
-/// whose session the sweep already evicted runs it again on exit and finds
-/// nothing left to release.
+/// This is the single teardown used by the connection close path, the idle
+/// sweep and the presence heartbeat, so they cannot drift apart. It is
+/// idempotent: a connection whose session was already evicted runs it again
+/// on exit and finds nothing left to release.
 async fn teardown_session(
     session_id: &SessionId,
     sessions: &DashMap<SessionId, Arc<Session>>,
     subscriptions: &SubscriptionManager,
     bus_interest: &crate::bus_interest::BusInterest,
     p2p_capabilities: &P2PCapabilities,
+    presence: &SessionPresence,
 ) -> Option<Arc<Session>> {
     let session = sessions.remove(session_id).map(|(_, session)| session);
     subscriptions.remove_session(session_id);
     bus_interest.remove_session(session_id).await;
     p2p_capabilities.unregister(session_id);
+    if let Some(ref session) = session {
+        release_presence(session, presence).await;
+    }
     session
+}
+
+/// Remove a session's presence entry, once. The removal is fenced on this
+/// pod's id, so an entry another pod has taken over is left in place. A
+/// session that was never recorded (an adapter session, or any session when
+/// no store is configured) costs one flag test.
+async fn release_presence(session: &Session, presence: &SessionPresence) {
+    if session.take_presence_tracked() {
+        presence.unregister(&session.id).await;
+    }
+}
+
+/// Finish evicting a session whose teardown has already run: tell the client
+/// why without waiting on a peer that may be gone, stop its connection task,
+/// and close the transport. `evict` stops the task directly; the transport
+/// close alone would depend on the peer answering it.
+async fn close_evicted(session: &Session, code: u16, message: String) {
+    let error = Message::Error(ErrorMessage {
+        code,
+        message,
+        address: None,
+        correlation_id: None,
+    });
+    if let Ok(bytes) = codec::encode(&error) {
+        let _ = session.try_send(bytes);
+    }
+    session.evict();
+    let _ = session.close().await;
+}
+
+/// One presence heartbeat: refresh every recorded session in a single store
+/// call and act on the answer.
+///
+/// `failing` carries the failure streak across passes so an unreachable store
+/// produces one warning, not one per tick.
+async fn presence_heartbeat_pass(
+    presence: &SessionPresence,
+    sessions: &DashMap<SessionId, Arc<Session>>,
+    subscriptions: &SubscriptionManager,
+    bus_interest: &crate::bus_interest::BusInterest,
+    p2p_capabilities: &P2PCapabilities,
+    failing: &mut bool,
+) {
+    // The mailbox is subscribed at serve time. If that failed, keep trying
+    // here so the pod becomes reachable once the bus recovers. With the
+    // mailbox in place this is one uncontended lock.
+    presence.ensure_mailbox(bus_interest).await;
+
+    let session_ids: Vec<SessionId> = sessions
+        .iter()
+        .filter(|entry| entry.value().is_presence_tracked())
+        .map(|entry| entry.key().clone())
+        .collect();
+    if session_ids.is_empty() {
+        return;
+    }
+
+    let lost = match presence.heartbeat(&session_ids).await {
+        Ok(lost) => {
+            if *failing {
+                info!("Presence heartbeat recovered");
+                *failing = false;
+            }
+            lost
+        }
+        Err(e) => {
+            if *failing {
+                debug!("Presence heartbeat still failing: {}", e);
+            } else {
+                warn!(
+                    "Presence heartbeat for {} sessions failed, retrying every tick: {}",
+                    session_ids.len(),
+                    e
+                );
+                *failing = true;
+            }
+            return;
+        }
+    };
+
+    for session_id in &lost {
+        evict_lost_session(
+            session_id,
+            sessions,
+            subscriptions,
+            bus_interest,
+            p2p_capabilities,
+            presence,
+        )
+        .await;
+    }
+
+    // A session that ended after the snapshot was taken unregistered itself,
+    // and then this heartbeat put its entry back (an absent entry is
+    // re-created). Left alone that entry would point senders at this pod
+    // until the TTL ran out. The teardown removes the session from the map
+    // before it unregisters, so any snapshot id no longer in the map is such
+    // a candidate. The removal is fenced, so it cannot hurt another owner.
+    for session_id in &session_ids {
+        if !sessions.contains_key(session_id) && !lost.contains(session_id) {
+            presence.unregister(session_id).await;
+        }
+    }
+}
+
+/// Evict a session the presence store says another pod now owns. Returns
+/// whether a local session was evicted.
+///
+/// The teardown is the one the idle sweep uses. The presence entry belongs to
+/// the other pod now, so it is not unregistered.
+async fn evict_lost_session(
+    session_id: &SessionId,
+    sessions: &DashMap<SessionId, Arc<Session>>,
+    subscriptions: &SubscriptionManager,
+    bus_interest: &crate::bus_interest::BusInterest,
+    p2p_capabilities: &P2PCapabilities,
+    presence: &SessionPresence,
+) -> bool {
+    let Some((_, session)) = sessions.remove(session_id) else {
+        // Already gone: it disconnected while the heartbeat was in flight.
+        return false;
+    };
+    warn!(
+        "Session {} is registered to another pod; evicting it from pod {}",
+        session_id,
+        presence.pod_id()
+    );
+    // Not ours to remove any more.
+    session.take_presence_tracked();
+    teardown_session(
+        session_id,
+        sessions,
+        subscriptions,
+        bus_interest,
+        p2p_capabilities,
+        presence,
+    )
+    .await;
+    close_evicted(
+        &session,
+        501,
+        "Session is now registered on another node. Reconnect to resume.".to_string(),
+    )
+    .await;
+    true
 }
 
 /// One pass of the idle sweep over every session that has been idle for
@@ -1714,6 +2021,7 @@ async fn evict_idle_sessions(
     subscriptions: &SubscriptionManager,
     bus_interest: &crate::bus_interest::BusInterest,
     p2p_capabilities: &P2PCapabilities,
+    presence: &SessionPresence,
 ) -> usize {
     let mut evicted = 0;
     for session_id in idle_sessions(timeout, sessions) {
@@ -1724,6 +2032,7 @@ async fn evict_idle_sessions(
             subscriptions,
             bus_interest,
             p2p_capabilities,
+            presence,
         )
         .await
         {
@@ -1753,6 +2062,7 @@ async fn evict_if_still_idle(
     subscriptions: &SubscriptionManager,
     bus_interest: &crate::bus_interest::BusInterest,
     p2p_capabilities: &P2PCapabilities,
+    presence: &SessionPresence,
 ) -> bool {
     // Re-check under the map lock: the session may have become active since
     // the scan, in which case it stays.
@@ -1781,27 +2091,23 @@ async fn evict_if_still_idle(
         subscriptions,
         bus_interest,
         p2p_capabilities,
+        presence,
     )
     .await;
+    // The session left the map above, so the shared teardown did not see it.
+    release_presence(&session, presence).await;
 
-    // Tell the client why, without waiting on a peer that may be gone, then
-    // close. `evict` stops the connection task directly; the transport close
-    // alone would depend on the peer answering it, and an idle session is
-    // often one whose peer is no longer there.
-    let error = Message::Error(ErrorMessage {
-        code: 502,
-        message: format!(
+    // An idle session is often one whose peer is no longer there, so the
+    // close does not wait for the peer.
+    close_evicted(
+        &session,
+        502,
+        format!(
             "Session timed out after {} seconds idle. Reconnect to resume.",
             timeout.as_secs()
         ),
-        address: None,
-        correlation_id: None,
-    });
-    if let Ok(bytes) = codec::encode(&error) {
-        let _ = session.try_send(bytes);
-    }
-    session.evict();
-    let _ = session.close().await;
+    )
+    .await;
     true
 }
 
@@ -3231,6 +3537,7 @@ mod session_lifecycle_tests {
             &router.subscriptions,
             &router.bus_interest,
             &router.p2p_capabilities,
+            &router.presence,
         )
         .await
     }
@@ -3442,6 +3749,7 @@ mod session_lifecycle_tests {
             &router.subscriptions,
             &router.bus_interest,
             &router.p2p_capabilities,
+            &router.presence,
         )
         .await;
         assert!(!evicted, "a session that became active was evicted");

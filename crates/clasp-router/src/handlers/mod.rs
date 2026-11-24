@@ -61,6 +61,7 @@ pub(crate) struct HandlerContext<'a> {
     pub snapshot_filter: &'a Option<Arc<dyn SnapshotFilter>>,
     pub transforms: &'a Option<Arc<dyn SignalTransform>>,
     pub bus_interest: &'a Arc<crate::bus_interest::BusInterest>,
+    pub presence: &'a Arc<crate::presence::SessionPresence>,
     #[cfg(feature = "rules")]
     pub rules_engine: &'a Option<Arc<parking_lot::Mutex<RulesEngine>>>,
 }
@@ -440,6 +441,70 @@ pub(crate) fn broadcast_to_subscriber_list(
             );
         }
     }
+}
+
+/// Hand a frame that arrived in this pod's direct-delivery mailbox to the one
+/// session it is addressed to.
+///
+/// The sending pod looked the target up in the presence store and published
+/// a [`clasp_bus::DeliveryEnvelope`] to this pod's mailbox subject. The frame
+/// inside is written to the session as is, through the same drop-tracking
+/// send path a broadcast uses.
+///
+/// This is the end of the line for the frame. If the session is not here (the
+/// sender's presence answer was out of date, or the session disconnected on
+/// the way) the frame is dropped and counted. It is never forwarded again and
+/// never reaches the address fan-out, so no subscription can observe it. A
+/// payload that is not a valid envelope, or a frame on some other pod's
+/// mailbox subject, is dropped the same way.
+pub(crate) fn deliver_direct(
+    signal: &clasp_bus::InboundSignal,
+    sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
+    presence: &crate::presence::SessionPresence,
+) {
+    if !presence.is_enabled() || signal.subject != presence.mailbox_subject() {
+        debug!(
+            subject = %signal.subject,
+            origin = %signal.origin,
+            "Dropping a direct frame that is not for this pod's mailbox"
+        );
+        return;
+    }
+    let envelope = match clasp_bus::DeliveryEnvelope::decode(&signal.payload) {
+        Ok(envelope) => envelope,
+        Err(e) => {
+            debug!(
+                origin = %signal.origin,
+                "Dropping a malformed direct-delivery envelope: {}", e
+            );
+            return;
+        }
+    };
+    if envelope.frame.is_empty() {
+        debug!(
+            origin = %signal.origin,
+            "Dropping a direct-delivery envelope with an empty frame"
+        );
+        return;
+    }
+    // Clone the handle out so the map shard is not held across the send.
+    let target = sessions
+        .get(&envelope.target_session)
+        .map(|entry| Arc::clone(entry.value()));
+    let Some(target) = target else {
+        presence.record_direct_miss(&envelope.target_session);
+        return;
+    };
+    // The envelope does not carry a signal type. Every direct frame today is
+    // a signalling Event, and Event has the right overflow policy for one:
+    // reject the new frame and count it, never evict or coalesce.
+    try_send_with_drop_tracking_sync(
+        &target,
+        envelope.frame,
+        &envelope.target_session,
+        clasp_core::SignalType::Event,
+        None,
+    );
 }
 
 /// Writer recorded for a Param applied from another pod. The bus SET broadcast

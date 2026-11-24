@@ -162,6 +162,15 @@ pub(crate) async fn handle(
         info!("Federation peer detected: {} ({})", hello.name, session_id);
     }
 
+    // Tell the cluster which pod holds this session. The mark is set before
+    // the store call so the heartbeat adopts the session even if this
+    // register fails, and so teardown removes the entry. Skipped entirely
+    // with the default no-op store.
+    if ctx.presence.is_enabled() {
+        new_session.track_presence();
+        ctx.presence.register(&session_id).await;
+    }
+
     let welcome = new_session.welcome_message(&ctx.config.name, &ctx.config.features);
     let response = codec::encode(&welcome).ok()?;
     let _ = ctx.sender.send(response).await;

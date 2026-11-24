@@ -39,7 +39,7 @@ use clasp_core::address::Address;
 use tokio::sync::Mutex;
 use tracing::warn;
 
-use clasp_bus::{publish_subject, subscribe_interest, SignalBus, DEFAULT_SUBJECT_ROOT};
+use clasp_bus::{publish_subject, subscribe_interest, BusResult, SignalBus, DEFAULT_SUBJECT_ROOT};
 
 use crate::SessionId;
 
@@ -90,6 +90,17 @@ impl BusInterest {
         if let Err(e) = self.bus.publish(&subject, encoded).await {
             warn!("Signal bus publish to {} failed: {}", address, e);
         }
+    }
+
+    /// Subscribe a raw bus subject, outside the interest reference counts.
+    ///
+    /// For subjects the pod itself owns and never releases, such as its
+    /// direct-delivery mailbox. Address-derived subjects must go through
+    /// [`add`](Self::add) so they are counted and released. The two cannot
+    /// collide: every address subject starts with the address root token and
+    /// a mailbox subject does not.
+    pub(crate) async fn subscribe_subject(&self, subject: &str) -> BusResult<()> {
+        self.bus.subscribe(subject).await
     }
 
     /// Register cross-pod interest for the local subscription `(session,
@@ -214,7 +225,7 @@ impl BusInterest {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use clasp_bus::{BusResult, LocalSignalBus};
+    use clasp_bus::LocalSignalBus;
     use std::sync::Mutex as StdMutex;
 
     /// A bus that records subscribe/unsubscribe calls so the refcount logic can

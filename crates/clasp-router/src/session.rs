@@ -117,6 +117,12 @@ pub struct Session {
     /// connection task that owns it stops, even if the peer never answers the
     /// transport close.
     evicted: tokio::sync::Notify,
+    /// Set for a session created by the HELLO path once the router has
+    /// claimed it in the presence store. The heartbeat refreshes only these
+    /// sessions, and teardown unregisters only these, so MQTT and OSC adapter
+    /// sessions (which are not addressable by session id from another pod)
+    /// never appear in the store.
+    presence_tracked: AtomicBool,
     /// When the idle sweep last sent this session a liveness probe. The probe
     /// is unanswered for as long as `last_activity` is not later than this.
     idle_probe: parking_lot::Mutex<Option<Instant>>,
@@ -198,6 +204,7 @@ impl Session {
             event_drops_in_window: AtomicU32::new(0),
             disconnect_initiated: AtomicBool::new(false),
             evicted: tokio::sync::Notify::new(),
+            presence_tracked: AtomicBool::new(false),
             idle_probe: parking_lot::Mutex::new(None),
             #[cfg(feature = "federation")]
             federation_peer: is_federation_peer,
@@ -343,6 +350,22 @@ impl Session {
     /// session's single connection task.
     pub(crate) async fn evicted(&self) {
         self.evicted.notified().await
+    }
+
+    /// Mark this session as one the router keeps in the presence store.
+    pub(crate) fn track_presence(&self) {
+        self.presence_tracked.store(true, Ordering::Relaxed);
+    }
+
+    /// Clear the presence mark and return whether it was set, so the entry
+    /// is unregistered by exactly one of the paths that can end a session.
+    pub(crate) fn take_presence_tracked(&self) -> bool {
+        self.presence_tracked.swap(false, Ordering::Relaxed)
+    }
+
+    /// Whether the router keeps this session in the presence store.
+    pub(crate) fn is_presence_tracked(&self) -> bool {
+        self.presence_tracked.load(Ordering::Relaxed)
     }
 
     /// Ask an idle client whether it is still there by sending it a PING.

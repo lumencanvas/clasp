@@ -48,6 +48,7 @@ nats = ["clasp-bus/nats"]
 clasp-core = { workspace = true }
 clasp-transport = { workspace = true }
 clasp-bus = { workspace = true }
+clasp-presence = { workspace = true }
 clasp-journal = { workspace = true, optional = true }
 clasp-rules = { workspace = true, optional = true }
 clasp-state-defra = { workspace = true, optional = true }

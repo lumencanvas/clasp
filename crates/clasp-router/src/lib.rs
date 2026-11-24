@@ -94,6 +94,7 @@ pub mod error;
 pub mod gesture;
 pub mod handlers;
 pub mod p2p;
+mod presence;
 pub mod router;
 pub mod session;
 pub mod state;
@@ -107,6 +108,7 @@ pub mod subscription;
 pub mod adapters;
 
 pub use clasp_bus::{InboundSignal, LocalSignalBus, SignalBus};
+pub use clasp_presence::{InMemoryPresence, NoopPresence, PresenceStore};
 #[cfg(feature = "defra-state")]
 pub use clasp_state_defra::DefraStateConfig;
 pub use error::{Result, RouterError};
