@@ -18,6 +18,18 @@
 //! count transition and the bus op atomic, so "first" always pairs with
 //! subscribe and "last" with unsubscribe in a consistent order. Subscribe and
 //! unsubscribe are cold-path (not per-message), so the global lock is fine.
+//!
+//! Every count is owned by the registration that took it. Interest is recorded
+//! per `(session, subscription id)` together with the exact subjects it
+//! incremented, and a release looks that record up instead of recomputing
+//! subjects from a pattern string. A release for a key that never registered is
+//! a no-op. This matters because the subscription trie and the session map are
+//! shared with paths that do not register interest (the MQTT and OSC adapters
+//! add subscriptions directly), and their sessions go through the same
+//! teardown and idle sweep as ordinary clients. If a release were keyed only by
+//! pattern, tearing down such a session would decrement a count held by an
+//! ordinary client with the same pattern and could unsubscribe a subject that
+//! client still needs.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,11 +41,24 @@ use tracing::warn;
 
 use clasp_bus::{publish_subject, subscribe_interest, SignalBus, DEFAULT_SUBJECT_ROOT};
 
+use crate::SessionId;
+
+/// Interest bookkeeping, guarded by one lock so a count transition and its bus
+/// call are atomic.
+#[derive(Default)]
+struct Interest {
+    /// Number of live registrations needing each bus subject.
+    counts: HashMap<String, usize>,
+    /// The subjects each registration incremented, by session then
+    /// subscription id. This is the only source for decrements.
+    registrations: HashMap<SessionId, HashMap<u32, Vec<String>>>,
+}
+
 /// Owns the signal bus and the per-subject interest reference counts.
 pub(crate) struct BusInterest {
     bus: Arc<dyn SignalBus>,
     root: String,
-    counts: Mutex<HashMap<String, usize>>,
+    interest: Mutex<Interest>,
 }
 
 impl BusInterest {
@@ -41,7 +66,7 @@ impl BusInterest {
         Self {
             bus,
             root: DEFAULT_SUBJECT_ROOT.to_string(),
-            counts: Mutex::new(HashMap::new()),
+            interest: Mutex::new(Interest::default()),
         }
     }
 
@@ -67,53 +92,109 @@ impl BusInterest {
         }
     }
 
-    /// Register cross-pod interest for a newly added local subscription
-    /// `pattern`, subscribing on the bus for any subject not already covered.
-    pub(crate) async fn add_pattern(&self, pattern: &str) {
+    /// Register cross-pod interest for the local subscription `(session,
+    /// sub_id)` with `pattern`, subscribing on the bus for any subject not
+    /// already covered.
+    ///
+    /// If that key already holds a registration (the session reused the
+    /// subscription id with a new pattern), the old one is released as part of
+    /// the same call, so the caller never has to pair a displaced subscription
+    /// by hand. The new subjects are taken before the old ones are released so
+    /// a subject common to both is never dropped and re-subscribed.
+    pub(crate) async fn add(&self, session: &SessionId, sub_id: u32, pattern: &str) {
         if !self.is_active() {
             return;
         }
-        let Ok(addr) = Address::parse(pattern) else {
-            return;
+        let subjects = match Address::parse(pattern) {
+            Ok(addr) => subscribe_interest(&self.root, &addr).subjects,
+            // Not a valid pattern: nothing to subscribe, but still release any
+            // registration it replaces.
+            Err(_) => Vec::new(),
         };
-        let subjects = subscribe_interest(&self.root, &addr).subjects;
-        let mut counts = self.counts.lock().await;
-        for subject in subjects {
-            let count = counts.entry(subject.clone()).or_insert(0);
+        let mut interest = self.interest.lock().await;
+        for subject in &subjects {
+            let count = interest.counts.entry(subject.clone()).or_insert(0);
             *count += 1;
             if *count == 1 {
-                if let Err(e) = self.bus.subscribe(&subject).await {
+                if let Err(e) = self.bus.subscribe(subject).await {
                     warn!("Signal bus subscribe to {} failed: {}", subject, e);
                 }
             }
         }
+        let displaced = if subjects.is_empty() {
+            interest
+                .registrations
+                .get_mut(session)
+                .and_then(|subs| subs.remove(&sub_id))
+        } else {
+            interest
+                .registrations
+                .entry(session.clone())
+                .or_default()
+                .insert(sub_id, subjects)
+        };
+        if let Some(old) = displaced {
+            self.release(&mut interest, old).await;
+        }
+        if interest
+            .registrations
+            .get(session)
+            .is_some_and(|subs| subs.is_empty())
+        {
+            interest.registrations.remove(session);
+        }
     }
 
-    /// Drop cross-pod interest for a removed local subscription `pattern`,
-    /// unsubscribing on the bus for any subject no longer needed.
-    pub(crate) async fn remove_pattern(&self, pattern: &str) {
+    /// Drop the cross-pod interest registered for `(session, sub_id)`,
+    /// unsubscribing on the bus for any subject no longer needed. Does nothing
+    /// if that key never registered.
+    pub(crate) async fn remove(&self, session: &SessionId, sub_id: u32) {
         if !self.is_active() {
             return;
         }
-        let Ok(addr) = Address::parse(pattern) else {
+        let mut interest = self.interest.lock().await;
+        let Some(subs) = interest.registrations.get_mut(session) else {
             return;
         };
-        let subjects = subscribe_interest(&self.root, &addr).subjects;
-        let mut counts = self.counts.lock().await;
+        let removed = subs.remove(&sub_id);
+        if subs.is_empty() {
+            interest.registrations.remove(session);
+        }
+        if let Some(subjects) = removed {
+            self.release(&mut interest, subjects).await;
+        }
+    }
+
+    /// Drop every registration held by `session` (disconnect, idle timeout).
+    /// Does nothing for a session that never registered, such as an MQTT or
+    /// OSC adapter session.
+    pub(crate) async fn remove_session(&self, session: &SessionId) {
+        if !self.is_active() {
+            return;
+        }
+        let mut interest = self.interest.lock().await;
+        let Some(subs) = interest.registrations.remove(session) else {
+            return;
+        };
+        for (_, subjects) in subs {
+            self.release(&mut interest, subjects).await;
+        }
+    }
+
+    /// Decrement the counts one registration took, unsubscribing subjects that
+    /// reach zero. Only ever called with subjects read back out of
+    /// `registrations`, so each count is present and positive.
+    async fn release(&self, interest: &mut Interest, subjects: Vec<String>) {
         for subject in subjects {
-            let last = match counts.get_mut(&subject) {
+            let last = match interest.counts.get_mut(&subject) {
                 Some(count) => {
-                    *count -= 1;
-                    if *count == 0 {
-                        counts.remove(&subject);
-                        true
-                    } else {
-                        false
-                    }
+                    *count = count.saturating_sub(1);
+                    *count == 0
                 }
                 None => false,
             };
             if last {
+                interest.counts.remove(&subject);
                 if let Err(e) = self.bus.unsubscribe(&subject).await {
                     warn!("Signal bus unsubscribe from {} failed: {}", subject, e);
                 }
@@ -156,6 +237,14 @@ mod tests {
         }
     }
 
+    fn sid(s: &str) -> SessionId {
+        s.to_string()
+    }
+
+    fn room() -> Vec<String> {
+        vec!["clasp.room.>".to_string(), "clasp.room".to_string()]
+    }
+
     #[tokio::test]
     async fn refcounts_subscribe_and_unsubscribe_per_subject() {
         let bus = Arc::new(RecordingBus::default());
@@ -163,14 +252,11 @@ mod tests {
 
         // First subscriber to /room/** subscribes its subjects on the bus.
         // /room/** maps to [clasp.room.>, clasp.room].
-        interest.add_pattern("/room/**").await;
-        assert_eq!(
-            *bus.subscribed.lock().unwrap(),
-            vec!["clasp.room.>".to_string(), "clasp.room".to_string()]
-        );
+        interest.add(&sid("a"), 1, "/room/**").await;
+        assert_eq!(*bus.subscribed.lock().unwrap(), room());
 
         // A second local subscriber to the same pattern must NOT re-subscribe.
-        interest.add_pattern("/room/**").await;
+        interest.add(&sid("b"), 1, "/room/**").await;
         assert_eq!(
             bus.subscribed.lock().unwrap().len(),
             2,
@@ -178,18 +264,15 @@ mod tests {
         );
 
         // Removing one of the two leaves the refcount positive: no unsubscribe.
-        interest.remove_pattern("/room/**").await;
+        interest.remove(&sid("a"), 1).await;
         assert!(
             bus.unsubscribed.lock().unwrap().is_empty(),
             "still one subscriber"
         );
 
         // Removing the last unsubscribes both subjects.
-        interest.remove_pattern("/room/**").await;
-        assert_eq!(
-            *bus.unsubscribed.lock().unwrap(),
-            vec!["clasp.room.>".to_string(), "clasp.room".to_string()]
-        );
+        interest.remove(&sid("b"), 1).await;
+        assert_eq!(*bus.unsubscribed.lock().unwrap(), room());
     }
 
     #[tokio::test]
@@ -197,23 +280,102 @@ mod tests {
         let bus = Arc::new(RecordingBus::default());
         let interest = BusInterest::new(bus.clone());
 
-        // Two different patterns that both map to the wildcard subject
-        // clasp.room.* (one segment): /room/* and /room/* again via a distinct
-        // local subscription. Use /room/* and /room/* -> same subject.
-        interest.add_pattern("/room/*").await; // -> clasp.room.*
-        interest.add_pattern("/room/*").await; // same subject, refcount 2
+        // Two subscriptions of one session that map to the same wildcard
+        // subject clasp.room.* share its refcount.
+        interest.add(&sid("a"), 1, "/room/*").await; // -> clasp.room.*
+        interest.add(&sid("a"), 2, "/room/*").await; // same subject, refcount 2
         assert_eq!(
             *bus.subscribed.lock().unwrap(),
             vec!["clasp.room.*".to_string()]
         );
 
-        interest.remove_pattern("/room/*").await;
+        interest.remove(&sid("a"), 1).await;
         assert!(bus.unsubscribed.lock().unwrap().is_empty());
-        interest.remove_pattern("/room/*").await;
+        interest.remove(&sid("a"), 2).await;
         assert_eq!(
             *bus.unsubscribed.lock().unwrap(),
             vec!["clasp.room.*".to_string()]
         );
+    }
+
+    /// The invariant behind the federation/MQTT/OSC fix: a release for a key
+    /// that never registered must not touch counts owned by someone else.
+    #[tokio::test]
+    async fn release_without_registration_is_a_no_op() {
+        let bus = Arc::new(RecordingBus::default());
+        let interest = BusInterest::new(bus.clone());
+
+        interest.add(&sid("client"), 1, "/room/**").await;
+
+        // A session that subscribed in the trie without registering interest
+        // (an adapter session) is torn down, by id and as a whole session.
+        interest.remove(&sid("adapter"), 1).await;
+        interest.remove_session(&sid("adapter")).await;
+        // The client's own id under a different subscription id, and a repeat
+        // of an already released registration, are no-ops too.
+        interest.remove(&sid("client"), 2).await;
+        assert!(bus.unsubscribed.lock().unwrap().is_empty());
+
+        interest.remove(&sid("client"), 1).await;
+        assert_eq!(*bus.unsubscribed.lock().unwrap(), room());
+        interest.remove(&sid("client"), 1).await;
+        interest.remove_session(&sid("client")).await;
+        assert_eq!(bus.unsubscribed.lock().unwrap().len(), 2, "released once");
+
+        // Nothing is left behind.
+        let state = interest.interest.lock().await;
+        assert!(state.counts.is_empty());
+        assert!(state.registrations.is_empty());
+    }
+
+    #[tokio::test]
+    async fn remove_session_releases_exactly_that_sessions_registrations() {
+        let bus = Arc::new(RecordingBus::default());
+        let interest = BusInterest::new(bus.clone());
+
+        interest.add(&sid("a"), 1, "/room/**").await;
+        interest.add(&sid("a"), 2, "/solo/x").await;
+        interest.add(&sid("b"), 1, "/room/**").await;
+
+        interest.remove_session(&sid("a")).await;
+        assert_eq!(
+            *bus.unsubscribed.lock().unwrap(),
+            vec!["clasp.solo.x".to_string()],
+            "/room/** is still held by b"
+        );
+
+        interest.remove_session(&sid("b")).await;
+        let mut unsubscribed = bus.unsubscribed.lock().unwrap().clone();
+        unsubscribed.sort();
+        assert_eq!(
+            unsubscribed,
+            vec![
+                "clasp.room".to_string(),
+                "clasp.room.>".to_string(),
+                "clasp.solo.x".to_string()
+            ]
+        );
+    }
+
+    /// Reusing a subscription id with a new pattern releases the old pattern.
+    /// Re-adding the same pattern must not drop and re-subscribe the subject.
+    #[tokio::test]
+    async fn re_adding_a_key_releases_the_registration_it_replaces() {
+        let bus = Arc::new(RecordingBus::default());
+        let interest = BusInterest::new(bus.clone());
+
+        interest.add(&sid("a"), 1, "/room/**").await;
+        interest.add(&sid("a"), 1, "/room/**").await;
+        assert_eq!(*bus.subscribed.lock().unwrap(), room());
+        assert!(bus.unsubscribed.lock().unwrap().is_empty());
+
+        interest.add(&sid("a"), 1, "/solo/x").await;
+        assert_eq!(*bus.unsubscribed.lock().unwrap(), room());
+
+        interest.remove(&sid("a"), 1).await;
+        let state = interest.interest.lock().await;
+        assert!(state.counts.is_empty());
+        assert!(state.registrations.is_empty());
     }
 
     #[tokio::test]
@@ -221,8 +383,10 @@ mod tests {
         let interest = BusInterest::new(Arc::new(LocalSignalBus::new()));
         assert!(!interest.is_active());
         // No panic, no work.
-        interest.add_pattern("/room/**").await;
-        interest.remove_pattern("/room/**").await;
+        interest.add(&sid("a"), 1, "/room/**").await;
+        interest.remove(&sid("a"), 1).await;
+        interest.remove_session(&sid("a")).await;
         interest.publish("/room/1", Bytes::from_static(b"x")).await;
+        assert!(interest.interest.lock().await.registrations.is_empty());
     }
 }

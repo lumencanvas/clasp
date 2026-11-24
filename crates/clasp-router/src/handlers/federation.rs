@@ -111,19 +111,22 @@ async fn handle_declare_namespaces(
         router_id, fed_msg.patterns
     );
 
-    // Clean up previous federation subscriptions if re-declaring.
+    // Federation subscriptions use ids 50000 + index. On a re-declare, ids that
+    // the new declaration reuses are replaced in place below (the trie and the
+    // bus interest both displace the prior entry under the same key), and ids
+    // past the end of the new list are removed here. Replacing in place rather
+    // than removing everything first means a namespace that is declared again
+    // unchanged keeps its bus subject subscribed throughout, with no window in
+    // which a cross-pod signal for it would be missed.
     // See pentest FED-08: Subscription Accumulation
-    let old_namespaces = session.federation_namespaces();
-    if !old_namespaces.is_empty() {
-        for i in 0..old_namespaces.len() {
-            let old_sub_id = 50000 + i as u32;
-            ctx.subscriptions.remove(&session.id, old_sub_id);
-            session.remove_subscription(old_sub_id);
-        }
+    let old_count = session.federation_namespaces().len();
+    for i in fed_msg.patterns.len()..old_count {
+        remove_federation_subscription(session, 50000 + i as u32, ctx).await;
+    }
+    if old_count > 0 {
         debug!(
-            "Federation: cleaned up {} old subscriptions for peer {}",
-            old_namespaces.len(),
-            router_id
+            "Federation: replacing {} old subscriptions for peer {}",
+            old_count, router_id
         );
     }
 
@@ -142,6 +145,11 @@ async fn handle_declare_namespaces(
             Ok(subscription) => {
                 ctx.subscriptions.add(subscription);
                 session.add_subscription(sub_id);
+                // Register cross-pod interest like a client SUBSCRIBE does, so
+                // the peer also receives signals that originate on other pods
+                // and so the release at re-declare and teardown is paired with
+                // a registration. Also releases whatever this id displaced.
+                ctx.bus_interest.add(&session.id, sub_id, pattern).await;
                 debug!(
                     "Federation: auto-subscribed peer {} to {}",
                     router_id, pattern
@@ -152,6 +160,8 @@ async fn handle_declare_namespaces(
                     "Federation: failed to create subscription for {}: {:?}",
                     pattern, e
                 );
+                // Nothing replaces this id, so drop whatever held it before.
+                remove_federation_subscription(session, sub_id, ctx).await;
             }
         }
     }
@@ -165,6 +175,18 @@ async fn handle_declare_namespaces(
     });
     let bytes = codec::encode(&ack).ok()?;
     Some(MessageResult::Send(bytes))
+}
+
+/// Remove one subscription of a federation peer from the trie, the session,
+/// and the cross-pod bus interest together.
+async fn remove_federation_subscription(
+    session: &Arc<crate::session::Session>,
+    sub_id: u32,
+    ctx: &HandlerContext<'_>,
+) {
+    ctx.subscriptions.remove(&session.id, sub_id);
+    session.remove_subscription(sub_id);
+    ctx.bus_interest.remove(&session.id, sub_id).await;
 }
 
 async fn handle_request_sync(

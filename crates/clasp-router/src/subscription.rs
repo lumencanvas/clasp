@@ -323,9 +323,7 @@ impl SubscriptionManager {
     /// If `(session_id, id)` already had a subscription, its stale trie entry is
     /// removed first (so the old pattern stops matching) and the displaced
     /// subscription is returned, so the caller can release any per-pattern state
-    /// it tracked for it (e.g. cross-pod bus interest). Without this, a client
-    /// re-using a subscription id with a new pattern would leave the old
-    /// pattern's bus interest pinned forever.
+    /// it tracked for it.
     pub fn add(&self, sub: Subscription) -> Option<Subscription> {
         let pattern_segments: Vec<String> = sub.pattern.address().segments().to_vec();
         let segments: Vec<&str> = pattern_segments.iter().map(|s| s.as_str()).collect();
@@ -376,8 +374,11 @@ impl SubscriptionManager {
         }
     }
 
-    /// Remove all subscriptions for a session, returning their patterns (used to
-    /// release the session's cross-pod bus interest).
+    /// Remove all subscriptions for a session, returning their patterns.
+    ///
+    /// The returned patterns must not be used to release cross-pod bus
+    /// interest: not every subscription registered any (adapter sessions do
+    /// not). Interest is released per session by `BusInterest::remove_session`.
     pub fn remove_session(&self, session_id: &SessionId) -> Vec<String> {
         let mut inner = self.inner.write();
         let patterns: Vec<String> = inner

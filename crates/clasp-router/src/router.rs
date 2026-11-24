@@ -711,9 +711,8 @@ impl Router {
                             id,
                             session.idle_duration()
                         );
-                        for pattern in subscriptions.remove_session(&id) {
-                            bus_interest.remove_pattern(&pattern).await;
-                        }
+                        subscriptions.remove_session(&id);
+                        bus_interest.remove_session(&id).await;
                     }
                 }
             }
@@ -1369,9 +1368,8 @@ impl Router {
                 if let Some(s) = session {
                     info!("Removing session {}", s.id);
                     sessions.remove(&s.id);
-                    for pattern in subscriptions.remove_session(&s.id) {
-                        bus_interest.remove_pattern(&pattern).await;
-                    }
+                    subscriptions.remove_session(&s.id);
+                    bus_interest.remove_session(&s.id).await;
                     p2p_capabilities.unregister(&s.id);
                     #[cfg(feature = "metrics")]
                     metrics::gauge!("clasp_sessions_active").decrement(1.0);
