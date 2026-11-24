@@ -108,20 +108,6 @@ fn foreign_from(subject: String, payload: &[u8], my_origin: &str) -> Option<Fore
     })
 }
 
-/// Whether a foreign signal should be forwarded to the router: true on the
-/// first sighting of its `(origin, seq)`, false for a copy that arrived on
-/// another matching subscription. A signal without a sequence number cannot be
-/// told apart from its copies and is always forwarded.
-fn is_first_copy(foreign: &Foreign, dedup: &Mutex<SignalDeduper>) -> bool {
-    match foreign.seq {
-        Some(seq) => dedup
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .first_sighting(&foreign.signal.origin, seq),
-        None => true,
-    }
-}
-
 /// Handle one message read from a subscription: loop prevention, duplicate
 /// suppression, then hand-off to the router's inbound channel. This is the
 /// whole body of a reader task's loop, kept as a function so tests drive the
@@ -144,16 +130,32 @@ async fn forward(
     //
     // The order matters. Once this reader marks the signal as seen, every
     // other reader drops its copy, so this reader must be certain to deliver.
-    // With the slot already held, marking and sending happen with no await
-    // between them, and a reader aborted by `unsubscribe` (aborts land only
-    // at an await) cannot take a marked but undelivered signal down with it
-    // while another subscription still wanted that signal.
+    // With the slot already held there is no await after the mark, and a
+    // reader aborted by `unsubscribe` (aborts land only at an await) cannot
+    // take a marked but undelivered signal down with it while another
+    // subscription still wanted that signal.
     let Ok(slot) = inbound_tx.reserve().await else {
         return ControlFlow::Break(());
     };
-    if is_first_copy(&foreign, dedup) {
+    // Mark and enqueue under one lock. Readers run in parallel on a
+    // multi-thread runtime; if the lock were released between the two, a
+    // reader could mark seq k and be preempted, and another reader would
+    // skip k as a duplicate and enqueue k+1 ahead of it, reordering one
+    // publisher's signals. `Permit::send` is synchronous and never blocks,
+    // so the lock is still not held across an await.
+    let mut seen = dedup
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // A signal without a sequence number cannot be told apart from its
+    // copies and is always forwarded.
+    let first_copy = match foreign.seq {
+        Some(seq) => seen.first_sighting(&foreign.signal.origin, seq),
+        None => true,
+    };
+    if first_copy {
         slot.send(foreign.signal);
     }
+    drop(seen);
     ControlFlow::Continue(())
 }
 
@@ -680,6 +682,74 @@ mod tests {
             .try_recv()
             .expect("the surviving reader must forward the signal");
         assert_eq!(got.payload, b"wanted".to_vec());
+    }
+
+    /// Readers on separate threads, as the reader tasks of overlapping
+    /// subscriptions are on a multi-thread runtime, each walk the same
+    /// in-order stream from one publisher. The router must receive the
+    /// signals in publish order. That holds only if marking a signal as seen
+    /// and putting it in the channel are one step: if a reader could mark
+    /// seq k and be preempted before sending it, the other reader would skip
+    /// k as a duplicate and send k+1 ahead of it.
+    ///
+    /// The race needs a preemption at one exact point, so this is a stress
+    /// test with more reader threads than a machine has cores to force
+    /// preemptions. It cannot fail on correct code, and on the split
+    /// mark-then-send it failed within three rounds on every run tried.
+    #[test]
+    fn concurrent_readers_keep_one_publishers_signals_in_order() {
+        const SIGNALS: u64 = 50_000;
+        const ROUNDS: usize = 3;
+        const READERS: usize = 16;
+
+        let envelopes: Arc<Vec<Vec<u8>>> = Arc::new(
+            (1..=SIGNALS)
+                .map(|seq| envelope("other", seq, &seq.to_le_bytes()))
+                .collect(),
+        );
+
+        for round in 0..ROUNDS {
+            // A window that holds every id, so a late copy is never
+            // forwarded again and mistaken for a reordering.
+            let d = Arc::new(Mutex::new(SignalDeduper::with_limits(
+                SIGNALS as usize + 1,
+                4,
+            )));
+            let (tx, mut rx) = mpsc::channel(DEFAULT_INBOUND_CAPACITY);
+            let readers: Vec<_> = (0..READERS)
+                .map(|_| {
+                    let (envelopes, d, tx) = (Arc::clone(&envelopes), Arc::clone(&d), tx.clone());
+                    std::thread::spawn(move || {
+                        block_on(async {
+                            for bytes in envelopes.iter() {
+                                let step = forward("clasp.a.b".into(), bytes, "me", &d, &tx).await;
+                                assert!(step.is_continue());
+                            }
+                        })
+                    })
+                })
+                .collect();
+            drop(tx);
+
+            let mut last = 0u64;
+            let mut received = 0u64;
+            while let Some(signal) = rx.blocking_recv() {
+                let seq = u64::from_le_bytes(signal.payload.as_slice().try_into().unwrap());
+                assert!(
+                    seq > last,
+                    "round {round}: seq {seq} was delivered after seq {last}"
+                );
+                last = seq;
+                received += 1;
+            }
+            for reader in readers {
+                reader.join().unwrap();
+            }
+            assert_eq!(
+                received, SIGNALS,
+                "round {round}: every signal arrives once"
+            );
+        }
     }
 
     #[test]
