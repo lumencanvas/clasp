@@ -24,14 +24,16 @@
 //! revision mode ([`ClusterRevisions`]): a local write mints
 //! `max(current_revision + 1, wall clock in microseconds)` and is stamped with
 //! the pod id as its origin. Both convergence paths (the bus `apply_remote` and
-//! the poll-sync merge) then use one rule: the higher `(revision, origin)`
-//! wins, comparing origins as strings only when the revisions are equal.
+//! the poll-sync merge) and the write-back to DefraDB then use one rule: the
+//! higher `(revision, origin)` wins, comparing origins as strings only when the
+//! revisions are equal.
 //!
 //! Guaranteed: once every pod has received a write, by the bus or by
 //! poll-sync, all of them hold the write with the highest `(revision, origin)`
 //! for that address. That includes a pod that had never held the address
 //! writing it after another pod wrote it many times, and two pods writing a new
-//! address at the same instant.
+//! address at the same instant. A pod holding a lower pair does not overwrite a
+//! higher durable row when it flushes.
 //!
 //! Not guaranteed:
 //! - A pod with no subscriber interest in an address receives no bus writes
@@ -42,9 +44,12 @@
 //! - Revisions follow wall clocks. If two pods' clocks differ by more than the
 //!   time between their writes, the pod with the faster clock wins even when
 //!   its write was made first. Keep pod clocks synchronized.
-//! - The write-back to DefraDB is an unconditional overwrite, so a pod holding
-//!   a lower pair can replace a higher durable row when it flushes (the last
-//!   flusher wins).
+//! - The durable write is a read followed by an update, not one atomic
+//!   compare-and-set, so two pods flushing the same address within one round
+//!   trip can still leave the lower write in DefraDB until the higher pod's
+//!   next flush of that address.
+//! - A single node without a bus stays on the plain 1, 2, 3 counter and its
+//!   write-back stays an unconditional overwrite.
 
 use std::time::Duration;
 

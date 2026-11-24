@@ -136,7 +136,9 @@ impl DefraStateStore {
     /// Switch cluster revision mode on: from now on a local write mints
     /// `max(current_revision + 1, wall clock in microseconds)` and is stamped
     /// with the node's origin id, instead of the plain 1, 2, 3 counter. See
-    /// [`ClusterRevisions`]. Off by default.
+    /// [`ClusterRevisions`]. Its origin also conditions the write-back: a
+    /// stamped write does not replace a durable row holding a higher
+    /// `(revision, origin)`. Off by default.
     pub fn set_cluster_revisions(&self, cluster: ClusterRevisions) {
         *self.cluster.write().unwrap_or_else(|e| e.into_inner()) = Some(cluster);
     }
@@ -746,17 +748,44 @@ fn current_timestamp() -> u64 {
         .unwrap_or(0)
 }
 
+/// Decide whether a queued write may replace the durable row for its address.
+///
+/// `stored` is the `(revision, origin)` of the row DefraDB holds, or `None`
+/// when there is no row. A write stamped with an origin (minted in cluster
+/// revision mode) replaces the row only when its `(revision, origin)` is not
+/// lower than the stored pair, so a pod holding an older value does not
+/// overwrite a newer one written by another pod. An equal pair is the same
+/// write and is allowed through (it refreshes access times and lock state).
+///
+/// A write with no origin comes from a node on the plain per-param counter,
+/// which has no cross-node meaning (a node restarted without preload counts
+/// from 1 again). It keeps the unconditional overwrite it always had.
+fn durable_write_wins(
+    stored: Option<(u64, Option<&str>)>,
+    new_revision: u64,
+    new_origin: Option<&str>,
+) -> bool {
+    match (stored, new_origin) {
+        (None, _) | (Some(_), None) => true,
+        (Some(stored), Some(_)) => (new_revision, new_origin) >= stored,
+    }
+}
+
 /// Upsert a param document in DefraDB.
 ///
-/// Queries for an existing doc by address, then creates or updates.
+/// Queries for an existing doc by address, then creates or updates. An update
+/// is skipped when [`durable_write_wins`] says the stored row is newer. The
+/// read and the update are two requests, not one atomic compare-and-set, so
+/// two nodes flushing the same address within one round trip can still leave
+/// the lower write stored until the higher node flushes that address again.
 async fn upsert_param(
     client: &DefraClient,
     address: &str,
     doc: &serde_json::Value,
 ) -> std::result::Result<(), DefraStateError> {
-    // Check for existing doc
+    // Check for existing doc, reading the revision and origin it holds
     let find_query = format!(
-        r#"{{ ClaspParam(filter: {{ address: {{ _eq: {addr} }} }}) {{ _docID }} }}"#,
+        r#"{{ ClaspParam(filter: {{ address: {{ _eq: {addr} }} }}) {{ _docID revision origin }} }}"#,
         addr = json!(address),
     );
 
@@ -765,13 +794,32 @@ async fn upsert_param(
         .await
         .map_err(|e| DefraStateError::GraphQL(e.to_string()))?;
 
-    if let Some(existing) = data
+    let existing_doc = data
         .get("ClaspParam")
         .and_then(|v| v.as_array())
-        .and_then(|arr| arr.first())
-        .and_then(|d| d.get("_docID"))
-        .and_then(|id| id.as_str())
+        .and_then(|arr| arr.first());
+
+    if let Some((existing_doc, existing)) =
+        existing_doc.and_then(|d| d.get("_docID").and_then(|id| id.as_str()).map(|id| (d, id)))
     {
+        let stored_revision = existing_doc["revision"].as_i64().unwrap_or(0).max(0) as u64;
+        let stored_origin = existing_doc["origin"].as_str().filter(|s| !s.is_empty());
+        let new_revision = doc["revision"].as_i64().unwrap_or(0).max(0) as u64;
+        let new_origin = doc["origin"].as_str().filter(|s| !s.is_empty());
+        if !durable_write_wins(
+            Some((stored_revision, stored_origin)),
+            new_revision,
+            new_origin,
+        ) {
+            trace!(
+                address = %address,
+                stored_revision,
+                new_revision,
+                "Skipped write-back: DefraDB holds a newer write"
+            );
+            return Ok(());
+        }
+
         // Update existing
         let update_query = format!(
             r#"mutation {{
@@ -1422,6 +1470,54 @@ mod tests {
                 panic!("round {round}: a remote write above the local clock was dropped");
             }
         }
+    }
+
+    #[test]
+    fn durable_write_decision() {
+        // No row yet: always write.
+        assert!(durable_write_wins(None, 1, None));
+        assert!(durable_write_wins(None, 500, Some("pod-a")));
+
+        // Higher revision replaces the row; lower does not.
+        assert!(durable_write_wins(
+            Some((500, Some("pod-b"))),
+            501,
+            Some("pod-a")
+        ));
+        assert!(!durable_write_wins(
+            Some((500, Some("pod-a"))),
+            499,
+            Some("pod-z")
+        ));
+
+        // Equal revision: the higher origin replaces the row, the lower does
+        // not, and the same write again is allowed through.
+        assert!(durable_write_wins(
+            Some((500, Some("pod-a"))),
+            500,
+            Some("pod-b")
+        ));
+        assert!(!durable_write_wins(
+            Some((500, Some("pod-b"))),
+            500,
+            Some("pod-a")
+        ));
+        assert!(durable_write_wins(
+            Some((500, Some("pod-a"))),
+            500,
+            Some("pod-a")
+        ));
+
+        // A stamped write over a row with no origin: revision decides, and at
+        // an equal revision the stamped write is higher.
+        assert!(durable_write_wins(Some((500, None)), 500, Some("pod-a")));
+        assert!(!durable_write_wins(Some((501, None)), 500, Some("pod-a")));
+
+        // A write with no origin (single node, plain counter) is never held
+        // back, even by a higher stored revision: a node restarted without
+        // preload counts from 1 again and must still persist.
+        assert!(durable_write_wins(Some((50, None)), 1, None));
+        assert!(durable_write_wins(Some((50, Some("pod-a"))), 1, None));
     }
 
     #[tokio::test]
