@@ -1062,6 +1062,10 @@ mod tests {
     }
 
     /// Multibyte segments after a leading slash are ordinary literal segments.
+    /// This pins behaviour that already held before the leading-character
+    /// fix. The regression tests for that panic are
+    /// `find_subscribers_does_not_panic_on_multibyte_first_char` and
+    /// `find_subscribers_without_leading_slash_keeps_first_char`.
     #[test]
     fn find_subscribers_matches_multibyte_segments() {
         let manager = SubscriptionManager::new();

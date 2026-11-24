@@ -237,6 +237,9 @@ mod tests {
         assert!(Address::parse("no/leading/slash").is_err());
     }
 
+    /// Pins existing behaviour: `parse` checks for the leading slash before it
+    /// slices, so it was already safe on a multibyte first character. This is
+    /// not a regression test for the `find_subscribers` panic.
     #[test]
     fn test_parse_multibyte_never_panics() {
         // No leading slash: rejected, not sliced.

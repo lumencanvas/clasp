@@ -910,8 +910,13 @@ mod tests {
         );
     }
 
-    /// Caller-supplied options reach the client: a named connection works end
-    /// to end, and the default constructors still do.
+    /// A bus built with `connect_with_options` connects and delivers end to
+    /// end, with an event callback already set on the options. This does not
+    /// show that the caller's options take effect: nothing here depends on
+    /// the connection name, and credentials and TLS are not exercised.
+    /// `slow_consumer_events_are_counted_against_real_nats` is the one test
+    /// that fails if the options are discarded, through its
+    /// `subscription_capacity(1)`.
     #[tokio::test]
     #[ignore = "requires a NATS server at nats://localhost:4222"]
     async fn connect_with_options_delivers() {
