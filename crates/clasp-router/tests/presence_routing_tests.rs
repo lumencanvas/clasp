@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use clasp_bus::{delivery_subject, DeliveryEnvelope};
 use clasp_client::Clasp;
-use clasp_core::{codec, HelloMessage, Message, Value};
+use clasp_core::{codec, HelloMessage, Message, PublishMessage, SignalType, Value};
 use clasp_presence::PresenceStore;
 use clasp_test_utils::{wait_for, ValueCollector, DEFAULT_CHECK_INTERVAL};
 use clasp_transport::websocket::{WebSocketReceiver, WebSocketSender};
@@ -891,6 +891,18 @@ async fn peer_learns_a_session_from_an_announce_and_signals_it() {
 /// forwarded the frame.
 #[tokio::test]
 async fn wildcard_subscribers_on_a_third_pod_cannot_observe_a_signal() {
+    no_eavesdropping(false).await;
+}
+
+/// The same, with the signal sent inside a BUNDLE. A bundled PUBLISH must
+/// take the signal route too, not the ordinary address route that every
+/// interested pod receives.
+#[tokio::test]
+async fn wildcard_subscribers_cannot_observe_a_bundled_signal() {
+    no_eavesdropping(true).await;
+}
+
+async fn no_eavesdropping(bundled: bool) {
     let cluster = Cluster::start(&["A", "B", "C"], Wiring::direct(LONG_TTL, HEARTBEAT)).await;
 
     let eavesdropper = connect(cluster.pod("B")).await;
@@ -925,7 +937,25 @@ async fn wildcard_subscribers_on_a_third_pod_cannot_observe_a_signal() {
 
     let target = target_on(&cluster, "C").await;
     let sender = connect(cluster.pod("A")).await;
-    signal(&sender, &target.session_id, "secret").await;
+    if bundled {
+        sender
+            .bundle(vec![Message::Publish(PublishMessage {
+                address: signal_address(&target.session_id),
+                signal: Some(SignalType::Event),
+                value: None,
+                payload: Some(Value::String("secret".into())),
+                samples: None,
+                rate: None,
+                id: None,
+                phase: None,
+                timestamp: None,
+                timeline: None,
+            })])
+            .await
+            .expect("bundle send failed");
+    } else {
+        signal(&sender, &target.session_id, "secret").await;
+    }
 
     assert!(
         target.received.wait_for_count(1, DEADLINE).await,

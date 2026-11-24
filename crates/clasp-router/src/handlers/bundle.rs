@@ -159,11 +159,25 @@ pub(crate) async fn handle(
     }
 
     for pub_msg in &validated_pubs {
+        let inner_msg = Message::Publish((*pub_msg).clone());
+
+        // A P2P signal or announce takes the same route as when it is sent on
+        // its own. Fanning a signal out by address would show it to every
+        // `/clasp/p2p/signal/**` or `/**` subscriber, on this pod and, through
+        // the bus, on every other pod. An error for the signal goes to the
+        // sender as it would for a standalone PUBLISH; the bundle is still
+        // acknowledged.
+        if let Some(result) = super::publish::handle_p2p(pub_msg, &inner_msg, ctx, session).await {
+            if let Some(MessageResult::Send(error)) = result {
+                let _ = ctx.sender.send(error).await;
+            }
+            continue;
+        }
+
         let subscribers = ctx
             .subscriptions
             .find_subscribers(&pub_msg.address, pub_msg.signal);
 
-        let inner_msg = Message::Publish((*pub_msg).clone());
         if let Ok(bytes) = codec::encode(&inner_msg) {
             broadcast_to_subscriber_list(
                 &bytes,

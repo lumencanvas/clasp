@@ -85,72 +85,9 @@ pub(crate) async fn handle(
         }
     }
 
-    // Check for P2P signaling addresses
-    match analyze_address(&pub_msg.address) {
-        P2PAddressType::Signal { target_session } => {
-            debug!("P2P signal from {} to {}", session.id, target_session);
-            if let Ok(bytes) = codec::encode(original_msg) {
-                if let Some(target) = ctx.sessions.get(&target_session) {
-                    let _ = target.send(bytes).await;
-                } else {
-                    // Not on this pod. In a cluster the target may be held by
-                    // another pod, which gets the exact frame a local target
-                    // would have been sent.
-                    let (code, message) =
-                        match forward_signal_to_owner(ctx, &target_session, bytes).await {
-                            RemoteSignal::Forwarded => return Some(MessageResult::None),
-                            RemoteSignal::NotFound => {
-                                warn!("P2P signal target session not found: {}", target_session);
-                                (404, format!("Target session not found: {}", target_session))
-                            }
-                            RemoteSignal::Unavailable => (
-                                501,
-                                format!("Target session could not be reached: {}", target_session),
-                            ),
-                        };
-                    let error = Message::Error(ErrorMessage {
-                        code,
-                        message,
-                        address: Some(pub_msg.address.clone()),
-                        correlation_id: None,
-                    });
-                    let bytes = codec::encode(&error).ok()?;
-                    return Some(MessageResult::Send(bytes));
-                }
-            }
-            return Some(MessageResult::None);
-        }
-        P2PAddressType::Announce => {
-            debug!("P2P announce from session {}", session.id);
-            ctx.p2p_capabilities.register(&session.id);
-
-            let subscribers = ctx.subscriptions.find_subscribers(&pub_msg.address, None);
-            if let Ok(bytes) = codec::encode(original_msg) {
-                broadcast_to_subscriber_list(
-                    &bytes,
-                    &subscribers,
-                    ctx.sessions,
-                    Some(&session.id),
-                    pub_msg.signal.unwrap_or(SignalType::Event),
-                    None,
-                );
-
-                // Cross-pod: an announce is how peers learn a session id, so
-                // it has to reach announce subscribers on every pod, exactly
-                // like an ordinary PUBLISH. The bus does not echo it back to
-                // this pod, and a receiving pod fans it out without publishing
-                // again, so it is delivered once per subscriber and cannot
-                // loop. Only the announce takes this route: a signal for one
-                // session never enters the address subject space (see
-                // `forward_signal_to_owner`). Skipped on the default
-                // in-process bus.
-                if ctx.bus_interest.is_active() {
-                    ctx.bus_interest.publish(&pub_msg.address, bytes).await;
-                }
-            }
-            return Some(MessageResult::None);
-        }
-        P2PAddressType::NotP2P => {}
+    // P2P signal and announce addresses take their own route.
+    if let Some(result) = handle_p2p(pub_msg, original_msg, ctx, session).await {
+        return result;
     }
 
     let signal_type = pub_msg.signal;
@@ -341,5 +278,87 @@ async fn forward_signal_to_owner(
             );
             RemoteSignal::Unavailable
         }
+    }
+}
+
+/// Route a PUBLISH to a P2P address. Returns `None` for any other address, so
+/// the caller carries on with the ordinary route, and otherwise the result to
+/// give the sender.
+///
+/// A signal goes to its one target session, on this pod or through its pod's
+/// mailbox, and never through the address space, where any subscriber to
+/// `/clasp/p2p/signal/**` or `/**` would see it. A BUNDLE routes its PUBLISHes
+/// through here too, for the same reason. The caller has already checked
+/// scope and write rules.
+pub(super) async fn handle_p2p(
+    pub_msg: &clasp_core::PublishMessage,
+    original_msg: &Message,
+    ctx: &HandlerContext<'_>,
+    session: &crate::session::Session,
+) -> Option<Option<MessageResult>> {
+    match analyze_address(&pub_msg.address) {
+        P2PAddressType::Signal { target_session } => {
+            debug!("P2P signal from {} to {}", session.id, target_session);
+            if let Ok(bytes) = codec::encode(original_msg) {
+                if let Some(target) = ctx.sessions.get(&target_session) {
+                    let _ = target.send(bytes).await;
+                } else {
+                    // Not on this pod. In a cluster the target may be held by
+                    // another pod, which gets the exact frame a local target
+                    // would have been sent.
+                    let (code, message) =
+                        match forward_signal_to_owner(ctx, &target_session, bytes).await {
+                            RemoteSignal::Forwarded => return Some(Some(MessageResult::None)),
+                            RemoteSignal::NotFound => {
+                                warn!("P2P signal target session not found: {}", target_session);
+                                (404, format!("Target session not found: {}", target_session))
+                            }
+                            RemoteSignal::Unavailable => (
+                                501,
+                                format!("Target session could not be reached: {}", target_session),
+                            ),
+                        };
+                    let error = Message::Error(ErrorMessage {
+                        code,
+                        message,
+                        address: Some(pub_msg.address.clone()),
+                        correlation_id: None,
+                    });
+                    return Some(codec::encode(&error).ok().map(MessageResult::Send));
+                }
+            }
+            Some(Some(MessageResult::None))
+        }
+        P2PAddressType::Announce => {
+            debug!("P2P announce from session {}", session.id);
+            ctx.p2p_capabilities.register(&session.id);
+
+            let subscribers = ctx.subscriptions.find_subscribers(&pub_msg.address, None);
+            if let Ok(bytes) = codec::encode(original_msg) {
+                broadcast_to_subscriber_list(
+                    &bytes,
+                    &subscribers,
+                    ctx.sessions,
+                    Some(&session.id),
+                    pub_msg.signal.unwrap_or(SignalType::Event),
+                    None,
+                );
+
+                // Cross-pod: an announce is how peers learn a session id, so
+                // it has to reach announce subscribers on every pod, exactly
+                // like an ordinary PUBLISH. The bus does not echo it back to
+                // this pod, and a receiving pod fans it out without publishing
+                // again, so it is delivered once per subscriber and cannot
+                // loop. Only the announce takes this route: a signal for one
+                // session never enters the address subject space (see
+                // `forward_signal_to_owner`). Skipped on the default
+                // in-process bus.
+                if ctx.bus_interest.is_active() {
+                    ctx.bus_interest.publish(&pub_msg.address, bytes).await;
+                }
+            }
+            Some(Some(MessageResult::None))
+        }
+        P2PAddressType::NotP2P => None,
     }
 }
