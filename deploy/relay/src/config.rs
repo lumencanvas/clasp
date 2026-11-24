@@ -143,6 +143,64 @@ pub struct Cli {
     #[arg(long = "defra-url")]
     pub defra_url: Option<String>,
 
+    /// Parameter state backend: memory (default) or defra.
+    /// `defra` stores parameter state durably in DefraDB at --defra-url so every
+    /// pod of a cluster reads and writes the same state. Requires the
+    /// `defra-state` feature.
+    #[arg(long = "state-backend", default_value = "memory")]
+    pub state_backend: String,
+
+    // -- Cluster --
+
+    /// Pod id: the identity of this relay process in a cluster.
+    /// Default: a unique id generated at every process start. When set (for
+    /// example to the Kubernetes pod name), a short random boot suffix is
+    /// appended, so the id in use is `<pod-id>-<8 hex chars>`. The suffix is
+    /// required for correctness: peers key signal-bus loop prevention and
+    /// duplicate suppression on the pod id, and presence fencing keys session
+    /// ownership on it, so a restarted pod that reused its previous id would be
+    /// mistaken for its dead predecessor and have its signals dropped.
+    #[arg(long = "pod-id", env = "POD_ID")]
+    pub pod_id: Option<String>,
+
+    /// NATS server URL (e.g. nats://nats:4222). Enables the cross-pod signal
+    /// bus: signals published on one relay reach subscribers on every relay
+    /// connected to the same NATS. Requires the `nats` feature. The bus is
+    /// trusted, so NATS must be reachable by relay pods only, never by clients.
+    #[arg(long = "nats-url", env = "NATS_URL")]
+    pub nats_url: Option<String>,
+
+    /// NATS username (requires --nats-password).
+    #[arg(long = "nats-user", env = "NATS_USER")]
+    pub nats_user: Option<String>,
+
+    /// NATS password (requires --nats-user). Command-line arguments are visible
+    /// in `ps`; prefer the NATS_PASSWORD environment variable.
+    #[arg(long = "nats-password", env = "NATS_PASSWORD", hide_env_values = true)]
+    pub nats_password: Option<String>,
+
+    /// NATS auth token. Command-line arguments are visible in `ps`; prefer the
+    /// NATS_TOKEN environment variable.
+    #[arg(long = "nats-token", env = "NATS_TOKEN", hide_env_values = true)]
+    pub nats_token: Option<String>,
+
+    /// NATS credentials file (.creds, JWT and NKey seed).
+    #[arg(long = "nats-creds", env = "NATS_CREDS")]
+    pub nats_creds: Option<PathBuf>,
+
+    /// PEM file with the CA certificate(s) that signed the NATS server
+    /// certificate, for a private CA.
+    #[arg(long = "nats-tls-ca")]
+    pub nats_tls_ca: Option<PathBuf>,
+
+    /// Refuse to talk to NATS without TLS.
+    #[arg(long = "nats-require-tls")]
+    pub nats_require_tls: bool,
+
+    // -- Presence --
+    // PRESENCE: the presence and session-routing flags (presence store URL,
+    // heartbeat TTL) go here once the presence backend is wired into the relay.
+
     // -- Capability Tokens --
 
     /// Trust anchor public key file(s) for capability tokens (32-byte Ed25519, repeatable)
@@ -224,7 +282,8 @@ pub struct Cli {
     pub health_port: Option<u16>,
 
     /// Graceful shutdown drain timeout in seconds (default: 30).
-    /// After receiving SIGTERM, the server waits this long before force-closing connections.
+    /// On SIGTERM or SIGINT the relay stops accepting, closes every session,
+    /// and exits as soon as they are gone. This is the upper bound on that wait.
     #[arg(long = "drain-timeout", default_value = "30")]
     pub drain_timeout: u64,
 }
@@ -300,6 +359,24 @@ pub struct RelayConfig {
     pub journal_memory: bool,
     pub journal_backend: String,
     pub defra_url: Option<String>,
+    /// Parameter state backend: `memory` or `defra`.
+    pub state_backend: String,
+
+    // -- Cluster --
+    /// Operator-chosen pod name. `None` generates one. Either way the id in
+    /// use gets a per-start suffix; see [`boot_pod_id`].
+    pub pod_id: Option<String>,
+    /// NATS URL. `Some` enables the cross-pod signal bus.
+    pub nats_url: Option<String>,
+    pub nats_user: Option<String>,
+    pub nats_password: Option<String>,
+    pub nats_token: Option<String>,
+    pub nats_creds: Option<PathBuf>,
+    pub nats_tls_ca: Option<PathBuf>,
+    pub nats_require_tls: bool,
+
+    // -- Presence --
+    // PRESENCE: presence and session-routing fields go here.
 
     // -- Capability Tokens --
     pub trust_anchor: Vec<PathBuf>,
@@ -371,6 +448,15 @@ impl Default for RelayConfig {
             journal_memory: false,
             journal_backend: "sqlite".into(),
             defra_url: None,
+            state_backend: "memory".into(),
+            pod_id: None,
+            nats_url: None,
+            nats_user: None,
+            nats_password: None,
+            nats_token: None,
+            nats_creds: None,
+            nats_tls_ca: None,
+            nats_require_tls: false,
             trust_anchor: Vec::new(),
             cap_max_depth: 5,
             registry_db: None,
@@ -455,6 +541,15 @@ impl From<Cli> for RelayConfig {
             journal_memory: cli.journal_memory,
             journal_backend: cli.journal_backend,
             defra_url: cli.defra_url,
+            state_backend: cli.state_backend,
+            pod_id: cli.pod_id,
+            nats_url: cli.nats_url,
+            nats_user: cli.nats_user,
+            nats_password: cli.nats_password,
+            nats_token: cli.nats_token,
+            nats_creds: cli.nats_creds,
+            nats_tls_ca: cli.nats_tls_ca,
+            nats_require_tls: cli.nats_require_tls,
             trust_anchor: cli.trust_anchor,
             cap_max_depth: cli.cap_max_depth,
             registry_db: cli.registry_db,
@@ -472,6 +567,67 @@ impl From<Cli> for RelayConfig {
             write_validator: None,
             snapshot_filter: None,
         }
+    }
+}
+
+impl RelayConfig {
+    /// Check the cluster flags for combinations that cannot work, before
+    /// anything connects. Returns a message naming the offending flags.
+    pub fn validate_cluster(&self) -> Result<(), String> {
+        match self.state_backend.as_str() {
+            "memory" | "defra" => {}
+            other => {
+                return Err(format!(
+                    "Unknown --state-backend '{}': expected 'memory' or 'defra'",
+                    other
+                ))
+            }
+        }
+
+        if self.nats_user.is_some() != self.nats_password.is_some() {
+            return Err("--nats-user and --nats-password must be given together".into());
+        }
+
+        let methods: Vec<&str> = [
+            self.nats_user.as_ref().map(|_| "--nats-user/--nats-password"),
+            self.nats_token.as_ref().map(|_| "--nats-token"),
+            self.nats_creds.as_ref().map(|_| "--nats-creds"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if methods.len() > 1 {
+            return Err(format!(
+                "Choose one NATS auth method, got: {}",
+                methods.join(", ")
+            ));
+        }
+
+        if self.nats_url.is_none()
+            && (!methods.is_empty() || self.nats_tls_ca.is_some() || self.nats_require_tls)
+        {
+            return Err("--nats-* options were given without --nats-url".into());
+        }
+
+        Ok(())
+    }
+}
+
+/// Build the pod id for this process start.
+///
+/// `base` is the operator's stable name for the pod (`--pod-id`), if any. The
+/// result always ends in a fresh random component, so two starts never share
+/// an id even when `base` is the same Kubernetes pod or StatefulSet name.
+/// Peers key bus loop prevention, duplicate suppression and presence fencing
+/// on the pod id, so a restarted process must not look like its predecessor.
+///
+/// Call this once per process and give the same string to the router and to
+/// the signal bus.
+pub fn boot_pod_id(base: Option<&str>) -> String {
+    let random = uuid::Uuid::new_v4().simple().to_string();
+    match base.map(str::trim).filter(|b| !b.is_empty()) {
+        Some(base) => format!("{}-{}", base, &random[..8]),
+        None => format!("relay-{}", &random[..16]),
     }
 }
 
@@ -709,5 +865,133 @@ mod tests {
         // --port is an alias for --ws-port
         let cli = Cli::parse_from(["clasp-relay", "--port", "9999"]);
         assert_eq!(cli.ws_port, 9999);
+    }
+
+    #[test]
+    fn config_defaults_cluster() {
+        let config = RelayConfig::default();
+        assert_eq!(config.state_backend, "memory");
+        assert!(config.pod_id.is_none());
+        assert!(config.nats_url.is_none());
+        assert!(config.nats_user.is_none());
+        assert!(config.nats_password.is_none());
+        assert!(config.nats_token.is_none());
+        assert!(config.nats_creds.is_none());
+        assert!(config.nats_tls_ca.is_none());
+        assert!(!config.nats_require_tls);
+        assert!(config.validate_cluster().is_ok());
+    }
+
+    #[test]
+    fn cli_parses_cluster_flags() {
+        let cli = Cli::parse_from([
+            "clasp-relay",
+            "--pod-id", "relay-0",
+            "--nats-url", "nats://nats:4222",
+            "--nats-user", "relay",
+            "--nats-password", "secret",
+            "--nats-tls-ca", "/etc/nats/ca.pem",
+            "--nats-require-tls",
+            "--state-backend", "defra",
+        ]);
+        let config = RelayConfig::from(cli);
+        assert_eq!(config.pod_id.as_deref(), Some("relay-0"));
+        assert_eq!(config.nats_url.as_deref(), Some("nats://nats:4222"));
+        assert_eq!(config.nats_user.as_deref(), Some("relay"));
+        assert_eq!(config.nats_password.as_deref(), Some("secret"));
+        assert_eq!(config.nats_tls_ca, Some(PathBuf::from("/etc/nats/ca.pem")));
+        assert!(config.nats_require_tls);
+        assert_eq!(config.state_backend, "defra");
+        assert!(config.validate_cluster().is_ok());
+    }
+
+    #[test]
+    fn cli_parses_nats_token_and_creds() {
+        let cli = Cli::parse_from([
+            "clasp-relay",
+            "--nats-url", "nats://nats:4222",
+            "--nats-token", "t0ken",
+        ]);
+        assert_eq!(cli.nats_token.as_deref(), Some("t0ken"));
+
+        let cli = Cli::parse_from([
+            "clasp-relay",
+            "--nats-url", "nats://nats:4222",
+            "--nats-creds", "/etc/nats/relay.creds",
+        ]);
+        assert_eq!(cli.nats_creds, Some(PathBuf::from("/etc/nats/relay.creds")));
+    }
+
+    #[test]
+    fn validate_cluster_rejects_user_without_password() {
+        let config = RelayConfig {
+            nats_url: Some("nats://nats:4222".into()),
+            nats_user: Some("relay".into()),
+            ..Default::default()
+        };
+        let err = config.validate_cluster().unwrap_err();
+        assert!(err.contains("--nats-password"), "{err}");
+    }
+
+    #[test]
+    fn validate_cluster_rejects_two_auth_methods() {
+        let config = RelayConfig {
+            nats_url: Some("nats://nats:4222".into()),
+            nats_token: Some("t".into()),
+            nats_creds: Some(PathBuf::from("/x.creds")),
+            ..Default::default()
+        };
+        let err = config.validate_cluster().unwrap_err();
+        assert!(err.contains("--nats-token") && err.contains("--nats-creds"), "{err}");
+    }
+
+    #[test]
+    fn validate_cluster_rejects_nats_options_without_url() {
+        for config in [
+            RelayConfig { nats_token: Some("t".into()), ..Default::default() },
+            RelayConfig { nats_require_tls: true, ..Default::default() },
+            RelayConfig { nats_tls_ca: Some(PathBuf::from("/ca.pem")), ..Default::default() },
+        ] {
+            let err = config.validate_cluster().unwrap_err();
+            assert!(err.contains("--nats-url"), "{err}");
+        }
+    }
+
+    #[test]
+    fn validate_cluster_rejects_unknown_state_backend() {
+        let config = RelayConfig {
+            state_backend: "redis".into(),
+            ..Default::default()
+        };
+        let err = config.validate_cluster().unwrap_err();
+        assert!(err.contains("redis"), "{err}");
+    }
+
+    #[test]
+    fn boot_pod_id_generated_is_unique_per_call() {
+        let a = boot_pod_id(None);
+        let b = boot_pod_id(None);
+        assert!(a.starts_with("relay-"));
+        assert_eq!(a.len(), "relay-".len() + 16);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn boot_pod_id_keeps_the_name_and_adds_a_boot_suffix() {
+        let a = boot_pod_id(Some("clasp-relay-0"));
+        let b = boot_pod_id(Some("clasp-relay-0"));
+        assert!(a.starts_with("clasp-relay-0-"), "{a}");
+        let suffix = &a["clasp-relay-0-".len()..];
+        assert_eq!(suffix.len(), 8);
+        assert!(suffix.chars().all(|c| c.is_ascii_hexdigit()));
+        // The same stable name must never yield the same id twice: a restarted
+        // pod has to look like a new pod to its peers.
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn boot_pod_id_treats_a_blank_name_as_unset() {
+        assert!(boot_pod_id(Some("")).starts_with("relay-"));
+        assert!(boot_pod_id(Some("  ")).starts_with("relay-"));
     }
 }

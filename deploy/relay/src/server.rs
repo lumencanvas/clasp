@@ -1,6 +1,6 @@
 //! Server orchestration: router setup, transport configuration, and main run loop.
 
-use crate::config::RelayConfig;
+use crate::config::{boot_pod_id, RelayConfig};
 use crate::cpsk::{write_secret_file, SharedValidator};
 
 use anyhow::{Context, Result};
@@ -35,6 +35,15 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             .context("Failed to install Prometheus metrics exporter")?;
         tracing::info!("Metrics: http://{}/metrics", metrics_addr);
     }
+
+    // Reject cluster flag combinations that cannot work before anything connects.
+    config.validate_cluster().map_err(anyhow::Error::msg)?;
+
+    // The pod id identifies this process start in a cluster. It is built once
+    // here and given to the router, the signal bus (as its origin) and, later,
+    // the presence store. All three must hold the same string.
+    let pod_id = boot_pod_id(config.pod_id.as_deref());
+    let nats_auth = nats_auth_label(&config);
 
     // Create state store configuration based on config flags
     let state_config = if config.no_ttl {
@@ -101,7 +110,58 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         state_config,
     };
 
-    let mut router = Router::new(router_config);
+    let mut router = Router::new(router_config).with_pod_id(pod_id.clone());
+
+    // Durable parameter state in DefraDB if selected. Every pod pointed at the
+    // same DefraDB then shares one parameter store.
+    if config.state_backend == "defra" {
+        #[cfg(feature = "defra-state")]
+        {
+            let defra_url = config
+                .defra_url
+                .as_deref()
+                .unwrap_or("http://localhost:9181");
+            router = router
+                .with_defra_state(defra_url, clasp_router::DefraStateConfig::default())
+                .await
+                .with_context(|| format!("Failed to open DefraDB state at {}", defra_url))?;
+            tracing::info!("State backend: DefraDB at {}", defra_url);
+        }
+        #[cfg(not(feature = "defra-state"))]
+        {
+            anyhow::bail!("DefraDB state backend requires the 'defra-state' feature. Rebuild with --features defra-state");
+        }
+    }
+
+    // Cross-pod signal bus if --nats-url is set. The bus origin is the router's
+    // pod id: peers use it to drop their own echoes and to suppress duplicates.
+    #[cfg(feature = "nats")]
+    let mut nats_bus: Option<Arc<clasp_bus::NatsSignalBus>> = None;
+    if let Some(ref nats_url) = config.nats_url {
+        #[cfg(feature = "nats")]
+        {
+            let options = nats_connect_options(&config, &pod_id).await?;
+            let (bus, inbound) = clasp_bus::NatsSignalBus::connect_with_options(
+                nats_url,
+                pod_id.clone(),
+                options,
+                clasp_bus::NatsSignalBus::DEFAULT_INBOUND_CAPACITY,
+            )
+            .await
+            .with_context(|| format!("Failed to connect to NATS at {}", redact_url(nats_url)))?;
+            let bus = Arc::new(bus);
+            router = router.with_signal_bus(Arc::clone(&bus) as Arc<dyn clasp_router::SignalBus>, inbound);
+            nats_bus = Some(bus);
+        }
+        #[cfg(not(feature = "nats"))]
+        {
+            let _ = nats_url;
+            anyhow::bail!("The NATS signal bus requires the 'nats' feature. Rebuild with --features nats");
+        }
+    }
+
+    // PRESENCE: wire the presence store and session routing here, after the
+    // signal bus and with the same `pod_id`.
 
     // Wire journal if configured
     #[cfg(feature = "journal")]
@@ -239,6 +299,17 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                 ac.snapshot_visibility.len()
             );
         }
+    }
+
+    // A local snapshot is per pod. In a cluster each pod would restore its own
+    // copy and the pods would start out disagreeing.
+    if config.persist.is_some() && config.nats_url.is_some() {
+        tracing::warn!(
+            "--persist is combined with --nats-url: every pod restores its own local snapshot, \
+             so pods can start with different values and revisions for the same address and \
+             stay diverged until each address is written again. For a cluster, drop --persist \
+             and use shared state (--state-backend defra) instead."
+        );
     }
 
     // Restore state from disk if --persist is set and file exists
@@ -600,6 +671,15 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         config.session_timeout
     );
     tracing::info!("Security: {:?}", if auth_enabled { "Authenticated" } else { "Open" });
+    tracing::info!("Pod id: {}", router.pod_id());
+    match config.nats_url {
+        Some(ref url) => tracing::info!(
+            "Signal bus: NATS at {} (auth: {}, cross-pod delivery enabled)",
+            redact_url(url),
+            nats_auth
+        ),
+        None => tracing::info!("Signal bus: in-process (single node; use --nats-url to cluster)"),
+    }
     if config.no_ttl {
         tracing::info!("TTL: disabled (unlimited parameter lifetime)");
     } else {
@@ -740,6 +820,31 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         });
     }
 
+    // Report cross-pod signals lost on this pod. A slow-consumer event means
+    // the NATS client dropped a message because the router was not draining
+    // the bus fast enough.
+    #[cfg(feature = "nats")]
+    if let Some(bus) = nats_bus.clone() {
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(SLOW_CONSUMER_LOG_INTERVAL);
+            interval.tick().await; // skip first immediate tick
+            let mut reported = 0u64;
+            loop {
+                interval.tick().await;
+                let total = bus.slow_consumer_events();
+                if total > reported {
+                    tracing::warn!(
+                        "Signal bus: {} new slow-consumer event(s) ({} total); cross-pod signals \
+                         are being dropped on this pod",
+                        total - reported,
+                        total
+                    );
+                    reported = total;
+                }
+            }
+        });
+    }
+
     // Start health check server if configured
     let health_state = Arc::new(crate::health::HealthState::new());
     if let Some(health_port) = config.health_port {
@@ -787,6 +892,80 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     Ok(())
 }
 
+/// How often the slow-consumer counter of the signal bus is checked.
+#[cfg(feature = "nats")]
+const SLOW_CONSUMER_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Remove the userinfo part (`user:password@`) of a URL so it can be logged.
+fn redact_url(url: &str) -> String {
+    let (scheme, rest) = match url.split_once("://") {
+        Some((scheme, rest)) => (Some(scheme), rest),
+        None => (None, url),
+    };
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    let rest = match rest[..authority_end].rfind('@') {
+        Some(at) => format!("***@{}", &rest[at + 1..]),
+        None => rest.to_string(),
+    };
+    match scheme {
+        Some(scheme) => format!("{}://{}", scheme, rest),
+        None => rest,
+    }
+}
+
+/// Name of the NATS auth method in use, for the startup banner.
+fn nats_auth_label(config: &RelayConfig) -> &'static str {
+    let auth = if config.nats_user.is_some() {
+        "user/password"
+    } else if config.nats_token.is_some() {
+        "token"
+    } else if config.nats_creds.is_some() {
+        "credentials file"
+    } else {
+        "none"
+    };
+    match (auth, config.nats_require_tls) {
+        ("user/password", true) => "user/password, TLS required",
+        ("token", true) => "token, TLS required",
+        ("credentials file", true) => "credentials file, TLS required",
+        (_, true) => "none, TLS required",
+        (auth, false) => auth,
+    }
+}
+
+/// Build the NATS client options from the `--nats-*` flags. The connection is
+/// named after the pod id so it can be told apart in NATS monitoring.
+#[cfg(feature = "nats")]
+async fn nats_connect_options(
+    config: &RelayConfig,
+    pod_id: &str,
+) -> Result<clasp_bus::async_nats::ConnectOptions> {
+    let mut options = clasp_bus::async_nats::ConnectOptions::new().name(pod_id);
+
+    if let (Some(user), Some(password)) = (&config.nats_user, &config.nats_password) {
+        options = options.user_and_password(user.clone(), password.clone());
+    } else if let Some(ref token) = config.nats_token {
+        options = options.token(token.clone());
+    } else if let Some(ref creds) = config.nats_creds {
+        options = options
+            .credentials_file(creds)
+            .await
+            .with_context(|| format!("Failed to read NATS credentials file {}", creds.display()))?;
+    }
+
+    if let Some(ref ca) = config.nats_tls_ca {
+        if !ca.is_file() {
+            anyhow::bail!("NATS CA certificate file {} not found", ca.display());
+        }
+        options = options.add_root_certificates(ca.clone());
+    }
+    if config.nats_require_tls {
+        options = options.require_tls(true);
+    }
+
+    Ok(options)
+}
+
 /// Write a state snapshot atomically (write to .tmp then rename).
 fn write_snapshot(state: &RouterState, path: &std::path::Path) {
     let snapshot = state.full_snapshot();
@@ -825,5 +1004,31 @@ async fn shutdown_signal() {
     #[cfg(not(unix))]
     {
         ctrl_c.await.ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redact_url_hides_credentials() {
+        assert_eq!(redact_url("nats://nats:4222"), "nats://nats:4222");
+        assert_eq!(redact_url("nats://user:pw@nats:4222"), "nats://***@nats:4222");
+        assert_eq!(redact_url("tls://tok@nats:4222/x@y"), "tls://***@nats:4222/x@y");
+        assert_eq!(redact_url("user:pw@nats:4222"), "***@nats:4222");
+        assert_eq!(redact_url("nats:4222"), "nats:4222");
+    }
+
+    #[test]
+    fn nats_auth_label_names_the_method() {
+        let none = RelayConfig::default();
+        assert_eq!(nats_auth_label(&none), "none");
+        let token = RelayConfig {
+            nats_token: Some("t".into()),
+            nats_require_tls: true,
+            ..Default::default()
+        };
+        assert_eq!(nats_auth_label(&token), "token, TLS required");
     }
 }

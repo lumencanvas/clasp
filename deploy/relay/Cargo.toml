@@ -28,7 +28,12 @@ websocket = ["clasp-router/websocket"]
 # QUIC (high-performance, requires UDP and TLS certificates)
 quic = ["clasp-router/quic", "rustls-pemfile"]
 # Full protocol support
-full = ["websocket", "quic", "mqtt-server", "osc-server", "rendezvous", "journal", "caps", "registry", "rules", "federation", "metrics", "lens", "defra"]
+#
+# `full` includes the cluster backends (`nats`, `defra-state`). They cost build
+# time and a few MB of binary, but stay dormant until selected at runtime with
+# --nats-url / --state-backend, so one artifact serves both a single node and a
+# cluster.
+full = ["websocket", "quic", "mqtt-server", "osc-server", "rendezvous", "journal", "caps", "registry", "rules", "federation", "metrics", "lens", "defra", "nats", "defra-state"]
 # MQTT server adapter (accept MQTT clients)
 mqtt-server = ["clasp-router/mqtt-server"]
 # OSC server adapter (accept OSC clients)
@@ -51,6 +56,10 @@ metrics = ["clasp-router/metrics", "dep:metrics-exporter-prometheus"]
 defra = ["clasp-journal-defra", "journal"]
 # LensVM WASM signal transforms
 lens = ["clasp-lens"]
+# Cross-pod signal bus over NATS (enables --nats-url and the --nats-* flags)
+nats = ["clasp-router/nats", "dep:clasp-bus", "clasp-bus/nats"]
+# Durable parameter state in DefraDB (enables --state-backend defra)
+defra-state = ["clasp-router/defra-state"]
 
 [dependencies]
 # Published crates from crates.io
@@ -65,12 +74,13 @@ clasp-federation = { version = "4.5", optional = true }
 clasp-transport = { version = "4.5", features = ["websocket"], optional = true }
 clasp-lens = { version = "4.5", optional = true }
 clasp-journal-defra = { version = "4.5", optional = true }
+clasp-bus = { version = "4.5", optional = true }
 
 # Runtime
 tokio = { version = "1", features = ["full"] }
 
 # CLI
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 
 # Logging
 tracing = "0.1"
@@ -78,6 +88,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # Error handling
 anyhow = "1.0"
+
+# Per-start pod id suffix (already in the tree through clasp-core)
+uuid = { version = "1.6", features = ["v4"] }
 
 # TLS certificate parsing (for QUIC)
 rustls-pemfile = { version = "2.0", optional = true }
@@ -103,8 +116,11 @@ metrics-exporter-prometheus = { version = "0.16", optional = true }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 hyper = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 tempfile = "3"
+# Drives the relay binary end to end in tests/shutdown_test.rs and
+# tests/cluster_nats_test.rs
+clasp-client = "4.5"
 
 # Use local crate paths for development (WriteValidator/SnapshotFilter traits)
 [patch.crates-io]
@@ -119,3 +135,5 @@ clasp-federation = { path = "../../crates/clasp-federation" }
 clasp-transport = { path = "../../crates/clasp-transport" }
 clasp-lens = { path = "../../crates/clasp-lens" }
 clasp-journal-defra = { path = "../../crates/clasp-journal-defra" }
+clasp-bus = { path = "../../crates/clasp-bus" }
+clasp-client = { path = "../../crates/clasp-client" }
