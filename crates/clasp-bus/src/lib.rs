@@ -11,9 +11,14 @@
 //! ([`subject`]) and the [`SignalDeduper`] that a transport delivering once per
 //! matching subscription uses to forward each signal once. The NATS
 //! implementation builds on these behind a `nats` feature.
+//!
+//! [`delivery`] holds the per-pod direct-delivery mailbox: the subject one pod
+//! publishes to in order to hand a frame to a session held by another pod, and
+//! the envelope that carries it (scaling plan Phase 4).
 
 pub mod bus;
 pub mod dedup;
+pub mod delivery;
 #[cfg(feature = "nats")]
 pub mod nats;
 pub mod subject;
@@ -26,6 +31,10 @@ pub mod subject;
 pub use async_nats;
 pub use bus::{BusError, BusResult, InboundSignal, LocalSignalBus, SignalBus};
 pub use dedup::{SignalDeduper, DEFAULT_DEDUP_MAX_ORIGINS, DEFAULT_DEDUP_WINDOW};
+pub use delivery::{
+    delivery_subject, is_delivery_subject, DeliveryEnvelope, DeliveryError, DELIVERY_SUBJECT_ROOT,
+    DELIVERY_VERSION, MAX_DELIVERY_TARGET_LEN,
+};
 #[cfg(feature = "nats")]
 pub use nats::NatsSignalBus;
 pub use subject::{

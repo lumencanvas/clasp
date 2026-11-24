@@ -25,6 +25,7 @@ members = [
     "crates/clasp-config-defra",
     "crates/clasp-state-defra",
     "crates/clasp-bus",
+    "crates/clasp-presence",
     "crates/clasp-lens",
     "tools/clasp-service",
     "tools/clasp-router",
@@ -123,6 +124,7 @@ clasp-registry-defra = { version = "4.5", path = "crates/clasp-registry-defra" }
 clasp-config-defra = { version = "4.5", path = "crates/clasp-config-defra" }
 clasp-state-defra = { version = "4.5", path = "crates/clasp-state-defra" }
 clasp-bus = { version = "4.5", path = "crates/clasp-bus" }
+clasp-presence = { version = "4.5", path = "crates/clasp-presence" }
 clasp-lens = { version = "4.5", path = "crates/clasp-lens" }
 reqwest = { version = "0.12", features = ["json"] }
 chrono = { version = "0.4", features = ["serde"] }

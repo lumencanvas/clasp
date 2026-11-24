@@ -1,0 +1,23 @@
+[package]
+name = "clasp-presence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Session presence abstraction for CLASP: which pod owns a session, no-op by default"
+
+[features]
+default = []
+# The reusable PresenceStore conformance suite (conformance::run). It waits
+# past the store TTL with tokio sleeps, so it pulls tokio in. Backends enable
+# this feature from their dev-dependencies only; the default build stays
+# dependency-free and WASM-compatible.
+conformance = ["dep:tokio"]
+
+[dependencies]
+async-trait = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, optional = true, features = ["time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
