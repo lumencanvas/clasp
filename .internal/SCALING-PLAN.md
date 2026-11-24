@@ -2,7 +2,7 @@
 
 **Goal:** Take the relay from a single-process router that crashes under sustained load to a symmetric cluster that scales horizontally by adding identical pods, without losing the zero-dependency single-binary path.
 
-**Status:** Planning. Corrected and verified against the codebase at commit `a78a96e` (2026-04-05). Every file and line reference below was checked against current source. Read top to bottom before touching code.
+**Status (2026-11-24):** Phases 0 to 4 are built on branch `relay-scaling` (not merged, no PR). Phase 5 is not started. Each phase section below ends with a "Built" note recording what shipped and where it deliberately differs from the plan. The plan text itself was verified against commit `a78a96e` (2026-04-05); line references in it are historical.
 
 This document supersedes the earlier draft scaling plan. The "Corrections applied" section records what changed from that draft and why, so the reasoning is not lost.
 
@@ -170,7 +170,7 @@ Files: `state.rs`, `clasp-state-defra/src/store.rs`, router wiring in `router.rs
 
 Done when: a single node with the feature restarts and reloads its Param state, the two-node CRDT convergence integration test in `clasp-state-defra` still passes, and the default build is unchanged with no new linked dependencies.
 
-Deferred to Phase 3 (discovered during implementation): `DefraStateStore::start_sync` clones the cache `DashMap` by value, so the background poll-sync writes remote changes into a disconnected copy the store never reads. `DefraStateBackend` therefore does not start the poll-sync task; restart-and-reload works via the preload path (`load_from_defra` into the live cache). Live cross-node Param convergence needs the cache shared (wrap it in an `Arc<DashMap>` so the store and the sync task hold the same map) and the poll-sync re-enabled. This belongs with the Phase 3 cross-node work since live convergence is a cross-pod concern.
+Built: `StateBackend` trait with an in-memory default and `DefraStateBackend` behind the `defra-state` feature (`Router::with_defra_state`), a bounded coalescing write-back queue, and preload on start. The poll-sync was initially inert because `start_sync` cloned the cache by value; Phase 3 fixed it by sharing the cache as `Arc<DashMap>`, and the merge is revision-aware and atomic per entry. The write-back upsert now skips a write whose (revision, origin) is below the stored row; the read and the update are two requests, so the race is narrowed, not closed.
 
 ### Phase 3: Real-time horizontal fanout. The signal bus.
 
@@ -189,6 +189,8 @@ Files: new `crates/clasp-bus` (trait plus both implementations), router integrat
 
 Done when: two pods on one NATS server deliver an Event from a client on pod A to a subscriber on pod B within single-digit milliseconds, wildcard subscriptions match across pods, and the default build with `LocalSignalBus` behaves exactly as before.
 
+Built: `crates/clasp-bus` with the subject mapping, `SignalBus`, `LocalSignalBus` and `NatsSignalBus` (connect options for auth and TLS, slow-consumer counting), refcounted per-registration bus interest in the router, and cross-pod Events, Param SETs, bundles and gestures. Added beyond the plan: duplicate suppression (`SignalDeduper`), because NATS delivers a message once per matching subscription and overlapping subscriptions on one pod double-delivered; and a hybrid revision clock with an origin tiebreak (cluster mode only), because per-pod revision counters diverged permanently on equal revisions and ignored a writer that moved to a pod with no history. Verified against real NATS 2.11.
+
 ### Phase 4: Cross-pod session routing and presence.
 
 Changes:
@@ -201,6 +203,14 @@ Changes:
 Files: new `crates/clasp-presence`, router integration, GET handler `crates/clasp-router/src/handlers/get.rs`.
 
 Done when: a client disconnected from pod A and reconnected to pod B resumes correctly, a direct message to a session on another pod is delivered, and killing a pod expires its presence entries within the TTL.
+
+Built: `crates/clasp-presence` (`PresenceStore` with fenced register, batched heartbeat that re-creates lost entries, fenced unregister; `NoopPresence`, `InMemoryPresence`, `RedisPresence` behind `redis` using Lua), a per-pod mailbox subject `clasp-direct.{pod}` outside the address space, cross-pod P2P signals and announces, and relay wiring (`--pod-id`, `--nats-*`, `--redis-url`, `--presence-ttl`, `--presence-heartbeat`, `--state-backend`, and a real `router.stop()` on shutdown). Gates verified with two relay processes on real NATS and Redis (`deploy/relay/tests/cluster_presence_test.rs`). Deliberate changes from the plan:
+
+- No session resume. The protocol has no resume identity (a session id is a fresh UUID per HELLO), so "reconnected to pod B resumes correctly" was reduced to: the reconnect works on B and its writes are accepted everywhere. Presence is still fenced so a stale pod cannot erase a newer owner. A resume token would be a wire change and needs a decision.
+- No presence-routed strong read. Params have no owning pod, so there is nothing to route a GET to. A DefraDB read-through is the right mechanism once the write-back is fully revision-conditioned.
+- Direct delivery is at most once and never re-forwarded; a miss at the receiving pod is counted.
+
+Left for Phase 5 or follow-ups: delivery-time read-scope recheck, bus authentication enforcement and NATS subject permissions, cross-pod late-joiner state for the in-memory backend, rule-engine and MQTT/OSC adapter traffic across pods, cross-pod locks, a cap on distinct bus subjects per pod, GET on a miss sending no reply, and a Docker image that can include the cluster crates.
 
 ### Phase 5: Delivery guarantees and authorization. Reliability on top of scale.
 
