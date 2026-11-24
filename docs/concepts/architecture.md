@@ -141,22 +141,27 @@ The relay exposes extension features through CLI flags. Each feature corresponds
 | Rules | clasp-rules | `--rules` | Reactive automation triggers |
 | Federation | clasp-federation | `--federation-hub` | Multi-site state sync, hub-leaf topology |
 | App Config | relay module | `--app-config` | Declarative write rules, snapshot visibility |
+| Signal bus | clasp-bus | `--nats-url` | Cross-pod delivery for a cluster of relays |
+| Presence | clasp-presence | `--redis-url` | Cross-pod P2P signals to a session on another pod |
+| Durable state | clasp-state-defra | `--state-backend defra` | One DefraDB parameter store shared by all pods |
 
 A minimal relay with no flags runs as a plain router: signals in, signals out, state management, no auth. Each flag adds a layer. A production deployment typically uses `--auth-port`, `--app-config`, and `--journal` at minimum.
 
 ## Scaling
 
-A single relay handles thousands of concurrent clients. The state store is in-memory with an append-only journal for persistence, so reads and writes are fast. Pattern matching uses a trie structure for efficient subscription lookup.
+A single relay handles thousands of concurrent clients. The parameter store is sharded and in-memory by default, with an optional append-only journal for persistence, and pattern matching uses a trie for subscription lookup. See [Scaling and Tuning](../deployment/scaling.md) for host limits.
 
-For larger deployments, CLASP uses federation rather than horizontal scaling of a single router. The hub-leaf topology works as follows:
+Past one process, CLASP scales in two different ways.
 
-- Each **site** runs its own relay (a leaf).
-- A **hub** relay connects to all leaves and aggregates state.
-- Each leaf owns a namespace prefix (e.g., `/site-a/**`). Only that leaf can write to its namespace.
-- State changes propagate from leaf to hub to other leaves automatically.
+**A cluster** is one logical relay spread over several identical processes behind a load balancer. The pods share a NATS signal bus: each pod subscribes on NATS to the subjects that cover its own clients' subscriptions, a published signal reaches the pods with interest, and each pod delivers to its own clients. Parameter writes cross pods with a hybrid revision clock so every pod settles on the same value. Two optional backends sit behind traits: Redis presence, which routes a P2P signal to the pod holding its target session, and DefraDB, which gives all pods one durable parameter store. The default build links none of this. See [Running a Cluster](../deployment/cluster.md).
+
+**Federation** links separate sites. Each site runs its own relay or cluster (a leaf), and a hub connects the leaves:
+
+- Each leaf owns a namespace prefix (for example `/site-a/**`). Only that leaf can write to its namespace.
+- State changes propagate from leaf to hub to other leaves.
 - Clients connect to their local leaf for low latency. Cross-site reads go through the hub.
 
-This design avoids the complexity of distributed consensus. Each leaf is authoritative for its namespace, so there are no cross-site write conflicts. The hub is a relay, not a database -- it forwards state, it does not arbitrate.
+Each leaf is authoritative for its namespace, so there are no cross-site write conflicts. The hub forwards state; it does not arbitrate. Use a cluster to add capacity in one place and federation to connect places.
 
 ## Next Steps
 

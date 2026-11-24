@@ -6,7 +6,7 @@ order: 7
 
 # Scaling and Tuning
 
-A single tuned relay handles low thousands to low tens of thousands of well-behaved WebSocket connections. The binary alone does not get you there. An untuned host caps out near 1000 connections on file descriptors regardless of the code, so state these tuning assumptions next to any capacity figure you publish.
+A single tuned relay handles low thousands to low tens of thousands of well-behaved WebSocket connections. Past that, run several relays as a [cluster](cluster.md). The binary alone does not get you there. An untuned host caps out near 1000 connections on file descriptors regardless of the code, so state these tuning assumptions next to any capacity figure you publish.
 
 The [DigitalOcean 1-Click Deploy](digitalocean-marketplace.md) image and the `bootstrap.sh` installer apply the file-descriptor limit and the host sysctls below for you. Apply them by hand on any other host.
 
@@ -65,6 +65,7 @@ Two backpressure defaults changed and are worth noting when upgrading an existin
 
 ## Next Steps
 
+- [Running a Cluster](cluster.md): add capacity with more relay processes
 - [Relay Server](relay.md): configuration flags and graceful shutdown
 - [Production Checklist](production-checklist.md): verify your deployment
 - [DigitalOcean 1-Click Deploy](digitalocean-marketplace.md): pre-tuned image
