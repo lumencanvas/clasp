@@ -14,305 +14,33 @@
 //! Topology per test: a client on pod B subscribes a pattern; a client on pod A
 //! publishes an Event; the assertion is whether B's subscriber sees it.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+mod common;
+
 use std::time::Duration;
 
-use async_trait::async_trait;
-use bytes::Bytes;
-use clasp_bus::{BusResult, InboundSignal, SignalBus, SignalDeduper};
 use clasp_client::Clasp;
-use clasp_router::{Router, RouterConfig};
-use clasp_test_utils::{wait_for, TestRouter, ValueCollector, DEFAULT_CHECK_INTERVAL};
-use tokio::sync::mpsc;
-
-// ============================================================================
-// NATS-style subject matching
-// ============================================================================
-
-/// Match a concrete published `subject` against a subscribed `pattern` using
-/// NATS subject-wildcard rules: `*` matches exactly one token, a trailing `>`
-/// matches one or more trailing tokens, every other token matches literally.
-///
-/// This mirrors what a NATS server does internally so the loopback delivers
-/// exactly the subjects a real bus would. The CLASP-to-NATS mapping in
-/// `clasp-bus` is responsible for producing patterns that are a safe superset
-/// of the CLASP matches; this function only implements the NATS half.
-fn subject_matches(pattern: &str, subject: &str) -> bool {
-    let pat: Vec<&str> = pattern.split('.').collect();
-    let sub: Vec<&str> = subject.split('.').collect();
-    for (i, token) in pat.iter().enumerate() {
-        match *token {
-            // `>` is only meaningful as the final token and matches one or more
-            // remaining tokens.
-            ">" => return i + 1 == pat.len() && sub.len() > i,
-            // `*` matches any single token, but a token must exist there.
-            "*" => {
-                if i >= sub.len() {
-                    return false;
-                }
-            }
-            literal => {
-                if i >= sub.len() || sub[i] != literal {
-                    return false;
-                }
-            }
-        }
-    }
-    // No `>` consumed the tail, so the lengths must match exactly.
-    pat.len() == sub.len()
-}
-
-// ============================================================================
-// LoopbackBus: an in-process stand-in for NatsSignalBus
-// ============================================================================
-
-/// Per-pod state held by the broker: the channel into that pod's router, the
-/// set of subjects the pod has registered interest in, and the receive-side
-/// duplicate suppression of that pod's bus.
-struct PodEntry {
-    inbound: mpsc::Sender<InboundSignal>,
-    interest: HashSet<String>,
-    /// The same deduper `NatsSignalBus` shares between its reader tasks. It
-    /// lives here because this is where the pod's "readers" run.
-    dedup: SignalDeduper,
-}
-
-/// The shared fabric connecting the pods. Stands in for the NATS server: it
-/// holds every pod's inbound channel and interest set and routes published
-/// subjects to the interested peers.
-struct LoopbackBroker {
-    pods: Mutex<HashMap<String, PodEntry>>,
-    /// Every `(target_pod, subject)` actually forwarded across the bus. Lets a
-    /// test assert at the BUS layer, independent of a receiving pod's local
-    /// trie: the local trie would also drop an unwanted address, so a
-    /// subscriber-level assertion alone cannot tell bus-interest filtering from
-    /// local filtering.
-    forwarded: Mutex<Vec<(String, String)>>,
-    /// Every `(target_pod, subject)` copy the fabric produced, one per matching
-    /// subscription, whether or not the receiving bus then forwarded it. A
-    /// pod with overlapping interest shows up here more than once per publish.
-    matched: Mutex<Vec<(String, String)>>,
-}
-
-impl LoopbackBroker {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            pods: Mutex::new(HashMap::new()),
-            forwarded: Mutex::new(Vec::new()),
-            matched: Mutex::new(Vec::new()),
-        })
-    }
-
-    /// Register a pod, returning its per-pod bus handle plus the inbound
-    /// receiver to hand to `Router::with_signal_bus`.
-    fn pod(self: &Arc<Self>, id: &str) -> (Arc<LoopbackBus>, mpsc::Receiver<InboundSignal>) {
-        let (tx, rx) = mpsc::channel(256);
-        self.pods.lock().unwrap().insert(
-            id.to_string(),
-            PodEntry {
-                inbound: tx,
-                interest: HashSet::new(),
-                dedup: SignalDeduper::new(),
-            },
-        );
-        let bus = Arc::new(LoopbackBus {
-            broker: Arc::clone(self),
-            id: id.to_string(),
-            next_seq: AtomicU64::new(1),
-        });
-        (bus, rx)
-    }
-
-    fn register_interest(&self, pod: &str, subject: &str) {
-        if let Some(entry) = self.pods.lock().unwrap().get_mut(pod) {
-            entry.interest.insert(subject.to_string());
-        }
-    }
-
-    fn drop_interest(&self, pod: &str, subject: &str) {
-        if let Some(entry) = self.pods.lock().unwrap().get_mut(pod) {
-            entry.interest.remove(subject);
-        }
-    }
-
-    /// Number of subjects a pod currently has interest in (test readiness probe).
-    fn interest_count(&self, pod: &str) -> usize {
-        self.pods
-            .lock()
-            .unwrap()
-            .get(pod)
-            .map(|e| e.interest.len())
-            .unwrap_or(0)
-    }
-
-    /// Deliver a published subject to every pod OTHER than the origin, once
-    /// for EACH of that pod's registered subjects that matches it. That is
-    /// what NATS does: delivery is per matching subscription, not per pod, so
-    /// a pod with overlapping interest (`clasp.a.>` and `clasp.a.b`) is handed
-    /// the same message twice. Skipping the origin is the loop prevention NATS
-    /// does via origin filtering: the origin already fanned the signal out to
-    /// its own local subscribers before publishing.
-    ///
-    /// Each copy then goes through the receiving pod's deduper, keyed on the
-    /// publisher's `(origin, seq)` stamp, exactly as a `NatsSignalBus` reader
-    /// does before handing a signal to the router. Only first sightings reach
-    /// the pod's inbound channel.
-    fn deliver(&self, origin: &str, seq: u64, subject: &str, payload: Bytes) {
-        // Decide under the lock, then send outside it so no lock is held
-        // across the channel push.
-        let mut copies = Vec::new();
-        let mut targets: Vec<(String, mpsc::Sender<InboundSignal>)> = Vec::new();
-        {
-            let mut pods = self.pods.lock().unwrap();
-            for (id, entry) in pods.iter_mut().filter(|(id, _)| id.as_str() != origin) {
-                let matching = entry
-                    .interest
-                    .iter()
-                    .filter(|s| subject_matches(s, subject))
-                    .count();
-                for _ in 0..matching {
-                    copies.push((id.clone(), subject.to_string()));
-                    if entry.dedup.first_sighting(origin, seq) {
-                        targets.push((id.clone(), entry.inbound.clone()));
-                    }
-                }
-            }
-        }
-        self.matched.lock().unwrap().extend(copies);
-        let mut log = self.forwarded.lock().unwrap();
-        for (pod, tx) in targets {
-            log.push((pod, subject.to_string()));
-            // A full channel in a test is a real failure that surfaces as a
-            // missing delivery, so a dropped try_send is acceptable here.
-            let _ = tx.try_send(InboundSignal {
-                subject: subject.to_string(),
-                origin: origin.to_string(),
-                payload: payload.to_vec(),
-            });
-        }
-    }
-
-    /// Subjects the bus actually forwarded to `pod`. Used to assert bus-interest
-    /// filtering at the bus boundary, before any receiving-pod local trie.
-    fn forwarded_to(&self, pod: &str) -> Vec<String> {
-        self.forwarded
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(p, _)| p == pod)
-            .map(|(_, subject)| subject.clone())
-            .collect()
-    }
-}
-
-impl LoopbackBroker {
-    /// How many copies of `subject` the fabric produced for `pod`, one per
-    /// matching subscription.
-    fn matched_count(&self, pod: &str, subject: &str) -> usize {
-        self.matched
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(p, s)| p == pod && s == subject)
-            .count()
-    }
-}
-
-/// A per-pod `SignalBus` handle over a shared `LoopbackBroker`. `is_local` is
-/// false so the router treats it as a real cross-pod bus and exercises the full
-/// publish and interest path.
-struct LoopbackBus {
-    broker: Arc<LoopbackBroker>,
-    id: String,
-    /// Per-bus publish sequence, stamped on every signal like the
-    /// `NatsSignalBus` envelope, so receivers can tell copies of one signal
-    /// from distinct signals.
-    next_seq: AtomicU64,
-}
-
-#[async_trait]
-impl SignalBus for LoopbackBus {
-    async fn publish(&self, subject: &str, payload: Bytes) -> BusResult<()> {
-        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
-        self.broker.deliver(&self.id, seq, subject, payload);
-        Ok(())
-    }
-
-    async fn subscribe(&self, subject: &str) -> BusResult<()> {
-        self.broker.register_interest(&self.id, subject);
-        Ok(())
-    }
-
-    async fn unsubscribe(&self, subject: &str) -> BusResult<()> {
-        self.broker.drop_interest(&self.id, subject);
-        Ok(())
-    }
-
-    fn is_local(&self) -> bool {
-        false
-    }
-}
+use clasp_test_utils::{wait_for, ValueCollector, DEFAULT_CHECK_INTERVAL};
+use common::{Cluster, Wiring};
 
 // ============================================================================
 // Harness
 // ============================================================================
 
-/// Default test config (Open mode, no rate limiting) matching `TestRouter::start`.
-fn test_config() -> RouterConfig {
-    RouterConfig {
-        name: "Bus Test Router".to_string(),
-        max_sessions: 100,
-        session_timeout: 60,
-        features: vec![
-            "param".to_string(),
-            "event".to_string(),
-            "stream".to_string(),
-        ],
-        security_mode: clasp_core::SecurityMode::Open,
-        max_subscriptions_per_session: 1000,
-        gesture_coalescing: true,
-        gesture_coalesce_interval_ms: 16,
-        max_messages_per_second: 0,
-        rate_limiting_enabled: false,
-        state_config: clasp_router::RouterStateConfig::unlimited(),
-    }
-}
-
 /// Two pods (A and B) wired together over one `LoopbackBroker`, each served on
-/// its own WebSocket port.
-struct TwoPods {
-    broker: Arc<LoopbackBroker>,
-    pod_a: TestRouter,
-    pod_b: TestRouter,
-}
+/// its own WebSocket port. No presence store is configured, so neither pod
+/// subscribes a mailbox and a pod's bus interest is exactly its clients'
+/// subscriptions. The `interest_count` readiness probes below depend on that.
+type TwoPods = Cluster;
 
-impl TwoPods {
-    async fn start() -> Self {
-        let broker = LoopbackBroker::new();
-        let (bus_a, rx_a) = broker.pod("A");
-        let (bus_b, rx_b) = broker.pod("B");
-
-        let router_a = Router::new(test_config()).with_signal_bus(bus_a, rx_a);
-        let router_b = Router::new(test_config()).with_signal_bus(bus_b, rx_b);
-
-        let pod_a = TestRouter::start_with_router(router_a).await;
-        let pod_b = TestRouter::start_with_router(router_b).await;
-
-        Self {
-            broker,
-            pod_a,
-            pod_b,
-        }
-    }
+async fn two_pods() -> TwoPods {
+    Cluster::start(&["A", "B"], Wiring::bus_only()).await
 }
 
 /// Subscribe a collector on pod B and wait until B has registered cross-pod
 /// interest on the broker, so a publish on A is not raced against subscription
 /// setup.
 async fn subscribe_on_b(pods: &TwoPods, pattern: &str) -> (Clasp, ValueCollector) {
-    let client = Clasp::connect_to(&pods.pod_b.url())
+    let client = Clasp::connect_to(&pods.pod("B").url())
         .await
         .expect("pod B subscriber connect failed");
     let collector = ValueCollector::new();
@@ -351,10 +79,10 @@ async fn fresh_get(url: &str, address: &str) -> clasp_core::Value {
 
 #[tokio::test]
 async fn event_crosses_from_pod_a_to_pod_b() {
-    let pods = TwoPods::start().await;
+    let pods = two_pods().await;
     let (_sub, collector) = subscribe_on_b(&pods, "/room/**").await;
 
-    let publisher = Clasp::connect_to(&pods.pod_a.url())
+    let publisher = Clasp::connect_to(&pods.pod("A").url())
         .await
         .expect("pod A publisher connect failed");
     publisher
@@ -373,10 +101,10 @@ async fn event_crosses_from_pod_a_to_pod_b() {
 
 #[tokio::test]
 async fn set_param_crosses_pods_and_converges_cache() {
-    let pods = TwoPods::start().await;
+    let pods = two_pods().await;
     let (_sub, collector) = subscribe_on_b(&pods, "/state/**").await;
 
-    let writer = Clasp::connect_to(&pods.pod_a.url())
+    let writer = Clasp::connect_to(&pods.pod("A").url())
         .await
         .expect("pod A writer connect failed");
     writer
@@ -398,7 +126,7 @@ async fn set_param_crosses_pods_and_converges_cache() {
     // a client-side cached value when present; a new connection forces the GET
     // to round-trip to pod B's router.
     assert_eq!(
-        fresh_get(&pods.pod_b.url(), "/state/x").await,
+        fresh_get(&pods.pod("B").url(), "/state/x").await,
         clasp_core::Value::Float(42.0),
         "pod B's cache should hold the value set on pod A"
     );
@@ -413,7 +141,7 @@ async fn set_param_crosses_pods_and_converges_cache() {
         "pod B should receive the updated Param"
     );
     assert_eq!(
-        fresh_get(&pods.pod_b.url(), "/state/x").await,
+        fresh_get(&pods.pod("B").url(), "/state/x").await,
         clasp_core::Value::Float(100.0),
         "pod B's cache should converge to the newer value"
     );
@@ -430,11 +158,11 @@ async fn set_param_crosses_pods_and_converges_cache() {
 
 #[tokio::test]
 async fn unsubscribed_subject_is_not_forwarded() {
-    let pods = TwoPods::start().await;
+    let pods = two_pods().await;
     // B is interested only in /room/**.
     let (_sub, collector) = subscribe_on_b(&pods, "/room/**").await;
 
-    let publisher = Clasp::connect_to(&pods.pod_a.url())
+    let publisher = Clasp::connect_to(&pods.pod("A").url())
         .await
         .expect("pod A publisher connect failed");
 
@@ -489,10 +217,10 @@ async fn unsubscribed_subject_is_not_forwarded() {
 
 #[tokio::test]
 async fn globstar_interest_matches_deeply_nested_address() {
-    let pods = TwoPods::start().await;
+    let pods = two_pods().await;
     let (_sub, collector) = subscribe_on_b(&pods, "/room/**").await;
 
-    let publisher = Clasp::connect_to(&pods.pod_a.url())
+    let publisher = Clasp::connect_to(&pods.pod("A").url())
         .await
         .expect("pod A publisher connect failed");
     publisher
@@ -509,11 +237,11 @@ async fn globstar_interest_matches_deeply_nested_address() {
 
 #[tokio::test]
 async fn single_segment_wildcard_does_not_cross_extra_depth() {
-    let pods = TwoPods::start().await;
+    let pods = two_pods().await;
     // `/sensors/*` matches exactly one segment under /sensors.
     let (_sub, collector) = subscribe_on_b(&pods, "/sensors/*").await;
 
-    let publisher = Clasp::connect_to(&pods.pod_a.url())
+    let publisher = Clasp::connect_to(&pods.pod("A").url())
         .await
         .expect("pod A publisher connect failed");
 
@@ -558,10 +286,10 @@ async fn single_segment_wildcard_does_not_cross_extra_depth() {
 
 #[tokio::test]
 async fn bundle_set_and_publish_cross_pods() {
-    let pods = TwoPods::start().await;
+    let pods = two_pods().await;
     let (_sub, collector) = subscribe_on_b(&pods, "/**").await;
 
-    let writer = Clasp::connect_to(&pods.pod_a.url())
+    let writer = Clasp::connect_to(&pods.pod("A").url())
         .await
         .expect("pod A writer connect failed");
 
@@ -607,7 +335,7 @@ async fn bundle_set_and_publish_cross_pods() {
 
     // The bundled SET also converged pod B's cache.
     assert_eq!(
-        fresh_get(&pods.pod_b.url(), "/state/y").await,
+        fresh_get(&pods.pod("B").url(), "/state/y").await,
         clasp_core::Value::Int(11),
         "the bundled SET should converge pod B's cache"
     );
@@ -615,10 +343,10 @@ async fn bundle_set_and_publish_cross_pods() {
 
 #[tokio::test]
 async fn gesture_forward_crosses_pods() {
-    let pods = TwoPods::start().await;
+    let pods = two_pods().await;
     let (_sub, collector) = subscribe_on_b(&pods, "/input/**").await;
 
-    let writer = Clasp::connect_to(&pods.pod_a.url())
+    let writer = Clasp::connect_to(&pods.pod("A").url())
         .await
         .expect("pod A writer connect failed");
 
@@ -638,10 +366,10 @@ async fn gesture_forward_crosses_pods() {
 
 #[tokio::test]
 async fn buffered_gesture_move_crosses_pods_via_flush() {
-    let pods = TwoPods::start().await;
+    let pods = two_pods().await;
     let (_sub, collector) = subscribe_on_b(&pods, "/drag/**").await;
 
-    let writer = Clasp::connect_to(&pods.pod_a.url())
+    let writer = Clasp::connect_to(&pods.pod("A").url())
         .await
         .expect("pod A writer connect failed");
 
@@ -680,9 +408,9 @@ async fn buffered_gesture_move_crosses_pods_via_flush() {
 /// BOTH clients and each sees the Event twice.
 #[tokio::test]
 async fn overlapping_interest_delivers_an_event_exactly_once_per_client() {
-    let pods = TwoPods::start().await;
+    let pods = two_pods().await;
 
-    let wide = Clasp::connect_to(&pods.pod_b.url())
+    let wide = Clasp::connect_to(&pods.pod("B").url())
         .await
         .expect("pod B wide subscriber connect failed");
     let wide_seen = ValueCollector::new();
@@ -690,7 +418,7 @@ async fn overlapping_interest_delivers_an_event_exactly_once_per_client() {
         .await
         .expect("subscribe /a/** failed");
 
-    let narrow = Clasp::connect_to(&pods.pod_b.url())
+    let narrow = Clasp::connect_to(&pods.pod("B").url())
         .await
         .expect("pod B narrow subscriber connect failed");
     let narrow_seen = ValueCollector::new();
@@ -708,7 +436,7 @@ async fn overlapping_interest_delivers_an_event_exactly_once_per_client() {
     .await;
     assert!(ready, "pod B never registered both overlapping interests");
 
-    let publisher = Clasp::connect_to(&pods.pod_a.url())
+    let publisher = Clasp::connect_to(&pods.pod("A").url())
         .await
         .expect("pod A publisher connect failed");
     publisher.emit("/a/b", 1.0).await.expect("emit failed");
