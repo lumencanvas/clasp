@@ -124,6 +124,15 @@ impl RelayProcess {
     }
 }
 
+impl RelayProcess {
+    /// SIGKILL the process and reap it, as a crashed pod or `kill -9` does:
+    /// no shutdown code runs.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 impl Drop for RelayProcess {
     fn drop(&mut self) {
         let _ = self.child.kill();
