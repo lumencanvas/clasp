@@ -167,7 +167,9 @@ pub struct Cli {
     /// bus: signals published on one relay reach subscribers on every relay
     /// connected to the same NATS. Requires the `nats` feature. The bus is
     /// trusted, so NATS must be reachable by relay pods only, never by clients.
-    #[arg(long = "nats-url", env = "NATS_URL")]
+    /// A URL can carry credentials (`nats://user:pass@host`), so its env value
+    /// is hidden in `--help`.
+    #[arg(long = "nats-url", env = "NATS_URL", hide_env_values = true)]
     pub nats_url: Option<String>,
 
     /// NATS username (requires --nats-password).
