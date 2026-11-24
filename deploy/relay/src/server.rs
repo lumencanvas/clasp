@@ -865,8 +865,11 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     let persist_path_shutdown = config.persist.clone();
     let drain_timeout = config.drain_timeout;
 
+    let serve = router.serve_all(multi_config);
+    tokio::pin!(serve);
+
     tokio::select! {
-        result = router.serve_all(multi_config) => {
+        result = &mut serve => {
             result?;
         }
         _ = shutdown_signal() => {
@@ -875,9 +878,46 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             // Mark as not ready so load balancers stop sending traffic
             health_state.ready.store(false, std::sync::atomic::Ordering::Relaxed);
 
-            // Wait for in-flight messages to drain
-            tracing::info!("Draining connections (timeout: {:?})...", drain_timeout);
-            tokio::time::sleep(drain_timeout).await;
+            // Stop the router: the accept loops stop accepting and every
+            // connection task closes its transport and tears its session down
+            // (subscriptions, bus interest). Without this the process would
+            // exit with sessions still registered.
+            let open = router.session_count();
+            tracing::info!(
+                "Closing {} session(s) (drain timeout: {:?})...",
+                open,
+                drain_timeout
+            );
+            let drain_started = tokio::time::Instant::now();
+            router.stop();
+
+            // The drain timeout is an upper bound, not a fixed wait: leave as
+            // soon as every session is gone.
+            let remaining = wait_for_drain(|| router.session_count(), drain_timeout).await;
+            if remaining == 0 {
+                if open > 0 {
+                    // A session leaves the table once its close is queued. Give
+                    // the transport writers a moment to put the queued frames
+                    // and the close on the wire before the runtime goes away.
+                    let left = drain_timeout.saturating_sub(drain_started.elapsed());
+                    tokio::time::sleep(CLOSE_FLUSH_GRACE.min(left)).await;
+                }
+                tracing::info!("Drained {} session(s) in {:?}", open, drain_started.elapsed());
+            } else {
+                tracing::warn!(
+                    "Drain timeout ({:?}) reached with {} session(s) still open; exiting anyway",
+                    drain_timeout,
+                    remaining
+                );
+            }
+
+            #[cfg(feature = "nats")]
+            if let Some(ref bus) = nats_bus {
+                tracing::info!(
+                    "Signal bus: {} slow-consumer event(s) over this run",
+                    bus.slow_consumer_events()
+                );
+            }
 
             // Write final snapshot
             if let Some(ref path) = persist_path_shutdown {
@@ -892,9 +932,30 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     Ok(())
 }
 
+/// How often the drain loop checks whether the sessions are gone.
+const DRAIN_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Time given to the transport writers to flush queued frames and the close
+/// after the last session left the table.
+const CLOSE_FLUSH_GRACE: Duration = Duration::from_millis(100);
+
 /// How often the slow-consumer counter of the signal bus is checked.
 #[cfg(feature = "nats")]
 const SLOW_CONSUMER_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Wait until `open_sessions` reports zero or `timeout` has passed, whichever
+/// comes first. Returns the number of sessions still open.
+async fn wait_for_drain(open_sessions: impl Fn() -> usize, timeout: Duration) -> usize {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let open = open_sessions();
+        let now = tokio::time::Instant::now();
+        if open == 0 || now >= deadline {
+            return open;
+        }
+        tokio::time::sleep(DRAIN_POLL_INTERVAL.min(deadline - now)).await;
+    }
+}
 
 /// Remove the userinfo part (`user:password@`) of a URL so it can be logged.
 fn redact_url(url: &str) -> String {
@@ -1010,6 +1071,41 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test(start_paused = true)]
+    async fn drain_returns_at_once_when_idle() {
+        let started = tokio::time::Instant::now();
+        let remaining = wait_for_drain(|| 0, Duration::from_secs(30)).await;
+        assert_eq!(remaining, 0);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drain_returns_as_soon_as_sessions_are_gone() {
+        let open = Arc::new(AtomicUsize::new(3));
+        let closer = Arc::clone(&open);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            closer.store(0, Ordering::SeqCst);
+        });
+
+        let started = tokio::time::Instant::now();
+        let remaining =
+            wait_for_drain(|| open.load(Ordering::SeqCst), Duration::from_secs(30)).await;
+        assert_eq!(remaining, 0);
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(250), "{waited:?}");
+        assert!(waited < Duration::from_secs(1), "{waited:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drain_gives_up_at_the_timeout() {
+        let started = tokio::time::Instant::now();
+        let remaining = wait_for_drain(|| 2, Duration::from_secs(5)).await;
+        assert_eq!(remaining, 2);
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
+    }
 
     #[test]
     fn redact_url_hides_credentials() {
