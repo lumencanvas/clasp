@@ -577,6 +577,22 @@ impl std::fmt::Debug for Session {
     }
 }
 
+/// Sleep until a token's expiry, or forever for a token that does not
+/// expire. An expiry already past resolves at once; one too far away to fit
+/// in a timer never resolves.
+pub(crate) async fn sleep_until_token_expiry(expires_at: Option<SystemTime>) {
+    let deadline = expires_at.and_then(|at| {
+        let left = at
+            .duration_since(SystemTime::now())
+            .unwrap_or(std::time::Duration::ZERO);
+        tokio::time::Instant::now().checked_add(left)
+    });
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -646,21 +662,5 @@ mod tests {
                 ));
             }
         }
-    }
-}
-
-/// Sleep until a token's expiry, or forever for a token that does not
-/// expire. An expiry already past resolves at once; one too far away to fit
-/// in a timer never resolves.
-pub(crate) async fn sleep_until_token_expiry(expires_at: Option<SystemTime>) {
-    let deadline = expires_at.and_then(|at| {
-        let left = at
-            .duration_since(SystemTime::now())
-            .unwrap_or(std::time::Duration::ZERO);
-        tokio::time::Instant::now().checked_add(left)
-    });
-    match deadline {
-        Some(deadline) => tokio::time::sleep_until(deadline).await,
-        None => std::future::pending().await,
     }
 }
