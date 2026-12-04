@@ -353,10 +353,10 @@ pub fn scope_within(scope: &str, parent_scopes: &[String]) -> bool {
             continue;
         };
 
+        // A write scope does not imply read: the router lets it GET but not
+        // SUBSCRIBE, so a delegated read scope would widen it.
         let action_ok = match parent_action {
             "admin" => true,
-            "write" => child_action == "write" || child_action == "read",
-            "read" => child_action == "read",
             _ => parent_action == child_action,
         };
 

@@ -428,7 +428,7 @@ mod tests {
         let grandchild = child
             .delegate(
                 &key_c,
-                vec!["read:/**".to_string()],
+                vec!["write:/lights/**".to_string()],
                 future_timestamp(),
                 None,
             )

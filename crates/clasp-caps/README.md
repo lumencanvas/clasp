@@ -188,9 +188,13 @@ The validator checks:
 | Parent Action | Allowed Child Actions |
 |---------------|----------------------|
 | `admin` | `admin`, `write`, `read`, any custom |
-| `write` | `write`, `read` |
+| `write` | `write` only |
 | `read` | `read` only |
 | custom | exact match only |
+
+`write` does not delegate `read`. A relay lets a write scope GET an address but
+not SUBSCRIBE to it (that needs a read scope), so a delegated read scope would
+grant more than its parent.
 
 ## License
 
