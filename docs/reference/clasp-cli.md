@@ -319,9 +319,10 @@ clasp token cap create [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-k`, `--key` | required | Path to signing key file |
-| `-s`, `--scopes` | required | Scopes (comma-separated, e.g., `"admin:/**"`) |
+| `-s`, `--scopes` | required | Scopes (comma-separated, e.g., `"admin:/**"` or `"write[param]:/mixer/**"`) |
 | `-e`, `--expires` | `30d` | Expiration duration (e.g., `30d`, `24h`) |
-| `--audience` | none | Audience public key (hex). Omit for bearer token. |
+| `--audience` | none | Grant the token to this public key (hex). A relay refuses a granted token; the key's holder delegates tokens from it. Omit for a bearer token, which is presented to a relay and cannot be delegated. |
+| `--subject` | none | Identity the token acts for, kept by every token delegated from it. App config write rules check it, and refuse a token without one on the paths they cover. |
 
 The encoded token string (prefixed `cap_`) is printed to stdout.
 
@@ -331,7 +332,7 @@ clasp token cap create --key root.sk --scopes "admin:/**" --expires 30d
 
 ### clasp token cap delegate
 
-Delegate (attenuate) a capability token to create a child token.
+Delegate (attenuate) a granted capability token to create a child token. The parent must have been created with `--audience` set to your public key.
 
 ```
 clasp token cap delegate <PARENT_TOKEN> [OPTIONS]
@@ -339,14 +340,14 @@ clasp token cap delegate <PARENT_TOKEN> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-k`, `--key` | required | Path to child signing key file |
+| `-k`, `--key` | required | Your signing key file: the key the parent was granted to |
 | `-s`, `--scopes` | required | Child scopes (must be a subset of parent scopes) |
 | `-e`, `--expires` | `7d` | Expiration duration (clamped to parent's expiry) |
-| `--audience` | none | Audience public key (hex) |
+| `--audience` | none | Grant the child to this public key (hex) so it can delegate further. Omit for a bearer token to present to a relay. |
 
 ```bash
-clasp token cap delegate "$ROOT_TOKEN" \
-  --key child.sk \
+clasp token cap delegate "$GRANT" \
+  --key my.sk \
   --scopes "write:/lights/**" \
   --expires 7d
 ```
@@ -359,7 +360,7 @@ Inspect a capability token (decode without full verification).
 clasp token cap inspect <TOKEN>
 ```
 
-Displays version, issuer, audience, scopes, expiration, nonce, chain depth, delegation chain, and signature validity.
+Displays version, issuer, audience, subject, scopes, expiration, nonce, chain depth, delegation chain, and signature validity. Links made by clasp 4.5 or earlier are flagged: relays reject them, and the token must be re-issued.
 
 ### clasp token cap verify
 

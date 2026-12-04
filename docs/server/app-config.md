@@ -74,6 +74,8 @@ The `read` action controls subscriptions and snapshot access. The `write` action
 
 Write rules add server-side validation beyond scope checks. Each rule targets a path pattern and applies one or more checks before allowing the write.
 
+Rules apply to every write a client makes: SET, PUBLISH, each part of a BUNDLE, and MQTT publishes. Checks compare against the session's subject, the user or device id its token names. On an authenticated relay, a session whose token names no subject (for example a [capability token](../auth/capability-tokens.md) issued without `--subject`) is refused on every path a rule covers. Without `--auth-port` nobody has a subject and the rules are skipped.
+
 ```json
 {
   "write_rules": [

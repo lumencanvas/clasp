@@ -67,6 +67,8 @@ With these scopes, a user `alice` would receive:
 
 Array of write validation rule objects. Rules are evaluated in order against the write address; the first matching rule determines validation. If no rule matches, the write is allowed (pass-through).
 
+Rules cover SET, PUBLISH, BUNDLE and MQTT publishes. On an authenticated relay, a session whose token names no subject is refused on any path a rule matches, since the checks have no identity to compare. Without authentication, rules are skipped.
+
 ### WriteRule Object
 
 ```json

@@ -47,15 +47,16 @@ Guest tokens (`POST /auth/guest`) skip the password step and issue tokens with r
 Ed25519-signed tokens following the UCAN (User Controlled Authorization Networks) model. These tokens are self-contained -- the router verifies them cryptographically without a database lookup.
 
 **Flow:**
-1. A trust anchor key pair is configured on the relay (`--trust-anchor`).
-2. The trust anchor signs a root capability token with broad scopes.
-3. The root token holder can delegate narrower tokens by signing new tokens with their own key, embedding the parent token in the chain.
-4. The router verifies the entire chain back to the trust anchor and enforces the narrowest scope in the chain.
+1. The relay is given the trust anchor's public key (`--trust-anchor`).
+2. The trust anchor signs a token. Without an audience it is a bearer token, presented as is. With an audience it is a grant to that key.
+3. The holder of a granted key delegates narrower tokens from the grant by signing them with that key; each embeds its parent in the chain.
+4. The router verifies every signature in the chain back to the trust anchor, checks that each link was granted to the key that signed the next, and refuses a grant presented on its own.
 
 **Delegation rules:**
 - Scopes can only be narrowed, never broadened. A token with `write:/lighting/**` can delegate `write:/lighting/zone-1/**` but not `write:/audio/**`.
-- Expiration is clamped: a child token cannot outlive its parent.
-- Action hierarchy is respected: a `read` parent cannot delegate `write`.
+- Expiration is clamped: a token expires at the earliest expiry in its chain.
+- Actions are not widened: `admin` delegates anything, `write` only `write`, `read` only `read`. A write scope limited to signal types delegates only a subset of them.
+- The subject set by the root token is kept unchanged through the chain.
 - Maximum delegation depth is enforced to prevent unbounded chains.
 
 **Best for:** IoT devices, third-party integrations, offline token issuance, scenarios where the token issuer and the router are not always connected.
@@ -107,13 +108,15 @@ Every token carries a list of scopes that define what the session is allowed to 
 
 ### Actions
 
-| Action | Allows | Implies |
-|---|---|---|
-| `read` | `subscribe`, `get`, receive snapshots | -- |
-| `write` | `set`, `publish`, `emit`, plus everything `read` allows | `read` |
-| `admin` | Everything `write` allows, plus registry API access, router management | `write`, `read` |
+| Action | Allows |
+|---|---|
+| `read` | `subscribe`, `get`, receive snapshots |
+| `write` | `set`, `publish`, `emit`, and `get` on the same pattern |
+| `admin` | Everything, plus registry API access, router management |
 
-The hierarchy means a `write` scope implicitly grants `read` for the same pattern. You do not need to declare both.
+A `write` scope does not allow subscribing. Declare a `read` scope as well for paths a client should both write and watch; leave it out for write-only paths such as another user's inbox.
+
+A `write` scope can be limited to signal types: `write[param]:/mixer/**` allows SET only, `write[event|stream]:/input/**` allows PUBLISH of events and streams only. See [Signal Types in Scopes](../auth/README.md#signal-types-in-scopes).
 
 ### Patterns
 
@@ -131,7 +134,8 @@ Patterns use path-style matching:
 | Scope | Effect |
 |---|---|
 | `read:/lighting/**` | Can subscribe to and get any lighting data. Cannot write. |
-| `write:/lighting/zone-1/*` | Can read and write any param directly under zone-1. Cannot access zone-2. |
+| `write:/lighting/zone-1/*` | Can write and get any param directly under zone-1, but not subscribe to it. Cannot access zone-2. |
+| `write[param]:/mixer/**` | Can SET params under `/mixer/`, but not publish events or streams there. |
 | `write:/chat/room/*/messages` | Can post messages to any chat room. Cannot modify room settings. |
 | `admin:/**` | Full access to everything, including registry API. |
 | `read:/**`, `write:/sensors/my-device/**` | Can read everything, but can only write to own sensor namespace. |

@@ -22,13 +22,13 @@ Every token carries scopes in the format `action:pattern`.
 
 ### Actions
 
-| Action | Permits | Implies |
-|--------|---------|---------|
-| `read` | subscribe, get | -- |
-| `write` | set, publish | read |
-| `admin` | full access including registry API | write, read |
+| Action | Permits |
+|--------|---------|
+| `read` | subscribe, get |
+| `write` | set, publish, and get on the same paths |
+| `admin` | full access including registry API |
 
-The hierarchy is `admin > write > read`. A token with `write` scope implicitly has `read` access to the same paths.
+A `write` scope does not allow subscribing: a client that should both write and watch a path needs a `read` scope for it too. This keeps write-only paths, such as another user's inbox, write-only.
 
 ### Patterns
 
@@ -40,6 +40,21 @@ Patterns use path-style matching with two wildcard forms:
 | `write:/lights/**` | Write access to `/lights/` and all descendants (recursive) |
 | `read:/sensors/*` | Read access to one level under `/sensors/` |
 | `write:/app/alice/profile` | Write access to one exact path |
+
+### Signal Types in Scopes
+
+A `write` scope can be limited to the signal types it may write, listed in brackets and separated by `|`:
+
+| Scope | Allows |
+|-------|--------|
+| `write[param]:/mixer/**` | SET under `/mixer/`, no PUBLISH |
+| `write[event]:/cues/**` | PUBLISH events under `/cues/`, no SET |
+
+List several types to allow each of them: `write[event|stream]:/input/**` allows PUBLISH of events and streams under `/input/`.
+
+The types are `param` (a SET), `event`, `stream`, `gesture` and `timeline` (a PUBLISH of that signal type; a PUBLISH that names no type is an event). An MQTT publish is a param. A write scope without a list allows every type. The list only limits writing: the scope still allows GET on its paths. Only `write` scopes take a list; `read[...]` and `admin[...]` are invalid.
+
+The syntax works in every token type, in app config scope templates, and in `clasp token create --scopes`. A relay older than this feature rejects a typed scope instead of granting it.
 
 ## ValidatorChain
 

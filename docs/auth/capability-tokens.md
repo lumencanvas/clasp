@@ -6,7 +6,7 @@ order: 3
 
 # Capability Tokens
 
-Capability tokens are Ed25519-signed, delegatable tokens inspired by UCAN. They enable offline token issuance and hierarchical scope delegation without contacting the relay. A root key holder can mint tokens and delegate subsets of their access to others, forming a verifiable chain of authority.
+Capability tokens are Ed25519-signed, delegatable tokens inspired by UCAN. A root key signs tokens offline, a relay checks them with only the root's public key, and a key the root trusts can hand narrower tokens to others without contacting the relay. Every token carries its full chain of authority, which the relay verifies back to the root on each connection.
 
 ## Enable
 
@@ -16,33 +16,43 @@ Capability token support requires the `caps` feature at build time:
 cargo build --release --features caps
 ```
 
-At runtime, specify one or more trust anchors (the public keys whose signatures the relay will accept as roots):
+At runtime, give the relay one or more trust anchors: the public keys whose tokens it accepts. Tokens are checked in authenticated mode, so `--auth-port` is needed as well:
 
 ```bash
-clasp-relay --trust-anchor ./root.pub
+clasp-relay --auth-port 7331 --trust-anchor ./root.pub
 ```
 
 Multiple trust anchors are supported:
 
 ```bash
-clasp-relay --trust-anchor a.pub --trust-anchor b.pub
+clasp-relay --auth-port 7331 --trust-anchor a.pub --trust-anchor b.pub
 ```
 
 ## Generate Keys
 
-Create an Ed25519 keypair for signing tokens:
+Create an Ed25519 keypair for signing tokens, then write its public half to a file for the relay:
 
 ```bash
 clasp key generate --out root.key
-clasp key show root.key
-# Output: ed25519 public key in hex
+clasp key show root.key | xxd -r -p > root.pub
 ```
 
-The private key is saved to `root.key`. The public key (shown by `key show`) is what you pass to `--trust-anchor` on the relay.
+`root.key` is the private key; keep it on the machine that issues tokens. `root.pub` holds the 32 raw bytes of the public key and is all a relay needs. A relay also accepts the private key file as `--trust-anchor`, but logs a warning, since a relay holding the root key can be made to mint any token.
 
-## Create a Root Token
+## Bearer Tokens and Grants
 
-Mint a token signed by a trust anchor key:
+A token is one of two kinds, decided by whether it names an audience (a public key):
+
+| Kind | Audience | Presented to a relay | Delegated |
+|------|----------|----------------------|-----------|
+| Bearer token | none | Yes: whoever holds it gets its scopes | No |
+| Grant | a public key | No: the relay refuses it | Yes, by the holder of that key |
+
+A delegated token carries its parent in full so the relay can check the parent's signature. If a bearer token could be delegated, anyone holding the child could rebuild the parent and present it with its wider scopes. A grant is safe to embed because the relay never accepts it on its own, and only its audience key can delegate from it.
+
+## Create a Token
+
+Mint a bearer token signed by the root key:
 
 ```bash
 clasp token cap create \
@@ -52,44 +62,81 @@ clasp token cap create \
 # Output: cap_<base64url...>
 ```
 
-This token grants `write` access (which implies `read`) to all paths under `/lights/` and expires in 30 days.
+This token can write anything under `/lights/` and GET those addresses for 30 days. Subscribing needs a `read` scope as well; see [Scope Format](../auth/README.md#scope-format).
+
+Add `--subject` to name who the token acts for:
+
+```bash
+clasp token cap create --key root.key --subject sensor-42 \
+  --scopes "write:/devices/sensor-42/**"
+```
+
+The subject becomes the session's identity on the relay, which [app config write rules](../server/app-config.md) check. A token without a subject is refused on any path a write rule covers.
 
 ## Delegate a Token
 
-A token holder can delegate a subset of their access to another key:
+To let someone else issue tokens, grant them a token to their public key. They delegate narrower tokens from it with their own key:
 
 ```bash
-# Generate a child key
-clasp key generate --out child.key
+# Alice makes a key and sends you the public half (printed as "Public key")
+clasp key generate --out alice.key
 
-# Delegate with narrowed scope
-clasp token cap delegate cap_<parent-token> \
-  --key child.key \
+# You grant her write access to /lights
+clasp token cap create \
+  --key root.key \
+  --scopes "write:/lights/**" \
+  --audience <alice-public-key-hex> \
+  --expires 30d
+# Output: cap_<grant>
+
+# Alice delegates a bearer token for a panel that drives zone 1 only
+clasp token cap delegate cap_<grant> \
+  --key alice.key \
   --scopes "write:/lights/zone1/**" \
   --expires 7d
-# Output: cap_<child-token>
+# Output: cap_<panel-token>
+
+# Or a grant to Bob, who can delegate again
+clasp token cap delegate cap_<grant> \
+  --key alice.key \
+  --scopes "write:/lights/zone2/**" \
+  --audience <bob-public-key-hex>
 ```
 
-The child token is independently verifiable. No server round-trip is needed to create it.
+`--key` is always the delegator's own key: the one the parent was granted to. No server round trip is needed, and the root key is not involved after the first grant.
 
 ## Delegation Rules
 
-Each delegation in the chain must satisfy these constraints:
+The relay checks every link of the chain. Each delegation must satisfy:
 
 | Rule | Description |
 |------|-------------|
-| Scope subset | Child scopes must be a subset of parent scopes |
-| Action narrowing | Child can narrow actions (e.g., `write` to `read`) but never widen |
-| Expiration | Child expiration must be less than or equal to parent expiration |
-| Chain depth | Maximum delegation depth is 5 by default |
+| Grantee | Each token is signed by the key its parent was granted to |
+| Scope subset | Each child scope is covered by a parent scope with the same or a narrower pattern |
+| Actions | `admin` covers any action; `write` covers only `write`; `read` covers only `read` |
+| Signal types | A write scope limited to signal types covers only a subset of them |
+| Subject | Set by the root token and unchanged through the chain |
+| Expiration | A child cannot outlive its parent; the token expires at the earliest expiry in its chain |
+| Chain depth | At most 5 delegations by default |
 
-The action hierarchy is `admin > write > read`. A parent with `write:/lights/**` can delegate `read:/lights/**` or `write:/lights/zone1/**`, but cannot delegate `admin:/lights/**` or `write:/sensors/**`.
+`write` does not delegate `read`. A relay lets a write scope GET an address but not SUBSCRIBE to it, so a delegated read scope would grant more than its parent. A parent with `write:/lights/**` can delegate `write:/lights/zone1/**` or `write[param]:/lights/**`, but not `read:/lights/**`, `admin:/lights/**` or `write:/sensors/**`.
 
 Configure the maximum chain depth:
 
 ```bash
-clasp-relay --trust-anchor root.pub --cap-max-depth 3
+clasp-relay --auth-port 7331 --trust-anchor root.pub --cap-max-depth 3
 ```
+
+## Signal-Type Scopes
+
+A write scope can be limited to the signal types it may write, listed in brackets and separated by `|`:
+
+```bash
+clasp token cap create --key root.key \
+  --scopes "write[param]:/mixer/**,write[event|stream]:/input/**"
+```
+
+This token can SET params under `/mixer/` and PUBLISH events and streams under `/input/`, and nothing else. The same syntax works in every kind of token; see [Signal Types in Scopes](../auth/README.md#signal-types-in-scopes).
 
 ## Inspect and Verify
 
@@ -97,20 +144,18 @@ Examine a token's contents without verifying the chain:
 
 ```bash
 clasp token cap inspect cap_<token>
-# Shows: issuer, audience, scopes, expiration, chain depth
+# Shows: issuer, audience, subject, scopes, expiration, chain depth
 ```
 
-Verify the entire delegation chain against a trust anchor:
+Verify the whole chain against a trust anchor, as a relay would:
 
 ```bash
 clasp token cap verify cap_<token> --trust-anchor root.key
-# Verifies: root issuer matches anchor, all signatures valid,
-#           scopes narrow correctly, nothing expired, depth within limit
 ```
 
 ## Using Capability Tokens
 
-Connect to a relay with a capability token the same way as any other token type:
+Connect to a relay with a bearer capability token the same way as any other token type:
 
 **JavaScript:**
 
@@ -137,26 +182,36 @@ let client = Clasp::builder("ws://localhost:7330")
 
 ## How It Works
 
-When a client presents a `cap_` token, the relay validates the entire delegation chain:
+The token is base64url-encoded MessagePack holding the token and, for a delegated token, one proof link per ancestor. When a client presents a `cap_` token, the relay checks that:
 
-1. The root issuer's public key matches a configured trust anchor.
-2. Each link in the chain has a valid Ed25519 signature.
-3. Each delegation narrows (or maintains) the parent's scopes.
-4. No link in the chain has expired.
-5. The chain depth does not exceed the configured maximum.
+1. The token has no audience (a grant is never presented).
+2. The first token in the chain was issued by a trust anchor.
+3. Every link and the token itself carry a valid Ed25519 signature from their issuer.
+4. Each link was granted to the key that signed the next token.
+5. Each token's scopes are covered by its parent's, and the subject never changes.
+6. Nothing in the chain has expired. The session closes when the earliest expiry passes.
+7. The chain is no deeper than the configured maximum.
 
-If any check fails, the connection is rejected. The token is encoded as base64url-encoded MessagePack containing the full chain of proofs.
+If any check fails, the connection is rejected.
+
+## Upgrading from 4.5
+
+- Delegated tokens made by clasp 4.5 or earlier are rejected. Their proof links leave out the parent's expiry and nonce, so the parent's signature cannot be checked. Re-issue them: grant the delegate a token with `--audience`, then delegate from it.
+- Root tokens without an audience work unchanged.
+- A root token with an audience is now a grant, so a relay no longer accepts it when presented. Delegate a bearer token from it with the audience key.
+- A token can no longer delegate `read` from `write`.
+- A capability token without a subject is refused on paths an app config write rule covers. Issue it with `--subject`.
 
 ## Use Cases
 
-**IoT device provisioning.** A factory holds the root key and mints per-device tokens offline. Each device gets a token scoped to its own namespace (e.g., `write:/devices/sensor-42/**`). No network access to the relay is needed during provisioning.
+**IoT device provisioning.** A factory holds the root key and mints per-device tokens offline. Each device gets a token scoped to its own namespace and named after itself, for example `--subject sensor-42 --scopes "write:/devices/sensor-42/**"`. No network access to the relay is needed during provisioning.
 
-**Temporary access delegation.** An admin delegates a short-lived token to a contractor with access limited to specific paths and a 24-hour expiration.
+**Temporary access delegation.** An admin grants an installer a token to their key; the installer delegates short-lived tokens to the panels they set up, each limited to the paths that panel drives.
 
-**Third-party integrations.** Grant a visualization service read-only access to sensor data (`read:/sensors/**`) without exposing write capabilities or other namespaces.
+**Third-party integrations.** Grant a visualization service read-only access to sensor data (`read:/sensors/**`) without exposing write capabilities or other namespaces. A control surface can get `write[param]:/mixer/**`, so it can move faders but not fire events.
 
 ## Next Steps
 
-- [Entity Registry](entity-registry.md) -- persistent identity for devices and services
-- [CPSK Tokens](cpsk.md) -- simpler register/login/guest authentication
-- [Security Model](../concepts/security-model.md) -- deep dive into CLASP's security architecture
+- [Entity Registry](entity-registry.md): persistent identity for devices and services
+- [CPSK Tokens](cpsk.md): simpler register, login and guest authentication
+- [Security Model](../concepts/security-model.md): deep dive into CLASP's security architecture

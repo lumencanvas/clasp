@@ -150,7 +150,7 @@ clasp-embedded = "4.1"
 
 ### clasp-caps
 
-Ed25519-based capability tokens for authentication and authorization. Tokens encode scopes as `action:pattern` pairs.
+Ed25519-based capability tokens for authentication and authorization. Tokens encode scopes as `action:pattern` pairs (a write scope may name signal types, `write[param]:/mixer/**`) and an optional subject. `CapabilityToken::create_root` makes a bearer token, or a grant when given an audience; `delegate` makes a narrower token from a grant, signed by the grant's audience key. `CapabilityValidator` checks every link of the chain against its trust anchors. See [Capability Tokens](../auth/capability-tokens.md).
 
 ```toml
 [dependencies]

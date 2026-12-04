@@ -129,7 +129,7 @@ Requires: `--features caps`
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--trust-anchor` | none | Trust anchor public key file(s) for capability tokens (32-byte Ed25519). Repeatable -- specify multiple times for multiple anchors. |
+| `--trust-anchor` | none | Trust anchor key file for [capability tokens](../auth/capability-tokens.md): the root public key as 32 raw bytes (see [Generate Keys](../auth/capability-tokens.md#generate-keys)), or the root signing key file (64 hex characters), which logs a warning because a relay does not need the private key. Repeatable, one anchor per flag. Needs `--auth-port`. |
 | `--cap-max-depth` | `5` | Maximum delegation chain depth for capability tokens |
 | `--token-signing-key` | none | Ed25519 signing key file (64 hex characters, from `clasp key generate --out`). The auth endpoints then issue signed `rtk_` tokens instead of CPSK tokens, and every relay started with the same key accepts them. Needs `--auth-port`. See [Signed tokens](../auth/cpsk.md#signed-tokens-for-a-cluster). |
 | `--token-verify-key` | none | Extra key file whose signed tokens are accepted, for key rotation: a signing key file or a 32-byte public key. Repeatable. Needs `--token-signing-key`. |

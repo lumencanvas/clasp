@@ -169,13 +169,15 @@ Easing types: `linear`, `ease-in`, `ease-out`, `ease-in-out`, `step`, `cubic-bez
 
 ### Auth Scope Format
 
-`action:pattern` where action is `read`, `write`, or `admin`.
+`action:pattern` where action is `read`, `write`, or `admin`. A write scope can name the signal types it may write: `write[types]:pattern`, types separated by `|`.
 
 ```
-read:/**           # read all paths
-write:/lights/**   # write anything under /lights/
-read:/sensors/*    # read one level under /sensors/
-admin:/**          # full access
+read:/**                        # subscribe and get all paths
+write:/lights/**                # write anything under /lights/ (and get it, but not subscribe)
+read:/sensors/*                 # read one level under /sensors/
+write[param]:/mixer/**          # SET only
+write[event|stream]:/input/**   # PUBLISH events and streams only
+admin:/**                       # full access
 ```
 
 Hierarchy: `admin` > `write` > `read`. `write` implies `read` on same paths.
@@ -401,17 +403,19 @@ const client = await new ClaspBuilder('ws://localhost:7330')
 
 ### Capability Tokens
 
-Ed25519-signed, UCAN-style, delegatable.
+Ed25519-signed, UCAN-style, delegatable. A token without an audience is a bearer token (presented, not delegated); one with `--audience <pubkey>` is a grant (delegated by that key, never presented). Relays verify every link of the chain.
 
 ```bash
-# Generate keypair
+# Generate keypairs; the relay gets the root's public key as raw bytes
 clasp key generate -o signing.key
+clasp key show signing.key | xxd -r -p > signing.pub   # clasp-relay --trust-anchor signing.pub
 
-# Create root token
-clasp token cap create -k signing.key -s "write:/lights/**" -e 30d
+# Bearer token, acting for a subject that app config rules check
+clasp token cap create -k signing.key -s "write:/lights/**" --subject desk-1 -e 30d
 
-# Delegate subset
-clasp token cap delegate $PARENT -k child.key -s "write:/lights/room1/**" -e 7d
+# Grant to another key, which delegates a narrower bearer token
+clasp token cap create -k signing.key -s "write:/lights/**" --audience $CHILD_PUBKEY_HEX -e 30d
+clasp token cap delegate $GRANT -k child.key -s "write:/lights/room1/**" -e 7d
 
 # Verify
 clasp token cap verify $TOKEN --trust-anchor signing.key
