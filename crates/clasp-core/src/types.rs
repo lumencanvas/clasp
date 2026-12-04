@@ -18,6 +18,7 @@ pub enum MessageType {
     Get = 0x22,
     Snapshot = 0x23,
     Replay = 0x24,
+    Logged = 0x25,
     Bundle = 0x30,
     Sync = 0x40,
     Ping = 0x41,
@@ -42,6 +43,7 @@ impl MessageType {
             0x22 => Some(MessageType::Get),
             0x23 => Some(MessageType::Snapshot),
             0x24 => Some(MessageType::Replay),
+            0x25 => Some(MessageType::Logged),
             0x30 => Some(MessageType::Bundle),
             0x40 => Some(MessageType::Sync),
             0x41 => Some(MessageType::Ping),
@@ -339,6 +341,9 @@ pub enum Message {
     #[serde(rename = "REPLAY")]
     Replay(ReplayMessage),
 
+    #[serde(rename = "LOGGED")]
+    Logged(LoggedMessage),
+
     #[serde(rename = "FEDERATION_SYNC")]
     FederationSync(FederationSyncMessage),
 
@@ -461,6 +466,13 @@ pub struct SubscribeOptions {
     pub history: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<u32>,
+    /// Ask for a resumable subscription on a router with an event log.
+    /// Logged events are then delivered as LOGGED messages carrying their
+    /// log sequence. `Some(0)` starts live; `Some(n)` first replays the
+    /// logged events after sequence `n` that the session may read. A router
+    /// without an event log ignores it (its WELCOME has no "resume" feature).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<u64>,
 }
 
 /// UNSUBSCRIBE message
@@ -563,6 +575,16 @@ pub struct ReplayMessage {
     /// Filter by signal types
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<SignalType>,
+}
+
+/// LOGGED message: a PUBLISH from the router's event log, sent only to
+/// subscriptions that asked for `resume`. `seq` is the event's position in
+/// the log; a client resubscribes with the highest `seq` it has seen to get
+/// what it missed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoggedMessage {
+    pub seq: u64,
+    pub publish: PublishMessage,
 }
 
 /// Federation sync operation types
@@ -668,6 +690,7 @@ impl Message {
             Message::Get(_) => MessageType::Get,
             Message::Snapshot(_) => MessageType::Snapshot,
             Message::Replay(_) => MessageType::Replay,
+            Message::Logged(_) => MessageType::Logged,
             Message::FederationSync(_) => MessageType::FederationSync,
             Message::Bundle(_) => MessageType::Bundle,
             Message::Sync(_) => MessageType::Sync,

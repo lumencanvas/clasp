@@ -1,6 +1,6 @@
 # Event Replay and At-Least-Once Delivery: Design
 
-Status: proposal, 2026-12-04. Phase 5 item (b) of `.internal/SCALING-PLAN.md`. Nothing here is built yet.
+Status: approved 2026-12-04 (all four open questions answered with the recommended option: wire changes including the JS SDK, client-held cursors, server-configured patterns, in-memory ring on a single node). Building. Phase 5 item (b) of `.internal/SCALING-PLAN.md`. Nothing here is built yet.
 
 Gate from the plan: an Event published while a subscriber is briefly disconnected is delivered on reconnect.
 

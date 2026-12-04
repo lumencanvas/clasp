@@ -498,6 +498,7 @@ async fn test_subscription_patterns() -> TestResult {
                     epsilon: Some(0.001),
                     history: None,
                     window: None,
+                    resume: None,
                 }),
             });
 

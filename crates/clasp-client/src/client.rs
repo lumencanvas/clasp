@@ -1141,6 +1141,7 @@ fn handle_message(
         | Message::Get(_)
         | Message::Query(_)
         | Message::Replay(_)
+        | Message::Logged(_)
         | Message::FederationSync(_) => {
             debug!("Received unexpected client-type message: {:?}", msg);
         }

@@ -31,6 +31,7 @@ pub mod msg {
     pub const SNAPSHOT: u8 = 0x23;
     pub const FEDERATION_SYNC: u8 = 0x04;
     pub const REPLAY: u8 = 0x24;
+    pub const LOGGED: u8 = 0x25;
     pub const BUNDLE: u8 = 0x30;
     pub const SYNC: u8 = 0x40;
     pub const PING: u8 = 0x41;
@@ -105,6 +106,7 @@ fn estimate_message_size(msg: &Message) -> usize {
         Message::Subscribe(m) => 6 + m.pattern.len() + 16,
         Message::Bundle(m) => 12 + m.messages.len() * 48,
         Message::Replay(m) => 4 + m.pattern.len() + 20,
+        Message::Logged(m) => 2 + 8 + 2 + m.publish.address.len() + 16,
         Message::FederationSync(m) => {
             4 + m.patterns.iter().map(|p| 2 + p.len()).sum::<usize>() + m.revisions.len() * 12 + 16
         }
@@ -200,6 +202,11 @@ fn encode_message_to_buf(buf: &mut BytesMut, msg: &Message) -> Result<()> {
         Message::Get(m) => encode_get(buf, m),
         Message::Snapshot(m) => encode_snapshot(buf, m),
         Message::Replay(m) => encode_replay(buf, m),
+        Message::Logged(m) => {
+            buf.put_u8(msg::LOGGED);
+            buf.put_u64(m.seq);
+            encode_publish_body(buf, &m.publish)
+        }
         Message::FederationSync(m) => encode_federation_sync(buf, m),
         Message::Bundle(m) => encode_bundle(buf, m),
         Message::Sync(m) => encode_sync(buf, m),
@@ -268,7 +275,11 @@ fn encode_set(buf: &mut BytesMut, msg: &SetMessage) -> Result<()> {
 /// Flags: [sig_type:3][has_ts:1][has_id:1][phase:3]
 fn encode_publish(buf: &mut BytesMut, msg: &PublishMessage) -> Result<()> {
     buf.put_u8(msg::PUBLISH);
+    encode_publish_body(buf, msg)
+}
 
+/// A PUBLISH without its type byte, shared with LOGGED.
+fn encode_publish_body(buf: &mut BytesMut, msg: &PublishMessage) -> Result<()> {
     let sig_code = msg.signal.map(signal_type_code).unwrap_or(sig::EVENT);
     let phase_code = msg.phase.map(gesture_phase_code).unwrap_or(phase::START);
 
@@ -499,6 +510,9 @@ fn encode_subscribe(buf: &mut BytesMut, msg: &SubscribeMessage) -> Result<()> {
         if opts.window.is_some() {
             opt_flags |= 0x08;
         }
+        if opts.resume.is_some() {
+            opt_flags |= 0x10;
+        }
         buf.put_u8(opt_flags);
 
         if let Some(rate) = opts.max_rate {
@@ -512,6 +526,9 @@ fn encode_subscribe(buf: &mut BytesMut, msg: &SubscribeMessage) -> Result<()> {
         }
         if let Some(win) = opts.window {
             buf.put_u32(win);
+        }
+        if let Some(resume) = opts.resume {
+            buf.put_u64(resume);
         }
     } else {
         buf.put_u8(0); // No options
@@ -915,6 +932,7 @@ fn decode_v3_binary_at_depth(bytes: &[u8], depth: usize) -> Result<Message> {
         msg::GET => decode_get(&mut buf),
         msg::SNAPSHOT => decode_snapshot(&mut buf),
         msg::REPLAY => decode_replay(&mut buf),
+        msg::LOGGED => decode_logged(&mut buf),
         msg::FEDERATION_SYNC => decode_federation_sync(&mut buf),
         msg::BUNDLE => decode_bundle(&mut buf, depth),
         msg::SYNC => decode_sync(&mut buf),
@@ -1239,11 +1257,20 @@ fn decode_subscribe(buf: &mut &[u8]) -> Result<Message> {
             None
         };
 
+        // Written last so a decoder that predates it still finds the
+        // options above at their offsets.
+        let resume = if opt_flags & 0x10 != 0 {
+            Some(try_get_u64(buf)?)
+        } else {
+            None
+        };
+
         Some(SubscribeOptions {
             max_rate,
             epsilon,
             history,
             window,
+            resume,
         })
     } else {
         None
@@ -1255,6 +1282,16 @@ fn decode_subscribe(buf: &mut &[u8]) -> Result<Message> {
         types,
         options,
     }))
+}
+
+fn decode_logged(buf: &mut &[u8]) -> Result<Message> {
+    let seq = try_get_u64(buf)?;
+    match decode_publish(buf)? {
+        Message::Publish(publish) => Ok(Message::Logged(LoggedMessage { seq, publish })),
+        _ => Err(Error::DecodeError(
+            "LOGGED must carry a PUBLISH".to_string(),
+        )),
+    }
 }
 
 fn decode_unsubscribe(buf: &mut &[u8]) -> Result<Message> {
@@ -2182,6 +2219,7 @@ mod tests {
                 epsilon: Some(0.01),
                 history: None,
                 window: None,
+                resume: None,
             }),
         });
 
@@ -2248,6 +2286,7 @@ mod tests {
             msg::SNAPSHOT,
             msg::FEDERATION_SYNC,
             msg::REPLAY,
+            msg::LOGGED,
             msg::BUNDLE,
             msg::SYNC,
             msg::ACK,
@@ -2328,5 +2367,151 @@ mod tests {
             decode_message(&deep).is_err(),
             "an over-nested msgpack frame must be a decode error, not a stack overflow"
         );
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn chat_publish() -> PublishMessage {
+        PublishMessage {
+            address: "/chat/a".into(),
+            signal: Some(SignalType::Event),
+            value: Some(Value::String("hi".into())),
+            payload: None,
+            samples: None,
+            rate: None,
+            id: None,
+            phase: None,
+            timestamp: Some(99),
+            timeline: None,
+        }
+    }
+
+    /// Bytes from the 4.5 encoder. Options without `resume` must not change.
+    #[test]
+    fn subscribe_options_without_resume_keep_their_bytes() {
+        let msg = Message::Subscribe(SubscribeMessage {
+            id: 7,
+            pattern: "/chat/**".into(),
+            types: vec![SignalType::Event],
+            options: Some(SubscribeOptions {
+                max_rate: Some(30),
+                history: Some(5),
+                window: Some(2),
+                ..Default::default()
+            }),
+        });
+        assert_eq!(
+            hex(&encode_message(&msg).unwrap()),
+            "100000000700082f636861742f2a2a020d0000001e0000000500000002"
+        );
+    }
+
+    #[test]
+    fn subscribe_resume_round_trips() {
+        for options in [
+            SubscribeOptions {
+                resume: Some(0),
+                ..Default::default()
+            },
+            SubscribeOptions {
+                resume: Some(u64::MAX - 1),
+                max_rate: Some(30),
+                epsilon: Some(0.5),
+                history: Some(5),
+                window: Some(2),
+            },
+        ] {
+            let msg = Message::Subscribe(SubscribeMessage {
+                id: 7,
+                pattern: "/chat/**".into(),
+                types: vec![],
+                options: Some(options.clone()),
+            });
+            match decode_message(&encode_message(&msg).unwrap()).unwrap() {
+                Message::Subscribe(sub) => {
+                    let got = sub.options.expect("options survive");
+                    assert_eq!(got.resume, options.resume);
+                    assert_eq!(got.max_rate, options.max_rate);
+                    assert_eq!(got.epsilon, options.epsilon);
+                    assert_eq!(got.history, options.history);
+                    assert_eq!(got.window, options.window);
+                }
+                other => panic!("expected Subscribe, got {other:?}"),
+            }
+        }
+    }
+
+    /// A 4.5 decoder reads the option bits it knows and ignores the rest, so
+    /// `resume` goes last: the known options keep their offsets.
+    #[test]
+    fn resume_is_written_after_the_older_options() {
+        let msg = Message::Subscribe(SubscribeMessage {
+            id: 7,
+            pattern: "/chat/**".into(),
+            types: vec![SignalType::Event],
+            options: Some(SubscribeOptions {
+                max_rate: Some(30),
+                history: Some(5),
+                window: Some(2),
+                resume: Some(0x0102030405060708),
+                ..Default::default()
+            }),
+        });
+        assert_eq!(
+            hex(&encode_message(&msg).unwrap()),
+            "100000000700082f636861742f2a2a021d0000001e00000005000000020102030405060708"
+        );
+    }
+
+    /// LOGGED is the log sequence followed by a PUBLISH body without its
+    /// type byte.
+    #[test]
+    fn logged_is_a_sequence_and_a_publish_body() {
+        let msg = Message::Logged(LoggedMessage {
+            seq: 0x0a0b,
+            publish: chat_publish(),
+        });
+        let bytes = encode_message(&msg).unwrap();
+        let publish = encode_message(&Message::Publish(chat_publish())).unwrap();
+        assert_eq!(
+            hex(&bytes),
+            format!("250000000000000a0b{}", hex(&publish[1..]))
+        );
+        match decode_message(&bytes).unwrap() {
+            Message::Logged(logged) => {
+                assert_eq!(logged.seq, 0x0a0b);
+                assert_eq!(logged.publish.address, "/chat/a");
+                assert_eq!(logged.publish.signal, Some(SignalType::Event));
+                assert_eq!(logged.publish.value, Some(Value::String("hi".into())));
+                assert_eq!(logged.publish.timestamp, Some(99));
+            }
+            other => panic!("expected Logged, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn logged_survives_a_frame() {
+        let msg = Message::Logged(LoggedMessage {
+            seq: 5,
+            publish: chat_publish(),
+        });
+        match decode(&encode(&msg).unwrap()).unwrap().0 {
+            Message::Logged(logged) => assert_eq!(logged.seq, 5),
+            other => panic!("expected Logged, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn truncated_logged_is_an_error() {
+        let bytes = encode_message(&Message::Logged(LoggedMessage {
+            seq: 5,
+            publish: chat_publish(),
+        }))
+        .unwrap();
+        for len in 1..10 {
+            assert!(decode_message(&bytes[..len]).is_err(), "length {len}");
+        }
     }
 }
