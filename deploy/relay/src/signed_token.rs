@@ -185,6 +185,12 @@ pub fn read_verifying_key(path: &Path) -> anyhow::Result<VerifyingKey> {
         .ok()
         .and_then(|s| decode_hex_key(s.trim()))
     {
+        tracing::warn!(
+            "{} holds a private signing key, but verifying needs only the public key; \
+             write that as 32 raw bytes (clasp key show <key> | xxd -r -p > key.pub) and keep \
+             the private key off this host",
+            path.display()
+        );
         return Ok(SigningKey::from_bytes(&bytes).verifying_key());
     }
     let bytes: [u8; 32] = raw.try_into().map_err(|_| {

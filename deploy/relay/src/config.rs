@@ -221,7 +221,8 @@ pub struct Cli {
 
     // -- Capability Tokens --
 
-    /// Trust anchor public key file(s) for capability tokens (32-byte Ed25519, repeatable)
+    /// Trust anchor key file(s) for capability tokens, repeatable: the root
+    /// public key as 32 raw bytes, or its signing key file (64 hex characters)
     #[arg(long = "trust-anchor")]
     pub trust_anchor: Vec<PathBuf>,
 

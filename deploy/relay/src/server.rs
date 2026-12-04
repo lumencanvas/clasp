@@ -444,39 +444,15 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         // Add capability token validator if trust anchors provided
         #[cfg(feature = "caps")]
         if !config.trust_anchor.is_empty() {
-            let anchors: Vec<Vec<u8>> = {
-                let mut result = Vec::new();
-                for p in &config.trust_anchor {
-                    // Trust anchor files contain hex-encoded signing keys (same format
-                    // as `clasp key generate --out`). Read, hex-decode, derive public key.
-                    let contents = std::fs::read_to_string(p)
-                        .with_context(|| format!("Failed to read trust anchor file {}", p.display()))?;
-                    let hex_str = contents.trim();
-                    if hex_str.len() == 64 {
-                        // 64 hex chars = 32-byte signing key -> derive public key
-                        let key_bytes: Vec<u8> = (0..hex_str.len())
-                            .step_by(2)
-                            .map(|i| u8::from_str_radix(&hex_str[i..i + 2], 16)
-                                .map_err(|_| anyhow::anyhow!("Invalid hex in trust anchor file {}", p.display())))
-                            .collect::<anyhow::Result<Vec<u8>>>()?;
-                        let key_array: [u8; 32] = key_bytes.try_into()
-                            .map_err(|_| anyhow::anyhow!("Invalid key length in trust anchor file {}", p.display()))?;
-                        let signing_key = ed25519_dalek::SigningKey::from_bytes(&key_array);
-                        result.push(signing_key.verifying_key().to_bytes().to_vec());
-                    } else if hex_str.len() == 32 {
-                        // Raw 32-byte binary public key file
-                        let bytes = std::fs::read(p)
-                            .with_context(|| format!("Failed to read trust anchor file {}", p.display()))?;
-                        result.push(bytes);
-                    } else {
-                        anyhow::bail!(
-                            "Trust anchor file {} has unexpected size: expected 64 hex chars (signing key) or 32 raw bytes (public key), got {} chars",
-                            p.display(), hex_str.len()
-                        );
-                    }
-                }
-                result
-            };
+            let anchors: Vec<Vec<u8>> = config
+                .trust_anchor
+                .iter()
+                .map(|p| {
+                    crate::signed_token::read_verifying_key(p)
+                        .map(|key| key.to_bytes().to_vec())
+                        .with_context(|| format!("Invalid trust anchor file {}", p.display()))
+                })
+                .collect::<anyhow::Result<_>>()?;
             chain.add(clasp_caps::CapabilityValidator::new(anchors, config.cap_max_depth));
             tracing::info!(
                 "Capability tokens: {} trust anchor(s), max depth {}",
@@ -545,25 +521,8 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             let trust_anchor_hexes: Vec<String> = config
                 .trust_anchor
                 .iter()
-                .filter_map(|p| {
-                    let contents = std::fs::read_to_string(p).ok()?;
-                    let hex_str = contents.trim();
-                    if hex_str.len() == 64 {
-                        // Hex-encoded signing key -> derive public key hex
-                        let key_bytes: Vec<u8> = (0..hex_str.len())
-                            .step_by(2)
-                            .map(|i| u8::from_str_radix(&hex_str[i..i + 2], 16).ok())
-                            .collect::<Option<Vec<u8>>>()?;
-                        let key_array: [u8; 32] = key_bytes.try_into().ok()?;
-                        let signing_key = ed25519_dalek::SigningKey::from_bytes(&key_array);
-                        let pub_bytes = signing_key.verifying_key().to_bytes();
-                        Some(pub_bytes.iter().map(|b| format!("{:02x}", b)).collect::<String>())
-                    } else {
-                        // Raw binary -> hex-encode directly
-                        let bytes = std::fs::read(p).ok()?;
-                        Some(bytes.iter().map(|b| format!("{:02x}", b)).collect::<String>())
-                    }
-                })
+                .filter_map(|p| crate::signed_token::read_verifying_key(p).ok())
+                .map(|key| key.to_bytes().iter().map(|b| format!("{:02x}", b)).collect())
                 .collect();
             #[cfg(not(feature = "caps"))]
             let trust_anchor_hexes: Vec<String> = Vec::new();
