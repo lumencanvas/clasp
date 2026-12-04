@@ -1,6 +1,6 @@
 //! SET message handler -- applies state changes and broadcasts to subscribers.
 
-use clasp_core::{codec, AckMessage, Action, ErrorMessage, Message, SecurityMode, SignalType};
+use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode, SignalType};
 use tracing::warn;
 
 use super::{broadcast_to_subscriber_list, HandlerContext, MessageResult};
@@ -13,7 +13,7 @@ pub(crate) async fn handle(
 
     // See pentest PAT-05: Subscription Scope Escape
     if ctx.security_mode == SecurityMode::Authenticated
-        && !session.has_scope(Action::Write, &set.address)
+        && !session.has_write_scope(&set.address, SignalType::Param)
     {
         warn!(
             "Session {} denied SET to {} - insufficient scope",

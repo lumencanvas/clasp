@@ -47,8 +47,8 @@ pub use p2p::{
 };
 #[cfg(feature = "std")]
 pub use security::{
-    Action, CpskValidator, Scope, SecurityMode, TokenInfo, TokenValidator, ValidationResult,
-    ValidatorChain,
+    Action, CpskValidator, Scope, SecurityMode, SignalTypes, TokenInfo, TokenValidator,
+    ValidationResult, ValidatorChain,
 };
 pub use state::ParamState;
 pub use time::Timestamp;

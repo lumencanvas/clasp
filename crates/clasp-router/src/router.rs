@@ -4204,6 +4204,129 @@ mod session_lifecycle_tests {
         assert_eq!(last_error(&kept), None);
     }
 
+    fn set_msg(address: &str) -> Message {
+        Message::Set(clasp_core::SetMessage {
+            address: address.to_string(),
+            value: clasp_core::Value::Int(1),
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        })
+    }
+
+    fn publish_as(address: &str, signal: Option<SignalType>) -> Message {
+        let Message::Publish(mut publish) = Peer::publish(address) else {
+            unreachable!()
+        };
+        publish.signal = signal;
+        Message::Publish(publish)
+    }
+
+    fn errors(peer: &Peer) -> usize {
+        peer.sent
+            .lock()
+            .iter()
+            .filter(|m| matches!(m, Message::Error(_)))
+            .count()
+    }
+
+    fn published(peer: &Peer) -> Vec<String> {
+        peer.sent
+            .lock()
+            .iter()
+            .filter_map(|m| match m {
+                Message::Publish(p) => Some(p.address.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A write scope limited to signal types holds on every write path: a
+    /// SET is a param, a PUBLISH has the type it declares (event if none),
+    /// and a BUNDLE with any part outside the scopes is refused whole.
+    #[tokio::test]
+    async fn write_scopes_limited_to_signal_types_are_enforced() {
+        let router = authenticated_router(&[
+            (
+                TOKEN_A,
+                "write[event|stream]:/in/**,write[param]:/mix/**",
+                None,
+            ),
+            (TOKEN_B, "read:/**", None),
+        ]);
+        let reader = Peer::connect_with_token(&router, Some(TOKEN_B.to_string())).await;
+        reader
+            .send(Message::Subscribe(SubscribeMessage {
+                id: 1,
+                pattern: "/**".to_string(),
+                types: vec![],
+                options: None,
+            }))
+            .await;
+        assert!(eventually(|| router.subscriptions.len() == 1).await);
+        let writer = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+
+        // Allowed: each must arrive without an error
+        writer.send(set_msg("/mix/a")).await;
+        writer.send(publish_as("/in/untyped", None)).await;
+        writer
+            .send(publish_as("/in/event", Some(SignalType::Event)))
+            .await;
+        writer
+            .send(publish_as("/in/stream", Some(SignalType::Stream)))
+            .await;
+        writer
+            .send(Message::Bundle(clasp_core::BundleMessage {
+                timestamp: None,
+                messages: vec![
+                    set_msg("/mix/bundled"),
+                    publish_as("/in/bundled", Some(SignalType::Event)),
+                ],
+            }))
+            .await;
+        assert!(eventually(|| router.state().get("/mix/bundled").is_some()).await);
+        assert!(eventually(|| published(&reader).len() == 4).await);
+        assert!(router.state().get("/mix/a").is_some());
+        assert_eq!(errors(&writer), 0, "allowed writes were refused");
+
+        // Refused: a param where only events and streams may go, a type the
+        // scope does not list, an event where only params may go
+        writer.send(set_msg("/in/a")).await;
+        writer
+            .send(publish_as("/in/gesture", Some(SignalType::Gesture)))
+            .await;
+        writer.send(publish_as("/mix/event", None)).await;
+        writer
+            .send(Message::Bundle(clasp_core::BundleMessage {
+                timestamp: None,
+                messages: vec![
+                    set_msg("/mix/refused"),
+                    publish_as("/in/refused", Some(SignalType::Timeline)),
+                ],
+            }))
+            .await;
+        let refused = eventually(|| errors(&writer) == 4).await;
+        let codes: Vec<(u16, String)> = writer
+            .sent
+            .lock()
+            .iter()
+            .filter_map(|m| match m {
+                Message::Error(e) => Some((e.code, e.message.clone())),
+                _ => None,
+            })
+            .collect();
+        assert!(refused, "expected four refusals, got {codes:?}");
+        assert!(router.state().get("/in/a").is_none());
+        assert!(router.state().get("/mix/refused").is_none());
+        let seen = published(&reader);
+        assert_eq!(
+            seen.len(),
+            4,
+            "refused publishes reached a subscriber: {seen:?}"
+        );
+    }
+
     /// A token re-registered with different scopes closes the session, so the
     /// client reconnects under the new scopes instead of keeping the old ones.
     #[tokio::test]

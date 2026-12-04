@@ -244,6 +244,19 @@ impl Session {
             .any(|scope| scope.allows(action, address))
     }
 
+    /// Check if this session may write a `signal` to `address`: a SET is a
+    /// param, a PUBLISH has the signal type it declares (event if none).
+    /// Unlike `has_scope(Action::Write, ...)`, this honors write scopes that
+    /// are limited to signal types.
+    pub fn has_write_scope(&self, address: &str, signal: SignalType) -> bool {
+        if self.scopes.is_empty() && !self.authenticated {
+            return true;
+        }
+        self.scopes
+            .iter()
+            .any(|scope| scope.allows_write(address, signal))
+    }
+
     /// Check if this session has an explicit read scope for the given address.
     ///
     /// Unlike `has_scope(Action::Read, ...)`, this does NOT match write scopes

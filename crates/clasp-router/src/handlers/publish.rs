@@ -1,7 +1,7 @@
 //! PUBLISH message handler -- broadcasts events to subscribers.
 
 use bytes::Bytes;
-use clasp_core::{codec, Action, ErrorMessage, Message, SecurityMode, SignalType};
+use clasp_core::{codec, ErrorMessage, Message, SecurityMode, SignalType};
 use tracing::{debug, warn};
 
 use super::{broadcast_to_subscriber_list, HandlerContext, MessageResult};
@@ -17,7 +17,10 @@ pub(crate) async fn handle(
 
     // See pentest PAT-01: Scope Bypass
     if ctx.security_mode == SecurityMode::Authenticated
-        && !session.has_scope(Action::Write, &pub_msg.address)
+        && !session.has_write_scope(
+            &pub_msg.address,
+            pub_msg.signal.unwrap_or(SignalType::Event),
+        )
     {
         warn!(
             "Session {} denied PUBLISH to {} - insufficient scope",

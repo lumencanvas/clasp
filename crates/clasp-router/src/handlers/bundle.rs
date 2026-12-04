@@ -4,9 +4,7 @@
 //! commit). If any message fails scope or write validation, the entire
 //! bundle is rejected.
 
-use clasp_core::{
-    codec, AckMessage, Action, ErrorMessage, Message, SecurityMode, SetMessage, SignalType,
-};
+use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode, SetMessage, SignalType};
 use tracing::{debug, error, warn};
 
 use super::{broadcast_to_subscriber_list, HandlerContext, MessageResult};
@@ -25,7 +23,7 @@ pub(crate) async fn handle(
         match inner_msg {
             Message::Set(set) => {
                 if ctx.security_mode == SecurityMode::Authenticated
-                    && !session.has_scope(Action::Write, &set.address)
+                    && !session.has_write_scope(&set.address, SignalType::Param)
                 {
                     warn!(
                         "Session {} denied bundled SET to {} - rejecting entire bundle",
@@ -67,7 +65,10 @@ pub(crate) async fn handle(
             }
             Message::Publish(pub_msg) => {
                 if ctx.security_mode == SecurityMode::Authenticated
-                    && !session.has_scope(Action::Write, &pub_msg.address)
+                    && !session.has_write_scope(
+                        &pub_msg.address,
+                        pub_msg.signal.unwrap_or(SignalType::Event),
+                    )
                 {
                     warn!(
                         "Session {} denied bundled PUBLISH to {} - rejecting entire bundle",

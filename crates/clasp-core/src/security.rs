@@ -36,9 +36,19 @@
 //!   read:/**                 - Read everything
 //!   write:/lights/**         - Control lights namespace
 //!   admin:/**                - Full access
+//!
+//! A write scope can be limited to signal types, listed in brackets and
+//! separated by `|`:
+//!   write[param]:/mixer/**          - SET only
+//!   write[event|stream]:/input/**   - PUBLISH events and streams only
+//!
+//! Types: param (SET), event, stream, gesture, timeline (PUBLISH by its
+//! signal type; a PUBLISH that names none counts as an event). The list
+//! limits what the scope may write; it does not change what it may read.
 //! ```
 
 use crate::address::Pattern;
+use crate::types::SignalType;
 use crate::{Error, Result};
 use std::collections::HashMap;
 use std::fmt;
@@ -91,12 +101,117 @@ impl FromStr for Action {
     }
 }
 
+/// A set of signal types, for a write scope limited to some of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct SignalTypes(u8);
+
+const SIGNAL_TYPE_NAMES: [(SignalType, &str); 5] = [
+    (SignalType::Param, "param"),
+    (SignalType::Event, "event"),
+    (SignalType::Stream, "stream"),
+    (SignalType::Gesture, "gesture"),
+    (SignalType::Timeline, "timeline"),
+];
+
+impl SignalTypes {
+    /// No signal types.
+    pub const NONE: Self = Self(0);
+
+    fn bit(signal: SignalType) -> u8 {
+        match signal {
+            SignalType::Param => 1,
+            SignalType::Event => 1 << 1,
+            SignalType::Stream => 1 << 2,
+            SignalType::Gesture => 1 << 3,
+            SignalType::Timeline => 1 << 4,
+        }
+    }
+
+    /// The set holding just `signal`.
+    pub fn of(signal: SignalType) -> Self {
+        Self(Self::bit(signal))
+    }
+
+    /// This set with `signal` added.
+    pub fn with(self, signal: SignalType) -> Self {
+        Self(self.0 | Self::bit(signal))
+    }
+
+    /// Whether the set holds `signal`.
+    pub fn contains(self, signal: SignalType) -> bool {
+        self.0 & Self::bit(signal) != 0
+    }
+
+    /// Whether every type in this set is also in `other`.
+    pub fn is_subset(self, other: SignalTypes) -> bool {
+        self.0 & !other.0 == 0
+    }
+
+    /// Whether the set is empty.
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The types in the set, in a fixed order.
+    pub fn iter(self) -> impl Iterator<Item = SignalType> {
+        SIGNAL_TYPE_NAMES
+            .into_iter()
+            .map(|(signal, _)| signal)
+            .filter(move |signal| self.contains(*signal))
+    }
+}
+
+impl fmt::Display for SignalTypes {
+    /// `param|event`, the form a scope lists them in.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+        for (signal, name) in SIGNAL_TYPE_NAMES {
+            if self.contains(signal) {
+                if !first {
+                    f.write_str("|")?;
+                }
+                f.write_str(name)?;
+                first = false;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for SignalTypes {
+    type Err = Error;
+
+    /// Parse `param|event`. Names are case-insensitive; the list must not be
+    /// empty.
+    fn from_str(s: &str) -> Result<Self> {
+        let mut set = SignalTypes::NONE;
+        for name in s.split('|') {
+            let name = name.trim().to_lowercase();
+            let signal = SIGNAL_TYPE_NAMES
+                .iter()
+                .find(|(_, n)| *n == name)
+                .map(|(signal, _)| *signal)
+                .ok_or_else(|| {
+                    Error::InvalidPattern(format!(
+                        "unknown signal type '{}' (expected param, event, stream, gesture or timeline)",
+                        name
+                    ))
+                })?;
+            set = set.with(signal);
+        }
+        Ok(set)
+    }
+}
+
 /// A scope defines what actions are allowed on which address patterns
 #[derive(Debug, Clone)]
 pub struct Scope {
     action: Action,
     pattern: Pattern,
     raw: String,
+    /// For a write scope, the only signal types it may write. `None` allows
+    /// every type.
+    signals: Option<SignalTypes>,
 }
 
 impl Scope {
@@ -107,10 +222,29 @@ impl Scope {
             action,
             pattern,
             raw: format!("{}:{}", action, pattern_str),
+            signals: None,
         })
     }
 
-    /// Parse a scope from string format "action:pattern"
+    /// Create a write scope limited to `signals`, written
+    /// `write[param|event]:pattern`.
+    pub fn new_write(pattern_str: &str, signals: SignalTypes) -> Result<Self> {
+        if signals.is_empty() {
+            return Err(Error::InvalidPattern(
+                "a write scope needs at least one signal type".to_string(),
+            ));
+        }
+        let pattern = Pattern::compile(pattern_str)?;
+        Ok(Self {
+            action: Action::Write,
+            pattern,
+            raw: format!("write[{}]:{}", signals, pattern_str),
+            signals: Some(signals),
+        })
+    }
+
+    /// Parse a scope from string format "action:pattern", where a write
+    /// action may name signal types: "write[event|stream]:pattern"
     pub fn parse(s: &str) -> Result<Self> {
         let parts: Vec<&str> = s.splitn(2, ':').collect();
         if parts.len() != 2 {
@@ -120,19 +254,57 @@ impl Scope {
             )));
         }
 
-        let action = Action::from_str(parts[0])?;
+        let (action_str, signals) = match parts[0].split_once('[') {
+            None => (parts[0], None),
+            Some((action_str, list)) => {
+                let list = list.strip_suffix(']').ok_or_else(|| {
+                    Error::InvalidPattern(format!("unclosed signal type list in scope: {}", s))
+                })?;
+                (action_str, Some(list.parse::<SignalTypes>()?))
+            }
+        };
+        let action = Action::from_str(action_str)?;
+        if signals.is_some() && action != Action::Write {
+            return Err(Error::InvalidPattern(format!(
+                "only a write scope can name signal types, got: {}",
+                s
+            )));
+        }
         let pattern = Pattern::compile(parts[1])?;
 
         Ok(Self {
             action,
             pattern,
             raw: s.to_string(),
+            signals,
         })
     }
 
-    /// Check if this scope allows the given action on the given address
+    /// Check if this scope allows the given action on the given address.
+    ///
+    /// A write scope limited to signal types answers `false` for
+    /// `Action::Write`, since the type of the write is not known here: use
+    /// [`allows_write`](Self::allows_write). Its reads are not limited.
     pub fn allows(&self, action: Action, address: &str) -> bool {
+        if action == Action::Write && self.signals.is_some() {
+            return false;
+        }
         self.action.allows(action) && self.pattern.matches(address)
+    }
+
+    /// Check if this scope allows writing a `signal` to `address`: a SET is a
+    /// param, a PUBLISH has the signal type it declares (event if none).
+    pub fn allows_write(&self, address: &str, signal: SignalType) -> bool {
+        let type_allowed = match self.signals {
+            Some(allowed) => allowed.contains(signal),
+            None => true,
+        };
+        self.action.allows(Action::Write) && type_allowed && self.pattern.matches(address)
+    }
+
+    /// For a write scope limited to signal types, those types.
+    pub fn signal_types(&self) -> Option<SignalTypes> {
+        self.signals
     }
 
     /// Get the action for this scope
@@ -599,6 +771,108 @@ mod tests {
         assert!(scope.allows(Action::Admin, "/any/path"));
         assert!(scope.allows(Action::Write, "/any/path"));
         assert!(scope.allows(Action::Read, "/any/path"));
+    }
+
+    #[test]
+    fn a_write_scope_can_be_limited_to_signal_types() {
+        let scope = Scope::parse("write[param]:/mixer/**").unwrap();
+        assert_eq!(scope.action(), Action::Write);
+        assert_eq!(
+            scope.signal_types(),
+            Some(SignalTypes::of(SignalType::Param))
+        );
+        assert!(scope.allows_write("/mixer/ch/1", SignalType::Param));
+        assert!(!scope.allows_write("/mixer/ch/1", SignalType::Event));
+        assert!(!scope.allows_write("/other", SignalType::Param));
+        // Its reads are not limited
+        assert!(scope.allows(Action::Read, "/mixer/ch/1"));
+
+        let scope = Scope::parse("write[event|stream]:/input/**").unwrap();
+        assert!(scope.allows_write("/input/a", SignalType::Event));
+        assert!(scope.allows_write("/input/a", SignalType::Stream));
+        assert!(!scope.allows_write("/input/a", SignalType::Param));
+        assert!(!scope.allows_write("/input/a", SignalType::Gesture));
+        assert!(!scope.allows_write("/input/a", SignalType::Timeline));
+        assert_eq!(scope.as_str(), "write[event|stream]:/input/**");
+    }
+
+    #[test]
+    fn a_scope_without_types_writes_every_type() {
+        for raw in ["write:/a/**", "admin:/a/**"] {
+            let scope = Scope::parse(raw).unwrap();
+            assert_eq!(scope.signal_types(), None);
+            for (signal, _) in SIGNAL_TYPE_NAMES {
+                assert!(scope.allows_write("/a/b", signal), "{raw} {signal:?}");
+            }
+        }
+        assert!(!Scope::parse("read:/a/**")
+            .unwrap()
+            .allows_write("/a/b", SignalType::Param));
+    }
+
+    /// A caller that asks about a write without naming its type is refused
+    /// by a typed scope, rather than allowed every type.
+    #[test]
+    fn a_typed_scope_does_not_answer_an_untyped_write() {
+        let scope = Scope::parse("write[param]:/a/**").unwrap();
+        assert!(!scope.allows(Action::Write, "/a/b"));
+        assert!(!scope.allows(Action::Admin, "/a/b"));
+        assert!(Scope::parse("write:/a/**")
+            .unwrap()
+            .allows(Action::Write, "/a/b"));
+    }
+
+    #[test]
+    fn malformed_signal_type_lists_are_rejected() {
+        for bad in [
+            "write[]:/a",
+            "write[param:/a",
+            "write[parm]:/a",
+            "write[param|]:/a",
+            "read[param]:/a",
+            "admin[event]:/a",
+        ] {
+            assert!(Scope::parse(bad).is_err(), "{bad} should not parse");
+        }
+        // Names are case-insensitive and may be padded
+        let scope = Scope::parse("WRITE[ Param | EVENT ]:/a").unwrap();
+        assert_eq!(
+            scope.signal_types(),
+            Some(SignalTypes::of(SignalType::Param).with(SignalType::Event))
+        );
+    }
+
+    #[test]
+    fn signal_type_lists_survive_a_comma_separated_scope_list() {
+        let scopes = parse_scopes("write[event|stream]:/a/**,read:/b/**").unwrap();
+        assert_eq!(scopes.len(), 2);
+        assert!(scopes[0].allows_write("/a/x", SignalType::Stream));
+    }
+
+    #[test]
+    fn new_write_builds_the_same_scope_as_parse() {
+        let built = Scope::new_write(
+            "/a/**",
+            SignalTypes::of(SignalType::Stream).with(SignalType::Event),
+        )
+        .unwrap();
+        assert_eq!(built.as_str(), "write[event|stream]:/a/**");
+        assert!(Scope::new_write("/a/**", SignalTypes::NONE).is_err());
+    }
+
+    #[test]
+    fn signal_type_set_operations() {
+        let ev = SignalTypes::of(SignalType::Event);
+        let ev_st = ev.with(SignalType::Stream);
+        assert!(ev.is_subset(ev_st));
+        assert!(!ev_st.is_subset(ev));
+        assert!(SignalTypes::NONE.is_subset(ev));
+        assert_eq!(
+            ev_st.iter().collect::<Vec<_>>(),
+            vec![SignalType::Event, SignalType::Stream]
+        );
+        assert_eq!("stream|event".parse::<SignalTypes>().unwrap(), ev_st);
+        assert_eq!(ev_st.to_string(), "event|stream");
     }
 
     #[test]

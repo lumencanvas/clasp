@@ -13,7 +13,7 @@
 //! | Username/Password | Token auth |
 
 use bytes::{Bytes, BytesMut};
-use clasp_core::{codec, Action, Message, SetMessage, SignalType, TokenInfo, Value};
+use clasp_core::{codec, Message, SetMessage, SignalType, TokenInfo, Value};
 use dashmap::DashMap;
 use mqttbytes::v4::{
     ConnAck, ConnectReturnCode, Packet, PingResp, PubAck, Publish, SubAck, SubscribeReasonCode,
@@ -610,7 +610,7 @@ async fn handle_mqtt_packet(
     let may_write = |address: &str| {
         session
             .as_ref()
-            .is_some_and(|s| s.has_scope(Action::Write, address))
+            .is_some_and(|s| s.has_write_scope(address, SignalType::Param))
     };
     match packet {
         Packet::Subscribe(subscribe) => {
@@ -1238,6 +1238,19 @@ mod tests {
         assert!(router.state().get("/mqtt/open/x").is_some());
         assert!(router.state().get("/mqtt/guarded/x").is_none());
         router.stop();
+    }
+
+    /// An MQTT publish sets a param, so a write scope limited to other
+    /// signal types does not cover it.
+    #[tokio::test]
+    async fn mqtt_publish_needs_a_scope_that_writes_params() {
+        let h = auth_harness("write[event|stream]:/mqtt/**,write[param]:/mqtt/p/**", None).await;
+        let (mut stream, mut read) = connect(&h.addr).await;
+
+        publish(&mut stream, &mut read, "p/x").await;
+        publish(&mut stream, &mut read, "e/x").await;
+        assert!(h.state.get("/mqtt/p/x").is_some());
+        assert!(h.state.get("/mqtt/e/x").is_none());
     }
 
     /// The MQTT connection ends when its token expires.
