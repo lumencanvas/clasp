@@ -192,6 +192,10 @@ The validator checks:
 | `read` | `read` only |
 | custom | exact match only |
 
+A write scope limited to signal types (`write[event|stream]:/input/**`) can
+delegate a write scope limited to a subset of those types, never an unlimited
+one. An unlimited write scope can delegate any typed write scope.
+
 `write` does not delegate `read`. A relay lets a write scope GET an address but
 not SUBSCRIBE to it (that needs a read scope), so a delegated read scope would
 grant more than its parent.

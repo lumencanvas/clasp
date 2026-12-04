@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{CapError, Result};
+use clasp_core::security::{Action, Scope, SignalTypes};
 
 /// A CLASP capability token.
 ///
@@ -343,21 +344,30 @@ impl SignableToken<'_> {
 /// Whether `scope` grants nothing beyond what one of `parent_scopes` grants.
 /// The single attenuation rule, used by [`CapabilityToken::delegate`] and by
 /// the validator for every link of a chain.
+///
+/// `admin` covers every action. `write` and `read` cover only themselves: a
+/// write scope does not imply read, because the router lets it GET but not
+/// SUBSCRIBE. A write scope limited to signal types covers only a subset of
+/// those types, and an unlimited write scope covers any. Scopes that are not
+/// CLASP scopes (custom actions) need the same action string.
 pub fn scope_within(scope: &str, parent_scopes: &[String]) -> bool {
     let Some((child_action, child_pattern)) = scope.split_once(':') else {
         return false;
     };
+    let child = Scope::parse(scope).ok();
 
     for parent in parent_scopes {
         let Some((parent_action, parent_pattern)) = parent.split_once(':') else {
             continue;
         };
 
-        // A write scope does not imply read: the router lets it GET but not
-        // SUBSCRIBE, so a delegated read scope would widen it.
-        let action_ok = match parent_action {
-            "admin" => true,
-            _ => parent_action == child_action,
+        let action_ok = match (&child, Scope::parse(parent).ok()) {
+            (_, Some(parent)) if parent.action() == Action::Admin => true,
+            (Some(child), Some(parent)) => {
+                child.action() == parent.action()
+                    && signal_types_within(child.signal_types(), parent.signal_types())
+            }
+            _ => child_action == parent_action,
         };
 
         if action_ok && pattern_is_subset(child_pattern, parent_pattern) {
@@ -366,6 +376,15 @@ pub fn scope_within(scope: &str, parent_scopes: &[String]) -> bool {
     }
 
     false
+}
+
+/// `None` is every signal type.
+fn signal_types_within(child: Option<SignalTypes>, parent: Option<SignalTypes>) -> bool {
+    match (child, parent) {
+        (_, None) => true,
+        (Some(child), Some(parent)) => child.is_subset(parent),
+        (None, Some(_)) => false,
+    }
 }
 
 /// Check if `child` pattern is a subset of `parent` pattern.

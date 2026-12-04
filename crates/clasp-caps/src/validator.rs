@@ -3,7 +3,7 @@
 //! Implements `TokenValidator` so capability tokens can be validated
 //! alongside existing CPSK tokens via `ValidatorChain`.
 
-use clasp_core::security::{Action, Scope, TokenInfo, TokenValidator, ValidationResult};
+use clasp_core::security::{Scope, TokenInfo, TokenValidator, ValidationResult};
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -157,19 +157,12 @@ impl TokenValidator for CapabilityValidator {
         match self.validate_token(token) {
             Ok((cap_token, expires_at)) => {
                 // Convert capability scopes to CLASP Scope objects
+                // Scopes that are not CLASP scopes (custom actions) grant
+                // nothing on a relay.
                 let scopes: Vec<Scope> = cap_token
                     .scopes
                     .iter()
-                    .filter_map(|s| {
-                        let (action_str, pattern) = s.split_once(':')?;
-                        let action = match action_str {
-                            "admin" => Action::Admin,
-                            "write" => Action::Write,
-                            "read" => Action::Read,
-                            _ => return None,
-                        };
-                        Scope::new(action, pattern).ok()
-                    })
+                    .filter_map(|s| Scope::parse(s).ok())
                     .collect();
 
                 let expires_at = Some(UNIX_EPOCH + Duration::from_secs(expires_at));
@@ -208,6 +201,7 @@ impl TokenValidator for CapabilityValidator {
 mod tests {
     use super::*;
     use crate::token::CapabilityToken;
+    use clasp_core::security::Action;
     use ed25519_dalek::SigningKey;
     use std::time::{SystemTime, UNIX_EPOCH};
 
