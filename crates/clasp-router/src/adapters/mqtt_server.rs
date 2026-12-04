@@ -13,7 +13,7 @@
 //! | Username/Password | Token auth |
 
 use bytes::{Bytes, BytesMut};
-use clasp_core::{codec, Message, SetMessage, SignalType, Value};
+use clasp_core::{codec, Action, Message, SetMessage, SignalType, TokenInfo, Value};
 use dashmap::DashMap;
 use mqttbytes::v4::{
     ConnAck, ConnectReturnCode, Packet, PingResp, PubAck, Publish, SubAck, SubscribeReasonCode,
@@ -363,7 +363,10 @@ async fn handle_mqtt_connection(
     let client_id = connect.client_id.clone();
     info!("MQTT CONNECT from {} (client_id: {})", peer_addr, client_id);
 
-    // Validate credentials if required
+    // Validate credentials if required. A valid token's scopes and expiry
+    // are kept on the session, so MQTT traffic is held to the same scopes as
+    // a CLASP client presenting that token.
+    let mut auth: Option<(String, TokenInfo)> = None;
     if config.require_auth {
         let login = match &connect.login {
             Some(login) => login,
@@ -383,8 +386,9 @@ async fn handle_mqtt_connection(
         let token = &login.password;
         if let Some(ref validator) = validator {
             match validator.validate(token) {
-                ValidationResult::Valid(_token_info) => {
+                ValidationResult::Valid(token_info) => {
                     debug!("MQTT client {} authenticated successfully", client_id);
+                    auth = Some((token.clone(), token_info));
                 }
                 ValidationResult::Invalid(reason) => {
                     warn!("MQTT auth failed for {}: {}", client_id, reason);
@@ -438,11 +442,17 @@ async fn handle_mqtt_connection(
 
     // Create CLASP session (using a transport sender that writes to our channel)
     let mqtt_sender = MqttTransportSender::new(tx.clone());
-    let clasp_session = Arc::new(Session::new(
+    let mut clasp_session = Session::new(
         Arc::new(mqtt_sender),
         format!("mqtt:{}", client_id),
         vec!["mqtt".to_string()],
-    ));
+    );
+    if let Some((token, info)) = auth {
+        clasp_session.set_authenticated(token, info.subject, info.scopes);
+        clasp_session.set_token_expiry(info.expires_at);
+    }
+    let clasp_session = Arc::new(clasp_session);
+    let session = Arc::clone(&clasp_session);
     let clasp_session_id = clasp_session.id.clone();
     clasp_sessions.insert(clasp_session_id.clone(), clasp_session);
 
@@ -469,6 +479,11 @@ async fn handle_mqtt_connection(
         client_id, clasp_session_id
     );
 
+    // The session ends when its token expires, or when the router evicts it
+    // (the token recheck found the token revoked).
+    let token_expiry = crate::session::sleep_until_token_expiry(session.token_expires_at());
+    tokio::pin!(token_expiry);
+
     // Main loop: handle incoming packets and outgoing messages
     loop {
         if !*running.read() {
@@ -476,6 +491,15 @@ async fn handle_mqtt_connection(
         }
 
         tokio::select! {
+            _ = &mut token_expiry => {
+                info!("MQTT client {}: token expired, disconnecting", client_id);
+                break;
+            }
+            _ = session.evicted() => {
+                info!("MQTT client {}: session closed by the router", client_id);
+                break;
+            }
+
             // Read from MQTT client
             result = stream.read_buf(&mut read_buf) => {
                 match result {
@@ -555,6 +579,21 @@ async fn handle_mqtt_packet(
     clasp_sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
     stream: &mut TcpStream,
 ) -> Result<()> {
+    // The scopes live on the CLASP session. One the router has already
+    // removed (evicted, its token revoked) is allowed nothing.
+    let session = clasp_sessions
+        .get(&mqtt_session.clasp_session_id)
+        .map(|entry| Arc::clone(entry.value()));
+    let may_read = |pattern: &str| {
+        session
+            .as_ref()
+            .is_some_and(|s| s.has_strict_read_scope(pattern))
+    };
+    let may_write = |address: &str| {
+        session
+            .as_ref()
+            .is_some_and(|s| s.has_scope(Action::Write, address))
+    };
     match packet {
         Packet::Subscribe(subscribe) => {
             debug!(
@@ -570,6 +609,16 @@ async fn handle_mqtt_packet(
 
                 // Convert MQTT topic filter to CLASP pattern
                 let clasp_pattern = mqtt_topic_to_clasp_pattern(&config.namespace, topic_filter);
+
+                // Same rule as a CLASP SUBSCRIBE: an explicit read scope.
+                if !may_read(&clasp_pattern) {
+                    warn!(
+                        "MQTT client {} denied SUBSCRIBE to {}: insufficient scope",
+                        mqtt_session.client_id, clasp_pattern
+                    );
+                    return_codes.push(SubscribeReasonCode::Failure);
+                    continue;
+                }
 
                 // Create CLASP subscription
                 let sub_id = mqtt_session.next_subscription_id();
@@ -628,6 +677,23 @@ async fn handle_mqtt_packet(
 
             // Convert MQTT topic to CLASP address
             let clasp_address = mqtt_topic_to_clasp_address(&config.namespace, &publish.topic);
+
+            // Same rule as a CLASP SET. MQTT 3.1.1 has no way to refuse a
+            // PUBLISH, so it is dropped (and still acknowledged at QoS 1, so
+            // the client does not resend it forever).
+            if !may_write(&clasp_address) {
+                warn!(
+                    "MQTT client {} denied PUBLISH to {}: insufficient scope",
+                    mqtt_session.client_id, clasp_address
+                );
+                if publish.qos == QoS::AtLeastOnce {
+                    let puback = PubAck { pkid: publish.pkid };
+                    let mut buf = BytesMut::new();
+                    puback.write(&mut buf)?;
+                    stream.write_all(&buf).await?;
+                }
+                return Ok(());
+            }
 
             // Parse payload to CLASP value
             let value = mqtt_payload_to_value(&publish.payload);
@@ -891,6 +957,188 @@ fn clasp_to_mqtt_publish(msg: &Message) -> Option<Bytes> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A running adapter that requires a token, and the state it writes to.
+    struct AuthHarness {
+        addr: String,
+        state: Arc<RouterState>,
+        sessions: Arc<DashMap<SessionId, Arc<Session>>>,
+        _adapter: Arc<MqttServerAdapter>,
+    }
+
+    const TOKEN: &str = "cpsk_mqttmqttmqttmqttmqttmqttmqttmqtt";
+
+    async fn auth_harness(scopes: &str, ttl: Option<Duration>) -> AuthHarness {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let addr = format!("127.0.0.1:{port}");
+        let cpsk = clasp_core::CpskValidator::new();
+        let mut info = TokenInfo::new(
+            TOKEN.to_string(),
+            clasp_core::security::parse_scopes(scopes).unwrap(),
+        );
+        if let Some(ttl) = ttl {
+            info = info.with_expires_in(ttl);
+        }
+        cpsk.register(TOKEN.to_string(), info);
+        let sessions = Arc::new(DashMap::new());
+        let state = Arc::new(RouterState::new());
+        let adapter = Arc::new(
+            MqttServerAdapter::new(
+                MqttServerConfig {
+                    bind_addr: addr.clone(),
+                    require_auth: true,
+                    ..MqttServerConfig::default()
+                },
+                Arc::clone(&sessions),
+                Arc::new(SubscriptionManager::new()),
+                Arc::clone(&state),
+            )
+            .with_validator(Arc::new(cpsk)),
+        );
+        let serving = Arc::clone(&adapter);
+        tokio::spawn(async move { serving.serve().await });
+        AuthHarness {
+            addr,
+            state,
+            sessions,
+            _adapter: adapter,
+        }
+    }
+
+    /// Connect with the test token and wait for CONNACK.
+    async fn connect(addr: &str) -> (TcpStream, BytesMut) {
+        let mut stream = None;
+        for _ in 0..100 {
+            if let Ok(s) = TcpStream::connect(addr).await {
+                stream = Some(s);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let mut stream = stream.expect("adapter listening");
+        let mut connect = mqttbytes::v4::Connect::new("tester");
+        connect.set_login("user", TOKEN);
+        let mut buf = BytesMut::new();
+        connect.write(&mut buf).unwrap();
+        stream.write_all(&buf).await.unwrap();
+        let mut read = BytesMut::new();
+        match next_packet(&mut stream, &mut read).await {
+            Some(Packet::ConnAck(ack)) => assert_eq!(ack.code, ConnectReturnCode::Success),
+            other => panic!("expected CONNACK, got {other:?}"),
+        }
+        (stream, read)
+    }
+
+    async fn next_packet(stream: &mut TcpStream, read: &mut BytesMut) -> Option<Packet> {
+        loop {
+            match mqttbytes::v4::read(read, 65535) {
+                Ok(packet) => return Some(packet),
+                Err(mqttbytes::Error::InsufficientBytes(_)) => {}
+                Err(e) => panic!("parse error: {e}"),
+            }
+            let n = tokio::time::timeout(Duration::from_secs(2), stream.read_buf(read))
+                .await
+                .ok()?
+                .ok()?;
+            if n == 0 {
+                return None;
+            }
+        }
+    }
+
+    /// Whether the server closes the connection (end of stream) within two
+    /// seconds. A read that only times out is not a close.
+    async fn closed_by_server(stream: &mut TcpStream, read: &mut BytesMut) -> bool {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match stream.read_buf(read).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => read.clear(),
+                }
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    async fn subscribe(stream: &mut TcpStream, read: &mut BytesMut, topic: &str) -> bool {
+        let mut sub = mqttbytes::v4::Subscribe::new(topic, QoS::AtMostOnce);
+        sub.pkid = 1;
+        let mut buf = BytesMut::new();
+        sub.write(&mut buf).unwrap();
+        stream.write_all(&buf).await.unwrap();
+        loop {
+            match next_packet(stream, read).await {
+                Some(Packet::SubAck(ack)) => {
+                    return matches!(ack.return_codes[0], SubscribeReasonCode::Success(_))
+                }
+                Some(_) => continue,
+                None => panic!("connection closed before SUBACK"),
+            }
+        }
+    }
+
+    async fn publish(stream: &mut TcpStream, read: &mut BytesMut, topic: &str) {
+        let mut publish = Publish::new(topic, QoS::AtLeastOnce, "1");
+        publish.pkid = 7;
+        let mut buf = BytesMut::new();
+        publish.write(&mut buf).unwrap();
+        stream.write_all(&buf).await.unwrap();
+        loop {
+            match next_packet(stream, read).await {
+                Some(Packet::PubAck(ack)) if ack.pkid == 7 => return,
+                Some(_) => continue,
+                None => panic!("connection closed before PUBACK"),
+            }
+        }
+    }
+
+    /// An MQTT client is held to its token's scopes, as a CLASP client is:
+    /// no subscription or write outside them.
+    #[tokio::test]
+    async fn mqtt_client_is_held_to_its_token_scopes() {
+        let h = auth_harness("read:/mqtt/open/**,write:/mqtt/open/**", None).await;
+        let (mut stream, mut read) = connect(&h.addr).await;
+
+        assert!(subscribe(&mut stream, &mut read, "open/#").await);
+        assert!(!subscribe(&mut stream, &mut read, "secret/#").await);
+        assert!(!subscribe(&mut stream, &mut read, "#").await);
+
+        publish(&mut stream, &mut read, "open/x").await;
+        publish(&mut stream, &mut read, "secret/x").await;
+        assert!(h.state.get("/mqtt/open/x").is_some());
+        assert!(
+            h.state.get("/mqtt/secret/x").is_none(),
+            "a write outside the token's scope must not be applied"
+        );
+    }
+
+    /// The MQTT connection ends when its token expires.
+    #[tokio::test]
+    async fn mqtt_connection_ends_when_its_token_expires() {
+        let h = auth_harness("read:/**,write:/**", Some(Duration::from_millis(300))).await;
+        let (mut stream, mut read) = connect(&h.addr).await;
+        assert_eq!(h.sessions.len(), 1);
+        let closed = closed_by_server(&mut stream, &mut read).await;
+        assert!(closed, "connection must close at token expiry");
+        assert_eq!(h.sessions.len(), 0);
+    }
+
+    /// A session the router evicts (the token recheck found the token
+    /// revoked) ends the MQTT connection too.
+    #[tokio::test]
+    async fn mqtt_connection_ends_when_the_router_evicts_its_session() {
+        let h = auth_harness("read:/**,write:/**", None).await;
+        let (mut stream, mut read) = connect(&h.addr).await;
+        let session = h.sessions.iter().next().unwrap().value().clone();
+        session.evict();
+        let closed = closed_by_server(&mut stream, &mut read).await;
+        assert!(closed, "connection must close on eviction");
+    }
 
     #[test]
     fn test_topic_to_clasp_pattern() {

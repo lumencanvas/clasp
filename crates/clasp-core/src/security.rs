@@ -303,6 +303,13 @@ impl CpskValidator {
         self.tokens.write().unwrap().insert(token, info);
     }
 
+    /// Register a token exactly as given: a token without an expiry never
+    /// expires, whatever the default TTL. For long-lived operator tokens
+    /// such as an admin bootstrap token.
+    pub fn register_without_default_ttl(&self, token: String, info: TokenInfo) {
+        self.tokens.write().unwrap().insert(token, info);
+    }
+
     /// Revoke a token
     pub fn revoke(&self, token: &str) -> bool {
         self.tokens.write().unwrap().remove(token).is_some()
@@ -531,6 +538,22 @@ pub fn from_unix_timestamp(ts: u64) -> SystemTime {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn default_ttl_is_skipped_only_when_asked() {
+        let validator = CpskValidator::with_default_ttl(Duration::from_secs(60));
+        let scopes = || vec![Scope::new(Action::Read, "/**").unwrap()];
+        validator.register("cpsk_a".into(), TokenInfo::new("cpsk_a".into(), scopes()));
+        validator.register_without_default_ttl(
+            "cpsk_b".into(),
+            TokenInfo::new("cpsk_b".into(), scopes()),
+        );
+        let expiry = |token: &str| match validator.validate(token) {
+            ValidationResult::Valid(info) => info.expires_at,
+            other => panic!("{token} should be valid, got {other:?}"),
+        };
+        assert!(expiry("cpsk_a").is_some());
+        assert_eq!(expiry("cpsk_b"), None);
+    }
     use super::*;
 
     #[test]

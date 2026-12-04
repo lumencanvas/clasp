@@ -119,7 +119,7 @@ pub trait SignalTransform: Send + Sync {
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Default period of the token recheck, see [`Router::with_token_recheck`].
-pub const DEFAULT_TOKEN_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
+pub const DEFAULT_TOKEN_RECHECK_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Transport configuration for multi-transport serving.
 ///
@@ -612,7 +612,9 @@ impl Router {
     /// millisecond. Has no effect without
     /// [`with_presence`](Self::with_presence).
     pub fn with_presence_heartbeat(mut self, interval: Duration) -> Self {
-        self.presence_heartbeat = interval.max(Duration::from_millis(1));
+        self.presence_heartbeat = interval
+            .max(Duration::from_millis(1))
+            .min(Duration::from_secs(365 * 24 * 3600));
         self
     }
 
@@ -879,7 +881,8 @@ impl Router {
         let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
         let presence = Arc::clone(&self.presence);
         let running = Arc::clone(&self.running);
-        let period = self.token_recheck;
+        // A period too long for the timer is as good as never.
+        let period = self.token_recheck.min(Duration::from_secs(365 * 24 * 3600));
         let alive = BackgroundTaskGuard::new(&self.background);
 
         let mut shutdown_rx = self.shutdown.subscribe();
@@ -888,6 +891,7 @@ impl Router {
             let _alive = alive;
             let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut strikes = std::collections::HashMap::new();
 
             loop {
                 tokio::select! {
@@ -907,6 +911,7 @@ impl Router {
                     &bus_interest,
                     &p2p_capabilities,
                     &presence,
+                    &mut strikes,
                 )
                 .await;
             }
@@ -1453,15 +1458,24 @@ impl Router {
 
         // MQTT server adapter
         #[cfg(feature = "mqtt-server")]
-        if let Some(mqtt_config) = config.mqtt {
+        if let Some(mut mqtt_config) = config.mqtt {
             info!("Starting MQTT server on {}", mqtt_config.bind_addr);
             protocol_names.push("MQTT");
-            let adapter = crate::adapters::MqttServerAdapter::new(
+            // An authenticated router must not have an anonymous side door:
+            // MQTT clients present a token as the password and are held to
+            // its scopes, like any other client.
+            if self.config.security_mode == SecurityMode::Authenticated {
+                mqtt_config.require_auth = true;
+            }
+            let mut adapter = crate::adapters::MqttServerAdapter::new(
                 mqtt_config,
                 Arc::clone(&self.sessions),
                 Arc::clone(&self.subscriptions),
                 Arc::clone(&self.state),
             );
+            if let Some(ref validator) = self.token_validator {
+                adapter = adapter.with_validator(Arc::clone(validator));
+            }
             handles.push(tokio::spawn(async move { adapter.serve().await }));
         }
 
@@ -1469,6 +1483,13 @@ impl Router {
         #[cfg(feature = "osc-server")]
         if let Some(osc_config) = config.osc {
             info!("Starting OSC server on {}", osc_config.bind_addr);
+            if self.config.security_mode == SecurityMode::Authenticated {
+                warn!(
+                    "OSC has no authentication: anyone who can reach {} can read and write \
+                     through it although the router requires tokens",
+                    osc_config.bind_addr
+                );
+            }
             protocol_names.push("OSC");
             let adapter = crate::adapters::OscServerAdapter::new(
                 osc_config,
@@ -1716,7 +1737,7 @@ impl Router {
                 };
 
                 // A token with an expiry ends the session at that moment.
-                let token_expiry = token_expiry_sleep(conn_session.token_expires_at());
+                let token_expiry = crate::session::sleep_until_token_expiry(conn_session.token_expires_at());
                 tokio::pin!(token_expiry);
 
                 // Phase 2: Main message loop (after successful handshake)
@@ -1957,22 +1978,6 @@ async fn teardown_session(
     session
 }
 
-/// Sleep until a token's expiry, or forever for a token that does not
-/// expire. An expiry already past, or one that does not fit in a timer,
-/// resolves at once or never, respectively.
-async fn token_expiry_sleep(expires_at: Option<std::time::SystemTime>) {
-    let deadline = expires_at.and_then(|at| {
-        let left = at
-            .duration_since(std::time::SystemTime::now())
-            .unwrap_or(Duration::ZERO);
-        tokio::time::Instant::now().checked_add(left)
-    });
-    match deadline {
-        Some(deadline) => tokio::time::sleep_until(deadline).await,
-        None => std::future::pending().await,
-    }
-}
-
 /// Why a session's token no longer holds, as the error code and message to
 /// close it with, or `None` if it still grants exactly the session's scopes.
 fn token_recheck_verdict(session: &Session, result: &ValidationResult) -> Option<(u16, String)> {
@@ -2001,8 +2006,18 @@ fn token_recheck_verdict(session: &Session, result: &ValidationResult) -> Option
     }
 }
 
+/// Consecutive passes a token must be reported invalid or unknown before its
+/// session is closed. A validator backed by a store reports a store error as
+/// `Invalid`, so one failed lookup must not close every session it serves.
+const TOKEN_INVALID_STRIKES: u32 = 2;
+
 /// Validate every authenticated session's token again and close the ones
 /// that no longer hold (see [`token_recheck_verdict`]).
+///
+/// An expired token or changed scopes close the session on the first pass.
+/// An invalid or unknown token (error 300) does so only on the
+/// [`TOKEN_INVALID_STRIKES`]th consecutive pass; `strikes` carries the count
+/// between passes and forgets sessions that pass or are gone.
 ///
 /// Validators are synchronous and some verify signatures, so the pass runs
 /// on the blocking pool, and each distinct token is validated once however
@@ -2015,6 +2030,7 @@ async fn revalidate_session_tokens(
     bus_interest: &crate::bus_interest::BusInterest,
     p2p_capabilities: &P2PCapabilities,
     presence: &SessionPresence,
+    strikes: &mut std::collections::HashMap<SessionId, u32>,
 ) {
     let held: Vec<Arc<Session>> = sessions
         .iter()
@@ -2022,6 +2038,7 @@ async fn revalidate_session_tokens(
         .map(|entry| Arc::clone(entry.value()))
         .collect();
     if held.is_empty() {
+        strikes.clear();
         return;
     }
 
@@ -2052,7 +2069,25 @@ async fn revalidate_session_tokens(
         }
     };
 
+    // Only sessions reported invalid again keep their count.
+    let mut previous = std::mem::take(strikes);
+    let mut closing = Vec::new();
     for (session, (code, message)) in verdicts {
+        if code == 300 {
+            let count = previous.remove(&session.id).unwrap_or(0) + 1;
+            if count < TOKEN_INVALID_STRIKES {
+                debug!(
+                    "Session {}: token reported invalid ({}); closing if it is again",
+                    session.id, message
+                );
+                strikes.insert(session.id.clone(), count);
+                continue;
+            }
+        }
+        closing.push((session, (code, message)));
+    }
+
+    for (session, (code, message)) in closing {
         warn!(
             "Closing session {}: token recheck failed ({}): {}",
             session.id, code, message
@@ -4098,7 +4133,7 @@ mod session_lifecycle_tests {
         .with_validator(cpsk)
     }
 
-    async fn recheck(router: &Router) {
+    async fn recheck(router: &Router, strikes: &mut std::collections::HashMap<SessionId, u32>) {
         revalidate_session_tokens(
             router.token_validator.as_ref().unwrap(),
             &router.sessions,
@@ -4106,6 +4141,7 @@ mod session_lifecycle_tests {
             &router.bus_interest,
             &router.p2p_capabilities,
             &router.presence,
+            strikes,
         )
         .await;
     }
@@ -4140,12 +4176,18 @@ mod session_lifecycle_tests {
             }))
             .await;
         assert!(eventually(|| router.subscriptions.len() == 1).await);
+        let mut strikes = std::collections::HashMap::new();
 
-        recheck(&router).await;
+        recheck(&router, &mut strikes).await;
         assert_eq!(router.sessions.len(), 2, "valid tokens must not be closed");
 
         assert!(router.cpsk_validator().unwrap().revoke(TOKEN_A));
-        recheck(&router).await;
+        // One failed lookup could be a store error: the session is kept...
+        recheck(&router, &mut strikes).await;
+        assert_eq!(router.sessions.len(), 2);
+        assert_eq!(last_error(&revoked), None);
+        // ...and closed when the token is reported invalid again.
+        recheck(&router, &mut strikes).await;
 
         assert_eq!(router.sessions.len(), 1);
         assert_eq!(router.subscriptions.len(), 0);
@@ -4173,11 +4215,38 @@ mod session_lifecycle_tests {
                 clasp_core::security::parse_scopes("read:/public/**").unwrap(),
             ),
         );
-        recheck(&router).await;
+        recheck(&router, &mut std::collections::HashMap::new()).await;
 
         assert_eq!(router.sessions.len(), 0);
         assert_eq!(last_error(&peer), Some(301));
         assert!(eventually(|| peer.inbound.is_closed()).await);
+    }
+
+    /// A token reported invalid once and valid on the next pass (a store
+    /// that failed one lookup) starts over: a later single failure does not
+    /// close the session.
+    #[tokio::test]
+    async fn one_invalid_report_between_valid_ones_keeps_the_session() {
+        let router = authenticated_router(&[(TOKEN_A, "read:/**", None)]);
+        let peer = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+        let cpsk = router.cpsk_validator().unwrap();
+        let info = || {
+            clasp_core::TokenInfo::new(
+                TOKEN_A.to_string(),
+                clasp_core::security::parse_scopes("read:/**").unwrap(),
+            )
+        };
+        let mut strikes = std::collections::HashMap::new();
+
+        cpsk.revoke(TOKEN_A);
+        recheck(&router, &mut strikes).await;
+        cpsk.register(TOKEN_A.to_string(), info());
+        recheck(&router, &mut strikes).await;
+        cpsk.revoke(TOKEN_A);
+        recheck(&router, &mut strikes).await;
+
+        assert_eq!(router.sessions.len(), 1);
+        assert!(!peer.inbound.is_closed());
     }
 
     /// The same scopes in another order are the same grant.
