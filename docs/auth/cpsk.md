@@ -23,10 +23,10 @@ Additional options:
 | `--auth-db` | `relay-auth.db` | SQLite database file for users and tokens |
 | `--cors-origin` | none | Comma-separated allowed origins for CORS |
 | `--token-ttl` | `86400` | Token lifetime in seconds (default 1 day) |
-| `--token-recheck` | `30` | Seconds between revalidations of connected sessions' tokens (0 = never) |
+| `--token-recheck` | `15` | Seconds between revalidations of connected sessions' tokens (0 = never) |
 | `--admin-token` | none | Path to admin token file (auto-generated if missing) |
 
-A token is checked again after the connection is open. A session closes with error 302 the moment its token expires, so a client holding a one-day token is disconnected after one day and must log in again. Every `--token-recheck` seconds the relay also revalidates each connected session's token and closes the session if the token is no longer known (error 300) or now grants different scopes (error 301).
+A token is checked again after the connection is open. A session closes with error 302 the moment its token expires, so a client holding a one-day token is disconnected after one day and must log in again. Every `--token-recheck` seconds the relay also revalidates each connected session's token. It closes the session if the token now grants different scopes (error 301), or if the token is revoked or unknown on two checks in a row (error 300), so a revoked token is cut off within about 30 seconds by default. The second check keeps a single failed lookup in a token store from disconnecting everyone. The same applies to MQTT clients, which send the token as their password.
 
 ## Register
 

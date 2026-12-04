@@ -33,9 +33,9 @@ clasp-relay [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--quic-port` | none | QUIC listen port (enables QUIC transport; requires `--cert` and `--key`) |
-| `--mqtt-port` | none | MQTT listen port (enables MQTT server adapter) |
+| `--mqtt-port` | none | MQTT listen port (enables MQTT server adapter). When the relay requires tokens, MQTT clients send a token as the password and are held to its scopes. |
 | `--mqtt-namespace` | `/mqtt` | MQTT namespace prefix for CLASP address mapping |
-| `--osc-port` | none | OSC listen port (enables OSC server adapter) |
+| `--osc-port` | none | OSC listen port (enables OSC server adapter). OSC has no authentication: anyone who can reach the port can read and write the OSC namespace, even when the relay requires tokens. |
 | `--osc-namespace` | `/osc` | OSC namespace prefix for CLASP address mapping |
 | `--cert` | none | TLS certificate file (PEM format, for QUIC and MQTTS) |
 | `--key` | none | TLS private key file (PEM format, for QUIC and MQTTS) |
@@ -57,7 +57,7 @@ clasp-relay [OPTIONS]
 | `--cors-origin` | none | Allowed CORS origin(s) for the auth API (comma-separated). If not set, CORS is permissive (development only). |
 | `--admin-token` | none | Admin token file path. If the file exists, reads the token from it. If not, generates a new admin token and writes it to the file. The token is registered with `admin:/**` scope (no expiry). |
 | `--token-ttl` | `86400` | Default TTL for CPSK tokens in seconds (0 = no default expiry). Tokens registered without an explicit expiry use this duration. |
-| `--token-recheck` | `30` | How often, in seconds, every connected session's token is validated again (0 = never). A session whose token was revoked or now grants different scopes is closed. |
+| `--token-recheck` | `15` | How often, in seconds, every connected session's token is validated again (0 = never). A session whose token now grants different scopes is closed; one whose token was revoked is closed after two checks in a row fail. |
 
 ## Persistence
 

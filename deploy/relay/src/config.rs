@@ -263,10 +263,11 @@ pub struct Cli {
     pub token_ttl: u64,
 
     /// How often, in seconds, every connected session's token is validated
-    /// again (0 = never). A session whose token was revoked, or now grants
-    /// different scopes, is closed. Expiry does not wait for this: a session
+    /// again (0 = never). A session whose token now grants different scopes
+    /// is closed; one whose token is revoked or unknown is closed when two
+    /// checks in a row say so. Expiry does not wait for this: a session
     /// closes when its token expires.
-    #[arg(long = "token-recheck", default_value = "30")]
+    #[arg(long = "token-recheck", default_value = "15")]
     pub token_recheck: u64,
 
     /// Admin token file path. If the file exists, reads the token from it.
@@ -475,7 +476,7 @@ impl Default for RelayConfig {
             persist_interval: 30,
             cors_origin: None,
             token_ttl: 86400,
-            token_recheck: 30,
+            token_recheck: 15,
             admin_token: None,
             journal: None,
             journal_memory: false,
@@ -628,7 +629,13 @@ impl RelayConfig {
             return Err("--nats-user and --nats-password must be given together".into());
         }
 
+        let url_credentials = self
+            .nats_url
+            .as_deref()
+            .and_then(nats_url_credentials)
+            .map(|_| "credentials in --nats-url");
         let methods: Vec<&str> = [
+            url_credentials,
             self.nats_user.as_ref().map(|_| "--nats-user/--nats-password"),
             self.nats_token.as_ref().map(|_| "--nats-token"),
             self.nats_creds.as_ref().map(|_| "--nats-creds"),
@@ -686,8 +693,84 @@ pub fn boot_pod_id(base: Option<&str>) -> String {
     }
 }
 
+/// NATS credentials written into a server URL: `user:password@host` gives
+/// a user and a password, `token@host` a token alone. Percent escapes are
+/// decoded. `None` when the URL carries no userinfo.
+///
+/// The NATS client ignores userinfo in the URL, so the relay reads it here
+/// and passes it on as an explicit auth method.
+pub fn nats_url_credentials(url: &str) -> Option<(String, Option<String>)> {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = &rest[..rest.find('/').unwrap_or(rest.len())];
+    let (userinfo, _) = authority.rsplit_once('@')?;
+    let (user, password) = match userinfo.split_once(':') {
+        Some((user, password)) => (user, Some(percent_decode(password))),
+        None => (userinfo, None),
+    };
+    Some((percent_decode(user), password))
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && bytes[i + 1].is_ascii_hexdigit()
+            && bytes[i + 2].is_ascii_hexdigit()
+        {
+            let hex = |b: u8| (b as char).to_digit(16).unwrap_or(0) as u8;
+            out.push(hex(bytes[i + 1]) << 4 | hex(bytes[i + 2]));
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
+    use super::nats_url_credentials;
+
+    #[test]
+    fn nats_url_credentials_are_read_and_decoded() {
+        assert_eq!(nats_url_credentials("nats://nats:4222"), None);
+        assert_eq!(
+            nats_url_credentials("nats://relay:p%40ss%3Aw@nats:4222"),
+            Some(("relay".into(), Some("p@ss:w".into())))
+        );
+        assert_eq!(
+            nats_url_credentials("tls://s3cret@nats:4222/x@y"),
+            Some(("s3cret".into(), None))
+        );
+        assert_eq!(
+            nats_url_credentials("relay:pw@nats"),
+            Some(("relay".into(), Some("pw".into())))
+        );
+        assert_eq!(
+            nats_url_credentials("nats://a:b%zz@n"),
+            Some(("a".into(), Some("b%zz".into())))
+        );
+        assert_eq!(
+            nats_url_credentials("nats://a:%\u{e9}x@n"),
+            Some(("a".into(), Some("%\u{e9}x".into())))
+        );
+    }
+
+    #[test]
+    fn validate_cluster_rejects_url_credentials_with_an_auth_flag() {
+        let config = super::RelayConfig {
+            nats_url: Some("nats://relay:pw@nats:4222".into()),
+            nats_token: Some("t".into()),
+            ..Default::default()
+        };
+        let err = config.validate_cluster().unwrap_err();
+        assert!(err.contains("credentials in --nats-url"), "{err}");
+    }
+
     use super::*;
 
     #[test]

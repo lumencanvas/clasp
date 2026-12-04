@@ -411,7 +411,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             let scopes = vec![Scope::new(clasp_core::security::Action::Admin, "/**")
                 .expect("valid admin scope")];
             let info = TokenInfo::new(token.clone(), scopes).with_subject("admin-bootstrap".to_string());
-            cpsk_validator.register(token, info);
+            cpsk_validator.register_without_default_ttl(token, info);
             tracing::info!("Admin bootstrap token registered with admin:/** scope");
         }
 
@@ -1012,7 +1012,18 @@ fn redact_url(url: &str) -> String {
 
 /// Name of the NATS auth method in use, for the startup banner.
 fn nats_auth_label(config: &RelayConfig) -> &'static str {
-    let auth = if config.nats_user.is_some() {
+    let url_auth = config
+        .nats_url
+        .as_deref()
+        .and_then(crate::config::nats_url_credentials)
+        .map(|(_, password)| password.is_some());
+    let auth = if let Some(with_password) = url_auth {
+        if with_password {
+            "user/password"
+        } else {
+            "token"
+        }
+    } else if config.nats_user.is_some() {
         "user/password"
     } else if config.nats_token.is_some() {
         "token"
@@ -1039,7 +1050,19 @@ async fn nats_connect_options(
 ) -> Result<clasp_bus::async_nats::ConnectOptions> {
     let mut options = clasp_bus::async_nats::ConnectOptions::new().name(pod_id);
 
-    if let (Some(user), Some(password)) = (&config.nats_user, &config.nats_password) {
+    // The NATS client ignores credentials written into the URL, so they are
+    // passed on here. Validation has already refused them next to a flag.
+    let url_credentials = config
+        .nats_url
+        .as_deref()
+        .and_then(crate::config::nats_url_credentials);
+
+    if let Some((user, password)) = url_credentials {
+        options = match password {
+            Some(password) => options.user_and_password(user, password),
+            None => options.token(user),
+        };
+    } else if let (Some(user), Some(password)) = (&config.nats_user, &config.nats_password) {
         options = options.user_and_password(user.clone(), password.clone());
     } else if let Some(ref token) = config.nats_token {
         options = options.token(token.clone());
