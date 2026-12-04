@@ -147,7 +147,20 @@ async fn catch_up(
     ctx: &HandlerContext<'_>,
 ) {
     let pattern = subscription.pattern.address().as_str().to_string();
-    let replay = log.read_after(cursor, subscription, &session.id);
+    let replay = match log.read_after(cursor, subscription, &session.id).await {
+        Ok(replay) => replay,
+        Err(e) => {
+            // Without the replay the client would miss events silently.
+            // Closing the session makes it come back and try again.
+            warn!(
+                "Could not read the event log for {} on session {}: {}",
+                pattern, session.id, e
+            );
+            session.resume_state().pending = None;
+            super::disconnect_to_resume(session, "the event log could not be read");
+            return;
+        }
+    };
     if replay.expired {
         let error = Message::Error(ErrorMessage {
             code: 410,

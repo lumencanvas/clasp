@@ -1,6 +1,6 @@
 # Event Replay and At-Least-Once Delivery: Design
 
-Built so far: wire (5da61bf), single-node router (87c45ba), Rust client. Status: approved 2026-12-04 (all four open questions answered with the recommended option: wire changes including the JS SDK, client-held cursors, server-configured patterns, in-memory ring on a single node). Building. Phase 5 item (b) of `.internal/SCALING-PLAN.md`.
+Built so far: wire (5da61bf), single-node router (87c45ba), Rust client (28f04d6), JetStream backend. Status: approved 2026-12-04 (all four open questions answered with the recommended option: wire changes including the JS SDK, client-held cursors, server-configured patterns, in-memory ring on a single node). Building. Phase 5 item (b) of `.internal/SCALING-PLAN.md`.
 
 Gate from the plan: an Event published while a subscriber is briefly disconnected is delivered on reconnect.
 
@@ -61,6 +61,7 @@ The single-node backend is a bounded ring (count, bytes and age limits) with a s
 - Each pod runs one ordered push consumer on `clasp-log.>` (DeliverPolicy::New at start), and delivers what it receives to local subscribers with the stream sequence. Every pod sees logged events in the same order with the same sequences. The pod's own events come back through the consumer too, so local and remote subscribers get one path and one order.
 - Resume on SUBSCRIBE with `resume: n`: the pod notes the sequence its live consumer has reached (L), reads `n+1 ..= L` from the stream with a short-lived ordered consumer filtered to the pattern's subject (the same wide subject the bus uses when NATS cannot express a pattern exactly, then filtered by the router's matcher), and holds live deliveries for that subscription in a buffer until the read finishes. Buffered deliveries at or below L are dropped, the rest flushed. The client's own dedupe covers any overlap.
 - Per-pod mailboxes, P2P signals and Params are unchanged and stay on the core bus.
+- As built (step 4): `clasp_bus::JetStreamLog` (stream setup, `append` with `Nats-Msg-Id` and a `Clasp-Author` header, `live(after)` on an ordered pull consumer, `read(after, through, subjects)` on an ephemeral pull consumer that stops at `through` or when nothing is pending) and `EventLog::shared(patterns, log)` in the router. The pod consumer is opened at serve time from the stream's last sequence, and reopened after the last delivered sequence if it fails; an event at or below that sequence is skipped. If an append fails the publisher gets ERROR 503 and nobody gets the event. Every pod reads every logged event, whatever its local interest. A failed catch-up read closes the session with 503 so the client resumes.
 - NATS permissions: the shipped `nats-cluster.conf` gains `clasp-log.>` and the JetStream API subjects (`$JS.API.>` scoped to the stream) for the relay user.
 
 Cost: a logged event takes a JetStream round trip (publish, store, ack, consumer delivery) before it reaches any subscriber, including subscribers on the same pod. Expect low single-digit milliseconds on a local NATS with file storage. Patterns that are not logged keep today's path and latency.

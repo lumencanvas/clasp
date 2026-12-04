@@ -176,12 +176,12 @@ pub(crate) async fn handle(
         }
 
         if let Ok(bytes) = codec::encode(&inner_msg) {
-            super::fanout_publish(pub_msg, &bytes, &session.id, ctx);
+            let shared = super::fanout_publish(pub_msg, &bytes, &session.id, ctx).await;
 
             // Cross-pod: forward the bundled event to interested pods, as
             // publish.rs does for a standalone PUBLISH. Skipped on the default
             // in-process bus.
-            if ctx.bus_interest.is_active() {
+            if !shared && ctx.bus_interest.is_active() {
                 ctx.bus_interest.publish(&pub_msg.address, bytes).await;
             }
         }

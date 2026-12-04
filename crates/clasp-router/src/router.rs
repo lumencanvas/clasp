@@ -610,21 +610,36 @@ impl Router {
     /// for `resume` get them with a sequence number and can catch up on what
     /// they missed after a reconnect. See [`EventLog`](crate::EventLog).
     ///
-    /// The log is in this router's memory, so it only serves a single node:
-    /// serving fails if a cross-pod bus is configured as well.
+    /// A log made with [`EventLog::new`](crate::EventLog::new) is in this
+    /// router's memory, so it only serves a single node: serving fails if a
+    /// cross-pod bus is configured as well. A cluster uses
+    /// `EventLog::shared` (feature `nats`), which every pod reads.
     pub fn with_event_log(mut self, log: Arc<crate::event_log::EventLog>) -> Self {
         self.event_log = Some(log);
         self
     }
 
+    /// Check the event log before serving, and note where a shared log's
+    /// stream is so this pod's consumer starts there.
+    ///
     /// The in-memory event log numbers events per router, so its cursors mean
-    /// nothing on another pod. Refuse to serve it in a cluster.
-    fn check_event_log(&self) -> Result<()> {
-        if self.event_log.is_some() && self.bus_interest.is_active() {
+    /// nothing on another pod. It is refused in a cluster.
+    async fn prepare_event_log(&self) -> Result<()> {
+        let Some(log) = self.event_log.as_ref() else {
+            return Ok(());
+        };
+        if !log.is_shared() && self.bus_interest.is_active() {
             return Err(RouterError::Config(
                 "the in-memory event log serves a single router; it cannot be used with a cross-pod signal bus"
                     .to_string(),
             ));
+        }
+        #[cfg(feature = "nats")]
+        if let Some(shared) = log.as_shared() {
+            shared
+                .open()
+                .await
+                .map_err(|e| RouterError::Config(format!("event log: {e}")))?;
         }
         Ok(())
     }
@@ -784,7 +799,7 @@ impl Router {
         S::Sender: 'static,
         S::Receiver: 'static,
     {
-        self.check_event_log()?;
+        self.prepare_event_log().await?;
         // The mailbox has to exist before the first session is registered in
         // the presence store, or a peer could look a session up and publish
         // to a subject nobody receives yet. A no-op unless both a cross-pod
@@ -882,6 +897,12 @@ impl Router {
         // Cross-pod inbound fan-out, if a signal bus is configured.
         if let Some(ref inbound) = self.bus_inbound {
             self.start_bus_inbound_task(Arc::clone(inbound));
+        }
+
+        // Delivery from a shared event log.
+        #[cfg(feature = "nats")]
+        if self.event_log.as_ref().is_some_and(|log| log.is_shared()) {
+            self.start_event_log_task();
         }
 
         // Presence heartbeat, if a presence store is configured.
@@ -1088,6 +1109,67 @@ impl Router {
                          the inbound task continues: {}",
                         reason
                     );
+                }
+            }
+        });
+    }
+
+    /// Start the task that delivers what this pod's consumer reads from the
+    /// shared event log to the pod's subscribers. If the consumer fails it is
+    /// opened again after the last event delivered, so none is skipped.
+    #[cfg(feature = "nats")]
+    fn start_event_log_task(&self) {
+        use futures::StreamExt;
+
+        let Some(log) = self.event_log.clone() else {
+            return;
+        };
+        let subscriptions = Arc::clone(&self.subscriptions);
+        let sessions = Arc::clone(&self.sessions);
+        let alive = BackgroundTaskGuard::new(&self.background);
+        let mut shutdown_rx = self.shutdown.subscribe();
+
+        tokio::spawn(async move {
+            let _alive = alive;
+            let Some(shared) = log.as_shared() else {
+                return;
+            };
+            loop {
+                let opened = tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => return,
+                    opened = shared.live() => opened,
+                };
+                match opened {
+                    Ok(stream) => {
+                        let mut stream = std::pin::pin!(stream);
+                        loop {
+                            let entry = tokio::select! {
+                                biased;
+                                _ = shutdown_rx.changed() => return,
+                                entry = stream.next() => entry,
+                            };
+                            match entry {
+                                Some(Ok(entry)) => handlers::deliver_shared(
+                                    shared,
+                                    &entry,
+                                    &subscriptions,
+                                    &sessions,
+                                ),
+                                Some(Err(e)) => {
+                                    warn!("Event log consumer error: {}", e);
+                                    break;
+                                }
+                                None => break,
+                            }
+                        }
+                    }
+                    Err(e) => error!("Could not open the event log consumer: {}", e),
+                }
+                tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => return,
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => {}
                 }
             }
         });
@@ -1323,7 +1405,7 @@ impl Router {
     /// so we need special handling.
     #[cfg(feature = "quic")]
     async fn serve_quic_transport(&self, server: QuicTransport) -> Result<()> {
-        self.check_event_log()?;
+        self.prepare_event_log().await?;
         // Mailbox before the first connection, as in `serve_on`.
         self.presence.ensure_mailbox(&self.bus_interest).await;
 
@@ -4550,14 +4632,20 @@ mod session_lifecycle_tests {
 
         let author = "someone".to_string();
         let first = log
+            .memory()
+            .unwrap()
             .append(&publish_msg("/chat/a"), &author, |e| e.seq)
             .unwrap();
         // An event for /other that, as far as the session knows, arrived
         // during the catch-up below.
         let held = log
+            .memory()
+            .unwrap()
             .append(&publish_msg("/other/x"), &author, |e| e.clone())
             .unwrap();
-        log.append(&publish_msg("/chat/b"), &author, |e| e.seq)
+        log.memory()
+            .unwrap()
+            .append(&publish_msg("/chat/b"), &author, |e| e.seq)
             .unwrap();
         let session = router
             .sessions
@@ -4675,6 +4763,8 @@ mod session_lifecycle_tests {
         })
         .unwrap();
         let event = log
+            .memory()
+            .unwrap()
             .append(&publish_msg("/a"), &"w".to_string(), |e| e.clone())
             .unwrap();
 
@@ -4696,6 +4786,8 @@ mod session_lifecycle_tests {
         })
         .unwrap();
         let event = log
+            .memory()
+            .unwrap()
             .append(&publish_msg("/a"), &"w".to_string(), |e| e.clone())
             .unwrap();
         let session = resumable_session(Arc::new(FullSender));

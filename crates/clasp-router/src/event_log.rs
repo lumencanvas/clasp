@@ -16,14 +16,23 @@
 //! - a resumable subscriber that falls behind is disconnected instead of
 //!   having logged events dropped, so it reconnects and resumes.
 //!
-//! The ring lives in this router's memory. It is lost on restart: sequence
-//! numbers start from the clock at startup, so a cursor from before the
-//! restart is older than anything retained and gets a 410.
+//! Two backends:
+//! - [`EventLog::new`]: a ring in this router's memory, for a single router.
+//!   It is lost on restart: sequence numbers start from the clock at
+//!   startup, so a cursor from before the restart is older than anything
+//!   retained and gets a 410.
+//! - [`EventLog::shared`] (feature `nats`): a JetStream stream shared by the
+//!   pods of a cluster. A pod appends a logged event to the stream instead of
+//!   delivering it, and every pod delivers what its consumer reads from the
+//!   stream to its own subscribers, so all pods use the stream's order and
+//!   numbering, and a client can resume on any pod.
 
 use bytes::Bytes;
 use clasp_core::{address::Pattern, codec, LoggedMessage, Message, PublishMessage, SignalType};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
+#[cfg(feature = "nats")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -74,6 +83,21 @@ pub(crate) struct LoggedEvent {
 }
 
 impl LoggedEvent {
+    fn new(seq: u64, publish: &PublishMessage, author: &str) -> clasp_core::Result<Self> {
+        let frame = codec::encode(&Message::Logged(LoggedMessage {
+            seq,
+            publish: publish.clone(),
+        }))?;
+        Ok(Self {
+            seq,
+            address: Arc::from(publish.address.as_str()),
+            signal: publish.signal.unwrap_or(SignalType::Event),
+            author: author.to_string(),
+            frame,
+            at: Instant::now(),
+        })
+    }
+
     fn size(&self) -> usize {
         self.frame.len()
     }
@@ -97,21 +121,27 @@ pub(crate) struct Replay {
     pub expired: bool,
 }
 
-/// The single-node event log: a bounded ring in memory.
+/// The event log of a router.
 pub struct EventLog {
     patterns: Vec<Pattern>,
-    config: ReplayConfig,
-    ring: Mutex<Ring>,
+    backend: Backend,
+}
+
+enum Backend {
+    Memory(MemoryLog),
+    #[cfg(feature = "nats")]
+    Shared(SharedLog),
+}
+
+fn compile(patterns: &[String]) -> clasp_core::Result<Vec<Pattern>> {
+    patterns.iter().map(|p| Pattern::compile(p)).collect()
 }
 
 impl EventLog {
-    /// A log for the events that match `config.patterns`.
+    /// A single router's log, in memory, for the events that match
+    /// `config.patterns`.
     pub fn new(config: ReplayConfig) -> clasp_core::Result<Self> {
-        let patterns = config
-            .patterns
-            .iter()
-            .map(|p| Pattern::compile(p))
-            .collect::<clasp_core::Result<Vec<_>>>()?;
+        let patterns = compile(&config.patterns)?;
         // Start from the clock so that a cursor from before a restart is
         // older than anything this log will hold.
         let first = std::time::SystemTime::now()
@@ -121,13 +151,38 @@ impl EventLog {
             .max(1);
         Ok(Self {
             patterns,
-            config,
-            ring: Mutex::new(Ring {
-                events: VecDeque::new(),
-                bytes: 0,
-                next_seq: first,
+            backend: Backend::Memory(MemoryLog {
+                config,
+                ring: Mutex::new(Ring {
+                    events: VecDeque::new(),
+                    bytes: 0,
+                    next_seq: first,
+                }),
             }),
         })
+    }
+
+    /// A log shared by the pods of a cluster through a JetStream stream,
+    /// for the events that match `patterns`. Retention is the stream's.
+    #[cfg(feature = "nats")]
+    pub fn shared(
+        patterns: &[String],
+        log: Arc<clasp_bus::JetStreamLog>,
+    ) -> clasp_core::Result<Self> {
+        Ok(Self {
+            patterns: compile(patterns)?,
+            backend: Backend::Shared(SharedLog {
+                log,
+                live: Mutex::new(None),
+                next_id: AtomicU64::new(1),
+                instance: uuid::Uuid::new_v4().simple().to_string(),
+            }),
+        })
+    }
+
+    /// Whether the log is shared between routers.
+    pub fn is_shared(&self) -> bool {
+        !matches!(self.backend, Backend::Memory(_))
     }
 
     /// Whether a PUBLISH to `address` with this signal type is logged.
@@ -136,9 +191,56 @@ impl EventLog {
             && self.patterns.iter().any(|p| p.matches(address))
     }
 
-    /// The sequence of the newest event, or one below the first sequence
-    /// this log will assign if it holds none yet.
+    /// The sequence of the newest event this router has delivered, or one
+    /// below the first sequence it will deliver if there is none yet.
     pub fn last_seq(&self) -> u64 {
+        match &self.backend {
+            Backend::Memory(memory) => memory.last_seq(),
+            #[cfg(feature = "nats")]
+            Backend::Shared(shared) => shared.last_seq(),
+        }
+    }
+
+    pub(crate) fn memory(&self) -> Option<&MemoryLog> {
+        match &self.backend {
+            Backend::Memory(memory) => Some(memory),
+            #[cfg(feature = "nats")]
+            Backend::Shared(_) => None,
+        }
+    }
+
+    #[cfg(feature = "nats")]
+    pub(crate) fn as_shared(&self) -> Option<&SharedLog> {
+        match &self.backend {
+            Backend::Shared(shared) => Some(shared),
+            Backend::Memory(_) => None,
+        }
+    }
+
+    /// The retained events after `cursor` that `subscription` matches, not
+    /// counting those `reader` published.
+    pub(crate) async fn read_after(
+        &self,
+        cursor: u64,
+        subscription: &Subscription,
+        reader: &SessionId,
+    ) -> Result<Replay, String> {
+        match &self.backend {
+            Backend::Memory(memory) => Ok(memory.read_after(cursor, subscription, reader)),
+            #[cfg(feature = "nats")]
+            Backend::Shared(shared) => shared.read_after(cursor, subscription, reader).await,
+        }
+    }
+}
+
+/// The single-router backend: a bounded ring in memory.
+pub(crate) struct MemoryLog {
+    config: ReplayConfig,
+    ring: Mutex<Ring>,
+}
+
+impl MemoryLog {
+    fn last_seq(&self) -> u64 {
         self.ring.lock().next_seq - 1
     }
 
@@ -152,19 +254,8 @@ impl EventLog {
     ) -> clasp_core::Result<R> {
         let mut ring = self.ring.lock();
         let seq = ring.next_seq;
-        let frame = codec::encode(&Message::Logged(LoggedMessage {
-            seq,
-            publish: publish.clone(),
-        }))?;
+        let event = LoggedEvent::new(seq, publish, author)?;
         ring.next_seq += 1;
-        let event = LoggedEvent {
-            seq,
-            address: Arc::from(publish.address.as_str()),
-            signal: publish.signal.unwrap_or(SignalType::Event),
-            author: author.clone(),
-            frame,
-            at: Instant::now(),
-        };
         ring.bytes += event.size();
         ring.events.push_back(event);
         self.evict(&mut ring);
@@ -186,14 +277,7 @@ impl EventLog {
         }
     }
 
-    /// The retained events after `cursor` that `subscription` matches, not
-    /// counting those `reader` published.
-    pub(crate) fn read_after(
-        &self,
-        cursor: u64,
-        subscription: &Subscription,
-        reader: &SessionId,
-    ) -> Replay {
+    fn read_after(&self, cursor: u64, subscription: &Subscription, reader: &SessionId) -> Replay {
         let mut ring = self.ring.lock();
         self.evict(&mut ring);
         let through = ring.next_seq - 1;
@@ -215,6 +299,129 @@ impl EventLog {
             through,
             expired,
         }
+    }
+}
+
+/// The cluster backend: a JetStream stream every pod appends to and reads.
+#[cfg(feature = "nats")]
+pub(crate) struct SharedLog {
+    log: Arc<clasp_bus::JetStreamLog>,
+    /// The sequence of the newest event this router has delivered. Locked
+    /// while an event is delivered, so a catch-up that reads it knows every
+    /// later event goes through the session's hold. `None` until the router
+    /// is first served.
+    live: Mutex<Option<u64>>,
+    /// Message ids for appends, so the stream drops a retried one.
+    next_id: AtomicU64,
+    instance: String,
+}
+
+#[cfg(feature = "nats")]
+impl SharedLog {
+    fn last_seq(&self) -> u64 {
+        self.live.lock().unwrap_or(0)
+    }
+
+    /// Note where the stream is, the first time the router is served, so
+    /// the consumer starts there.
+    pub(crate) async fn open(&self) -> Result<(), String> {
+        if self.live.lock().is_some() {
+            return Ok(());
+        }
+        let bounds = self.log.bounds().await.map_err(|e| e.to_string())?;
+        self.live.lock().get_or_insert(bounds.last);
+        Ok(())
+    }
+
+    /// Append an event published on this router. It is delivered, here and
+    /// on every other pod, when the consumers read it back.
+    pub(crate) async fn append(
+        &self,
+        publish: &PublishMessage,
+        frame: Bytes,
+        author: &str,
+    ) -> Result<u64, String> {
+        let address = clasp_core::Address::parse(&publish.address).map_err(|e| e.to_string())?;
+        let subject = clasp_bus::publish_subject(self.log.subject_root(), &address);
+        let id = format!(
+            "{}:{}",
+            self.instance,
+            self.next_id.fetch_add(1, Ordering::Relaxed)
+        );
+        self.log
+            .append(&subject, frame, &id, author)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// The stream of appended events after the last one delivered.
+    pub(crate) async fn live(
+        &self,
+    ) -> Result<impl futures::Stream<Item = clasp_bus::BusResult<clasp_bus::LogEntry>>, String>
+    {
+        self.log
+            .live(self.last_seq())
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Deliver one event read from the stream through `deliver`, under the
+    /// live lock. An event at or below the last one delivered (a consumer
+    /// that was recreated) is skipped, as is one that does not decode.
+    pub(crate) fn deliver<R>(
+        &self,
+        entry: &clasp_bus::LogEntry,
+        deliver: impl FnOnce(&LoggedEvent, &PublishMessage) -> R,
+    ) -> Option<R> {
+        let (publish, event) = Self::decode(entry)?;
+        let mut live = self.live.lock();
+        if live.is_some_and(|l| entry.seq <= l) {
+            return None;
+        }
+        *live = Some(entry.seq);
+        Some(deliver(&event, &publish))
+    }
+
+    fn decode(entry: &clasp_bus::LogEntry) -> Option<(PublishMessage, LoggedEvent)> {
+        let Ok((Message::Publish(publish), _)) = codec::decode(&entry.payload) else {
+            return None;
+        };
+        let author = entry.author.as_deref().unwrap_or_default();
+        let event = LoggedEvent::new(entry.seq, &publish, author).ok()?;
+        Some((publish, event))
+    }
+
+    async fn read_after(
+        &self,
+        cursor: u64,
+        subscription: &Subscription,
+        reader: &SessionId,
+    ) -> Result<Replay, String> {
+        // Everything after this goes through the session's hold.
+        let through = self.last_seq();
+        let bounds = self.log.bounds().await.map_err(|e| e.to_string())?;
+        // A cursor beyond the stream means the stream was reset under it.
+        let reset = cursor > bounds.last;
+        let expired = reset || (cursor > 0 && cursor + 1 < bounds.first);
+        let after = if reset { 0 } else { cursor };
+        let interest =
+            clasp_bus::subscribe_interest(self.log.subject_root(), subscription.pattern.address());
+        let entries = self
+            .log
+            .read(after, through, &interest.subjects)
+            .await
+            .map_err(|e| e.to_string())?;
+        let events = entries
+            .iter()
+            .filter_map(|entry| Self::decode(entry).map(|(_, event)| event))
+            .filter(|e| &e.author != reader)
+            .filter(|e| subscription.matches(&e.address, Some(e.signal)))
+            .collect();
+        Ok(Replay {
+            events,
+            through,
+            expired,
+        })
     }
 }
 
@@ -279,7 +486,9 @@ mod tests {
     }
 
     fn append(log: &EventLog, address: &str, author: &str) -> u64 {
-        log.append(&event(address), &author.to_string(), |e| e.seq)
+        log.memory()
+            .unwrap()
+            .append(&event(address), &author.to_string(), |e| e.seq)
             .unwrap()
     }
 
@@ -306,6 +515,8 @@ mod tests {
     fn the_frame_carries_the_sequence() {
         let log = log(&["/**"]);
         let frame = log
+            .memory()
+            .unwrap()
             .append(&event("/a"), &"w".to_string(), |e| e.frame.clone())
             .unwrap();
         match codec::decode(&frame).unwrap().0 {
@@ -325,13 +536,19 @@ mod tests {
         let third = append(&log, "/chat/b", "w");
         append(&log, "/chat/c", "reader");
 
-        let replay = log.read_after(first, &sub("/chat/**"), &"reader".to_string());
+        let replay =
+            log.memory()
+                .unwrap()
+                .read_after(first, &sub("/chat/**"), &"reader".to_string());
         let seqs: Vec<u64> = replay.events.iter().map(|e| e.seq).collect();
         assert_eq!(seqs, vec![third], "after the cursor, matching, not own");
         assert_eq!(replay.through, log.last_seq());
         assert!(!replay.expired);
 
-        let all = log.read_after(0, &sub("/chat/**"), &"reader".to_string());
+        let all = log
+            .memory()
+            .unwrap()
+            .read_after(0, &sub("/chat/**"), &"reader".to_string());
         assert_eq!(all.events.len(), 2);
         assert!(!all.expired, "cursor 0 asks for what is retained");
     }
@@ -349,12 +566,17 @@ mod tests {
         append(&log, "/a", "w");
         append(&log, "/a", "w");
         // Events first and second are gone: a reader at `first` missed `second`.
-        let replay = log.read_after(first, &sub("/**"), &"r".to_string());
+        let replay = log
+            .memory()
+            .unwrap()
+            .read_after(first, &sub("/**"), &"r".to_string());
         assert!(replay.expired);
         assert_eq!(replay.events.len(), 2);
         // A reader at `second` missed nothing.
         assert!(
-            !log.read_after(second, &sub("/**"), &"r".to_string())
+            !log.memory()
+                .unwrap()
+                .read_after(second, &sub("/**"), &"r".to_string())
                 .expired
         );
     }
@@ -366,7 +588,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(2));
         let restarted = log(&["/**"]);
         append(&restarted, "/a", "w");
-        let replay = restarted.read_after(cursor, &sub("/**"), &"r".to_string());
+        let replay = restarted
+            .memory()
+            .unwrap()
+            .read_after(cursor, &sub("/**"), &"r".to_string());
         assert!(replay.expired);
         assert_eq!(replay.events.len(), 1);
     }
@@ -375,9 +600,57 @@ mod tests {
     fn a_cursor_from_the_future_is_expired_and_replays_everything() {
         let log = log(&["/**"]);
         append(&log, "/a", "w");
-        let replay = log.read_after(u64::MAX - 1, &sub("/**"), &"r".to_string());
+        let replay = log
+            .memory()
+            .unwrap()
+            .read_after(u64::MAX - 1, &sub("/**"), &"r".to_string());
         assert!(replay.expired);
         assert_eq!(replay.events.len(), 1);
+    }
+
+    /// A consumer recreated after an error starts after the last event
+    /// delivered; if the server hands back one already delivered anyway, it
+    /// is skipped rather than sent twice.
+    #[cfg(feature = "nats")]
+    #[tokio::test]
+    #[ignore = "requires a NATS server with JetStream; set TEST_NATS_URL"]
+    async fn a_shared_log_skips_an_event_it_already_delivered() {
+        let url = std::env::var("TEST_NATS_URL").unwrap_or_else(|_| "nats://localhost:4222".into());
+        let tag = format!("{}_dedupe", std::process::id());
+        let config = clasp_bus::JetStreamLogConfig {
+            stream: format!("CLASP_ROUTER_UNIT_{tag}"),
+            subject_root: format!("clasp-log-router-unit-{tag}"),
+            memory: true,
+            ..Default::default()
+        };
+        let client = clasp_bus::async_nats::connect(&url).await.unwrap();
+        let stream = clasp_bus::JetStreamLog::open(client.clone(), config.clone())
+            .await
+            .unwrap();
+        let log = EventLog::shared(&["/**".to_string()], Arc::new(stream)).unwrap();
+        let shared = log.as_shared().unwrap();
+        shared.open().await.unwrap();
+
+        let entry = |seq| clasp_bus::LogEntry {
+            seq,
+            payload: codec::encode(&Message::Publish(event("/a"))).unwrap(),
+            author: Some("w".to_string()),
+        };
+        let base = log.last_seq();
+        assert_eq!(
+            shared.deliver(&entry(base + 1), |e, _| e.seq),
+            Some(base + 1)
+        );
+        assert_eq!(shared.deliver(&entry(base + 1), |e, _| e.seq), None);
+        assert_eq!(
+            shared.deliver(&entry(base + 2), |e, _| e.seq),
+            Some(base + 2)
+        );
+        assert_eq!(log.last_seq(), base + 2);
+
+        let _ = clasp_bus::async_nats::jetstream::new(client)
+            .delete_stream(&config.stream)
+            .await;
     }
 
     #[test]
@@ -391,6 +664,8 @@ mod tests {
         append(&log, "/a", "w");
         std::thread::sleep(Duration::from_millis(40));
         assert!(log
+            .memory()
+            .unwrap()
             .read_after(0, &sub("/**"), &"r".to_string())
             .events
             .is_empty());
@@ -404,7 +679,9 @@ mod tests {
         append(&log, "/a", "w");
         append(&log, "/a", "w");
         assert_eq!(
-            log.read_after(0, &sub("/**"), &"r".to_string())
+            log.memory()
+                .unwrap()
+                .read_after(0, &sub("/**"), &"r".to_string())
                 .events
                 .len(),
             1,

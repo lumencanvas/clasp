@@ -347,24 +347,50 @@ pub(crate) fn try_send_with_drop_tracking_sync(
 /// first. Sessions with a resumable subscription for it get the LOGGED
 /// frame; the others get `frame`, the plain PUBLISH. Everything else goes
 /// out exactly as a broadcast always has.
-pub(crate) fn fanout_publish(
+///
+/// With a shared (cluster) log the event is only appended here: every pod,
+/// this one included, delivers it when its consumer reads it back (see
+/// [`deliver_shared`]). Returns true in that case, and the caller must not
+/// also forward the event over the signal bus.
+pub(crate) async fn fanout_publish(
     pub_msg: &clasp_core::PublishMessage,
     frame: &Bytes,
     author: &SessionId,
     ctx: &HandlerContext<'_>,
-) {
+) -> bool {
     let signal = pub_msg.signal;
+    let log = ctx
+        .event_log
+        .as_ref()
+        .filter(|log| log.logs(&pub_msg.address, signal));
+
+    #[cfg(feature = "nats")]
+    if let Some(shared) = log.and_then(|log| log.as_shared()) {
+        if let Err(e) = shared.append(pub_msg, frame.clone(), author).await {
+            warn!(
+                "Could not append the event on {} to the event log: {}",
+                pub_msg.address, e
+            );
+            let error = Message::Error(ErrorMessage {
+                code: 503,
+                message: "The event log is unavailable; the event was not delivered".to_string(),
+                address: Some(pub_msg.address.clone()),
+                correlation_id: None,
+            });
+            if let Ok(bytes) = codec::encode(&error) {
+                let _ = ctx.sender.send(bytes).await;
+            }
+        }
+        return true;
+    }
+
     let subscribers = ctx.subscriptions.find_subscribers(&pub_msg.address, signal);
 
     #[cfg(feature = "metrics")]
     metrics::histogram!("clasp_broadcast_fanout").record(subscribers.len() as f64);
 
-    if let Some(log) = ctx
-        .event_log
-        .as_ref()
-        .filter(|log| log.logs(&pub_msg.address, signal))
-    {
-        let appended = log.append(pub_msg, author, |event| {
+    if let Some(memory) = log.and_then(|log| log.memory()) {
+        let appended = memory.append(pub_msg, author, |event| {
             for id in subscribers.iter().filter(|id| *id != author) {
                 let session = ctx.sessions.get(id).map(|e| Arc::clone(e.value()));
                 if let Some(session) = session {
@@ -373,7 +399,7 @@ pub(crate) fn fanout_publish(
             }
         });
         match appended {
-            Ok(()) => return,
+            Ok(()) => return false,
             Err(e) => warn!(
                 "Could not log the event on {}, delivering it unlogged: {}",
                 pub_msg.address, e
@@ -389,6 +415,30 @@ pub(crate) fn fanout_publish(
         signal.unwrap_or(clasp_core::SignalType::Event),
         None,
     );
+    false
+}
+
+/// Deliver an event this pod's consumer read from the shared event log to
+/// the pod's subscribers, except the session that published it.
+#[cfg(feature = "nats")]
+pub(crate) fn deliver_shared(
+    shared: &crate::event_log::SharedLog,
+    entry: &clasp_bus::LogEntry,
+    subscriptions: &SubscriptionManager,
+    sessions: &DashMap<SessionId, Arc<Session>>,
+) {
+    shared.deliver(entry, |event, publish| {
+        let plain = entry.payload.clone();
+        for id in subscriptions.find_subscribers(&publish.address, publish.signal) {
+            if id == event.author {
+                continue;
+            }
+            let session = sessions.get(&id).map(|e| Arc::clone(e.value()));
+            if let Some(session) = session {
+                deliver_logged(&session, event, &plain);
+            }
+        }
+    });
 }
 
 /// Hand one logged event to a session that subscribes to its address.
@@ -431,19 +481,21 @@ pub(crate) fn queue_logged(session: &Session, frame: Bytes) -> bool {
 /// Close a session whose resumable subscription cannot keep up, telling it
 /// to reconnect and resume.
 pub(crate) fn disconnect_lagging(session: &Arc<Session>) {
+    disconnect_to_resume(session, "a resumable subscription fell behind");
+}
+
+/// Close a session so that its client reconnects and resumes from its
+/// cursors, with `reason` in the ERROR it is sent first.
+pub(crate) fn disconnect_to_resume(session: &Arc<Session>, reason: &'static str) {
     if !session.begin_disconnect() {
         return;
     }
-    warn!(
-        "Disconnecting session {}: a resumable subscription fell behind",
-        session.id
-    );
+    warn!("Disconnecting session {}: {}", session.id, reason);
     let session = Arc::clone(session);
     tokio::spawn(async move {
         let error = Message::Error(ErrorMessage {
             code: 503,
-            message: "Disconnected: a resumable subscription fell behind. Reconnect to resume."
-                .to_string(),
+            message: format!("Disconnected: {reason}. Reconnect to resume."),
             address: None,
             correlation_id: None,
         });

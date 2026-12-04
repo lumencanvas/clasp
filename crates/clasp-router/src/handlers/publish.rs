@@ -135,13 +135,13 @@ pub(crate) async fn handle(
     }
 
     if let Ok(bytes) = codec::encode(original_msg) {
-        super::fanout_publish(pub_msg, &bytes, &session.id, ctx);
+        let shared = super::fanout_publish(pub_msg, &bytes, &session.id, ctx).await;
 
         // Cross-pod fan-out: forward to other pods with interest. Skipped
         // entirely for the in-process default bus (is_active is false), so a
         // single node is unaffected. The receiving pod re-matches against its
         // local trie.
-        if ctx.bus_interest.is_active() {
+        if !shared && ctx.bus_interest.is_active() {
             ctx.bus_interest.publish(&pub_msg.address, bytes).await;
         }
     }

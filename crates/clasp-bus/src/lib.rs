@@ -20,6 +20,8 @@ pub mod bus;
 pub mod dedup;
 pub mod delivery;
 #[cfg(feature = "nats")]
+pub mod jetstream;
+#[cfg(feature = "nats")]
 pub mod nats;
 pub mod subject;
 
@@ -35,6 +37,8 @@ pub use delivery::{
     delivery_subject, is_delivery_subject, DeliveryEnvelope, DeliveryError, DELIVERY_SUBJECT_ROOT,
     DELIVERY_VERSION, MAX_DELIVERY_TARGET_LEN,
 };
+#[cfg(feature = "nats")]
+pub use jetstream::{JetStreamLog, JetStreamLogConfig, LogBounds, LogEntry};
 #[cfg(feature = "nats")]
 pub use nats::NatsSignalBus;
 pub use subject::{
