@@ -95,13 +95,21 @@ impl CapabilityValidator {
         for (depth, link) in token.proofs.iter().enumerate() {
             link.verify_signature(&token.proofs[..depth])?;
 
-            let (next_issuer, next_scopes) = match token.proofs.get(depth + 1) {
-                Some(next) => (&next.issuer, &next.scopes),
-                None => (&token.issuer, &token.scopes),
+            let (next_issuer, next_scopes, next_subject) = match token.proofs.get(depth + 1) {
+                Some(next) => (&next.issuer, &next.scopes, &next.subject),
+                None => (&token.issuer, &token.scopes, &token.subject),
             };
             if link.audience.as_ref() != Some(next_issuer) {
                 return Err(CapError::InvalidProof(format!(
                     "the token at depth {} was not delegated by the key it was granted to",
+                    depth + 1
+                )));
+            }
+            // The subject is the root issuer's to set; a delegate cannot
+            // claim to act for someone else.
+            if *next_subject != link.subject {
+                return Err(CapError::InvalidProof(format!(
+                    "the token at depth {} changes the subject",
                     depth + 1
                 )));
             }
@@ -174,7 +182,7 @@ impl TokenValidator for CapabilityValidator {
 
                 let info = TokenInfo {
                     token_id: cap_token.nonce.clone(),
-                    subject: None, // Capability tokens are bearer tokens
+                    subject: cap_token.subject.clone(),
                     scopes,
                     expires_at,
                     metadata,

@@ -483,6 +483,12 @@ enum CapAction {
         /// Omit to make a bearer token, which can be presented but not delegated.
         #[arg(long)]
         audience: Option<String>,
+
+        /// Identity the token acts for (user, device or service id). Kept by
+        /// every token delegated from it; relays use it for app-config write
+        /// rules, which refuse a token without one on the paths they cover.
+        #[arg(long)]
+        subject: Option<String>,
     },
 
     /// Delegate (attenuate) a granted capability token to create a child
@@ -1333,6 +1339,7 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
             scopes,
             expires,
             audience,
+            subject,
         } => {
             let signing_key = load_signing_key(&key)?;
             let scope_list: Vec<String> = scopes.split(',').map(|s| s.trim().to_string()).collect();
@@ -1344,13 +1351,21 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
                 None
             };
 
-            let token =
-                CapabilityToken::create_root(&signing_key, scope_list, expires_at, audience_bytes)?;
+            let token = CapabilityToken::create_root_with_subject(
+                &signing_key,
+                scope_list,
+                expires_at,
+                audience_bytes,
+                subject,
+            )?;
 
             let encoded = token.encode()?;
             println!("{}", encoded);
             eprintln!("{} Root capability token created", "OK".green().bold());
             eprintln!("  {}: {}", "Issuer".cyan(), hex_encode(&token.issuer));
+            if let Some(ref subject) = token.subject {
+                eprintln!("  {}: {}", "Subject".cyan(), subject);
+            }
             eprintln!("  {}: {}", "Scopes".cyan(), token.scopes.join(", "));
             eprintln!(
                 "  {}: {}",
@@ -1406,6 +1421,9 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
                     "Audience".cyan(),
                     hex_encode(aud)
                 );
+            }
+            if let Some(ref subject) = cap.subject {
+                println!("{}: {}", "Subject".cyan(), subject);
             }
             println!("{}: {}", "Scopes".cyan(), cap.scopes.join(", "));
             println!(

@@ -41,6 +41,12 @@ pub struct CapabilityToken {
     /// Signature over the token payload (by issuer)
     #[serde(with = "serde_bytes")]
     pub signature: Vec<u8>,
+    /// Who the token acts for (a user, device or service id), set by the
+    /// root issuer and carried unchanged through every delegation. A relay
+    /// uses it as the session's identity, for example in app-config write
+    /// rules. `None` leaves the session without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
 }
 
 /// A link in the proof/delegation chain: one ancestor token, minus its own
@@ -69,6 +75,9 @@ pub struct ProofLink {
     /// The parent token's nonce
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
+    /// The parent token's subject
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
 }
 
 /// Token prefix
@@ -82,6 +91,18 @@ impl CapabilityToken {
         expires_at: u64,
         audience: Option<Vec<u8>>,
     ) -> Result<Self> {
+        Self::create_root_with_subject(signing_key, scopes, expires_at, audience, None)
+    }
+
+    /// Create and sign a new root token that acts for `subject`. Every token
+    /// delegated from it carries the same subject.
+    pub fn create_root_with_subject(
+        signing_key: &SigningKey,
+        scopes: Vec<String>,
+        expires_at: u64,
+        audience: Option<Vec<u8>>,
+        subject: Option<String>,
+    ) -> Result<Self> {
         let issuer = signing_key.verifying_key().to_bytes().to_vec();
         let nonce = uuid::Uuid::new_v4().to_string();
 
@@ -94,6 +115,7 @@ impl CapabilityToken {
             nonce,
             proofs: vec![],
             signature: vec![],
+            subject,
         };
 
         // Sign the token
@@ -158,6 +180,7 @@ impl CapabilityToken {
             audience: self.audience.clone(),
             expires_at: Some(self.expires_at),
             nonce: Some(self.nonce.clone()),
+            subject: self.subject.clone(),
         });
 
         let mut token = Self {
@@ -169,6 +192,7 @@ impl CapabilityToken {
             nonce,
             proofs,
             signature: vec![],
+            subject: self.subject.clone(),
         };
 
         let payload = token.signable_payload()?;
@@ -234,6 +258,7 @@ impl CapabilityToken {
             expires_at: self.expires_at,
             nonce: &self.nonce,
             proofs: &self.proofs,
+            subject: self.subject.as_deref(),
         }
         .encode()
     }
@@ -262,6 +287,7 @@ impl ProofLink {
             expires_at,
             nonce,
             proofs: earlier,
+            subject: self.subject.as_deref(),
         }
         .encode()
     }
@@ -304,6 +330,8 @@ struct SignableToken<'a> {
     expires_at: u64,
     nonce: &'a str,
     proofs: &'a [ProofLink],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<&'a str>,
 }
 
 impl SignableToken<'_> {

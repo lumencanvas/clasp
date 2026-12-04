@@ -157,7 +157,8 @@ The validator checks:
 4. **Scope subset** -- each token's scopes are covered by its parent's
 5. **Expiry** -- the token expires at the earliest expiry along its chain
 6. **Presentable** -- the token itself has no audience (a grant is never presented)
-7. **Depth** -- the chain is no longer than the configured maximum
+7. **Subject** -- every token in the chain has the root's subject
+8. **Depth** -- the chain is no longer than the configured maximum
 
 ## Configuration Reference
 
@@ -173,6 +174,7 @@ The validator checks:
 | `nonce` | `String` | UUID v4 nonce for replay prevention |
 | `proofs` | `Vec<ProofLink>` | Delegation chain (empty for root tokens) |
 | `signature` | `Vec<u8>` | Ed25519 signature (64 bytes) |
+| `subject` | `Option<String>` | Identity the token acts for, set by the root issuer and kept by every delegation (`create_root_with_subject`) |
 
 ### CapabilityValidator
 

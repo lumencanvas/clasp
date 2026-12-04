@@ -55,6 +55,7 @@ fn root() -> CapabilityToken {
         nonce: "00000000-0000-4000-8000-000000000001".to_string(),
         proofs: vec![],
         signature: vec![],
+        subject: None,
     }
 }
 
@@ -86,6 +87,7 @@ fn a_token_with_an_old_proof_link_signs_the_same_bytes_as_before() {
             audience: None,
             expires_at: None,
             nonce: None,
+            subject: None,
         }],
         ..root()
     };

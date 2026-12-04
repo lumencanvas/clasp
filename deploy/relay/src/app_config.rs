@@ -289,7 +289,22 @@ impl WriteValidator for RuleWriteValidator {
     ) -> Result<(), String> {
         let session_id = match session.subject.as_deref() {
             Some(id) => id,
-            None => return Ok(()), // unauthenticated: let scope check handle it
+            // Open relay: nobody has an identity, so there is nothing to check.
+            None if !session.authenticated => return Ok(()),
+            // Authenticated by a token that names nobody (for example a
+            // capability token issued without a subject). Rules decide by
+            // identity, so a path a rule covers is refused.
+            None => {
+                return if self
+                    .rules
+                    .iter()
+                    .any(|rule| match_address(&rule.path, address).is_some())
+                {
+                    Err("Writing here needs a token that names its holder".to_string())
+                } else {
+                    Ok(())
+                };
+            }
         };
 
         for rule in &self.rules {
