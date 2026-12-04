@@ -3,7 +3,7 @@
 //! Implements UCAN-inspired delegatable tokens where each token in a
 //! delegation chain can only narrow (attenuate) scopes, never widen.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,15 +13,20 @@ use crate::error::{CapError, Result};
 ///
 /// Token format: `cap_<base64url(messagepack(CapabilityToken))>`
 ///
-/// Tokens form delegation chains where each child can only narrow
-/// the parent's scopes, never widen them.
+/// A token with no audience is a bearer token: whoever presents it to a relay
+/// gets its scopes. A token with an audience is a grant to that key: the relay
+/// refuses it when presented, and only the audience key can delegate from it
+/// (see [`delegate`](Self::delegate)). Each delegation can only narrow the
+/// grant's scopes, never widen them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapabilityToken {
     /// Token version (currently 1)
     pub version: u8,
     /// Issuer's public key (Ed25519, 32 bytes)
     pub issuer: Vec<u8>,
-    /// Audience public key (None = bearer token)
+    /// The key this token is granted to. `None` makes it a bearer token that
+    /// can be presented but not delegated; `Some` makes it a grant that can be
+    /// delegated by that key but not presented.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience: Option<Vec<u8>>,
     /// Scopes granted (same "action:pattern" format as existing CLASP scopes)
@@ -30,7 +35,7 @@ pub struct CapabilityToken {
     pub expires_at: u64,
     /// Unique nonce to prevent replay
     pub nonce: String,
-    /// Proof chain: signatures of parent tokens in the delegation chain
+    /// Proof chain: the ancestors this token was delegated from, root first
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proofs: Vec<ProofLink>,
     /// Signature over the token payload (by issuer)
@@ -38,7 +43,14 @@ pub struct CapabilityToken {
     pub signature: Vec<u8>,
 }
 
-/// A link in the proof/delegation chain
+/// A link in the proof/delegation chain: one ancestor token, minus its own
+/// proofs (those are the links before it).
+///
+/// `issuer`, `scopes` and `signature` are all that tokens from before chain
+/// verification carried. Such a link cannot be checked, so the validator
+/// rejects it. The other fields complete the ancestor's signed payload; they
+/// are omitted from the encoding when absent, so an old link encodes, and is
+/// signed over, exactly as before.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProofLink {
     /// The parent token's issuer public key
@@ -48,6 +60,15 @@ pub struct ProofLink {
     /// Signature of the parent token
     #[serde(with = "serde_bytes")]
     pub signature: Vec<u8>,
+    /// The parent token's audience: the key that signed the next token
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<Vec<u8>>,
+    /// The parent token's expiration
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    /// The parent token's nonce
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<String>,
 }
 
 /// Token prefix
@@ -83,20 +104,39 @@ impl CapabilityToken {
         Ok(token)
     }
 
-    /// Delegate this token to create a child with narrower scopes.
+    /// Delegate this grant to create a child with narrower scopes.
     ///
-    /// The child token can only have scopes that are a subset of this token's scopes.
+    /// `delegator_key` must be the key this token was granted to (its
+    /// audience). A bearer token cannot be delegated: the child would carry
+    /// the parent in full, so anyone holding the child could present the
+    /// parent and its wider scopes. The child is a bearer token when
+    /// `audience` is `None`, or a grant to that key.
     pub fn delegate(
         &self,
-        child_signing_key: &SigningKey,
+        delegator_key: &SigningKey,
         child_scopes: Vec<String>,
         expires_at: u64,
         audience: Option<Vec<u8>>,
     ) -> Result<Self> {
+        let delegator = delegator_key.verifying_key().to_bytes().to_vec();
+        match &self.audience {
+            None => {
+                return Err(CapError::InvalidProof(
+                    "a bearer token cannot be delegated; issue it with an audience".to_string(),
+                ))
+            }
+            Some(audience) if *audience != delegator => {
+                return Err(CapError::InvalidProof(
+                    "only the token's audience key can delegate it".to_string(),
+                ))
+            }
+            Some(_) => {}
+        }
+
         // Verify attenuation: child scopes must be subset of parent scopes.
         // See pentest CAP-02: Scope Attenuation Bypass, CAP-04: Proof Chain Manipulation
         for child_scope in &child_scopes {
-            if !self.scope_allows(child_scope) {
+            if !scope_within(child_scope, &self.scopes) {
                 return Err(CapError::AttenuationViolation(format!(
                     "child scope '{}' not allowed by parent scopes {:?}",
                     child_scope, self.scopes
@@ -107,7 +147,6 @@ impl CapabilityToken {
         // Child expiration cannot exceed parent
         let child_expires = expires_at.min(self.expires_at);
 
-        let child_issuer = child_signing_key.verifying_key().to_bytes().to_vec();
         let nonce = uuid::Uuid::new_v4().to_string();
 
         // Build proof chain: include all of parent's proofs + parent itself
@@ -116,11 +155,14 @@ impl CapabilityToken {
             issuer: self.issuer.clone(),
             scopes: self.scopes.clone(),
             signature: self.signature.clone(),
+            audience: self.audience.clone(),
+            expires_at: Some(self.expires_at),
+            nonce: Some(self.nonce.clone()),
         });
 
         let mut token = Self {
             version: 1,
-            issuer: child_issuer,
+            issuer: delegator,
             audience,
             scopes: child_scopes,
             expires_at: child_expires,
@@ -130,68 +172,16 @@ impl CapabilityToken {
         };
 
         let payload = token.signable_payload()?;
-        let signature = child_signing_key.sign(&payload);
+        let signature = delegator_key.sign(&payload);
         token.signature = signature.to_bytes().to_vec();
 
         Ok(token)
     }
 
-    /// Check if this token's scopes allow a given scope string.
-    ///
-    /// Uses the same matching logic as CLASP's `Scope::allows()`.
-    fn scope_allows(&self, child_scope: &str) -> bool {
-        // Parse child scope as "action:pattern"
-        let Some((child_action, child_pattern)) = child_scope.split_once(':') else {
-            return false;
-        };
-
-        for parent_scope in &self.scopes {
-            let Some((parent_action, parent_pattern)) = parent_scope.split_once(':') else {
-                continue;
-            };
-
-            // Check action attenuation
-            let action_ok = match parent_action {
-                "admin" => true,
-                "write" => child_action == "write" || child_action == "read",
-                "read" => child_action == "read",
-                _ => parent_action == child_action,
-            };
-
-            if !action_ok {
-                continue;
-            }
-
-            // Check pattern attenuation (child must be same or narrower)
-            if pattern_is_subset(child_pattern, parent_pattern) {
-                return true;
-            }
-        }
-
-        false
-    }
-
-    /// Verify this token's signature
+    /// Verify this token's own signature (not its proof links: the
+    /// validator checks those).
     pub fn verify_signature(&self) -> Result<()> {
-        let verifying_key = VerifyingKey::from_bytes(
-            self.issuer
-                .as_slice()
-                .try_into()
-                .map_err(|_| CapError::KeyError("invalid issuer key length".to_string()))?,
-        )
-        .map_err(|e| CapError::KeyError(e.to_string()))?;
-
-        let payload = self.signable_payload()?;
-        let signature = Signature::from_bytes(
-            self.signature
-                .as_slice()
-                .try_into()
-                .map_err(|_| CapError::InvalidSignature)?,
-        );
-
-        verifying_key
-            .verify(&payload, &signature)
-            .map_err(|_| CapError::InvalidSignature)
+        verify_ed25519(&self.issuer, &self.signable_payload()?, &self.signature)
     }
 
     /// Check if the token is expired
@@ -234,10 +224,9 @@ impl CapabilityToken {
         rmp_serde::from_slice(&bytes).map_err(|e| CapError::Encoding(e.to_string()))
     }
 
-    /// Compute the signable payload (everything except the signature field)
-    fn signable_payload(&self) -> Result<Vec<u8>> {
-        // Create a copy without the signature for signing
-        let signable = SignableToken {
+    /// The bytes the issuer signs: every field except the signature.
+    pub fn signable_payload(&self) -> Result<Vec<u8>> {
+        SignableToken {
             version: self.version,
             issuer: &self.issuer,
             audience: self.audience.as_deref(),
@@ -245,10 +234,64 @@ impl CapabilityToken {
             expires_at: self.expires_at,
             nonce: &self.nonce,
             proofs: &self.proofs,
-        };
-
-        rmp_serde::to_vec_named(&signable).map_err(|e| CapError::Encoding(e.to_string()))
+        }
+        .encode()
     }
+}
+
+impl ProofLink {
+    /// Whether the link carries the whole ancestor payload, so its signature
+    /// can be checked. Links written before chain verification do not.
+    pub fn is_complete(&self) -> bool {
+        self.expires_at.is_some() && self.nonce.is_some()
+    }
+
+    /// The bytes the ancestor's issuer signed, given the links before this
+    /// one (the ancestor's own proofs).
+    pub fn signable_payload(&self, earlier: &[ProofLink]) -> Result<Vec<u8>> {
+        let (Some(expires_at), Some(nonce)) = (self.expires_at, self.nonce.as_deref()) else {
+            return Err(CapError::InvalidProof(
+                "proof link predates chain verification; re-issue the token".to_string(),
+            ));
+        };
+        SignableToken {
+            version: 1,
+            issuer: &self.issuer,
+            audience: self.audience.as_deref(),
+            scopes: &self.scopes,
+            expires_at,
+            nonce,
+            proofs: earlier,
+        }
+        .encode()
+    }
+
+    /// Verify the ancestor's signature, given the links before this one.
+    pub fn verify_signature(&self, earlier: &[ProofLink]) -> Result<()> {
+        verify_ed25519(
+            &self.issuer,
+            &self.signable_payload(earlier)?,
+            &self.signature,
+        )
+    }
+}
+
+/// Strict Ed25519 verification: rejects weak (small-order) keys and
+/// non-canonical signatures, neither of which an honest signer produces.
+fn verify_ed25519(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<()> {
+    let key_bytes: &[u8; 32] = public_key
+        .try_into()
+        .map_err(|_| CapError::KeyError("invalid issuer key length".to_string()))?;
+    let verifying_key =
+        VerifyingKey::from_bytes(key_bytes).map_err(|e| CapError::KeyError(e.to_string()))?;
+    let signature = Signature::from_bytes(
+        signature
+            .try_into()
+            .map_err(|_| CapError::InvalidSignature)?,
+    );
+    verifying_key
+        .verify_strict(message, &signature)
+        .map_err(|_| CapError::InvalidSignature)
 }
 
 /// Signable portion of a token (excludes the signature itself)
@@ -261,6 +304,40 @@ struct SignableToken<'a> {
     expires_at: u64,
     nonce: &'a str,
     proofs: &'a [ProofLink],
+}
+
+impl SignableToken<'_> {
+    fn encode(&self) -> Result<Vec<u8>> {
+        rmp_serde::to_vec_named(self).map_err(|e| CapError::Encoding(e.to_string()))
+    }
+}
+
+/// Whether `scope` grants nothing beyond what one of `parent_scopes` grants.
+/// The single attenuation rule, used by [`CapabilityToken::delegate`] and by
+/// the validator for every link of a chain.
+pub fn scope_within(scope: &str, parent_scopes: &[String]) -> bool {
+    let Some((child_action, child_pattern)) = scope.split_once(':') else {
+        return false;
+    };
+
+    for parent in parent_scopes {
+        let Some((parent_action, parent_pattern)) = parent.split_once(':') else {
+            continue;
+        };
+
+        let action_ok = match parent_action {
+            "admin" => true,
+            "write" => child_action == "write" || child_action == "read",
+            "read" => child_action == "read",
+            _ => parent_action == child_action,
+        };
+
+        if action_ok && pattern_is_subset(child_pattern, parent_pattern) {
+            return true;
+        }
+    }
+
+    false
 }
 
 /// Check if `child` pattern is a subset of `parent` pattern.
@@ -346,6 +423,10 @@ mod tests {
         SigningKey::from_bytes(&[1u8; 32])
     }
 
+    fn grant_to(key: &SigningKey) -> Option<Vec<u8>> {
+        Some(key.verifying_key().to_bytes().to_vec())
+    }
+
     fn future_timestamp() -> u64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -413,7 +494,7 @@ mod tests {
             &root_key,
             vec!["admin:/**".to_string()],
             future_timestamp(),
-            None,
+            grant_to(&child_key),
         )
         .unwrap();
 
@@ -440,7 +521,7 @@ mod tests {
             &root_key,
             vec!["write:/lights/**".to_string()],
             future_timestamp(),
-            None,
+            grant_to(&child_key),
         )
         .unwrap();
 
@@ -468,7 +549,7 @@ mod tests {
             &root_key,
             vec!["admin:/**".to_string()],
             root_expires,
-            None,
+            grant_to(&child_key),
         )
         .unwrap();
 
@@ -557,7 +638,7 @@ mod tests {
             &root_key,
             vec!["admin:/**".to_string()],
             future_timestamp(),
-            None,
+            grant_to(&child_key),
         )
         .unwrap();
 
@@ -579,7 +660,7 @@ mod tests {
             &key_a,
             vec!["admin:/**".to_string()],
             future_timestamp(),
-            None,
+            grant_to(&key_b),
         )
         .unwrap();
 
@@ -588,7 +669,7 @@ mod tests {
                 &key_b,
                 vec!["write:/lights/**".to_string()],
                 future_timestamp(),
-                None,
+                grant_to(&key_c),
             )
             .unwrap();
 

@@ -5,10 +5,10 @@
 
 use clasp_core::security::{Action, Scope, TokenInfo, TokenValidator, ValidationResult};
 use std::collections::HashMap;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::CapError;
-use crate::token::{CapabilityToken, TOKEN_PREFIX};
+use crate::token::{scope_within, CapabilityToken, TOKEN_PREFIX};
 
 /// Validates CLASP capability tokens.
 ///
@@ -39,17 +39,25 @@ impl CapabilityValidator {
         self.trust_anchors.push(public_key);
     }
 
-    /// Validate a capability token and return the result
-    fn validate_token(&self, token_str: &str) -> std::result::Result<CapabilityToken, CapError> {
-        // Decode the token
+    /// Validate a capability token. Returns it with its effective expiry:
+    /// the earliest expiry along its chain.
+    fn validate_token(
+        &self,
+        token_str: &str,
+    ) -> std::result::Result<(CapabilityToken, u64), CapError> {
         let token = CapabilityToken::decode(token_str)?;
 
-        // Check expiration
         if token.is_expired() {
             return Err(CapError::Expired);
         }
 
-        // Check chain depth
+        if token.version != 1 {
+            return Err(CapError::InvalidProof(format!(
+                "unsupported token version {}",
+                token.version
+            )));
+        }
+
         if token.chain_depth() > self.max_depth {
             return Err(CapError::ChainTooDeep {
                 depth: token.chain_depth(),
@@ -57,16 +65,21 @@ impl CapabilityValidator {
             });
         }
 
-        // Verify signature
+        // A token with an audience is a grant to that key. Its holder could
+        // have read it out of any token delegated from it, so it is only
+        // good as a proof link, never presented.
+        if token.audience.is_some() {
+            return Err(CapError::InvalidProof(
+                "token is granted to a key; present a token that key delegated".to_string(),
+            ));
+        }
+
         token.verify_signature()?;
 
-        // Verify the delegation chain root leads to a trust anchor
-        let root_issuer = if token.proofs.is_empty() {
-            &token.issuer
-        } else {
-            &token.proofs[0].issuer
-        };
-
+        let root_issuer = token
+            .proofs
+            .first()
+            .map_or(&token.issuer, |link| &link.issuer);
         if !self
             .trust_anchors
             .iter()
@@ -75,62 +88,48 @@ impl CapabilityValidator {
             return Err(CapError::UntrustedIssuer(hex::encode(root_issuer)));
         }
 
-        // Verify scope attenuation through the chain
-        if !token.proofs.is_empty() {
-            // Check each link: child scopes must be subset of parent scopes
-            for i in 1..token.proofs.len() {
-                let parent = &token.proofs[i - 1];
-                let child = &token.proofs[i];
-                for scope in &child.scopes {
-                    if !scope_within_parent(scope, &parent.scopes) {
-                        return Err(CapError::AttenuationViolation(format!(
-                            "scope '{}' at depth {} exceeds parent",
-                            scope, i
-                        )));
-                    }
-                }
-            }
+        // Walk the chain root first. Each link must be signed by its issuer,
+        // granted to the key that signed the next token, and cover the next
+        // token's scopes.
+        let mut expires_at = token.expires_at;
+        for (depth, link) in token.proofs.iter().enumerate() {
+            link.verify_signature(&token.proofs[..depth])?;
 
-            // Check final token's scopes against last proof
-            let last_proof = token.proofs.last().unwrap();
-            for scope in &token.scopes {
-                if !scope_within_parent(scope, &last_proof.scopes) {
+            let (next_issuer, next_scopes) = match token.proofs.get(depth + 1) {
+                Some(next) => (&next.issuer, &next.scopes),
+                None => (&token.issuer, &token.scopes),
+            };
+            if link.audience.as_ref() != Some(next_issuer) {
+                return Err(CapError::InvalidProof(format!(
+                    "the token at depth {} was not delegated by the key it was granted to",
+                    depth + 1
+                )));
+            }
+            for scope in next_scopes {
+                if !scope_within(scope, &link.scopes) {
                     return Err(CapError::AttenuationViolation(format!(
-                        "token scope '{}' exceeds last delegation",
-                        scope
+                        "scope '{}' at depth {} exceeds its parent",
+                        scope,
+                        depth + 1
                     )));
                 }
             }
+            // verify_signature succeeded, so the expiry is present.
+            if let Some(link_expires) = link.expires_at {
+                expires_at = expires_at.min(link_expires);
+            }
         }
 
-        Ok(token)
-    }
-}
-
-/// Check if a scope string is allowed by any of the parent scopes
-fn scope_within_parent(scope: &str, parent_scopes: &[String]) -> bool {
-    let Some((child_action, child_pattern)) = scope.split_once(':') else {
-        return false;
-    };
-
-    for parent in parent_scopes {
-        let Some((parent_action, parent_pattern)) = parent.split_once(':') else {
-            continue;
-        };
-
-        let action_ok = match parent_action {
-            "admin" => true,
-            "write" => child_action == "write" || child_action == "read",
-            "read" => child_action == "read",
-            _ => parent_action == child_action,
-        };
-
-        if action_ok && crate::token::pattern_is_subset(child_pattern, parent_pattern) {
-            return true;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if now > expires_at {
+            return Err(CapError::Expired);
         }
-    }
 
-    false
+        Ok((token, expires_at))
+    }
 }
 
 /// Hex encoding helper (minimal, avoids a dependency)
@@ -148,7 +147,7 @@ impl TokenValidator for CapabilityValidator {
         }
 
         match self.validate_token(token) {
-            Ok(cap_token) => {
+            Ok((cap_token, expires_at)) => {
                 // Convert capability scopes to CLASP Scope objects
                 let scopes: Vec<Scope> = cap_token
                     .scopes
@@ -165,11 +164,7 @@ impl TokenValidator for CapabilityValidator {
                     })
                     .collect();
 
-                let expires_at = if cap_token.expires_at > 0 {
-                    Some(UNIX_EPOCH + Duration::from_secs(cap_token.expires_at))
-                } else {
-                    None
-                };
+                let expires_at = Some(UNIX_EPOCH + Duration::from_secs(expires_at));
 
                 let mut metadata = HashMap::new();
                 metadata.insert(
@@ -220,6 +215,10 @@ mod tests {
         SigningKey::from_bytes(&[1u8; 32])
     }
 
+    fn grant_to(key: &SigningKey) -> Option<Vec<u8>> {
+        Some(key.verifying_key().to_bytes().to_vec())
+    }
+
     fn make_validator() -> CapabilityValidator {
         let key = root_key();
         let pub_key = key.verifying_key().to_bytes().to_vec();
@@ -259,7 +258,7 @@ mod tests {
             &root_key,
             vec!["admin:/**".to_string()],
             future_timestamp(),
-            None,
+            grant_to(&child_key),
         )
         .unwrap();
 
@@ -405,7 +404,7 @@ mod tests {
             &key,
             vec!["admin:/**".to_string()],
             future_timestamp(),
-            None,
+            grant_to(&key_b),
         )
         .unwrap();
 
@@ -414,7 +413,7 @@ mod tests {
                 &key_b,
                 vec!["write:/**".to_string()],
                 future_timestamp(),
-                None,
+                grant_to(&key_c),
             )
             .unwrap();
 

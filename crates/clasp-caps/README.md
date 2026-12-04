@@ -5,7 +5,8 @@ Delegatable capability tokens with Ed25519 signatures for CLASP.
 ## Features
 
 - **Ed25519 Signatures** - Tokens are cryptographically signed, no shared secrets needed
-- **Delegation Chains** - Delegate tokens with attenuated scopes (UCAN-style)
+- **Delegation Chains** - Grant a token to a key, which delegates attenuated tokens from it (UCAN-style)
+- **Verified Chains** - Every link's signature, grantee and scopes are checked back to a trust anchor
 - **Scope Attenuation** - Child tokens can only narrow permissions, never widen them
 - **Expiration Clamping** - Child tokens cannot outlive their parent
 - **Chain Depth Limits** - Configurable maximum delegation depth
@@ -49,27 +50,45 @@ let wire = root_token.encode()?; // "cap_<base64url(msgpack)>"
 
 ### Delegate a Token
 
-```rust
-// Generate a child keypair
-let child_key = SigningKey::generate(&mut OsRng);
+A bearer token (no audience) is presented to a relay as is and cannot be
+delegated. To delegate, the issuer grants a token to the delegate's public key.
+A granted token is never accepted by a relay: the delegate signs a new token
+from it with their own key.
 
-// Delegate with narrower scopes -- child can only write to /lights/**
-let child_token = root_token.delegate(
-    &child_key,
+```rust
+// The delegate's keypair; the issuer only needs the public half
+let alice_key = SigningKey::generate(&mut OsRng);
+let alice_pub = alice_key.verifying_key().to_bytes().to_vec();
+
+// Grant admin to Alice
+let grant = CapabilityToken::create_root(
+    &root_key,
+    vec!["admin:/**".to_string()],
+    expires,
+    Some(alice_pub),
+)?;
+
+// Alice delegates a bearer token for a lighting panel: write to /lights/** only
+let panel_token = grant.delegate(
+    &alice_key,
     vec!["write:/lights/**".to_string()],
     expires,
-    None,
+    None, // bearer: present it to the relay
 )?;
 
-// Delegate again with even narrower scopes
-let grandchild_key = SigningKey::generate(&mut OsRng);
-let grandchild_token = child_token.delegate(
-    &grandchild_key,
+// Or Alice grants a narrower token to Bob, who can delegate again
+let bob_key = SigningKey::generate(&mut OsRng);
+let bob_grant = grant.delegate(
+    &alice_key,
     vec!["read:/lights/room1/**".to_string()],
     expires,
-    None,
+    Some(bob_key.verifying_key().to_bytes().to_vec()),
 )?;
 ```
+
+Why bearer tokens cannot be delegated: a delegated token carries its parent in
+full so the relay can check the parent's signature. If the parent were a bearer
+token, anyone holding the child could present the parent and its wider scopes.
 
 ### Decode and Inspect
 
@@ -113,24 +132,32 @@ cap_<base64url(msgpack(CapabilityToken))>
 ## Delegation Chain
 
 ```
-  Root Token (issuer: KeyA, scopes: admin:/**)
+  Grant (issuer: KeyA, audience: KeyB, scopes: admin:/**)
        │
-       │  delegate() -- scope attenuation enforced
+       │  delegate() signed by KeyB -- scope attenuation enforced
        ▼
-  Child Token (issuer: KeyB, scopes: write:/lights/**)
-       │  proofs: [ProofLink{issuer: KeyA, scopes, sig}]
+  Grant (issuer: KeyB, audience: KeyC, scopes: write:/lights/**)
+       │  proofs: [link to the KeyA grant]
        │
-       │  delegate() -- expiration clamped to parent
+       │  delegate() signed by KeyC -- expiration clamped to parent
        ▼
-  Grandchild (issuer: KeyC, scopes: read:/lights/room1/**)
-       proofs: [ProofLink{KeyA,...}, ProofLink{KeyB,...}]
+  Bearer token (issuer: KeyC, scopes: write:/lights/room1/**)
+       proofs: [link to the KeyA grant, link to the KeyB grant]
 ```
 
-Each delegation step enforces:
-1. **Scope subset** -- child scopes must be a subset of parent scopes
-2. **Action hierarchy** -- `admin > write > read` (custom actions require exact match)
-3. **Pattern subset** -- child patterns must be covered by parent patterns
-4. **Expiration clamping** -- `child_expires = min(child_expires, parent.expires_at)`
+A proof link carries the whole parent token apart from its own proofs (which
+are the links before it), so the validator can check every signature. Links
+written by clasp-caps 4.5 and earlier lack the parent's nonce and expiry; such
+tokens are rejected and must be re-issued. Root tokens are unaffected.
+
+The validator checks:
+1. **Trust anchor** -- the first token in the chain was issued by a trust anchor
+2. **Signatures** -- every link and the token itself are signed by their issuers
+3. **Grantee** -- each link's audience is the key that signed the next token
+4. **Scope subset** -- each token's scopes are covered by its parent's
+5. **Expiry** -- the token expires at the earliest expiry along its chain
+6. **Presentable** -- the token itself has no audience (a grant is never presented)
+7. **Depth** -- the chain is no longer than the configured maximum
 
 ## Configuration Reference
 
@@ -140,7 +167,7 @@ Each delegation step enforces:
 |-------|------|-------------|
 | `version` | `u8` | Token version (currently `1`) |
 | `issuer` | `Vec<u8>` | Issuer's Ed25519 public key (32 bytes) |
-| `audience` | `Option<Vec<u8>>` | Audience public key (`None` = bearer token) |
+| `audience` | `Option<Vec<u8>>` | Key the token is granted to (`None` = bearer token) |
 | `scopes` | `Vec<String>` | Scopes in `action:pattern` format |
 | `expires_at` | `u64` | Expiration as Unix timestamp (seconds) |
 | `nonce` | `String` | UUID v4 nonce for replay prevention |

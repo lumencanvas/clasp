@@ -478,17 +478,19 @@ enum CapAction {
         #[arg(short, long, default_value = "30d")]
         expires: String,
 
-        /// Audience public key (hex, optional -- omit for bearer token)
+        /// Grant the token to this public key (hex). The relay refuses a
+        /// granted token; the key holder delegates a token from it instead.
+        /// Omit to make a bearer token, which can be presented but not delegated.
         #[arg(long)]
         audience: Option<String>,
     },
 
-    /// Delegate (attenuate) a capability token to create a child
+    /// Delegate (attenuate) a granted capability token to create a child
     Delegate {
-        /// Parent token string (cap_...)
+        /// Parent token string (cap_...), granted to --key
         parent: String,
 
-        /// Path to child signing key file
+        /// Your signing key file: the key the parent was granted to
         #[arg(short, long)]
         key: PathBuf,
 
@@ -500,7 +502,8 @@ enum CapAction {
         #[arg(short, long, default_value = "7d")]
         expires: String,
 
-        /// Audience public key (hex, optional)
+        /// Grant the child to this public key (hex) so it can delegate
+        /// further. Omit to make a bearer token to present to a relay.
         #[arg(long)]
         audience: Option<String>,
     },
@@ -1366,7 +1369,7 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
             let parent_token =
                 CapabilityToken::decode(&parent).context("Failed to decode parent token")?;
 
-            let child_key = load_signing_key(&key)?;
+            let delegator_key = load_signing_key(&key)?;
             let scope_list: Vec<String> = scopes.split(',').map(|s| s.trim().to_string()).collect();
             let expires_at = parse_expiry_to_timestamp(&expires)?;
 
@@ -1377,7 +1380,7 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
             };
 
             let child =
-                parent_token.delegate(&child_key, scope_list, expires_at, audience_bytes)?;
+                parent_token.delegate(&delegator_key, scope_list, expires_at, audience_bytes)?;
 
             let encoded = child.encode()?;
             println!("{}", encoded);
@@ -1398,7 +1401,11 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
             println!("{}: v{}", "Version".cyan(), cap.version);
             println!("{}: {}", "Issuer".cyan(), hex_encode(&cap.issuer));
             if let Some(ref aud) = cap.audience {
-                println!("{}: {}", "Audience".cyan(), hex_encode(aud));
+                println!(
+                    "{}: {} (a grant: delegate from it, a relay will not accept it)",
+                    "Audience".cyan(),
+                    hex_encode(aud)
+                );
             }
             println!("{}: {}", "Scopes".cyan(), cap.scopes.join(", "));
             println!(
@@ -1415,6 +1422,13 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
                 for (i, proof) in cap.proofs.iter().enumerate() {
                     println!("  [{}] issuer: {}", i, hex_encode(&proof.issuer));
                     println!("       scopes: {}", proof.scopes.join(", "));
+                    if !proof.is_complete() {
+                        println!(
+                            "       {}",
+                            "link predates chain verification; relays reject it, re-issue the token"
+                                .yellow()
+                        );
+                    }
                 }
             }
 
