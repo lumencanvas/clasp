@@ -1000,4 +1000,115 @@ mod tests {
             "a stalled pod should surface slow-consumer events"
         );
     }
+
+    /// The NATS config shipped for clusters
+    /// (`deploy/relay/config/nats-cluster.conf`) must let relay pods do
+    /// everything the bus needs, and nothing else: no connection without
+    /// credentials, signals and mailbox frames cross pods, and any other
+    /// subject is refused by the server.
+    #[tokio::test]
+    #[ignore = "requires NATS running deploy/relay/config/nats-cluster.conf; set \
+                TEST_NATS_SECURED_URL and TEST_NATS_SECURED_PASSWORD"]
+    async fn shipped_cluster_config_allows_the_bus_and_nothing_else() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        let url = std::env::var("TEST_NATS_SECURED_URL").expect("TEST_NATS_SECURED_URL");
+        let password =
+            std::env::var("TEST_NATS_SECURED_PASSWORD").expect("TEST_NATS_SECURED_PASSWORD");
+        let relay = || {
+            async_nats::ConnectOptions::with_user_and_password("relay".into(), password.clone())
+                .connection_timeout(Duration::from_secs(2))
+        };
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+
+        // No credentials, or the wrong password: refused.
+        assert!(NatsSignalBus::connect_with_options(
+            &url,
+            "anonymous",
+            async_nats::ConnectOptions::new().connection_timeout(Duration::from_secs(2)),
+            8,
+        )
+        .await
+        .is_err());
+        assert!(NatsSignalBus::connect_with_options(
+            &url,
+            "wrong-password",
+            async_nats::ConnectOptions::with_user_and_password("relay".into(), "nope".into())
+                .connection_timeout(Duration::from_secs(2)),
+            8,
+        )
+        .await
+        .is_err());
+
+        // A signal subject and a mailbox subject both cross pods.
+        let (pod_a, _rx_a) = NatsSignalBus::connect_with_options(&url, "pod-a", relay(), 64)
+            .await
+            .expect("relay user connects");
+        let (pod_b, mut rx_b) = NatsSignalBus::connect_with_options(&url, "pod-b", relay(), 64)
+            .await
+            .expect("relay user connects");
+        let signal = format!("clasp.permtest.n{nonce}");
+        let mailbox = crate::delivery_subject(&format!("pod-b-{nonce}"));
+        pod_b.subscribe(&signal).await.unwrap();
+        pod_b.subscribe(&mailbox).await.unwrap();
+        pod_b.client.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        pod_a
+            .publish(&signal, Bytes::from_static(b"signal"))
+            .await
+            .unwrap();
+        pod_a
+            .publish(&mailbox, Bytes::from_static(b"direct"))
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        for _ in 0..2 {
+            let inbound = tokio::time::timeout(Duration::from_secs(2), rx_b.recv())
+                .await
+                .expect("pod B receives within timeout")
+                .expect("inbound channel open");
+            got.push(inbound.subject);
+        }
+        got.sort();
+        let mut want = vec![signal.clone(), mailbox.clone()];
+        want.sort();
+        assert_eq!(got, want);
+
+        // Any other subject: the server refuses the publish and the subscribe.
+        let (errors_tx, mut errors) = mpsc::unbounded_channel::<String>();
+        let raw = relay()
+            .event_callback(move |event| {
+                let errors_tx = errors_tx.clone();
+                async move {
+                    if let async_nats::Event::ServerError(err) = event {
+                        let _ = errors_tx.send(err.to_string());
+                    }
+                }
+            })
+            .connect(&url)
+            .await
+            .expect("relay user connects");
+        raw.publish(format!("other.n{nonce}"), Bytes::from_static(b"x"))
+            .await
+            .unwrap();
+        let _denied = raw.subscribe(format!("other.n{nonce}.>")).await.unwrap();
+        raw.flush().await.unwrap();
+        let mut violations = 0;
+        while let Ok(Some(err)) = tokio::time::timeout(Duration::from_secs(2), errors.recv()).await
+        {
+            if err.to_lowercase().contains("permissions violation") {
+                violations += 1;
+            }
+            if violations == 2 {
+                break;
+            }
+        }
+        assert_eq!(
+            violations, 2,
+            "publish and subscribe outside clasp must be refused"
+        );
+    }
 }

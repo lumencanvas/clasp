@@ -37,6 +37,22 @@ clasp-relay --pod-id "$HOSTNAME" --health-port 8080
 
 See the [Relay CLI reference](../reference/relay-cli.md) for every flag.
 
+## Securing NATS
+
+Every pod trusts what arrives on NATS, so NATS is the cluster's security boundary. The repository ships a server config for it, `deploy/relay/config/nats-cluster.conf`:
+
+- Relay pods log in as the `relay` user of a dedicated `CLASP` account. Other users of the same server cannot see CLASP traffic.
+- That user may publish and subscribe only on `clasp.>` (signals) and `clasp-direct.>` (per-pod mailboxes). The relay needs nothing else.
+- Connections without credentials are refused.
+- `max_payload` is raised to 17 MB. NATS defaults to 1 MB, and a relay accepts frames up to 16 MiB. A signal larger than `max_payload` is delivered on the pod that received it but not to other pods; the pod logs `Signal bus publish ... failed`.
+
+```bash
+CLASP_NATS_PASSWORD=... nats-server -c deploy/relay/config/nats-cluster.conf
+NATS_USER=relay NATS_PASSWORD=... clasp-relay --nats-url nats://nats.internal:4222 ...
+```
+
+For production, replace the plaintext password with a bcrypt hash (`nats server passwd`) or switch to NKeys or a creds file (`--nats-creds`), and enable the TLS block in the config together with `--nats-require-tls`.
+
 ## Pod ids
 
 Each process start has its own pod id. Pods use it to ignore their own messages on the bus, to suppress duplicates, to break ties between parameter writes, and to own sessions in the presence store. Two live processes, or two incarnations of one pod, must never share one. The relay makes sure of this by appending a random suffix: `--pod-id relay-0` runs as `relay-0-3fa9c1d2`. Passing the Kubernetes pod name or `$HOSTNAME` is safe and makes logs readable. The id in use is printed at startup.
@@ -96,8 +112,8 @@ WebSocket connections are long-lived, so the load balancer only spreads new conn
 
 ## Limits and known gaps
 
-- **The bus is trusted.** A pod delivers what arrives on NATS without checking scopes or write rules again, because the sending pod already did. Anyone who can publish to NATS can inject signals and parameter values into every pod, including into a single session through its mailbox, and can pin an address by sending a revision near the ceiling (revisions above 2^53 - 1 are rejected; there is no check against the receiving pod's clock, because a pod with a slow clock must still adopt writes from the rest of the cluster). Keep NATS on a private network that only relay pods reach, and turn on authentication and TLS (`--nats-user`/`--nats-password`, `--nats-token` or `--nats-creds`; `--nats-require-tls`).
-- **Scopes are fixed per connection.** A token's scopes are read at HELLO. A session closes when its token expires, and every `--token-recheck` seconds a session whose token was revoked or now grants different scopes is closed, so a token that loses access is served for at most that long.
+- **The bus is trusted.** See [Securing NATS](#securing-nats). A pod delivers what arrives on NATS without checking scopes or write rules again, because the sending pod already did. Anyone who can publish to NATS can inject signals and parameter values into every pod, including into a single session through its mailbox, and can pin an address by sending a revision near the ceiling (revisions above 2^53 - 1 are rejected; there is no check against the receiving pod's clock, because a pod with a slow clock must still adopt writes from the rest of the cluster). Keep NATS on a private network that only relay pods reach, and turn on authentication and TLS (`--nats-user`/`--nats-password`, `--nats-token` or `--nats-creds`; `--nats-require-tls`).
+- **Scopes are fixed per connection.** A token's scopes are read at HELLO. A session closes when its token expires. A session whose token now grants different scopes is closed at the next `--token-recheck` pass, and one whose token was revoked at the second pass, so a revoked token is served for at most two recheck periods.
 - **CPSK tokens are per pod.** Tokens issued by `--auth-port` live in the memory of the pod that issued them, so a client that logs in on one pod and connects to another is rejected, and every token is lost when its pod restarts. In a cluster, use [capability tokens](../auth/capability-tokens.md): they are verified against the trust anchors on every pod and need no shared store.
 - **The bus is at most once.** A signal published while a pod is disconnected from NATS, or dropped because a pod cannot keep up (logged as a slow-consumer event), is not redelivered to that pod.
 - **No strong read.** A GET reads the local pod's state.
