@@ -43,8 +43,8 @@ pub(crate) async fn handle(
     // require a token, run it through the validator chain (CPSK -> caps -> entity),
     // and reject on any failure before creating a session.
     // See pentest CAP-01: Token Forgery, ENT-01: Signature Bypass, ENT-04: Non-Existent Entity
-    let (authenticated, subject, scopes) = match ctx.security_mode {
-        SecurityMode::Open => (false, None, Vec::new()),
+    let (authenticated, subject, scopes, expires_at) = match ctx.security_mode {
+        SecurityMode::Open => (false, None, Vec::new(), None),
         SecurityMode::Authenticated => {
             let token = match &hello.token {
                 Some(t) => t,
@@ -90,7 +90,7 @@ pub(crate) async fn handle(
                         info.subject,
                         info.scopes.len()
                     );
-                    (true, info.subject, info.scopes)
+                    (true, info.subject, info.scopes, info.expires_at)
                 }
                 ValidationResult::Expired => {
                     warn!("Connection rejected: token expired");
@@ -146,6 +146,7 @@ pub(crate) async fn handle(
 
     if authenticated {
         new_session.set_authenticated(hello.token.clone().unwrap_or_default(), subject, scopes);
+        new_session.set_token_expiry(expires_at);
     }
 
     let new_session = Arc::new(new_session);

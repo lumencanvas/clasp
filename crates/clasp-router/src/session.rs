@@ -7,7 +7,7 @@ use parking_lot::RwLock;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 use uuid::Uuid;
 
 /// Session identifier
@@ -92,6 +92,9 @@ pub struct Session {
     pub subject: Option<String>,
     /// Scopes granted to this session
     scopes: Vec<Scope>,
+    /// When the session's token stops being valid, if it expires. The
+    /// connection closes the session at this moment.
+    token_expires_at: Option<SystemTime>,
     /// Messages received in the current second (for rate limiting)
     messages_this_second: AtomicU32,
     /// The second when the message count was last reset (Unix timestamp)
@@ -194,6 +197,7 @@ impl Session {
             token: None,
             subject: None,
             scopes: Vec::new(),
+            token_expires_at: None,
             messages_this_second: AtomicU32::new(0),
             last_rate_limit_second: AtomicU64::new(0),
             drops_in_window: AtomicU32::new(0),
@@ -258,6 +262,18 @@ impl Session {
     /// Get the scopes for this session
     pub fn scopes(&self) -> &[Scope] {
         &self.scopes
+    }
+
+    /// Record when the session's token expires. The router closes the
+    /// session with error 302 at that moment, so a session never outlives
+    /// its token.
+    pub fn set_token_expiry(&mut self, expires_at: Option<SystemTime>) {
+        self.token_expires_at = expires_at;
+    }
+
+    /// When the session's token expires, if it does.
+    pub fn token_expires_at(&self) -> Option<SystemTime> {
+        self.token_expires_at
     }
 
     /// Send a message to this session

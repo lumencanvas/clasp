@@ -118,7 +118,7 @@ pub use p2p::{analyze_address, P2PAddressType, P2PCapabilities};
 pub use router::QuicServerConfig;
 pub use router::{
     MultiProtocolConfig, Router, RouterConfig, RouterConfigBuilder, SignalTransform,
-    SnapshotFilter, TransportConfig, WriteValidator,
+    SnapshotFilter, TransportConfig, WriteValidator, DEFAULT_TOKEN_RECHECK_INTERVAL,
 };
 pub use session::{Session, SessionId};
 pub use state::{RouterState, RouterStateConfig};

@@ -28,6 +28,7 @@
 
 use clasp_core::{
     codec, CpskValidator, ErrorMessage, Message, SecurityMode, SignalType, TokenValidator,
+    ValidationResult,
 };
 #[cfg(feature = "rules")]
 use clasp_core::{PublishMessage, SetMessage};
@@ -116,6 +117,9 @@ pub trait SignalTransform: Send + Sync {
 
 /// Timeout for clients to complete the handshake (send Hello message)
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Default period of the token recheck, see [`Router::with_token_recheck`].
+pub const DEFAULT_TOKEN_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Transport configuration for multi-transport serving.
 ///
@@ -414,6 +418,9 @@ pub struct Router {
     presence: Arc<SessionPresence>,
     /// How often the presence heartbeat refreshes this pod's sessions.
     presence_heartbeat: Duration,
+    /// How often every session's token is validated again, so a revoked
+    /// token stops being served. Zero turns the recheck off.
+    token_recheck: Duration,
     /// Start-once guard and live count for the background maintenance tasks,
     /// shared across `clone_internal`.
     background: Arc<BackgroundTasks>,
@@ -459,6 +466,7 @@ impl Router {
             bus_inbound: None,
             presence,
             presence_heartbeat: clasp_presence::DEFAULT_HEARTBEAT_INTERVAL,
+            token_recheck: DEFAULT_TOKEN_RECHECK_INTERVAL,
             background: Arc::new(BackgroundTasks::default()),
             #[cfg(feature = "rules")]
             rules_engine: None,
@@ -605,6 +613,24 @@ impl Router {
     /// [`with_presence`](Self::with_presence).
     pub fn with_presence_heartbeat(mut self, interval: Duration) -> Self {
         self.presence_heartbeat = interval.max(Duration::from_millis(1));
+        self
+    }
+
+    /// Set how often the router validates every session's token again.
+    ///
+    /// Scopes are granted at HELLO. Without a recheck, a token revoked
+    /// afterwards (for example with [`CpskValidator::revoke`]) keeps its
+    /// session, subscriptions and writes until the client disconnects. Each
+    /// pass runs the token through the validator again and closes the
+    /// session if the token is gone, invalid or expired (errors 300 and 302),
+    /// or if it now grants different scopes (error 301; the client
+    /// reconnects to pick them up). A token's own expiry does not wait for a
+    /// pass: the session closes at that moment.
+    ///
+    /// Only runs in authenticated mode with a validator. The default is
+    /// [`DEFAULT_TOKEN_RECHECK_INTERVAL`]. Zero turns the recheck off.
+    pub fn with_token_recheck(mut self, interval: Duration) -> Self {
+        self.token_recheck = interval;
         self
     }
 
@@ -833,6 +859,60 @@ impl Router {
         if self.presence.is_enabled() {
             self.start_presence_heartbeat_task();
         }
+
+        // Token recheck, if sessions are authenticated.
+        if self.config.security_mode == SecurityMode::Authenticated && !self.token_recheck.is_zero()
+        {
+            if let Some(ref validator) = self.token_validator {
+                self.start_token_recheck_task(Arc::clone(validator));
+            }
+        }
+    }
+
+    /// Start the task that validates every session's token again each
+    /// `token_recheck` period and closes the sessions whose token no longer
+    /// holds. See [`with_token_recheck`](Self::with_token_recheck).
+    fn start_token_recheck_task(&self, validator: Arc<dyn TokenValidator>) {
+        let sessions = Arc::clone(&self.sessions);
+        let subscriptions = Arc::clone(&self.subscriptions);
+        let bus_interest = Arc::clone(&self.bus_interest);
+        let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
+        let presence = Arc::clone(&self.presence);
+        let running = Arc::clone(&self.running);
+        let period = self.token_recheck;
+        let alive = BackgroundTaskGuard::new(&self.background);
+
+        let mut shutdown_rx = self.shutdown.subscribe();
+
+        tokio::spawn(async move {
+            let _alive = alive;
+            let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => break,
+                    _ = ticker.tick() => {}
+                }
+
+                if !*running.read() {
+                    break;
+                }
+
+                revalidate_session_tokens(
+                    &validator,
+                    &sessions,
+                    &subscriptions,
+                    &bus_interest,
+                    &p2p_capabilities,
+                    &presence,
+                )
+                .await;
+            }
+
+            debug!("Token recheck task stopped");
+        });
     }
 
     /// Start the one task that keeps this pod's presence entries alive.
@@ -1478,6 +1558,7 @@ impl Router {
             bus_inbound: self.bus_inbound.clone(),
             presence: Arc::clone(&self.presence),
             presence_heartbeat: self.presence_heartbeat,
+            token_recheck: self.token_recheck,
             background: Arc::clone(&self.background),
             #[cfg(feature = "rules")]
             rules_engine: self.rules_engine.clone(),
@@ -1634,12 +1715,22 @@ impl Router {
                     return;
                 };
 
+                // A token with an expiry ends the session at that moment.
+                let token_expiry = token_expiry_sleep(conn_session.token_expires_at());
+                tokio::pin!(token_expiry);
+
                 // Phase 2: Main message loop (after successful handshake)
                 let mut close_transport = false;
                 while *running.read() {
                     let event = tokio::select! {
                         _ = shutdown_rx.changed() => {
                             info!("Closing connection {} due to router shutdown", addr);
+                            close_transport = true;
+                            break;
+                        }
+                        _ = &mut token_expiry => {
+                            info!("Closing connection {}: token expired", addr);
+                            send_close_error(&conn_session, 302, "Token has expired".to_string());
                             close_transport = true;
                             break;
                         }
@@ -1866,6 +1957,139 @@ async fn teardown_session(
     session
 }
 
+/// Sleep until a token's expiry, or forever for a token that does not
+/// expire. An expiry already past, or one that does not fit in a timer,
+/// resolves at once or never, respectively.
+async fn token_expiry_sleep(expires_at: Option<std::time::SystemTime>) {
+    let deadline = expires_at.and_then(|at| {
+        let left = at
+            .duration_since(std::time::SystemTime::now())
+            .unwrap_or(Duration::ZERO);
+        tokio::time::Instant::now().checked_add(left)
+    });
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Why a session's token no longer holds, as the error code and message to
+/// close it with, or `None` if it still grants exactly the session's scopes.
+fn token_recheck_verdict(session: &Session, result: &ValidationResult) -> Option<(u16, String)> {
+    match result {
+        ValidationResult::Valid(info) => {
+            if info.is_expired() {
+                return Some((302, "Token has expired".to_string()));
+            }
+            let mut granted: Vec<&str> = info.scopes.iter().map(|s| s.as_str()).collect();
+            let mut held: Vec<&str> = session.scopes().iter().map(|s| s.as_str()).collect();
+            granted.sort_unstable();
+            held.sort_unstable();
+            if granted != held {
+                return Some((
+                    301,
+                    "Token scopes changed; reconnect to use the new scopes".to_string(),
+                ));
+            }
+            None
+        }
+        ValidationResult::Expired => Some((302, "Token has expired".to_string())),
+        ValidationResult::Invalid(reason) => {
+            Some((300, format!("Token is no longer valid: {}", reason)))
+        }
+        ValidationResult::NotMyToken => Some((300, "Token is no longer recognized".to_string())),
+    }
+}
+
+/// Validate every authenticated session's token again and close the ones
+/// that no longer hold (see [`token_recheck_verdict`]).
+///
+/// Validators are synchronous and some verify signatures, so the pass runs
+/// on the blocking pool, and each distinct token is validated once however
+/// many sessions share it. Sessions are torn down here, the same way the idle
+/// sweep does it, so nothing is routed to them once the pass returns.
+async fn revalidate_session_tokens(
+    validator: &Arc<dyn TokenValidator>,
+    sessions: &DashMap<SessionId, Arc<Session>>,
+    subscriptions: &SubscriptionManager,
+    bus_interest: &crate::bus_interest::BusInterest,
+    p2p_capabilities: &P2PCapabilities,
+    presence: &SessionPresence,
+) {
+    let held: Vec<Arc<Session>> = sessions
+        .iter()
+        .filter(|entry| entry.value().token.is_some())
+        .map(|entry| Arc::clone(entry.value()))
+        .collect();
+    if held.is_empty() {
+        return;
+    }
+
+    let validator = Arc::clone(validator);
+    let verdicts = tokio::task::spawn_blocking(move || {
+        let mut results: std::collections::HashMap<String, ValidationResult> =
+            std::collections::HashMap::new();
+        let mut verdicts = Vec::new();
+        for session in held {
+            let Some(token) = session.token.as_deref() else {
+                continue;
+            };
+            let result = results
+                .entry(token.to_string())
+                .or_insert_with(|| validator.validate(token));
+            if let Some(verdict) = token_recheck_verdict(&session, result) {
+                verdicts.push((session, verdict));
+            }
+        }
+        verdicts
+    })
+    .await;
+    let verdicts = match verdicts {
+        Ok(verdicts) => verdicts,
+        Err(e) => {
+            error!("Token recheck pass failed: {}", e);
+            return;
+        }
+    };
+
+    for (session, (code, message)) in verdicts {
+        warn!(
+            "Closing session {}: token recheck failed ({}): {}",
+            session.id, code, message
+        );
+        #[cfg(feature = "metrics")]
+        metrics::counter!("clasp_token_recheck_closed_total", "code" => code.to_string())
+            .increment(1);
+        // Already gone (closed by the client meanwhile): nothing to do.
+        if teardown_session(
+            &session.id,
+            sessions,
+            subscriptions,
+            bus_interest,
+            p2p_capabilities,
+            presence,
+        )
+        .await
+        .is_some()
+        {
+            close_evicted(&session, code, message).await;
+        }
+    }
+}
+
+/// Send a session one error frame without waiting on a full queue.
+fn send_close_error(session: &Session, code: u16, message: String) {
+    let error = Message::Error(ErrorMessage {
+        code,
+        message,
+        address: None,
+        correlation_id: None,
+    });
+    if let Ok(bytes) = codec::encode(&error) {
+        let _ = session.try_send(bytes);
+    }
+}
+
 /// Remove a session's presence entry, once. The removal is fenced on this
 /// pod's id, so an entry another pod has taken over is left in place. A
 /// session that was never recorded (an adapter session, or any session when
@@ -1881,15 +2105,7 @@ async fn release_presence(session: &Session, presence: &SessionPresence) {
 /// and close the transport. `evict` stops the task directly; the transport
 /// close alone would depend on the peer answering it.
 async fn close_evicted(session: &Session, code: u16, message: String) {
-    let error = Message::Error(ErrorMessage {
-        code,
-        message,
-        address: None,
-        correlation_id: None,
-    });
-    if let Ok(bytes) = codec::encode(&error) {
-        let _ = session.try_send(bytes);
-    }
+    send_close_error(session, code, message);
     session.evict();
     let _ = session.close().await;
 }
@@ -3450,6 +3666,12 @@ mod session_lifecycle_tests {
     impl Peer {
         /// Open a connection on `router` and complete the handshake.
         async fn connect(router: &Router) -> Self {
+            Self::connect_with_token(router, None).await
+        }
+
+        /// Open a connection presenting `token` in HELLO and complete the
+        /// handshake.
+        async fn connect_with_token(router: &Router, token: Option<String>) -> Self {
             let (inbound, rx) = mpsc::channel(64);
             let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
             let closes = Arc::new(AtomicUsize::new(0));
@@ -3473,7 +3695,7 @@ mod session_lifecycle_tests {
                 name: "peer".to_string(),
                 features: vec![],
                 capabilities: None,
-                token: None,
+                token,
             }))
             .await;
             assert!(
@@ -3855,6 +4077,154 @@ mod session_lifecycle_tests {
 
         router.stop();
         let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+    }
+
+    fn authenticated_router(tokens: &[(&str, &str, Option<Duration>)]) -> Router {
+        let cpsk = CpskValidator::new();
+        for (token, scopes, ttl) in tokens {
+            let mut info = clasp_core::TokenInfo::new(
+                token.to_string(),
+                clasp_core::security::parse_scopes(scopes).unwrap(),
+            );
+            if let Some(ttl) = ttl {
+                info = info.with_expires_in(*ttl);
+            }
+            cpsk.register(token.to_string(), info);
+        }
+        Router::new(RouterConfig {
+            security_mode: SecurityMode::Authenticated,
+            ..RouterConfig::default()
+        })
+        .with_validator(cpsk)
+    }
+
+    async fn recheck(router: &Router) {
+        revalidate_session_tokens(
+            router.token_validator.as_ref().unwrap(),
+            &router.sessions,
+            &router.subscriptions,
+            &router.bus_interest,
+            &router.p2p_capabilities,
+            &router.presence,
+        )
+        .await;
+    }
+
+    fn last_error(peer: &Peer) -> Option<u16> {
+        peer.sent.lock().iter().rev().find_map(|m| match m {
+            Message::Error(e) => Some(e.code),
+            _ => None,
+        })
+    }
+
+    const TOKEN_A: &str = "cpsk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const TOKEN_B: &str = "cpsk_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    /// A token revoked after HELLO must stop being served: the session, its
+    /// subscriptions and its connection go on the next recheck, and a session
+    /// whose token still holds is left alone.
+    #[tokio::test]
+    async fn a_revoked_token_closes_its_session_on_recheck() {
+        let router = authenticated_router(&[
+            (TOKEN_A, "read:/**,write:/**", None),
+            (TOKEN_B, "read:/**,write:/**", None),
+        ]);
+        let revoked = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+        let kept = Peer::connect_with_token(&router, Some(TOKEN_B.to_string())).await;
+        revoked
+            .send(Message::Subscribe(SubscribeMessage {
+                id: 1,
+                pattern: "/a/**".to_string(),
+                types: vec![],
+                options: None,
+            }))
+            .await;
+        assert!(eventually(|| router.subscriptions.len() == 1).await);
+
+        recheck(&router).await;
+        assert_eq!(router.sessions.len(), 2, "valid tokens must not be closed");
+
+        assert!(router.cpsk_validator().unwrap().revoke(TOKEN_A));
+        recheck(&router).await;
+
+        assert_eq!(router.sessions.len(), 1);
+        assert_eq!(router.subscriptions.len(), 0);
+        assert_eq!(last_error(&revoked), Some(300));
+        assert!(eventually(|| revoked.inbound.is_closed()).await);
+        assert!(
+            revoked.closes.load(Ordering::SeqCst) >= 1,
+            "transport closed"
+        );
+        assert!(!kept.inbound.is_closed());
+        assert_eq!(last_error(&kept), None);
+    }
+
+    /// A token re-registered with different scopes closes the session, so the
+    /// client reconnects under the new scopes instead of keeping the old ones.
+    #[tokio::test]
+    async fn a_token_whose_scopes_changed_closes_its_session() {
+        let router = authenticated_router(&[(TOKEN_A, "read:/**,write:/**", None)]);
+        let peer = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+
+        router.cpsk_validator().unwrap().register(
+            TOKEN_A.to_string(),
+            clasp_core::TokenInfo::new(
+                TOKEN_A.to_string(),
+                clasp_core::security::parse_scopes("read:/public/**").unwrap(),
+            ),
+        );
+        recheck(&router).await;
+
+        assert_eq!(router.sessions.len(), 0);
+        assert_eq!(last_error(&peer), Some(301));
+        assert!(eventually(|| peer.inbound.is_closed()).await);
+    }
+
+    /// The same scopes in another order are the same grant.
+    #[test]
+    fn scope_order_does_not_count_as_a_change() {
+        let mut session = Session::stub(None);
+        session.set_authenticated(
+            TOKEN_A.to_string(),
+            None,
+            clasp_core::security::parse_scopes("read:/a/**,write:/b/**").unwrap(),
+        );
+        let info = clasp_core::TokenInfo::new(
+            TOKEN_A.to_string(),
+            clasp_core::security::parse_scopes("write:/b/**,read:/a/**").unwrap(),
+        );
+        assert_eq!(
+            token_recheck_verdict(&session, &ValidationResult::Valid(info)),
+            None
+        );
+    }
+
+    /// A token that expires mid-session closes the session at its expiry,
+    /// with no recheck pass involved.
+    #[tokio::test]
+    async fn a_session_closes_when_its_token_expires() {
+        let router = authenticated_router(&[(
+            TOKEN_A,
+            "read:/**,write:/**",
+            Some(Duration::from_millis(300)),
+        )])
+        .with_token_recheck(Duration::ZERO);
+        let peer = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+        assert_eq!(router.sessions.len(), 1);
+
+        assert!(eventually(|| peer.inbound.is_closed()).await);
+        assert_eq!(router.sessions.len(), 0);
+        assert_eq!(last_error(&peer), Some(302));
+    }
+
+    /// A token with no expiry never trips the expiry timer.
+    #[tokio::test]
+    async fn a_token_without_expiry_keeps_its_session() {
+        let router = authenticated_router(&[(TOKEN_A, "read:/**", None)]);
+        let peer = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!peer.inbound.is_closed());
+        assert_eq!(router.sessions.len(), 1);
     }
 }
 
