@@ -11,7 +11,7 @@ use clasp_transport::{
 };
 use dashmap::DashMap;
 use parking_lot::RwLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, Notify};
@@ -26,6 +26,45 @@ use clasp_core::{P2PConfig, P2P_SIGNAL_PREFIX};
 
 /// Subscription callback type
 pub type SubscriptionCallback = Box<dyn Fn(Value, &str) + Send + Sync>;
+
+/// The cursor value for a resumable subscription whose log position is not
+/// known yet. Sent as the resume option, it asks the router to start from
+/// the present.
+const CURSOR_UNKNOWN: u64 = u64::MAX;
+
+/// A registered subscription.
+struct ClientSubscription {
+    pattern: String,
+    callback: SubscriptionCallback,
+    /// For a resumable subscription, the highest log sequence it has been
+    /// given, or `CURSOR_UNKNOWN`. `None` for a plain subscription.
+    cursor: Option<AtomicU64>,
+}
+
+impl ClientSubscription {
+    fn resume_option(&self) -> Option<u64> {
+        self.cursor.as_ref().map(|c| c.load(Ordering::SeqCst))
+    }
+
+    /// Advance the cursor to `seq` if it is new. Returns whether it was.
+    fn advance(cursor: &AtomicU64, seq: u64) -> bool {
+        cursor
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
+                (current == CURSOR_UNKNOWN || seq > current).then_some(seq)
+            })
+            .is_ok()
+    }
+}
+
+/// The client's subscriptions.
+#[derive(Default)]
+struct Subscriptions {
+    map: DashMap<u32, ClientSubscription>,
+    /// The highest LOGGED sequence given to plain subscriptions. A plain
+    /// subscription has no cursor of its own; this keeps a catch-up replay
+    /// for a resumable subscription from handing it events again.
+    logged_high: AtomicU64,
+}
 
 /// A Clasp client
 pub struct Clasp {
@@ -49,7 +88,7 @@ pub struct Clasp {
     params: Arc<DashMap<String, Value>>,
 
     /// Subscriptions
-    subscriptions: Arc<DashMap<u32, (String, SubscriptionCallback)>>,
+    subscriptions: Arc<Subscriptions>,
 
     /// Subscription ID counter
     next_sub_id: AtomicU32,
@@ -108,7 +147,7 @@ impl Clasp {
             connected: Arc::new(RwLock::new(false)),
             sender: RwLock::new(None),
             params: Arc::new(DashMap::new()),
-            subscriptions: Arc::new(DashMap::new()),
+            subscriptions: Arc::new(Subscriptions::default()),
             next_sub_id: AtomicU32::new(1),
             clock: RwLock::new(ClockSync::new()),
             pending_gets: Arc::new(DashMap::new()),
@@ -526,18 +565,27 @@ impl Clasp {
     /// Resubscribe to all existing subscriptions after reconnect
     async fn resubscribe_all(&self) -> Result<()> {
         // Collect subscription info first to avoid lifetime issues with DashMap
-        let subs: Vec<(u32, String)> = self
+        let subs: Vec<(u32, String, Option<u64>)> = self
             .subscriptions
+            .map
             .iter()
-            .map(|entry| (*entry.key(), entry.value().0.clone()))
+            .map(|entry| {
+                let sub = entry.value();
+                (*entry.key(), sub.pattern.clone(), sub.resume_option())
+            })
             .collect();
 
-        for (id, pattern) in subs {
+        for (id, pattern, resume) in subs {
+            // A resumable subscription asks for what it missed while the
+            // connection was down.
             let msg = Message::Subscribe(SubscribeMessage {
                 id,
                 pattern: pattern.clone(),
                 types: vec![],
-                options: Some(SubscribeOptions::default()),
+                options: Some(SubscribeOptions {
+                    resume,
+                    ..Default::default()
+                }),
             });
 
             self.send_message(&msg).await?;
@@ -591,18 +639,78 @@ impl Clasp {
     where
         F: Fn(Value, &str) + Send + Sync + 'static,
     {
-        let id = self.next_sub_id.fetch_add(1, Ordering::SeqCst);
+        self.add_subscription(pattern, None, Box::new(callback))
+            .await
+    }
 
-        // Store callback
+    /// Subscribe with a replay cursor, for at-least-once delivery of the
+    /// events the router logs.
+    ///
+    /// On a router that advertises the `resume` feature, events on logged
+    /// addresses come with a log sequence. The client keeps the highest one
+    /// as this subscription's cursor, sends it when it resubscribes after a
+    /// reconnect, and drops any event at or below it, so the callback sees
+    /// each logged event once even across disconnects.
+    ///
+    /// `after` is where to start: `None` starts from the present, `Some(0)`
+    /// replays everything the router still holds, and `Some(n)` replays the
+    /// events after `n` (a cursor saved from [`cursor`](Self::cursor) by an
+    /// earlier run). If the router no longer holds events that old, it sends
+    /// ERROR 410 (see [`last_error`](Self::last_error)) and replays what it
+    /// has. Events on addresses that are not logged, and every event on a
+    /// router without an event log, are delivered as with
+    /// [`subscribe`](Self::subscribe).
+    pub async fn subscribe_resumable<F>(
+        &self,
+        pattern: &str,
+        after: Option<u64>,
+        callback: F,
+    ) -> Result<u32>
+    where
+        F: Fn(Value, &str) + Send + Sync + 'static,
+    {
+        let cursor = AtomicU64::new(after.unwrap_or(CURSOR_UNKNOWN));
+        self.add_subscription(pattern, Some(cursor), Box::new(callback))
+            .await
+    }
+
+    /// The cursor of a resumable subscription: the log sequence of the last
+    /// event it was given, or the position the router reported when the
+    /// subscription caught up. `None` for a plain subscription, an unknown
+    /// id, or before the router has reported a position.
+    pub fn cursor(&self, id: u32) -> Option<u64> {
         self.subscriptions
-            .insert(id, (pattern.to_string(), Box::new(callback)));
+            .map
+            .get(&id)?
+            .resume_option()
+            .filter(|c| *c != CURSOR_UNKNOWN)
+    }
 
-        // Send subscribe message
+    async fn add_subscription(
+        &self,
+        pattern: &str,
+        cursor: Option<AtomicU64>,
+        callback: SubscriptionCallback,
+    ) -> Result<u32> {
+        let id = self.next_sub_id.fetch_add(1, Ordering::SeqCst);
+        let resume = cursor.as_ref().map(|c| c.load(Ordering::SeqCst));
+        self.subscriptions.map.insert(
+            id,
+            ClientSubscription {
+                pattern: pattern.to_string(),
+                callback,
+                cursor,
+            },
+        );
+
         let msg = Message::Subscribe(SubscribeMessage {
             id,
             pattern: pattern.to_string(),
             types: vec![],
-            options: Some(SubscribeOptions::default()),
+            options: Some(SubscribeOptions {
+                resume,
+                ..Default::default()
+            }),
         });
 
         self.send_message(&msg).await?;
@@ -621,7 +729,7 @@ impl Clasp {
 
     /// Unsubscribe
     pub async fn unsubscribe(&self, id: u32) -> Result<()> {
-        self.subscriptions.remove(&id);
+        self.subscriptions.map.remove(&id);
 
         let msg = Message::Unsubscribe(UnsubscribeMessage { id });
         self.send_message(&msg).await?;
@@ -1018,11 +1126,20 @@ fn answer_ping(msg: &Message, outbound: Option<&mpsc::Sender<Bytes>>) {
     }
 }
 
+/// The value a PUBLISH carries to subscription callbacks.
+fn publish_value(pub_msg: &PublishMessage) -> Value {
+    pub_msg
+        .value
+        .clone()
+        .or_else(|| pub_msg.payload.clone())
+        .unwrap_or(Value::Null)
+}
+
 /// Handle incoming message
 fn handle_message(
     msg: &Message,
     params: &Arc<DashMap<String, Value>>,
-    subscriptions: &Arc<DashMap<u32, (String, SubscriptionCallback)>>,
+    subscriptions: &Arc<Subscriptions>,
     pending_gets: &Arc<DashMap<String, oneshot::Sender<Value>>>,
     signals: &Arc<DashMap<String, SignalDefinition>>,
     last_error: &Arc<RwLock<Option<ErrorMessage>>>,
@@ -1033,10 +1150,10 @@ fn handle_message(
             params.insert(set.address.clone(), set.value.clone());
 
             // Notify subscribers
-            for entry in subscriptions.iter() {
-                let (pattern, callback) = entry.value();
-                if clasp_core::address::glob_match(pattern, &set.address) {
-                    callback(set.value.clone(), &set.address);
+            for entry in subscriptions.map.iter() {
+                let sub = entry.value();
+                if clasp_core::address::glob_match(&sub.pattern, &set.address) {
+                    (sub.callback)(set.value.clone(), &set.address);
                 }
             }
         }
@@ -1051,10 +1168,10 @@ fn handle_message(
                 }
 
                 // Notify subscribers
-                for entry in subscriptions.iter() {
-                    let (pattern, callback) = entry.value();
-                    if clasp_core::address::glob_match(pattern, &param.address) {
-                        callback(param.value.clone(), &param.address);
+                for entry in subscriptions.map.iter() {
+                    let sub = entry.value();
+                    if clasp_core::address::glob_match(&sub.pattern, &param.address) {
+                        (sub.callback)(param.value.clone(), &param.address);
                     }
                 }
             }
@@ -1073,18 +1190,35 @@ fn handle_message(
             }
 
             // Notify subscribers
-            let value = pub_msg
-                .value
-                .clone()
-                .or_else(|| pub_msg.payload.clone())
-                .unwrap_or(Value::Null);
-
-            for entry in subscriptions.iter() {
-                let (pattern, callback) = entry.value();
-                if clasp_core::address::glob_match(pattern, &pub_msg.address) {
-                    callback(value.clone(), &pub_msg.address);
+            let value = publish_value(pub_msg);
+            for entry in subscriptions.map.iter() {
+                let sub = entry.value();
+                if clasp_core::address::glob_match(&sub.pattern, &pub_msg.address) {
+                    (sub.callback)(value.clone(), &pub_msg.address);
                 }
             }
+        }
+
+        Message::Logged(logged) => {
+            let pub_msg = &logged.publish;
+            let value = publish_value(pub_msg);
+            let new_to_plain = logged.seq > subscriptions.logged_high.load(Ordering::SeqCst);
+            for entry in subscriptions.map.iter() {
+                let sub = entry.value();
+                if !clasp_core::address::glob_match(&sub.pattern, &pub_msg.address) {
+                    continue;
+                }
+                let deliver = match &sub.cursor {
+                    Some(cursor) => ClientSubscription::advance(cursor, logged.seq),
+                    None => new_to_plain,
+                };
+                if deliver {
+                    (sub.callback)(value.clone(), &pub_msg.address);
+                }
+            }
+            subscriptions
+                .logged_high
+                .fetch_max(logged.seq, Ordering::SeqCst);
         }
 
         Message::Error(error) => {
@@ -1097,7 +1231,17 @@ fn handle_message(
         }
 
         Message::Ack(ack) => {
-            // Log acknowledgment (could be extended to track pending requests)
+            // The ACK that ends a resumable subscription's catch-up carries
+            // the log position it has reached.
+            if let (Some(id), Some(position)) = (ack.correlation_id, ack.revision) {
+                if let Some(sub) = subscriptions.map.get(&id) {
+                    if let Some(cursor) = &sub.cursor {
+                        if ack.address.as_deref() == Some(sub.pattern.as_str()) {
+                            ClientSubscription::advance(cursor, position);
+                        }
+                    }
+                }
+            }
             debug!(
                 "Received ACK for {:?} (revision: {:?})",
                 ack.address, ack.revision
@@ -1141,7 +1285,6 @@ fn handle_message(
         | Message::Get(_)
         | Message::Query(_)
         | Message::Replay(_)
-        | Message::Logged(_)
         | Message::FederationSync(_) => {
             debug!("Received unexpected client-type message: {:?}", msg);
         }
@@ -1169,5 +1312,190 @@ fn handle_message(
         Message::Pong => {
             debug!("Received PONG from server");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clasp_core::{AckMessage, LoggedMessage};
+    use parking_lot::Mutex;
+
+    struct Harness {
+        subscriptions: Arc<Subscriptions>,
+        params: Arc<DashMap<String, Value>>,
+        pending_gets: Arc<DashMap<String, oneshot::Sender<Value>>>,
+        signals: Arc<DashMap<String, SignalDefinition>>,
+        last_error: Arc<RwLock<Option<ErrorMessage>>>,
+        seen: Arc<Mutex<Vec<(u32, String)>>>,
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            Self {
+                subscriptions: Arc::new(Subscriptions::default()),
+                params: Arc::new(DashMap::new()),
+                pending_gets: Arc::new(DashMap::new()),
+                signals: Arc::new(DashMap::new()),
+                last_error: Arc::new(RwLock::new(None)),
+                seen: Arc::new(Mutex::new(Vec::new())),
+            }
+        }
+
+        /// Register subscription `id`; `cursor` makes it resumable.
+        fn subscribe(&self, id: u32, pattern: &str, cursor: Option<u64>) {
+            let seen = Arc::clone(&self.seen);
+            self.subscriptions.map.insert(
+                id,
+                ClientSubscription {
+                    pattern: pattern.to_string(),
+                    callback: Box::new(move |_, address| {
+                        seen.lock().push((id, address.to_string()))
+                    }),
+                    cursor: cursor.map(AtomicU64::new),
+                },
+            );
+        }
+
+        fn receive(&self, msg: Message) {
+            handle_message(
+                &msg,
+                &self.params,
+                &self.subscriptions,
+                &self.pending_gets,
+                &self.signals,
+                &self.last_error,
+            );
+        }
+
+        fn logged(&self, seq: u64, address: &str) {
+            self.receive(Message::Logged(LoggedMessage {
+                seq,
+                publish: PublishMessage {
+                    address: address.to_string(),
+                    signal: Some(SignalType::Event),
+                    value: None,
+                    payload: Some(Value::Int(seq as i64)),
+                    samples: None,
+                    rate: None,
+                    id: None,
+                    phase: None,
+                    timestamp: None,
+                    timeline: None,
+                },
+            }));
+        }
+
+        fn ack(&self, id: u32, address: &str, position: u64) {
+            self.receive(Message::Ack(AckMessage {
+                address: Some(address.to_string()),
+                revision: Some(position),
+                locked: None,
+                holder: None,
+                correlation_id: Some(id),
+            }));
+        }
+
+        fn cursor(&self, id: u32) -> Option<u64> {
+            self.subscriptions.map.get(&id).unwrap().resume_option()
+        }
+
+        fn take(&self) -> Vec<(u32, String)> {
+            std::mem::take(&mut *self.seen.lock())
+        }
+    }
+
+    #[test]
+    fn a_resumable_subscription_drops_events_at_or_below_its_cursor() {
+        let h = Harness::new();
+        h.subscribe(1, "/chat/**", Some(5));
+        h.logged(5, "/chat/a");
+        h.logged(6, "/chat/b");
+        h.logged(6, "/chat/b");
+        h.logged(4, "/chat/c");
+        h.logged(7, "/lights/1");
+        assert_eq!(h.take(), vec![(1, "/chat/b".to_string())]);
+        assert_eq!(h.cursor(1), Some(6), "an unmatched address leaves it");
+    }
+
+    #[test]
+    fn a_cursor_starting_from_the_present_takes_the_first_sequence() {
+        let h = Harness::new();
+        h.subscribe(1, "/chat/**", Some(CURSOR_UNKNOWN));
+        h.logged(40, "/chat/a");
+        h.logged(41, "/chat/b");
+        assert_eq!(h.take().len(), 2);
+        assert_eq!(h.cursor(1), Some(41));
+    }
+
+    #[test]
+    fn the_catch_up_ack_moves_the_cursor_forward_only() {
+        let h = Harness::new();
+        h.subscribe(1, "/chat/**", Some(CURSOR_UNKNOWN));
+        h.ack(1, "/chat/**", 30);
+        assert_eq!(h.cursor(1), Some(30), "a position with nothing sent");
+        h.ack(1, "/chat/**", 20);
+        assert_eq!(h.cursor(1), Some(30));
+        h.logged(30, "/chat/a");
+        assert!(h.take().is_empty(), "the position covers seq 30");
+        h.logged(31, "/chat/a");
+        assert_eq!(h.take().len(), 1);
+    }
+
+    #[test]
+    fn an_ack_for_another_subscription_or_pattern_is_ignored() {
+        let h = Harness::new();
+        h.subscribe(1, "/chat/**", Some(10));
+        h.subscribe(2, "/other/**", None);
+        h.ack(1, "/lights/**", 50);
+        h.ack(2, "/other/**", 50);
+        h.ack(3, "/chat/**", 50);
+        assert_eq!(h.cursor(1), Some(10));
+        assert_eq!(h.cursor(2), None, "a plain subscription has no cursor");
+    }
+
+    #[test]
+    fn a_plain_subscription_gets_each_logged_event_once() {
+        let h = Harness::new();
+        h.subscribe(1, "/**", None);
+        h.subscribe(2, "/chat/**", Some(CURSOR_UNKNOWN));
+        h.logged(10, "/chat/a");
+        h.logged(11, "/chat/b");
+        // A second resumable subscription replays from the start; the
+        // plain one has already had these.
+        h.subscribe(3, "/chat/**", Some(0));
+        h.logged(10, "/chat/a");
+        h.logged(11, "/chat/b");
+        h.logged(12, "/chat/c");
+        let seen = h.take();
+        let for_sub = |id| {
+            seen.iter()
+                .filter(|(s, _)| *s == id)
+                .map(|(_, a)| a.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(for_sub(1), vec!["/chat/a", "/chat/b", "/chat/c"]);
+        assert_eq!(for_sub(2), vec!["/chat/a", "/chat/b", "/chat/c"]);
+        assert_eq!(for_sub(3), vec!["/chat/a", "/chat/b", "/chat/c"]);
+    }
+
+    #[test]
+    fn a_plain_publish_reaches_resumable_subscriptions_unchanged() {
+        let h = Harness::new();
+        h.subscribe(1, "/chat/**", Some(10));
+        h.receive(Message::Publish(PublishMessage {
+            address: "/chat/a".to_string(),
+            signal: Some(SignalType::Event),
+            value: None,
+            payload: Some(Value::Null),
+            samples: None,
+            rate: None,
+            id: None,
+            phase: None,
+            timestamp: None,
+            timeline: None,
+        }));
+        assert_eq!(h.take(), vec![(1, "/chat/a".to_string())]);
+        assert_eq!(h.cursor(1), Some(10));
     }
 }
