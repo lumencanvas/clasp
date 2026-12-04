@@ -91,6 +91,7 @@
 
 mod bus_interest;
 pub mod error;
+pub mod event_log;
 pub mod gesture;
 pub mod handlers;
 pub mod p2p;
@@ -112,6 +113,7 @@ pub use clasp_presence::{InMemoryPresence, NoopPresence, PresenceStore};
 #[cfg(feature = "defra-state")]
 pub use clasp_state_defra::DefraStateConfig;
 pub use error::{Result, RouterError};
+pub use event_log::{EventLog, ReplayConfig};
 pub use gesture::{GestureRegistry, GestureResult};
 pub use p2p::{analyze_address, P2PAddressType, P2PCapabilities};
 #[cfg(feature = "quic")]

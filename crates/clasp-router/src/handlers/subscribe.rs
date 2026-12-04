@@ -3,10 +3,13 @@
 //! Manages per-session subscriptions with glob-pattern matching, enforces
 //! per-session subscription limits, and sends filtered snapshots on subscribe.
 
-use clasp_core::{codec, ErrorMessage, Message, SecurityMode};
+use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode};
+use std::sync::Arc;
 use tracing::{debug, warn};
 
 use super::{send_chunked_snapshot, HandlerContext, MessageResult};
+use crate::event_log::EventLog;
+use crate::session::Session;
 use crate::subscription::Subscription;
 
 pub(crate) async fn handle_subscribe(
@@ -59,6 +62,33 @@ pub(crate) async fn handle_subscribe(
         sub.options.clone().unwrap_or_default(),
     ) {
         Ok(subscription) => {
+            // A resumable subscription starts holding logged events before it
+            // can match any, so none can overtake its replay.
+            let resume = match (ctx.event_log, subscription.options.resume) {
+                (Some(log), Some(cursor)) => {
+                    // u64::MAX asks to start from the present.
+                    let cursor = if cursor == u64::MAX {
+                        log.last_seq()
+                    } else {
+                        cursor
+                    };
+                    let mut state = session.resume_state();
+                    state.subscriptions.retain(|s| s.id != sub.id);
+                    state.subscriptions.push(subscription.clone());
+                    if state.pending.is_none() {
+                        state.pending = Some(Vec::new());
+                    }
+                    Some((Arc::clone(log), cursor, subscription.clone()))
+                }
+                _ => {
+                    session
+                        .resume_state()
+                        .subscriptions
+                        .retain(|s| s.id != sub.id);
+                    None
+                }
+            };
+
             ctx.subscriptions.add(subscription);
             session.add_subscription(sub.id);
             // Register cross-pod interest so signals matching this pattern from
@@ -79,6 +109,10 @@ pub(crate) async fn handle_subscribe(
             if !snapshot.params.is_empty() {
                 send_chunked_snapshot(ctx.sender, snapshot).await;
             }
+
+            if let Some((log, cursor, subscription)) = resume {
+                catch_up(&log, cursor, &subscription, session, ctx).await;
+            }
         }
         Err(e) => {
             warn!("Invalid subscription pattern: {}", e);
@@ -96,12 +130,91 @@ pub(crate) async fn handle_subscribe(
     Some(MessageResult::None)
 }
 
+/// Send a resumable subscription what it missed, then let it go live.
+///
+/// The logged events after `cursor` that it matches are merged with the
+/// events held for the session since the subscription was registered, and
+/// sent in sequence order, waiting for the connection as needed. Events that
+/// arrive meanwhile are held and sent in further rounds until none are
+/// left; then the hold is lifted under the same lock, so no event slips past
+/// in between. Finally an ACK tells the client the log position it has
+/// caught up to, so it has a cursor even if nothing matched.
+async fn catch_up(
+    log: &EventLog,
+    cursor: u64,
+    subscription: &Subscription,
+    session: &Arc<Session>,
+    ctx: &HandlerContext<'_>,
+) {
+    let pattern = subscription.pattern.address().as_str().to_string();
+    let replay = log.read_after(cursor, subscription, &session.id);
+    if replay.expired {
+        let error = Message::Error(ErrorMessage {
+            code: 410,
+            message: "Replay cursor expired: some events after it are no longer held".to_string(),
+            address: Some(pattern.clone()),
+            correlation_id: Some(subscription.id),
+        });
+        if let Ok(bytes) = codec::encode(&error) {
+            let _ = ctx.sender.send(bytes).await;
+        }
+    }
+
+    let mut batch = replay.events;
+    let mut sent_through = 0u64;
+    loop {
+        {
+            let mut state = session.resume_state();
+            if state.overflowed {
+                state.pending = None;
+                state.overflowed = false;
+                drop(state);
+                super::disconnect_lagging(session);
+                return;
+            }
+            let pending = state.pending.get_or_insert_with(Vec::new);
+            if batch.is_empty() && pending.is_empty() {
+                state.pending = None;
+                break;
+            }
+            batch.append(pending);
+        }
+        batch.sort_by_key(|e| e.seq);
+        batch.dedup_by_key(|e| e.seq);
+        for event in batch.drain(..) {
+            if event.seq <= sent_through {
+                continue;
+            }
+            if ctx.sender.send(event.frame.clone()).await.is_err() {
+                session.resume_state().pending = None;
+                return;
+            }
+            sent_through = event.seq;
+        }
+    }
+
+    let ack = Message::Ack(AckMessage {
+        address: Some(pattern),
+        revision: Some(replay.through.max(sent_through)),
+        locked: None,
+        holder: None,
+        correlation_id: Some(subscription.id),
+    });
+    if let Ok(bytes) = codec::encode(&ack) {
+        let _ = ctx.sender.send(bytes).await;
+    }
+}
+
 pub(crate) async fn handle_unsubscribe(
     unsub: &clasp_core::UnsubscribeMessage,
     ctx: &HandlerContext<'_>,
 ) -> Option<MessageResult> {
     let session = ctx.session.as_ref()?;
     ctx.subscriptions.remove(&session.id, unsub.id);
+    session
+        .resume_state()
+        .subscriptions
+        .retain(|s| s.id != unsub.id);
     // Release the cross-pod interest this subscription registered, if any
     // (no-op on the default bus).
     ctx.bus_interest.remove(&session.id, unsub.id).await;

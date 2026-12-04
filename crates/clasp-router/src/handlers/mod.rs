@@ -24,6 +24,7 @@ use std::sync::Arc;
 use tracing::{debug, info, warn, Instrument};
 
 use crate::{
+    event_log::{EventLog, LoggedEvent, MAX_PENDING_DURING_CATCH_UP},
     gesture::GestureRegistry,
     p2p::P2PCapabilities,
     router::{RouterConfig, SignalTransform, SnapshotFilter, WriteValidator},
@@ -62,6 +63,7 @@ pub(crate) struct HandlerContext<'a> {
     pub transforms: &'a Option<Arc<dyn SignalTransform>>,
     pub bus_interest: &'a Arc<crate::bus_interest::BusInterest>,
     pub presence: &'a Arc<crate::presence::SessionPresence>,
+    pub event_log: &'a Option<Arc<EventLog>>,
     #[cfg(feature = "rules")]
     pub rules_engine: &'a Option<Arc<parking_lot::Mutex<RulesEngine>>>,
 }
@@ -337,6 +339,119 @@ pub(crate) fn try_send_with_drop_tracking_sync(
             DropOutcome::Silent => {}
         }
     }
+}
+
+/// Deliver a PUBLISH from `author` to this pod's subscribers.
+///
+/// An Event on an address the event log covers is appended to the log
+/// first. Sessions with a resumable subscription for it get the LOGGED
+/// frame; the others get `frame`, the plain PUBLISH. Everything else goes
+/// out exactly as a broadcast always has.
+pub(crate) fn fanout_publish(
+    pub_msg: &clasp_core::PublishMessage,
+    frame: &Bytes,
+    author: &SessionId,
+    ctx: &HandlerContext<'_>,
+) {
+    let signal = pub_msg.signal;
+    let subscribers = ctx.subscriptions.find_subscribers(&pub_msg.address, signal);
+
+    #[cfg(feature = "metrics")]
+    metrics::histogram!("clasp_broadcast_fanout").record(subscribers.len() as f64);
+
+    if let Some(log) = ctx
+        .event_log
+        .as_ref()
+        .filter(|log| log.logs(&pub_msg.address, signal))
+    {
+        let appended = log.append(pub_msg, author, |event| {
+            for id in subscribers.iter().filter(|id| *id != author) {
+                let session = ctx.sessions.get(id).map(|e| Arc::clone(e.value()));
+                if let Some(session) = session {
+                    deliver_logged(&session, event, frame);
+                }
+            }
+        });
+        match appended {
+            Ok(()) => return,
+            Err(e) => warn!(
+                "Could not log the event on {}, delivering it unlogged: {}",
+                pub_msg.address, e
+            ),
+        }
+    }
+
+    broadcast_to_subscriber_list(
+        frame,
+        &subscribers,
+        ctx.sessions,
+        Some(author),
+        signal.unwrap_or(clasp_core::SignalType::Event),
+        None,
+    );
+}
+
+/// Hand one logged event to a session that subscribes to its address.
+///
+/// A session without a resumable subscription for it gets the plain PUBLISH
+/// through the usual drop-tracking path. A session that is catching up holds
+/// the event until its replay is sent. Otherwise the LOGGED frame is queued;
+/// if the queue is full the session is disconnected rather than missing a
+/// logged event, and it resumes from its cursor when it reconnects.
+pub(crate) fn deliver_logged(session: &Arc<Session>, event: &LoggedEvent, plain: &Bytes) {
+    let mut state = session.resume_state();
+    if !state.wants(event) {
+        drop(state);
+        try_send_with_drop_tracking_sync(session, plain.clone(), &session.id, event.signal, None);
+        return;
+    }
+    if let Some(pending) = state.pending.as_mut() {
+        if pending.len() >= MAX_PENDING_DURING_CATCH_UP {
+            state.overflowed = true;
+        } else {
+            pending.push(event.clone());
+        }
+        return;
+    }
+    drop(state);
+    if !queue_logged(session, event.frame.clone()) {
+        disconnect_lagging(session);
+    }
+}
+
+/// Queue a LOGGED frame without waiting. False if the queue is full.
+pub(crate) fn queue_logged(session: &Session, frame: Bytes) -> bool {
+    use clasp_transport::PushOutcome;
+    matches!(
+        session.try_send_classified(frame, policy_for(clasp_core::SignalType::Event), None),
+        Ok(PushOutcome::Queued) | Ok(PushOutcome::Coalesced)
+    )
+}
+
+/// Close a session whose resumable subscription cannot keep up, telling it
+/// to reconnect and resume.
+pub(crate) fn disconnect_lagging(session: &Arc<Session>) {
+    if !session.begin_disconnect() {
+        return;
+    }
+    warn!(
+        "Disconnecting session {}: a resumable subscription fell behind",
+        session.id
+    );
+    let session = Arc::clone(session);
+    tokio::spawn(async move {
+        let error = Message::Error(ErrorMessage {
+            code: 503,
+            message: "Disconnected: a resumable subscription fell behind. Reconnect to resume."
+                .to_string(),
+            address: None,
+            correlation_id: None,
+        });
+        if let Ok(bytes) = codec::encode(&error) {
+            let _ = session.send(bytes).await;
+        }
+        let _ = session.close().await;
+    });
 }
 
 /// Broadcast to all sessions except one (non-blocking).

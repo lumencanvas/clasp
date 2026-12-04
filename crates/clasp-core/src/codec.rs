@@ -371,7 +371,7 @@ fn encode_welcome(buf: &mut BytesMut, msg: &WelcomeMessage) -> Result<()> {
     buf.put_u8(msg::WELCOME);
     buf.put_u8(msg.version);
 
-    // Feature flags (same as HELLO)
+    // Feature flags (same as HELLO; 0x02 is the router's event log)
     let mut features: u8 = 0;
     for f in &msg.features {
         match f.as_str() {
@@ -380,6 +380,7 @@ fn encode_welcome(buf: &mut BytesMut, msg: &WelcomeMessage) -> Result<()> {
             "stream" => features |= 0x20,
             "gesture" => features |= 0x10,
             "timeline" => features |= 0x08,
+            "resume" => features |= 0x02,
             _ => {}
         }
     }
@@ -1111,6 +1112,9 @@ fn decode_welcome(buf: &mut &[u8]) -> Result<Message> {
     }
     if feature_flags & 0x08 != 0 {
         features.push("timeline".to_string());
+    }
+    if feature_flags & 0x02 != 0 {
+        features.push("resume".to_string());
     }
 
     let time = try_get_u64(buf)?;
@@ -2513,5 +2517,29 @@ mod tests {
         for len in 1..10 {
             assert!(decode_message(&bytes[..len]).is_err(), "length {len}");
         }
+    }
+
+    /// WELCOME carries its features as bits; "resume" is bit 0x02, which a
+    /// decoder that predates it ignores. The other bits are unchanged.
+    #[test]
+    fn welcome_carries_the_resume_feature() {
+        let welcome = |features: &[&str]| {
+            Message::Welcome(WelcomeMessage {
+                version: 1,
+                session: "s".into(),
+                name: "r".into(),
+                features: features.iter().map(|f| f.to_string()).collect(),
+                time: 0,
+                token: None,
+            })
+        };
+        let bytes = encode_message(&welcome(&["param", "event", "resume"])).unwrap();
+        assert_eq!(bytes[2], 0x80 | 0x40 | 0x02);
+        match decode_message(&bytes).unwrap() {
+            Message::Welcome(w) => assert_eq!(w.features, vec!["param", "event", "resume"]),
+            other => panic!("expected Welcome, got {other:?}"),
+        }
+        let old = encode_message(&welcome(&["param", "event"])).unwrap();
+        assert_eq!(old[2], 0x80 | 0x40);
     }
 }

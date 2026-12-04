@@ -134,22 +134,8 @@ pub(crate) async fn handle(
         }
     }
 
-    let subscribers = ctx
-        .subscriptions
-        .find_subscribers(&pub_msg.address, signal_type);
-
-    #[cfg(feature = "metrics")]
-    metrics::histogram!("clasp_broadcast_fanout").record(subscribers.len() as f64);
-
     if let Ok(bytes) = codec::encode(original_msg) {
-        broadcast_to_subscriber_list(
-            &bytes,
-            &subscribers,
-            ctx.sessions,
-            Some(&session.id),
-            signal_type.unwrap_or(SignalType::Event),
-            None,
-        );
+        super::fanout_publish(pub_msg, &bytes, &session.id, ctx);
 
         // Cross-pod fan-out: forward to other pods with interest. Skipped
         // entirely for the in-process default bus (is_active is false), so a

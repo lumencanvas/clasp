@@ -1,0 +1,414 @@
+//! Event log for resumable subscriptions.
+//!
+//! Events published to an address that matches a configured replay pattern
+//! are appended to a bounded in-memory ring and given a sequence number
+//! before they are delivered. A subscription that asked for `resume` gets
+//! them as LOGGED messages carrying that number. When it reconnects and
+//! subscribes again with the highest number it saw, it first gets the
+//! retained events it missed, then live ones, in sequence order.
+//!
+//! Guarantees, within the retention limits:
+//! - each logged event reaches a resumable subscription at least once across
+//!   reconnects (the client drops duplicates by sequence);
+//! - a session receives its LOGGED messages in sequence order;
+//! - a cursor older than what the log still holds is reported with ERROR 410
+//!   before the replay, so a gap is never silent;
+//! - a resumable subscriber that falls behind is disconnected instead of
+//!   having logged events dropped, so it reconnects and resumes.
+//!
+//! The ring lives in this router's memory. It is lost on restart: sequence
+//! numbers start from the clock at startup, so a cursor from before the
+//! restart is older than anything retained and gets a 410.
+
+use bytes::Bytes;
+use clasp_core::{address::Pattern, codec, LoggedMessage, Message, PublishMessage, SignalType};
+use parking_lot::Mutex;
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::subscription::Subscription;
+use crate::SessionId;
+
+/// Which events are logged and how long they are kept.
+#[derive(Debug, Clone)]
+pub struct ReplayConfig {
+    /// Address patterns whose events are logged. Only Events are logged;
+    /// Params, Streams, Gestures and Timelines are not.
+    pub patterns: Vec<String>,
+    /// Most events kept.
+    pub max_events: usize,
+    /// Most payload bytes kept (encoded LOGGED frames).
+    pub max_bytes: usize,
+    /// Oldest event kept.
+    pub max_age: Duration,
+}
+
+impl Default for ReplayConfig {
+    fn default() -> Self {
+        Self {
+            patterns: Vec::new(),
+            max_events: 100_000,
+            max_bytes: 64 * 1024 * 1024,
+            max_age: Duration::from_secs(600),
+        }
+    }
+}
+
+/// Most logged events held for one session while it catches up. A session
+/// that collects more is disconnected, and resumes on reconnect.
+pub(crate) const MAX_PENDING_DURING_CATCH_UP: usize = 10_000;
+
+/// One logged event.
+#[derive(Clone)]
+pub(crate) struct LoggedEvent {
+    pub seq: u64,
+    pub address: Arc<str>,
+    pub signal: SignalType,
+    /// The session that published it. Like a PUBLISH, it is not sent back
+    /// to that session.
+    pub author: SessionId,
+    /// The encoded LOGGED frame.
+    pub frame: Bytes,
+    at: Instant,
+}
+
+impl LoggedEvent {
+    fn size(&self) -> usize {
+        self.frame.len()
+    }
+}
+
+struct Ring {
+    events: VecDeque<LoggedEvent>,
+    bytes: usize,
+    /// The sequence the next event gets.
+    next_seq: u64,
+}
+
+/// What a resuming subscription is sent.
+pub(crate) struct Replay {
+    /// Retained events after the cursor that the subscription matches, in
+    /// sequence order.
+    pub events: Vec<LoggedEvent>,
+    /// The last sequence in the log when it was read.
+    pub through: u64,
+    /// Some events after the cursor are no longer held.
+    pub expired: bool,
+}
+
+/// The single-node event log: a bounded ring in memory.
+pub struct EventLog {
+    patterns: Vec<Pattern>,
+    config: ReplayConfig,
+    ring: Mutex<Ring>,
+}
+
+impl EventLog {
+    /// A log for the events that match `config.patterns`.
+    pub fn new(config: ReplayConfig) -> clasp_core::Result<Self> {
+        let patterns = config
+            .patterns
+            .iter()
+            .map(|p| Pattern::compile(p))
+            .collect::<clasp_core::Result<Vec<_>>>()?;
+        // Start from the clock so that a cursor from before a restart is
+        // older than anything this log will hold.
+        let first = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_micros() as u64)
+            .unwrap_or(1)
+            .max(1);
+        Ok(Self {
+            patterns,
+            config,
+            ring: Mutex::new(Ring {
+                events: VecDeque::new(),
+                bytes: 0,
+                next_seq: first,
+            }),
+        })
+    }
+
+    /// Whether a PUBLISH to `address` with this signal type is logged.
+    pub fn logs(&self, address: &str, signal: Option<SignalType>) -> bool {
+        signal.unwrap_or(SignalType::Event) == SignalType::Event
+            && self.patterns.iter().any(|p| p.matches(address))
+    }
+
+    /// The sequence of the newest event, or one below the first sequence
+    /// this log will assign if it holds none yet.
+    pub fn last_seq(&self) -> u64 {
+        self.ring.lock().next_seq - 1
+    }
+
+    /// Append an event and hand it to `deliver` while the log is still
+    /// locked, so events are delivered in sequence order.
+    pub(crate) fn append<R>(
+        &self,
+        publish: &PublishMessage,
+        author: &SessionId,
+        deliver: impl FnOnce(&LoggedEvent) -> R,
+    ) -> clasp_core::Result<R> {
+        let mut ring = self.ring.lock();
+        let seq = ring.next_seq;
+        let frame = codec::encode(&Message::Logged(LoggedMessage {
+            seq,
+            publish: publish.clone(),
+        }))?;
+        ring.next_seq += 1;
+        let event = LoggedEvent {
+            seq,
+            address: Arc::from(publish.address.as_str()),
+            signal: publish.signal.unwrap_or(SignalType::Event),
+            author: author.clone(),
+            frame,
+            at: Instant::now(),
+        };
+        ring.bytes += event.size();
+        ring.events.push_back(event);
+        self.evict(&mut ring);
+        let event = ring.events.back().expect("just pushed");
+        Ok(deliver(event))
+    }
+
+    fn evict(&self, ring: &mut Ring) {
+        let now = Instant::now();
+        while let Some(oldest) = ring.events.front() {
+            let too_many = ring.events.len() > self.config.max_events;
+            let too_big = ring.bytes > self.config.max_bytes && ring.events.len() > 1;
+            let too_old = now.duration_since(oldest.at) > self.config.max_age;
+            if !(too_many || too_big || too_old) {
+                break;
+            }
+            let removed = ring.events.pop_front().expect("front exists");
+            ring.bytes -= removed.size();
+        }
+    }
+
+    /// The retained events after `cursor` that `subscription` matches, not
+    /// counting those `reader` published.
+    pub(crate) fn read_after(
+        &self,
+        cursor: u64,
+        subscription: &Subscription,
+        reader: &SessionId,
+    ) -> Replay {
+        let mut ring = self.ring.lock();
+        self.evict(&mut ring);
+        let through = ring.next_seq - 1;
+        // The oldest sequence still held, or the next one when empty.
+        let oldest = ring.events.front().map_or(ring.next_seq, |e| e.seq);
+        // A cursor from the future means the log was reset under it.
+        let expired = cursor > through || (cursor > 0 && cursor + 1 < oldest);
+        let after = if cursor > through { 0 } else { cursor };
+        let events = ring
+            .events
+            .iter()
+            .filter(|e| e.seq > after)
+            .filter(|e| &e.author != reader)
+            .filter(|e| subscription.matches(&e.address, Some(e.signal)))
+            .cloned()
+            .collect();
+        Replay {
+            events,
+            through,
+            expired,
+        }
+    }
+}
+
+/// Per-session state for resumable subscriptions.
+#[derive(Default)]
+pub(crate) struct ResumeState {
+    /// The session's resumable subscriptions.
+    pub subscriptions: Vec<Subscription>,
+    /// Set while a resumable subscription is catching up: logged events for
+    /// the session wait here so they are sent after the replay, in order.
+    pub pending: Option<Vec<LoggedEvent>>,
+    /// More events arrived during a catch-up than the session may hold.
+    pub overflowed: bool,
+}
+
+impl ResumeState {
+    /// Whether any resumable subscription wants this event.
+    pub fn wants(&self, event: &LoggedEvent) -> bool {
+        self.subscriptions
+            .iter()
+            .any(|s| s.matches(&event.address, Some(event.signal)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clasp_core::{SubscribeOptions, Value};
+
+    fn event(address: &str) -> PublishMessage {
+        PublishMessage {
+            address: address.to_string(),
+            signal: Some(SignalType::Event),
+            value: Some(Value::Int(1)),
+            payload: None,
+            samples: None,
+            rate: None,
+            id: None,
+            phase: None,
+            timestamp: None,
+            timeline: None,
+        }
+    }
+
+    fn sub(pattern: &str) -> Subscription {
+        Subscription::new(
+            1,
+            "reader".to_string(),
+            pattern,
+            vec![],
+            SubscribeOptions::default(),
+        )
+        .unwrap()
+    }
+
+    fn log(patterns: &[&str]) -> EventLog {
+        EventLog::new(ReplayConfig {
+            patterns: patterns.iter().map(|p| p.to_string()).collect(),
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    fn append(log: &EventLog, address: &str, author: &str) -> u64 {
+        log.append(&event(address), &author.to_string(), |e| e.seq)
+            .unwrap()
+    }
+
+    #[test]
+    fn only_events_on_logged_patterns_are_logged() {
+        let log = log(&["/chat/**"]);
+        assert!(log.logs("/chat/room/1", Some(SignalType::Event)));
+        assert!(log.logs("/chat/room/1", None));
+        assert!(!log.logs("/chat/room/1", Some(SignalType::Stream)));
+        assert!(!log.logs("/chat/room/1", Some(SignalType::Param)));
+        assert!(!log.logs("/lights/1", Some(SignalType::Event)));
+    }
+
+    #[test]
+    fn sequences_increase_by_one() {
+        let log = log(&["/**"]);
+        let a = append(&log, "/a", "w");
+        let b = append(&log, "/b", "w");
+        assert_eq!(b, a + 1);
+        assert_eq!(log.last_seq(), b);
+    }
+
+    #[test]
+    fn the_frame_carries_the_sequence() {
+        let log = log(&["/**"]);
+        let frame = log
+            .append(&event("/a"), &"w".to_string(), |e| e.frame.clone())
+            .unwrap();
+        match codec::decode(&frame).unwrap().0 {
+            Message::Logged(logged) => {
+                assert_eq!(logged.seq, log.last_seq());
+                assert_eq!(logged.publish.address, "/a");
+            }
+            other => panic!("expected LOGGED, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_after_returns_matching_events_after_the_cursor() {
+        let log = log(&["/**"]);
+        let first = append(&log, "/chat/a", "w");
+        append(&log, "/other", "w");
+        let third = append(&log, "/chat/b", "w");
+        append(&log, "/chat/c", "reader");
+
+        let replay = log.read_after(first, &sub("/chat/**"), &"reader".to_string());
+        let seqs: Vec<u64> = replay.events.iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, vec![third], "after the cursor, matching, not own");
+        assert_eq!(replay.through, log.last_seq());
+        assert!(!replay.expired);
+
+        let all = log.read_after(0, &sub("/chat/**"), &"reader".to_string());
+        assert_eq!(all.events.len(), 2);
+        assert!(!all.expired, "cursor 0 asks for what is retained");
+    }
+
+    #[test]
+    fn an_evicted_cursor_is_expired() {
+        let log = EventLog::new(ReplayConfig {
+            patterns: vec!["/**".into()],
+            max_events: 2,
+            ..Default::default()
+        })
+        .unwrap();
+        let first = append(&log, "/a", "w");
+        let second = append(&log, "/a", "w");
+        append(&log, "/a", "w");
+        append(&log, "/a", "w");
+        // Events first and second are gone: a reader at `first` missed `second`.
+        let replay = log.read_after(first, &sub("/**"), &"r".to_string());
+        assert!(replay.expired);
+        assert_eq!(replay.events.len(), 2);
+        // A reader at `second` missed nothing.
+        assert!(
+            !log.read_after(second, &sub("/**"), &"r".to_string())
+                .expired
+        );
+    }
+
+    #[test]
+    fn a_cursor_from_before_a_restart_is_expired() {
+        let old = log(&["/**"]);
+        let cursor = append(&old, "/a", "w");
+        std::thread::sleep(Duration::from_millis(2));
+        let restarted = log(&["/**"]);
+        append(&restarted, "/a", "w");
+        let replay = restarted.read_after(cursor, &sub("/**"), &"r".to_string());
+        assert!(replay.expired);
+        assert_eq!(replay.events.len(), 1);
+    }
+
+    #[test]
+    fn a_cursor_from_the_future_is_expired_and_replays_everything() {
+        let log = log(&["/**"]);
+        append(&log, "/a", "w");
+        let replay = log.read_after(u64::MAX - 1, &sub("/**"), &"r".to_string());
+        assert!(replay.expired);
+        assert_eq!(replay.events.len(), 1);
+    }
+
+    #[test]
+    fn age_and_size_limits_evict() {
+        let log = EventLog::new(ReplayConfig {
+            patterns: vec!["/**".into()],
+            max_age: Duration::from_millis(20),
+            ..Default::default()
+        })
+        .unwrap();
+        append(&log, "/a", "w");
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(log
+            .read_after(0, &sub("/**"), &"r".to_string())
+            .events
+            .is_empty());
+
+        let log = EventLog::new(ReplayConfig {
+            patterns: vec!["/**".into()],
+            max_bytes: 1,
+            ..Default::default()
+        })
+        .unwrap();
+        append(&log, "/a", "w");
+        append(&log, "/a", "w");
+        assert_eq!(
+            log.read_after(0, &sub("/**"), &"r".to_string())
+                .events
+                .len(),
+            1,
+            "the newest event is kept even when it alone is over the limit"
+        );
+    }
+}

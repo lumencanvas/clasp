@@ -175,19 +175,8 @@ pub(crate) async fn handle(
             continue;
         }
 
-        let subscribers = ctx
-            .subscriptions
-            .find_subscribers(&pub_msg.address, pub_msg.signal);
-
         if let Ok(bytes) = codec::encode(&inner_msg) {
-            broadcast_to_subscriber_list(
-                &bytes,
-                &subscribers,
-                ctx.sessions,
-                Some(&session.id),
-                pub_msg.signal.unwrap_or(SignalType::Event),
-                None,
-            );
+            super::fanout_publish(pub_msg, &bytes, &session.id, ctx);
 
             // Cross-pod: forward the bundled event to interested pods, as
             // publish.rs does for a standalone PUBLISH. Skipped on the default

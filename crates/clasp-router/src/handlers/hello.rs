@@ -172,7 +172,11 @@ pub(crate) async fn handle(
         ctx.presence.register(&session_id).await;
     }
 
-    let welcome = new_session.welcome_message(&ctx.config.name, &ctx.config.features);
+    let mut features = ctx.config.features.clone();
+    if ctx.event_log.is_some() && !features.iter().any(|f| f == "resume") {
+        features.push("resume".to_string());
+    }
+    let welcome = new_session.welcome_message(&ctx.config.name, &features);
     let response = codec::encode(&welcome).ok()?;
     let _ = ctx.sender.send(response).await;
 

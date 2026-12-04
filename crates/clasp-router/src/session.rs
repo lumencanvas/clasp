@@ -129,6 +129,8 @@ pub struct Session {
     /// When the idle sweep last sent this session a liveness probe. The probe
     /// is unanswered for as long as `last_activity` is not later than this.
     idle_probe: parking_lot::Mutex<Option<Instant>>,
+    /// Resumable subscriptions and their catch-up buffer.
+    resume: parking_lot::Mutex<crate::event_log::ResumeState>,
     /// Whether this session is a federation peer (advertised "federation" feature in HELLO)
     #[cfg(feature = "federation")]
     federation_peer: bool,
@@ -210,6 +212,7 @@ impl Session {
             evicted: tokio::sync::Notify::new(),
             presence_tracked: AtomicBool::new(false),
             idle_probe: parking_lot::Mutex::new(None),
+            resume: parking_lot::Mutex::new(Default::default()),
             #[cfg(feature = "federation")]
             federation_peer: is_federation_peer,
             #[cfg(feature = "federation")]
@@ -217,6 +220,19 @@ impl Session {
             #[cfg(feature = "federation")]
             federation_namespaces: parking_lot::RwLock::new(Vec::new()),
         }
+    }
+
+    /// Resumable subscriptions and their catch-up buffer.
+    pub(crate) fn resume_state(
+        &self,
+    ) -> parking_lot::MutexGuard<'_, crate::event_log::ResumeState> {
+        self.resume.lock()
+    }
+
+    /// Mark the session as being disconnected. True for the first caller
+    /// only, so a teardown starts once.
+    pub(crate) fn begin_disconnect(&self) -> bool {
+        !self.disconnect_initiated.swap(true, Ordering::Relaxed)
     }
 
     /// Set authentication info from a validated token

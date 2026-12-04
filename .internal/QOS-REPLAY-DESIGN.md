@@ -1,6 +1,6 @@
 # Event Replay and At-Least-Once Delivery: Design
 
-Status: approved 2026-12-04 (all four open questions answered with the recommended option: wire changes including the JS SDK, client-held cursors, server-configured patterns, in-memory ring on a single node). Building. Phase 5 item (b) of `.internal/SCALING-PLAN.md`. Nothing here is built yet.
+Built so far: wire (5da61bf), single-node router. Status: approved 2026-12-04 (all four open questions answered with the recommended option: wire changes including the JS SDK, client-held cursors, server-configured patterns, in-memory ring on a single node). Building. Phase 5 item (b) of `.internal/SCALING-PLAN.md`.
 
 Gate from the plan: an Event published while a subscriber is briefly disconnected is delivered on reconnect.
 
@@ -29,7 +29,7 @@ The plan says "JetStream durable consumers". This proposal keeps JetStream but d
 
 1. **Logged patterns are server configuration.** `--replay-pattern /chat/**` (repeatable) names the addresses whose events go into the log, with a retention: `--replay-max-age 10m`, `--replay-max-bytes 256MB`. Clients cannot make the server persist arbitrary traffic. Only Events are logged; Streams, Gestures and Timelines stay best-effort as the plan says, and Params already have late-joiner state.
 2. **Every logged event gets a log sequence before it is delivered.** The sequence is cluster-wide on JetStream (the stream sequence) and per router on a single node.
-3. **A subscription opts in with `SubscribeOptions.resume`.** `resume: Some(0)` means "start live, and give me cursors"; `resume: Some(n)` means "first replay everything after n that I may read, then go live". A subscription without the option is delivered exactly as today.
+3. **A subscription opts in with `SubscribeOptions.resume`.** `resume: Some(n)` means "first replay the retained events after n that I may read, then go live"; `Some(0)` replays everything retained; `Some(u64::MAX)` starts from the present. A subscription without the option is delivered exactly as today. After the replay the router sends `ACK {address: pattern, revision: log position, correlation_id: subscription id}`, so a client has a cursor even when nothing matched (otherwise a subscriber that saw no events before a disconnect could not resume without either missing or re-receiving everything).
 4. **Deliveries to an opted-in subscription carry the sequence.** They use a new message type, `LOGGED` (0x25): a sequence number followed by an encoded PUBLISH. Only subscriptions that asked for cursors get it, so old clients never see the new type.
 5. **The client keeps the highest sequence per subscription and sends it on resubscribe.** clasp-client's `resubscribe_all` already runs after a reconnect; it adds `resume: last_seq`. The client drops any delivery at or below the cursor, so the application sees each logged event once. The cursor is exposed (`Subscription::cursor()`), so an app that restarts can persist it.
 6. **A cursor older than retention is reported, not hidden.** The server sends `ERROR 410 "replay cursor expired"` with the address, then replays what it still has. The application learns that it missed events.
@@ -77,8 +77,9 @@ All additive. An old client never sends `resume`, so it never receives `LOGGED`.
 
 1. `SubscribeOptions.resume: Option<u64>`: next free flag bit, u64 after the existing options.
 2. `LOGGED` message, code 0x25: `[u64 seq][PUBLISH body]`.
-3. `WELCOME.features` includes `"resume"` when the router has an event log.
-4. ERROR code 410 for an expired cursor.
+3. `WELCOME.features` includes `"resume"` when the router has an event log. The binary WELCOME carries features as a bitmask and dropped unknown names, so `resume` is bit 0x02 (an old decoder ignores it).
+4. The ACK after a resumable SUBSCRIBE (existing message, new use) carries the log position in `revision`.
+5. ERROR code 410 for an expired cursor.
 
 Implementations to update: clasp-core (Rust codec and types), clasp-client (cursor tracking, resubscribe), the JS core codec and client, the Python binding if it decodes frames itself, and the protocol docs.
 
