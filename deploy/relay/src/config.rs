@@ -262,6 +262,13 @@ pub struct Cli {
     #[arg(long = "token-ttl", default_value = "86400")]
     pub token_ttl: u64,
 
+    /// How often, in seconds, every connected session's token is validated
+    /// again (0 = never). A session whose token was revoked, or now grants
+    /// different scopes, is closed. Expiry does not wait for this: a session
+    /// closes when its token expires.
+    #[arg(long = "token-recheck", default_value = "30")]
+    pub token_recheck: u64,
+
     /// Admin token file path. If the file exists, reads the token from it.
     /// If not, generates a new admin token and writes it to the file.
     /// The token is registered with admin:/** scope (no expiry).
@@ -370,6 +377,8 @@ pub struct RelayConfig {
     // -- Auth --
     pub cors_origin: Option<String>,
     pub token_ttl: u64,
+    /// Token recheck interval, seconds. 0 turns it off.
+    pub token_recheck: u64,
     pub admin_token: Option<PathBuf>,
 
     // -- Journal --
@@ -466,6 +475,7 @@ impl Default for RelayConfig {
             persist_interval: 30,
             cors_origin: None,
             token_ttl: 86400,
+            token_recheck: 30,
             admin_token: None,
             journal: None,
             journal_memory: false,
@@ -562,6 +572,7 @@ impl From<Cli> for RelayConfig {
             persist_interval: cli.persist_interval,
             cors_origin: cli.cors_origin,
             token_ttl: cli.token_ttl,
+            token_recheck: cli.token_recheck,
             admin_token: cli.admin_token,
             journal: cli.journal,
             journal_memory: cli.journal_memory,

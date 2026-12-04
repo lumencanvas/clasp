@@ -57,6 +57,7 @@ clasp-relay [OPTIONS]
 | `--cors-origin` | none | Allowed CORS origin(s) for the auth API (comma-separated). If not set, CORS is permissive (development only). |
 | `--admin-token` | none | Admin token file path. If the file exists, reads the token from it. If not, generates a new admin token and writes it to the file. The token is registered with `admin:/**` scope (no expiry). |
 | `--token-ttl` | `86400` | Default TTL for CPSK tokens in seconds (0 = no default expiry). Tokens registered without an explicit expiry use this duration. |
+| `--token-recheck` | `30` | How often, in seconds, every connected session's token is validated again (0 = never). A session whose token was revoked or now grants different scopes is closed. |
 
 ## Persistence
 

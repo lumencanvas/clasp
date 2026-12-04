@@ -23,7 +23,10 @@ Additional options:
 | `--auth-db` | `relay-auth.db` | SQLite database file for users and tokens |
 | `--cors-origin` | none | Comma-separated allowed origins for CORS |
 | `--token-ttl` | `86400` | Token lifetime in seconds (default 1 day) |
+| `--token-recheck` | `30` | Seconds between revalidations of connected sessions' tokens (0 = never) |
 | `--admin-token` | none | Path to admin token file (auto-generated if missing) |
+
+A token is checked again after the connection is open. A session closes with error 302 the moment its token expires, so a client holding a one-day token is disconnected after one day and must log in again. Every `--token-recheck` seconds the relay also revalidates each connected session's token and closes the session if the token is no longer known (error 300) or now grants different scopes (error 301).
 
 ## Register
 
