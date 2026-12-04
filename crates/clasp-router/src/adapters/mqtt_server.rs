@@ -32,6 +32,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
 
 use crate::error::{Result, RouterError};
+use crate::router::WriteValidator;
 use crate::session::{Session, SessionId};
 use crate::state::RouterState;
 use crate::subscription::{Subscription, SubscriptionManager};
@@ -159,6 +160,9 @@ pub struct MqttServerAdapter {
     running: Arc<RwLock<bool>>,
     /// Token validator for authentication (if require_auth is true)
     validator: Option<Arc<dyn TokenValidator>>,
+    /// The router's write validator (app-config rules), applied to every
+    /// PUBLISH like a CLASP SET
+    write_validator: Option<Arc<dyn WriteValidator>>,
     /// TLS acceptor (if configured)
     #[cfg(feature = "mqtts")]
     tls_acceptor: Option<TlsAcceptor>,
@@ -180,6 +184,7 @@ impl MqttServerAdapter {
             mqtt_sessions: Arc::new(DashMap::new()),
             running: Arc::new(RwLock::new(false)),
             validator: None,
+            write_validator: None,
             #[cfg(feature = "mqtts")]
             tls_acceptor: None,
         }
@@ -192,6 +197,13 @@ impl MqttServerAdapter {
     /// validated using this validator.
     pub fn with_validator(mut self, validator: Arc<dyn TokenValidator>) -> Self {
         self.validator = Some(validator);
+        self
+    }
+
+    /// Apply the router's write validator to MQTT PUBLISH, as the router
+    /// does to SET and PUBLISH from CLASP clients.
+    pub fn with_write_validator(mut self, validator: Arc<dyn WriteValidator>) -> Self {
+        self.write_validator = Some(validator);
         self
     }
 
@@ -283,6 +295,7 @@ impl MqttServerAdapter {
         let mqtt_sessions = Arc::clone(&self.mqtt_sessions);
         let running = Arc::clone(&self.running);
         let validator = self.validator.clone();
+        let write_validator = self.write_validator.clone();
 
         tokio::spawn(async move {
             if let Err(e) = handle_mqtt_connection(
@@ -295,6 +308,7 @@ impl MqttServerAdapter {
                 mqtt_sessions,
                 running,
                 validator,
+                write_validator,
             )
             .await
             {
@@ -325,6 +339,7 @@ async fn handle_mqtt_connection(
     mqtt_sessions: Arc<DashMap<String, Arc<MqttSession>>>,
     running: Arc<RwLock<bool>>,
     validator: Option<Arc<dyn TokenValidator>>,
+    write_validator: Option<Arc<dyn WriteValidator>>,
 ) -> Result<()> {
     let mut read_buf = BytesMut::with_capacity(4096);
 
@@ -521,6 +536,7 @@ async fn handle_mqtt_connection(
                                         &subscriptions,
                                         &state,
                                         &clasp_sessions,
+                                        write_validator.as_deref(),
                                         &mut stream,
                                     ).await {
                                         warn!("Error handling MQTT packet: {}", e);
@@ -570,6 +586,7 @@ async fn handle_mqtt_connection(
 }
 
 /// Handle a single MQTT packet
+#[allow(clippy::too_many_arguments)]
 async fn handle_mqtt_packet(
     packet: &Packet,
     mqtt_session: &Arc<MqttSession>,
@@ -577,6 +594,7 @@ async fn handle_mqtt_packet(
     subscriptions: &Arc<SubscriptionManager>,
     state: &Arc<RouterState>,
     clasp_sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
+    write_validator: Option<&dyn WriteValidator>,
     stream: &mut TcpStream,
 ) -> Result<()> {
     // The scopes live on the CLASP session. One the router has already
@@ -678,13 +696,27 @@ async fn handle_mqtt_packet(
             // Convert MQTT topic to CLASP address
             let clasp_address = mqtt_topic_to_clasp_address(&config.namespace, &publish.topic);
 
-            // Same rule as a CLASP SET. MQTT 3.1.1 has no way to refuse a
-            // PUBLISH, so it is dropped (and still acknowledged at QoS 1, so
-            // the client does not resend it forever).
-            if !may_write(&clasp_address) {
+            // Parse payload to CLASP value
+            let value = mqtt_payload_to_value(&publish.payload);
+
+            // Same rules as a CLASP SET: the scope, then the router's write
+            // validator. MQTT 3.1.1 has no way to refuse a PUBLISH, so it is
+            // dropped (and still acknowledged at QoS 1, so the client does
+            // not resend it forever).
+            let refusal = if !may_write(&clasp_address) {
+                Some("insufficient scope".to_string())
+            } else {
+                match (write_validator, session.as_deref()) {
+                    (Some(validator), Some(session)) => validator
+                        .validate_write(&clasp_address, &value, session, state)
+                        .err(),
+                    _ => None,
+                }
+            };
+            if let Some(reason) = refusal {
                 warn!(
-                    "MQTT client {} denied PUBLISH to {}: insufficient scope",
-                    mqtt_session.client_id, clasp_address
+                    "MQTT client {} denied PUBLISH to {}: {}",
+                    mqtt_session.client_id, clasp_address, reason
                 );
                 if publish.qos == QoS::AtLeastOnce {
                     let puback = PubAck { pkid: publish.pkid };
@@ -694,9 +726,6 @@ async fn handle_mqtt_packet(
                 }
                 return Ok(());
             }
-
-            // Parse payload to CLASP value
-            let value = mqtt_payload_to_value(&publish.payload);
 
             // Apply to state
             let set_msg = SetMessage {
@@ -969,6 +998,14 @@ mod tests {
     const TOKEN: &str = "cpsk_mqttmqttmqttmqttmqttmqttmqttmqtt";
 
     async fn auth_harness(scopes: &str, ttl: Option<Duration>) -> AuthHarness {
+        auth_harness_with(scopes, ttl, None).await
+    }
+
+    async fn auth_harness_with(
+        scopes: &str,
+        ttl: Option<Duration>,
+        write_validator: Option<Arc<dyn WriteValidator>>,
+    ) -> AuthHarness {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -999,6 +1036,10 @@ mod tests {
             )
             .with_validator(Arc::new(cpsk)),
         );
+        let adapter = match write_validator {
+            Some(v) => Arc::new(Arc::into_inner(adapter).unwrap().with_write_validator(v)),
+            None => adapter,
+        };
         let serving = Arc::clone(&adapter);
         tokio::spawn(async move { serving.serve().await });
         AuthHarness {
@@ -1115,6 +1156,88 @@ mod tests {
             h.state.get("/mqtt/secret/x").is_none(),
             "a write outside the token's scope must not be applied"
         );
+    }
+
+    /// Refuses writes under /mqtt/guarded, whoever makes them.
+    struct GuardedPrefix;
+
+    impl WriteValidator for GuardedPrefix {
+        fn validate_write(
+            &self,
+            address: &str,
+            _value: &Value,
+            _session: &Session,
+            _state: &RouterState,
+        ) -> std::result::Result<(), String> {
+            if address.starts_with("/mqtt/guarded/") {
+                Err("guarded".to_string())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    /// The router's write validator (app-config write rules in the relay)
+    /// applies to MQTT PUBLISH as it does to a CLASP SET. The scopes alone
+    /// would allow both writes.
+    #[tokio::test]
+    async fn mqtt_publish_is_held_to_the_write_validator() {
+        let h = auth_harness_with("write:/mqtt/**", None, Some(Arc::new(GuardedPrefix))).await;
+        let (mut stream, mut read) = connect(&h.addr).await;
+
+        publish(&mut stream, &mut read, "open/x").await;
+        publish(&mut stream, &mut read, "guarded/x").await;
+        assert!(h.state.get("/mqtt/open/x").is_some());
+        assert!(
+            h.state.get("/mqtt/guarded/x").is_none(),
+            "a write the validator refuses must not be applied"
+        );
+    }
+
+    /// The router hands its write validator to the MQTT adapter it starts.
+    #[tokio::test]
+    async fn router_applies_its_write_validator_to_mqtt() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let addr = format!("127.0.0.1:{port}");
+        let cpsk = clasp_core::CpskValidator::new();
+        cpsk.register(
+            TOKEN.to_string(),
+            TokenInfo::new(
+                TOKEN.to_string(),
+                clasp_core::security::parse_scopes("write:/mqtt/**").unwrap(),
+            ),
+        );
+        let mut router = crate::Router::new(crate::RouterConfig {
+            security_mode: clasp_core::SecurityMode::Authenticated,
+            ..crate::RouterConfig::default()
+        })
+        .with_validator(cpsk);
+        router.set_write_validator(GuardedPrefix);
+        let router = Arc::new(router);
+        let serving = Arc::clone(&router);
+        let mqtt_addr = addr.clone();
+        tokio::spawn(async move {
+            serving
+                .serve_all(crate::MultiProtocolConfig {
+                    mqtt: Some(MqttServerConfig {
+                        bind_addr: mqtt_addr,
+                        ..MqttServerConfig::default()
+                    }),
+                    ..crate::MultiProtocolConfig::default()
+                })
+                .await
+        });
+
+        let (mut stream, mut read) = connect(&addr).await;
+        publish(&mut stream, &mut read, "open/x").await;
+        publish(&mut stream, &mut read, "guarded/x").await;
+        assert!(router.state().get("/mqtt/open/x").is_some());
+        assert!(router.state().get("/mqtt/guarded/x").is_none());
+        router.stop();
     }
 
     /// The MQTT connection ends when its token expires.

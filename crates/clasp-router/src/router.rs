@@ -1476,6 +1476,9 @@ impl Router {
             if let Some(ref validator) = self.token_validator {
                 adapter = adapter.with_validator(Arc::clone(validator));
             }
+            if let Some(ref write_validator) = self.write_validator {
+                adapter = adapter.with_write_validator(Arc::clone(write_validator));
+            }
             handles.push(tokio::spawn(async move { adapter.serve().await }));
         }
 
