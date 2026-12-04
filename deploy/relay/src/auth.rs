@@ -24,6 +24,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tower_http::cors::CorsLayer;
 
+/// Lifetime of issued tokens unless the relay sets another (--token-ttl).
+pub const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(86400);
+
 /// Per-key rate limiter for auth endpoints (H7, M6).
 /// See pentest ADM-01: Brute-Force Login
 struct RateLimiter {
@@ -86,6 +89,12 @@ pub struct AuthState {
     scope_templates: Option<Vec<String>>,
     /// Rate limit configuration (from app config or defaults).
     rate_config: crate::app_config::RateLimitConfig,
+    /// Lifetime of issued tokens (None = no expiry).
+    token_lifetime: Option<Duration>,
+    /// When set, issue signed tokens that every pod with the key accepts,
+    /// instead of CPSK tokens known only to this process.
+    #[cfg(feature = "caps")]
+    signer: Option<Arc<crate::signed_token::TokenSigner>>,
 }
 
 impl AuthState {
@@ -114,7 +123,53 @@ impl AuthState {
             register_limiter: Mutex::new(RateLimiter::new()),
             scope_templates,
             rate_config,
+            token_lifetime: Some(DEFAULT_TOKEN_LIFETIME),
+            #[cfg(feature = "caps")]
+            signer: None,
         })
+    }
+
+    /// Set the lifetime of issued tokens (None = no expiry). Default: 1 day.
+    pub fn with_token_lifetime(mut self, lifetime: Option<Duration>) -> Self {
+        self.token_lifetime = lifetime;
+        self
+    }
+
+    /// Issue signed tokens with this signer instead of CPSK tokens.
+    #[cfg(feature = "caps")]
+    pub fn with_signer(mut self, signer: Arc<crate::signed_token::TokenSigner>) -> Self {
+        self.signer = Some(signer);
+        self
+    }
+
+    /// Issue a token for `user_id` with the app config's scopes.
+    fn issue_token(&self, user_id: &str) -> String {
+        let scopes: Vec<Scope> = self
+            .build_scopes(user_id)
+            .iter()
+            .filter_map(|s| match Scope::parse(s) {
+                Ok(scope) => Some(scope),
+                Err(e) => {
+                    tracing::warn!("Skipping invalid scope {:?}: {}", s, e);
+                    None
+                }
+            })
+            .collect();
+
+        #[cfg(feature = "caps")]
+        if let Some(signer) = &self.signer {
+            return signer.issue(user_id, &scopes, self.token_lifetime);
+        }
+
+        let token = CpskValidator::generate_token();
+        let mut info = TokenInfo::new(user_id.to_string(), scopes).with_subject(user_id);
+        info.expires_at = self
+            .token_lifetime
+            .and_then(|ttl| SystemTime::now().checked_add(ttl));
+        // The lifetime is explicit, so the validator's default TTL must not
+        // replace a "no expiry".
+        self.validator.register_without_default_ttl(token.clone(), info);
+        token
     }
 
     /// Build scopes for a user by substituting `{userId}` in scope templates.
@@ -267,19 +322,7 @@ async fn register(
         })?;
     }
 
-    // Generate token and register with validator
-    let token = CpskValidator::generate_token();
-    let scope_strings = state.build_scopes(&user_id);
-    let scopes: Vec<Scope> = scope_strings
-        .iter()
-        .filter_map(|s| Scope::parse(s).ok())
-        .collect();
-
-    let info = TokenInfo::new(user_id.clone(), scopes)
-        .with_subject(&user_id)
-        .with_expires_in(Duration::from_secs(86400));
-
-    state.validator.register(token.clone(), info);
+    let token = state.issue_token(&user_id);
 
     tracing::info!("Registered user: {} ({})", username, user_id);
 
@@ -388,19 +431,7 @@ async fn login(
         limiter.clear(&user_key);
     }
 
-    // Generate new token
-    let token = CpskValidator::generate_token();
-    let scope_strings = state.build_scopes(&user_id);
-    let scopes: Vec<Scope> = scope_strings
-        .iter()
-        .filter_map(|s| Scope::parse(s).ok())
-        .collect();
-
-    let info = TokenInfo::new(user_id.clone(), scopes)
-        .with_subject(&user_id)
-        .with_expires_in(Duration::from_secs(86400));
-
-    state.validator.register(token.clone(), info);
+    let token = state.issue_token(&user_id);
 
     tracing::info!("Login: {} ({})", username, user_id);
 
@@ -502,18 +533,7 @@ async fn guest(
         .map(|n| n.trim().to_string())
         .unwrap_or_else(|| format!("guest-{}", &user_id[user_id.len()-6..]));
 
-    let token = CpskValidator::generate_token();
-    let scope_strings = state.build_scopes(&user_id);
-    let scopes: Vec<Scope> = scope_strings
-        .iter()
-        .filter_map(|s| Scope::parse(s).ok())
-        .collect();
-
-    let info = TokenInfo::new(user_id.clone(), scopes)
-        .with_subject(&user_id)
-        .with_expires_in(Duration::from_secs(86400));
-
-    state.validator.register(token.clone(), info);
+    let token = state.issue_token(&user_id);
 
     tracing::info!("Guest joined: {} ({})", guest_name, user_id);
 

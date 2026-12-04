@@ -49,3 +49,5 @@ pub mod journal_api;
 #[cfg(feature = "registry")]
 pub mod registry;
 pub mod server;
+#[cfg(feature = "caps")]
+pub mod signed_token;

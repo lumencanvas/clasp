@@ -43,7 +43,7 @@ rendezvous = ["clasp-discovery"]
 # Journal for state persistence and replay
 journal = ["clasp-router/journal", "clasp-journal"]
 # Capability tokens (delegatable Ed25519 tokens)
-caps = ["clasp-caps", "dep:ed25519-dalek"]
+caps = ["clasp-caps", "dep:ed25519-dalek", "dep:base64"]
 # Entity registry (persistent device/user identity)
 registry = ["clasp-registry", "dep:ed25519-dalek"]
 # Rules engine (server-side automation)
@@ -113,6 +113,7 @@ tower-http = { version = "0.6", features = ["cors"] }
 
 # Crypto (for capability token trust anchors and entity token minting)
 ed25519-dalek = { version = "2.1", features = ["rand_core"], optional = true }
+base64 = { version = "0.22", optional = true }
 
 # Prometheus metrics exporter (optional)
 metrics-exporter-prometheus = { version = "0.16", optional = true }

@@ -41,6 +41,8 @@ mod journal_api;
 #[cfg(feature = "registry")]
 mod registry;
 mod server;
+#[cfg(feature = "caps")]
+mod signed_token;
 
 use anyhow::Result;
 use clap::Parser;

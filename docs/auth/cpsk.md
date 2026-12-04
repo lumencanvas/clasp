@@ -22,11 +22,32 @@ Additional options:
 |------|---------|-------------|
 | `--auth-db` | `relay-auth.db` | SQLite database file for users and tokens |
 | `--cors-origin` | none | Comma-separated allowed origins for CORS |
-| `--token-ttl` | `86400` | Token lifetime in seconds (default 1 day) |
+| `--token-ttl` | `86400` | Token lifetime in seconds (default 1 day, 0 = no expiry) |
 | `--token-recheck` | `15` | Seconds between revalidations of connected sessions' tokens (0 = never) |
 | `--admin-token` | none | Path to admin token file (auto-generated if missing) |
 
 A token is checked again after the connection is open. A session closes with error 302 the moment its token expires, so a client holding a one-day token is disconnected after one day and must log in again. Every `--token-recheck` seconds the relay also revalidates each connected session's token. It closes the session if the token now grants different scopes (error 301), or if the token is revoked or unknown on two checks in a row (error 300), so a revoked token is cut off within about 30 seconds by default. The second check keeps a single failed lookup in a token store from disconnecting everyone. The same applies to MQTT clients, which send the token as their password.
+
+## Signed tokens for a cluster
+
+A CPSK token lives in the memory of the relay that issued it. In a [cluster](../deployment/cluster.md), a client that logs in on one pod and connects to another is rejected, and every token is lost when its pod restarts.
+
+Give every pod the same signing key and the auth endpoints issue signed tokens instead:
+
+```bash
+clasp key generate --out token.key      # once; distribute it like a password
+clasp-relay --auth-port 7350 --token-signing-key token.key ...
+```
+
+A signed token (`rtk_...`) carries the user id, the scopes and the expiry, signed with the key. Any pod with the key accepts it, with no shared store, and it survives restarts. The user id travels with it, so app config write rules and snapshot filters work as they do with CPSK tokens. Clients use it exactly like a CPSK token.
+
+What changes:
+
+- A signed token cannot be revoked. It stays valid until it expires, so keep `--token-ttl` short enough for your needs.
+- Anyone with the key can issue tokens with any scopes. Keep the key file as secret as the admin token.
+- To rotate the key, start pods with the new `--token-signing-key` and the old key as `--token-verify-key`. Remove the old key once tokens signed with it have expired.
+
+The admin token stays a CPSK token: each pod reads it from its `--admin-token` file, so give every pod the same file. Requires a relay built with the `caps` feature.
 
 ## Register
 

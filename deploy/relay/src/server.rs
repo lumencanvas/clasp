@@ -418,6 +418,29 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         let mut chain = ValidatorChain::new();
         chain.add(SharedValidator(Arc::clone(&cpsk_validator)));
 
+        // Signed tokens: issued by this pod's auth endpoints and accepted by
+        // every pod that has the key.
+        #[cfg(feature = "caps")]
+        let token_signer = match &config.token_signing_key {
+            Some(path) => {
+                use crate::signed_token::{
+                    read_signing_key, read_verifying_key, SignedTokenValidator, TokenSigner,
+                };
+                let signer = Arc::new(TokenSigner::new(read_signing_key(path)?));
+                let mut keys = vec![signer.verifying_key()];
+                for p in &config.token_verify_key {
+                    keys.push(read_verifying_key(p)?);
+                }
+                tracing::info!(
+                    "Auth endpoints issue signed tokens ({} verifying key(s))",
+                    keys.len()
+                );
+                chain.add(SignedTokenValidator::new(keys));
+                Some(signer)
+            }
+            None => None,
+        };
+
         // Add capability token validator if trust anchors provided
         #[cfg(feature = "caps")]
         if !config.trust_anchor.is_empty() {
@@ -497,15 +520,20 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             tracing::warn!("No app config scopes -- tokens will have full read/write access");
         }
 
-        let auth_state = Arc::new(
-            crate::auth::AuthState::new(
-                &config.auth_db,
-                Arc::clone(&cpsk_validator),
-                scope_templates,
-                rate_config,
-            )
-            .expect("Failed to initialize auth database"),
-        );
+        #[allow(unused_mut)]
+        let mut auth_state = crate::auth::AuthState::new(
+            &config.auth_db,
+            Arc::clone(&cpsk_validator),
+            scope_templates,
+            rate_config,
+        )
+        .expect("Failed to initialize auth database")
+        .with_token_lifetime((config.token_ttl > 0).then(|| Duration::from_secs(config.token_ttl)));
+        #[cfg(feature = "caps")]
+        if let Some(signer) = token_signer {
+            auth_state = auth_state.with_signer(signer);
+        }
+        let auth_state = Arc::new(auth_state);
         #[allow(unused_mut)]
         let mut auth_app = crate::auth::auth_router(auth_state, config.cors_origin.as_deref());
 

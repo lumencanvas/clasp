@@ -56,7 +56,7 @@ clasp-relay [OPTIONS]
 | `--auth-db` | `relay-auth.db` | Auth database path (SQLite) |
 | `--cors-origin` | none | Allowed CORS origin(s) for the auth API (comma-separated). If not set, CORS is permissive (development only). |
 | `--admin-token` | none | Admin token file path. If the file exists, reads the token from it. If not, generates a new admin token and writes it to the file. The token is registered with `admin:/**` scope (no expiry). |
-| `--token-ttl` | `86400` | Default TTL for CPSK tokens in seconds (0 = no default expiry). Tokens registered without an explicit expiry use this duration. |
+| `--token-ttl` | `86400` | Lifetime in seconds of the tokens the auth endpoints issue, and the default for other CPSK tokens registered without an expiry (0 = no expiry). |
 | `--token-recheck` | `15` | How often, in seconds, every connected session's token is validated again (0 = never). A session whose token now grants different scopes is closed; one whose token was revoked is closed after two checks in a row fail. |
 
 ## Persistence
@@ -131,6 +131,8 @@ Requires: `--features caps`
 |------|---------|-------------|
 | `--trust-anchor` | none | Trust anchor public key file(s) for capability tokens (32-byte Ed25519). Repeatable -- specify multiple times for multiple anchors. |
 | `--cap-max-depth` | `5` | Maximum delegation chain depth for capability tokens |
+| `--token-signing-key` | none | Ed25519 signing key file (64 hex characters, from `clasp key generate --out`). The auth endpoints then issue signed `rtk_` tokens instead of CPSK tokens, and every relay started with the same key accepts them. Needs `--auth-port`. See [Signed tokens](../auth/cpsk.md#signed-tokens-for-a-cluster). |
+| `--token-verify-key` | none | Extra key file whose signed tokens are accepted, for key rotation: a signing key file or a 32-byte public key. Repeatable. Needs `--token-signing-key`. |
 
 ## Registry
 

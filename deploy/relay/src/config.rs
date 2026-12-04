@@ -229,6 +229,23 @@ pub struct Cli {
     #[arg(long = "cap-max-depth", default_value = "5")]
     pub cap_max_depth: usize,
 
+    // -- Signed Tokens --
+
+    /// Ed25519 signing key file (64 hex characters, from `clasp key generate
+    /// --out`). The --auth-port endpoints then issue signed tokens instead of
+    /// CPSK tokens, and every pod started with the same key accepts them, so
+    /// a client can log in on one pod and connect to another. Needs
+    /// --auth-port and the `caps` feature.
+    #[arg(long = "token-signing-key")]
+    pub token_signing_key: Option<PathBuf>,
+
+    /// Extra key file whose signed tokens are accepted (repeatable): a signing
+    /// key file or a 32-byte public key. Use it to rotate keys: give pods the
+    /// new --token-signing-key and the old key here until the old tokens
+    /// have expired.
+    #[arg(long = "token-verify-key")]
+    pub token_verify_key: Vec<PathBuf>,
+
     // -- Entity Registry --
 
     /// SQLite database path for the entity registry
@@ -415,6 +432,12 @@ pub struct RelayConfig {
     pub trust_anchor: Vec<PathBuf>,
     pub cap_max_depth: usize,
 
+    // -- Signed Tokens --
+    /// Key that signs tokens issued by --auth-port (None = CPSK tokens).
+    pub token_signing_key: Option<PathBuf>,
+    /// Further keys whose signed tokens are accepted.
+    pub token_verify_key: Vec<PathBuf>,
+
     // -- Entity Registry --
     pub registry_db: Option<PathBuf>,
 
@@ -496,6 +519,8 @@ impl Default for RelayConfig {
             presence_heartbeat: 15,
             trust_anchor: Vec::new(),
             cap_max_depth: 5,
+            token_signing_key: None,
+            token_verify_key: Vec::new(),
             registry_db: None,
             rules: None,
             lenses: None,
@@ -593,6 +618,8 @@ impl From<Cli> for RelayConfig {
             presence_heartbeat: cli.presence_heartbeat,
             trust_anchor: cli.trust_anchor,
             cap_max_depth: cli.cap_max_depth,
+            token_signing_key: cli.token_signing_key,
+            token_verify_key: cli.token_verify_key,
             registry_db: cli.registry_db,
             rules: cli.rules,
             lenses: cli.lenses,
@@ -654,6 +681,22 @@ impl RelayConfig {
             && (!methods.is_empty() || self.nats_tls_ca.is_some() || self.nats_require_tls)
         {
             return Err("--nats-* options were given without --nats-url".into());
+        }
+
+        if self.token_signing_key.is_some() || !self.token_verify_key.is_empty() {
+            if self.auth_port.is_none() {
+                return Err(
+                    "--token-signing-key and --token-verify-key need --auth-port".into(),
+                );
+            }
+            if self.token_signing_key.is_none() {
+                return Err("--token-verify-key needs --token-signing-key".into());
+            }
+            if !cfg!(feature = "caps") {
+                return Err(
+                    "--token-signing-key needs a relay built with the `caps` feature".into(),
+                );
+            }
         }
 
         if self.redis_url.is_some() {
@@ -1058,6 +1101,41 @@ mod tests {
             "--nats-creds", "/etc/nats/relay.creds",
         ]);
         assert_eq!(cli.nats_creds, Some(PathBuf::from("/etc/nats/relay.creds")));
+    }
+
+    #[test]
+    fn signed_token_flags_parse_and_need_auth_port() {
+        let cli = Cli::parse_from([
+            "clasp-relay",
+            "--token-signing-key", "/etc/clasp/token.key",
+            "--token-verify-key", "/etc/clasp/old.key",
+            "--token-verify-key", "/etc/clasp/older.pub",
+        ]);
+        assert_eq!(cli.token_signing_key, Some(PathBuf::from("/etc/clasp/token.key")));
+        assert_eq!(cli.token_verify_key.len(), 2);
+
+        let no_auth = RelayConfig {
+            token_signing_key: Some("/k".into()),
+            ..Default::default()
+        };
+        assert!(no_auth.validate_cluster().unwrap_err().contains("--auth-port"));
+
+        let verify_only = RelayConfig {
+            auth_port: Some(7350),
+            token_verify_key: vec!["/k".into()],
+            ..Default::default()
+        };
+        assert!(verify_only
+            .validate_cluster()
+            .unwrap_err()
+            .contains("needs --token-signing-key"));
+
+        let ok = RelayConfig {
+            auth_port: Some(7350),
+            token_signing_key: Some("/k".into()),
+            ..Default::default()
+        };
+        assert_eq!(ok.validate_cluster().is_ok(), cfg!(feature = "caps"));
     }
 
     #[test]
