@@ -118,6 +118,25 @@ async def test_a_plain_subscription_gets_each_logged_event_once(client):
     assert len([s for s in seen if s.startswith("replay ")]) == 3
 
 
+async def test_resubscribes_with_the_cursor_after_a_reconnect(client):
+    seen, record = recorder()
+    client.subscribe("/plain/**", record("p"))
+    client.subscribe("/rated/**", record("r"), maxRate=10)
+    known = client.subscribe_resumable("/chat/**", record("a"))
+    client.subscribe_resumable("/alerts/**", record("b"))
+    client._handle_message(logged(77, "/chat/x"))
+    await __import__("asyncio").sleep(0)
+    client.sent.clear()
+    await client._resubscribe_all()
+    assert [(m["pattern"], m["options"]) for m in client.sent] == [
+        ("/plain/**", None),
+        ("/rated/**", {"maxRate": 10}),
+        ("/chat/**", {"resume": 77}),
+        ("/alerts/**", {"resume": RESUME_FROM_PRESENT}),
+    ]
+    assert known.cursor() == 77
+
+
 async def test_unsubscribe_forgets_the_cursor(client):
     seen, record = recorder()
     sub = client.subscribe_resumable("/chat/**", record("a"), after=3)
@@ -187,6 +206,16 @@ async def test_a_saved_cursor_resumes_against_the_relay():
             assert await _until(lambda: sub.cursor() is not None), "catch-up ACK"
             await writer.emit("/chat/1", 1)
             assert await _until(lambda: got == ["/chat/1"])
+            # Drop the connection under the client: it reconnects and
+            # resubscribes with its cursor.
+            reader.reconnect = True
+            # Long enough that the next event is surely missed.
+            reader.reconnect_interval = 0.5
+            await reader._ws.close()
+            assert await _until(lambda: not reader.connected)
+            await writer.emit("/chat/x", 0)
+            assert await _until(lambda: reader.connected)
+            assert await _until(lambda: got == ["/chat/1", "/chat/x"]), got
             saved = sub.cursor()
             await reader.close()
 

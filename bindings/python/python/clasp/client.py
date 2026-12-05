@@ -185,6 +185,8 @@ class Clasp:
         self._connected = False
         self._params: Dict[str, Value] = {}
         self._subscriptions: Dict[int, tuple] = {}  # id -> (pattern, callback)
+        # Options of plain subscriptions, sent again after a reconnect.
+        self._sub_options: Dict[int, Dict[str, Any]] = {}
         # Resumable subscriptions: id -> highest log sequence delivered, or
         # None while unknown.
         self._cursors: Dict[int, Optional[int]] = {}
@@ -251,6 +253,8 @@ class Clasp:
                     self._connected = True
                     break
 
+            await self._resubscribe_all()
+
             # Start receive loop
             self._receive_task = asyncio.create_task(self._receive_loop())
 
@@ -260,6 +264,23 @@ class Clasp:
 
         except Exception as e:
             raise ClaspError(f"Connection failed: {e}") from e
+
+    def _subscribe_message(self, sub_id: int) -> Dict[str, Any]:
+        pattern = self._subscriptions[sub_id][0]
+        if sub_id in self._cursors:
+            cursor = self._cursors[sub_id]
+            options: Optional[Dict[str, Any]] = {
+                "resume": RESUME_FROM_PRESENT if cursor is None else cursor
+            }
+        else:
+            options = self._sub_options.get(sub_id)
+        return {"type": "SUBSCRIBE", "id": sub_id, "pattern": pattern, "options": options}
+
+    async def _resubscribe_all(self) -> None:
+        """Send every subscription again after a reconnect; resumable ones
+        carry their cursor, so the router replays what was missed."""
+        for sub_id in list(self._subscriptions):
+            await self._send(self._subscribe_message(sub_id))
 
     async def close(self) -> None:
         """Close connection"""
@@ -298,6 +319,8 @@ class Clasp:
         self._next_sub_id += 1
 
         self._subscriptions[sub_id] = (pattern, callback)
+        if options:
+            self._sub_options[sub_id] = options
 
         # Send subscribe message
         asyncio.create_task(self._send({
@@ -308,6 +331,7 @@ class Clasp:
         }))
 
         def unsubscribe():
+            self._sub_options.pop(sub_id, None)
             if sub_id in self._subscriptions:
                 del self._subscriptions[sub_id]
                 asyncio.create_task(self._send({
@@ -329,9 +353,9 @@ class Clasp:
 
         Events on logged addresses carry a log sequence. The subscription
         keeps the highest one as its cursor and drops any event at or below
-        it. This client does not reconnect by itself: save ``cursor()`` and
-        pass it as ``after`` when you subscribe again after a reconnect or a
-        restart, and the router sends the logged events you missed.
+        it. After a reconnect the client subscribes again with the cursor and
+        the router sends the logged events that were missed. To resume in a
+        later run, save ``cursor()`` and pass it as ``after``.
 
         Args:
             pattern: Address pattern
