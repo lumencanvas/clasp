@@ -457,54 +457,51 @@ fn midi_message_to_clasp(message: &[u8], base_addr: &str) -> Option<Message> {
 
 /// Convert Clasp message to MIDI bytes
 fn clasp_to_midi(message: &Message, _config: &MidiBridgeConfig) -> Option<Vec<u8>> {
-    match message {
-        Message::Set(set) => {
-            // Parse address to extract MIDI parameters
-            let parts: Vec<&str> = set.address.split('/').collect();
+    // A value can arrive as a SET or a PUBLISH: the router delivers values,
+    // so a note event from another client reaches the bridge as either.
+    let (address, value) = match message {
+        Message::Set(set) => (&set.address, &set.value),
+        Message::Publish(publish) => (
+            &publish.address,
+            publish.payload.as_ref().or(publish.value.as_ref())?,
+        ),
+        _ => return None,
+    };
 
-            // Looking for pattern: /midi/{device}/ch/{channel}/cc/{num}
-            if parts.len() >= 6 && parts[4] == "cc" {
-                let channel: u8 = parts[3].parse().ok()?;
-                let cc: u8 = parts[5].parse().ok()?;
-                let value = set.value.as_i64()?.clamp(0, 127) as u8;
+    // Addresses are {namespace}[/{device}]/ch/{channel}/{kind}[/{number}],
+    // the same with or without the device segment input adds.
+    let parts: Vec<&str> = address.split('/').collect();
+    let ch = parts.iter().position(|p| *p == "ch")?;
+    let channel: u8 = parts.get(ch + 1)?.parse().ok()?;
+    let channel = channel & 0x0F;
 
-                return Some(vec![0xB0 | (channel & 0x0F), cc, value]);
-            }
-
-            // Looking for pattern: /midi/{device}/ch/{channel}/bend
-            if parts.len() >= 5 && parts[4] == "bend" {
-                let channel: u8 = parts[3].parse().ok()?;
-                let value = (set.value.as_i64()? + 8192).clamp(0, 16383) as u16;
-                let lsb = (value & 0x7F) as u8;
-                let msb = ((value >> 7) & 0x7F) as u8;
-
-                return Some(vec![0xE0 | (channel & 0x0F), lsb, msb]);
-            }
-
-            None
+    match *parts.get(ch + 2)? {
+        "cc" => {
+            let cc: u8 = parts.get(ch + 3)?.parse().ok()?;
+            let value = value.as_i64()?.clamp(0, 127) as u8;
+            Some(vec![0xB0 | channel, cc & 0x7F, value])
         }
-        Message::Publish(pub_msg) => {
-            // Handle note events
-            let parts: Vec<&str> = pub_msg.address.split('/').collect();
-
-            // Looking for pattern: /midi/{device}/ch/{channel}/note
-            if parts.len() >= 5 && parts[4] == "note" {
-                let channel: u8 = parts[3].parse().ok()?;
-
-                if let Some(Value::Map(map)) = &pub_msg.payload {
-                    let note = map.get("note")?.as_i64()?.clamp(0, 127) as u8;
-                    let velocity = map.get("velocity")?.as_i64()?.clamp(0, 127) as u8;
-                    let on = map
-                        .get("on")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(velocity > 0);
-
-                    let status = if on { 0x90 } else { 0x80 };
-                    return Some(vec![status | (channel & 0x0F), note, velocity]);
-                }
-            }
-
-            None
+        "bend" => {
+            let value = (value.as_i64()? + 8192).clamp(0, 16383) as u16;
+            Some(vec![
+                0xE0 | channel,
+                (value & 0x7F) as u8,
+                ((value >> 7) & 0x7F) as u8,
+            ])
+        }
+        "program" => Some(vec![0xC0 | channel, value.as_i64()?.clamp(0, 127) as u8]),
+        "note" => {
+            let Value::Map(map) = value else {
+                return None;
+            };
+            let note = map.get("note")?.as_i64()?.clamp(0, 127) as u8;
+            let velocity = map.get("velocity")?.as_i64()?.clamp(0, 127) as u8;
+            let on = map
+                .get("on")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(velocity > 0);
+            let status = if on { 0x90 } else { 0x80 };
+            Some(vec![status | channel, note, velocity])
         }
         _ => None,
     }
@@ -513,6 +510,7 @@ fn clasp_to_midi(message: &Message, _config: &MidiBridgeConfig) -> Option<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     #[test]
     fn test_midi_to_clasp_note_on() {
@@ -531,6 +529,55 @@ mod tests {
             assert_eq!(set_msg.address, "/midi/test/ch/0/cc/1");
             assert_eq!(set_msg.value, Value::Int(64));
         }
+    }
+
+    #[test]
+    fn output_reads_what_input_writes() {
+        let config = MidiBridgeConfig::default();
+        let set = |address: &str, value: Value| {
+            Message::Set(SetMessage {
+                address: address.into(),
+                value,
+                revision: None,
+                lock: false,
+                unlock: false,
+                ttl: None,
+            })
+        };
+        // Every input message converts back to the same bytes.
+        for bytes in [
+            vec![0xB3, 74, 100],
+            vec![0x91, 60, 100],
+            vec![0x81, 60, 0],
+            vec![0xC2, 5],
+            vec![0xE0, 0x00, 0x50],
+        ] {
+            let msg = midi_message_to_clasp(&bytes, "/midi/default").unwrap();
+            assert_eq!(
+                clasp_to_midi(&msg, &config),
+                Some(bytes.clone()),
+                "{bytes:?}"
+            );
+        }
+        // Without the device segment, and a note delivered as a SET.
+        assert_eq!(
+            clasp_to_midi(&set("/midi/ch/1/cc/7", Value::Int(300)), &config),
+            Some(vec![0xB1, 7, 127])
+        );
+        let note: HashMap<String, Value> = [
+            ("note".to_string(), Value::Int(64)),
+            ("velocity".to_string(), Value::Int(90)),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            clasp_to_midi(&set("/midi/kbd/ch/2/note", Value::Map(note)), &config),
+            Some(vec![0x92, 64, 90])
+        );
+        assert_eq!(
+            clasp_to_midi(&set("/midi/default/clock", Value::Null), &config),
+            None
+        );
     }
 
     #[test]

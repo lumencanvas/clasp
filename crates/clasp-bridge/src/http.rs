@@ -321,7 +321,8 @@ async fn list_signals(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 async fn get_signal(State(state): State<AppState>, Path(path): Path<String>) -> impl IntoResponse {
-    let address = format!("/{}", path);
+    // The same address PUT, POST and DELETE use for this path.
+    let address = format!("{}/{}", state.namespace, path);
     let signals = state.signals.read();
 
     if let Some(value) = signals.get(&address) {

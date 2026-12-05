@@ -25,4 +25,22 @@ function dmxBridgeConfig(config) {
   };
 }
 
-module.exports = { assertProtocolBuilt, dmxBridgeConfig };
+/**
+ * The create_bridge config for an MQTT connection from the app's form.
+ * Credentials are sent only when the form's authentication is on.
+ */
+function mqttBridgeConfig(config) {
+  const out = {
+    topics: config.topics && config.topics.length ? config.topics : ['#'],
+    qos: config.qos || 0,
+    keep_alive: config.keepAlive || 60,
+  };
+  if (config.clientId) out.client_id = config.clientId;
+  if (config.authEnabled && config.username) {
+    out.username = config.username;
+    out.password = config.password || '';
+  }
+  return out;
+}
+
+module.exports = { assertProtocolBuilt, dmxBridgeConfig, mqttBridgeConfig };

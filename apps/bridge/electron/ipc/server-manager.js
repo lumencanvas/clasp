@@ -9,7 +9,7 @@ const {
 const { sendToBridge } = require('./bridge-service');
 const { connectBridgeToRouter, createClaspMonitor } = require('./router-connection');
 const { getBinaryPath } = require('./paths');
-const { assertProtocolBuilt, dmxBridgeConfig } = require('./protocols');
+const { assertProtocolBuilt, dmxBridgeConfig, mqttBridgeConfig } = require('./protocols');
 
 function createServerStats() {
   return {
@@ -313,7 +313,7 @@ async function startMqttServer(config) {
     source_addr: addr,
     target: 'clasp',
     target_addr: 'internal',
-    config: { topics: config.topics || ['#'] },
+    config: mqttBridgeConfig(config),
   });
 
   return createBridgeServer(config, `MQTT connecting to ${addr}`, config.port || 1883);
