@@ -6,6 +6,7 @@ Backward compatible: can decode MessagePack frames (legacy).
 """
 
 import asyncio
+import logging
 import struct
 import time
 import fnmatch
@@ -32,6 +33,8 @@ from .types import (
     WS_SUBPROTOCOL,
     SubscriptionCallback,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # Message type codes (binary format)
@@ -258,12 +261,26 @@ class Clasp:
             # Start receive loop
             self._receive_task = asyncio.create_task(self._receive_loop())
 
-            # Notify callbacks
-            for cb in self._on_connect:
-                cb()
-
         except Exception as e:
+            # Do not stay marked connected without a receive loop.
+            self._connected = False
+            if self._ws is not None:
+                try:
+                    await self._ws.close()
+                except Exception:
+                    pass
             raise ClaspError(f"Connection failed: {e}") from e
+
+        self._call_each(self._on_connect)
+
+    def _call_each(self, callbacks: List[Callable], *args: Any) -> None:
+        """Run user callbacks. One that raises is logged and does not stop
+        the others, the receive loop or a reconnect."""
+        for cb in list(callbacks):
+            try:
+                cb(*args)
+            except Exception:
+                logger.exception("CLASP callback %r raised", cb)
 
     def _subscribe_message(self, sub_id: int) -> Dict[str, Any]:
         pattern = self._subscriptions[sub_id][0]
@@ -278,9 +295,16 @@ class Clasp:
 
     async def _resubscribe_all(self) -> None:
         """Send every subscription again after a reconnect; resumable ones
-        carry their cursor, so the router replays what was missed."""
+        carry their cursor, so the router replays what was missed. One that
+        cannot be sent is reported and does not stop the others."""
         for sub_id in list(self._subscriptions):
-            await self._send(self._subscribe_message(sub_id))
+            try:
+                await self._send(self._subscribe_message(sub_id))
+            except websockets.ConnectionClosed:
+                raise
+            except Exception as e:
+                logger.warning("CLASP could not resubscribe %s: %s", self._subscriptions[sub_id][0], e)
+                self._call_each(self._on_error, e)
 
     async def close(self) -> None:
         """Close connection"""
@@ -735,13 +759,13 @@ class Clasp:
             opt_parts = []
             if opts.get("maxRate") is not None:
                 opt_flags |= 0x01
-                opt_parts.append(struct.pack('>I', opts["maxRate"]))
+                opt_parts.append(struct.pack('>I', int(opts["maxRate"])))
             if opts.get("epsilon") is not None:
                 opt_flags |= 0x02
                 opt_parts.append(struct.pack('>d', opts["epsilon"]))
             if opts.get("history") is not None:
                 opt_flags |= 0x04
-                opt_parts.append(struct.pack('>I', opts["history"]))
+                opt_parts.append(struct.pack('>I', int(opts["history"])))
             # Last, after any older option, so older decoders are unaffected.
             if opts.get("resume") is not None:
                 opt_flags |= 0x10
@@ -1132,25 +1156,34 @@ class Clasp:
         try:
             while self._connected and self._ws:
                 data = await self._ws.recv()
-                msg = self._decode(data)
-                self._handle_message(msg)
+                try:
+                    msg = self._decode(data)
+                    self._handle_message(msg)
+                except Exception as e:
+                    # One frame that cannot be read does not end the connection.
+                    self._call_each(self._on_error, e)
+            return
+
+        except asyncio.CancelledError:
+            raise
 
         except websockets.ConnectionClosed as e:
-            self._connected = False
-            for cb in self._on_disconnect:
-                cb(str(e))
-
-            # Reconnect if enabled
-            if self.reconnect:
-                await asyncio.sleep(self.reconnect_interval)
-                try:
-                    await self.connect()
-                except Exception:
-                    pass
+            reason = str(e)
 
         except Exception as e:
-            for cb in self._on_error:
-                cb(e)
+            self._call_each(self._on_error, e)
+            reason = str(e)
+
+        self._connected = False
+        self._call_each(self._on_disconnect, reason)
+
+        # Reconnect if enabled
+        if self.reconnect:
+            await asyncio.sleep(self.reconnect_interval)
+            try:
+                await self.connect()
+            except Exception:
+                pass
 
     def _handle_message(self, msg: Dict[str, Any]) -> None:
         """Handle incoming message"""
@@ -1200,8 +1233,7 @@ class Clasp:
                     try:
                         callback(value, address)
                     except Exception as e:
-                        for cb in self._on_error:
-                            cb(e)
+                        self._call_each(self._on_error, e)
             self._logged_high = max(self._logged_high, seq)
 
         elif msg_type == "ACK":
@@ -1238,8 +1270,7 @@ class Clasp:
                 try:
                     callback(value, address)
                 except Exception as e:
-                    for cb in self._on_error:
-                        cb(e)
+                    self._call_each(self._on_error, e)
 
     def _match_pattern(self, pattern: str, address: str) -> bool:
         """
