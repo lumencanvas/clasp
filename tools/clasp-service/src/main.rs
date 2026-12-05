@@ -97,8 +97,29 @@ enum Response {
         event: String,
         data: Option<String>,
     },
+    /// Sent once at startup. `protocols` lists the bridge protocols this
+    /// build includes, so the app can offer only those.
     #[serde(rename = "ready")]
-    Ready,
+    Ready { protocols: Vec<&'static str> },
+}
+
+/// The bridge protocols compiled into this build.
+fn built_protocols() -> Vec<&'static str> {
+    [
+        ("osc", cfg!(feature = "osc")),
+        ("midi", cfg!(feature = "midi")),
+        ("artnet", cfg!(feature = "artnet")),
+        ("sacn", cfg!(feature = "sacn")),
+        ("dmx", cfg!(feature = "dmx")),
+        ("mqtt", cfg!(feature = "mqtt")),
+        ("websocket", cfg!(feature = "websocket")),
+        ("socketio", cfg!(feature = "socketio")),
+        ("http", cfg!(feature = "http")),
+    ]
+    .into_iter()
+    .filter(|(_, on)| *on)
+    .map(|(name, _)| name)
+    .collect()
 }
 
 /// Bridge info for listing
@@ -254,12 +275,27 @@ impl BridgeService {
                     .and_then(|v| v.as_u64())
                     .unwrap_or(0) as u16;
 
+                // "enttec-pro", "open-dmx", "ftdi" or "virtual". Configs from
+                // before the interface was chosen get virtual output, as before.
+                let interface_name = extra_config
+                    .as_ref()
+                    .and_then(|c| c.get("interface"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("virtual");
+                let interface_type = DmxInterfaceType::from_name(interface_name)
+                    .ok_or_else(|| anyhow::anyhow!("Unknown DMX interface: {}", interface_name))?;
+                let refresh_rate = extra_config
+                    .as_ref()
+                    .and_then(|c| c.get("refresh_rate"))
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(40.0);
+
                 let config = DmxBridgeConfig {
                     port: Some(source_addr.clone()),
-                    interface_type: DmxInterfaceType::Virtual,
+                    interface_type,
                     universe,
                     namespace: "/dmx".to_string(),
-                    refresh_rate: 44.0,
+                    refresh_rate,
                 };
                 Box::new(DmxBridge::new(config))
             }
@@ -883,7 +919,9 @@ async fn main() -> Result<()> {
 
     // Send ready signal
     let mut stdout = tokio::io::stdout();
-    let ready = serde_json::to_string(&Response::Ready)?;
+    let ready = serde_json::to_string(&Response::Ready {
+        protocols: built_protocols(),
+    })?;
     stdout.write_all(ready.as_bytes()).await?;
     stdout.write_all(b"\n").await?;
     stdout.flush().await?;

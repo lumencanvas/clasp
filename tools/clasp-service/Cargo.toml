@@ -11,7 +11,9 @@ name = "clasp-service"
 path = "src/main.rs"
 
 [features]
-default = ["osc", "midi", "artnet", "mqtt", "websocket", "http"]
+# Every protocol the Bridge app offers. lens (WASM transforms) stays opt-in:
+# it brings a WASM runtime.
+default = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http"]
 osc = ["clasp-bridge/osc"]
 midi = ["clasp-bridge/midi"]
 artnet = ["clasp-bridge/artnet"]

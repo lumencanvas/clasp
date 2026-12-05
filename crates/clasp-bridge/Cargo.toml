@@ -16,7 +16,7 @@ osc = ["rosc"]
 midi = ["midir"]
 artnet = ["artnet_protocol"]
 sacn = ["sacn-lib"]
-dmx = []
+dmx = ["serialport"]
 mqtt = ["rumqttc"]
 websocket = ["tokio-tungstenite"]
 socketio = ["rust_socketio"]
@@ -43,6 +43,9 @@ tracing = { workspace = true }
 rosc = { workspace = true, optional = true }
 midir = { workspace = true, optional = true }
 artnet_protocol = { workspace = true, optional = true }
+
+# USB DMX interfaces (ENTTEC DMX USB Pro, Open DMX / FTDI)
+serialport = { version = "4.7", optional = true, default-features = false }
 
 # sACN/E1.31
 sacn-lib = { package = "sacn", version = "0.11", optional = true }

@@ -5,7 +5,7 @@
 
 use crate::{Bridge, BridgeConfig, BridgeError, BridgeEvent, Result};
 use async_trait::async_trait;
-use clasp_core::{Message, PublishMessage, SetMessage, SignalType, Value};
+use clasp_core::{Message, SetMessage, Value};
 use futures::FutureExt;
 use parking_lot::Mutex;
 use rust_socketio::{
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 
 /// Socket.IO Bridge configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -73,6 +73,8 @@ struct ServiceHarness {
     stdin: tokio::process::ChildStdin,
     stdout: BufReader<tokio::process::ChildStdout>,
     pending_responses: Vec<serde_json::Value>,
+    /// The ready message the service started with.
+    ready: serde_json::Value,
 }
 
 impl ServiceHarness {
@@ -94,6 +96,7 @@ impl ServiceHarness {
             stdin,
             stdout,
             pending_responses: Vec::new(),
+            ready: serde_json::Value::Null,
         };
 
         // Wait for ready signal
@@ -101,6 +104,7 @@ impl ServiceHarness {
         if ready["type"] != "ready" {
             return Err(format!("Expected ready, got: {:?}", ready));
         }
+        harness.ready = ready;
 
         Ok(harness)
     }
@@ -191,6 +195,73 @@ impl ServiceHarness {
 #[tokio::test]
 async fn test_service_ready_signal() {
     let harness = ServiceHarness::start().await.expect("Service should start");
+    harness.shutdown().await.expect("Shutdown should succeed");
+}
+
+/// The ready message lists exactly the protocols this build includes.
+#[tokio::test]
+async fn ready_lists_the_protocols_built_in() {
+    let harness = ServiceHarness::start().await.expect("Service should start");
+    let listed: Vec<&str> = harness.ready["protocols"]
+        .as_array()
+        .expect("protocols")
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    let built: Vec<&str> = [
+        ("osc", cfg!(feature = "osc")),
+        ("midi", cfg!(feature = "midi")),
+        ("artnet", cfg!(feature = "artnet")),
+        ("sacn", cfg!(feature = "sacn")),
+        ("dmx", cfg!(feature = "dmx")),
+        ("mqtt", cfg!(feature = "mqtt")),
+        ("websocket", cfg!(feature = "websocket")),
+        ("socketio", cfg!(feature = "socketio")),
+        ("http", cfg!(feature = "http")),
+    ]
+    .into_iter()
+    .filter(|(_, on)| *on)
+    .map(|(p, _)| p)
+    .collect();
+    assert_eq!(listed, built);
+    harness.shutdown().await.expect("Shutdown should succeed");
+}
+
+/// A DMX bridge uses the interface it is given; a USB interface that is not
+/// there fails the create instead of running virtual.
+#[cfg(feature = "dmx")]
+#[tokio::test]
+async fn a_dmx_bridge_uses_the_interface_it_is_given() {
+    let mut harness = ServiceHarness::start().await.expect("Service should start");
+    let create = |id: &str, interface: &str| {
+        format!(
+            r#"{{"type":"create_bridge","id":"{id}","source":"dmx","source_addr":"/dev/clasp-no-such-port","target":"clasp","target_addr":"internal","config":{{"universe":1,"interface":"{interface}"}}}}"#
+        )
+    };
+
+    let virtual_dmx = harness.request(&create("v", "virtual")).await.unwrap();
+    assert_eq!(virtual_dmx["type"], "ok", "{virtual_dmx}");
+
+    let missing = harness.request(&create("p", "enttec-pro")).await.unwrap();
+    assert_eq!(missing["type"], "error", "{missing}");
+    assert!(
+        missing["message"]
+            .as_str()
+            .unwrap()
+            .contains("clasp-no-such-port"),
+        "{missing}"
+    );
+
+    let unknown = harness.request(&create("u", "laser")).await.unwrap();
+    assert_eq!(unknown["type"], "error", "{unknown}");
+    assert!(
+        unknown["message"]
+            .as_str()
+            .unwrap()
+            .contains("Unknown DMX interface"),
+        "{unknown}"
+    );
+
     harness.shutdown().await.expect("Shutdown should succeed");
 }
 

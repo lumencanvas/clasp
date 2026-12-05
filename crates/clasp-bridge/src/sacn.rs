@@ -10,6 +10,7 @@
 //!
 //! ```no_run
 //! use clasp_bridge::sacn::{SacnBridge, SacnBridgeConfig, SacnMode};
+//! use clasp_bridge::Bridge;
 //!
 //! #[tokio::main]
 //! async fn main() {
@@ -185,7 +186,7 @@ impl SacnBridge {
         if parts.len() == 2 {
             let universe: u16 = parts[0].parse().ok()?;
             let channel: u16 = parts[1].parse().ok()?;
-            if channel >= 1 && channel <= 512 {
+            if (1..=512).contains(&channel) {
                 Some((universe, channel))
             } else {
                 None
@@ -350,7 +351,7 @@ impl SacnBridge {
                 }
                 // Receive DMX data updates from CLASP
                 Some((universe, channel, value)) = data_rx.recv() => {
-                    if channel >= 1 && channel <= 512 {
+                    if (1..=512).contains(&channel) {
                         let mut data = dmx_data.lock();
                         if let Some(universe_data) = data.get_mut(&universe) {
                             universe_data[(channel - 1) as usize] = value;
