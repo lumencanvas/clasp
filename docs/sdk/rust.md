@@ -144,6 +144,24 @@ client.unsubscribe("/sensors/*").await?;
 | `/sensors/*` | Any single level under `/sensors/` | `/sensors/humidity` |
 | `/sensors/**` | Any depth under `/sensors/` | `/sensors/room/1/temp` |
 
+### Resumable Subscriptions
+
+On a relay started with `--replay-pattern`, a resumable subscription gets the logged Events it missed while disconnected. The client keeps a cursor per subscription, drops repeats, and resubscribes with the cursor after a reconnect. See [Event Replay](../core/replay.md).
+
+```rust
+// None: from now. Some(0): everything the relay holds. Some(cursor): after it.
+let id = client
+    .subscribe_resumable("/chat/**", saved_cursor, |value, address| {
+        println!("{address}: {value:?}");
+    })
+    .await?;
+
+// Save it to resume in a later run.
+let cursor: Option<u64> = client.cursor(id);
+```
+
+If the cursor is older than the log, the relay sends ERROR 410 (see `client.last_error()`) and replays what it still has.
+
 ## Signal Types
 
 CLASP defines five signal types. `set()` handles persistent state (Param signals). The other four are for transient signals.

@@ -109,7 +109,21 @@ The bus is trusted: a relay delivers what arrives on it without checking scopes 
 
 Combining `--persist` with `--nats-url` logs a warning: each pod restores its own local snapshot, so pods can start with different values for the same address.
 
-Known limits of a cluster: delivery follows subscription interest, so with `--state-backend memory` a pod holds only the parameters its own clients were subscribed to when they were written; the MQTT and OSC adapters and rule-engine actions are pod-local; sessions do not resume across reconnects. See [Running a Cluster](../deployment/cluster.md).
+Known limits of a cluster: delivery follows subscription interest, so with `--state-backend memory` a pod holds only the parameters its own clients were subscribed to when they were written; the MQTT and OSC adapters and rule-engine actions are pod-local; sessions do not resume across reconnects, though a resumable subscription gets the logged events it missed (see [Event replay](#event-replay)). See [Running a Cluster](../deployment/cluster.md).
+
+## Event replay
+
+Works in every build. With `--nats-url` the log is a JetStream stream shared by all relays; without it the log is in memory on this relay and lost on restart. See [Event Replay](../core/replay.md).
+
+| Flag | Env | Default | Description |
+|------|-----|---------|-------------|
+| `--replay-pattern` | none | none | Address pattern whose Events are logged, repeatable (for example `/chat/**`). Without it there is no event log and resumable subscriptions behave as plain ones. |
+| `--replay-max-age` | none | `600` | Oldest logged event kept, in seconds. |
+| `--replay-max-bytes` | none | `64M` | Most bytes of logged events kept: a number of bytes or a size with a K, M or G suffix (powers of 1024). |
+| `--replay-stream` | none | `CLASP_EVENTS` | JetStream stream that holds the log. Needs `--nats-url`. |
+| `--replay-replicas` | none | `1` | Replicas of the JetStream stream, at least 1. Needs `--nats-url`. |
+
+`--replay-stream` and `--replay-replicas` without `--replay-pattern` or without `--nats-url` are errors, as are an invalid pattern and an age or size of zero. Start every relay in a cluster with the same patterns. The relay logs `Event log: JetStream stream CLASP_EVENTS for ...` or `Event log: in memory (single relay) for ...` at startup.
 
 ## Presence
 

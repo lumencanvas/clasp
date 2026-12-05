@@ -59,6 +59,7 @@ Bit 2-0:  Encoding version (0=MessagePack legacy, 1+=binary)
 | `0x22` | Get | C -> S | Fire | Request current value |
 | `0x23` | Snapshot | S -> C | Fire | Bulk state delivery |
 | `0x24` | Replay | C -> S | Confirm | Request journal replay |
+| `0x25` | Logged | S -> C | Confirm | Event with its log sequence, for a resumable subscription ([Event Replay](#event-replay)) |
 | `0x30` | Bundle | C -> S | Commit | Atomic message group |
 | `0x40` | Sync | S -> C | Fire | Clock synchronization |
 | `0x41` | Ping | bidirectional | Fire | Keepalive request |
@@ -172,6 +173,8 @@ Feature flags bitmask: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x
 [token:string]        (optional server-assigned token)
 ```
 
+Feature flags use the HELLO bits, plus `resume(0x02)`: the router has an event log and accepts the SUBSCRIBE `resume` option.
+
 ### Set (0x21)
 
 ```
@@ -227,6 +230,7 @@ A value of `0` means "never expires" -- the param is exempt from TTL eviction. W
   if bit 1: [epsilon:f64]
   if bit 2: [history:u32]
   if bit 3: [window:u32]
+  if bit 4: [resume:u64]  (always last; see Event Replay)
 ```
 
 ### Bundle (0x30)
@@ -277,6 +281,16 @@ A value of `0` means "never expires" -- the param is exempt from TTL eviction. W
   if bit 4: [correlation_id:u32]
 ```
 
+An ACK that ends a resumable subscription's catch-up carries the subscription's pattern in `address`, the log position in `revision` and the subscription id in `correlation_id`.
+
+### Logged (0x25)
+
+```
+[msg_type:u8=0x25]
+[seq:u64]             (position in the router's event log)
+[publish body]        (a PUBLISH without its 0x20 type byte)
+```
+
 ### String Encoding
 
 All strings in the binary protocol use a 2-byte big-endian length prefix followed by UTF-8 bytes:
@@ -322,6 +336,7 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 | 400 | `RevisionConflict` | SET included an expected revision that does not match the current revision on the server |
 | 401 | `LockHeld` | SET attempted to write to a locked address and the lock is held by a different session |
 | 402 | `InvalidValue` | Value does not pass the app config validation rules for this address |
+| 410 | (none) | A resumable SUBSCRIBE asked for events after a cursor older than the event log still holds. The replay follows. |
 
 ### Server Errors (500-599)
 
@@ -330,6 +345,7 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 | 500 | `InternalError` | Unexpected server error (bug or resource exhaustion) |
 | 501 | `ServiceUnavailable` | Server is shutting down or temporarily unable to process requests |
 | 502 | `Timeout` | Server-side operation timed out (e.g., federation sync, lock acquisition) |
+| 503 | (none) | The router closes the connection of a resumable subscriber that fell behind or whose replay could not be read; reconnect and resume. A publisher gets it when a logged event could not be stored. |
 
 ### Handling Errors
 
@@ -354,6 +370,20 @@ if (lastErr) {
 - **300s (Auth)**: Re-authenticate, refresh the token, or request additional scopes.
 - **400s (State)**: Re-read the current value and retry (for conflicts), or wait for the lock to release.
 - **500s (Server)**: Retry with backoff. If persistent, check server logs.
+
+## Event Replay
+
+A router with an event log (relay `--replay-pattern`) numbers the Events published to logged addresses and keeps them for a while. See [Event Replay](../core/replay.md) for the behavior; this is the wire side.
+
+1. The router lists `resume` in WELCOME features.
+2. The client sends SUBSCRIBE with `resume` set: `0` for everything the log holds, the largest u64 (`0xFFFFFFFFFFFFFFFF`) to start from now, or the last sequence it saw.
+3. If the cursor is older than the log, the router sends ERROR 410 (address = pattern, correlation_id = subscription id).
+4. The router sends the logged events after the cursor that match the pattern and the new connection may read, as LOGGED, in sequence order, then an ACK with the log position (see Ack). Live events that arrive during the replay are held and sent after it, in order.
+5. From then on, logged events for the subscription arrive as LOGGED. Other events, and every event for subscriptions without `resume`, arrive as PUBLISH.
+
+The client keeps the highest sequence per subscription (from LOGGED and from the ACK), drops LOGGED at or below it, and sends it as `resume` when it subscribes again.
+
+Compatibility: an older client never sets `resume` and so never receives LOGGED. An older router ignores the unknown option bit and the bytes after the known options, and an older decoder ignores the WELCOME `0x02` bit. `resume` is written after every other option so the older options keep their offsets.
 
 ## Backward Compatibility
 

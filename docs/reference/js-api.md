@@ -84,10 +84,13 @@ The main client class. All state operations, subscriptions, and signal methods a
 |-----------------------------------------------------------------|------------|-----------------------------------------------------|
 | `subscribe(pattern: string, callback: SubscribeCallback, options?: SubscribeOptions)` | `() => void` | Subscribe to value changes matching a glob pattern. Returns an unsubscribe function. |
 | `on(pattern: string, callback: EventCallback, options?: SubscribeOptions)` | `() => void` | Subscribe to event signals matching a glob pattern. Returns an unsubscribe function.  |
+| `subscribeResumable(pattern: string, callback: SubscribeCallback, options?: { after?: number })` | `ResumableSubscription` | Subscribe with a replay cursor; see [Event Replay](../core/replay.md). `after` omitted starts from now, `0` replays everything the relay holds, a saved cursor replays what came after it. |
 
 **SubscribeCallback**: `(address: string, value: Value, meta: SignalMeta) => void`
 
 **EventCallback**: `(address: string, payload: Value | null, meta: SignalMeta) => void`
+
+**ResumableSubscription**: `{ id: number; cursor(): number | null; unsubscribe(): void }`. `cursor()` is the log sequence of the last event delivered, or the position the relay reported when the subscription caught up; `null` before either.
 
 ### SubscribeOptions
 

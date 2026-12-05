@@ -126,6 +126,31 @@ client.on('/sensors/accelerometer', (value, address) => {
 | `maxRate` | `number` | Maximum callback invocations per second |
 | `epsilon` | `number` | Minimum change threshold for numeric values |
 
+### Resumable Subscriptions
+
+On a relay started with `--replay-pattern`, a resumable subscription gets the logged Events it missed while disconnected. The client keeps a cursor per subscription, drops repeats, and resubscribes with the cursor after a reconnect. See [Event Replay](../core/replay.md).
+
+```javascript
+const sub = client.subscribeResumable('/chat/**', (value, address) => {
+  render(address, value);
+}, { after: Number(localStorage.getItem('chat-cursor') ?? 0) });
+
+// Save it to resume in a later page load.
+window.addEventListener('beforeunload', () => {
+  localStorage.setItem('chat-cursor', String(sub.cursor() ?? 0));
+});
+
+sub.unsubscribe();
+```
+
+| `after` | Meaning |
+|---|---|
+| omitted | From now |
+| `0` | Everything the relay still holds |
+| a saved cursor | The events after it |
+
+If the cursor is older than the log, the relay sends ERROR 410 (see `client.getLastError()`) and replays what it still has.
+
 ## Signal Types
 
 CLASP defines five signal types. `set()` handles persistent state (Param signals). The other four are for transient signals.

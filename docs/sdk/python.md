@@ -139,6 +139,19 @@ Pass options as keyword arguments to throttle or filter updates:
 | `max_rate` | `int` | Maximum callback invocations per second |
 | `epsilon` | `float` | Minimum change threshold for numeric values |
 
+### Resumable Subscriptions
+
+On a relay started with `--replay-pattern`, a resumable subscription gets the logged Events it missed while disconnected. The client keeps a cursor per subscription, drops repeats, and resubscribes with the cursor after a reconnect. See [Event Replay](../core/replay.md).
+
+```python
+# after=None: from now. after=0: everything the relay holds. A saved cursor: after it.
+sub = client.subscribe_resumable("/chat/**", on_message, after=saved_cursor)
+
+# Save it to resume in a later run.
+saved_cursor = sub.cursor()
+sub.unsubscribe()
+```
+
 ## Signal Types
 
 CLASP defines five signal types. `set()` handles persistent state (Param signals). The other four are for transient signals.
@@ -332,7 +345,7 @@ The Python client manages reconnection automatically when `reconnect=True` (the 
 
 ### Auto-Reconnect Behavior
 
-When the WebSocket drops, the client retries with exponential backoff starting from `reconnect_interval` (default: 5.0s). On successful reconnect, all subscriptions are re-established and the router sends a fresh SNAPSHOT.
+When the WebSocket drops, the client waits `reconnect_interval` (default: 5.0s) and makes one reconnect attempt; if that attempt fails it does not try again, so watch `on_disconnect` and call `connect()` yourself if you need more. On a successful reconnect, all subscriptions are re-established (resumable ones with their cursor) and the router sends a fresh SNAPSHOT.
 
 ```python
 client = Clasp(

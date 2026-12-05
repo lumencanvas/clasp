@@ -14,7 +14,7 @@ A cluster is not federation. Federation links separate sites, each with its own 
 
 | Component | Required | Role |
 |---|---|---|
-| NATS (core, no JetStream) | yes | The signal bus between pods |
+| NATS | yes | The signal bus between pods. JetStream only with `--replay-pattern` ([Event replay](#event-replay)) |
 | Redis 6.2+ or Valkey | no | Session presence, for P2P signals to a session on another pod |
 | DefraDB | no | One durable parameter store shared by all pods |
 
@@ -42,7 +42,7 @@ See the [Relay CLI reference](../reference/relay-cli.md) for every flag.
 Every pod trusts what arrives on NATS, so NATS is the cluster's security boundary. The repository ships a server config for it, `deploy/relay/config/nats-cluster.conf`:
 
 - Relay pods log in as the `relay` user of a dedicated `CLASP` account. Other users of the same server cannot see CLASP traffic.
-- That user may publish and subscribe only on `clasp.>` (signals) and `clasp-direct.>` (per-pod mailboxes). The relay needs nothing else.
+- That user may publish and subscribe only on `clasp.>` (signals) and `clasp-direct.>` (per-pod mailboxes), plus what the event log needs: publishing on `clasp-log.>` and the JetStream API subjects of the `CLASP_EVENTS` stream, and replies on `_INBOX.>`. The relay needs nothing else.
 - Connections without credentials are refused.
 - `max_payload` is raised to 17 MB. NATS defaults to 1 MB, and a relay accepts frames up to 16 MiB. A signal larger than `max_payload` is delivered on the pod that received it but not to other pods; the pod logs `Signal bus publish ... failed`.
 
@@ -104,7 +104,23 @@ A P2P signal (`/clasp/p2p/signal/{session}`) for a session on another pod goes t
 
 Direct messages are at most once. After a pod crashes, its sessions stay registered for up to `--presence-ttl` seconds, and signals sent to them in that window are lost. Without `--redis-url`, a signal reaches sessions on the same pod only.
 
-Sessions do not resume. A client that reconnects, to the same pod or another one, gets a new session id; peers learn it from its next announce.
+Sessions do not resume. A client that reconnects, to the same pod or another one, gets a new session id; peers learn it from its next announce. Events on logged addresses are the exception: see [Event replay](#event-replay).
+
+## Event replay
+
+Start every pod with the same `--replay-pattern` list and the Events published to those addresses go into one JetStream stream, `CLASP_EVENTS`. Every pod delivers them from the stream in the same order, and a client that reconnects to any pod with a resumable subscription gets the ones it missed. See [Event Replay](../core/replay.md).
+
+```bash
+clasp-relay --nats-url nats://nats.internal:4222 \
+  --replay-pattern '/chat/**' --replay-max-age 600 --replay-max-bytes 256M --replay-replicas 3
+```
+
+- NATS must run with JetStream. The shipped config enables it for the `CLASP` account with `store_dir` `/data/jetstream`; put that on a persistent volume.
+- The first pod creates the stream; later pods update it to their flags, so keep the flags the same on every pod. `--replay-replicas` above 1 needs a NATS cluster with at least that many servers.
+- If you rename the stream with `--replay-stream`, change the stream name in the JetStream API permissions of the NATS config too.
+- A logged event goes through the stream only, not over the signal bus, so it reaches subscribers on every pod, including the one it was published on, after a JetStream round trip. If the stream cannot store it the publisher gets ERROR 503 and nobody receives it.
+- If a pod cannot read the stream, its resumable subscribers are disconnected with ERROR 503 and resume elsewhere.
+- Payloads are kept on the NATS server for `--replay-max-age`.
 
 ## Load balancing
 
@@ -115,7 +131,7 @@ WebSocket connections are long-lived, so the load balancer only spreads new conn
 - **The bus is trusted.** See [Securing NATS](#securing-nats). A pod delivers what arrives on NATS without checking scopes or write rules again, because the sending pod already did. Anyone who can publish to NATS can inject signals and parameter values into every pod, including into a single session through its mailbox, and can pin an address by sending a revision near the ceiling (revisions above 2^53 - 1 are rejected; there is no check against the receiving pod's clock, because a pod with a slow clock must still adopt writes from the rest of the cluster). Keep NATS on a private network that only relay pods reach, and turn on authentication and TLS (`--nats-user`/`--nats-password`, `--nats-token` or `--nats-creds`; `--nats-require-tls`).
 - **Scopes are fixed per connection.** A token's scopes are read at HELLO. A session closes when its token expires. A session whose token now grants different scopes is closed at the next `--token-recheck` pass, and one whose token was revoked at the second pass, so a revoked token is served for at most two recheck periods.
 - **CPSK tokens are per pod.** Tokens issued by `--auth-port` live in the memory of the pod that issued them, so a client that logs in on one pod and connects to another is rejected, and every token is lost when its pod restarts. In a cluster, start every pod with the same `--token-signing-key`: the auth endpoints then issue [signed tokens](../auth/cpsk.md#signed-tokens-for-a-cluster) that every pod accepts without a shared store. They cannot be revoked before they expire. [Capability tokens](../auth/capability-tokens.md) also work on every pod; issue them with `--subject` so app config write rules can check them, since a token without a subject is refused on every path a rule covers.
-- **The bus is at most once.** A signal published while a pod is disconnected from NATS, or dropped because a pod cannot keep up (logged as a slow-consumer event), is not redelivered to that pod.
+- **The bus is at most once.** A signal published while a pod is disconnected from NATS, or dropped because a pod cannot keep up (logged as a slow-consumer event), is not redelivered to that pod. Events on `--replay-pattern` addresses go through JetStream instead and are not lost this way.
 - **No strong read.** A GET reads the local pod's state.
 - **`--persist` is per pod.** Each pod restores its own snapshot file, so pods can start out disagreeing. The relay warns when it is combined with `--nats-url`.
 - **The published Docker image** is built from crates.io and cannot include the cluster backends until they are published. Build the relay from this repository for a cluster.
