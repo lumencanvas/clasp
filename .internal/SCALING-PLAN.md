@@ -4,6 +4,19 @@
 
 **Status (2026-12-04):** Phases 0 to 5 are built on branch `relay-scaling` (not merged, no PR), and both Phase 5 gates pass. What is left after the plan is listed in `.internal/ROADMAP.md`. Each phase section below ends with a "Built" note recording what shipped and where it deliberately differs from the plan. The plan text itself was verified against commit `a78a96e` (2026-04-05); line references in it are historical.
 
+**Measured 2026-12-05, single node, 4.5.0 router versus the branch.** Release builds of `clasp-router` with only the `websocket` feature, `max_sessions` raised, load generator and router on the same 8-core Mac (so the machine, not the router, sets the ceiling). Subscribers on `/load/**`, publishers emitting events stamped with send time; latencies are power-of-two bucket upper bounds.
+
+| Load | Router | Delivered | p50 | p99 | max | RSS |
+|---|---|---|---|---|---|---|
+| 200 subs, 1,000 events/s (200k deliveries/s) | 4.5.0 | 100% | 2 ms | 16 ms | 90 ms | 11 MB |
+| | branch | 100% | 2 ms | 4 ms | 12 ms | 11 MB |
+| 500 subs, 2,000 events/s offered (about 1M deliveries/s, saturates the box) | 4.5.0 | 100% of 1,805 events/s | 262 ms | 2.1 s | 2.1 s | 28 MB |
+| | branch | 100% of 1,957 events/s | 33 ms | 262 ms | 387 ms | 28 MB |
+| 2,000 subs, 100 events/s (200k deliveries/s) | 4.5.0 | 100% | 16 ms | 66 ms | 112 ms | 56 MB |
+| | branch | 100% | 16 ms | 33 ms | 72 ms | 52 MB |
+
+Also seen: past `max_sessions`, a 4.5.0 router leaves the new client's connect hanging; the branch refuses it at once. Neither number is a published capacity figure: a dedicated client machine and a tuned host (see deployment tuning) are needed for that. Harness: `clasp-e2e/src/bin/fanout_load.rs` (`--bin fanout-load`).
+
 This document supersedes the earlier draft scaling plan. The "Corrections applied" section records what changed from that draft and why, so the reasoning is not lost.
 
 ---

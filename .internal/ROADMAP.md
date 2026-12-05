@@ -1,6 +1,6 @@
 # CLASP Roadmap
 
-Updated 2026-12-04. One list of what is left, in the order it is planned. Detail lives in the linked files; this file says what and in which order.
+Updated 2026-12-05. One list of what is left, in the order it is planned. Detail lives in the linked files; this file says what and in which order.
 
 ## Where things stand
 
@@ -28,6 +28,8 @@ Larger follow-ups, can ship after the branch merges:
 9. Rules engine, MQTT and OSC adapters across pods (pod-local today).
 10. Per-pod cap on distinct bus subjects.
 11. Delivery-time scope recheck (Phase 5 item c): only needed if scopes ever change within a session; today a scope change closes the session.
+12. `RouterConfig::max_subscriptions_per_session` is ignored: the SUBSCRIBE handler hard-codes 1000 (also in 4.5.0). The relay passes 100, so wiring it up as is would cut every relay deployment from 1000 to 100 subscriptions per session. Fix together with a relay flag whose default is 1000, and a release note.
+13. A LOGGED frame is 8 bytes larger than the PUBLISH it wraps, so a publish of 65528 to 65535 payload bytes on a logged address cannot be delivered as LOGGED. Rare (a frame that size is near the protocol limit); either refuse such a publish on logged addresses with an ERROR, or document the limit.
 
 ## 2. Bridge: all the protocols (needed by the other project's 1.14)
 
@@ -50,7 +52,25 @@ Left:
 
 ## 3. Release
 
-Needs an explicit go-ahead: PR of `relay-scaling` to `main`, then a release (crates, npm `@clasp-to/core`, Python, Docker, Bridge app). Release notes are listed in the project handoff (behavior changes from Phases 0 to 5, the replay wire additions, the Python reconnect fix). Also:
+Needs an explicit go-ahead: PR of `relay-scaling` to `main`, then a release (crates, npm `@clasp-to/core`, Python, Docker, Bridge app). Release notes are listed in the project handoff (behavior changes from Phases 0 to 5, the replay wire additions, the Python reconnect fix).
+
+Version numbers (upgrade audit, 2026-12-05). The wire protocol is compatible both ways: 4.5.0 Rust clients and routers, the published JS 4.3.2 client and the branch were run against each other. The Rust API is not:
+
+- Rust crates must be **5.0.0**. `cargo semver-checks` against the crates.io 4.5.0 baselines reports breaks that cannot be avoided: new variants on exhaustive enums (`Message::Logged`, `MessageType::Logged`), new public fields on structs built with literals (`SubscribeOptions.resume`, `WebSocketConfig.max_frame_size`, caps token fields, defra config fields). Every one breaks code that matches exhaustively or builds the struct without `..Default::default()`. `Session::record_drop()` keeps its 4.5 signature (the typed form is `record_drop_of`).
+- `@clasp-to/core` **4.4.0**: additions only (resumable subscriptions, LOGGED). The `Message` TypeScript union is wider, so an exhaustive `switch` with a `never` check stops compiling; note it.
+- `@clasp-to/sdk` minor bump. Build `@clasp-to/crypto` before the SDK, or its `.d.ts` build fails (a build-order issue, not a type error).
+- Python: PyPI is at 4.2.0; this release carries the reconnect and robustness fixes.
+
+Behavior changes to put in the release notes:
+
+- Idle sweep: a session quiet for `--session-timeout` gets a CLASP PING and a WebSocket ping, and is closed with ERROR 502 if neither is answered by the next sweep. On 4.5 it was removed silently after 300 s without outbound sends. WebSocket stacks answer the ping themselves, so 4.5 Rust and WASM clients (which ignore CLASP PING) stay connected. MQTT and OSC traffic counts as activity.
+- An `admin` scope can subscribe. On 4.5 only a `read` scope could, so an admin token was refused SUBSCRIBE; `write` still cannot subscribe. Only widens what a token allows.
+- `clasp bridge` binds the WebSocket and HTTP bridges to 127.0.0.1 by default; `-a 0.0.0.0:PORT` for other hosts.
+- `clasp-bridge`'s default `dmx` feature now pulls `serialport`.
+- `clasp pub` and `clasp sub` work (they were stubs).
+- The relay Dockerfile needs Rust 1.88 (redis 1.8 in `full`).
+
+Also:
 
 - A Docker image that can carry the cluster crates (today it builds against crates.io 4.5).
 - A Docker image with the `clasp` CLI: the SDK's `BridgeCommand.toDockerCompose()` defaults to an image named `clasp-cli`, which is not published.
