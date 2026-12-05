@@ -1,6 +1,6 @@
 # Event Replay and At-Least-Once Delivery: Design
 
-Built so far: wire (5da61bf), single-node router (87c45ba), Rust client (28f04d6), JetStream backend. Status: approved 2026-12-04 (all four open questions answered with the recommended option: wire changes including the JS SDK, client-held cursors, server-configured patterns, in-memory ring on a single node). Building. Phase 5 item (b) of `.internal/SCALING-PLAN.md`.
+Built: wire (5da61bf), single-node router (87c45ba), Rust client (28f04d6), JetStream backend (3d5e9e1), relay flags (0e54f7c), JS SDK (5cf48b6), Python binding (88fde49, 98cec79), docs (62b5543). Status: done; approved 2026-12-04 (all four open questions answered with the recommended option: wire changes including the JS SDK, client-held cursors, server-configured patterns, in-memory ring on a single node). Phase 5 item (b) of `.internal/SCALING-PLAN.md`.
 
 Gate from the plan: an Event published while a subscriber is briefly disconnected is delivered on reconnect.
 
