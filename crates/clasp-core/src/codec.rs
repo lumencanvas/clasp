@@ -907,6 +907,14 @@ fn gesture_phase_code(phase: GesturePhase) -> u8 {
 // BINARY DECODING
 // ============================================================================
 
+/// Capacity to reserve for `count` elements still to be read from `buf`,
+/// each at least `min_size` bytes on the wire. The count comes off the wire,
+/// so it says how many elements a frame claims, not how many it holds:
+/// reserving it outright would let a frame of a few bytes set aside megabytes.
+fn claimed(count: usize, buf: &[u8], min_size: usize) -> usize {
+    count.min(buf.len() / min_size.max(1))
+}
+
 fn decode_v3_binary(bytes: &[u8]) -> Result<Message> {
     decode_v3_binary_at_depth(bytes, 0)
 }
@@ -1008,7 +1016,7 @@ fn decode_publish(buf: &mut &[u8]) -> Result<Message> {
         }
         2 => {
             let count = try_get_u16(buf)? as usize;
-            let mut s = Vec::with_capacity(count);
+            let mut s = Vec::with_capacity(claimed(count, buf, 8));
             for _ in 0..count {
                 s.push(try_get_f64(buf)?);
             }
@@ -1142,7 +1150,7 @@ fn decode_announce(buf: &mut &[u8]) -> Result<Message> {
     let namespace = decode_string(buf)?;
     let count = try_get_u16(buf)? as usize;
 
-    let mut signals = Vec::with_capacity(count);
+    let mut signals = Vec::with_capacity(claimed(count, buf, 3));
     for _ in 0..count {
         let address = decode_string(buf)?;
         let sig_code = try_get_u8(buf)?;
@@ -1310,7 +1318,7 @@ fn decode_get(buf: &mut &[u8]) -> Result<Message> {
 
 fn decode_snapshot(buf: &mut &[u8]) -> Result<Message> {
     let count = try_get_u16(buf)? as usize;
-    let mut params = Vec::with_capacity(count);
+    let mut params = Vec::with_capacity(claimed(count, buf, 3));
 
     for _ in 0..count {
         let address = decode_string(buf)?;
@@ -1407,14 +1415,14 @@ fn decode_federation_sync(buf: &mut &[u8]) -> Result<Message> {
 
     // Decode patterns
     let pattern_count = try_get_u16(buf)? as usize;
-    let mut patterns = Vec::with_capacity(pattern_count);
+    let mut patterns = Vec::with_capacity(claimed(pattern_count, buf, 2));
     for _ in 0..pattern_count {
         patterns.push(decode_string(buf)?);
     }
 
     // Decode revisions map
     let revision_count = try_get_u16(buf)? as usize;
-    let mut revisions = std::collections::HashMap::with_capacity(revision_count);
+    let mut revisions = std::collections::HashMap::with_capacity(claimed(revision_count, buf, 10));
     for _ in 0..revision_count {
         let key = decode_string(buf)?;
         let val = try_get_u64(buf)?;
@@ -1454,7 +1462,7 @@ fn decode_bundle(buf: &mut &[u8], depth: usize) -> Result<Message> {
         None
     };
 
-    let mut messages = Vec::with_capacity(count);
+    let mut messages = Vec::with_capacity(claimed(count, buf, 2));
     for _ in 0..count {
         let len = try_get_u16(buf)? as usize;
         if buf.remaining() < len {
@@ -1560,7 +1568,7 @@ fn decode_query(buf: &mut &[u8]) -> Result<Message> {
 
 fn decode_result(buf: &mut &[u8]) -> Result<Message> {
     let count = try_get_u16(buf)? as usize;
-    let mut signals = Vec::with_capacity(count);
+    let mut signals = Vec::with_capacity(claimed(count, buf, 3));
 
     for _ in 0..count {
         let address = decode_string(buf)?;
@@ -1717,7 +1725,9 @@ fn decode_value_at_depth(buf: &mut &[u8], vtype: u8, depth: usize) -> Result<Val
         }
         val::ARRAY => {
             let count = try_get_u16(buf)? as usize;
-            let mut arr = Vec::with_capacity(count);
+            // Values nest, so a reservation per level would add up across
+            // levels; grow as elements actually arrive instead.
+            let mut arr = Vec::new();
             for _ in 0..count {
                 let item_type = try_get_u8(buf)?;
                 arr.push(decode_value_at_depth(buf, item_type, depth + 1)?);
@@ -1726,7 +1736,7 @@ fn decode_value_at_depth(buf: &mut &[u8], vtype: u8, depth: usize) -> Result<Val
         }
         val::MAP => {
             let count = try_get_u16(buf)? as usize;
-            let mut map = HashMap::with_capacity(count);
+            let mut map = HashMap::new();
             for _ in 0..count {
                 let key = decode_string(buf)?;
                 let val_type = try_get_u8(buf)?;
