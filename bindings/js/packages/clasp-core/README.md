@@ -59,7 +59,8 @@ const client = await new ClaspBuilder(url)
 #### Reading
 
 - `get(address)` - Get parameter value
-- `on(pattern, callback)` - Subscribe to address pattern
+- `on(pattern, callback)` - Subscribe to address pattern; the callback gets `(value, address)`
+- `subscribeResumable(pattern, callback, { after? })` - Subscribe with a replay cursor on a relay started with `--replay-pattern`. Returns `{ id, cursor(), unsubscribe() }`; save `cursor()` and pass it as `after` to resume. See the [Event Replay docs](https://github.com/lumencanvas/clasp/blob/main/docs/core/replay.md)
 - `cached(address)` - Get cached value (sync)
 
 #### Writing

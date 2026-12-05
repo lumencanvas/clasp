@@ -24,10 +24,11 @@ The router is the central hub. Publishers write state with `set()`, subscribers 
 
 ## Start the Router
 
-Using the CLI:
+From the repository:
 
 ```bash
-clasp server
+cd deploy/relay
+cargo run --release
 ```
 
 Or with Docker:
@@ -128,7 +129,7 @@ Addresses are forward-slash-delimited paths. Wildcards only apply to subscriptio
 
 | Problem | Cause | Fix |
 |---|---|---|
-| Connection refused | Router is not running | Start the router with `clasp server` or `docker run -p 7330:7330 clasp-relay` |
+| Connection refused | Router is not running | Start the router with `cargo run --release` in `deploy/relay` or `docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay` |
 | Module not found (`@clasp-to/core`) | Package not installed | Run `npm install @clasp-to/core` |
 | Module not found (`clasp`) | Package not installed | Run `pip install clasp-to` |
 | No values received | Address pattern does not match | Check that the subscriber pattern matches the publisher address (e.g., `/sensors/*` matches `/sensors/temperature`) |

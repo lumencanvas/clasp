@@ -26,9 +26,8 @@ const PRESETS = {
           { action: 'read', pattern: '/chat/user/{userId}/**' },
           { action: 'write', pattern: '/chat/user/{userId}/**' },
           { action: 'write', pattern: '/chat/room/*/messages/**' },
-          { action: 'subscribe', pattern: '/chat/room/**' },
-          { action: 'read', pattern: '/chat/registry/**' },
-          { action: 'subscribe', pattern: '/chat/registry/**' }
+          { action: 'read', pattern: '/chat/room/**' },
+          { action: 'read', pattern: '/chat/registry/**' }
         ],
         writeRules: [
           {

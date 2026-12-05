@@ -23,8 +23,7 @@ import { ClaspBuilder } from '@clasp-to/core';
 
 const client = await new ClaspBuilder('ws://localhost:7330')
   .withName('My App')
-  .withReconnect(true)
-  .withReconnectInterval(3000)
+  .withReconnect(true, 3000)   // enabled, interval in ms
   .withFeatures(['state', 'events'])
   .connect();
 
@@ -37,8 +36,8 @@ All builder methods are chainable. The builder also supports short-form aliases:
 |---|---|---|
 | `.withName(name)` | `.name(name)` | Client display name |
 | `.withToken(token)` | `.token(token)` | CPSK auth token |
-| `.withReconnect(bool)` | `.reconnect(bool)` | Enable auto-reconnect |
-| `.withReconnectInterval(ms)` | `.reconnectInterval(ms)` | Delay between reconnect attempts |
+| `.withReconnect(bool, ms?)` | `.reconnect(bool)` | Enable auto-reconnect; the optional second argument sets the interval |
+| (none) | `.reconnectInterval(ms)` | Delay between reconnect attempts |
 | `.withFeatures(list)` | `.features(list)` | Requested feature set |
 
 `connect()` returns a `Promise<Clasp>` that resolves once the WebSocket handshake and CLASP HELLO exchange complete.
@@ -405,8 +404,7 @@ On successful reconnect, all existing subscriptions are automatically re-establi
 ```javascript
 const client = await new ClaspBuilder('ws://localhost:7330')
   .withName('Resilient App')
-  .withReconnect(true)
-  .withReconnectInterval(3000)
+  .withReconnect(true, 3000)   // enabled, interval in ms
   .connect();
 
 client.onDisconnect((reason) => {

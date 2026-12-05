@@ -15,7 +15,7 @@ When a client sends a SET message, the router creates or updates a `ParamState` 
 | Field | Type | Description |
 |-------|------|-------------|
 | `value` | any | Current value (float, int, string, bool, array, map, bytes, null) |
-| `revision` | u64 | Monotonic counter, increments on every accepted write |
+| `revision` | u64 | Increases on every accepted write (see below) |
 | `writer` | string | Session ID of the last client to write this param |
 | `timestamp` | u64 | Microsecond timestamp of last write |
 | `last_accessed` | u64 | Microsecond timestamp of last read or write (used for TTL eviction) |
@@ -23,9 +23,9 @@ When a client sends a SET message, the router creates or updates a `ParamState` 
 | `lock_holder` | string or null | Session ID holding exclusive lock, if any |
 | `meta` | object or null | Optional metadata: unit, range, default value |
 | `ttl` | u32 or null | Per-message TTL override (see TTL and Eviction below) |
-| `origin` | string or null | Origin router ID (for federation loop prevention) |
+| `origin` | string or null | In a cluster, the pod id of the relay that minted the current revision; it breaks ties between equal revisions. `null` on a single relay |
 
-Revisions start at 1 and increment by 1 on every accepted write. They never decrease. This gives every subscriber an unambiguous ordering of writes to a given address.
+On a single relay, revisions start at 1 and increment by 1 on every accepted write. In a [cluster](../deployment/cluster.md#parameters-and-revisions) (relays sharing a NATS signal bus), a write gets the revision `max(current + 1, wall clock in microseconds)` instead, so revisions jump by large steps, and the writing pod's id is stored as `origin`; the higher `(revision, origin)` wins on every pod. Either way revisions never decrease, which gives every subscriber an unambiguous ordering of writes to a given address.
 
 ## Reading State
 
@@ -191,6 +191,7 @@ By default, state is held in memory and lost on router restart. For durable stat
 |------|-------------|
 | `--persist ./state.db` | Save param snapshots to disk |
 | `--journal ./journal.db` | Write a full event journal for replay |
+| `--state-backend defra` | Keep param state in DefraDB at `--defra-url` (relay built with the `defra-state` feature). It survives restarts, and in a cluster every pod shares one store. See [DefraDB State Store](../defra/state-store.md) |
 
 With journaling enabled, clients can request a REPLAY of past events for a pattern within a time range:
 

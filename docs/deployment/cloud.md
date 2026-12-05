@@ -47,7 +47,9 @@ cargo build --release --features full
 cp target/release/clasp-relay /usr/local/bin/
 ```
 
-Alternatively, install directly from crates.io:
+`full` needs Rust 1.88 or later (rustup installs the current stable release).
+
+Alternatively, install the published release from crates.io. It does not include features that are in the repository but not yet published:
 
 ```bash
 cargo install clasp-relay --features full
@@ -73,6 +75,7 @@ Type=simple
 User=root
 ExecStart=/usr/local/bin/clasp-relay \
   --auth-port 7350 \
+  --app-config /etc/clasp/app.json \
   --cors-origin https://app.yourdomain.com \
   --admin-token /etc/clasp/admin.token \
   --journal /var/lib/clasp/journal.db \
@@ -82,12 +85,15 @@ ExecStart=/usr/local/bin/clasp-relay \
   --max-sessions 500
 Environment=RUST_LOG=info
 Environment=LOG_FORMAT=json
+LimitNOFILE=1048576
 Restart=always
 RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+`--app-config` sets the scope templates for the tokens `--auth-port` issues; without it every token, guest tokens included, grants `read:/**` and `write:/**`. See [App Config](../server/app-config.md). `LimitNOFILE` raises the file-descriptor limit so connections are not capped near 1000; see [Scaling and Tuning](scaling.md) for the host sysctls.
 
 Generate an admin token and enable the service:
 
@@ -170,22 +176,22 @@ For a managed deployment without server administration, use App Platform with th
 doctl apps create --spec deploy/relay/digitalocean/app.yaml
 ```
 
-App Platform handles scaling, TLS, and container management. Point your spec at the `deploy/relay/` directory and configure environment variables for relay flags.
+App Platform handles TLS and container management. Point your spec at the `deploy/relay/` directory and configure environment variables for relay flags. Run one instance: several instances act as one relay only when they share a NATS server (see [Running a Cluster](cluster.md)), and without it each instance is a separate relay with its own state and clients. The Dockerfile builds from crates published on crates.io, so App Platform deploys the published release, not unpublished repository changes.
 
 ## Other Providers
 
 The relay runs on any host with Docker or a Rust toolchain. Key requirements for any provider:
 
-- **Persistent storage** -- the journal, auth database, and state snapshots must survive restarts. Use a persistent volume or managed database.
-- **TLS termination** -- either via a reverse proxy (Caddy, nginx, cloud load balancer) or the relay's built-in TLS (`--cert`, `--key`).
-- **WebSocket support** -- load balancers and reverse proxies must support WebSocket upgrades. Most do by default, but verify connection upgrade headers are forwarded.
-- **Sticky sessions** -- not required. The relay is a single process, so any connection reaches the same instance.
+- **Persistent storage**: the journal, auth database, and state snapshots must survive restarts. Use a persistent volume or managed database.
+- **TLS termination**: via a reverse proxy (Caddy, nginx, cloud load balancer). The relay's `--cert` and `--key` apply to QUIC and MQTTS only; its WebSocket listener is plain `ws://`.
+- **WebSocket support**: load balancers and reverse proxies must support WebSocket upgrades. Most do by default, but verify connection upgrade headers are forwarded.
+- **Sticky sessions**: not required. A single relay process receives every connection. Several relays behind one load balancer need a shared NATS server to act as one relay; see [Running a Cluster](cluster.md).
 
 **AWS:** Use ECS with Fargate and an ALB. Mount an EFS volume for persistence. The ALB handles TLS and WebSocket upgrades.
 
 **Fly.io:** Deploy via Dockerfile. Fly supports persistent volumes and automatic TLS.
 
-**Bare metal:** Build with `cargo build --release --features full`, run behind Caddy or nginx, use systemd for process management.
+**Bare metal:** Build with `cargo build --release --features full` (Rust 1.88 or later), run behind Caddy or nginx, use systemd for process management.
 
 ## Next Steps
 

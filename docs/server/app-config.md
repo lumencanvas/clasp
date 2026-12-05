@@ -53,7 +53,7 @@ The `scopes` array contains scope template strings in `action:pattern` format. W
     "write:/app/user/{userId}/**",
     "read:/app/user/{userId}/**",
     "write:/app/room/*/members/{userId}",
-    "emit:/app/events/{userId}/**"
+    "write[event]:/app/events/{userId}/**"
   ]
 }
 ```
@@ -65,10 +65,12 @@ read:/app/**
 write:/app/user/alice/**
 read:/app/user/alice/**
 write:/app/room/*/members/alice
-emit:/app/events/alice/**
+write[event]:/app/events/alice/**
 ```
 
-The `read` action controls subscriptions and snapshot access. The `write` action controls param sets. The `emit` action controls event publishing. Wildcards `*` (single segment) and `**` (multi-segment) work in patterns.
+The `read` action controls subscriptions, snapshots and GET. The `write` action controls SET and PUBLISH (and allows GET, but not SUBSCRIBE). `admin` covers both. A signal-type list narrows a write scope: `write[event]:` allows publishing events only, `write[param]:` allows SET only; see [Signal Types in Scopes](../auth/README.md#signal-types-in-scopes). Wildcards `*` (single segment) and `**` (multi-segment) work in patterns. A template with an action the relay does not know is dropped.
+
+Without a `scopes` section, every token the auth endpoints issue, guest tokens included, grants `read:/**` and `write:/**`.
 
 ## Write Rules
 

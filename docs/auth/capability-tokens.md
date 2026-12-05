@@ -10,9 +10,10 @@ Capability tokens are Ed25519-signed, delegatable tokens inspired by UCAN. A roo
 
 ## Enable
 
-Capability token support requires the `caps` feature at build time:
+Capability token support requires the `caps` feature at build time. The relay is its own Cargo project in `deploy/relay`:
 
 ```bash
+cd deploy/relay
 cargo build --release --features caps
 ```
 
@@ -27,6 +28,8 @@ Multiple trust anchors are supported:
 ```bash
 clasp-relay --auth-port 7331 --trust-anchor a.pub --trust-anchor b.pub
 ```
+
+`--auth-port` also serves the register, login and guest endpoints, and they cannot be turned off. Without an [app config](../server/app-config.md#scope-templates), the tokens they issue grant `read:/**` and `write:/**` to anyone who can reach the port. A relay meant to accept only capability tokens still needs an app config whose scope templates grant little or nothing, and the auth port should not be reachable from untrusted networks.
 
 ## Generate Keys
 
@@ -147,10 +150,11 @@ clasp token cap inspect cap_<token>
 # Shows: issuer, audience, subject, scopes, expiration, chain depth
 ```
 
-Verify the whole chain against a trust anchor, as a relay would:
+Verify the whole chain against a trust anchor, as a relay would. `--trust-anchor` takes the root signing key file or the root public key as 64 hex characters; it does not read the raw 32-byte `root.pub` file:
 
 ```bash
 clasp token cap verify cap_<token> --trust-anchor root.key
+clasp token cap verify cap_<token> --trust-anchor $(clasp key show root.key)
 ```
 
 ## Using Capability Tokens

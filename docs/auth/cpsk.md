@@ -13,15 +13,17 @@ CPSK (Client Pre-Shared Key) tokens are the simplest auth method in CLASP. Enabl
 Start the relay with the `--auth-port` flag to enable the auth HTTP server:
 
 ```bash
-clasp-relay --auth-port 7350
+clasp-relay --auth-port 7350 --app-config ./config/app.json
 ```
+
+The scopes of every token the auth endpoints issue come from the app config's [scope templates](../server/app-config.md#scope-templates), with `{userId}` replaced by the user's id. Clients cannot choose their scopes. Without an app config, every register, login and guest token grants `read:/**` and `write:/**`, and the relay logs a warning. The guest endpoint is always on, so on a relay without an app config anyone who can reach the auth port gets full read and write access.
 
 Additional options:
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--auth-db` | `relay-auth.db` | SQLite database file for users and tokens |
-| `--cors-origin` | none | Comma-separated allowed origins for CORS |
+| `--auth-db` | `relay-auth.db` | SQLite database file for user accounts. Tokens are not stored in it. |
+| `--cors-origin` | any origin | Comma-separated allowed origins for CORS. When unset, CORS is permissive (any origin), which is for development only. |
 | `--token-ttl` | `86400` | Token lifetime in seconds (default 1 day, 0 = no expiry) |
 | `--token-recheck` | `15` | Seconds between revalidations of connected sessions' tokens (0 = never) |
 | `--admin-token` | none | Path to admin token file (auto-generated if missing) |
@@ -51,15 +53,14 @@ The admin token stays a CPSK token: each pod reads it from its `--admin-token` f
 
 ## Register
 
-Create a new user account with scoped access.
+Create a new user account.
 
 ```bash
 curl -X POST http://localhost:7350/auth/register \
   -H 'Content-Type: application/json' \
   -d '{
     "username": "alice",
-    "password": "secure-password",
-    "scopes": ["read:/**", "write:/app/alice/**"]
+    "password": "secure-password"
   }'
 ```
 
@@ -67,13 +68,15 @@ Response:
 
 ```json
 {
-  "token": "cpsk_<uuid>",
-  "session_id": "...",
-  "scopes": ["read:/**", "write:/app/alice/**"]
+  "token": "cpsk_<32 hex characters>",
+  "user_id": "u-1733400000000-a1b2c3d4",
+  "username": "alice"
 }
 ```
 
-The password is hashed with argon2 before storage. The plaintext password is never persisted.
+The username must be 2 to 32 characters and the password at least 6. An optional `user_id` field (letters, digits, `-` and `_`, at most 64 characters) keeps an existing guest identity when a guest signs up; without it the relay generates one. The token's scopes come from the scope templates with `{userId}` set to the user id. With `--token-signing-key` the token is an `rtk_` signed token instead.
+
+The password is hashed with Argon2id before storage. The plaintext password is never persisted.
 
 ## Login
 
@@ -94,10 +97,12 @@ Create a guest session with no username or password.
 ```bash
 curl -X POST http://localhost:7350/auth/guest \
   -H 'Content-Type: application/json' \
-  -d '{"scopes": ["read:/**"]}'
+  -d '{"name": "visitor"}'
 ```
 
-Guest tokens are useful for read-only public access where you want to limit what paths a client can see without requiring credentials.
+Both fields are optional: `name` is a display name (it may not match a registered username) and `user_id` reuses a guest identity the client kept. The response has the same shape as register, with the display name in `username`.
+
+A guest token gets the same scope templates as a registered user, with `{userId}` set to the guest's id. There is no separate guest scope set and no flag to turn the endpoint off. To limit what guests can reach, write the scope templates around `{userId}` so each identity only reaches its own paths.
 
 ## Connecting with a Token
 
@@ -134,11 +139,11 @@ Every operation is checked against the token's scopes at the relay. If a client 
 // Token has scopes: ["read:/**", "write:/app/alice/**"]
 
 await client.set('/app/alice/status', 'online');   // allowed
-await client.get('/sensors/temperature');            // allowed (read://**)
+await client.get('/sensors/temperature');            // allowed (read:/**)
 await client.set('/admin/config', 'value');          // rejected -- no write scope for /admin/**
 ```
 
-The relay enforces the action hierarchy: `admin > write > read`. A `write` scope implicitly grants `read` access to the same paths. An `admin` scope grants both `write` and `read`.
+A `write` scope allows SET, PUBLISH and GET on its paths, but not SUBSCRIBE: a client that should watch a path it writes needs a `read` scope for it too. An `admin` scope allows everything `read` and `write` allow, subscriptions included.
 
 ## Rate Limits
 
@@ -146,10 +151,11 @@ The auth HTTP endpoints are rate-limited to prevent brute-force attacks:
 
 | Endpoint | Default Limit |
 |----------|---------------|
-| `/auth/login` | 5 attempts per 60 seconds |
-| `/auth/register` | 10 attempts per 60 seconds |
+| `/auth/login` | 5 failed attempts per 60 seconds, per IP and per username |
+| `/auth/register` | 10 attempts per 60 seconds per IP |
+| `/auth/guest` | Shares the register limit: 10 per 60 seconds per IP |
 
-Rate limits are configurable via the app config file. See [App Config](../reference/router-config.md) for details.
+A rate-limited request gets HTTP 429. The limits are set in the app config file. See [rate_limits](../reference/app-config-schema.md#rate_limits) for details.
 
 ## Admin Token
 
@@ -165,4 +171,4 @@ If the file does not exist, the relay generates a new admin token and writes it 
 
 - [Capability Tokens](capability-tokens.md) -- Ed25519 delegatable tokens for offline issuance
 - [Entity Registry](entity-registry.md) -- persistent identity for devices and services
-- [Router Config](../reference/router-config.md) -- scope templates and rate limit configuration
+- [App Config Schema](../reference/app-config-schema.md): scope templates and rate limit configuration

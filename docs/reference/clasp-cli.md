@@ -6,7 +6,7 @@ order: 3
 
 # CLASP CLI Reference
 
-Reference for the `clasp` CLI tool. Used for running a development router, launching protocol bridges, publishing/subscribing to signals, and managing keys and tokens.
+Reference for the `clasp` CLI tool. Used for launching protocol bridges, publishing and subscribing to signals, managing keys and tokens, and running debug listeners. It does not include a router: run [`clasp-relay`](relay-cli.md) for that.
 
 The CLI is built from the `clasp-cli` crate in `crates/clasp-cli/`.
 
@@ -20,7 +20,7 @@ The CLI is built from the `clasp-cli` crate in `crates/clasp-cli/`.
 
 ## clasp server
 
-Start a development CLASP server.
+Start a debug listener that prints what CLASP clients send to it. It is not a router: it does not keep state, route messages between clients or answer subscriptions, so clients and bridges cannot talk to each other through it. For a router, run [`clasp-relay`](relay-cli.md), which serves WebSocket on port 7330 by default.
 
 ```
 clasp server [OPTIONS]
@@ -32,13 +32,13 @@ clasp server [OPTIONS]
 | `-b`, `--bind` | `0.0.0.0` | Bind address |
 | `-P`, `--port` | `7331` | Port number |
 
-In QUIC mode, a self-signed certificate is automatically generated for development. In WebSocket mode, the server uses the `clasp-bridge` WebSocket bridge internally.
+In QUIC mode, a self-signed certificate is generated for development and each connection event is printed. In TCP mode, each decoded message is printed. In WebSocket mode, the listener uses the `clasp-bridge` WebSocket bridge internally and prints each event.
 
 ```bash
-# Start a QUIC dev server
+# Print what QUIC clients send on port 7331
 clasp server
 
-# Start a WebSocket dev server on port 8080
+# Print what WebSocket clients send on port 8080
 clasp server --protocol websocket --port 8080
 ```
 
@@ -71,7 +71,7 @@ clasp mqtt [OPTIONS]
 |------|---------|-------------|
 | `-H`, `--host` | `localhost` | MQTT broker host |
 | `-p`, `--port` | `1883` | MQTT broker port |
-| `-c`, `--client-id` | auto-generated | Client ID for the MQTT connection |
+| `-c`, `--client-id` | auto-generated | Client ID for the MQTT connection. `-c` sets it only when written after `mqtt`; before the subcommand it is the global `--config` |
 | `-t`, `--topic` | `#` | Topics to subscribe to (supports MQTT wildcards, repeatable) |
 
 ```bash
@@ -89,7 +89,7 @@ clasp http [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-b`, `--bind` | `0.0.0.0:3000` | Bind address (host:port) |
-| `--base-path` | `/api` | Base path for API endpoints |
+| `--base-path` | `/api` | Base path for API endpoints (long form only) |
 | `--cors` | `true` | Enable CORS headers |
 
 Endpoints created:
@@ -133,7 +133,7 @@ There is no separate MIDI command; use [`clasp bridge -b midi`](#clasp-bridge).
 
 ## clasp pub
 
-Publish a value to a CLASP address.
+Send one value to a CLASP router and exit.
 
 ```
 clasp pub [OPTIONS] <ADDRESS> <VALUE>
@@ -141,27 +141,31 @@ clasp pub [OPTIONS] <ADDRESS> <VALUE>
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-s`, `--server` | `quic://localhost:7331` | CLASP server URL |
+| `-s`, `--server` | `ws://localhost:7330` (env `CLASP_ROUTER`) | Router URL |
+| `--event` | off | Publish an event instead of setting a parameter |
+| `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one |
 
-The value is parsed as JSON. If it is not valid JSON, it is treated as a string.
+`VALUE` is parsed as JSON; if it is not valid JSON it is sent as a string. Without `--event` the value is sent as a SET, so it becomes the parameter's current value.
 
 ```bash
-clasp pub /lights/main/brightness 0.75 --server quic://localhost:7331
-clasp pub /cue/fire '{"scene":"intro"}' --server ws://router:7330
+clasp pub /lights/main/brightness 0.75
+clasp pub /cue/fire '{"scene":"intro"}' --event --server ws://router:7330
 ```
 
 ## clasp sub
 
-Subscribe to a signal pattern and print received values.
+Subscribe to a pattern on a CLASP router and print each update until Ctrl-C.
 
 ```
-clasp sub [OPTIONS] [PATTERN]
+clasp sub [OPTIONS] <PATTERN>
 ```
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-s`, `--server` | `quic://localhost:7331` | CLASP server URL |
-| `PATTERN` | `/**` | Address pattern to subscribe to |
+| `-s`, `--server` | `ws://localhost:7330` (env `CLASP_ROUTER`) | Router URL |
+| `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one |
+
+Each update is printed on one line as `ADDRESS VALUE`, with the value as JSON. On a relay that requires tokens, the token needs a `read` or `admin` scope covering the pattern. A `write` scope alone does not allow SUBSCRIBE.
 
 ```bash
 clasp sub '/lights/**' --server ws://router:7330
@@ -182,7 +186,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `-a`, `--addr` | per protocol | The protocol side: bind address, URL, broker, MIDI port or serial port (table below) |
 | `--output` | none | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
-| `--token` | `$CLASP_TOKEN` | Token for the router, if it requires one |
+| `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one. `--help` does not print the variable's value. |
 | `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. A value that is JSON (`3`, `true`, `[1,2]`) is taken as JSON; anything else is a string. |
 
 | Protocol | Namespace | `--addr` (default) | Options |
@@ -190,11 +194,11 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `osc` | `/osc` | UDP bind address (`0.0.0.0:9000`) | none |
 | `midi` | `/midi/default` | Part of the input port's name (first input) | none |
 | `artnet` | `/artnet` | UDP bind address (`0.0.0.0:6454`) | `universe` |
-| `sacn` | `/sacn` | Bind address (all interfaces) | `mode` (`receiver`, `sender`, `bidirectional`; default `receiver`), `universes` (default `[1]`), `priority` (100), `source_name`, `multicast` (true), `unicast_destinations` |
-| `dmx` | `/dmx` | Serial port (required) | `interface` (`enttec-pro`, `open-dmx`, `ftdi`, `virtual`; default `virtual`), `universe` (0), `refresh_rate` (40) |
-| `mqtt` | `/mqtt` | Broker `host:port` (`localhost:1883`) | `topics` (default `["#"]`) |
-| `websocket` | `/ws` | Bind address, or URL in client mode (`0.0.0.0:8080`) | `mode` (`server` or `client`) |
-| `http` | `/http` | Bind address (`0.0.0.0:3000`) | `base_path` (`/api`), `cors` (true) |
+| `sacn` | `/sacn` | Bind address (all interfaces) | `mode` (`receiver`, `sender`, `bidirectional`; default `receiver`), `universes` (default `[1]`), `priority` (100), `source_name`, `multicast` (true), `unicast_destinations` (each as `ip:port`, for example `"10.0.0.20:5568"`; an entry without a port is skipped) |
+| `dmx` | `/dmx` | Serial port (required) | `interface` (`enttec-pro`, `open-dmx`, `ftdi`, `virtual`; default `virtual`, which drives no hardware and reports no error, so set it for real output), `universe` (0), `refresh_rate` (40) |
+| `mqtt` | `/mqtt` | Broker `host:port` (`localhost:1883`) | `topics` (default `["#"]`), `username` and `password` (used only when both are set; quote a numeric password as JSON, `-o 'password="12345"'`), `client_id` (`clasp-bridge-cli-<pid>`), `qos` (0), `keep_alive` (60 seconds) |
+| `websocket` | `/ws` | Bind address, or URL in client mode (`127.0.0.1:8080`; pass `-a 0.0.0.0:8080` to accept connections from other hosts) | `mode` (`server` or `client`) |
+| `http` | `/http` | Bind address (`127.0.0.1:3000`; pass `-a 0.0.0.0:3000` to accept connections from other hosts) | `base_path` (`/api`), `cors` (true) |
 | `socketio` | `/socketio` | Socket.IO server URL (required) | `sio_namespace` (`/`), `events` (`["message"]`), `auth` |
 
 ```bash

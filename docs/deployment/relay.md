@@ -6,7 +6,7 @@ order: 3
 
 # Relay Server
 
-The relay server (`clasp-relay`) is CLASP's production deployment target. It wraps a CLASP router with authentication, persistence, federation, a rules engine, and embedded protocol servers. It is a standalone Rust binary located in `deploy/relay/`, separate from the main workspace.
+The relay server (`clasp-relay`) is CLASP's production deployment target. It wraps a CLASP router with authentication, persistence, federation, clustering, a rules engine, and embedded protocol servers. It is a standalone Rust binary located in `deploy/relay/`, separate from the main workspace.
 
 ## Architecture
 
@@ -35,7 +35,7 @@ cd deploy/relay
 cargo run --release --features full
 ```
 
-Both start a relay with default settings: WebSocket on port 7330, no auth, no persistence.
+Both start a relay with default settings: WebSocket on port 7330, no auth, no persistence. The Docker image is built from the crates published on crates.io (see [Docker Deployment](docker.md)); build from source to run features that are not published yet. A build with `full` needs Rust 1.88 or later.
 
 ## Core Configuration
 
@@ -43,15 +43,15 @@ Both start a relay with default settings: WebSocket on port 7330, no auth, no pe
 | ------------------- | ------------- | ------------------------------------------ |
 | `--ws-port`         | `7330`        | WebSocket listener port                    |
 | `--host`            | `0.0.0.0`    | Bind address                               |
-| `--name`            | (hostname)    | Human-readable relay name                  |
+| `--name`            | `CLASP Relay` | Human-readable relay name (sent in WELCOME) |
 | `--max-sessions`    | `1000`        | Maximum concurrent client sessions         |
-| `--session-timeout` | `300`         | Idle session timeout in seconds            |
+| `--session-timeout` | `300`         | Idle timeout in seconds (0 disables). An idle session is sent a PING and closed with ERROR 502 if nothing comes back by the next sweep. |
 | `--verbose`         |               | Enable verbose logging                     |
 | `--no-websocket`    |               | Disable the WebSocket listener             |
 
 ## Multi-Protocol
 
-The relay can serve MQTT, OSC, and QUIC clients alongside WebSocket. Each protocol server maps its native addressing into the CLASP namespace.
+The relay can serve MQTT, OSC, and QUIC clients alongside WebSocket. Each protocol server maps its native addressing into the CLASP namespace. The relay must be built with the matching features (`mqtt-server`, `osc-server`, `quic`, or `full`); without them the flags are ignored.
 
 ```bash
 clasp-relay \
@@ -67,6 +67,8 @@ clasp-relay \
   --mqtt-port 1883 --mqtt-namespace /devices \
   --osc-port 8000 --osc-namespace /stage
 ```
+
+When the relay requires tokens (`--auth-port`), MQTT clients must send a token as the MQTT password and are held to its scopes and to the app config's write rules; anonymous MQTT clients are refused. OSC has no authentication: anyone who can reach the OSC port can read and write the OSC namespace. In a [cluster](cluster.md), MQTT and OSC traffic reaches subscribers on the receiving relay only.
 
 QUIC requires TLS certificates via `--cert` and `--key`. For detailed transport configuration (buffer sizes, keep-alive, certificate verification modes), see [Transports](../core/transports.md).
 
@@ -91,7 +93,10 @@ Optional subsystems are compiled in via Cargo feature flags. Each flag unlocks a
 | `registry`   | Persistent entity registry              | `--registry-db <path>`                    |
 | `rules`      | JSON signal filtering rules             | `--rules <path>`                          |
 | `federation` | Inter-relay federation                  | `--federation-hub`, `--federation-id`     |
-| `full`       | All of the above                        | (any of the above)                        |
+| `nats`       | Cross-relay signal bus for a cluster    | `--nats-url`                              |
+| `presence-redis` | P2P signals across a cluster (includes `nats`) | `--redis-url`                |
+| `defra-state` | Parameter state in DefraDB            | `--state-backend defra`                   |
+| `full`       | All of the above, plus `quic`, `mqtt-server`, `osc-server`, `metrics`, `lens` and `defra` | (any of the above) |
 
 Build with specific features:
 
@@ -112,15 +117,19 @@ clasp-relay
 ```bash
 clasp-relay \
   --auth-port 7350 \
+  --app-config ./config/app.json \
   --cors-origin https://app.example.com \
   --admin-token ./secrets/admin.token
 ```
+
+The app config's `scopes` templates decide what the issued tokens allow. Without them every token, guest tokens included, grants `read:/**` and `write:/**`. See [App Config](../server/app-config.md).
 
 **With auth and journal:**
 
 ```bash
 clasp-relay \
   --auth-port 7350 \
+  --app-config ./config/app.json \
   --cors-origin https://app.example.com \
   --admin-token ./secrets/admin.token \
   --journal ./data/journal.db \
@@ -143,16 +152,18 @@ clasp-relay \
   --metrics-port 9090
 ```
 
+MQTT devices connecting to this relay must send a token as their MQTT password.
+
 ## Rendezvous
 
-The relay includes a built-in rendezvous server for client discovery.
+The relay includes a built-in rendezvous server for WAN discovery: an HTTP API under `/api/v1/` (`register`, `discover`, `refresh`, `unregister`, `health`) where devices register themselves and find each other.
 
-| Flag                | Default | Description                          |
-| ------------------- | ------- | ------------------------------------ |
-| `--rendezvous-port` | `7340`  | UDP rendezvous listener port         |
-| `--rendezvous-ttl`  | `300`   | Registration TTL in seconds          |
+| Flag                | Default | Description                              |
+| ------------------- | ------- | ---------------------------------------- |
+| `--rendezvous-port` | `7340`  | HTTP rendezvous port (0 disables it)     |
+| `--rendezvous-ttl`  | `300`   | Registration TTL in seconds              |
 
-Rendezvous is enabled by default. Clients can discover the relay via UDP broadcast on the configured port.
+Rendezvous is enabled by default in builds with the `rendezvous` feature (a default feature).
 
 ## Graceful Shutdown
 
@@ -162,10 +173,12 @@ The relay supports graceful shutdown with a configurable drain timeout:
 clasp-relay --drain-timeout 30
 ```
 
-On SIGTERM or SIGINT, the relay stops accepting new connections and waits up to `--drain-timeout` seconds for existing sessions to close before exiting.
+On SIGTERM or SIGINT, the relay reports not ready on `/readyz`, stops accepting new connections, closes its sessions, and exits as soon as they are gone, waiting at most `--drain-timeout` seconds.
 
 ## Next Steps
 
-- [Docker Deployment](docker.md) -- containerize the relay
-- [Auth setup](../auth/README.md) -- configure authentication
-- [Production Checklist](production-checklist.md) -- verify your deployment
+- [Running a Cluster](cluster.md): several relays acting as one
+- [Scaling and Tuning](scaling.md): host limits for many connections
+- [Docker Deployment](docker.md): containerize the relay
+- [Auth setup](../auth/README.md): configure authentication
+- [Production Checklist](production-checklist.md): verify your deployment

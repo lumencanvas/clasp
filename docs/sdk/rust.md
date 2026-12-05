@@ -41,7 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .connect()
         .await?;
 
-    println!("Connected, session: {}", client.session_id());
+    println!("Connected, session: {:?}", client.session_id());
     Ok(())
 }
 ```
@@ -63,7 +63,7 @@ let client = Clasp::connect_to("ws://localhost:7330").await?;
 | `ClaspBuilder::new(url)` | Create a builder with the router URL |
 | `.name(s)` | Client display name |
 | `.token(s)` | CPSK auth token |
-| `.reconnect(bool)` | Enable auto-reconnect |
+| `.reconnect(bool)` | Allow auto-reconnect (default `true`). It takes effect only once `start_reconnect_loop()` runs; see [Reconnection](#reconnection-and-connection-lifecycle) |
 | `.reconnect_interval(ms)` | Delay between reconnect attempts (milliseconds) |
 | `.features(vec)` | Requested feature set |
 | `.connect()` | Connect and return `Result<Clasp>` |
@@ -132,8 +132,11 @@ client.subscribe("/sensors/**", |value, address| {
     println!("Deep sensor {}: {:?}", address, value);
 }).await?;
 
-// Unsubscribe
-client.unsubscribe("/sensors/*").await?;
+// Unsubscribe: subscribe() returns a u32 subscription id
+let id = client.subscribe("/sensors/*", |value, address| {
+    println!("{}: {:?}", address, value);
+}).await?;
+client.unsubscribe(id).await?;
 ```
 
 ### Wildcard Patterns
@@ -146,7 +149,7 @@ client.unsubscribe("/sensors/*").await?;
 
 ### Resumable Subscriptions
 
-On a relay started with `--replay-pattern`, a resumable subscription gets the logged Events it missed while disconnected. The client keeps a cursor per subscription, drops repeats, and resubscribes with the cursor after a reconnect. See [Event Replay](../core/replay.md).
+On a relay started with `--replay-pattern`, a resumable subscription gets the logged Events it missed while disconnected. The client keeps a cursor per subscription, drops repeats, and resubscribes with the cursor after a reconnect. The client reconnects only if `start_reconnect_loop()` is running (see [Reconnection](#reconnection-and-connection-lifecycle)); without it, save `client.cursor(id)` and pass it to `subscribe_resumable` on a new client. See [Event Replay](../core/replay.md).
 
 ```rust
 // None: from now. Some(0): everything the relay holds. Some(cursor): after it.
@@ -240,22 +243,20 @@ client.bundle(vec![
 ]).await?;
 ```
 
-## Events
+## Connection State and Errors
 
-Register callbacks for connection lifecycle events:
+The Rust client has no connection lifecycle callbacks. Poll its state instead:
 
 ```rust
-client.on_connect(|| {
-    println!("Connected");
-}).await;
-
-client.on_disconnect(|| {
+if !client.is_connected() {
     println!("Disconnected");
-}).await;
+}
 
-client.on_error(|err| {
-    eprintln!("Error: {:?}", err);
-}).await;
+// The last ERROR the router sent, if any
+if let Some(err) = client.last_error() {
+    eprintln!("Error {}: {}", err.code, err.message);
+    client.clear_error();
+}
 ```
 
 ## Auth
@@ -299,7 +300,7 @@ let p2p = client.p2p_manager();
 All async operations return `Result` types. Handle errors with standard Rust patterns:
 
 ```rust
-use clasp_client::{Clasp, ClaspBuilder, ClaspError};
+use clasp_client::{ClaspBuilder, ClientError};
 
 match ClaspBuilder::new("ws://localhost:7330")
     .name("My App")
@@ -307,13 +308,10 @@ match ClaspBuilder::new("ws://localhost:7330")
     .await
 {
     Ok(client) => {
-        println!("Connected: {}", client.session_id());
+        println!("Connected: {:?}", client.session_id());
     }
-    Err(ClaspError::ConnectionRefused) => {
-        eprintln!("Router is not running");
-    }
-    Err(ClaspError::AuthFailed(reason)) => {
-        eprintln!("Auth failed: {}", reason);
+    Err(ClientError::ConnectionFailed(reason)) => {
+        eprintln!("Could not connect: {}", reason);
     }
     Err(e) => {
         eprintln!("Unexpected error: {:?}", e);
@@ -321,10 +319,12 @@ match ClaspBuilder::new("ws://localhost:7330")
 }
 ```
 
+A token the router rejects also ends in `ConnectionFailed`: the router sends an ERROR during the handshake and closes the connection.
+
 Connection state can be checked at any time:
 
 ```rust
-if client.connected() {
+if client.is_connected() {
     client.set("/status/alive", Value::Bool(true)).await?;
 }
 ```
@@ -337,32 +337,28 @@ Access synchronized server time:
 let server_time = client.time(); // microseconds
 ```
 
-## Reconnection & Connection Lifecycle
+## Reconnection and Connection Lifecycle
 
-The Rust client supports auto-reconnect via the builder:
+`.reconnect(true)` on the builder (the default) does not reconnect on its own. `connect()` returns a plain `Clasp`; to reconnect after a dropped connection, wrap it in an `Arc` and start the reconnect loop:
 
 ```rust
-let client = ClaspBuilder::new("ws://localhost:7330")
-    .name("Resilient App")
-    .reconnect(true)
-    .reconnect_interval(3000) // milliseconds
-    .connect()
-    .await?;
+use std::sync::Arc;
+use clasp_client::ClaspBuilder;
 
-client.on_connect(|| {
-    println!("Connected (or reconnected)");
-}).await;
-
-client.on_disconnect(|| {
-    println!("Disconnected, auto-reconnecting...");
-}).await;
-
-client.on_error(|err| {
-    eprintln!("Error: {:?}", err);
-}).await;
+let client = Arc::new(
+    ClaspBuilder::new("ws://localhost:7330")
+        .name("Resilient App")
+        .reconnect(true)
+        .reconnect_interval(3000) // milliseconds
+        .connect()
+        .await?,
+);
+client.start_reconnect_loop();
 ```
 
-On successful reconnect, all subscriptions are re-established and the router sends a fresh SNAPSHOT. Call `client.close()` to disconnect without triggering auto-reconnect.
+The loop waits `reconnect_interval` times 1.5 to the power of the attempt number, capped at 30 seconds, and gives up after 10 failed attempts in a row. `start_reconnect_loop()` does nothing if the builder was given `.reconnect(false)`.
+
+On successful reconnect, all subscriptions are re-established (resumable ones with their cursor) and the router sends a fresh SNAPSHOT. Call `client.close()` to disconnect without triggering auto-reconnect.
 
 ## Examples
 

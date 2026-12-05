@@ -19,7 +19,7 @@ const steps = [
   {
     num: '03',
     title: 'Messages Translate',
-    desc: 'A MIDI CC becomes /midi/ch1/cc74. An OSC message maps to /osc/fader1. Every protocol gets a clean address in CLASP\'s unified namespace.'
+    desc: 'A MIDI CC becomes /midi/launchpad/ch/0/cc/74. An OSC message maps to /osc/fader1. Every protocol gets a clean address in CLASP\'s unified namespace.'
   },
   {
     num: '04',

@@ -10,7 +10,7 @@ Before going to production, verify each item on this checklist. Not everything i
 
 ## TLS
 
-- [ ] TLS enabled via `--cert` and `--key` or a reverse proxy (Caddy, nginx)
+- [ ] TLS for WebSocket terminated at a reverse proxy or load balancer (Caddy, nginx). The relay's `--cert` and `--key` apply to QUIC and MQTTS only
 - [ ] Clients connect via `wss://` not `ws://`
 - [ ] Certificate auto-renewal configured (Let's Encrypt via Caddy, certbot, or cloud provider)
 - [ ] QUIC port uses the same certificate: `--quic-port 7331 --cert cert.pem --key key.pem`
@@ -18,10 +18,12 @@ Before going to production, verify each item on this checklist. Not everything i
 ## Authentication
 
 - [ ] Auth HTTP server enabled: `--auth-port 7350`
+- [ ] App config with `scopes` templates loaded. Without them every token the auth port issues, guest tokens included, grants `read:/**` and `write:/**`
 - [ ] CORS restricted to your domain: `--cors-origin https://yourdomain.com`
 - [ ] Admin token file created and secured: `--admin-token /secure/admin.token`
 - [ ] Admin token file has restricted permissions (`chmod 600`)
 - [ ] Token TTL configured appropriately: `--token-ttl 86400`
+- [ ] Token recheck interval chosen: `--token-recheck 15` (a revoked token is served for at most two intervals)
 - [ ] Optional: capability tokens enabled: `--trust-anchor anchor.pub`
 - [ ] Optional: cap delegation depth limited: `--cap-max-depth 5`
 - [ ] Optional: entity registry enabled: `--registry-db ./registry.db`
@@ -54,7 +56,7 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] Log level set to `info` (not `debug` or `trace` in production)
 - [ ] Structured logging enabled: `LOG_FORMAT=json`
 - [ ] Optional: metrics endpoint exposed: `--metrics-port 9090`
-- [ ] Health check configured (WebSocket TCP probe or HTTP auth health endpoint)
+- [ ] Health check configured: `--health-port` with `/healthz` (liveness) and `/readyz` (readiness)
 - [ ] Log aggregation configured (journald, Docker logging driver, or cloud logging)
 
 ## Networking
@@ -71,9 +73,26 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] Federation configured: `--federation-hub`, `--federation-id`, `--federation-namespace`
 - [ ] Federation token secured: `--federation-token`
 - [ ] Rules engine loaded: `--rules ./rules.json`
-- [ ] MQTT bridge enabled: `--mqtt-port 1883`
-- [ ] OSC bridge enabled: `--osc-port 8000`
+- [ ] MQTT bridge enabled: `--mqtt-port 1883` (built with `mqtt-server`; on an authenticated relay, MQTT clients send a token as the password)
+- [ ] OSC bridge enabled: `--osc-port 8000` (built with `osc-server`; OSC has no authentication, so keep the port off untrusted networks)
 - [ ] Rendezvous server configured: `--rendezvous-port 7340 --rendezvous-ttl 300`
+
+## Cluster
+
+Only for several relays acting as one; see [Running a Cluster](cluster.md).
+
+- [ ] Every pod built with the same features (`full`, or `nats` plus what you use) and Rust 1.88 or later
+- [ ] NATS reachable by relay pods only, never by clients
+- [ ] NATS authentication on: `NATS_USER` and `NATS_PASSWORD`, `NATS_TOKEN`, or `NATS_CREDS`, passed through the environment rather than flags
+- [ ] NATS TLS on: `--nats-require-tls`, with `--nats-tls-ca` for a private CA
+- [ ] NATS server limited to the relay's subjects (see `deploy/relay/config/nats-cluster.conf`), with `max_payload` of at least 1 MB
+- [ ] Every pod started with the same `--token-signing-key`, so a token issued on one pod is accepted on all of them
+- [ ] `--pod-id` set to the pod or host name for readable logs (a random suffix is added either way)
+- [ ] `--state-backend defra` with one DefraDB for all pods, if clients read parameters they were not subscribed to when they were written
+- [ ] `--redis-url` (Redis 6.2+ or Valkey), if clients send P2P signals to sessions on other pods
+- [ ] Same `--replay-pattern` list on every pod, NATS running with JetStream on a persistent volume, if clients use resumable subscriptions
+- [ ] `--persist` not used (each pod would restore its own snapshot)
+- [ ] Orchestrator termination grace period longer than `--drain-timeout`
 
 ## Example Production Command
 
@@ -108,12 +127,11 @@ RUST_LOG=info LOG_FORMAT=json clasp-relay \
   --persist-interval 30 \
   --app-config ./config/app.json \
   --param-ttl 3600 \
-  --max-sessions 500 \
-  --admin-token ./secrets/admin.token
+  --max-sessions 500
 ```
 
 ## Next Steps
 
-- [Auth overview](../auth/README.md) -- configure authentication and pairing
-- [App Config](../reference/router-config.md) -- configure application rules
-- [TLS setup](../auth/tls.md) -- detailed certificate configuration
+- [Auth overview](../auth/README.md): configure authentication and pairing
+- [App Config](../server/app-config.md): configure application rules
+- [TLS setup](../auth/tls.md): detailed certificate configuration

@@ -157,7 +157,7 @@ Sets a param to a fixed value.
 
 ### publish
 
-Emits an event. The event is delivered to all subscribers but is not stored.
+Emits an event. The event is delivered to the matching subscribers on this relay and is not stored: it does not go into the event log even on a `--replay-pattern` address, and in a [cluster](../deployment/cluster.md) it does not reach other relays. SETs made by rule actions also stay on the relay that ran the rule.
 
 ```json
 {

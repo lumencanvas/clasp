@@ -105,7 +105,7 @@ Subscribe to addresses or wildcard patterns. CLASP Python supports both a decora
 def on_sensor(value, address):
     print(f'{address}: {value}')
 
-@client.on('/sensors/temperature', max_rate=10, epsilon=0.1)
+@client.on('/sensors/temperature', maxRate=10, epsilon=0.1)
 def on_temp(value, address):
     update_display(value)
 ```
@@ -136,7 +136,7 @@ Pass options as keyword arguments to throttle or filter updates:
 
 | Option | Type | Description |
 |---|---|---|
-| `max_rate` | `int` | Maximum callback invocations per second |
+| `maxRate` | `int` | Maximum updates per second, sent as the SUBSCRIBE `max_rate` option. The keyword is camelCase; `max_rate` is ignored. |
 | `epsilon` | `float` | Minimum change threshold for numeric values |
 
 ### Resumable Subscriptions
@@ -238,8 +238,8 @@ def connected():
     print('Connected')
 
 @client.on_disconnect
-def disconnected():
-    print('Disconnected')
+def disconnected(reason):
+    print(f'Disconnected: {reason}')
 
 @client.on_error
 def error(err):
@@ -360,8 +360,8 @@ def connected():
     print('Connected (or reconnected)')
 
 @client.on_disconnect
-def disconnected():
-    print('Lost connection, auto-reconnecting...')
+def disconnected(reason):
+    print(f'Lost connection ({reason}), reconnecting...')
 
 @client.on_error
 def error(err):

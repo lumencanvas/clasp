@@ -6,15 +6,20 @@ order: 1
 
 # Auth & Security
 
-CLASP supports three token types for authentication and TLS for transport encryption. Auth is opt-in -- disable it for trusted LANs, enable it for production deployments.
+CLASP supports four token types for authentication and TLS for transport encryption. Auth is opt-in: leave it off on a trusted LAN, turn it on for production deployments.
 
 ## Token Types at a Glance
 
-| Type | Prefix | Signing | Use Case | Enable Flag |
-|------|--------|---------|----------|-------------|
-| CPSK | `cpsk_` | Pre-shared key | Register/login/guest flow | `--auth-port 7350` |
-| Capability | `cap_` | Ed25519 | Delegatable access, offline issuance | `--trust-anchor anchor.pub` |
-| Entity | `ent_` | Ed25519 | Device/service persistent identity | `--registry-db registry.db` |
+| Type | Prefix | Signing | Use Case | Enable Flags | Cargo Feature |
+|------|--------|---------|----------|--------------|---------------|
+| CPSK | `cpsk_` | None (random token held in relay memory) | Register/login/guest flow | `--auth-port 7350` | none |
+| Signed | `rtk_` | Ed25519 | Register/login/guest flow in a cluster | `--auth-port 7350 --token-signing-key relay.key` | `caps` |
+| Capability | `cap_` | Ed25519 | Delegatable access, offline issuance | `--auth-port 7350 --trust-anchor root.pub` | `caps` |
+| Entity | `ent_` | Ed25519 | Device/service persistent identity | `--auth-port 7350 --registry-db registry.db` | `registry` |
+
+Every token type needs `--auth-port`. Without it the relay runs in open mode: it ignores `--trust-anchor` and `--registry-db` without a warning, and refuses to start with `--token-signing-key`. The relay's default build has neither the `caps` nor the `registry` feature; build it with `--features caps,registry` (or `full`) to use those token types.
+
+`--auth-port` always serves `/auth/register`, `/auth/login` and `/auth/guest`, and there is no flag to turn the guest endpoint off. The scopes of the tokens they issue come from the [app config](../server/app-config.md#scope-templates) scope templates, with `{userId}` filled in; clients cannot ask for scopes. Without an app config, every token they issue grants `read:/**` and `write:/**`, so anyone who can reach the auth port gets full read and write access. A relay that should only accept capability or entity tokens still needs an app config with restrictive scope templates.
 
 ## Scope Format
 
@@ -26,9 +31,11 @@ Every token carries scopes in the format `action:pattern`.
 |--------|---------|
 | `read` | subscribe, get |
 | `write` | set, publish, and get on the same paths |
-| `admin` | full access including registry API |
+| `admin` | everything `read` and `write` allow, plus the registry and journal REST APIs |
 
-A `write` scope does not allow subscribing: a client that should both write and watch a path needs a `read` scope for it too. This keeps write-only paths, such as another user's inbox, write-only.
+A `write` scope does not allow subscribing: a client that should both write and watch a path needs a `read` scope for it too. This keeps write-only paths, such as another user's inbox, write-only. An `admin` scope covers both reading and writing, subscriptions included.
+
+The registry (`/api/entities`) and journal (`/api/journal/*`) REST APIs check the bearer token against the CPSK store only, so they need a CPSK token with `admin:/**`, such as the one `--admin-token` creates.
 
 ### Patterns
 
@@ -61,15 +68,16 @@ The syntax works in every token type, in app config scope templates, and in `cla
 The relay dispatches incoming tokens by prefix to the appropriate validator:
 
 - `cpsk_` --> CPSK validator
-- `cap_` --> Capability validator
-- `ent_` --> Entity validator
+- `rtk_` --> Signed token validator (with `--token-signing-key`)
+- `cap_` --> Capability validator (with `--trust-anchor`)
+- `ent_` --> Entity validator (with `--registry-db`)
 - Unknown prefix --> rejected
 
-All three validators can run simultaneously. The relay inspects the token prefix and routes to the correct one without configuration.
+The validators can run side by side. Each one claims only tokens with its own prefix, so the relay routes a token to the right one without configuration.
 
 ## Quick Example
 
-Start a relay with CPSK auth, register a user, and connect:
+Start a relay with CPSK auth, register a user, and connect. The scopes of the token come from the app config scope templates, not from the request:
 
 ```bash
 # Start relay with auth
@@ -78,8 +86,8 @@ clasp-relay --auth-port 7350
 # Register a user
 curl -X POST http://localhost:7350/auth/register \
   -H 'Content-Type: application/json' \
-  -d '{"username": "alice", "password": "secret", "scopes": ["read:/**", "write:/app/**"]}'
-# Returns: {"token": "cpsk_abc123...", "session_id": "...", "scopes": [...]}
+  -d '{"username": "alice", "password": "secret"}'
+# Returns: {"token": "cpsk_abc123...", "user_id": "u-...", "username": "alice"}
 ```
 
 ```javascript

@@ -20,7 +20,7 @@ Every connection consumes a file descriptor. The default soft limit, often 1024,
 | Shell           | `ulimit -n 1048576`                                      |
 | Docker Compose  | `ulimits: { nofile: { soft: 1048576, hard: 1048576 } }`  |
 
-The container image ships with the Compose `nofile` limit already raised.
+A container's limit is set at run time, not in the image. The 1-Click Deploy's Compose file sets `nofile`; with plain `docker run`, pass `--ulimit nofile=1048576:1048576`.
 
 ## Listen backlog
 
@@ -48,7 +48,7 @@ net.core.wmem_max = 262144
 
 The relay applies per-connection backpressure so one slow consumer cannot stall the others. This is transparent on upgrade.
 
-- **Message size.** WebSocket messages are bounded (16 MiB default, configurable). An oversized message is rejected with a defined error and the connection is closed, not silently dropped.
+- **Message size.** WebSocket messages are bounded at 16 MiB. The relay binary has no flag for this; only code that embeds the router and builds its own `WebSocketServer` with a `WebSocketConfig` can change it. A CLASP frame carries at most 65535 payload bytes in any case. An oversized message is rejected with a defined error and the connection is closed, not silently dropped.
 - **Outbound queue and drop policy.** Each connection has a bounded outbound queue (256 by default). When it fills, behavior depends on signal type:
   - Parameters coalesce to their latest value per address. You never lose the current value, only superseded intermediates.
   - Streams, gestures, and timelines drop the oldest queued message to keep the real-time tail.
@@ -60,7 +60,7 @@ The relay applies per-connection backpressure so one slow consumer cannot stall 
 
 Two backpressure defaults changed and are worth noting when upgrading an existing deployment:
 
-- The effective WebSocket message limit is now 16 MiB, where it was previously the unbounded library default. This is far above any real CLASP payload, but a deployment that relied on multi-megabyte messages should raise the limit explicitly.
+- The effective WebSocket message limit is now 16 MiB, where it was previously the unbounded library default. A CLASP frame is at most 65535 payload bytes, so no valid CLASP message comes near it.
 - A consumer that drops a sustained flood of events is now disconnected with a reason rather than left to leak events indefinitely. A bursty-but-not-sustained consumer reaches the drop policy sooner than it did with the old 1000-slot buffer; the current parameter value and the real-time tail are always preserved.
 
 ## Next Steps

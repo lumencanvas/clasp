@@ -25,17 +25,17 @@ clasp-relay [OPTIONS]
 | `-n`, `--name` | `CLASP Relay` | Server name (shown in WELCOME message) |
 | `-v`, `--verbose` | off | Enable verbose logging |
 | `--max-sessions` | `1000` | Maximum concurrent clients (0 = unlimited) |
-| `--session-timeout` | `300` | Session timeout in seconds |
+| `--session-timeout` | `300` | Idle timeout in seconds (0 disables). A session with no traffic in either direction for this long is sent a CLASP PING, and on WebSocket also a WebSocket ping. If nothing comes back by the next sweep, it is closed with ERROR 502. WebSocket stacks answer the WebSocket ping by themselves, so older clients that ignore the CLASP PING stay connected. MQTT and OSC traffic counts as activity for their sessions. |
 | `--no-websocket` | off | Disable WebSocket listener (use other protocols only) |
 
 ## Protocols
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--quic-port` | none | QUIC listen port (enables QUIC transport; requires `--cert` and `--key`) |
-| `--mqtt-port` | none | MQTT listen port (enables MQTT server adapter). When the relay requires tokens, MQTT clients send a token as the password and are held to its scopes. |
+| `--quic-port` | none | QUIC listen port (enables QUIC transport; requires `--cert`, `--key` and `--features quic`) |
+| `--mqtt-port` | none | MQTT listen port (enables MQTT server adapter; requires `--features mqtt-server`). When the relay requires tokens, MQTT clients send a token as the password and are held to its scopes. |
 | `--mqtt-namespace` | `/mqtt` | MQTT namespace prefix for CLASP address mapping |
-| `--osc-port` | none | OSC listen port (enables OSC server adapter). OSC has no authentication: anyone who can reach the port can read and write the OSC namespace, even when the relay requires tokens. |
+| `--osc-port` | none | OSC listen port (enables OSC server adapter; requires `--features osc-server`). OSC has no authentication: anyone who can reach the port can read and write the OSC namespace, even when the relay requires tokens. |
 | `--osc-namespace` | `/osc` | OSC namespace prefix for CLASP address mapping |
 | `--cert` | none | TLS certificate file (PEM format, for QUIC and MQTTS) |
 | `--key` | none | TLS private key file (PEM format, for QUIC and MQTTS) |
@@ -53,8 +53,8 @@ clasp-relay [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--auth-port` | none | Auth HTTP server port (enables authentication subsystem) |
-| `--auth-db` | `relay-auth.db` | Auth database path (SQLite) |
-| `--cors-origin` | none | Allowed CORS origin(s) for the auth API (comma-separated). If not set, CORS is permissive (development only). |
+| `--auth-db` | `relay-auth.db` | Auth database path (SQLite). Holds user accounts; tokens are kept in memory. |
+| `--cors-origin` | unset (any origin) | Allowed CORS origin(s) for the auth API (comma-separated). If not set, CORS is permissive (development only). |
 | `--admin-token` | none | Admin token file path. If the file exists, reads the token from it. If not, generates a new admin token and writes it to the file. The token is registered with `admin:/**` scope (no expiry). |
 | `--token-ttl` | `86400` | Lifetime in seconds of the tokens the auth endpoints issue, and the default for other CPSK tokens registered without an expiry (0 = no expiry). |
 | `--token-recheck` | `15` | How often, in seconds, every connected session's token is validated again (0 = never). A session whose token now grants different scopes is closed; one whose token was revoked is closed after two checks in a row fail. |
@@ -81,6 +81,8 @@ Requires: `--features journal`
 |------|---------|-------------|
 | `--journal` | none | SQLite journal path for state persistence and replay |
 | `--journal-memory` | off | Use in-memory journal (ring buffer, no on-disk persistence) |
+| `--journal-backend` | `sqlite` | `sqlite` or `defra`. `defra` requires `--features defra` and still needs `--journal <PATH>` to turn the journal on (the path is not used). |
+| `--defra-url` | `http://localhost:9181` | DefraDB endpoint for `--journal-backend defra` and `--state-backend defra`. |
 
 ## State
 
@@ -164,6 +166,14 @@ Requires: `--features rules`
 |------|---------|-------------|
 | `--rules` | none | JSON file containing rule definitions |
 
+## Lenses
+
+Requires: `--features lens`
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--lenses` | none | JSON file of WASM lens transform mappings, for example `[{"address": "/sensors/*/temp", "wasm": "/path/to/lowpass.wasm", "params": {"alpha": 0.3}}]` |
+
 ## App Config
 
 | Flag | Default | Description |
@@ -182,6 +192,8 @@ Requires: `--features federation`
 | `--federation-token` | none | Auth token to present to the federation hub |
 
 ## Metrics
+
+Requires: `--features metrics`
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -210,24 +222,35 @@ Requires: `--features federation`
 | `NATS_USER`, `NATS_PASSWORD` | Same as `--nats-user` and `--nats-password`. |
 | `NATS_TOKEN` | Same as `--nats-token`. |
 | `NATS_CREDS` | Same as `--nats-creds`. |
+| `REDIS_URL` | Same as `--redis-url`. |
 
 ## Feature Flags
 
-Compile-time features for `cargo build --features <flag>`:
+Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`. The default features are `websocket` and `rendezvous`. A flag that needs a feature the binary was built without is ignored or, for the cluster and state flags, refused at startup.
 
 | Feature | Description |
 |---------|-------------|
+| `quic` | QUIC transport (`--quic-port`) |
+| `mqtt-server` | Embedded MQTT server (`--mqtt-port`) |
+| `osc-server` | Embedded OSC server (`--osc-port`) |
 | `journal` | SQLite-backed state journal with replay support |
-| `caps` | Ed25519 capability token validation (delegatable tokens with chain verification) |
+| `defra` | DefraDB journal backend (`--journal-backend defra`); includes `journal` |
+| `caps` | Ed25519 capability token validation and signed `rtk_` tokens |
 | `registry` | Entity registry with SQLite storage |
 | `rules` | JSON-based rules engine for declarative automation |
+| `lens` | LensVM WASM transforms (`--lenses`) |
 | `federation` | Router-to-router federation (hub/leaf topology) |
+| `metrics` | Prometheus exporter (`--metrics-port`) |
 | `nats` | NATS signal bus for a cluster of relays (`--nats-url`) |
 | `defra-state` | DefraDB parameter state backend (`--state-backend defra`) |
 | `presence-redis` | Redis session presence for cross-pod P2P signals (`--redis-url`); includes `nats` |
 | `full` | All of the above |
 
+A build with `full` or `presence-redis` needs Rust 1.88 or later, because the `redis` crate requires it.
+
 ## Examples
+
+Features are chosen when the binary is built, not on the `clasp-relay` command line. Each example assumes a binary built with the features it uses, for example `cargo build --release --features full`.
 
 **Minimal development server:**
 
@@ -235,7 +258,7 @@ Compile-time features for `cargo build --features <flag>`:
 clasp-relay
 ```
 
-Starts on `0.0.0.0:7330` with WebSocket, default TTLs, no auth.
+Starts WebSocket on `0.0.0.0:7330` and the rendezvous API on port 7340, with default TTLs and no auth.
 
 **Production with auth and persistence:**
 
@@ -243,13 +266,16 @@ Starts on `0.0.0.0:7330` with WebSocket, default TTLs, no auth.
 clasp-relay \
   --ws-port 7330 \
   --auth-port 7331 \
+  --app-config /etc/clasp/app.json \
   --admin-token /etc/clasp/admin.token \
   --persist /var/lib/clasp/state.snapshot \
   --persist-interval 60 \
   --cors-origin "https://app.example.com"
 ```
 
-**Multi-protocol with QUIC and MQTT:**
+Give `--auth-port` an app config with `scopes` templates. Without one, every token the auth endpoints issue, guest tokens included, grants `read:/**` and `write:/**`.
+
+**Multi-protocol with QUIC and MQTT** (features `quic` and `mqtt-server`):
 
 ```bash
 clasp-relay \
@@ -260,31 +286,31 @@ clasp-relay \
   --key /etc/clasp/key.pem
 ```
 
-**With app config and journal:**
+**With app config and journal** (feature `journal`):
 
 ```bash
 clasp-relay \
   --ws-port 7330 \
   --auth-port 7331 \
   --app-config ./config/chat.json \
-  --journal /var/lib/clasp/journal.db \
-  --features journal
+  --journal /var/lib/clasp/journal.db
 ```
 
-**Federation leaf node:**
+**Federation leaf node** (feature `federation`):
 
 ```bash
 clasp-relay \
-  --ws-port 7340 \
+  --ws-port 7330 \
   --federation-hub ws://hub.example.com:7330 \
   --federation-id "edge-01" \
   --federation-namespace "/lights/**" \
   --federation-namespace "/sensors/**" \
-  --federation-token "$FED_TOKEN" \
-  --features federation
+  --federation-token "$FED_TOKEN"
 ```
 
-**Full production deployment:**
+Port 7340 is the default `--rendezvous-port`. Do not give it to `--ws-port` unless you also move rendezvous or turn it off with `--rendezvous-port 0`.
+
+**Full production deployment** (feature `full`):
 
 ```bash
 clasp-relay \
@@ -299,6 +325,21 @@ clasp-relay \
   --trust-anchor /etc/clasp/root.pub \
   --cors-origin "https://app.example.com" \
   --drain-timeout 60 \
-  --max-sessions 5000 \
-  --features full
+  --max-sessions 5000
 ```
+
+**Cluster pod** (feature `full`, or `nats`, `presence-redis` and `caps`):
+
+```bash
+NATS_URL=nats://nats.internal:4222 NATS_USER=relay NATS_PASSWORD=... \
+REDIS_URL=redis://redis.internal:6379 \
+clasp-relay \
+  --pod-id "$HOSTNAME" \
+  --auth-port 7331 \
+  --app-config /etc/clasp/app.json \
+  --token-signing-key /etc/clasp/token.key \
+  --replay-pattern '/chat/**' \
+  --health-port 7332
+```
+
+See [Running a Cluster](../deployment/cluster.md).

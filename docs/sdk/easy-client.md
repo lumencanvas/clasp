@@ -147,7 +147,8 @@ const mqtt = c.bridge('mqtt', {
   topics: ['sensors/#'],
 })
 
-// The token goes to CLASP_TOKEN in toEnv() and toDockerCompose(), not the command
+// The token is --token in .command and CLASP_TOKEN in toEnv() and toDockerCompose().
+// Other users of a machine can see a command line, so prefer the environment.
 const authed = c.bridge('osc', { port: 9000, token: 'cpsk_...' })
 
 // DMX on a USB interface; `extra` passes any other protocol option

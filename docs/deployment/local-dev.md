@@ -6,19 +6,21 @@ order: 2
 
 # Local Development
 
-For local development, use `clasp server` for a quick zero-config router or `docker compose` for a full relay setup with auth and persistence.
+For local development, run the relay with no flags for a quick zero-config router, or use `docker compose` for a full relay setup with auth and persistence.
 
 ## Quick Router
 
-`clasp server` starts a WebSocket router on port 7330. No auth, no persistence, no feature flags. It is the fastest way to test SDK code against a live router.
+The relay with no flags is a WebSocket router on port 7330. No auth, no persistence, no extra features. It is the fastest way to test SDK code against a live router.
 
 ```bash
-cargo install clasp-cli
-clasp server
-# Router listening on ws://localhost:7330
+cd deploy/relay
+cargo run --release
+# WebSocket: ws://0.0.0.0:7330
 ```
 
 The router accepts all connections, routes all signals, and stores state in memory. When you stop it, everything is gone.
+
+`clasp server` from the `clasp` CLI is not a router. It is a debug listener that prints what clients send it (QUIC on port 7331 by default) and does not route anything between clients.
 
 ## Docker Compose
 
@@ -30,14 +32,11 @@ services:
     image: clasp-relay
     build:
       context: deploy/relay
-      args:
-        FEATURES: "full"
     ports:
       - "7330:7330"
       - "7350:7350"
     command: >
-      clasp-relay
-        --auth-port 7350
+      --auth-port 7350
         --persist /data/state.db
         --cors-origin http://localhost:5173
     volumes:
@@ -53,7 +52,7 @@ Start it:
 docker compose up
 ```
 
-This gives you a relay with auth on port 7350, state snapshots in a persistent volume, and CORS configured for a Vite dev server on port 5173.
+This gives you a relay with auth on port 7350, state snapshots in a persistent volume, and CORS configured for a Vite dev server on port 5173. The image builds from crates published on crates.io (see [Docker Deployment](docker.md)), so to try features that are not published yet, run the relay from the repository with Cargo instead. The image applies the bundled `chat.json` app config automatically; mount your own and pass `--app-config` to use different scopes.
 
 ## Environment Variables
 
@@ -65,7 +64,7 @@ This gives you a relay with auth on port 7350, state snapshots in a persistent v
 For verbose development logging:
 
 ```bash
-RUST_LOG=debug clasp server
+cd deploy/relay && RUST_LOG=debug cargo run --release
 ```
 
 ## Connecting

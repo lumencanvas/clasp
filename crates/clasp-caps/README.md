@@ -16,7 +16,16 @@ Delegatable capability tokens with Ed25519 signatures for CLASP.
 
 ```toml
 [dependencies]
-clasp-caps = "3.5"
+clasp-caps = "4.5"
+```
+
+Grants, subjects and signal-type scopes, as described below, are newer than
+clasp-caps 4.5.0 on crates.io. Until the next release, take the crate from the
+repository:
+
+```toml
+[dependencies]
+clasp-caps = { git = "https://github.com/lumencanvas/clasp" }
 ```
 
 ## Usage
@@ -171,7 +180,7 @@ The validator checks:
 | `audience` | `Option<Vec<u8>>` | Key the token is granted to (`None` = bearer token) |
 | `scopes` | `Vec<String>` | Scopes in `action:pattern` format |
 | `expires_at` | `u64` | Expiration as Unix timestamp (seconds) |
-| `nonce` | `String` | UUID v4 nonce for replay prevention |
+| `nonce` | `String` | UUID v4 nonce. It makes each signature unique and serves as the token id; it is not checked against reuse, so a token can be presented again until it expires |
 | `proofs` | `Vec<ProofLink>` | Delegation chain (empty for root tokens) |
 | `signature` | `Vec<u8>` | Ed25519 signature (64 bytes) |
 | `subject` | `Option<String>` | Identity the token acts for, set by the root issuer and kept by every delegation (`create_root_with_subject`) |

@@ -18,7 +18,7 @@ A cluster is not federation. Federation links separate sites, each with its own 
 | Redis 6.2+ or Valkey | no | Session presence, for P2P signals to a session on another pod |
 | DefraDB | no | One durable parameter store shared by all pods |
 
-Build the relay with the backends you use. `full` includes all of them; each stays dormant until selected at runtime.
+Build the relay with the backends you use. `full` includes all of them; each stays dormant until selected at runtime. A build with `full` or `presence-redis` needs Rust 1.88 or later.
 
 | Cargo feature | Enables |
 |---|---|
@@ -44,7 +44,7 @@ Every pod trusts what arrives on NATS, so NATS is the cluster's security boundar
 - Relay pods log in as the `relay` user of a dedicated `CLASP` account. Other users of the same server cannot see CLASP traffic.
 - That user may publish and subscribe only on `clasp.>` (signals) and `clasp-direct.>` (per-pod mailboxes), plus what the event log needs: publishing on `clasp-log.>` and the JetStream API subjects of the `CLASP_EVENTS` stream, and replies on `_INBOX.>`. The relay needs nothing else.
 - Connections without credentials are refused.
-- `max_payload` is raised to 17 MB. NATS defaults to 1 MB, and a relay accepts frames up to 16 MiB. A signal larger than `max_payload` is delivered on the pod that received it but not to other pods; the pod logs `Signal bus publish ... failed`.
+- `max_payload` is set to 17 MB. A CLASP frame carries at most 65535 payload bytes, so the NATS default of 1 MB already fits any signal; keep `max_payload` at 1 MB or more. A signal larger than `max_payload` would be delivered on the pod that received it but not to other pods, and the pod would log `Signal bus publish ... failed`.
 
 ```bash
 CLASP_NATS_PASSWORD=... nats-server -c deploy/relay/config/nats-cluster.conf
@@ -134,7 +134,7 @@ WebSocket connections are long-lived, so the load balancer only spreads new conn
 - **The bus is at most once.** A signal published while a pod is disconnected from NATS, or dropped because a pod cannot keep up (logged as a slow-consumer event), is not redelivered to that pod. Events on `--replay-pattern` addresses go through JetStream instead and are not lost this way.
 - **No strong read.** A GET reads the local pod's state.
 - **`--persist` is per pod.** Each pod restores its own snapshot file, so pods can start out disagreeing. The relay warns when it is combined with `--nats-url`.
-- **The published Docker image** is built from crates.io and cannot include the cluster backends until they are published. Build the relay from this repository for a cluster.
+- **Docker.** The relay Dockerfile builds from the crates published on crates.io. Until the crates this version depends on are published, it cannot build this version at all, cluster backends or not. Build the relay from this repository with Cargo (`cd deploy/relay && cargo build --release --features full`, Rust 1.88 or later) and package that binary.
 
 ## Next steps
 

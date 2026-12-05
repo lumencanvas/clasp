@@ -34,11 +34,11 @@ const scenarios = {
     protocol: 'MIDI',
     nativeMsg: 'Note On, Ch 1, #60, Vel 127',
     bridge: 'CLASP-MIDI Bridge',
-    claspMsg: 'EVENT /midi/keys/note/60 {vel:1.0}',
+    claspMsg: 'EVENT /midi/keys/ch/0/note {note:60, velocity:127, on:true}',
     destinations: [
-      { name: 'Resolume', protocol: 'OSC', bridge: 'CLASP-OSC Bridge', msg: '/midi/keys/note/60  1.0' },
+      { name: 'Resolume', protocol: 'OSC', bridge: 'CLASP-OSC Bridge', msg: '/midi/keys/ch/0/note  60 127' },
       { name: 'LED Strip', protocol: 'Art-Net', bridge: 'CLASP-Art-Net Bridge', msg: 'Univ 1, Ch 1-3, RGB flash' },
-      { name: 'Web UI', protocol: 'WebSocket', bridge: 'CLASP-WS Transport', msg: '{"addr":"/midi/keys/note/60"}' }
+      { name: 'Web UI', protocol: 'WebSocket', bridge: 'CLASP-WS Transport', msg: '{"addr":"/midi/keys/ch/0/note"}' }
     ]
   },
   sensors: {
@@ -46,11 +46,11 @@ const scenarios = {
     protocol: 'MQTT',
     nativeMsg: 'sensors/temp → 22.5',
     bridge: 'CLASP-MQTT Bridge',
-    claspMsg: 'STREAM /env/temp 22.5',
+    claspMsg: 'SET /mqtt/sensors/temp 22.5',
     destinations: [
-      { name: 'IoT Hub', protocol: 'MQTT', bridge: 'CLASP-MQTT Bridge', msg: 'clasp/env/temp → 22.5' },
-      { name: 'Web UI', protocol: 'WebSocket', bridge: 'CLASP-WS Transport', msg: '{"addr":"/env/temp","v":22.5}' },
-      { name: 'Logging', protocol: 'CLASP', bridge: 'Direct', msg: 'STREAM /env/temp 22.5' }
+      { name: 'IoT Hub', protocol: 'MQTT', bridge: 'CLASP-MQTT Bridge', msg: 'sensors/temp → 22.5' },
+      { name: 'Web UI', protocol: 'WebSocket', bridge: 'CLASP-WS Transport', msg: '{"addr":"/mqtt/sensors/temp","v":22.5}' },
+      { name: 'Logging', protocol: 'CLASP', bridge: 'Direct', msg: 'SET /mqtt/sensors/temp 22.5' }
     ]
   },
   ledstrip: {

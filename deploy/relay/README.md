@@ -4,7 +4,7 @@ A standalone CLASP relay server supporting multi-protocol communication, authent
 
 ## Quick Start
 
-### Option 1: Docker (Recommended)
+### Option 1: Docker
 
 ```bash
 cd deploy/relay
@@ -15,6 +15,12 @@ docker run -p 7330:7330 clasp-relay
 wscat -c ws://localhost:7330 -s clasp
 ```
 
+The Dockerfile builds `--features full` from the crates published on
+crates.io, not from this repository. Until the crates this version depends on
+(`clasp-router` with the cluster features, `clasp-bus`, `clasp-presence`) are
+published, the image cannot be built from this version of the source. Build
+with Cargo from the repository (Option 2) instead.
+
 ### Option 2: Cargo
 
 ```bash
@@ -24,6 +30,10 @@ cargo run --release
 # With all features
 cargo run --release --features full
 ```
+
+`deploy/relay` is its own Cargo workspace and builds against the crates in this
+repository through `[patch.crates-io]`. A build with `full` or `presence-redis`
+needs Rust 1.88 or later (the `redis` crate requires it).
 
 ### Option 3: DigitalOcean App Platform
 
@@ -49,6 +59,8 @@ The relay runs a CLASP router that provides:
 - Optional journal-based persistence and REPLAY queries
 - Optional server-side rules engine
 - Optional federation (multi-site state sync)
+- Optional clustering: several relays behind a load balancer share a NATS signal bus
+- Optional event log for resumable subscriptions (`--replay-pattern`)
 
 ## Features
 
@@ -91,14 +103,16 @@ Core:
   -n, --name <NAME>            Server name [default: CLASP Relay]
   -v, --verbose                Enable verbose logging
       --max-sessions <N>       Maximum clients [default: 1000]
-      --session-timeout <SEC>  Session timeout [default: 300]
+      --session-timeout <SEC>  Idle time before a session is probed with PING;
+                               closed with ERROR 502 if nothing comes back
+                               [default: 300, 0 disables]
       --no-websocket           Disable WebSocket
 
 Protocols:
-      --quic-port <PORT>       Enable QUIC (requires --cert and --key)
-      --mqtt-port <PORT>       Enable MQTT server
+      --quic-port <PORT>       Enable QUIC (requires --features quic, --cert, --key)
+      --mqtt-port <PORT>       Enable MQTT server (requires --features mqtt-server)
       --mqtt-namespace <NS>    MQTT namespace prefix [default: /mqtt]
-      --osc-port <PORT>        Enable OSC server
+      --osc-port <PORT>        Enable OSC server (requires --features osc-server)
       --osc-namespace <NS>     OSC namespace prefix [default: /osc]
       --cert <PATH>            TLS certificate file (PEM)
       --key <PATH>             TLS private key file (PEM)
@@ -110,8 +124,12 @@ TTL:
 
 Auth:
       --auth-port <PORT>       Auth HTTP server port (enables authentication)
-      --auth-db <PATH>         Auth database path [default: relay-auth.db]
+      --auth-db <PATH>         Auth user database path [default: relay-auth.db]
       --cors-origin <ORIGIN>   Allowed CORS origin(s), comma-separated
+                               [default: unset, which allows any origin]
+      --admin-token <PATH>     Admin token file (read, or generated if missing)
+      --token-ttl <SEC>        Lifetime of issued tokens [default: 86400]
+      --token-recheck <SEC>    Revalidate live sessions' tokens [default: 15]
 
 Persistence:
       --persist <PATH>         State snapshot file path
@@ -149,15 +167,33 @@ Presence (requires --features presence-redis and --nats-url):
       --presence-heartbeat <SECS>
                                Heartbeat interval, below the TTL [default: 15]
 
-Capabilities (requires --features caps):
+Event replay:
+      --replay-pattern <PAT>   Log Events on this pattern for resumable
+                               subscriptions (repeatable). In memory on one
+                               relay; a JetStream stream with --nats-url.
+      --replay-max-age <SEC>   Oldest logged event kept [default: 600]
+      --replay-max-bytes <N>   Most bytes kept, K/M/G suffix allowed [default: 64M]
+      --replay-stream <NAME>   JetStream stream name [default: CLASP_EVENTS]
+      --replay-replicas <N>    JetStream stream replicas [default: 1]
+
+Capabilities (requires --features caps and --auth-port):
       --trust-anchor <PATH>    Trust anchor public key file (repeatable)
       --cap-max-depth <N>      Max delegation chain depth [default: 5]
+      --token-signing-key <PATH>
+                               Auth endpoints issue signed rtk_ tokens that every
+                               relay with the same key accepts
+      --token-verify-key <PATH>
+                               Extra key whose signed tokens are accepted
+                               (repeatable, for key rotation)
 
 Registry (requires --features registry):
       --registry-db <PATH>     SQLite entity registry database
 
 Rules (requires --features rules):
       --rules <PATH>           JSON file containing rule definitions
+
+Lenses (requires --features lens):
+      --lenses <PATH>          JSON file of WASM lens transform mappings
 
 App Config:
       --app-config <PATH>      Application config JSON (scopes, write rules, snapshot rules).
@@ -233,16 +269,18 @@ When multiple protocols are enabled, they share the same router state:
 | `NATS_USER`, `NATS_PASSWORD` | Same as `--nats-user`, `--nats-password` |
 | `NATS_TOKEN` | Same as `--nats-token` |
 | `NATS_CREDS` | Same as `--nats-creds` |
+| `REDIS_URL` | Same as `--redis-url` |
 
 Command-line arguments are visible to every user of the host in `ps`. Pass NATS
-secrets through the environment variables. A flag wins over its variable when
-both are set.
+and Redis secrets through the environment variables. A flag wins over its
+variable when both are set.
 
 ## Running a cluster
 
 Several relays behind a load balancer act as one when they share a NATS server.
 A client connects to any pod; a signal published on one pod reaches matching
-subscribers on every pod.
+subscribers on every pod. The full guide is
+[Running a Cluster](../../docs/deployment/cluster.md).
 
 ```bash
 # Build once with the cluster backend (or use --features full)
@@ -256,7 +294,10 @@ clasp-relay --pod-id "$HOSTNAME" --health-port 8080
 
 **NATS is required.** There is no cluster mode without it, and a relay given
 `--nats-url` refuses to start when NATS is unreachable or rejects its
-credentials. Plain core NATS is enough; JetStream is not used.
+credentials. Plain core NATS is enough for the signal bus. JetStream is needed
+only when the relays log events for replay (`--replay-pattern`); see
+[Event replay](../../docs/core/replay.md) and the shipped NATS config,
+[`config/nats-cluster.conf`](config/nats-cluster.conf).
 
 **Keep the backbone isolated and authenticated.** The bus is trusted: a pod
 delivers whatever arrives on it to its subscribers without checking scopes or
@@ -314,13 +355,17 @@ clasp-relay --pod-id "$HOSTNAME"
   start out disagreeing. The relay warns when it is combined with `--nats-url`.
 - The bus is at-most-once. A signal published while a pod is disconnected from
   NATS, or dropped because a pod cannot keep up (logged as a slow-consumer
-  event), is not redelivered to that pod.
+  event), is not redelivered to that pod. Events on `--replay-pattern`
+  addresses go through a JetStream stream instead and are not lost this way.
 - Direct messages are at-most-once. A P2P signal sent to a session whose pod
   has just crashed is lost until that pod's presence entries expire
   (`--presence-ttl`); after that the sender gets a 404.
 - Sessions do not resume. A client that reconnects, to the same pod or another
-  one, gets a new session id. Locks (`ConflictStrategy::Lock`) are held per pod
-  and are not coordinated across pods.
+  one, gets a new session id. A resumable subscription on a `--replay-pattern`
+  address does get the events it missed. Locks (`ConflictStrategy::Lock`) are
+  held per pod and are not coordinated across pods.
+- Tokens issued by `--auth-port` are CPSK tokens held in the issuing pod's
+  memory unless every pod runs with the same `--token-signing-key`.
 
 **Shutdown.** On SIGTERM a pod reports not ready on `/readyz`, stops accepting,
 closes its sessions and exits as soon as they are gone. Clients reconnect to
@@ -376,9 +421,12 @@ net.core.wmem_max = 262144
 The relay applies per-connection backpressure so one slow consumer cannot stall
 the others. This is transparent on upgrade.
 
-- **Message size.** WebSocket messages are bounded (16 MiB default, configurable).
-  An oversized message is rejected with a defined error and the connection is
-  closed, not silently dropped.
+- **Message size.** WebSocket messages are bounded at 16 MiB. The relay binary
+  has no flag for it; only code that embeds the router and builds its own
+  `WebSocketServer` with `WebSocketConfig` can change it. A single CLASP frame
+  payload is limited to 65535 bytes regardless. An oversized message is
+  rejected with a defined error and the connection is closed, not silently
+  dropped.
 - **Outbound queue and drop policy.** Each connection has a bounded outbound
   queue (256 by default). When it fills, behavior depends on signal type:
   - Parameters coalesce to their latest value per address. You never lose the
@@ -404,18 +452,38 @@ events indefinitely.
 
 Enable with `--auth-port <PORT>`. The auth HTTP server provides:
 
-- `POST /auth/register` -- Create user account (argon2 password hash)
-- `POST /auth/login` -- Authenticate and receive a CPSK token
-- `POST /auth/guest` -- Get a guest token with limited scopes
+- `POST /auth/register`: create a user account (argon2 password hash) and receive a token
+- `POST /auth/login`: authenticate and receive a token
+- `POST /auth/guest`: receive a token for a generated guest user
 
-CPSK tokens use the format `cpsk_<uuid>` and carry scoped permissions (`action:pattern`):
-- `read:/**` -- Subscribe and GET on all addresses
-- `write:/lights/**` -- SET and PUBLISH on the lights namespace
-- `admin:/**` -- Full access including registry API
+The client does not choose scopes. Every token these endpoints issue, guest
+tokens included, gets the scope templates from the app config (`scopes`, with
+`{userId}` filled in). **Without an app config that defines `scopes`, every
+token gets `read:/**` and `write:/**`**, and anyone who can reach the auth port
+can obtain one through `/auth/guest`, which cannot be turned off. Run
+`--auth-port` with an app config whose scope templates are as narrow as your
+application needs.
+
+The tokens are CPSK tokens (`cpsk_<uuid>`) held in this relay's memory, or,
+with `--token-signing-key`, signed `rtk_` tokens that every relay with the same
+key accepts. Their lifetime is `--token-ttl`. Scopes use `action:pattern`:
+- `read:/**`: SUBSCRIBE and GET on all addresses
+- `write:/lights/**`: SET and PUBLISH on the lights namespace, and GET. A write
+  scope does not allow SUBSCRIBE.
+- `admin:/**`: everything `read` and `write` allow, plus the registry API
+
+Every connected session's token is validated again every `--token-recheck`
+seconds. A session closes when its token expires (ERROR 302), at the next pass
+when its scopes changed (ERROR 301), and at the second pass in a row that finds
+it revoked or unknown (ERROR 300).
+
+When authentication is on, MQTT clients on `--mqtt-port` must send a token as
+the MQTT password and are held to its scopes. The OSC adapter has no
+authentication.
 
 ### Capability Tokens
 
-With `--features caps` and `--trust-anchor`, the relay accepts delegatable Ed25519 tokens (`cap_` prefix). Each delegation in the chain can only narrow scopes, never widen them. Works alongside CPSK tokens via `ValidatorChain`.
+With `--features caps`, `--auth-port` and `--trust-anchor`, the relay accepts delegatable Ed25519 tokens (`cap_` prefix). A delegated token whose scopes are not covered by its parent's is rejected. Works alongside CPSK tokens via `ValidatorChain`.
 
 ### Entity Registry
 

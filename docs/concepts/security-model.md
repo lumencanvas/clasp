@@ -6,7 +6,7 @@ order: 3
 
 # Security Model
 
-CLASP's security model covers four layers: encryption (TLS/DTLS on the transport), authentication (three token types that identify who is connecting), authorization (scoped permissions that control what each session can do), and data isolation (app config rules that control what each session can see).
+CLASP's security model covers four layers: encryption (TLS/DTLS on the transport), authentication (four token types that identify who is connecting), authorization (scoped permissions that control what each session can do), and data isolation (app config rules that control what each session can see).
 
 These layers are independent and additive. You can run with none of them during development, enable TLS for a trusted LAN, or stack all four for a multi-tenant production deployment.
 
@@ -26,7 +26,7 @@ In authenticated mode, every connecting client must present a valid token. The r
 
 ## Token Types
 
-CLASP supports three token types, each designed for a different scenario. They can all be active simultaneously -- the router dispatches to the correct validator based on the token prefix.
+CLASP supports four token types, each designed for a different scenario. They can all be active at the same time: the router dispatches to the correct validator based on the token prefix. Every type needs the relay's `--auth-port`; without it the relay runs in open mode.
 
 ### CPSK Tokens (`cpsk_`)
 
@@ -34,17 +34,25 @@ Pre-shared key authentication. The simplest token type, designed for user-facing
 
 **Flow:**
 1. Client sends username and password to the auth HTTP endpoint (`POST /auth/register` or `POST /auth/login`).
-2. Server hashes the password with argon2, stores the credential, and returns a `cpsk_` token with scoped permissions.
+2. Server hashes the password with Argon2id, stores the account in the auth database, and returns a `cpsk_` token. Its scopes come from the app config scope templates, with `{userId}` set to the user's id; clients cannot choose them.
 3. Client connects to the router WebSocket with the token in the Hello message.
-4. Router validates the token against the auth database and creates a session with the declared scopes.
+4. Router looks the token up in the relay's in-memory token store and creates a session with the token's scopes.
 
-Guest tokens (`POST /auth/guest`) skip the password step and issue tokens with restricted scopes, useful for read-only dashboards or public displays.
+Guest tokens (`POST /auth/guest`) skip the password step. They get the same scope templates as registered users, with `{userId}` set to the guest's id, so the templates decide what a guest can reach. Without an app config, every token from these endpoints, guest tokens included, grants `read:/**` and `write:/**`.
+
+CPSK tokens live in the memory of the relay that issued them: they are lost when it restarts, and other relays in a cluster do not know them.
 
 **Best for:** Web apps, mobile apps, any scenario where users log in with credentials.
 
+### Signed Tokens (`rtk_`)
+
+When the relay is started with `--token-signing-key` (built with the `caps` feature), the same register, login and guest endpoints issue `rtk_` tokens instead of CPSK tokens. A signed token carries the user id, the scopes and the expiry, signed with Ed25519. Every relay started with the same key accepts it without a shared store, so a client can log in on one pod of a cluster and connect to another. A signed token cannot be revoked; it is valid until it expires. See [Signed tokens for a cluster](../auth/cpsk.md#signed-tokens-for-a-cluster).
+
+**Best for:** Register and login flows on a cluster of relays.
+
 ### Capability Tokens (`cap_`)
 
-Ed25519-signed tokens following the UCAN (User Controlled Authorization Networks) model. These tokens are self-contained -- the router verifies them cryptographically without a database lookup.
+Ed25519-signed tokens following the UCAN (User Controlled Authorization Networks) model. These tokens are self-contained: the router verifies them cryptographically without a database lookup.
 
 **Flow:**
 1. The relay is given the trust anchor's public key (`--trust-anchor`).
@@ -53,7 +61,7 @@ Ed25519-signed tokens following the UCAN (User Controlled Authorization Networks
 4. The router verifies every signature in the chain back to the trust anchor, checks that each link was granted to the key that signed the next, and refuses a grant presented on its own.
 
 **Delegation rules:**
-- Scopes can only be narrowed, never broadened. A token with `write:/lighting/**` can delegate `write:/lighting/zone-1/**` but not `write:/audio/**`.
+- Scopes can only be narrowed, never broadened. A token with `write:/lighting/**` can delegate `write:/lighting/zone-1/**` but not `write:/audio/**`. A token with any scope its parent does not cover is rejected as a whole; the router does not quietly narrow it.
 - Expiration is clamped: a token expires at the earliest expiry in its chain.
 - Actions are not widened: `admin` delegates anything, `write` only `write`, `read` only `read`. A write scope limited to signal types delegates only a subset of them.
 - The subject set by the root token is kept unchanged through the chain.
@@ -66,10 +74,10 @@ Ed25519-signed tokens following the UCAN (User Controlled Authorization Networks
 Registry-backed persistent identity tokens for devices and services. Unlike CPSK tokens (tied to user credentials) and capability tokens (tied to delegation chains), entity tokens represent long-lived identities managed through a REST API.
 
 **Flow:**
-1. The entity registry is enabled on the relay (`--registry-db`).
-2. An admin registers a device via the registry REST API, receiving an `ent_` token.
-3. The device connects with its entity token.
-4. The router validates the token against the registry and checks the entity's status (Active, Inactive, or Revoked).
+1. The entity registry is enabled on the relay (`--registry-db`, with `--auth-port`).
+2. An admin registers the device's public key via the registry REST API.
+3. The device mints an `ent_` token with its private key (`clasp token entity mint --key device.key`) and connects with it.
+4. The router checks the token's signature against the registered key and checks the entity's status (Active, Inactive, or Revoked).
 
 **Lifecycle:** Entities can be deactivated (temporarily denied access) or revoked (permanently denied access) through the registry API without rotating tokens or restarting the router.
 
@@ -77,20 +85,26 @@ Registry-backed persistent identity tokens for devices and services. Unlike CPSK
 
 ## ValidatorChain
 
-The router uses a ValidatorChain to dispatch tokens to the correct validator. All three validators can be active simultaneously. Dispatch is based on the token prefix:
+The router uses a ValidatorChain to dispatch tokens to the correct validator. All four validators can be active at the same time. Dispatch is based on the token prefix:
 
 ```
 Token arrives with Hello message
   │
   ├─ prefix "cpsk_" ──> CpskValidator
-  │                       └─ Lookup in auth database
-  │                       └─ Return scopes from stored credential
+  │                       └─ Lookup in the in-memory token store
+  │                       └─ Return the scopes stored with the token
+  │
+  ├─ prefix "rtk_"  ──> SignedTokenValidator
+  │                       └─ Verify the Ed25519 signature
+  │                       └─ Check expiration
+  │                       └─ Return the scopes in the token
   │
   ├─ prefix "cap_"  ──> CapabilityValidator
   │                       └─ Decode token chain
   │                       └─ Verify each Ed25519 signature
   │                       └─ Check expiration at each level
-  │                       └─ Compute intersection of all scopes
+  │                       └─ Check each token's scopes are covered by its parent's
+  │                       └─ Return the presented token's own scopes
   │
   ├─ prefix "ent_"  ──> EntityValidator
   │                       └─ Lookup in registry database
@@ -111,8 +125,8 @@ Every token carries a list of scopes that define what the session is allowed to 
 | Action | Allows |
 |---|---|
 | `read` | `subscribe`, `get`, receive snapshots |
-| `write` | `set`, `publish`, `emit`, and `get` on the same pattern |
-| `admin` | Everything, plus registry API access, router management |
+| `write` | `set`, `publish`, and `get` on the same pattern |
+| `admin` | Everything `read` and `write` allow, subscriptions included, plus the registry and journal REST APIs |
 
 A `write` scope does not allow subscribing. Declare a `read` scope as well for paths a client should both write and watch; leave it out for write-only paths such as another user's inbox.
 
@@ -137,7 +151,7 @@ Patterns use path-style matching:
 | `write:/lighting/zone-1/*` | Can write and get any param directly under zone-1, but not subscribe to it. Cannot access zone-2. |
 | `write[param]:/mixer/**` | Can SET params under `/mixer/`, but not publish events or streams there. |
 | `write:/chat/room/*/messages` | Can post messages to any chat room. Cannot modify room settings. |
-| `admin:/**` | Full access to everything, including registry API. |
+| `admin:/**` | Can read, subscribe to and write everything. A CPSK token with this scope can also use the registry and journal REST APIs. |
 | `read:/**`, `write:/sensors/my-device/**` | Can read everything, but can only write to own sensor namespace. |
 
 ### Enforcement
@@ -177,11 +191,17 @@ Client                              Router
   │                                    │     - Notify presence
 ```
 
-The session is the unit of authorization. Every subscription and every write operation is checked against the session's scopes. If the token is revoked or expires during the session (relevant for capability and entity tokens), the router terminates the session.
+The session is the unit of authorization. Every subscription and every write operation is checked against the session's scopes, which are fixed when the session starts. The router also checks the token after the connection is open:
+
+- Every token type with an expiry closes its session with ERROR 302 the moment it expires. CPSK and signed tokens expire after `--token-ttl`; a capability token at the earliest expiry in its chain.
+- Every `--token-recheck` seconds (default 15) the router validates each session's token again. A token that now grants different scopes closes the session with ERROR 301. A token that is revoked or unknown, such as a deleted CPSK token or an entity that was deactivated or revoked, closes it with ERROR 300 when two checks in a row say so.
+- Capability and signed tokens cannot be revoked. They stay valid until they expire.
+
+See [CPSK Tokens](../auth/cpsk.md#enable) for the recheck details.
 
 ## Capability Delegation
 
-Capability tokens form a chain of trust from a root authority down to the final holder. Each link in the chain narrows the permissions:
+Capability tokens form a chain of trust from a root authority down to the final holder. Each link in the chain narrows the permissions. Only a grant (a token with an audience) can be delegated, and only by the holder of the audience key; the token a device presents is a bearer token with no audience:
 
 ```
 Trust Anchor (configured on relay)
@@ -191,29 +211,29 @@ Trust Anchor (configured on relay)
   │  Expires: 2027-01-01
   │
   v
-Root Token (held by system admin)
+Root Grant (audience: the system admin's key)
   │
-  │  Signs delegated token
+  │  Admin signs a delegated grant with that key
   │  Scopes: write:/lighting/**     <-- narrowed from admin:/**
   │  Expires: 2026-06-01            <-- clamped from 2027-01-01
   │
   v
-Delegated Token (held by lighting operator)
+Delegated Grant (audience: the lighting operator's key)
   │
-  │  Signs further delegation
+  │  Operator signs a bearer token with that key
   │  Scopes: write:/lighting/zone-1/**   <-- narrowed again
   │  Expires: 2026-03-01                 <-- clamped again
   │
   v
-Device Token (held by lighting fixture)
+Device Token (bearer, no audience; held by lighting fixture)
 ```
 
 The router verifies this chain by:
 
-1. Checking the final signature against the delegating key.
-2. Walking up the chain, verifying each signature.
+1. Checking the final signature against the delegating key, and that the presented token has no audience.
+2. Walking up the chain, verifying each signature and that each link was granted to the key that signed the next token.
 3. Confirming the root is signed by the configured trust anchor.
-4. Computing the intersection of all scopes in the chain (the narrowest wins).
+4. Checking that every token's scopes are covered by its parent's. A token with any scope its parent does not cover is rejected; the session gets the presented token's own scopes.
 5. Using the earliest expiration in the chain.
 6. Checking that the chain depth does not exceed the configured maximum.
 
@@ -227,12 +247,15 @@ App config provides three mechanisms:
 
 ### Write Rules
 
-Server-side validation of write operations beyond scope checks. Write rules can enforce constraints like:
+Server-side validation of write operations beyond scope checks. Write rules compare a write against the session's identity (the subject its token names) and against current state. They can enforce constraints like:
 
-- Only the session that created a resource can modify it (ownership).
-- Values must fall within a valid range.
-- Certain fields are immutable after creation.
-- Write rate is limited per address or per session.
+- Only the owner of a path, named by a path segment or a field in state, can write it.
+- A field in the written value must match the writer's identity.
+- A related state entry must exist before a write is allowed.
+- The written value must contain a given field.
+- Writes under a pattern are rejected unless they match a narrower sub-pattern.
+
+See [Check Types](../reference/app-config-schema.md#check-types) for the full list.
 
 Write rules are evaluated after scope checks and before the state store is updated. A rejected write returns an error to the client.
 
@@ -240,19 +263,15 @@ Write rules are evaluated after scope checks and before the state store is updat
 
 Controls which state entries are included when a client receives a snapshot (on subscribe or late-join sync). Visibility rules can:
 
-- Hide entries created by other users (per-user isolation).
-- Restrict entries to sessions with specific scopes.
-- Filter entries by address pattern beyond what scopes allow.
+- Hide or show entries by address pattern, beyond what scopes allow.
+- Show entries under a user's path only to that user, with an optional public sub-path (per-user isolation).
+- Show entries only while a related state entry exists, such as a presence entry for a room.
 
 This creates data isolation without requiring separate routers. A multi-tenant chat application can use visibility rules to ensure that users in room A never receive messages from room B, even if their token scopes technically cover both.
 
 ### Snapshot Transforms
 
-Modifies state entries before delivery to specific clients. Transforms can:
-
-- Redact sensitive fields (e.g., remove email addresses from user profiles).
-- Summarize data (e.g., replace a full user list with a count).
-- Convert data formats for specific client types.
+Modifies state entries before delivery. A transform removes named fields from map values at matching addresses, for example password hashes or email addresses in user profiles.
 
 Transforms are applied after visibility filtering and before delivery. The state store retains the full data; only the delivered snapshot is modified.
 
@@ -282,11 +301,11 @@ See [E2E Encryption](../auth/e2e-encryption.md) for the full guide.
 | Eavesdropping | TLS encryption on WebSocket and QUIC transports. DTLS on UDP. E2E encryption for content confidentiality even from the router. |
 | Man-in-the-middle | TLS certificate verification. Clients can pin certificates. |
 | Unauthorized access | Token authentication required in authenticated mode. Connections without valid tokens are rejected. |
-| Token forgery | Ed25519 signature verification for capability and entity tokens. HMAC verification for CPSK tokens. |
+| Token forgery | Ed25519 signature verification for signed, capability and entity tokens. A CPSK token is a random 128-bit value that is only valid if the relay issued it and still holds it in memory. |
 | Scope escalation | Per-operation scope checks. A valid token with `read` scopes cannot perform `write` operations. |
-| Replay attacks | Token expiration enforced. Capability tokens include nonces in delegation chains. E2E key exchange messages have nonce-based replay protection. |
+| Replay attacks | Tokens are bearer credentials: whoever holds one can present it until it expires or, for CPSK and entity tokens, is revoked. Keep token lifetimes short and use TLS so tokens cannot be read in transit. The nonce in a capability token makes each signature unique but is not checked against reuse. E2E key exchange messages have nonce-based replay protection. |
 | Federation hijacking | Namespace ownership enforced. A federated peer can only write to its declared namespace prefix. |
-| Resource exhaustion | Configurable session limits (max connections per IP, max subscriptions per session). Rate limiting per client. |
+| Resource exhaustion | A relay-wide session limit (`--max-sessions`), a fixed limit of 1000 subscriptions per session, bounded per-connection outbound queues, and a 16 MiB WebSocket message limit. With `--auth-port`, each session is limited to 30 messages per second, and the auth endpoints are rate-limited per IP. There is no per-IP connection limit. |
 | Data leakage | Snapshot visibility rules and transforms. Sensitive data redacted before delivery. E2E encryption prevents server-side data access. |
 | Compromised router | E2E encryption ensures the router cannot read signal values. Router sees metadata only (addresses, timing, sizes). |
 

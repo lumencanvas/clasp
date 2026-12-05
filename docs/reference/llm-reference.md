@@ -177,10 +177,10 @@ write:/lights/**                # write anything under /lights/ (and get it, but
 read:/sensors/*                 # read one level under /sensors/
 write[param]:/mixer/**          # SET only
 write[event|stream]:/input/**   # PUBLISH events and streams only
-admin:/**                       # full access
+admin:/**                       # everything: write, GET and subscribe
 ```
 
-Hierarchy: `admin` > `write` > `read`. `write` implies `read` on same paths.
+`admin` covers `write` and `read`, including SUBSCRIBE. `write` allows SET, PUBLISH and GET on its paths but not SUBSCRIBE; add a `read` scope to subscribe.
 
 ## Connection Patterns
 
@@ -193,8 +193,7 @@ import { ClaspBuilder, Clasp } from '@clasp-to/core';
 const client = await new ClaspBuilder('ws://localhost:7330')
   .withName('My App')
   .withToken('cpsk_...')
-  .withReconnect(true)
-  .withReconnectInterval(5000)
+  .withReconnect(true, 5000)   // enabled, interval in ms
   .withFeatures(['lighting', 'audio'])
   .connect();
 
@@ -204,7 +203,7 @@ const client2 = await Clasp.builder('ws://localhost:7330')
   .connect();
 ```
 
-Builder methods: `withName(s)`, `withToken(s)`, `withReconnect(bool)`, `withReconnectInterval(ms)`, `withFeatures(string[])`, `connect()`.
+Builder methods: `withName(s)`, `withToken(s)`, `withReconnect(bool, intervalMs?)`, `withFeatures(string[])`, `connect()`.
 
 Aliases: `name()`, `token()`, `reconnect()`, `reconnectInterval()`, `features()`.
 
@@ -362,9 +361,9 @@ client.bundle(vec![
 | sACN | Universe 2, Ch 50 | `/sacn/2/50` | channel -> Param (0-255) | `clasp bridge -b sacn -o 'universes=[2]'` |
 | HTTP | `PUT /api/lights/on` | `/http/lights/on` | GET -> cached value, PUT -> Set, POST -> Event | `clasp bridge -b http -a 0.0.0.0:3000` |
 | WebSocket | `{"address","value"}` | the given address | JSON -> Param | `clasp bridge -b websocket -a 0.0.0.0:8080` |
-| Socket.IO | event name | `/socketio/...` | event -> Event | `clasp bridge -b socketio -a URL` |
+| Socket.IO | event name | `/socketio/{event}` | event -> Param (SET) | `clasp bridge -b socketio -a URL` |
 
-Namespace prefix is configurable (e.g., `--osc-namespace /osc`).
+The `clasp bridge` namespaces are fixed: `/osc`, `/midi`, `/mqtt`, `/artnet`, `/dmx`, `/sacn`, `/http`, `/ws` and `/socketio`. The relay's embedded MQTT and OSC servers are separate and take `--mqtt-namespace` and `--osc-namespace` (defaults `/mqtt` and `/osc`).
 
 ## Auth System
 
@@ -496,16 +495,17 @@ session.enable_encryption().await?;
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `name` | String | `"CLASP Router"` | Router display name |
-| `features` | Vec<String> | `[]` | Feature tags |
-| `max_sessions` | usize | `256` | Max concurrent clients |
-| `session_timeout` | u64 | `30` | Inactivity timeout (seconds) |
+| `name` | String | `"Clasp Router"` | Router display name |
+| `features` | Vec<String> | `param`, `event`, `stream`, `timeline`, `gesture` | Feature tags sent in WELCOME |
+| `max_sessions` | usize | `100` | Max concurrent clients |
+| `session_timeout` | u64 | `300` | Idle timeout (seconds). A session with no traffic either way this long is sent a PING (and a WebSocket ping); if nothing comes back by the next sweep it is closed with ERROR 502. `0` disables it |
 | `security_mode` | SecurityMode | `Open` | `Open` or `Authenticated` |
-| `max_subscriptions_per_session` | usize | `0` | Per-session sub limit (0 = unlimited) |
-| `gesture_coalescing` | bool | `false` | Coalesce rapid gesture updates |
+| `max_subscriptions_per_session` | usize | `1000` | Not read; the router allows 1000 subscriptions per session and answers ERROR 429 past that |
+| `gesture_coalescing` | bool | `true` | Coalesce rapid gesture updates |
 | `gesture_coalesce_interval_ms` | u64 | `16` | Min interval between coalesced dispatches |
-| `max_messages_per_second` | u32 | `0` | Per-session rate limit (0 = unlimited) |
-| `rate_limiting_enabled` | bool | `false` | Enable rate limiting |
+| `max_messages_per_second` | u32 | `1000` | Per-session rate limit (0 = unlimited) |
+| `rate_limiting_enabled` | bool | `true` | Enable rate limiting |
+| `state_config` | RouterStateConfig | 1 hour param TTL | State store limits and TTLs |
 
 ### SecurityMode
 
@@ -602,18 +602,14 @@ const devices = await discover({ timeout: 3000 });
 
 | Command | Description | Key Flags |
 |---------|-------------|-----------|
-| `clasp server` | Start router | `-p` protocol, `-P` port, `-b` bind |
-| `clasp pub <ADDR> <VAL>` | Publish value | `-s` server URL |
-| `clasp sub [PATTERN]` | Subscribe | `-s` server URL |
-| `clasp osc` | OSC bridge | `-p` port (default 9000) |
-| `clasp midi` | MIDI bridge | |
-| `clasp mqtt` | MQTT bridge | `-H` host, `-p` port |
-| `clasp artnet` | Art-Net bridge | |
-| `clasp dmx` | DMX bridge | |
-| `clasp sacn` | sACN bridge | |
-| `clasp http` | HTTP bridge | `-b` bind, `--base-path` |
-| `clasp websocket` | WebSocket bridge | `-m` mode (server/client) |
-| `clasp bridge` | Generic bridge | `-b` type, `-o` key=value opts |
+| `clasp server` | Debug listener, not a router (prints traffic). Use `clasp-relay` for a router | `-p` protocol (default quic), `-P` port, `-b` bind |
+| `clasp pub <ADDR> <VAL>` | Send a SET (or an event with `--event`); VAL is JSON, else a string | `-s` server URL (default `ws://localhost:7330`, env `CLASP_ROUTER`), `--token` (env `CLASP_TOKEN`) |
+| `clasp sub <PATTERN>` | Print `ADDRESS VALUE` per update until Ctrl-C | `-s` server URL, `--token` |
+| `clasp osc` | Print OSC messages received (does not connect to a router) | `-p` port (default 9000) |
+| `clasp mqtt` | Print MQTT messages received (does not connect to a router) | `-H` host, `-p` port, `--client-id` |
+| `clasp http` | Debug HTTP server (does not connect to a router) | `-b` bind, `--base-path` |
+| `clasp websocket` | Debug WebSocket endpoint (does not connect to a router) | `-m` mode (server/client) |
+| `clasp bridge` | Run a protocol bridge against a router (osc, midi, artnet, sacn, dmx, mqtt, websocket, http, socketio) | `-b` protocol, `-a` addr, `-r` router, `--token`, `-o` key=value opts |
 | `clasp key generate` | Ed25519 keypair | `-o` output file |
 | `clasp key show <PATH>` | Show public key | `--format` hex/did |
 | `clasp token create` | CPSK token | `-s` scopes, `-e` expires |
@@ -645,32 +641,44 @@ Global flags: `-c` config file, `-l` log level, `--json-logs`.
 ### Frame Format
 
 ```
-Byte 0: Magic (0x53 = 'S')
-Byte 1: Version (0x01)
-Byte 2: Flags / Message Type
-Byte 3: Payload Length (low byte)
-Bytes 4+: Payload
+Offset  Size   Field
+0       1      Magic byte (0x53 = 'S')
+1       1      Flags: bits 7-6 QoS (00 Fire, 01 Confirm, 10 Commit),
+               bit 5 timestamp present, bit 4 encrypted, bit 3 compressed,
+               bits 2-0 encoding version (0 = MessagePack legacy, 1 = binary)
+2       2      Payload length (big-endian u16)
+[4]     [8]    Timestamp (only if flag bit 5 is set, u64 microseconds)
+4/12    N      Payload (binary-encoded message)
 ```
 
-Header: 4 bytes. Max payload: 1024 bytes default (configurable).
+Header: 4 bytes, or 12 with a timestamp. Max payload: 65535 bytes (u16). Strings are a big-endian u16 length followed by UTF-8 bytes.
 
 ### Message Type Codes
 
-| Code | Name | Description |
-|------|------|-------------|
-| `0x01` | HELLO | Client handshake (name, features, token) |
-| `0x02` | WELCOME | Server response (session ID, config) |
-| `0x10` | SNAPSHOT | Full state dump for late joiners |
-| `0x21` | SET | Set state at address |
-| `0x22` | GET | Request state |
-| `0x23` | VALUE | Response to GET |
-| `0x31` | SUBSCRIBE | Subscribe to pattern |
-| `0x32` | UNSUBSCRIBE | Remove subscription |
-| `0x41` | EMIT | Fire-and-forget event |
-| `0x42` | STREAM | High-rate continuous data |
-| `0x43` | GESTURE | Phased interaction signal |
-| `0x44` | TIMELINE | Keyframe animation |
-| `0x50` | BUNDLE | Atomic message group |
+| Code | Name | Direction | Description |
+|------|------|-----------|-------------|
+| `0x01` | HELLO | C -> S | Client handshake (version, name, features, token) |
+| `0x02` | WELCOME | S -> C | Handshake reply (session ID, server name, features, server time) |
+| `0x03` | ANNOUNCE | S -> C | Signal namespace advertisement |
+| `0x04` | FEDERATION_SYNC | S <-> S | Router-to-router federation sync |
+| `0x10` | SUBSCRIBE | C -> S | Subscribe to a pattern (options include `resume`) |
+| `0x11` | UNSUBSCRIBE | C -> S | Remove a subscription |
+| `0x20` | PUBLISH | both | Event, stream, gesture or timeline data |
+| `0x21` | SET | C -> S | Set a param value |
+| `0x22` | GET | C -> S | Request a param value |
+| `0x23` | SNAPSHOT | S -> C | Current state for a subscription's matching params |
+| `0x24` | REPLAY | C -> S | Request a journal replay |
+| `0x25` | LOGGED | S -> C | Event with its log sequence, for resumable subscriptions |
+| `0x30` | BUNDLE | C -> S | Group of messages applied together |
+| `0x40` | SYNC | S -> C | Clock synchronization |
+| `0x41` | PING | both | Keepalive request |
+| `0x42` | PONG | both | Keepalive response |
+| `0x50` | ACK | S -> C | Acknowledgment (SET, and the end of a resumable catch-up) |
+| `0x51` | ERROR | S -> C | Error with code, message, optional address |
+| `0x60` | QUERY | C -> S | Signal introspection query |
+| `0x61` | RESULT | S -> C | Query response |
+
+Events, streams, gestures and timelines are all PUBLISH (0x20); the signal type is in the PUBLISH flags.
 
 ### Value Type Codes
 
@@ -678,22 +686,26 @@ Header: 4 bytes. Max payload: 1024 bytes default (configurable).
 |------|------|------|
 | `0x00` | Null | 0 bytes |
 | `0x01` | Bool | 1 byte |
+| `0x02` | I8 | 1 byte |
+| `0x03` | I16 | 2 bytes (big-endian) |
 | `0x04` | I32 | 4 bytes (big-endian) |
 | `0x05` | I64 | 8 bytes (big-endian) |
 | `0x06` | F32 | 4 bytes (big-endian) |
 | `0x07` | F64 | 8 bytes (big-endian) |
-| `0x08` | String | length-prefixed |
-| `0x09` | Bytes | length-prefixed |
-| `0x0A` | Array | nested values |
-| `0x0B` | Map | key-value pairs |
+| `0x08` | String | u16 length + UTF-8 |
+| `0x09` | Bytes | u16 length + raw bytes |
+| `0x0A` | Array | u16 count + typed values |
+| `0x0B` | Map | u16 count + (string key + typed value) |
 
 ### Connection Handshake
 
 1. Client sends `HELLO` (name, features, optional token)
-2. Server validates token (if auth enabled)
-3. Server sends `WELCOME` (session ID, router config)
-4. Server sends `SNAPSHOT` (current state for all subscribed addresses)
+2. Server validates the token (if auth is enabled); on failure it sends `ERROR` and closes
+3. Server sends `WELCOME` (session ID, server name, features, server time). The `resume` feature bit (0x02) means the router has an event log.
+4. For each `SUBSCRIBE`, the server sends a `SNAPSHOT` of the matching params, if there are any. A plain SUBSCRIBE is not acknowledged.
 5. Normal message exchange begins
+
+See [Wire Protocol](protocol-spec.md) for the full message layouts.
 
 ## Rust Crates Map
 
@@ -796,8 +808,7 @@ client.bundle([
 ```javascript
 const client = await new ClaspBuilder('ws://localhost:7330')
   .withName('Resilient App')
-  .withReconnect(true)
-  .withReconnectInterval(3000)
+  .withReconnect(true, 3000)
   .connect();
 
 client.onReconnect(() => {

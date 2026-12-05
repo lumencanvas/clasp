@@ -66,6 +66,7 @@ async def main():
 - `close()` - Close connection
 - `subscribe(pattern, callback)` - Subscribe to address pattern
 - `on(pattern)` - Decorator for subscriptions
+- `subscribe_resumable(pattern, callback, after=None)` - Subscribe with a replay cursor on a relay started with `--replay-pattern`; returns a `ResumableSubscription` with `cursor()` and `unsubscribe()`. Save `cursor()` and pass it as `after` to resume.
 - `set(address, value, ttl=None)` - Set parameter value (optional TTL in microseconds)
 - `get(address)` - Get parameter value
 - `emit(address, payload)` - Emit event
@@ -82,7 +83,7 @@ async def main():
 ### Callbacks
 
 - `on_connect(callback)` - Register connect callback
-- `on_disconnect(callback)` - Register disconnect callback
+- `on_disconnect(callback)` - Register disconnect callback; it is called with the reason (`def cb(reason)`)
 - `on_error(callback)` - Register error callback
 
 ## Address Patterns

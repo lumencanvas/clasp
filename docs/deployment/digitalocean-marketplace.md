@@ -34,6 +34,8 @@ The setup script walks you through profile selection, domain configuration, and 
 | **Full** | Standard + MQTT + OSC + journal + rules + metrics + entity registry + capability tokens |
 | **Minimal** | WebSocket only, no TLS, no auth (dev or behind another proxy) |
 
+In the Full profile auth is on, so MQTT clients must send a CLASP token as their MQTT password and are held to its scopes; anonymous MQTT clients are refused. The OSC port has no authentication: anyone who can reach UDP 8000 can read and write the OSC namespace.
+
 ## Configuration Sections
 
 After picking a profile, the setup script walks through these sections. Every question has a default, so you can press Enter through for a working deployment.
@@ -56,6 +58,7 @@ The Droplet image includes:
 - Caddy 2 reverse proxy (pre-pulled)
 - `clasp-setup` interactive setup script
 - UFW firewall (SSH, HTTP/S, MQTT, OSC enabled)
+- Host tuning for many connections: `/etc/sysctl.d/99-clasp.conf` (listen backlog, socket buffer caps) and a raised `nofile` limit in the generated Compose file. See [Scaling and Tuning](scaling.md)
 
 ## Ports
 

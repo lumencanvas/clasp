@@ -20,7 +20,7 @@ CLASP uses 5 signal types instead of generic messages. Each type has distinct se
 
 ## Param
 
-A param represents a stateful value that persists across sessions. Every write increments a monotonic revision counter, and the router tracks the writer's session ID and a microsecond timestamp. When a new client subscribes to a param's address, it receives a SNAPSHOT of the current value immediately -- no state is missed.
+A param represents a stateful value that persists across sessions. Every write increases a monotonic revision (by 1 on a single relay; in a cluster it follows a hybrid clock, see [State Management](./state.md)), and the router tracks the writer's session ID and a microsecond timestamp. When a new client subscribes to a param's address, it receives a SNAPSHOT of the current value immediately, so no state is missed.
 
 Conflict resolution strategies (LWW, max, min, lock, merge) apply to params. See [State Management](./state.md) for details.
 
@@ -56,7 +56,7 @@ async def on_brightness(value, meta):
 
 ## Event
 
-An event is an ephemeral trigger that is not stored. Subscribers receive events in real time, but late joiners do not receive past events. Use events for things that happen once and do not have a "current value."
+An event is a trigger with no current value. By default it is not stored: subscribers receive events in real time, and late joiners do not receive past events. A relay started with `--replay-pattern` logs the events on matching addresses for a while, and a resumable subscription gets the logged events it missed; see [Event Replay](./replay.md). Use events for things that happen once and do not have a "current value."
 
 **JavaScript:**
 
@@ -269,7 +269,7 @@ Every signal has a default Quality of Service level. You can override QoS per-me
 ## Choosing a Signal Type
 
 - **Need the current value later?** Use **Param**. Late joiners receive a snapshot. Conflict resolution applies.
-- **One-shot trigger?** Use **Event**. No state stored. Delivered to current subscribers only.
+- **One-shot trigger?** Use **Event**. No state stored. Delivered to current subscribers, unless the relay logs the address for [replay](./replay.md).
 - **High-rate continuous data?** Use **Stream**. Best-effort delivery, no storage, supports downsampling.
 - **User input with phases?** Use **Gesture**. Tracks start/move/end/cancel lifecycle.
 - **Timed automation?** Use **Timeline**. Keyframes with easing, exactly-once delivery.

@@ -17,7 +17,7 @@ Addresses follow the pattern `/namespace/category/instance/property`. There is n
 /sensors/temperature
 /chat/room/lobby/messages
 /lumen/scene/0/layer/3/opacity
-/midi/launchpad/cc/74
+/midi/launchpad/ch/0/cc/74
 ```
 
 Rules:
@@ -104,8 +104,8 @@ There are no enforced namespacing rules, but the following conventions help avoi
 |--------|--------|---------|
 | MQTT | `/mqtt/` | `/mqtt/sensors/temperature` |
 | OSC | `/osc/` | `/osc/1/fader1` |
-| MIDI | `/midi/` | `/midi/launchpad/note/60` |
-| Art-Net | `/artnet/` | `/artnet/universe/0/channel/1` |
+| MIDI | `/midi/` | `/midi/default/ch/0/cc/74` (`/midi/{device}/ch/{channel}/cc/{number}`; channel is 0-based, and `clasp bridge` uses the device segment `default`) |
+| Art-Net | `/artnet/` | `/artnet/0/1` (`/artnet/{universe}/{channel}`; channel is 1-based) |
 
 **Application data** uses any namespace that does not collide with bridge prefixes. Common patterns:
 

@@ -80,38 +80,43 @@ if let Some((flags, payload_len)) = decode_header(&buf[..data]) {
 All CLASP frames share a compact binary header:
 
 ```
-Byte 0: Magic (0x53 = 'S')
-Byte 1: Version (0x01)
-Byte 2: Flags / Message Type
-Byte 3: Payload Length (low byte)
-Bytes 4+: Payload
+Byte 0:    Magic (0x53 = 'S')
+Byte 1:    Flags (clasp-embedded always writes 0x01: Fire QoS, no timestamp, binary encoding version 1)
+Bytes 2-3: Payload length (big-endian u16)
+Bytes 4+:  Payload (starts with the message type code)
 ```
 
 | Field | Size | Value |
 |---|---|---|
 | Magic | 1 byte | `0x53` |
-| Version | 1 byte | `0x01` |
-| Flags | 1 byte | Message type code (bit 4 = `has_ttl`; when set, a 4-byte TTL field follows the payload length) |
-| Payload length | 1 byte | 0--255 (extended framing for larger payloads) |
+| Flags | 1 byte | Bits 7-6 QoS, bit 5 timestamp present, bit 4 encrypted, bit 3 compressed, bits 2-0 encoding version. `clasp-embedded` writes `0x01` |
+| Payload length | 2 bytes | Big-endian u16 |
 
-Header size is 4 bytes. Maximum payload is 1024 bytes by default (configurable).
+Header size is 4 bytes. The wire format allows payloads up to 65535 bytes; `clasp-embedded` limits them to `MAX_PAYLOAD` (1024 bytes) to fit small devices. This is the same frame as the full protocol; see [Wire Protocol](../reference/protocol-spec.md).
 
 ### Message Type Codes
+
+The message type is the first byte of the payload. These are the codes `clasp-embedded` defines:
 
 | Code | Name | Description |
 |---|---|---|
 | `0x01` | HELLO | Connection handshake |
 | `0x02` | WELCOME | Handshake response |
+| `0x03` | ANNOUNCE | Signal namespace advertisement |
+| `0x10` | SUBSCRIBE | Subscribe to a pattern |
+| `0x11` | UNSUBSCRIBE | Remove a subscription |
+| `0x20` | PUBLISH | Event, stream, gesture or timeline data |
 | `0x21` | SET | Set state at an address |
 | `0x22` | GET | Request state at an address |
-| `0x23` | VALUE | Response to GET |
-| `0x31` | SUBSCRIBE | Subscribe to a pattern |
-| `0x32` | UNSUBSCRIBE | Remove a subscription |
-| `0x41` | EMIT | Fire-and-forget event |
-| `0x42` | STREAM | High-rate continuous data |
-| `0x43` | GESTURE | Phased interaction signal |
-| `0x44` | TIMELINE | Keyframe animation |
-| `0x50` | BUNDLE | Atomic message group |
+| `0x23` | SNAPSHOT | Current state of matching params (also the reply to GET) |
+| `0x30` | BUNDLE | Group of messages |
+| `0x40` | SYNC | Clock synchronization |
+| `0x41` | PING | Keepalive request |
+| `0x42` | PONG | Keepalive response |
+| `0x50` | ACK | Acknowledgment |
+| `0x51` | ERROR | Error response |
+| `0x60` | QUERY | Signal introspection query |
+| `0x61` | RESULT | Query response |
 
 ## Value Types
 

@@ -6,7 +6,7 @@ order: 4
 
 # Docker Deployment
 
-The relay ships with a Dockerfile in `deploy/relay/` that builds from published crates on crates.io. Build once, deploy anywhere.
+The relay ships with a Dockerfile in `deploy/relay/` that builds the relay from the crates published on crates.io, not from the repository source.
 
 ## Building
 
@@ -17,19 +17,18 @@ cd deploy/relay
 docker build -t clasp-relay .
 ```
 
-With specific features:
+The Dockerfile always builds with `--features full`; there is no build argument to choose features. It needs a Rust 1.88 or later builder image, because `full` includes `presence-redis` and the `redis` crate requires Rust 1.88.
+
+**Building a version that is not on crates.io yet.** The Dockerfile removes the `[patch.crates-io]` section that points `deploy/relay` at the repository's crates, so it can only build a relay whose crates are already published. For unreleased source, such as the cluster and event replay features before their crates are published, build the binary from the repository with Cargo and copy it into a runtime image:
 
 ```bash
-docker build --build-arg FEATURES=journal,rules -t clasp-relay .
+cd deploy/relay
+cargo build --release --features full
+# then copy target/release/clasp-relay into an image based on debian:bookworm-slim,
+# the same runtime stage the Dockerfile uses
 ```
 
-With all features:
-
-```bash
-docker build --build-arg FEATURES=full -t clasp-relay .
-```
-
-The `FEATURES` build arg maps directly to Cargo feature flags. If omitted, only the default features (websocket, rendezvous) are compiled.
+The image's default command is `--ws-port 7330 --health-port 7360 --name relay.clasp.chat`, with a health check on `http://localhost:7360/healthz`. Arguments given to `docker run` replace that command, so pass `--health-port 7360` yourself if you keep the built-in health check.
 
 ## Running
 
@@ -45,8 +44,11 @@ docker run -p 7330:7330 clasp-relay
 docker run \
   -p 7330:7330 \
   -p 7350:7350 \
-  clasp-relay --auth-port 7350
+  -v ./config:/config:ro \
+  clasp-relay --auth-port 7350 --app-config /config/app.json
 ```
+
+Give `--auth-port` an app config whose `scopes` templates fit your application. Without scope templates every token the auth endpoints issue, guest tokens included, grants `read:/**` and `write:/**`. The image copies `deploy/relay/config/chat.json` to `/etc/clasp/`, and the relay picks up a single JSON file there automatically when `--app-config` is not given.
 
 **With persistence:**
 
@@ -114,18 +116,14 @@ docker run \
 
 ## Health Checks
 
-Add a health check that probes the WebSocket port. A successful TCP connection indicates the relay is accepting clients.
+Start the relay with `--health-port` and probe `/healthz` (the process is up) or `/readyz` (it accepts clients; it turns not ready during shutdown):
 
 ```dockerfile
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD nc -z localhost 7330 || exit 1
+  CMD curl -sf http://localhost:7360/healthz || exit 1
 ```
 
-If the auth HTTP server is enabled, you can also probe that port:
-
-```bash
-curl -sf http://localhost:7350/health || exit 1
-```
+The auth HTTP server has no health endpoint.
 
 ## Docker Compose
 
@@ -137,8 +135,6 @@ services:
     image: clasp-relay
     build:
       context: deploy/relay
-      args:
-        FEATURES: "full"
     ports:
       - "7330:7330"
       - "7350:7350"
@@ -146,8 +142,8 @@ services:
       RUST_LOG: "info"
       LOG_FORMAT: "json"
     command: >
-      clasp-relay
-        --auth-port 7350
+      --auth-port 7350
+        --health-port 7360
         --auth-db /data/relay-auth.db
         --admin-token /secrets/admin.token
         --cors-origin https://app.yourdomain.com
@@ -165,8 +161,10 @@ services:
       - ./certs:/certs:ro
       - ./secrets:/secrets:ro
     restart: unless-stopped
+    ulimits:
+      nofile: { soft: 1048576, hard: 1048576 }
     healthcheck:
-      test: ["CMD", "nc", "-z", "localhost", "7330"]
+      test: ["CMD", "curl", "-sf", "http://localhost:7360/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

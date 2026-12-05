@@ -10,6 +10,7 @@ Pre-built DigitalOcean Droplet image with the CLASP relay server, Caddy reverse 
 - Caddy 2 container image (pre-pulled)
 - `clasp-setup` interactive configuration script
 - UFW firewall (SSH, HTTP/S, MQTT, OSC)
+- Host network tuning in `/etc/sysctl.d/99-clasp.conf` (`net.core.somaxconn`, socket buffer caps); the generated Compose file raises the relay's `nofile` limit
 
 ## First-boot experience
 
@@ -44,6 +45,8 @@ The script generates `/opt/clasp/docker-compose.yml` and `/opt/clasp/Caddyfile`,
 | **Standard** | WebSocket + Caddy TLS + auth + persistence |
 | **Full** | Standard + MQTT bridge + OSC bridge + rules engine + metrics |
 | **Minimal** | WebSocket only, no TLS (testing or behind another proxy) |
+
+With auth on, MQTT clients must send a CLASP token as their MQTT password and are held to its scopes; anonymous MQTT clients are refused. OSC has no authentication.
 
 ## Building the image
 

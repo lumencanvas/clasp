@@ -25,13 +25,22 @@ async fn main() -> anyhow::Result<()> {
     let value = client.get("/lights/front/brightness").await?;
     println!("Brightness: {:?}", value);
 
-    // Subscribe to changes
-    let _unsub = client.subscribe("/lights/*", |value, addr| {
+    // Subscribe to changes; returns a subscription id for unsubscribe()
+    let sub_id = client.subscribe("/lights/*", |value, addr| {
         println!("{} = {:?}", addr, value);
     }).await?;
+    client.unsubscribe(sub_id).await?;
+
+    // Resumable subscription: on a relay started with --replay-pattern,
+    // logged events missed while disconnected are replayed on resubscribe.
+    // None starts from now, Some(0) replays everything the relay holds.
+    let chat = client.subscribe_resumable("/chat/**", None, |value, addr| {
+        println!("{} = {:?}", addr, value);
+    }).await?;
+    let cursor: Option<u64> = client.cursor(chat); // save to resume later
 
     // Close connection
-    client.close().await?;
+    client.close().await;
     Ok(())
 }
 ```
@@ -39,7 +48,8 @@ async fn main() -> anyhow::Result<()> {
 ## Features
 
 - Async/await API with Tokio
-- WebSocket transport with automatic reconnection
+- WebSocket transport with automatic reconnection: wrap the client in an `Arc` and call `start_reconnect_loop()`; `.reconnect(true)` alone does not reconnect
+- Resumable subscriptions (`subscribe_resumable`, `cursor`) for event replay
 - Time synchronization with server
 - Pattern-based subscriptions with wildcards
 - P2P WebRTC connections with data transfer (requires `p2p` feature)

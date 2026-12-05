@@ -44,7 +44,7 @@ Bit 2-0:  Encoding version (0=MessagePack legacy, 1+=binary)
 
 ## Message Types
 
-19 message types organized by function:
+20 message types organized by function:
 
 | Code | Name | Direction | Default QoS | Description |
 |------|------|-----------|-------------|-------------|
@@ -59,7 +59,7 @@ Bit 2-0:  Encoding version (0=MessagePack legacy, 1+=binary)
 | `0x22` | Get | C -> S | Fire | Request current value |
 | `0x23` | Snapshot | S -> C | Fire | Bulk state delivery |
 | `0x24` | Replay | C -> S | Confirm | Request journal replay |
-| `0x25` | Logged | S -> C | Confirm | Event with its log sequence, for a resumable subscription ([Event Replay](#event-replay)) |
+| `0x25` | Logged | S -> C | Fire | Event with its log sequence, for a resumable subscription ([Event Replay](#event-replay)) |
 | `0x30` | Bundle | C -> S | Commit | Atomic message group |
 | `0x40` | Sync | S -> C | Fire | Clock synchronization |
 | `0x41` | Ping | bidirectional | Fire | Keepalive request |
@@ -95,7 +95,7 @@ In the Rust SDK, `Value::Int(i64)` maps to type code `0x05` (i64) on encode. Dec
 | Level | Code | Behavior |
 |-------|------|----------|
 | Fire | `0` | Best-effort delivery. No ACK. Suitable for high-rate streams. |
-| Confirm | `1` | At-least-once delivery. Server sends ACK on receipt. Used for Set, Subscribe, and Events. |
+| Confirm | `1` | At-least-once delivery. Used for Set, Subscribe, and Events. The router acknowledges a SET with an ACK; it does not acknowledge a SUBSCRIBE (see [Connection Handshake](#connection-handshake)). |
 | Commit | `2` | Exactly-once, ordered delivery. Server sends ACK with ordering guarantees. Used for Bundles and Timelines. |
 
 Default QoS by signal type:
@@ -130,20 +130,19 @@ Client                          Server
   |     name, features, time) ----|
   |                                |
   |--- Subscribe (pattern) ------>|
-  |--- Subscribe (pattern) ------>|
-  |                                |
   |<--- Snapshot (params[]) ------|
   |                                |
-  |<--- Ack (subscription) ------|
-  |<--- Ack (subscription) ------|
+  |--- Subscribe (pattern) ------>|
+  |<--- Snapshot (params[]) ------|
   |                                |
 ```
 
 1. Client sends **Hello** with protocol version, client name, requested feature flags, and optional auth token.
 2. Server responds with **Welcome** containing server version, assigned session ID, server name, supported features, and current server time (microseconds).
 3. Client sends **Subscribe** messages for address patterns of interest.
-4. Server sends a **Snapshot** containing current state for all matched parameters.
-5. Server sends **Ack** for each subscription.
+4. For each subscription, the server sends a **Snapshot** containing the current state of the parameters it matches, if there are any.
+
+The server does not acknowledge a plain SUBSCRIBE. A rejected subscription gets an **Error** (301 for missing read scope, 202 for an invalid pattern, 429 at the subscription limit). The only ACK for a subscription is the one that ends a resumable subscription's catch-up (see [Event Replay](#event-replay)).
 
 If the Hello includes a token that fails validation, the server sends an **Error** message and closes the connection.
 
@@ -173,7 +172,7 @@ Feature flags bitmask: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x
 [token:string]        (optional server-assigned token)
 ```
 
-Feature flags use the HELLO bits, plus `resume(0x02)`: the router has an event log and accepts the SUBSCRIBE `resume` option.
+Feature flags: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x10)`, `timeline(0x08)`, and `resume(0x02)`: the router has an event log and accepts the SUBSCRIBE `resume` option. WELCOME does not carry the `federation(0x04)` bit.
 
 ### Set (0x21)
 
@@ -345,7 +344,7 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 | 500 | `InternalError` | Unexpected server error (bug or resource exhaustion) |
 | 501 | `ServiceUnavailable` | Server is shutting down or temporarily unable to process requests |
 | 502 | `Timeout` | Server-side operation timed out (e.g., federation sync, lock acquisition) |
-| 503 | (none) | The router closes the connection of a resumable subscriber that fell behind or whose replay could not be read; reconnect and resume. A publisher gets it when a logged event could not be stored. |
+| 503 | (none) | Sent in several cases; read the message. A notice that messages to this client are being dropped because its outbound queue is full ("Buffer overflow", the connection stays open). The reason sent before the router disconnects a client that keeps falling behind on Events ("too many events dropped"). With an event log: the router closes the connection of a resumable subscriber that fell behind or whose replay could not be read ("Reconnect to resume"), and a publisher in a cluster gets it when a logged event could not be stored. |
 
 ### Handling Errors
 
@@ -379,7 +378,7 @@ A router with an event log (relay `--replay-pattern`) numbers the Events publish
 2. The client sends SUBSCRIBE with `resume` set: `0` for everything the log holds, the largest u64 (`0xFFFFFFFFFFFFFFFF`) to start from now, or the last sequence it saw.
 3. If the cursor is older than the log, the router sends ERROR 410 (address = pattern, correlation_id = subscription id).
 4. The router sends the logged events after the cursor that match the pattern and the new connection may read, as LOGGED, in sequence order, then an ACK with the log position (see Ack). Live events that arrive during the replay are held and sent after it, in order.
-5. From then on, logged events for the subscription arrive as LOGGED. Other events, and every event for subscriptions without `resume`, arrive as PUBLISH.
+5. From then on, logged events for the subscription arrive as LOGGED. Delivery is per session, not per subscription: when any resumable subscription of the session matches a logged event, the session gets one LOGGED frame, and that frame also stands for the event on the session's plain subscriptions to the same address. A client must hand LOGGED to every matching subscription. A session with no matching resumable subscription gets the event as PUBLISH, as do events that are not logged.
 
 The client keeps the highest sequence per subscription (from LOGGED and from the ACK), drops LOGGED at or below it, and sends it as `resume` when it subscribes again.
 

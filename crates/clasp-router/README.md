@@ -17,10 +17,19 @@ Message router and server for CLASP (Creative Low-Latency Application Streaming 
 
 ```toml
 [dependencies]
-clasp-router = "3.5"
+clasp-router = "4.5"
 
 # Optional: Enable protocol adapters
-clasp-router = { version = "3.5", features = ["mqtt-server", "osc-server"] }
+clasp-router = { version = "4.5", features = ["mqtt-server", "osc-server"] }
+```
+
+The cluster features (`nats`, `defra-state`), event replay, token recheck and
+the idle-session behavior described below are newer than clasp-router 4.5.0 on
+crates.io. Until the next release, take the crate from the repository:
+
+```toml
+[dependencies]
+clasp-router = { git = "https://github.com/lumencanvas/clasp" }
 ```
 
 ## Feature Flags
@@ -31,12 +40,16 @@ clasp-router = { version = "3.5", features = ["mqtt-server", "osc-server"] }
 | `quic` | QUIC transport with built-in TLS |
 | `tcp` | Raw TCP transport |
 | `mqtt-server` | Accept MQTT clients directly |
+| `mqtts` | MQTT over TLS (includes `mqtt-server`) |
 | `osc-server` | Accept OSC clients via UDP |
 | `journal` | State persistence and replay via `clasp-journal` |
 | `rules` | Server-side automation via `clasp-rules` |
 | `federation` | Accept inbound federation peers |
 | `metrics` | Prometheus-compatible instrumentation via `metrics` crate |
-| `full` | All features enabled |
+| `nats` | Cross-pod signal bus over NATS, and the JetStream event log |
+| `defra-state` | Durable parameter state in DefraDB |
+| `wasm` | Client-only WASM build |
+| `full` | `websocket`, `quic`, `tcp`, `mqtt-server` and `osc-server`; not the other features |
 
 ## Basic Usage
 
@@ -52,11 +65,9 @@ async fn main() -> anyhow::Result<()> {
         session_timeout: 60,
         features: vec!["param".into(), "event".into()],
         security_mode: SecurityMode::Open,
-        max_subscriptions_per_session: 100,
-        gesture_coalescing: true,
-        gesture_coalesce_interval_ms: 16,
         max_messages_per_second: 1000,
         rate_limiting_enabled: true,
+        ..Default::default()
     });
 
     // Serve on WebSocket
@@ -150,11 +161,11 @@ let osc_config = OscServerConfig {
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `name` | String | "CLASP Router" | Server name shown to clients |
-| `max_sessions` | usize | 1000 | Maximum concurrent connections |
+| `name` | String | "Clasp Router" | Server name shown to clients |
+| `max_sessions` | usize | 100 | Maximum concurrent connections |
 | `session_timeout` | u64 | 300 | Idle time in seconds before the router checks a session is alive (0 = never). See [Idle sessions](#idle-sessions) |
 | `security_mode` | SecurityMode | Open | Authentication mode |
-| `max_subscriptions_per_session` | usize | 1000 | Max subscriptions per client |
+| `max_subscriptions_per_session` | usize | 1000 | Not read by the router. The subscription limit is fixed at 1000 per session; past it a SUBSCRIBE gets ERROR 429 |
 | `gesture_coalescing` | bool | true | Enable gesture move coalescing |
 | `gesture_coalesce_interval_ms` | u64 | 16 | Coalesce interval (16ms = 60fps) |
 | `max_messages_per_second` | u32 | 1000 | Rate limit per client (0 = unlimited) |
@@ -164,19 +175,24 @@ let osc_config = OscServerConfig {
 ### Idle sessions
 
 A session is idle when nothing has been sent or received on it for
-`session_timeout` seconds. The router does not disconnect an idle session
-outright, because a client that is only quiet (a sensor that publishes every
-ten minutes, for example) is still a working client. Instead the idle sweep
-sends the session a `PING`. Any message from the client, including the `PONG`
-reply, keeps the session and its subscriptions. A session that is still silent
-at the next sweep receives `ERROR 502` and its connection is closed, so the
-client knows to reconnect.
+`session_timeout` seconds (default 300). The router does not disconnect an
+idle session outright, because a client that is only quiet (a sensor that
+publishes every ten minutes, for example) is still a working client. Instead
+the idle sweep sends the session a CLASP `PING` and, on a WebSocket
+connection, a WebSocket ping as well. Anything that comes back keeps the
+session and its subscriptions: a `PONG`, any other CLASP message, or the
+WebSocket pong. A session that is still silent at the next sweep receives
+`ERROR 502` and its connection is closed, so the client knows to reconnect.
+
+Every WebSocket stack answers a WebSocket ping by itself, so a WebSocket client
+that ignores the CLASP `PING`, including older clients, stays connected through
+long quiet periods. Clients on other transports must answer `PING` with `PONG`;
+the Rust and JavaScript clients in this repository do. Traffic from MQTT and
+OSC clients counts as activity for their sessions.
 
 The sweep runs every `session_timeout / 4` seconds and no more often than
 every 10 seconds, so a dead connection is closed between one and two sweep
-intervals after it passes the timeout. Clients must answer `PING` with `PONG`
-to stay connected through long quiet periods. The Rust and JavaScript clients
-in this repository do.
+intervals after it passes the timeout. `0` turns the sweep off.
 
 ### State Configuration (TTL)
 
@@ -218,7 +234,7 @@ let config = RouterConfig {
 };
 ```
 
-When a client exceeds the rate limit, excess messages are dropped and a warning is logged.
+When a client exceeds the rate limit, each excess message is dropped and answered with ERROR 429, and a warning is logged. The connection stays open.
 
 ### Buffer Overflow Notifications
 

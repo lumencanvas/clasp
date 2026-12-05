@@ -21,6 +21,8 @@ The relay exposes these ports:
 
 Caddy routes both through a single HTTPS domain.
 
+Auth is on, so MQTT clients on port 1883 must send a CLASP token as their MQTT password and are held to its scopes; anonymous MQTT clients are refused. The OSC port has no authentication: anyone who can reach UDP 8000 can read and write the OSC namespace.
+
 ## Prerequisites
 
 - A DigitalOcean account

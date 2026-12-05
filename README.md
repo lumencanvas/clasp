@@ -171,7 +171,8 @@ Signals route through the in-memory cache as before. Writes flush to DefraDB in 
 This is primarily a win for CLASP: durable state, multi-router sync, and crash recovery. It may also be useful as a data ingestion path for DefraDB, since CLASP bridges MQTT, BLE, Serial, and HTTP protocols that DefraDB does not speak natively.
 
 ```bash
-clasp-router --journal --journal-backend defra --journal-defra-url http://localhost:9181
+# clasp-relay built with --features defra; --journal must be set for --journal-backend to apply
+clasp-relay --journal ./journal.db --journal-backend defra --defra-url http://localhost:9181
 ```
 
 ```
@@ -184,29 +185,33 @@ See [DEFRA.md](DEFRA.md) for the full guide. Detailed docs at [docs/defra/](docs
 
 ### CLI Usage
 
-**Important:** CLASP uses a router-based architecture. Start a router first, then add protocol connections.
+**Important:** CLASP uses a router-based architecture. Start a router first, then add protocol bridges.
 
 ```bash
-# 1. Start CLASP router (required - central message hub)
-clasp server --port 7330
+# 1. Start a CLASP router (WebSocket on port 7330)
+cd deploy/relay && cargo run --release
 
-# 2. Start protocol connections (these connect TO the router)
-# OSC: listens for OSC messages, translates and routes to CLASP
-clasp osc --port 9000
+# 2. Start protocol bridges (these connect TO the router at ws://localhost:7330)
+# OSC: listens for OSC on UDP 9000, translates and routes to CLASP
+clasp bridge -b osc
 
-# MQTT: connects to MQTT broker, translates and routes to CLASP
-clasp mqtt --host broker.local --port 1883
+# MQTT: connects to an MQTT broker, translates and routes to CLASP
+clasp bridge -b mqtt -a broker.local:1883
 
-# HTTP: provides REST API that translates to CLASP
-clasp http --bind 0.0.0.0:3000
+# HTTP: REST API on 127.0.0.1:3000 that translates to CLASP
+clasp bridge -b http
+
+# 3. Watch and write values from the terminal
+clasp sub "/**"
+clasp pub /osc/synth/volume 0.8
 
 # Show all options
 clasp --help
 ```
 
-**How it works:** Protocol commands (`clasp osc`, `clasp mqtt`, etc.) create bidirectional protocol connections that connect to the CLASP router. They translate between external protocols and CLASP, routing all messages through the central router. This enables any protocol to communicate with any other protocol through CLASP.
+**How it works:** `clasp bridge -b <protocol>` connects one external protocol to the router. What it receives from the protocol is sent to the router under the protocol's namespace (`/osc`, `/mqtt`, `/http`, ...), and SETs the router delivers under that namespace go back out through the protocol. Run one bridge per protocol against the same router and any protocol can reach any other through CLASP. `clasp server` is only a debug listener that prints what it receives, and `clasp osc`, `clasp mqtt` and `clasp http` only print what arrives on their protocol; neither connects to a router.
 
-See [Bridge Setup Guide](docs/guides/bridge-setup.md) for detailed setup instructions.
+See the [`clasp bridge` reference](docs/reference/clasp-cli.md#clasp-bridge) for every protocol, its default address and its options.
 
 ## CLASP-to-CLASP Examples
 
@@ -511,15 +516,23 @@ CLASP includes opt-in distributed infrastructure crates for production deploymen
 Delegatable Ed25519 capability tokens (UCAN-style) for fine-grained access control:
 
 ```bash
-# Generate a root keypair
+# Generate a root keypair; the relay trusts its public key (--trust-anchor)
 clasp key generate --out root.key
 
-# Create a root token with full admin access
-clasp token cap create --key root.key --scopes "admin:/**" --expires 30d
+# A bearer token for one device, presented to the relay as is
+clasp token cap create --key root.key --subject sensor-42 \
+  --scopes "write:/devices/sensor-42/**" --expires 30d
 
-# Delegate with narrower scopes
-clasp token cap delegate <parent-token> --key child.key --scopes "write:/lights/**"
+# A grant to an operator's key: the relay refuses it, but the operator can delegate from it
+clasp key generate --out ops.key
+GRANT=$(clasp token cap create --key root.key --subject ops \
+  --scopes "write:/lights/**" --audience $(clasp key show ops.key))
+
+# The operator delegates a narrower bearer token, without contacting the relay
+clasp token cap delegate "$GRANT" --key ops.key --scopes "write:/lights/zone1/**" --expires 7d
 ```
+
+Only a grant (a token with `--audience`) can be delegated, and only with the audience key. See [Capability Tokens](docs/auth/capability-tokens.md).
 
 ### Entity Registry
 
@@ -579,15 +592,20 @@ See [docs/transforms/authoring-lenses.md](docs/transforms/authoring-lenses.md) f
 Router-to-router state sharing for multi-site deployments using a hub/leaf topology:
 
 ```bash
-# Hub (accepts inbound peers)
-clasp server --port 7330 --features federation
+# Build the relay with federation
+cd deploy/relay && cargo build --release --features federation
 
-# Leaf (connects to hub, owns /site-a/**)
-clasp server --port 7331 \
-    --federation-mode leaf \
+# Hub (accepts inbound peers)
+clasp-relay --ws-port 7330
+
+# Leaf (connects to the hub, owns /site-a/**)
+clasp-relay --ws-port 7331 --rendezvous-port 0 \
     --federation-hub ws://hub:7330 \
-    --federation-namespaces "/site-a/**"
+    --federation-id site-a \
+    --federation-namespace "/site-a/**"
 ```
+
+`--rendezvous-port 0` keeps a leaf on the same host as the hub from colliding with the hub's rendezvous port (7340 by default). Federation links separate sites. To add capacity in one place, run several relays as a [cluster](docs/deployment/cluster.md) instead.
 
 ## Documentation
 
@@ -604,7 +622,7 @@ Visit **[clasp.to](https://clasp.to)** for full documentation.
 
 ### Prerequisites
 
-- Rust 1.75+
+- Rust 1.75+ (Rust 1.88+ to build the relay with the `full` or `presence-redis` feature)
 - Node.js 20+ (for desktop app)
 - Platform-specific dependencies:
   - **Linux**: `libasound2-dev`, `libudev-dev`

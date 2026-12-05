@@ -66,14 +66,14 @@ Client libraries need a running router to connect to. Pick one of the following 
 
 ### For Development
 
-Install the CLI and start a local router:
+Run the relay from the repository with no flags; it is a local router with no auth and no persistence:
 
 ```bash
-cargo install clasp-cli
-clasp server
+cd deploy/relay
+cargo run --release
 ```
 
-The router starts on `ws://localhost:7330` by default.
+The router starts on `ws://localhost:7330` by default. (`clasp server` from the `clasp` CLI is a debug listener, not a router; clients cannot talk to each other through it.)
 
 ### For Production
 

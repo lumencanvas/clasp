@@ -163,12 +163,27 @@ Caddy handles WebSocket upgrade automatically.
 
 ## Message Size Limits
 
-The relay caps the size of a single WebSocket message to bound the memory one connection can consume. The default is 16 MiB per message and 4 MiB per frame, configurable through `WebSocketConfig`:
+The relay caps the size of a single WebSocket message to bound the memory one connection can consume: 16 MiB per message and 4 MiB per frame. The `clasp-relay` binary always uses these defaults; it has no flag to change them.
 
-- `max_message_size` -- maximum size of a reassembled message
-- `max_frame_size` -- maximum size of a single frame
+Code that embeds the router can set other limits through `WebSocketConfig` in `clasp-transport`:
 
-A message larger than the limit is rejected at the protocol layer and the connection is closed with an error, rather than failing silently. CLASP signal payloads are normally small, so raise the limit only if you knowingly send large blobs, and lower it to tighten per-connection memory under high connection counts.
+- `max_message_size`: maximum size of a reassembled message
+- `max_frame_size`: maximum size of a single frame
+
+```rust
+use clasp_transport::{WebSocketConfig, WebSocketServer};
+
+let server = WebSocketServer::bind("0.0.0.0:7330")
+    .await?
+    .with_config(WebSocketConfig {
+        max_message_size: 1024 * 1024,
+        max_frame_size: 1024 * 1024,
+        ..Default::default()
+    });
+router.serve_on(server).await?;
+```
+
+A message larger than the limit is rejected at the protocol layer and the connection is closed with an error, rather than failing silently. Raising the limit does not allow larger CLASP messages: a CLASP frame's payload is at most 65535 bytes (its length field is a u16), so a WebSocket message never needs to be much larger than that. Lowering the limit tightens per-connection memory under high connection counts.
 
 `TCP_NODELAY` is set on every connection so small messages are sent without Nagle delay.
 
@@ -176,7 +191,7 @@ A message larger than the limit is rejected at the protocol layer and the connec
 
 **Connection refused** -- Relay isn't running, or wrong port. Check `clasp-relay` is listening on the expected port.
 
-**Connection closed with a size error** -- The message exceeded `max_message_size`. Send smaller payloads or raise the limit in the relay's `WebSocketConfig`.
+**Connection closed with a size error.** The message exceeded `max_message_size`. Send smaller payloads. On `clasp-relay` the limit is fixed at 16 MiB; only an embedded router can change it.
 
 **Connection closed immediately** -- TLS mismatch. If relay has TLS enabled, client must use `wss://`. If not, use `ws://`.
 

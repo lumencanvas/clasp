@@ -15,10 +15,12 @@ CLASP is a real-time signal router. By default, state lives in memory and vanish
 | Before DefraDB | After DefraDB |
 |----------------|---------------|
 | State lost on restart | State survives restarts (preloaded from DefraDB) |
-| Single router only | Multi-router topologies (state syncs via CRDTs) |
+| Each router or cluster keeps its own parameter state | Routers share one durable parameter store (state syncs via CRDTs) |
 | No historical queries | Full GraphQL query engine over signal history |
 | File-based config | P2P config sync with version history |
 | LibP2P-only peers | Browser, BLE, Serial peers via CLASP transports |
+
+Several relays can already run as one cluster without DefraDB, over a NATS signal bus; DefraDB then gives the pods one durable parameter store (`--state-backend defra`). See [Running a Cluster](../deployment/cluster.md) and [State Store](state-store.md).
 
 ## Architecture
 

@@ -47,9 +47,20 @@ A resumable subscription starts from one of three places:
 | `0` | Everything the relay still holds. |
 | a saved cursor | The events after it. |
 
-**Rust.** The client resubscribes with the cursor after a reconnect.
+**Rust.** The client resubscribes with the cursor after a reconnect, but only once the reconnect loop is running. `.reconnect(true)` (the builder default) alone does not reconnect: wrap the client in an `Arc` and call `start_reconnect_loop()`.
 
 ```rust
+use std::sync::Arc;
+use clasp_client::Clasp;
+
+let client = Arc::new(
+    Clasp::builder("ws://localhost:7330")
+        .reconnect(true)
+        .connect()
+        .await?,
+);
+client.start_reconnect_loop();
+
 let id = client
     .subscribe_resumable("/chat/**", saved_cursor, |value, address| {
         println!("{address}: {value:?}");
@@ -80,19 +91,21 @@ sub = client.subscribe_resumable("/chat/**", on_message, after=saved_cursor)
 saved_cursor = sub.cursor()
 ```
 
-A plain subscription to a logged address is unchanged: while connected it gets each event once.
+A plain subscription to a logged address still gets each event once while connected. The relay sends one frame per session, not per subscription: if any resumable subscription of a session matches the event, the session gets a LOGGED frame and its plain subscriptions to the same address receive that frame too. The Rust, JavaScript and Python clients handle this; a client of your own must hand a LOGGED message to every matching subscription, not only the resumable ones.
 
 ## Errors
 
 | Code | When |
 |---|---|
 | 410 | The cursor is older than the oldest event the relay still holds (or from a log that was reset). The relay then replays what it has. |
-| 503 | The relay closed the connection so the client resumes: a resumable subscription fell behind, or the event log could not be read. Reconnect and subscribe with the cursor. |
-| 503 | Sent to a publisher in a cluster when the event could not be stored in the log. The event was not delivered. |
+| 503 | The relay closed the connection so the client resumes: a resumable subscription fell behind, or the event log could not be read. The message ends in "Reconnect to resume." Reconnect and subscribe with the cursor. |
+| 503 | Sent to a publisher in a cluster when the event could not be stored in the log. The event was not delivered. The connection stays open. |
+
+ERROR 503 is not specific to replay. The relay also sends it as a notice when messages to a slow client are being dropped from its outbound queue ("Buffer overflow", the connection stays open), and when it disconnects a client that keeps falling behind on plain Events ("too many events dropped"). Read the message, or whether the connection closes, before treating a 503 as a request to resume.
 
 ## Retention and storage
 
-- **In memory (single relay).** Kept for `--replay-max-age` seconds and up to `--replay-max-bytes`. The log is lost when the relay restarts, and a cursor from before the restart gets a 410.
+- **In memory (single relay).** Kept for `--replay-max-age` seconds, up to `--replay-max-bytes`, and up to 100,000 events, whichever limit is reached first. The event count limit has no relay flag; with small events it is reached before the byte limit (at 200 events per second it holds about 500 seconds, less than the default `--replay-max-age` of 600). The log is lost when the relay restarts, and a cursor from before the restart gets a 410.
 - **JetStream (cluster).** The stream `CLASP_EVENTS` (`--replay-stream`) on file storage, with the same age and size limits, survives relay restarts. The payloads are stored on the NATS server for the retention period. End-to-end encrypted payloads stay opaque.
 
 ## Security

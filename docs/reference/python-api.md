@@ -99,24 +99,27 @@ client = Clasp(
 
 | Method                                                                                 | Returns      | Description                                               |
 |----------------------------------------------------------------------------------------|--------------|-----------------------------------------------------------|
-| `subscribe(pattern: str, callback: Callable, **opts)`                                  | `Callable`   | Subscribe to value changes matching a glob pattern. Returns an unsubscribe callable. |
-| `on(pattern: str, **opts)`                                                             | `Callable`   | Decorator for subscribing to event signals matching a glob pattern. |
+| `subscribe(pattern: str, callback: Callable, **opts)`                                  | `Callable`   | Subscribe to updates (params and events) matching a glob pattern. Returns an unsubscribe callable. |
+| `on(pattern: str, **opts)`                                                             | `Callable`   | Decorator form of `subscribe()`. |
+| `subscribe_resumable(pattern: str, callback: Callable, after: int \| None = None)`      | `ResumableSubscription` | Subscribe with a replay cursor; see [Event Replay](../core/replay.md). `after=None` starts from now, `0` replays everything the relay holds, a saved cursor replays what came after it. |
 
-**Callback signature**: `def callback(address: str, value: Value, meta: dict) -> None`
+**Callback signature**: `def callback(value: Value, address: str) -> None`. The value comes first.
+
+**`ResumableSubscription`** (exported from `clasp`): `id`, `cursor()` (the log sequence of the last event delivered, or the position the relay reported when the subscription caught up; `None` before either), and `unsubscribe()`.
 
 **Keyword options** (`**opts`):
 
 | Option      | Type    | Description                                         |
 |-------------|---------|-----------------------------------------------------|
-| `max_rate`  | `float` | Maximum updates per second (client-side throttle)   |
-| `epsilon`   | `float` | Minimum numeric change to trigger the callback      |
+| `maxRate`   | `int`   | Maximum updates per second, sent as the SUBSCRIBE `max_rate` option. The keyword is camelCase; `max_rate` is ignored. |
+| `epsilon`   | `float` | Minimum numeric change, sent as the SUBSCRIBE `epsilon` option |
 
 #### Decorator Example
 
 ```python
 @client.on("/events/**")
-def handle_event(address, payload, meta):
-    print(f"Event at {address}: {payload}")
+def handle_event(value, address):
+    print(f"Event at {address}: {value}")
 ```
 
 ### Signals
@@ -145,7 +148,7 @@ def handle_event(address, payload, meta):
 | Method                                        | Returns | Description                                   |
 |-----------------------------------------------|---------|-----------------------------------------------|
 | `on_connect(callback: Callable)`              | `None`  | Register a connection callback                |
-| `on_disconnect(callback: Callable)`           | `None`  | Register a disconnection callback             |
+| `on_disconnect(callback: Callable[[str \| None], None])` | `None`  | Register a disconnection callback. It is called with the reason. |
 | `on_error(callback: Callable[[Exception], None])` | `None` | Register an error callback                 |
 
 ### Time

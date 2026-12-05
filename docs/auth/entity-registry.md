@@ -122,10 +122,10 @@ curl -X DELETE http://localhost:7350/api/entities/clasp:abc123 \
 
 ## Mint Entity Tokens
 
-Use the CLI to mint a token signed by the entity's private key:
+Use the CLI to mint a token signed by the entity's private key. The entity ID is derived from the key, so there is no ID option; the CLI prints it after the token:
 
 ```bash
-clasp token entity mint --key entity.key --id clasp:abc123
+clasp token entity mint --key entity.key
 # Output: ent_<base64url...>
 ```
 

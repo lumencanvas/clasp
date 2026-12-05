@@ -99,12 +99,12 @@ const addressExamples = `// Addresses are hierarchical paths (like URLs or OSC a
 /lights/kitchen/brightness       // specific light
 /lights/kitchen/color            // another property
 /audio/master/volume             // audio mixer
-/midi/launchpad/note/60          // MIDI note
+/midi/launchpad/ch/0/note        // MIDI note (note number in the value)
 
 // Wildcards for subscriptions:
 /lights/*/brightness             // * matches one segment
 /lights/**                       // ** matches any depth
-/midi/*/cc/*                     // multiple wildcards OK`
+/midi/*/ch/*/cc/*                // multiple wildcards OK`
 
 // Signal types with clear examples
 const signalExamplesParam = `// PARAM: Stateful values that persist and sync
@@ -228,17 +228,18 @@ Each bridge is a CLASP client that speaks both languages.
 ┌────────────┬───────────────────────────────────────────────────┐
 │ Protocol   │ CLASP Address Mapping                             │
 ├────────────┼───────────────────────────────────────────────────┤
-│ MIDI CC    │ /midi/{device}/cc/{channel}/{number}  (Param)    │
-│ MIDI Note  │ /midi/{device}/note/{channel}/{note}  (Event)    │
-│ OSC        │ Preserves OSC path as CLASP address              │
-│ Art-Net    │ /artnet/{universe}/{channel}          (Param)    │
-│ DMX        │ /dmx/{universe}/{channel}             (Param)    │
-│ MQTT       │ /mqtt/{topic}                         (varies)   │
-│ HTTP       │ REST API at /api/v1/...                          │
+│ MIDI CC    │ /midi/{device}/ch/{channel}/cc/{number} (Param)   │
+│ MIDI Note  │ /midi/{device}/ch/{channel}/note        (Event)   │
+│ OSC        │ /osc + the OSC path                               │
+│ Art-Net    │ /artnet/{universe}/{channel}            (Param)   │
+│ DMX        │ /dmx/{universe}/{channel}               (Param)   │
+│ MQTT       │ /mqtt/{topic}                           (Param)   │
+│ HTTP       │ PUT /api/{path} sets /http/{path}                 │
 └────────────┴───────────────────────────────────────────────────┘
 
-Example: MIDI CC 7 on channel 1 from "launchpad"
-         → /midi/launchpad/cc/1/7 (value 0.0-1.0)`
+Example: MIDI CC 7 on the first channel from "launchpad"
+         → /midi/launchpad/ch/0/cc/7 (value 0-127)
+         Channels are numbered 0-15 as on the wire.`
 
 // Timing
 const timingCode = `// Clock sync uses NTP-style exchange (SYNC messages)
@@ -383,42 +384,53 @@ UCAN-inspired Ed25519 delegatable authorization tokens.
 
 ### Structure
   Issuer:     Ed25519 public key of token creator
-  Audience:   Public key of intended recipient (or bearer)
+  Audience:   Public key the token is granted to (none = bearer token)
+  Subject:    Identity the token acts for (optional)
   Scopes:     List of action:pattern permissions
-  Expiration: Unix timestamp (microseconds)
-  Delegation: Parent token reference (for chains)
+  Expiration: Unix timestamp (seconds)
+  Proofs:     One link per ancestor (for chains)
+
+### Bearer Tokens and Grants
+  Bearer (no audience): presented to a relay; cannot be delegated
+  Grant (audience):     refused by a relay; only the holder of the
+                        audience key can delegate from it
 
 ### Scope Attenuation
   Parent: admin:/**
   Child:  write:/lights/**     (valid, narrower)
-  Child:  admin:/**            (invalid, not narrower)
+  Child:  admin:/**            (valid, same scope)
+  Child:  write:/audio/**      (invalid, not covered)
 
-### Action Hierarchy
-  admin > write > read
-  - admin: full control (create tokens, manage rules)
-  - write: set params, publish events
+### Actions
+  - admin: everything read and write allow, plus admin APIs
+  - write: set params, publish signals, get values
   - read:  subscribe, get values
+  Delegation: admin covers any action; write covers only write
+  (write can get but not subscribe, so it cannot delegate read);
+  read covers only read.
 
 ### Delegation Chains
-  Root (server keypair)
-    -> Admin token (admin:/**)
-      -> Operator token (write:/lights/**)
-        -> Guest token (read:/lights/**)
+  Root grant (admin:/**, granted to the admin's key)
+    -> Operator grant (write:/lights/**, granted to the operator's key)
+      -> Panel token (write:/lights/zone1/**, bearer)
 
   Chain depth limit: configurable (default: 5)
   Expiration clamping: child cannot outlive parent
+  Subject: set by the root token, unchanged through the chain
 
 ### Wire Format
   cap_<base64url(msgpack({
-    iss, aud, scopes, exp, nbf, nonce, proof
+    version, issuer, audience, scopes, expires_at,
+    nonce, proofs, signature, subject
   }))>
 
 ### Verification
-  1. Decode and validate signature
-  2. Check expiration (exp) and not-before (nbf)
-  3. Walk delegation chain to trusted root
-  4. Verify scope attenuation at each link
-  5. Confirm audience matches (if not bearer)`
+  1. Decode; refuse a token with an audience (a grant)
+  2. Walk the chain to a trusted root
+  3. Verify every signature, and that each link was granted
+     to the key that signed the next token
+  4. Verify each token's scopes are covered by its parent's
+  5. Check expiry: the earliest in the chain wins`
 
 // Journal & persistence
 const journalCode = `## Journal & Persistence
@@ -474,6 +486,8 @@ const messages = [
   { name: 'SET', code: '0x21', desc: 'Write a param value' },
   { name: 'GET', code: '0x22', desc: 'Request current value of an address' },
   { name: 'SNAPSHOT', code: '0x23', desc: 'Bulk response with multiple param values' },
+  { name: 'REPLAY', code: '0x24', desc: 'Request journal entries for a pattern and time range' },
+  { name: 'LOGGED', code: '0x25', desc: 'A logged event with its position in the event log, for resumable subscriptions' },
   { name: 'PUBLISH', code: '0x20', desc: 'Send event, stream, or gesture' },
   { name: 'BUNDLE', code: '0x30', desc: 'Atomic group of messages, optionally scheduled' },
   { name: 'SYNC', code: '0x40', desc: 'Clock synchronization (NTP-style)' },
@@ -655,7 +669,7 @@ const benchmarks = {
             <ul>
               <li><code>/lights/*/brightness</code> matches <code>/lights/kitchen/brightness</code> and <code>/lights/bedroom/brightness</code></li>
               <li><code>/lights/**</code> matches <code>/lights/kitchen</code>, <code>/lights/kitchen/brightness</code>, and <code>/lights/kitchen/color/r</code></li>
-              <li><code>/midi/*/cc/*/*</code> matches any MIDI CC from any device</li>
+              <li><code>/midi/*/ch/*/cc/*</code> matches any MIDI CC from any device on any channel</li>
             </ul>
           </div>
         </section>
@@ -903,7 +917,7 @@ const benchmarks = {
               <li>Delegation chains: parent can issue child tokens with narrower scope</li>
               <li>Scope attenuation: child can only restrict, never expand permissions</li>
               <li>Expiration clamping: child tokens cannot outlive their parent</li>
-              <li>Bearer or audience-restricted modes</li>
+              <li>Bearer tokens are presented; grants (tokens with an audience) are delegated by the audience key holder only</li>
             </ul>
           </div>
         </section>

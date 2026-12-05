@@ -37,11 +37,11 @@ A MIDI controller can set a parameter that an Art-Net fixture reads -- through t
 
 CLASP defines five signal types instead of generic byte messages. The router handles each type differently:
 
-- **Param** -- Stateful value. The router stores the current value and delivers it to late joiners. Conflict resolution applies.
-- **Event** -- Fire-and-forget trigger. No state retained. Delivered to current subscribers only.
-- **Stream** -- High-rate continuous data. Optimized for throughput, optional lossy delivery on congestion.
-- **Gesture** -- Phased input with begin/update/end lifecycle. The router tracks active gestures and can cancel orphans.
-- **Timeline** -- Automation curve. Keyframes with interpolation, scheduled execution via synchronized clocks.
+- **Param**: Stateful value. The router stores the current value and delivers it to late joiners. Conflict resolution applies.
+- **Event**: Fire-and-forget trigger. No state retained. Delivered to current subscribers, or, on addresses a relay logs with `--replay-pattern`, replayed to resumable subscribers that missed it ([Event Replay](../core/replay.md)).
+- **Stream**: High-rate continuous data. Optimized for throughput, optional lossy delivery on congestion.
+- **Gesture**: Phased input with begin/update/end lifecycle. The router tracks active gestures and can cancel orphans.
+- **Timeline**: Automation curve. Keyframes with interpolation, scheduled execution via synchronized clocks.
 
 This eliminates an entire class of application-layer code. The router already knows that a Param should be stored and a Stream should be dropped under pressure -- your application does not need to implement that logic.
 
