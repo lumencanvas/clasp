@@ -101,14 +101,17 @@ struct MqttSession {
     /// MQTT client ID
     client_id: String,
     /// Peer address
+    #[allow(dead_code)]
     peer_addr: SocketAddr,
     /// Active MQTT subscriptions (topic filter -> subscription ID)
-    mqtt_subscriptions: HashMap<String, u32>,
+    mqtt_subscriptions: parking_lot::Mutex<HashMap<String, u32>>,
     /// Next subscription ID
     next_sub_id: AtomicU32,
     /// Last activity
     last_activity: RwLock<Instant>,
-    /// Sender channel to MQTT client
+    /// Sender channel to MQTT client. Held so the channel stays open for
+    /// the session's lifetime.
+    #[allow(dead_code)]
     sender: mpsc::Sender<Bytes>,
 }
 
@@ -123,7 +126,7 @@ impl MqttSession {
             clasp_session_id,
             client_id,
             peer_addr,
-            mqtt_subscriptions: HashMap::new(),
+            mqtt_subscriptions: parking_lot::Mutex::new(HashMap::new()),
             next_sub_id: AtomicU32::new(1),
             last_activity: RwLock::new(Instant::now()),
             sender,
@@ -329,6 +332,7 @@ impl MqttServerAdapter {
 }
 
 /// Handle an individual MQTT connection
+#[allow(clippy::too_many_arguments)]
 async fn handle_mqtt_connection(
     mut stream: TcpStream,
     peer_addr: SocketAddr,
@@ -642,8 +646,14 @@ async fn handle_mqtt_packet(
                     continue;
                 }
 
-                // Create CLASP subscription
-                let sub_id = mqtt_session.next_subscription_id();
+                // A SUBSCRIBE for a filter the client already holds replaces
+                // that subscription (MQTT 3.1.1, 3.8.4), so it keeps its id.
+                let existing = mqtt_session
+                    .mqtt_subscriptions
+                    .lock()
+                    .get(topic_filter.as_str())
+                    .copied();
+                let sub_id = existing.unwrap_or_else(|| mqtt_session.next_subscription_id());
                 match Subscription::new(
                     sub_id,
                     mqtt_session.clasp_session_id.clone(),
@@ -653,6 +663,10 @@ async fn handle_mqtt_packet(
                 ) {
                     Ok(subscription) => {
                         subscriptions.add(subscription);
+                        mqtt_session
+                            .mqtt_subscriptions
+                            .lock()
+                            .insert(topic_filter.clone(), sub_id);
                         return_codes.push(SubscribeReasonCode::Success(qos));
                         debug!(
                             "MQTT subscription {} -> CLASP pattern {}",
@@ -777,9 +791,12 @@ async fn handle_mqtt_packet(
                 mqtt_session.client_id, unsubscribe.topics
             );
 
-            // Remove subscriptions
-            // Note: We'd need to track which subscription IDs map to which topics
-            // For now, this is a simplified implementation
+            for topic in &unsubscribe.topics {
+                let removed = mqtt_session.mqtt_subscriptions.lock().remove(topic);
+                if let Some(sub_id) = removed {
+                    subscriptions.remove(&mqtt_session.clasp_session_id, sub_id);
+                }
+            }
 
             // Send UNSUBACK
             let unsuback = mqttbytes::v4::UnsubAck {
@@ -817,7 +834,7 @@ async fn handle_mqtt_packet(
 /// - `+` matches a single level (CLASP: `*`)
 /// - `#` matches multiple levels (CLASP: `**`)
 fn mqtt_topic_to_clasp_pattern(namespace: &str, topic: &str) -> String {
-    let clasp_path = topic.replace('+', "*").replace('#', "**").replace('/', "/");
+    let clasp_path = topic.replace('+', "*").replace('#', "**");
     format!("{}/{}", namespace, clasp_path)
 }
 
@@ -964,7 +981,7 @@ fn clasp_to_mqtt_publish(msg: &Message) -> Option<Bytes> {
                 return None;
             }
         }
-        Message::Snapshot(snapshot) => {
+        Message::Snapshot(_) => {
             // For snapshots, we'd need to send multiple PUBLISH packets
             // This is handled separately
             return None;
@@ -996,6 +1013,7 @@ mod tests {
         addr: String,
         state: Arc<RouterState>,
         sessions: Arc<DashMap<SessionId, Arc<Session>>>,
+        subscriptions: Arc<SubscriptionManager>,
         _adapter: Arc<MqttServerAdapter>,
     }
 
@@ -1027,6 +1045,7 @@ mod tests {
         cpsk.register(TOKEN.to_string(), info);
         let sessions = Arc::new(DashMap::new());
         let state = Arc::new(RouterState::new());
+        let subscriptions = Arc::new(SubscriptionManager::new());
         let adapter = Arc::new(
             MqttServerAdapter::new(
                 MqttServerConfig {
@@ -1035,7 +1054,7 @@ mod tests {
                     ..MqttServerConfig::default()
                 },
                 Arc::clone(&sessions),
-                Arc::new(SubscriptionManager::new()),
+                Arc::clone(&subscriptions),
                 Arc::clone(&state),
             )
             .with_validator(Arc::new(cpsk)),
@@ -1050,6 +1069,7 @@ mod tests {
             addr,
             state,
             sessions,
+            subscriptions,
             _adapter: adapter,
         }
     }
@@ -1294,6 +1314,41 @@ mod tests {
             "a PINGREQ must count as activity, idle for {:?}",
             session.idle_duration()
         );
+    }
+
+    /// UNSUBSCRIBE removes the subscription, and subscribing to a filter
+    /// again replaces it rather than adding a second one. Both used to leave
+    /// subscriptions behind, so an unsubscribed client kept receiving.
+    #[tokio::test]
+    async fn unsubscribe_removes_and_resubscribe_replaces() {
+        let h = auth_harness("read:/**,write:/**", None).await;
+        let (mut stream, mut read) = connect(&h.addr).await;
+        assert!(subscribe(&mut stream, &mut read, "a/#").await);
+        assert!(subscribe(&mut stream, &mut read, "a/#").await);
+        assert!(subscribe(&mut stream, &mut read, "b/#").await);
+        assert_eq!(
+            h.subscriptions.len(),
+            2,
+            "the same filter twice is one subscription"
+        );
+
+        let mut unsub = mqttbytes::v4::Unsubscribe::new("a/#");
+        unsub.pkid = 3;
+        let mut buf = BytesMut::new();
+        unsub.write(&mut buf).unwrap();
+        stream.write_all(&buf).await.unwrap();
+        loop {
+            match next_packet(&mut stream, &mut read).await {
+                Some(Packet::UnsubAck(_)) => break,
+                Some(_) => continue,
+                None => panic!("connection closed before UNSUBACK"),
+            }
+        }
+        assert_eq!(h.subscriptions.len(), 1, "a/# is gone, b/# stays");
+        assert!(h
+            .subscriptions
+            .find_subscribers("/mqtt/a/x", None)
+            .is_empty());
     }
 
     /// A session the router evicts (the token recheck found the token
