@@ -63,7 +63,9 @@ The device segment is optional on output: `/midi/ch/0/cc/7` and `/midi/default/c
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
 | `--token` | `$CLASP_TOKEN` | Token for the router |
 
-From Rust, `MidiBridgeConfig` in the `clasp-bridge` crate (`midi` feature) also sets the namespace and the device segment; `MidiBridge::list_input_ports()` lists the inputs. Run one bridge per device, each with its own device segment, to tell devices apart.
+`clasp bridge` and the Bridge app always use `/midi` and the device segment `default`, so two MIDI bridges started from them write the same addresses, and each sends every value under `/midi` to its output.
+
+From Rust, `MidiBridgeConfig` in the `clasp-bridge` crate (`midi` feature) also sets the namespace and the device segment; `MidiBridge::list_input_ports()` and `list_output_ports()` list the ports. The device segment only tells inputs apart: output ignores it, so a bridge sends every value under its namespace. To drive two devices separately, give each bridge its own namespace (for example `/midi/launchpad` and `/midi/synth`).
 
 ## Troubleshooting
 

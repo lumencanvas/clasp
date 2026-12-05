@@ -30,7 +30,7 @@ A standalone bridge is a separate process that connects to a CLASP router as a c
 clasp bridge -b osc -a 0.0.0.0:8000 -r ws://localhost:7330
 clasp bridge -b midi -a "IAC Driver Bus 1" -r ws://localhost:7330
 clasp bridge -b mqtt -a localhost:1883 -r ws://localhost:7330
-clasp bridge -b http -a 0.0.0.0:8080 -r ws://localhost:7330
+clasp bridge -b http -a 127.0.0.1:8080 -r ws://localhost:7330
 ```
 
 See the [CLI reference](../reference/clasp-cli.md#clasp-bridge) for each protocol's address and options. (`clasp osc`, `clasp mqtt`, `clasp http` and `clasp websocket` only print what they receive; they do not connect to a router.)
@@ -46,24 +46,26 @@ clasp-relay --mqtt-port 1883 --mqtt-namespace /mqtt
 clasp-relay --osc-port 8000 --osc-namespace /osc
 ```
 
+These need a relay built with the `mqtt-server` and `osc-server` features. The relay's Docker image is built with them (`--features full`); a plain `cargo build` of the relay is not, and then ignores `--mqtt-port` and `--osc-port`.
+
 Embedded mode provides lower latency (no network hop between bridge and router) and simpler deployment (one process instead of two). Use this when the relay and the protocol devices are on the same machine or network.
 
 ## Address Mapping
 
-External protocol addresses appear under a configurable namespace prefix in the CLASP address space. This prevents collisions between protocols and makes the origin of each signal clear.
+External protocol addresses appear under a namespace prefix in the CLASP address space. This prevents collisions between protocols and makes the origin of each signal clear.
 
 | Protocol | External Address | CLASP Address |
 |---|---|---|
 | OSC | `/synth/volume` | `/osc/synth/volume` |
 | MQTT | `sensors/temp` | `/mqtt/sensors/temp` |
-| MIDI | Channel 1, CC 74 | `/midi/ch/1/cc/74` |
+| MIDI | Channel 0 (the first), CC 74 | `/midi/default/ch/0/cc/74` |
 | Art-Net | Universe 1, Channel 1 | `/artnet/1/1` |
-| DMX | Channel 100 | `/dmx/100` |
+| DMX | Universe 0, Channel 100 | `/dmx/0/100` |
 | sACN | Universe 2, Channel 50 | `/sacn/2/50` |
-| HTTP | PUT `/v1/state/lights/on` | `/lights/on` |
-| WebSocket | `{"address": "/app/status"}` | `/app/status` |
+| HTTP | PUT `/api/lights/on` | `/http/lights/on` |
+| WebSocket | `{"address": "/app/status", "value": 1}` | `/app/status`, the address as given |
 
-The namespace prefix is configurable per bridge instance. You can run multiple bridges of the same protocol with different namespaces (e.g., `/osc/stage` and `/osc/foh`).
+`clasp bridge` and the Bridge app use these namespaces as they are; neither can change a bridge's namespace. From Rust, each bridge's config sets its namespace, so several bridges of one protocol can use different ones (for example `/osc/stage` and `/osc/foh`). The relay's embedded MQTT and OSC adapters take `--mqtt-namespace` and `--osc-namespace`.
 
 ## Signal Type Mapping
 
@@ -71,24 +73,28 @@ Each protocol's native message types map to CLASP signal types:
 
 | Protocol | Message Type | CLASP Signal Type |
 |---|---|---|
-| OSC | message | Param |
-| MIDI | CC | Param |
-| MIDI | Note On / Note Off | Event |
-| MQTT | retained message | Param |
-| MQTT | non-retained message | Event |
-| Art-Net | DMX frame | Stream |
-| DMX | channel value | Param |
-| sACN | DMX frame | Stream |
-| HTTP | GET | Get |
-| HTTP | PUT | Set |
+| OSC | message | Param (a SET) |
+| OSC | bundle | a bundle of SETs, applied all or none |
+| MIDI | CC, Pitch Bend | Param (a SET) |
+| MIDI | Note On / Off, Program Change, clock, transport | Event |
+| MQTT | every message, retained or not | Param (a SET) |
+| Art-Net | DMX frame | a SET for each channel that changed |
+| sACN | DMX frame | a SET for each channel that changed |
+| DMX | none (output only) | SETs set channels |
+| HTTP | PUT | Param (a SET) |
+| HTTP | POST | Event |
+| HTTP | GET | none: answered from the values the bridge holds |
+| WebSocket | JSON message | Param (a SET) |
+
+For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and Art-Net, whether an integer or a float. sACN keeps its own rule: an integer is a level, and a float is a fraction of full (0.5 is 127, 1.0 is 255). See each page.
 
 ## Available Bridges
 
 | Bridge | Transport | Page |
 |---|---|---|
-| OSC | UDP / TCP | [OSC Bridge](osc.md) |
+| OSC | UDP | [OSC Bridge](osc.md) |
 | MIDI | USB / virtual | [MIDI Bridge](midi.md) |
-| MQTT | TCP | [MQTT Bridge](mqtt.md) |
+| MQTT | TCP (no TLS) | [MQTT Bridge](mqtt.md) |
 | Art-Net | UDP | [Art-Net Bridge](artnet.md) |
 | DMX | USB serial | [DMX Bridge](dmx.md) |
 | sACN | UDP multicast | [sACN Bridge](sacn.md) |

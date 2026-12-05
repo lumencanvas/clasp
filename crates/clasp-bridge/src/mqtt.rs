@@ -189,6 +189,18 @@ impl MqttBridge {
     }
 }
 
+/// The connection options for `config`. A username without a password
+/// logs in with the username only (brokers that authenticate by client
+/// name, or by username with an empty password).
+fn mqtt_options(config: &MqttBridgeConfig) -> MqttOptions {
+    let mut options = MqttOptions::new(&config.client_id, &config.broker_host, config.broker_port);
+    options.set_keep_alive(Duration::from_secs(config.keep_alive_secs as u64));
+    if let Some(user) = &config.username {
+        options.set_credentials(user, config.password.as_deref().unwrap_or(""));
+    }
+    options
+}
+
 #[async_trait]
 impl Bridge for MqttBridge {
     fn config(&self) -> &BridgeConfig {
@@ -200,17 +212,7 @@ impl Bridge for MqttBridge {
             return Err(BridgeError::Other("Bridge already running".to_string()));
         }
 
-        // Create MQTT options
-        let mut mqttoptions = MqttOptions::new(
-            &self.mqtt_config.client_id,
-            &self.mqtt_config.broker_host,
-            self.mqtt_config.broker_port,
-        );
-        mqttoptions.set_keep_alive(Duration::from_secs(self.mqtt_config.keep_alive_secs as u64));
-
-        if let (Some(user), Some(pass)) = (&self.mqtt_config.username, &self.mqtt_config.password) {
-            mqttoptions.set_credentials(user, pass);
-        }
+        let mqttoptions = mqtt_options(&self.mqtt_config);
 
         // Create client
         let (client, mut eventloop) = AsyncClient::new(mqttoptions, 100);
@@ -345,6 +347,25 @@ impl Bridge for MqttBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_username_without_a_password_still_logs_in() {
+        let config = |username: Option<&str>, password: Option<&str>| MqttBridgeConfig {
+            username: username.map(String::from),
+            password: password.map(String::from),
+            ..Default::default()
+        };
+        let credentials = |c| mqtt_options(&c).credentials();
+        assert_eq!(
+            credentials(config(Some("u"), None)),
+            Some(("u".to_string(), String::new()))
+        );
+        assert_eq!(
+            credentials(config(Some("u"), Some("p"))),
+            Some(("u".to_string(), "p".to_string()))
+        );
+        assert_eq!(credentials(config(None, Some("p"))), None);
+    }
 
     #[test]
     fn test_config_default() {

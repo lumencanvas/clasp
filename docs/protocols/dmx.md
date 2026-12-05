@@ -22,16 +22,21 @@ RDM and DMX input are not supported.
 
 ## In the Bridge app
 
-Add a connection, choose **DMX**, then pick the serial port, the interface and the universe. The app lists the serial ports it finds. If the interface is not plugged in, or the port is wrong, the connection fails to start with the port's error instead of running silently. If the interface is unplugged while running, the bridge reports an error and keeps trying to reopen it every second.
+Add a connection, choose **DMX**, then pick the serial port, the interface and the universe. The app lists the serial ports it finds, and a new connection starts on the ENTTEC DMX USB Pro. If the interface is not plugged in, or the port is wrong, the connection shows the port's error instead of running. If the interface is unplugged while running, the bridge reports an error and keeps trying to reopen it every second.
+
+A DMX connection saved before the app offered the interface choice has none, and keeps running virtual (no hardware) as it did. Edit it and pick the interface to drive fixtures.
 
 ## Addresses
 
-A SET to `/dmx/{universe}/{channel}` sets that channel. Channels run from 1 to 512; values are rounded and clamped to 0 to 255. SETs for another universe, or outside the namespace, are ignored.
+A SET to `/dmx/{universe}/{channel}` sets that channel. Channels run from 1 to 512. Every number is a level: integers and floats alike are rounded and clamped to 0 to 255, so a JavaScript `128` (sent as a float) is 128, and `1.0` is level 1, not full. To drive a channel from a 0 to 1 value, scale it by 255 first. A value that is not a number sets the channel to 0. SETs for another universe, or outside the namespace, are ignored; the namespace ends at a `/`, so `/dmx0/7` is not `/dmx/0/7`.
 
 | Address | Value | Effect |
 |---|---|---|
 | `/dmx/0/1` | `255` | Channel 1 of universe 0 full |
 | `/dmx/0/512` | `127.6` | Channel 512 of universe 0 at 128 |
+| `/dmx/0/2` | `1.0` | Channel 2 of universe 0 at 1 |
+
+Art-Net reads values the same way. sACN does not: there a float is a fraction of full.
 
 One bridge drives one universe on one interface. Use one bridge per interface for more universes.
 
@@ -60,10 +65,10 @@ bridge.set_channel(1, 255);
 | Field | Default | Description |
 |---|---|---|
 | `port` | none | Serial port of the interface: `/dev/tty.usbserial-*` on macOS, `/dev/ttyUSB*` on Linux, `COM3` and the like on Windows. Not needed for `virtual`. |
-| `interface_type` | `virtual` | See the table above. The Bridge app defaults to `enttec-pro`. |
+| `interface_type` | `virtual` | See the table above. The Bridge app gives new connections `enttec-pro`. |
 | `universe` | `0` | The universe number in the addresses. |
 | `namespace` | `/dmx` | Address prefix. |
-| `refresh_rate` | `44` (app: `40`) | Frames per second, above 0 and at most 44. |
+| `refresh_rate` | `44` (app: `40`) | Frames per second. 1 to 44 for a USB interface (a full DMX frame takes about 23 ms on the wire, so 44 is the most the line carries); any rate from 0.01 for `virtual`. A rate outside these, or not a number, fails the start with an error. |
 
 ## Troubleshooting
 
@@ -73,7 +78,7 @@ bridge.set_channel(1, 255);
 - On macOS and Windows, install the FTDI VCP driver if the interface does not show up as a serial port.
 
 **Fixtures flicker with an Open DMX or FTDI cable**
-- The host sets the frame timing for these cables, so a busy machine can disturb it. Lower the refresh rate, or use an ENTTEC DMX USB Pro style widget, which times the signal itself.
+- The host sets the frame timing for these cables, so a busy machine can disturb it. The bridge waits at least a frame's wire time after each frame, even when the driver reports the write done early, but cannot correct a host that falls behind. Lower the refresh rate, or use an ENTTEC DMX USB Pro style widget, which times the signal itself.
 
 **Nothing happens**
 - Check the universe in the addresses matches the bridge's universe.

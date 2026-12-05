@@ -6,7 +6,7 @@ use midir::{MidiInput, MidiInputPort, MidiOutput, MidiOutputPort};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::{Bridge, BridgeConfig, BridgeError, BridgeEvent, Result};
 
@@ -155,6 +155,9 @@ impl Bridge for MidiBridge {
 
         let (tx, rx) = mpsc::channel(100);
         self.tx = Some(tx.clone());
+        // Running before the threads start: each keeps its port open only
+        // while this is set, and would close it at once if it saw false.
+        *self.running.lock() = true;
 
         // Set up MIDI input in a separate thread (midir types are not Send)
         let namespace = self.midi_config.namespace.clone();
@@ -184,28 +187,13 @@ impl Bridge for MidiBridge {
                 .unwrap_or_else(|_| "Unknown".to_string());
             info!("Opening MIDI input: {}", port_name);
 
-            let tx_clone = tx.clone();
-            let base_addr = format!("{}/{}", namespace, device_name);
+            let mut on_message = input_handler(format!("{}/{}", namespace, device_name), tx);
 
             // Connect to input - this blocks until disconnected
             let _conn = match midi_in.connect(
                 &port,
                 "clasp-midi",
-                move |_stamp, message, _| {
-                    if let Some(msg) = midi_message_to_clasp(message, &base_addr) {
-                        // Use blocking send since we're in a callback
-                        let tx = tx_clone.clone();
-                        // Spawn a task to send asynchronously
-                        std::thread::spawn(move || {
-                            let rt = tokio::runtime::Handle::try_current();
-                            if let Ok(handle) = rt {
-                                handle.spawn(async move {
-                                    let _ = tx.send(BridgeEvent::ToClasp(Box::new(msg))).await;
-                                });
-                            }
-                        });
-                    }
-                },
+                move |_stamp, message, _| on_message(message),
                 (),
             ) {
                 Ok(conn) => conn,
@@ -277,7 +265,6 @@ impl Bridge for MidiBridge {
         self._output_thread = Some(output_thread);
         self.midi_sender = Some(MidiSender { tx: midi_tx });
 
-        *self.running.lock() = true;
         let _ = self.tx.as_ref().unwrap().send(BridgeEvent::Connected).await;
 
         Ok(rx)
@@ -316,6 +303,34 @@ impl Bridge for MidiBridge {
 
     fn namespace(&self) -> &str {
         &self.midi_config.namespace
+    }
+}
+
+/// The MIDI input callback: converts each message read under `base_addr`
+/// and delivers it to the bridge's event channel.
+///
+/// midir calls it on a thread of its own, outside any async runtime, so it
+/// sends with `blocking_send`: messages arrive in the order they were played
+/// and none is dropped while the channel is full (the callback waits for
+/// room instead). A note on and its note off cannot swap places, as they
+/// could when each message was handed to a task of its own.
+fn input_handler(base_addr: String, tx: mpsc::Sender<BridgeEvent>) -> impl FnMut(&[u8]) + Send {
+    move |message| {
+        let Some(msg) = midi_message_to_clasp(message, &base_addr) else {
+            return;
+        };
+        let event = BridgeEvent::ToClasp(Box::new(msg));
+        // blocking_send panics on a runtime thread; midir's never is one,
+        // but do not take the process down if a platform ever calls back
+        // from one.
+        let sent = if tokio::runtime::Handle::try_current().is_ok() {
+            tx.try_send(event).map_err(|e| e.to_string())
+        } else {
+            tx.blocking_send(event).map_err(|e| e.to_string())
+        };
+        if let Err(e) = sent {
+            debug!("MIDI input not delivered: {}", e);
+        }
     }
 }
 
@@ -529,6 +544,37 @@ mod tests {
             assert_eq!(set_msg.address, "/midi/test/ch/0/cc/1");
             assert_eq!(set_msg.value, Value::Int(64));
         }
+    }
+
+    /// midir calls the input callback on its own thread, outside the async
+    /// runtime. Every message must still reach the bridge's events, in order.
+    #[tokio::test]
+    async fn input_from_a_midi_thread_reaches_the_events_in_order() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let mut on_message = input_handler("/midi/default".into(), tx);
+        // More messages than the channel holds: the callback waits for room.
+        let midi_thread = std::thread::spawn(move || {
+            for value in 0..10u8 {
+                on_message(&[0xB0, 7, value]);
+            }
+        });
+        for expected in 0..10i64 {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                .await
+                .expect("input delivered")
+                .expect("channel open");
+            match event {
+                BridgeEvent::ToClasp(msg) => match *msg {
+                    Message::Set(set) => {
+                        assert_eq!(set.address, "/midi/default/ch/0/cc/7");
+                        assert_eq!(set.value, Value::Int(expected));
+                    }
+                    other => panic!("expected a SET, got {other:?}"),
+                },
+                other => panic!("expected input, got {other:?}"),
+            }
+        }
+        midi_thread.join().unwrap();
     }
 
     #[test]

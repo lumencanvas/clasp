@@ -321,13 +321,20 @@ async fn list_signals(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 async fn get_signal(State(state): State<AppState>, Path(path): Path<String>) -> impl IntoResponse {
-    // The same address PUT, POST and DELETE use for this path.
+    // The same address PUT, POST and DELETE use for this path. When nothing
+    // is there, the path as a whole address, which is what GET looked up
+    // before: GET /api/http/foo reads /http/foo, and GET /api/lights/x reads
+    // /lights/x, as delivered by the router.
     let address = format!("{}/{}", state.namespace, path);
+    let whole_path = format!("/{}", path);
     let signals = state.signals.read();
+    let found = signals
+        .get_key_value(&address)
+        .or_else(|| signals.get_key_value(&whole_path));
 
-    if let Some(value) = signals.get(&address) {
+    if let Some((found_address, value)) = found {
         Json(serde_json::json!({
-            "address": address,
+            "address": found_address,
             "value": HttpBridge::value_to_json(value)
         }))
         .into_response()

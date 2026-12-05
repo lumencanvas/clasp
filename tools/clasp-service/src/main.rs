@@ -57,8 +57,15 @@ enum Request {
 enum Response {
     #[serde(rename = "ok")]
     Ok { data: serde_json::Value },
+    /// `bridge_id` is set when the request was for one bridge: a
+    /// create_bridge that failed names the bridge it was creating, so the
+    /// app can show the error on that connection.
     #[serde(rename = "error")]
-    Error { message: String },
+    Error {
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bridge_id: Option<String>,
+    },
     #[serde(rename = "signal")]
     Signal {
         bridge_id: String,
@@ -627,6 +634,7 @@ async fn main() -> Result<()> {
                     }
                     Err(e) => Response::Error {
                         message: format!("Invalid JSON: {}", e),
+                        bridge_id: None,
                     },
                 };
 
@@ -662,7 +670,7 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
             target_addr,
             config,
         } => match service
-            .create_bridge(id, source, source_addr, target, target_addr, config)
+            .create_bridge(id.clone(), source, source_addr, target, target_addr, config)
             .await
         {
             Ok(info) => Response::Ok {
@@ -670,6 +678,7 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
             },
             Err(e) => Response::Error {
                 message: e.to_string(),
+                bridge_id: id,
             },
         },
         Request::DeleteBridge { id } => match service.delete_bridge(&id).await {
@@ -678,6 +687,7 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
             },
             Err(e) => Response::Error {
                 message: e.to_string(),
+                bridge_id: None,
             },
         },
         Request::ListBridges => {
@@ -690,6 +700,7 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
             Ok(data) => Response::Ok { data },
             Err(e) => Response::Error {
                 message: e.to_string(),
+                bridge_id: None,
             },
         },
         Request::HealthCheck => {
@@ -706,6 +717,7 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
             },
             Err(e) => Response::Error {
                 message: e.to_string(),
+                bridge_id: None,
             },
         },
         Request::Ping => Response::Ok {

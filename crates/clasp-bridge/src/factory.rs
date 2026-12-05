@@ -75,7 +75,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
         target_addr,
         options: extra_config,
     } = spec;
-    let extra_config = &extra_config;
+    let options = Options(extra_config.as_ref());
 
     let bridge: Box<dyn Bridge> = match source.as_str() {
         #[cfg(feature = "osc")]
@@ -113,11 +113,9 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
 
         #[cfg(feature = "artnet")]
         "artnet" => {
-            let universes = extra_config
-                .as_ref()
-                .and_then(|c| c.get("universe"))
-                .and_then(|v| v.as_u64())
-                .map(|u| vec![u as u16])
+            let universes = options
+                .u16("universe")?
+                .map(|u| vec![u])
                 .unwrap_or_default();
 
             let config = ArtNetBridgeConfig {
@@ -135,27 +133,17 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
 
         #[cfg(feature = "dmx")]
         "dmx" => {
-            let universe = extra_config
-                .as_ref()
-                .and_then(|c| c.get("universe"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u16;
+            let universe = options.u16("universe")?.unwrap_or(0);
 
             // "enttec-pro", "open-dmx", "ftdi" or "virtual". Configs from
             // before the interface was chosen get virtual output, as before.
-            let interface_name = extra_config
-                .as_ref()
-                .and_then(|c| c.get("interface"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("virtual");
-            let interface_type = DmxInterfaceType::from_name(interface_name).ok_or_else(|| {
+            let interface_name = options
+                .text("interface")?
+                .unwrap_or_else(|| "virtual".to_string());
+            let interface_type = DmxInterfaceType::from_name(&interface_name).ok_or_else(|| {
                 BridgeError::Other(format!("Unknown DMX interface: {}", interface_name))
             })?;
-            let refresh_rate = extra_config
-                .as_ref()
-                .and_then(|c| c.get("refresh_rate"))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(40.0);
+            let refresh_rate = options.number("refresh_rate")?.unwrap_or(40.0);
 
             let config = DmxBridgeConfig {
                 port: Some(source_addr.clone()),
@@ -168,19 +156,13 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
         }
 
         #[cfg(feature = "mqtt")]
-        "mqtt" => Box::new(MqttBridge::new(mqtt_config(
-            &id,
-            &source_addr,
-            extra_config,
-        ))),
+        "mqtt" => Box::new(MqttBridge::new(mqtt_config(&id, &source_addr, options)?)),
 
         #[cfg(feature = "websocket")]
         "websocket" => {
-            let mode_str = extra_config
-                .as_ref()
-                .and_then(|c| c.get("mode"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("server");
+            let mode_str = options
+                .string("mode")?
+                .unwrap_or_else(|| "server".to_string());
 
             let (mode, url) = if mode_str == "client" {
                 // Client mode: source_addr is the WebSocket URL
@@ -211,18 +193,10 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
 
         #[cfg(feature = "http")]
         "http" => {
-            let base_path = extra_config
-                .as_ref()
-                .and_then(|c| c.get("base_path"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("/api")
-                .to_string();
-
-            let cors = extra_config
-                .as_ref()
-                .and_then(|c| c.get("cors"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
+            let base_path = options
+                .string("base_path")?
+                .unwrap_or_else(|| "/api".to_string());
+            let cors = options.flag("cors")?.unwrap_or(true);
 
             let config = HttpBridgeConfig {
                 mode: HttpMode::Server,
@@ -241,25 +215,13 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
 
         #[cfg(feature = "socketio")]
         "socketio" => {
-            let sio_namespace = extra_config
-                .as_ref()
-                .and_then(|c| c.get("sio_namespace"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("/")
-                .to_string();
-
-            let events = extra_config
-                .as_ref()
-                .and_then(|c| c.get("events"))
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|e| e.as_str().map(String::from))
-                        .collect::<Vec<_>>()
-                })
+            let sio_namespace = options
+                .string("sio_namespace")?
+                .unwrap_or_else(|| "/".to_string());
+            let events = options
+                .strings("events")?
                 .unwrap_or_else(|| vec!["message".to_string()]);
-
-            let auth = extra_config.as_ref().and_then(|c| c.get("auth")).cloned();
+            let auth = options.get("auth").cloned();
 
             let config = SocketIOBridgeConfig {
                 url: source_addr.clone(),
@@ -274,60 +236,25 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
 
         #[cfg(feature = "sacn")]
         "sacn" => {
-            // Parse mode from config
-            let mode = extra_config
-                .as_ref()
-                .and_then(|c| c.get("mode"))
-                .and_then(|v| v.as_str())
-                .map(|s| match s {
-                    "sender" => SacnMode::Sender,
-                    "bidirectional" => SacnMode::Bidirectional,
-                    _ => SacnMode::Receiver,
-                })
-                .unwrap_or(SacnMode::Receiver);
-
-            // Parse universes from config or default to [1]
-            let universes: Vec<u16> = extra_config
-                .as_ref()
-                .and_then(|c| c.get("universes"))
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_u64().map(|n| n as u16))
-                        .collect()
-                })
-                .unwrap_or_else(|| vec![1]);
-
-            let priority = extra_config
-                .as_ref()
-                .and_then(|c| c.get("priority"))
-                .and_then(|v| v.as_u64())
-                .map(|n| n as u8)
+            let mode = match options.string("mode")?.as_deref() {
+                Some("sender") => SacnMode::Sender,
+                Some("bidirectional") => SacnMode::Bidirectional,
+                _ => SacnMode::Receiver,
+            };
+            // `universes` (a list, or one number), else `universe`, else 1.
+            let universes = match options.u16s("universes")? {
+                Some(list) => list,
+                None => vec![options.u16("universe")?.unwrap_or(1)],
+            };
+            let priority = options
+                .whole("priority")?
+                .map(|n| n.min(u8::MAX as u64) as u8)
                 .unwrap_or(100);
-
-            let source_name = extra_config
-                .as_ref()
-                .and_then(|c| c.get("source_name"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("CLASP sACN Bridge")
-                .to_string();
-
-            let multicast = extra_config
-                .as_ref()
-                .and_then(|c| c.get("multicast"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
-
-            let unicast_destinations: Vec<String> = extra_config
-                .as_ref()
-                .and_then(|c| c.get("unicast_destinations"))
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let source_name = options
+                .text("source_name")?
+                .unwrap_or_else(|| "CLASP sACN Bridge".to_string());
+            let multicast = options.flag("multicast")?.unwrap_or(true);
+            let unicast_destinations = options.strings("unicast_destinations")?.unwrap_or_default();
 
             let config = SacnBridgeConfig {
                 mode,
@@ -359,76 +286,331 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
     Ok(bridge)
 }
 
-/// The MQTT bridge's config: `addr` is the broker as `host:port`; options
-/// are `topics`, `username`, `password`, `client_id`, `qos` and `keep_alive`.
-#[cfg(feature = "mqtt")]
-fn mqtt_config(
-    id: &str,
-    source_addr: &str,
-    extra_config: &Option<serde_json::Value>,
-) -> MqttBridgeConfig {
-    let subscribe_topics = extra_config
-        .as_ref()
-        .and_then(|c| c.get("topics"))
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|t| t.as_str().map(String::from))
-                .collect::<Vec<_>>()
+/// Bridge options as the app, a JSON file or `-o key=value` wrote them.
+///
+/// The writers disagree on types, so reading is lenient: a string option
+/// also takes a number or a bool (as its text), a number option also takes
+/// a numeric string, a flag also takes "true" or "false", and a list option
+/// also takes a single value as a list of one. Null, and a blank string for
+/// a number or a flag, are the same as leaving the option out. A value that
+/// still does not fit is an error that names the option.
+#[derive(Debug, Clone, Copy)]
+pub struct Options<'a>(pub Option<&'a serde_json::Value>);
+
+#[allow(dead_code)]
+impl<'a> Options<'a> {
+    /// The raw value of an option that is present and not null.
+    pub fn get(self, key: &str) -> Option<&'a serde_json::Value> {
+        self.0.and_then(|o| o.get(key)).filter(|v| !v.is_null())
+    }
+
+    /// A string option. Numbers and bools give their text.
+    pub fn string(self, key: &str) -> Result<Option<String>> {
+        self.get(key)
+            .map(|v| text_of(v).ok_or_else(|| bad_option(key, "text", v)))
+            .transpose()
+    }
+
+    /// A string option that is not empty.
+    pub fn text(self, key: &str) -> Result<Option<String>> {
+        Ok(self.string(key)?.filter(|s| !s.is_empty()))
+    }
+
+    /// A number option. Numeric strings are numbers.
+    pub fn number(self, key: &str) -> Result<Option<f64>> {
+        self.scalar(key)
+            .map(|v| number_of(v).ok_or_else(|| bad_option(key, "a number", v)))
+            .transpose()
+    }
+
+    /// A whole number option, 0 or more.
+    pub fn whole(self, key: &str) -> Result<Option<u64>> {
+        self.scalar(key)
+            .map(|v| whole_of(v).ok_or_else(|| bad_option(key, "a whole number", v)))
+            .transpose()
+    }
+
+    /// A whole number option from 0 to 65535.
+    pub fn u16(self, key: &str) -> Result<Option<u16>> {
+        self.scalar(key)
+            .map(|v| u16_of(v).ok_or_else(|| bad_option(key, "a whole number from 0 to 65535", v)))
+            .transpose()
+    }
+
+    /// A flag. "true" and "false" are flags.
+    pub fn flag(self, key: &str) -> Result<Option<bool>> {
+        self.scalar(key)
+            .map(|v| match v {
+                serde_json::Value::Bool(b) => Ok(*b),
+                serde_json::Value::String(s) if s.trim().eq_ignore_ascii_case("true") => Ok(true),
+                serde_json::Value::String(s) if s.trim().eq_ignore_ascii_case("false") => Ok(false),
+                _ => Err(bad_option(key, "true or false", v)),
+            })
+            .transpose()
+    }
+
+    /// A list of strings; one string is a list of one.
+    pub fn strings(self, key: &str) -> Result<Option<Vec<String>>> {
+        self.list(key)
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|v| text_of(v).ok_or_else(|| bad_option(key, "a list of text", v)))
+                    .collect()
+            })
+            .transpose()
+    }
+
+    /// A list of numbers from 0 to 65535; one number is a list of one.
+    pub fn u16s(self, key: &str) -> Result<Option<Vec<u16>>> {
+        self.list(key)
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|v| {
+                        u16_of(v).ok_or_else(|| {
+                            bad_option(key, "a list of whole numbers from 0 to 65535", v)
+                        })
+                    })
+                    .collect()
+            })
+            .transpose()
+    }
+
+    /// A value for a number or a flag: a blank string is no value.
+    fn scalar(self, key: &str) -> Option<&'a serde_json::Value> {
+        self.get(key)
+            .filter(|v| !matches!(v, serde_json::Value::String(s) if s.trim().is_empty()))
+    }
+
+    fn list(self, key: &str) -> Option<Vec<&'a serde_json::Value>> {
+        self.get(key).map(|v| match v {
+            serde_json::Value::Array(items) => items.iter().collect(),
+            one => vec![one],
         })
-        .unwrap_or_else(|| vec!["#".to_string()]);
+    }
+}
 
-    // Parse host:port from source_addr
-    let (broker_host, broker_port) = if let Some(idx) = source_addr.rfind(':') {
-        let host = source_addr[..idx].to_string();
-        let port = source_addr[idx + 1..].parse().unwrap_or(1883);
-        (host, port)
+fn text_of(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn number_of(v: &serde_json::Value) -> Option<f64> {
+    match v {
+        serde_json::Value::Number(n) => n.as_f64(),
+        serde_json::Value::String(s) => s.trim().parse::<f64>().ok().filter(|f| f.is_finite()),
+        _ => None,
+    }
+}
+
+/// 2, 2.0 and "2" are 2; 2.5, -1 and "two" are not whole numbers.
+fn whole_of(v: &serde_json::Value) -> Option<u64> {
+    if let serde_json::Value::Number(n) = v {
+        if let Some(u) = n.as_u64() {
+            return Some(u);
+        }
+    }
+    if let serde_json::Value::String(s) = v {
+        if let Ok(u) = s.trim().parse::<u64>() {
+            return Some(u);
+        }
+    }
+    number_of(v)
+        .filter(|f| *f >= 0.0 && f.fract() == 0.0 && *f <= u64::MAX as f64)
+        .map(|f| f as u64)
+}
+
+fn u16_of(v: &serde_json::Value) -> Option<u16> {
+    whole_of(v).and_then(|u| u16::try_from(u).ok())
+}
+
+fn bad_option(key: &str, wanted: &str, got: &serde_json::Value) -> BridgeError {
+    BridgeError::Other(format!("Option {} must be {}, not {}", key, wanted, got))
+}
+
+/// The MQTT broker host and port from `host`, `host:port`, `[v6]:port` or
+/// the same with `mqtt://` or `tcp://` in front; the port defaults to 1883.
+/// A TLS broker (`mqtts://`, `ssl://`, `tls://`) is an error: this bridge
+/// connects over plain TCP only, and must not quietly drop the encryption
+/// the address asks for.
+#[cfg(feature = "mqtt")]
+pub fn mqtt_broker(addr: &str) -> Result<(String, u16)> {
+    let addr = addr.trim();
+    let rest = match addr.split_once("://") {
+        None => addr,
+        Some((scheme, rest)) => match scheme.to_ascii_lowercase().as_str() {
+            "mqtt" | "tcp" => rest,
+            "mqtts" | "ssl" | "tls" | "mqtt+ssl" | "wss" => {
+                return Err(BridgeError::Other(format!(
+                    "MQTT over TLS ({}) is not supported by this bridge yet; use a \
+                     plain mqtt:// broker, or a local TLS proxy in front of {}",
+                    addr, rest
+                )))
+            }
+            _ => {
+                return Err(BridgeError::Other(format!(
+                    "Unsupported MQTT broker address {}: use host:port or mqtt://host:port",
+                    addr
+                )))
+            }
+        },
+    };
+    let rest = rest.trim_end_matches('/');
+    let bad_port = |port: &str| {
+        BridgeError::Other(format!("MQTT broker port must be 1 to 65535, not {}", port))
+    };
+    let port_of = |port: &str| match port.parse::<u16>() {
+        Ok(p) if p > 0 => Ok(p),
+        _ => Err(bad_port(port)),
+    };
+    let (host, port) = if let Some(v6) = rest.strip_prefix('[') {
+        let (host, after) = v6
+            .split_once(']')
+            .ok_or_else(|| BridgeError::Other(format!("Bad MQTT broker address {}", addr)))?;
+        match after.strip_prefix(':') {
+            Some(port) => (host, port_of(port)?),
+            None if after.is_empty() => (host, 1883),
+            None => {
+                return Err(BridgeError::Other(format!(
+                    "Bad MQTT broker address {}",
+                    addr
+                )))
+            }
+        }
     } else {
-        (source_addr.to_string(), 1883)
+        match rest.rsplit_once(':') {
+            // More than one colon: a bare IPv6 address, no port.
+            Some((host, _)) if host.contains(':') => (rest, 1883),
+            Some((host, port)) => (host, port_of(port)?),
+            None => (rest, 1883),
+        }
     };
+    if host.is_empty() {
+        return Err(BridgeError::Other(
+            "MQTT needs a broker address (host or host:port)".to_string(),
+        ));
+    }
+    Ok((host.to_string(), port))
+}
 
-    let option = |key: &str| extra_config.as_ref().and_then(|c| c.get(key));
-    let text = |key: &str| {
-        option(key)
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-    };
-    MqttBridgeConfig {
+/// The MQTT bridge's config: `addr` is the broker (see [`mqtt_broker`]);
+/// options are `topics` (a list, or one topic), `username`, `password`,
+/// `client_id`, `qos` and `keep_alive`. A username with no password logs in
+/// with the username only.
+#[cfg(feature = "mqtt")]
+fn mqtt_config(id: &str, source_addr: &str, options: Options) -> Result<MqttBridgeConfig> {
+    let (broker_host, broker_port) = mqtt_broker(source_addr)?;
+    Ok(MqttBridgeConfig {
         broker_host,
         broker_port,
-        client_id: text("client_id").unwrap_or_else(|| format!("clasp-bridge-{}", id)),
-        username: text("username"),
-        password: text("password"),
-        subscribe_topics,
-        qos: option("qos")
-            .and_then(|v| v.as_u64())
-            .map(|q| q.min(2) as u8)
-            .unwrap_or(0),
-        keep_alive_secs: option("keep_alive")
-            .and_then(|v| v.as_u64())
+        client_id: options
+            .text("client_id")?
+            .unwrap_or_else(|| format!("clasp-bridge-{}", id)),
+        username: options.text("username")?,
+        password: options.text("password")?,
+        subscribe_topics: options
+            .strings("topics")?
+            .unwrap_or_else(|| vec!["#".to_string()]),
+        qos: options.whole("qos")?.map(|q| q.min(2) as u8).unwrap_or(0),
+        keep_alive_secs: options
+            .whole("keep_alive")?
             .filter(|k| *k > 0)
             .map(|k| k.min(u16::MAX as u64) as u16)
             .unwrap_or(60),
         namespace: "/mqtt".to_string(),
-    }
+    })
 }
 
-#[cfg(all(test, feature = "mqtt"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     #[test]
+    fn options_take_the_types_other_writers_use() {
+        let o = json!({
+            "name": 42, "on": "true", "off": false, "rate": "44.5", "count": "3",
+            "whole_float": 2.0, "one_topic": "a/#", "many": ["a", 7], "blank": "",
+            "nothing": null, "universes": 3, "bad": "x", "neg": -1, "big": 70000
+        });
+        let o = Options(Some(&o));
+        assert_eq!(o.string("name").unwrap().as_deref(), Some("42"));
+        assert_eq!(o.flag("on").unwrap(), Some(true));
+        assert_eq!(o.flag("off").unwrap(), Some(false));
+        assert_eq!(o.number("rate").unwrap(), Some(44.5));
+        assert_eq!(o.whole("count").unwrap(), Some(3));
+        assert_eq!(o.whole("whole_float").unwrap(), Some(2));
+        assert_eq!(
+            o.strings("one_topic").unwrap(),
+            Some(vec!["a/#".to_string()])
+        );
+        assert_eq!(
+            o.strings("many").unwrap(),
+            Some(vec!["a".to_string(), "7".to_string()])
+        );
+        assert_eq!(o.u16s("universes").unwrap(), Some(vec![3]));
+        // Blank and null are no value; a missing option is no value.
+        assert_eq!(o.whole("blank").unwrap(), None);
+        assert_eq!(o.flag("blank").unwrap(), None);
+        assert_eq!(o.text("blank").unwrap(), None);
+        assert_eq!(o.string("nothing").unwrap(), None);
+        assert_eq!(o.number("missing").unwrap(), None);
+        // What still does not fit is an error naming the option.
+        let err = o.number("bad").unwrap_err().to_string();
+        assert!(err.contains("bad"), "{err}");
+        assert!(o.flag("bad").is_err());
+        assert!(o.whole("neg").is_err());
+        assert!(o.whole("rate").is_err());
+        assert!(o.u16("big").is_err());
+        assert_eq!(Options(None).string("name").unwrap(), None);
+    }
+
+    #[cfg(feature = "dmx")]
+    #[test]
+    fn dmx_reads_numeric_strings() {
+        let spec = |options: serde_json::Value| BridgeSpec {
+            id: "d".into(),
+            protocol: "dmx".into(),
+            addr: "virtual".into(),
+            options: Some(options),
+            ..Default::default()
+        };
+        assert!(create_bridge(spec(json!({"universe": "2", "refresh_rate": "30"}))).is_ok());
+        assert!(create_bridge(spec(json!({"universe": "two"}))).is_err());
+    }
+
+    #[cfg(feature = "sacn")]
+    #[test]
+    fn sacn_takes_one_universe_or_a_list() {
+        let spec = |options: serde_json::Value| BridgeSpec {
+            id: "s".into(),
+            protocol: "sacn".into(),
+            options: Some(options),
+            ..Default::default()
+        };
+        assert!(create_bridge(spec(json!({"universes": "3"}))).is_ok());
+        assert!(create_bridge(spec(json!({"universe": 3}))).is_ok());
+        assert!(create_bridge(spec(json!({"universes": [1, "2"], "multicast": "false"}))).is_ok());
+        assert!(create_bridge(spec(json!({"universes": [70000]}))).is_err());
+    }
+
+    #[cfg(feature = "mqtt")]
+    #[test]
     fn mqtt_takes_credentials_and_session_options() {
         let c = mqtt_config(
             "b1",
             "broker.local:8883",
-            &Some(json!({
+            Options(Some(&json!({
                 "topics": ["a/#"], "username": "u", "password": "p",
                 "client_id": "mine", "qos": 7, "keep_alive": 30
-            })),
-        );
+            }))),
+        )
+        .unwrap();
         assert_eq!(
             (c.broker_host.as_str(), c.broker_port),
             ("broker.local", 8883)
@@ -439,16 +621,65 @@ mod tests {
         assert_eq!(c.client_id, "mine");
         assert_eq!((c.qos, c.keep_alive_secs), (2, 30));
 
-        let d = mqtt_config("b1", "broker.local", &None);
+        let d = mqtt_config("b1", "broker.local", Options(None)).unwrap();
         assert_eq!(d.broker_port, 1883);
         assert_eq!(d.subscribe_topics, vec!["#"]);
         assert_eq!((d.username, d.password), (None, None));
         assert_eq!(d.client_id, "clasp-bridge-b1");
         assert_eq!((d.qos, d.keep_alive_secs), (0, 60));
-        let blank = mqtt_config("b1", "h:1", &Some(json!({"username": "", "client_id": ""})));
+        let blank = mqtt_config(
+            "b1",
+            "h:1",
+            Options(Some(&json!({"username": "", "client_id": ""}))),
+        )
+        .unwrap();
         assert_eq!(
             (blank.username, blank.client_id.as_str()),
             (None, "clasp-bridge-b1")
         );
+    }
+
+    #[cfg(feature = "mqtt")]
+    #[test]
+    fn mqtt_options_from_the_cli_and_a_single_topic() {
+        // `-o qos=1 -o topics=sensors/# -o client_id=7 -o password=` as text.
+        let c = mqtt_config(
+            "b1",
+            "mqtt://broker.local:1884/",
+            Options(Some(&json!({
+                "topics": "sensors/#", "qos": "1", "keep_alive": "15",
+                "client_id": 7, "username": "u", "password": ""
+            }))),
+        )
+        .unwrap();
+        assert_eq!(
+            (c.broker_host.as_str(), c.broker_port),
+            ("broker.local", 1884)
+        );
+        assert_eq!(c.subscribe_topics, vec!["sensors/#"]);
+        assert_eq!((c.qos, c.keep_alive_secs), (1, 15));
+        assert_eq!(c.client_id, "7");
+        // A username with an empty password logs in with the username only.
+        assert_eq!(
+            (c.username.as_deref(), c.password.as_deref()),
+            (Some("u"), None)
+        );
+    }
+
+    #[cfg(feature = "mqtt")]
+    #[test]
+    fn mqtt_broker_addresses() {
+        let ok = |a: &str| mqtt_broker(a).unwrap();
+        assert_eq!(ok("broker"), ("broker".to_string(), 1883));
+        assert_eq!(ok("tcp://broker:1999"), ("broker".to_string(), 1999));
+        assert_eq!(ok("[::1]:1999"), ("::1".to_string(), 1999));
+        assert_eq!(ok("::1"), ("::1".to_string(), 1883));
+        for tls in ["mqtts://broker:8883", "ssl://broker", "tls://broker:8883"] {
+            let err = mqtt_broker(tls).unwrap_err().to_string();
+            assert!(err.contains("TLS"), "{tls}: {err}");
+        }
+        assert!(mqtt_broker("broker:port").is_err());
+        assert!(mqtt_broker("").is_err());
+        assert!(mqtt_broker("http://broker").is_err());
     }
 }

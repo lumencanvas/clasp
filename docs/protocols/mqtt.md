@@ -22,7 +22,7 @@ clasp bridge -b mqtt -a localhost:1883 -r ws://localhost:7330
 clasp-relay --mqtt-port 1883
 ```
 
-MQTT clients connect directly to the relay on port 1883. No external broker needed.
+MQTT clients connect directly to the relay on port 1883. No external broker needed. This needs a relay built with the `mqtt-server` feature: the relay's Docker image has it, a plain `cargo build` of the relay does not and ignores `--mqtt-port`.
 
 ## Address Mapping
 
@@ -109,9 +109,9 @@ With `clasp bridge -b mqtt`:
 
 | Flag or option | Default | Description |
 |---|---|---|
-| `-a`, `--addr` | `localhost:1883` | Broker as `host:port` |
-| `-o topics=` | `["#"]` | Topic filters to subscribe to, as a JSON list |
-| `-o username=`, `-o password=` | none | Broker credentials |
+| `-a`, `--addr` | `localhost:1883` | Broker as `host`, `host:port` or `mqtt://host:port` (port 1883 if none) |
+| `-o topics=` | `["#"]` | Topic filters to subscribe to: a JSON list, or one topic |
+| `-o username=`, `-o password=` | none | Broker credentials. A username without a password logs in with the username only. |
 | `-o client_id=` | `clasp-bridge-cli-{pid}` | MQTT client ID |
 | `-o qos=` | `0` | Subscription QoS (0 to 2) |
 | `-o keep_alive=` | `60` | Keep-alive in seconds |
@@ -124,10 +124,13 @@ clasp bridge -b mqtt -a broker.local:1883 -o 'topics=["sensors/#"]' -o username=
 
 The Bridge app's MQTT form sets the same options.
 
+The bridge connects over plain TCP. It does not do TLS yet: a broker given as `mqtts://`, `ssl://` or `tls://` fails the start with an error rather than connecting unencrypted. To reach a TLS-only broker, run a local TLS proxy (such as stunnel) and point the bridge at it.
+
 ## Troubleshooting
 
 **Connection refused to broker**
 - Verify the broker URL is correct and the broker is running: `mosquitto_sub -h localhost -p 1883 -t '#'`
+- Port 8883 is usually TLS, which the bridge does not speak; use the broker's plain TCP port.
 - Check that the broker allows connections from the bridge's IP address
 
 **Messages not appearing in CLASP**

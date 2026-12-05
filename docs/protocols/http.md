@@ -13,10 +13,10 @@ Bridge HTTP requests to CLASP. The HTTP bridge serves a small REST API for setti
 Start a CLASP router, then the bridge:
 
 ```bash
-clasp bridge -b http -a 0.0.0.0:3000 -r ws://localhost:7330
+clasp bridge -b http -r ws://localhost:7330
 ```
 
-The bridge serves HTTP on port 3000 and connects to the router. Paths under `/api` map to CLASP addresses under `/http`:
+The bridge serves HTTP on `127.0.0.1:3000`, this machine only, and connects to the router. To serve other machines, pass `-a 0.0.0.0:3000` (see [Security](#security) first). Paths under `/api` map to CLASP addresses under `/http`:
 
 ```bash
 # Set /http/lights/brightness
@@ -45,7 +45,7 @@ You can also add an HTTP connection in the Bridge app.
 | `PUT` | `/api/{path}` | SET `/http/{path}` to the body's `value` (or to the whole body if it has no `value`) |
 | `POST` | `/api/{path}` | Emit an event at `/http/{path}` with the body's `value` (or the whole body) |
 | `DELETE` | `/api/{path}` | SET `/http/{path}` to null, if the bridge holds a value there |
-| `GET` | `/api/{path}` | The value at `/http/{path}`, or 404 |
+| `GET` | `/api/{path}` | The value at `/http/{path}`; if there is none, the value at `/{path}`; else 404 |
 | `GET` | `/api/signals` | Every value the bridge holds, as `{signals: [{address, value}], count}` |
 | `GET` | `/api/health` | `{status: "ok"}` |
 
@@ -54,6 +54,8 @@ Responses are JSON. A PUT answers `{address, value, status: "set"}`, a POST `{ad
 ## What GET returns
 
 The bridge answers GET from the values it holds: those PUT through it, and the values set under `/http/` on the router, which it receives because it subscribes to its namespace. Values outside `/http/` are not readable through the bridge; use an SDK, or set them under `/http/` with a rule.
+
+`GET /api/{path}` reads `/http/{path}` first. When nothing is there it reads `/{path}`, which is the address earlier versions read, so `GET /api/http/foo` still returns `/http/foo`. The response's `address` says which it found.
 
 ## Values
 
@@ -74,15 +76,19 @@ With `clasp bridge -b http`:
 
 | Flag or option | Default | Description |
 |---|---|---|
-| `-a`, `--addr` | `0.0.0.0:3000` | Address to serve on |
+| `-a`, `--addr` | `127.0.0.1:3000` | Address to serve on. Pass `-a 0.0.0.0:3000` to serve other machines. |
 | `-o base_path=` | `/api` | Path prefix of the endpoints |
 | `-o cors=` | `true` | Send CORS headers allowing any origin |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
 | `--token` | `$CLASP_TOKEN` | Token for the router |
 
-The bridge does not check requests itself: anyone who can reach its port can set values under `/http/`. Bind it to `127.0.0.1` or put it behind a proxy that authenticates, and give it a router token scoped to `/http/**`.
-
 From Rust, `HttpBridgeConfig` in the `clasp-bridge` crate (`http` feature) also sets the namespace and a client mode that sends CLASP values to an HTTP endpoint.
+
+## Security
+
+The bridge does not check requests itself: anyone who can reach its port can set values under `/http/`, with the bridge's router token. `clasp bridge` listens on `127.0.0.1` unless told otherwise; the Bridge app listens on the address in its form, `0.0.0.0:3000` if none is given. Before serving other machines, put the bridge behind a proxy that authenticates, and give it a router token scoped to `/http/**`.
+
+CORS is on by default and allows any origin, any method and any header. A web page open in a browser on a machine that can reach the bridge can then set values through it, even when it listens on `127.0.0.1`. Turn CORS off with `-o cors=false` unless pages from other origins need to call the bridge.
 
 ## Use Cases
 

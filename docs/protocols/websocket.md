@@ -15,8 +15,10 @@ The bridge runs as a WebSocket server that clients connect to, or as a client of
 Start a CLASP router, then the bridge:
 
 ```bash
-clasp bridge -b websocket -a 0.0.0.0:9000 -r ws://localhost:7330
+clasp bridge -b websocket -a 127.0.0.1:9000 -r ws://localhost:7330
 ```
+
+`clasp bridge` listens on `127.0.0.1` (this machine only) unless told otherwise, because its clients write to the router with the bridge's token. To accept other machines, pass `-a 0.0.0.0:9000`, after scoping the token (see below).
 
 Connect from any WebSocket client:
 
@@ -65,12 +67,14 @@ With `clasp bridge -b websocket`:
 
 | Flag or option | Default | Description |
 |---|---|---|
-| `-a`, `--addr` | `0.0.0.0:8080` | Bind address in server mode; the URL to connect to in client mode |
+| `-a`, `--addr` | `127.0.0.1:8080` | Bind address in server mode (pass `0.0.0.0:PORT` to accept other machines); the URL to connect to in client mode |
 | `-o mode=` | `server` | `server` or `client` |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
 | `--token` | `$CLASP_TOKEN` | Token for the router |
 
-The bridge uses the `/ws` namespace and pings every 30 seconds. In client mode it reconnects 5 seconds after a disconnect.
+The bridge uses the `/ws` namespace and pings every 30 seconds. In client mode it reconnects 5 seconds after a disconnect. The Bridge app's WebSocket connection listens on the address in its form, `0.0.0.0:8080` if none is given.
+
+The bridge does not authenticate its clients, and a browser page from any site may open a WebSocket to it (browsers do not apply CORS to WebSockets). Anyone who can reach its port can write any address the bridge's router token allows.
 
 From Rust, `WebSocketBridgeConfig` in the `clasp-bridge` crate (`websocket` feature) also sets the message format (`Json`, `MsgPack` or `Raw`), headers for client mode and the namespace.
 
@@ -102,7 +106,7 @@ Use the CLASP WebSocket transport (via an SDK) for production applications. Use 
 
 **Cannot connect**
 - Check the bridge printed `Connected` for the router and is listening on the address you connect to.
-- In server mode, bind to `0.0.0.0` (not `127.0.0.1`) to accept connections from other machines.
+- `clasp bridge` listens on `127.0.0.1` by default, which accepts this machine only. In server mode, pass `-a 0.0.0.0:PORT` to accept connections from other machines.
 
 **Clients receive nothing**
 - Only SETs under `/ws/` reach clients. Write to `/ws/...` from CLASP.

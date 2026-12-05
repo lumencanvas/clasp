@@ -22,7 +22,7 @@ clasp bridge -b osc -a 0.0.0.0:8000 -r ws://localhost:7330
 clasp-relay --osc-port 8000
 ```
 
-Both accept OSC messages on UDP port 8000 and route them into the CLASP address space.
+Both accept OSC messages on UDP port 8000 and route them into the CLASP address space. The relay needs the `osc-server` build feature for `--osc-port` (its Docker image has it; a plain `cargo build` does not, and ignores the flag). OSC over TCP is not supported.
 
 ## Address Mapping
 
@@ -45,7 +45,7 @@ clasp bridge -b osc -a 0.0.0.0:8000 --output 192.168.1.20:9000 -r ws://localhost
 
 ## Value Mapping
 
-OSC argument types map to CLASP value types:
+OSC argument types map to CLASP value types on the way in:
 
 | OSC Type | Tag | CLASP Type |
 |---|---|---|
@@ -59,7 +59,9 @@ OSC argument types map to CLASP value types:
 
 **Multi-argument messages**: OSC messages with multiple arguments are mapped to a CLASP array value. For example, `/color 255 0 128` becomes `[255, 0, 128]` at `/osc/color`.
 
-**OSC bundles**: An OSC bundle is translated to a CLASP bundle, preserving the timetag as a scheduled execution time. Nested bundles are flattened.
+**Sending OSC**: on the way out, integers go as int64 (`h`) and floats as double (`d`), whatever type they arrived as, so a fader that sent float32 gets back a double. Some OSC software reads only `i` and `f`; check the receiver accepts `h` and `d`. Arrays become one argument per element, maps a JSON string, and null a message with no arguments.
+
+**OSC bundles**: an OSC bundle becomes a CLASP bundle of SETs, with nested bundles flattened into it. The router applies a bundle all or none: if one of its SETs is refused (for example by the token's scopes), none is applied. The timetag travels with the bundle but is not a schedule: the router applies the bundle when it arrives. Subscribers receive each SET of the bundle on its own.
 
 ## Configuration
 
@@ -100,8 +102,8 @@ Embedded mode supports the same address and value mappings as standalone mode.
 - The bridge prints `Connected` once it reaches the router; if it exits with a connection error, check the `-r` URL and that the relay is running.
 - Look at bridge logs for details: `clasp --log-level debug bridge -b osc -a 0.0.0.0:8000`
 
-**OSC bundles not arriving atomically**
-- Ensure the CLASP client subscribes with bundle awareness. Bundles are delivered as atomic units only to subscribers that request bundle delivery.
+**A bundle's values do not appear**
+- The router applies a bundle all or none. If the bridge's token may not write one of the bundle's addresses, the whole bundle is refused; check the token's scopes cover every address in it.
 
 ## Next Steps
 

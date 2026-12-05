@@ -31,11 +31,30 @@ sACN universe/channel pairs map to CLASP addresses under the `/sacn` namespace, 
 - Universes range from 1 to 63999.
 - Channels range from 1 to 512 per universe.
 
-In `sender` or `bidirectional` mode, setting `/sacn/1/100` to `128` in CLASP makes the bridge send universe 1 with channel 100 at 128. Floats from 0.0 to 1.0 are scaled to 0 to 255.
+In `sender` or `bidirectional` mode, setting `/sacn/1/100` to `128` in CLASP makes the bridge send universe 1 with channel 100 at 128. A `bidirectional` bridge also receives.
 
 ```bash
 clasp bridge -b sacn -o mode=sender -o 'universes=[1]' -o priority=120
 ```
+
+### Values
+
+The sACN bridge reads a value by its type, as it has since 4.5:
+
+| Value | Level sent | Example |
+|---|---|---|
+| Integer | the value, clamped to 0 to 255 | `128` sends 128 |
+| Float | a fraction of full: the value times 255, clamped, rounded down | `0.5` sends 127; `1.0` and above send 255 |
+| Anything else | nothing; the channel keeps its level | |
+
+JavaScript sends every number as a float, so a JavaScript app sends fractions: `0.5` for half, `1` for full. The DMX and Art-Net bridges differ: there every number, float or integer, is a level from 0 to 255.
+
+Received values are integers 0 to 255.
+
+### On the wire
+
+- The bridge sends each universe as soon as a value in it changes, and again about every 0.9 seconds while nothing changes. Receivers drop a source they have not heard from for 2.5 seconds, so a steady look stays up. A universe nothing has set yet is not sent, so starting a sender does not black out a universe another console drives.
+- The data starts with the null start code, then channels 1 to 512. Received data with another start code (such as per-channel priority, `0xDD`) is not levels and is ignored.
 
 ## Multicast
 
@@ -45,17 +64,19 @@ sACN uses IP multicast for one-to-many distribution. Each universe has its own g
 clasp bridge -b sacn -o mode=sender -o multicast=false -o 'unicast_destinations=["10.0.0.20"]'
 ```
 
+A destination is an IPv4 address, with or without a port; without one it is the sACN port, 5568. The bridge does not start if a destination is not an IP address, or if multicast is off and there are none.
+
 ## Configuration
 
 | Flag or option | Default | Description |
 |---|---|---|
-| `-a`, `--addr` | all interfaces | Address to bind |
+| `-a`, `--addr` | all interfaces | IP address of the interface to receive on. The receiver listens on port 5568 (on Linux and macOS whatever port is given). An address that is not an IP address fails the start. |
 | `-o mode=` | `receiver` | `receiver`, `sender` or `bidirectional` |
-| `-o universes=` | `[1]` | Universes to receive or send |
-| `-o priority=` | `100` | Priority of the packets the bridge sends (0 to 200) |
+| `-o universes=` | `[1]` | Universes to receive or send: a list, or one universe (`-o universe=` also works) |
+| `-o priority=` | `100` | Priority of the packets the bridge sends (0 to 200; above 200 fails the start) |
 | `-o source_name=` | `CLASP sACN Bridge` | Source name in the packets the bridge sends |
 | `-o multicast=` | `true` | Send by multicast |
-| `-o unicast_destinations=` | none | Receivers to send to by unicast |
+| `-o unicast_destinations=` | none | Receivers to send to by unicast, as `ip` or `ip:port` |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
 | `--token` | `$CLASP_TOKEN` | Token for the router |
 

@@ -244,6 +244,8 @@ async fn a_dmx_bridge_uses_the_interface_it_is_given() {
 
     let missing = harness.request(&create("p", "enttec-pro")).await.unwrap();
     assert_eq!(missing["type"], "error", "{missing}");
+    // The error names the bridge, so the app can mark that connection failed.
+    assert_eq!(missing["bridge_id"], "p", "{missing}");
     assert!(
         missing["message"]
             .as_str()
@@ -328,6 +330,8 @@ async fn test_invalid_protocol() {
         .as_str()
         .unwrap()
         .contains("Unsupported"));
+    // No id was given, so the error names none.
+    assert!(response.get("bridge_id").is_none(), "{response}");
 
     harness.shutdown().await.expect("Shutdown should succeed");
 }

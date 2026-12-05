@@ -236,6 +236,25 @@ impl MappingTable {
     }
 }
 
+/// The level (0 to 255) a value sets on a DMX or Art-Net channel.
+///
+/// Every number is a level, not a fraction of full: `Int` and `Float` are
+/// clamped to 0..=255 and floats rounded to the nearest level, so `128`,
+/// `128.0` and `127.6` all set 128, and `1.0` is level 1. (JavaScript sends
+/// every number as a float, so this keeps a JavaScript 128 at 128.) Anything
+/// that is not a number, NaN included, sets 0, as it always has.
+///
+/// sACN is different: there a float is a fraction of full (see
+/// `crate::sacn::sacn_level`).
+pub fn dmx_level(value: &Value) -> u8 {
+    match value {
+        Value::Int(i) => (*i).clamp(0, 255) as u8,
+        Value::Float(f) if f.is_nan() => 0,
+        Value::Float(f) => f.round().clamp(0.0, 255.0) as u8,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +287,21 @@ mod tests {
         let transform = ValueTransform::Invert;
         let result = transform.apply(&Value::Float(0.3));
         assert!((result.as_f64().unwrap() - 0.7).abs() < 0.001);
+    }
+
+    #[test]
+    fn dmx_levels_are_levels_whatever_the_number_type() {
+        // An integral float (what JavaScript sends) is the same level as the int.
+        assert_eq!(dmx_level(&Value::Int(128)), 128);
+        assert_eq!(dmx_level(&Value::Float(128.0)), 128);
+        assert_eq!(dmx_level(&Value::Float(1.0)), 1);
+        assert_eq!(dmx_level(&Value::Float(127.6)), 128);
+        assert_eq!(dmx_level(&Value::Int(-5)), 0);
+        assert_eq!(dmx_level(&Value::Float(300.0)), 255);
+        // Not a number: 0, as in 4.5.0.
+        assert_eq!(dmx_level(&Value::Float(f64::NAN)), 0);
+        assert_eq!(dmx_level(&Value::Bool(true)), 0);
+        assert_eq!(dmx_level(&Value::String("x".into())), 0);
+        assert_eq!(dmx_level(&Value::Null), 0);
     }
 }

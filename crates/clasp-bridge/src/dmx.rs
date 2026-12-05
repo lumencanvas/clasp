@@ -10,8 +10,11 @@
 //! - Virtual: no hardware, for testing.
 //!
 //! Signals are SETs to `{namespace}/{universe}/{channel}` with channels 1 to
-//! 512 and values 0 to 255. The bridge sends the whole universe at the
-//! refresh rate, as DMX expects, and reopens the port if it goes away.
+//! 512 and values 0 to 255 (see [`crate::mapping::dmx_level`]: every number
+//! is a level, floats are rounded, other values set 0). The bridge sends
+//! the whole universe at the refresh rate, as DMX expects, and reopens the
+//! port if it goes away. Hardware interfaces run at 1 to 44 Hz; the virtual
+//! interface at any rate from 0.01 Hz.
 
 use async_trait::async_trait;
 use clasp_core::Message;
@@ -112,6 +115,48 @@ pub fn enttec_pro_packet(frame: &DmxFrame) -> Vec<u8> {
 pub const BREAK: Duration = Duration::from_micros(176);
 /// Mark after break (at least 12 us).
 pub const MARK_AFTER_BREAK: Duration = Duration::from_micros(16);
+/// Time the start code and 512 slots take on the wire at 250000 baud 8N2
+/// (11 bits a slot).
+pub const FRAME_WIRE_TIME: Duration = Duration::from_micros(513 * 44);
+
+/// Highest refresh rate a USB interface is driven at: a full frame with its
+/// break takes about 22.8 ms on the wire, so DMX tops out near 44 Hz.
+pub const MAX_HARDWARE_REFRESH_RATE: f64 = 44.0;
+/// Lowest refresh rate for a USB interface. DMX receivers expect a frame at
+/// least about once a second and may let go of their outputs otherwise.
+pub const MIN_HARDWARE_REFRESH_RATE: f64 = 1.0;
+/// Lowest refresh rate for the virtual output (a frame every 100 s).
+pub const MIN_REFRESH_RATE: f64 = 0.01;
+
+/// The time between frames for `interface` at `refresh_rate` Hz, or why the
+/// rate is not usable. Hardware outputs take 1 to 44 Hz. The virtual output
+/// takes any rate from 0.01 Hz up, as it did before USB output existed; it
+/// does nothing, so it never runs more often than every millisecond.
+pub fn frame_interval(
+    interface: DmxInterfaceType,
+    refresh_rate: f64,
+) -> std::result::Result<Duration, String> {
+    if !refresh_rate.is_finite() || refresh_rate < MIN_REFRESH_RATE {
+        return Err(format!(
+            "DMX refresh rate must be a number of Hz of at least {}, not {}",
+            MIN_REFRESH_RATE, refresh_rate
+        ));
+    }
+    if interface != DmxInterfaceType::Virtual
+        && !(MIN_HARDWARE_REFRESH_RATE..=MAX_HARDWARE_REFRESH_RATE).contains(&refresh_rate)
+    {
+        return Err(format!(
+            "DMX refresh rate for a USB interface must be {} to {} Hz, not {}",
+            MIN_HARDWARE_REFRESH_RATE, MAX_HARDWARE_REFRESH_RATE, refresh_rate
+        ));
+    }
+    let interval = Duration::from_secs_f64(1.0 / refresh_rate);
+    Ok(if interface == DmxInterfaceType::Virtual {
+        interval.max(Duration::from_millis(1))
+    } else {
+        interval
+    })
+}
 
 /// A serial line DMX goes out on.
 pub trait DmxLine: Send {
@@ -137,6 +182,10 @@ impl<L: DmxLine> DmxOutput for EnttecPro<L> {
 
 /// A raw FTDI line (Open DMX USB): break, mark after break, then the null
 /// start code and the slots at 250000 baud 8N2.
+///
+/// `send` returns only once the frame has had time to leave the wire. Some
+/// drivers report a flush done while the adapter's FIFO still holds the end
+/// of the frame; a break sent then would cut off the last channels.
 pub struct RawDmx<L>(pub L);
 
 impl<L: DmxLine> DmxOutput for RawDmx<L> {
@@ -148,7 +197,12 @@ impl<L: DmxLine> DmxOutput for RawDmx<L> {
         let mut bytes = Vec::with_capacity(DMX_SLOTS + 1);
         bytes.push(0x00);
         bytes.extend_from_slice(frame);
-        self.0.write_and_drain(&bytes)
+        let started = Instant::now();
+        self.0.write_and_drain(&bytes)?;
+        if let Some(rest) = FRAME_WIRE_TIME.checked_sub(started.elapsed()) {
+            std::thread::sleep(rest);
+        }
+        Ok(())
     }
 }
 
@@ -372,14 +426,10 @@ impl Bridge for DmxBridge {
         if *self.running.lock() {
             return Err(BridgeError::Other("Bridge already running".to_string()));
         }
-        if !(self.dmx_config.refresh_rate > 0.0 && self.dmx_config.refresh_rate <= 44.0) {
-            return Err(BridgeError::Other(format!(
-                "DMX refresh rate must be above 0 and at most 44 Hz, not {}",
-                self.dmx_config.refresh_rate
-            )));
-        }
-
         let interface = self.dmx_config.interface_type;
+        let interval =
+            frame_interval(interface, self.dmx_config.refresh_rate).map_err(BridgeError::Other)?;
+
         let port = self.dmx_config.port.clone();
         // Open now, so a wrong port or a missing interface fails the start.
         let output = open_output(interface, port.as_deref())
@@ -397,7 +447,6 @@ impl Bridge for DmxBridge {
         self.stop = Some(stop_tx);
 
         let state = self.dmx_state.clone();
-        let interval = Duration::from_secs_f64(1.0 / self.dmx_config.refresh_rate);
         let events = tx.clone();
         *self.running.lock() = true;
         self.output_thread = Some(
@@ -437,11 +486,17 @@ impl Bridge for DmxBridge {
 
     async fn send(&self, message: Message) -> Result<()> {
         if let Message::Set(set) = &message {
-            // Address: {namespace}/{universe}/{channel}
-            let Some(rest) = set.address.strip_prefix(self.dmx_config.namespace.as_str()) else {
+            // Address: {namespace}/{universe}/{channel}. The namespace must
+            // end at a '/', so /dmx0/7 is not /dmx/0/7.
+            let namespace = self.dmx_config.namespace.trim_end_matches('/');
+            let Some(rest) = set
+                .address
+                .strip_prefix(namespace)
+                .and_then(|rest| rest.strip_prefix('/'))
+            else {
                 return Ok(());
             };
-            let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
+            let parts: Vec<&str> = rest.split('/').collect();
             if parts.len() != 2 {
                 return Ok(());
             }
@@ -454,11 +509,8 @@ impl Bridge for DmxBridge {
             let channel: u16 = parts[1]
                 .parse()
                 .map_err(|_| BridgeError::Mapping("Invalid channel".to_string()))?;
-            let value = match set.value.as_f64() {
-                Some(v) => v.round().clamp(0.0, 255.0) as u8,
-                None => 0,
-            };
-            self.set_channel(channel, value);
+            // A level 0 to 255, as for Art-Net and sACN; other values set nothing.
+            self.set_channel(channel, crate::mapping::dmx_level(&set.value));
         }
 
         Ok(())
@@ -838,6 +890,75 @@ mod tests {
         let sent = send_on_thread(out, frame);
         assert_eq!(read_exact(&mut leader, 518), enttec_pro_packet(&frame));
         sent.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_raw_frame_takes_its_wire_time_even_if_the_flush_returns_early() {
+        // RecordingLine returns from write_and_drain at once, like a driver
+        // that reports the flush before the adapter has sent the bytes.
+        let mut out = RawDmx(RecordingLine::default());
+        let started = Instant::now();
+        out.send(&ramp()).unwrap();
+        assert!(started.elapsed() >= FRAME_WIRE_TIME + BREAK + MARK_AFTER_BREAK);
+    }
+
+    #[test]
+    fn refresh_rates_are_checked_per_interface() {
+        use DmxInterfaceType::*;
+        // Hardware: 1 to 44 Hz.
+        assert!(frame_interval(EnttecPro, 44.0).is_ok());
+        assert!(frame_interval(EnttecOpen, 1.0).is_ok());
+        assert!(frame_interval(EnttecPro, 50.0).is_err());
+        assert!(frame_interval(Ftdi, 0.5).is_err());
+        // Virtual takes any rate, as before USB output existed.
+        assert_eq!(frame_interval(Virtual, 50.0), Ok(Duration::from_millis(20)));
+        assert_eq!(frame_interval(Virtual, 0.5), Ok(Duration::from_secs(2)));
+        assert_eq!(frame_interval(Virtual, 1e9), Ok(Duration::from_millis(1)));
+        // Never a panic: zero, negative, non-finite and absurdly small rates.
+        for rate in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e-20] {
+            for interface in [Virtual, EnttecPro] {
+                assert!(frame_interval(interface, rate).is_err(), "{rate}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_virtual_bridge_starts_at_any_rate_and_rejects_nonsense() {
+        let start = |rate: f64| async move {
+            let mut bridge = DmxBridge::new(DmxBridgeConfig {
+                refresh_rate: rate,
+                ..Default::default()
+            });
+            let started = bridge.start().await.map(|_| ());
+            let _ = bridge.stop().await;
+            started
+        };
+        assert!(start(60.0).await.is_ok());
+        assert!(start(0.0).await.is_err());
+        assert!(start(1e-20).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_namespace_ends_at_a_slash() {
+        let mut bridge = DmxBridge::new(DmxBridgeConfig::default());
+        let _events = bridge.start().await.unwrap();
+        bridge.send(set("/dmx0/7", Value::Int(200))).await.unwrap();
+        assert_eq!(bridge.get_channel(7), Some(0), "/dmx0/7 is not /dmx/0/7");
+        bridge.send(set("/dmx/0/7", Value::Int(200))).await.unwrap();
+        assert_eq!(bridge.get_channel(7), Some(200));
+        // A value that is not a number sets 0, as in 4.5.0.
+        bridge
+            .send(set("/dmx/0/7", Value::String("x".into())))
+            .await
+            .unwrap();
+        assert_eq!(bridge.get_channel(7), Some(0));
+        // An integral float, as JavaScript sends, is the level itself.
+        bridge
+            .send(set("/dmx/0/8", Value::Float(2.0)))
+            .await
+            .unwrap();
+        assert_eq!(bridge.get_channel(8), Some(2));
+        bridge.stop().await.unwrap();
     }
 
     #[test]

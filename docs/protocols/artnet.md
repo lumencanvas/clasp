@@ -36,10 +36,10 @@ Art-Net universe/channel pairs map to CLASP addresses under the `/artnet` namesp
 | Universe 15, Channel 256 | `/artnet/15/256` |
 
 - Channels range from 1 to 512 per universe.
-- Values are integers 0 to 255.
+- Values received are integers 0 to 255.
 - Only channels that changed since the previous frame are sent to CLASP, so a steady universe costs nothing after its first frame.
 
-With `--output`, setting `/artnet/0/100` to `200` in CLASP makes the bridge send an Art-Net packet with universe 0, channel 100 at 200.
+With `--output`, setting `/artnet/0/100` to `200` in CLASP makes the bridge send an Art-Net packet with universe 0, channel 100 at 200. Every number is a level, as on the DMX bridge: integers and floats alike are rounded and clamped to 0 to 255, so `200`, `200.0` (what JavaScript sends) and `199.6` all send 200, and `1.0` is level 1, not full. A value that is not a number sets the channel to 0. (sACN differs: there a float is a fraction of full.)
 
 ## Configuration
 
@@ -67,7 +67,7 @@ Art-Net sends full 512-channel frames at up to 44 Hz per universe. Because the b
 - Bridge only the universe you need with `-o universe=`.
 
 **Value range mismatch**
-- Values are integers 0 to 255. Sources such as OSC faders send 0.0 to 1.0; scale them in a rule or in the client.
+- Values are levels 0 to 255. Sources such as OSC faders send 0.0 to 1.0, which the bridge reads as levels 0 and 1; scale them by 255 in a rule or in the client.
 
 ## Next Steps
 
