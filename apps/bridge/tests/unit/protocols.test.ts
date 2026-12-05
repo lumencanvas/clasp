@@ -25,8 +25,12 @@ describe('dmxBridgeConfig', () => {
     ).toEqual({ universe: 2, interface: 'open-dmx', refresh_rate: 30 });
   });
 
-  it('defaults to an ENTTEC DMX USB Pro at 40 Hz', () => {
-    expect(dmxBridgeConfig({})).toEqual({ universe: 0, interface: 'enttec-pro', refresh_rate: 40 });
+  it('keeps a connection saved without an interface virtual, at 40 Hz', () => {
+    // Saved before the interface could be chosen: it ran virtual then.
+    expect(dmxBridgeConfig({ universe: 1, serialPort: '/dev/ttyUSB0' })).toEqual({
+      universe: 1, interface: 'virtual', refresh_rate: 40,
+    });
+    expect(dmxBridgeConfig({})).toEqual({ universe: 0, interface: 'virtual', refresh_rate: 40 });
   });
 });
 

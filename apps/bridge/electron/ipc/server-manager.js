@@ -6,7 +6,7 @@ const {
   runningServers, claspMonitors, bridgeRouterConnections,
   MAX_LOG_LINES, getMainWindow, isBridgeReady, getBridgeProtocols,
 } = require('./state');
-const { sendToBridge } = require('./bridge-service');
+const { sendToBridge, createBridgeOnService } = require('./bridge-service');
 const { connectBridgeToRouter, createClaspMonitor } = require('./router-connection');
 const { getBinaryPath } = require('./paths');
 const { assertProtocolBuilt, dmxBridgeConfig, mqttBridgeConfig } = require('./protocols');
@@ -290,7 +290,7 @@ async function startOscServer(config) {
   const addr = `${config.bind || '0.0.0.0'}:${config.port || 9000}`;
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
-  sendToBridge({
+  await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'osc',
@@ -306,7 +306,7 @@ async function startMqttServer(config) {
   const addr = `${config.host || 'localhost'}:${config.port || 1883}`;
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
-  sendToBridge({
+  await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'mqtt',
@@ -323,7 +323,7 @@ async function startWebSocketServer(config) {
   const addr = config.address || '0.0.0.0:8080';
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
-  sendToBridge({
+  await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'websocket',
@@ -344,7 +344,7 @@ async function startHttpServer(config) {
   const addr = config.bind || '0.0.0.0:3000';
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
-  sendToBridge({
+  await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'http',
@@ -368,7 +368,7 @@ async function startArtNetServer(config) {
   const addr = config.bind || '0.0.0.0:6454';
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
-  sendToBridge({
+  await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'artnet',
@@ -392,7 +392,7 @@ async function startSacnServer(config) {
   const universe = config.universe || 1;
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
-  sendToBridge({
+  await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'sacn',
@@ -409,7 +409,7 @@ async function startDmxServer(config) {
   const serialPort = config.serialPort || '/dev/ttyUSB0';
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
-  sendToBridge({
+  await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'dmx',
@@ -429,7 +429,7 @@ async function startDmxServer(config) {
 async function startMidiServer(config) {
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
-  sendToBridge({
+  await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'midi',
@@ -446,7 +446,7 @@ async function startSocketIoServer(config) {
   const addr = config.address || '0.0.0.0:3001';
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
-  sendToBridge({
+  await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'socketio',

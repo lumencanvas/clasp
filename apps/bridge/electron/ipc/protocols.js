@@ -16,11 +16,15 @@ function assertProtocolBuilt(serverType, built) {
   }
 }
 
-/** The create_bridge config for a DMX connection from the app's form. */
+/**
+ * The create_bridge config for a DMX connection from the app's form. A
+ * connection saved before the interface could be chosen has none and stays
+ * virtual, as it ran then; the form gives new connections an interface.
+ */
 function dmxBridgeConfig(config) {
   return {
     universe: config.universe || 0,
-    interface: config.dmxInterface || 'enttec-pro',
+    interface: config.dmxInterface || 'virtual',
     refresh_rate: config.refreshRate || 40,
   };
 }

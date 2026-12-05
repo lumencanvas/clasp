@@ -6,6 +6,9 @@ const {
 } = require('./state');
 const { persistLog } = require('./logging');
 const { getBinaryPath } = require('./paths');
+const { createReplyTracker } = require('./replies');
+
+const createReplies = createReplyTracker();
 
 let learnModeActive = false;
 let learnModeTarget = null;
@@ -18,10 +21,29 @@ function sendToBridge(message) {
   }
 }
 
+/**
+ * Ask the service to create a bridge and wait for its answer. Resolves with
+ * the bridge info; rejects with the service's error, so a connection that
+ * failed to start shows the error instead of running.
+ */
+function createBridgeOnService(message) {
+  return createReplies.wait(message.id, () => sendToBridge(message));
+}
+
 function handleBridgeMessage(message) {
   const mainWindow = getMainWindow();
 
   switch (message.type) {
+    case 'ok':
+      createReplies.handle(message);
+      break;
+
+    case 'error':
+      if (!createReplies.handle(message)) {
+        console.error(`[bridge-service] ${message.message}`);
+      }
+      break;
+
     case 'ready':
       console.log('[bridge-service] Bridge service is now ready!');
       setBridgeProtocols(message.protocols);
@@ -140,6 +162,7 @@ function startBridgeService() {
 
     proc.on('close', (code) => {
       console.log(`Bridge service exited with code: ${code}`);
+      createReplies.failAll(`The bridge service exited (code ${code})`);
       setBridgeService(null);
       setBridgeReady(false);
       setBridgeProtocols(null);
@@ -151,6 +174,7 @@ function startBridgeService() {
 
     proc.on('error', (err) => {
       console.error('Bridge service error:', err);
+      createReplies.failAll(`The bridge service failed: ${err.message}`);
       setBridgeService(null);
       setBridgeReady(false);
       setBridgeProtocols(null);
@@ -204,6 +228,7 @@ function getLearnModeTarget() {
 
 module.exports = {
   sendToBridge,
+  createBridgeOnService,
   handleBridgeMessage,
   startBridgeService,
   stopBridgeService,

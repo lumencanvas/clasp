@@ -2,7 +2,7 @@ const { ipcMain, dialog, app } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { state, getMainWindow, isBridgeReady } = require('./state');
-const { sendToBridge, setLearnMode } = require('./bridge-service');
+const { sendToBridge, setLearnMode, createBridgeOnService } = require('./bridge-service');
 const { startServer, stopServer } = require('./server-manager');
 
 const configPath = path.join(app.getPath('userData'), 'clasp-config.json');
@@ -31,9 +31,12 @@ function registerFileHandlers() {
   ipcMain.handle('create-bridge', async (event, config) => {
     if (isBridgeReady()) {
       try {
-        sendToBridge({
+        // The service uses this id too, so delete-bridge reaches it, and its
+        // answer (or its error) comes back for it.
+        const id = config.id || Date.now().toString();
+        await createBridgeOnService({
           type: 'create_bridge',
-          id: config.id || null,
+          id,
           source: config.source,
           source_addr: config.sourceAddr,
           target: config.target,
@@ -41,7 +44,7 @@ function registerFileHandlers() {
         });
 
         const bridge = {
-          id: config.id || Date.now().toString(),
+          id,
           source: config.source,
           sourceAddr: config.sourceAddr,
           target: config.target,

@@ -14,7 +14,15 @@ function update(field: string, value: any) {
   emit('update:modelValue', { ...props.modelValue, [field]: value })
 }
 
+// A new connection starts on the ENTTEC Pro. A saved connection without an
+// interface predates the choice and runs virtual, so it shows as virtual.
+const interfaceShown = () =>
+  props.modelValue.dmxInterface ?? (props.modelValue.id ? 'virtual' : 'enttec-pro')
+
 onMounted(async () => {
+  if (!props.modelValue.id && !props.modelValue.dmxInterface) {
+    update('dmxInterface', 'enttec-pro')
+  }
   try {
     const ports = await listSerialPorts()
     if (ports) {
@@ -46,7 +54,7 @@ onMounted(async () => {
       <label class="form-label">Interface</label>
       <select
         class="select"
-        :value="modelValue.dmxInterface ?? 'enttec-pro'"
+        :value="interfaceShown()"
         @change="update('dmxInterface', ($event.target as HTMLSelectElement).value)"
       >
         <option value="enttec-pro">ENTTEC DMX USB Pro (or compatible)</option>

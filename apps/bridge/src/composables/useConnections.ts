@@ -20,6 +20,7 @@ function saveConnections() {
     bind: s.bind, port: s.port, host: s.host, topics: s.topics,
     mode: s.mode, basePath: s.basePath, cors: s.cors,
     subnet: s.subnet, universe: s.universe, serialPort: s.serialPort,
+    dmxInterface: s.dmxInterface, refreshRate: s.refreshRate,
     token: s.token, namespace: s.namespace,
     inputPort: s.inputPort, outputPort: s.outputPort,
     clientId: s.clientId, qos: s.qos, keepAlive: s.keepAlive,
