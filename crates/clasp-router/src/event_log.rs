@@ -82,6 +82,28 @@ pub(crate) struct LoggedEvent {
     at: Instant,
 }
 
+/// Whether an event can go into the log.
+///
+/// A LOGGED frame is its PUBLISH plus an 8-byte sequence, so a PUBLISH
+/// within 8 bytes of the frame limit has no LOGGED form. Such an event is
+/// delivered unlogged, like any event on an address that is not logged.
+/// Before this check a cluster pod logged it, could not deliver it from the
+/// log, and it reached no one. Only a frame near the limit is re-encoded.
+pub(crate) fn fits_in_log(publish: &PublishMessage, frame: &[u8]) -> bool {
+    let payload = match frame.get(2..4) {
+        Some(len) => u16::from_be_bytes([len[0], len[1]]) as usize,
+        None => 0,
+    };
+    if payload + 64 <= clasp_core::frame::MAX_PAYLOAD_SIZE {
+        return true;
+    }
+    codec::encode(&Message::Logged(LoggedMessage {
+        seq: u64::MAX,
+        publish: publish.clone(),
+    }))
+    .is_ok()
+}
+
 impl LoggedEvent {
     fn new(seq: u64, publish: &PublishMessage, author: &str) -> clasp_core::Result<Self> {
         let frame = codec::encode(&Message::Logged(LoggedMessage {
@@ -450,6 +472,38 @@ impl ResumeState {
 mod tests {
     use super::*;
     use clasp_core::{SubscribeOptions, Value};
+
+    /// An event whose PUBLISH frame fits and whose LOGGED frame does not.
+    pub(crate) fn event_at_the_limit(address: &str) -> PublishMessage {
+        let mut publish = event(address);
+        let mut len = clasp_core::frame::MAX_PAYLOAD_SIZE - 64;
+        loop {
+            publish.value = Some(Value::String("x".repeat(len + 1)));
+            if codec::encode(&Message::Publish(publish.clone())).is_err() {
+                publish.value = Some(Value::String("x".repeat(len)));
+                return publish;
+            }
+            len += 1;
+        }
+    }
+
+    #[test]
+    fn an_event_at_the_frame_limit_is_not_logged() {
+        let small = event("/a");
+        let frame = codec::encode(&Message::Publish(small.clone())).unwrap();
+        assert!(fits_in_log(&small, &frame));
+
+        let big = event_at_the_limit("/a");
+        let frame = codec::encode(&Message::Publish(big.clone())).unwrap();
+        assert!(!fits_in_log(&big, &frame), "its LOGGED form is too large");
+
+        let mut under = big.clone();
+        under.value = Some(Value::String(
+            "x".repeat(clasp_core::frame::MAX_PAYLOAD_SIZE - 200),
+        ));
+        let frame = codec::encode(&Message::Publish(under.clone())).unwrap();
+        assert!(fits_in_log(&under, &frame));
+    }
 
     fn event(address: &str) -> PublishMessage {
         PublishMessage {

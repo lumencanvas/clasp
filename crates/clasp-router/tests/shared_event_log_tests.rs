@@ -48,14 +48,19 @@ struct Pod {
 
 impl Pod {
     async fn start(name: &str, config: &JetStreamLogConfig) -> Self {
+        Self::start_logging(name, config, "/chat/**").await
+    }
+
+    /// A pod that logs `pattern`. The signal bus is shared by every test,
+    /// so a test whose events travel over it uses a prefix of its own.
+    async fn start_logging(name: &str, config: &JetStreamLogConfig, pattern: &str) -> Self {
         let url = nats_url();
         let (bus, inbound) = NatsSignalBus::connect(&url, name).await.expect("NATS bus");
         let client = async_nats::connect(&url).await.expect("NATS");
         let log = JetStreamLog::open(client, config.clone())
             .await
             .expect("event log stream");
-        let event_log =
-            Arc::new(EventLog::shared(&["/chat/**".to_string()], Arc::new(log)).unwrap());
+        let event_log = Arc::new(EventLog::shared(&[pattern.to_string()], Arc::new(log)).unwrap());
         let router = Arc::new(
             Router::new(RouterConfig {
                 rate_limiting_enabled: false,
@@ -306,6 +311,65 @@ async fn an_expired_cursor_is_reported_on_another_pod() {
     assert_eq!(addresses(&got), vec!["/chat/3"]);
 
     reader.close().await;
+    writer.close().await;
+    delete_stream(&config).await;
+}
+
+/// An event whose PUBLISH fits in a frame but whose LOGGED form (8 bytes
+/// more) does not is delivered unlogged across pods. It used to be logged,
+/// fail to decode on every pod and reach no one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a NATS server with JetStream; set TEST_NATS_URL"]
+async fn an_event_too_large_to_log_still_reaches_other_pods() {
+    let config = log_config();
+    // Not /chat: the big event travels over the bus every test shares.
+    let a = Pod::start_logging("pod-a", &config, "/big/**").await;
+    let b = Pod::start_logging("pod-b", &config, "/big/**").await;
+
+    let subscriber = a.client().await;
+    let got = ValueCollector::new();
+    subscriber
+        .subscribe_resumable("/big/**", None, got.callback_ref())
+        .await
+        .unwrap();
+    let writer = b.client().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // The largest string an emit can carry on this address.
+    let mut len = clasp_core::frame::MAX_PAYLOAD_SIZE - 128;
+    let address = "/big/one";
+    let fits = |len: usize| {
+        let msg = clasp_core::Message::Publish(clasp_core::PublishMessage {
+            address: address.to_string(),
+            signal: Some(clasp_core::SignalType::Event),
+            value: None,
+            payload: Some(Value::String("x".repeat(len))),
+            samples: None,
+            rate: None,
+            id: None,
+            phase: None,
+            timestamp: Some(0),
+            timeline: None,
+        });
+        clasp_core::codec::encode(&msg).is_ok()
+    };
+    while fits(len + 1) {
+        len += 1;
+    }
+    writer
+        .emit(address, Value::String("x".repeat(len)))
+        .await
+        .unwrap();
+    writer.emit("/big/after", Value::Int(1)).await.unwrap();
+
+    // The big one travels over the bus, the other through the log, so the
+    // two may arrive in either order.
+    assert!(got.wait_for_count(2, WAIT).await, "both events arrive");
+    let mut seen = addresses(&got);
+    seen.sort();
+    assert_eq!(seen, vec!["/big/after", "/big/one"]);
+
+    subscriber.close().await;
     writer.close().await;
     delete_stream(&config).await;
 }

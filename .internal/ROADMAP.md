@@ -28,8 +28,8 @@ Larger follow-ups, can ship after the branch merges:
 9. Rules engine, MQTT and OSC adapters across pods (pod-local today).
 10. Per-pod cap on distinct bus subjects.
 11. Delivery-time scope recheck (Phase 5 item c): only needed if scopes ever change within a session; today a scope change closes the session.
-12. `RouterConfig::max_subscriptions_per_session` is ignored: the SUBSCRIBE handler hard-codes 1000 (also in 4.5.0). The relay passes 100, so wiring it up as is would cut every relay deployment from 1000 to 100 subscriptions per session. Fix together with a relay flag whose default is 1000, and a release note.
-13. A LOGGED frame is 8 bytes larger than the PUBLISH it wraps, so a publish of 65528 to 65535 payload bytes on a logged address cannot be delivered as LOGGED. Rare (a frame that size is near the protocol limit); either refuse such a publish on logged addresses with an ERROR, or document the limit.
+12. DONE: `max_subscriptions_per_session` is read (relay `--max-subscriptions`, default 1000), and `max_sessions = 0` means unlimited. Also fixed: MQTT UNSUBSCRIBE removed nothing.
+13. DONE: an event too large for a LOGGED frame (within 8 bytes of the frame limit) is delivered unlogged. In a cluster it used to reach no one.
 
 ## 2. Bridge: all the protocols (needed by the other project's 1.14)
 

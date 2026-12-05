@@ -362,7 +362,8 @@ pub(crate) async fn fanout_publish(
     let log = ctx
         .event_log
         .as_ref()
-        .filter(|log| log.logs(&pub_msg.address, signal));
+        .filter(|log| log.logs(&pub_msg.address, signal))
+        .filter(|_| crate::event_log::fits_in_log(pub_msg, frame));
 
     #[cfg(feature = "nats")]
     if let Some(shared) = log.and_then(|log| log.as_shared()) {
