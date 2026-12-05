@@ -12,12 +12,15 @@ use clasp_core::{Message, SetMessage, SignalType, Value};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
-/// Parse `key=value` options into a JSON object. A value that is valid JSON
-/// is taken as JSON (numbers, `true`, arrays such as `[1,2]`); any other
-/// value is a string.
+/// Parse `key=value` options into a JSON object. A value that is a JSON
+/// array, object, `true`, `false` or `null` is taken as JSON, and so is a
+/// number written the way JSON writes it back (`7`, `0.5`, `-3`), and a JSON
+/// string in double quotes is taken without its quotes. Anything else is the
+/// text as given, so `password=007` or `password=1e3` stays a string.
 pub fn parse_options(opts: &[String]) -> Result<serde_json::Value> {
     let mut map = serde_json::Map::new();
     for opt in opts {
@@ -28,11 +31,17 @@ pub fn parse_options(opts: &[String]) -> Result<serde_json::Value> {
         if key.is_empty() {
             bail!("option '{}' has no key", opt);
         }
-        let value = serde_json::from_str(value)
-            .unwrap_or_else(|_| serde_json::Value::String(value.to_string()));
-        map.insert(key.to_string(), value);
+        map.insert(key.to_string(), option_value(value));
     }
     Ok(serde_json::Value::Object(map))
+}
+
+fn option_value(text: &str) -> serde_json::Value {
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(serde_json::Value::Number(n)) if n.to_string() == text => serde_json::Value::Number(n),
+        Ok(serde_json::Value::Number(_)) | Err(_) => serde_json::Value::String(text.to_string()),
+        Ok(other) => other,
+    }
 }
 
 /// The protocol address used when `--addr` is not given, or None when the
@@ -44,8 +53,10 @@ pub fn default_addr(protocol: &str) -> Option<&'static str> {
         "artnet" => "0.0.0.0:6454",
         "sacn" => "",
         "mqtt" => "localhost:1883",
-        "websocket" => "0.0.0.0:8080",
-        "http" => "0.0.0.0:3000",
+        // Clients of these two can write to the router with the bridge's
+        // token, so they listen on this machine only unless told otherwise.
+        "websocket" => "127.0.0.1:8080",
+        "http" => "127.0.0.1:3000",
         _ => return None,
     })
 }
@@ -93,39 +104,62 @@ pub fn spec(
 
 /// Values the bridge SET on the router and has not seen come back yet, per
 /// address. The router delivers a SET to every subscriber, the writer
-/// included (a PUBLISH skips its sender); each delivery that matches one of these is the bridge's own
-/// input and is dropped once, so it is not sent back out through the
-/// protocol. A later write of the same value by someone else still goes out.
+/// included (a PUBLISH skips its sender); each delivery that matches one of
+/// these is the bridge's own input and is dropped once, so it is not sent
+/// back out through the protocol. A later write of the same value by someone
+/// else still goes out.
+///
+/// The router does not echo every SET: it refuses some (a lock, a scope, a
+/// rule) and may coalesce Params under backpressure. So an entry only lasts
+/// [`ECHO_WINDOW`]; one that never came back cannot hide a real value later.
 #[derive(Default)]
-struct Echoes(Mutex<HashMap<String, VecDeque<Value>>>);
+struct Echoes(Mutex<HashMap<String, VecDeque<(Value, Instant)>>>);
 
 /// At most this many unanswered values are kept per address.
 const MAX_PENDING_ECHOES: usize = 64;
 
+/// How long the bridge waits for the router to echo a SET.
+const ECHO_WINDOW: Duration = Duration::from_secs(3);
+
 impl Echoes {
     fn sent(&self, address: &str, value: &Value) {
+        self.sent_at(address, value, Instant::now());
+    }
+
+    fn sent_at(&self, address: &str, value: &Value, now: Instant) {
         let mut map = self.0.lock().unwrap();
+        if map.len() > 1024 {
+            map.retain(|_, pending| {
+                pending.retain(|(_, at)| now.duration_since(*at) < ECHO_WINDOW);
+                !pending.is_empty()
+            });
+        }
         let pending = map.entry(address.to_string()).or_default();
         if pending.len() == MAX_PENDING_ECHOES {
             pending.pop_front();
         }
-        pending.push_back(value.clone());
+        pending.push_back((value.clone(), now));
     }
 
     /// True when `value` at `address` is the echo of a value the bridge sent.
     fn is_echo(&self, address: &str, value: &Value) -> bool {
+        self.is_echo_at(address, value, Instant::now())
+    }
+
+    fn is_echo_at(&self, address: &str, value: &Value, now: Instant) -> bool {
         let mut map = self.0.lock().unwrap();
         let Some(pending) = map.get_mut(address) else {
             return false;
         };
-        let Some(i) = pending.iter().position(|v| v == value) else {
-            return false;
-        };
-        pending.remove(i);
+        pending.retain(|(_, at)| now.duration_since(*at) < ECHO_WINDOW);
+        let found = pending.iter().position(|(v, _)| v == value);
+        if let Some(i) = found {
+            pending.remove(i);
+        }
         if pending.is_empty() {
             map.remove(address);
         }
-        true
+        found.is_some()
     }
 }
 
@@ -264,6 +298,46 @@ mod tests {
         assert_eq!(parsed["url"], "ws://host:1/a=b");
         assert!(parse_options(&["novalue".into()]).is_err());
         assert!(parse_options(&["=1".into()]).is_err());
+    }
+
+    /// A number only stays a number if JSON writes it back the same way, so
+    /// a password or an id keeps its exact text.
+    #[test]
+    fn number_like_text_keeps_its_text() {
+        let opts: Vec<String> = [
+            "password=007",
+            "pin=1e3",
+            "ratio=1.50",
+            "count=12",
+            "level=-0.5",
+            "name=\"42\"",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let parsed = parse_options(&opts).unwrap();
+        assert_eq!(parsed["password"], "007");
+        assert_eq!(parsed["pin"], "1e3");
+        assert_eq!(parsed["ratio"], "1.50");
+        assert_eq!(parsed["count"], 12);
+        assert_eq!(parsed["level"], -0.5);
+        assert_eq!(parsed["name"], "42");
+    }
+
+    /// An echo that never comes back (a refused or coalesced SET) expires,
+    /// so it cannot swallow the same value written later by someone else.
+    #[test]
+    fn an_unanswered_echo_expires() {
+        let echoes = Echoes::default();
+        let t0 = Instant::now();
+        echoes.sent_at("/fake/x", &Value::Int(5), t0);
+        assert!(
+            !echoes.is_echo_at("/fake/x", &Value::Int(5), t0 + ECHO_WINDOW),
+            "an expired entry must not drop a real value"
+        );
+        echoes.sent_at("/fake/x", &Value::Int(5), t0);
+        assert!(echoes.is_echo_at("/fake/x", &Value::Int(5), t0 + Duration::from_millis(5)));
+        assert!(!echoes.is_echo_at("/fake/x", &Value::Int(5), t0 + Duration::from_millis(6)));
     }
 
     #[test]

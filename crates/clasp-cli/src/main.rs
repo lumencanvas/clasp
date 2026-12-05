@@ -7,6 +7,7 @@ mod crypto;
 mod entity;
 mod identity;
 mod journal;
+mod pubsub;
 mod server;
 mod tokens;
 
@@ -20,7 +21,7 @@ use ed25519_dalek::SigningKey;
 use std::path::PathBuf;
 use tokens::{create_token, default_token_file, format_timestamp, TokenStore};
 use tokio::sync::mpsc;
-use tracing::{info, warn};
+use tracing::info;
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
 /// CLASP - Creative Low-Latency Application Streaming Protocol
@@ -89,12 +90,13 @@ enum Commands {
         router: String,
 
         /// Token for the router, if it requires one
-        #[arg(long, env = "CLASP_TOKEN")]
+        #[arg(long, env = "CLASP_TOKEN", hide_env_values = true)]
         token: Option<String>,
 
         /// Protocol options as key=value, repeatable (for example
-        /// -o universe=1 -o interface=enttec-pro). Values that are JSON
-        /// (numbers, true, [1,2]) are taken as JSON.
+        /// -o universe=1 -o interface=enttec-pro). JSON arrays, objects,
+        /// true, false and plain numbers are taken as JSON; anything else is
+        /// text ("007" stays a string).
         #[arg(short, long)]
         opt: Vec<String>,
 
@@ -125,8 +127,9 @@ enum Commands {
         #[arg(short, long, default_value = "1883")]
         port: u16,
 
-        /// Client ID
-        #[arg(short, long)]
+        /// Client ID. `-c ID` after `mqtt` also sets it, as in 4.5; the
+        /// global `-c` (config) is the same letter, so clap cannot declare it.
+        #[arg(long)]
         client_id: Option<String>,
 
         /// Topics to subscribe (supports wildcards)
@@ -152,7 +155,7 @@ enum Commands {
         bind: String,
 
         /// Base path for API endpoints
-        #[arg(short, long, default_value = "/api")]
+        #[arg(long, default_value = "/api")]
         base_path: String,
 
         /// Enable CORS
@@ -160,28 +163,50 @@ enum Commands {
         cors: bool,
     },
 
-    /// Publish a value to a CLASP address
+    /// Set a value on a CLASP router, or send an event with --event
     Pub {
-        /// CLASP server URL
-        #[arg(short, long, default_value = "quic://localhost:7331")]
+        /// CLASP router URL
+        #[arg(
+            short,
+            long,
+            env = "CLASP_ROUTER",
+            default_value = "ws://localhost:7330"
+        )]
         server: String,
 
         /// Signal address
         address: String,
 
-        /// Value to publish (JSON format)
+        /// Value: JSON (0.5, true, "text", [1,2], {"a":1}) or plain text
         value: String,
+
+        /// Send an event instead of setting a param
+        #[arg(long)]
+        event: bool,
+
+        /// Token for the router, if it requires one
+        #[arg(long, env = "CLASP_TOKEN", hide_env_values = true)]
+        token: Option<String>,
     },
 
-    /// Subscribe to signals
+    /// Print every update a pattern receives, one `ADDRESS VALUE` line each
     Sub {
-        /// CLASP server URL
-        #[arg(short, long, default_value = "quic://localhost:7331")]
+        /// CLASP router URL
+        #[arg(
+            short,
+            long,
+            env = "CLASP_ROUTER",
+            default_value = "ws://localhost:7330"
+        )]
         server: String,
 
         /// Address pattern to subscribe to
         #[arg(default_value = "/**")]
         pattern: String,
+
+        /// Token for the router, if it requires one
+        #[arg(long, env = "CLASP_TOKEN", hide_env_values = true)]
+        token: Option<String>,
     },
 
     /// Show version and system info
@@ -656,6 +681,7 @@ async fn main() -> Result<()> {
                 host,
                 port
             );
+            let client_id = client_id.or_else(|| short_c_after("mqtt", std::env::args()));
             run_mqtt_bridge(&host, port, client_id, topic, &mut shutdown_rx).await?;
         }
 
@@ -687,24 +713,40 @@ async fn main() -> Result<()> {
             server,
             address,
             value,
+            event,
+            token,
         } => {
-            println!(
-                "{} Publishing to {} -> {}",
-                "CLASP".cyan().bold(),
-                address.yellow(),
-                value
+            let client = pubsub::connect(&server, "clasp pub", token.as_deref()).await?;
+            let sent = pubsub::publish(&client, &address, pubsub::parse_value(&value), event).await;
+            client.close().await;
+            sent?;
+            eprintln!(
+                "{} {} {}",
+                "OK".green().bold(),
+                if event { "Sent event" } else { "Set" },
+                address.yellow()
             );
-            publish_value(&server, &address, &value).await?;
         }
 
-        Commands::Sub { server, pattern } => {
-            println!(
-                "{} Subscribing to {} on {}",
-                "CLASP".cyan().bold(),
+        Commands::Sub {
+            server,
+            pattern,
+            token,
+        } => {
+            let client = pubsub::connect(&server, "clasp sub", token.as_deref()).await?;
+            client
+                .subscribe(&pattern, |value, address| {
+                    println!("{}", pubsub::format_update(address, &value));
+                })
+                .await?;
+            eprintln!(
+                "{} Subscribed to {} on {} (Ctrl+C to stop)",
+                "OK".green().bold(),
                 pattern.yellow(),
                 server
             );
-            subscribe_pattern(&server, &pattern, &mut shutdown_rx).await?;
+            shutdown_rx.recv().await;
+            client.close().await;
         }
 
         Commands::Info => {
@@ -1215,46 +1257,21 @@ async fn run_http_server(
     Ok(())
 }
 
-async fn publish_value(_server: &str, address: &str, value: &str) -> Result<()> {
-    // Parse value as JSON
-    let parsed: serde_json::Value = serde_json::from_str(value)
-        .or_else(|_| Ok::<_, serde_json::Error>(serde_json::Value::String(value.to_string())))?;
-
-    println!(
-        "{} Published {} = {}",
-        "OK".green().bold(),
-        address.yellow(),
-        serde_json::to_string_pretty(&parsed)?
-    );
-
-    // TODO: Connect to CLASP server and publish
-    warn!("Server connection not yet implemented");
-
-    Ok(())
-}
-
-async fn subscribe_pattern(
-    _server: &str,
-    pattern: &str,
-    shutdown_rx: &mut mpsc::Receiver<()>,
-) -> Result<()> {
-    println!(
-        "{} Subscribed to pattern: {}",
-        "OK".green().bold(),
-        pattern.yellow()
-    );
-
-    // TODO: Connect to CLASP server and subscribe
-    warn!("Server connection not yet implemented - press Ctrl+C to exit");
-
-    shutdown_rx.recv().await;
-
-    Ok(())
-}
-
 // =========================================================================
 // Key management
 // =========================================================================
+
+/// A trust anchor file, read the way the relay's --trust-anchor reads it:
+/// 32 raw bytes are a public key, 64 hex characters a signing key whose
+/// public key is used.
+fn read_anchor_file(path: &std::path::Path) -> Result<Vec<u8>> {
+    let raw = std::fs::read(path)
+        .with_context(|| format!("Failed to read key file: {}", path.display()))?;
+    if raw.len() == 32 {
+        return Ok(raw);
+    }
+    Ok(load_signing_key(path)?.verifying_key().to_bytes().to_vec())
+}
 
 pub(crate) fn load_signing_key(path: &std::path::Path) -> Result<SigningKey> {
     let hex_str = std::fs::read_to_string(path)
@@ -1504,8 +1521,7 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
 
             // Load trust anchor (file or hex string)
             let anchor_bytes = if std::path::Path::new(&trust_anchor).exists() {
-                let signing_key = load_signing_key(std::path::Path::new(&trust_anchor))?;
-                signing_key.verifying_key().to_bytes().to_vec()
+                read_anchor_file(std::path::Path::new(&trust_anchor))?
             } else {
                 hex_decode(&trust_anchor)?
             };
@@ -1664,4 +1680,96 @@ fn print_info() {
     println!("  clasp mqtt --host broker.local   # Connect to MQTT broker");
     println!("  clasp http --bind 0.0.0.0:3000   # Start HTTP REST API");
     println!("  clasp websocket --mode server    # Start WebSocket server");
+}
+
+/// The value of the last `-c` written after `subcommand` on the command line.
+///
+/// In 4.5 `clasp mqtt -c ID` set the client ID: the global `-c` (config)
+/// shared the letter, which release builds of clap accepted and resolved in
+/// favor of the subcommand. Debug builds panicked on the clash, so the flag
+/// is now declared only as `--client-id`, and this keeps `-c ID` after the
+/// subcommand meaning what it did. `-c` before the subcommand is the config.
+fn short_c_after(subcommand: &str, args: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut args = args.into_iter().skip(1);
+    args.by_ref().find(|a| a == subcommand)?;
+    let mut value = None;
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        if arg == "-c" {
+            value = args.next();
+        } else if let Some(rest) = arg.strip_prefix("-c") {
+            if !rest.is_empty() && !arg.starts_with("--") {
+                value = Some(rest.strip_prefix('=').unwrap_or(rest).to_string());
+            }
+        }
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    fn argv(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
+    /// `clasp mqtt -c ID` sets the client ID as it did in 4.5.
+    #[test]
+    fn mqtt_short_c_is_still_the_client_id() {
+        for line in [
+            "clasp mqtt -c sensor-1",
+            "clasp mqtt -csensor-1",
+            "clasp mqtt -c=sensor-1",
+            "clasp -c conf.toml mqtt -H broker -c sensor-1",
+        ] {
+            assert_eq!(
+                short_c_after("mqtt", argv(line)).as_deref(),
+                Some("sensor-1"),
+                "{line}"
+            );
+        }
+        for line in [
+            "clasp -c conf.toml mqtt",
+            "clasp mqtt --client-id x",
+            "clasp mqtt --config conf.toml",
+        ] {
+            assert_eq!(short_c_after("mqtt", argv(line)), None, "{line}");
+        }
+        // Clap parses the same lines without error.
+        for line in [
+            "clasp mqtt -c sensor-1",
+            "clasp -c conf.toml mqtt -c sensor-1",
+        ] {
+            assert!(Cli::try_parse_from(argv(line)).is_ok(), "{line}");
+        }
+    }
+
+    /// Clap checks every subcommand's flags for clashes (two flags sharing a
+    /// short name panics at parse time in debug builds).
+    #[test]
+    fn the_command_line_is_well_formed() {
+        Cli::command().debug_assert();
+    }
+
+    /// The token never shows in --help, even when CLASP_TOKEN is set.
+    #[test]
+    fn help_hides_the_token() {
+        std::env::set_var("CLASP_TOKEN", "secret-token-xyz");
+        let mut cmd = Cli::command();
+        for name in ["bridge", "pub", "sub"] {
+            let help = cmd
+                .find_subcommand_mut(name)
+                .unwrap()
+                .render_long_help()
+                .to_string();
+            assert!(
+                !help.contains("secret-token-xyz"),
+                "{name} --help shows the token"
+            );
+        }
+    }
 }
