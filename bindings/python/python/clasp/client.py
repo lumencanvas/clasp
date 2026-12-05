@@ -44,6 +44,7 @@ MSG_PUBLISH = 0x20
 MSG_SET = 0x21
 MSG_GET = 0x22
 MSG_SNAPSHOT = 0x23
+MSG_LOGGED = 0x25
 MSG_BUNDLE = 0x30
 MSG_SYNC = 0x40
 MSG_PING = 0x41
@@ -52,6 +53,10 @@ MSG_ACK = 0x50
 MSG_ERROR = 0x51
 MSG_QUERY = 0x60
 MSG_RESULT = 0x61
+
+# The resume value that asks the router to start a resumable subscription
+# from the present (the largest u64).
+RESUME_FROM_PRESENT = 2**64 - 1
 
 # Value type codes (binary format)
 VAL_NULL = 0x00
@@ -78,6 +83,20 @@ SIG_TIMELINE = 4
 class ClaspError(Exception):
     """CLASP client error"""
     pass
+
+
+class ResumableSubscription:
+    """A subscription made with ``Clasp.subscribe_resumable``."""
+
+    def __init__(self, sub_id: int, cursor: Callable[[], Optional[int]], unsubscribe: Callable[[], None]):
+        self.id = sub_id
+        self._cursor = cursor
+        self.unsubscribe = unsubscribe
+
+    def cursor(self) -> Optional[int]:
+        """The log sequence of the last event delivered, or the position the
+        router reported when the subscription caught up. None before either."""
+        return self._cursor()
 
 
 @dataclass
@@ -166,6 +185,11 @@ class Clasp:
         self._connected = False
         self._params: Dict[str, Value] = {}
         self._subscriptions: Dict[int, tuple] = {}  # id -> (pattern, callback)
+        # Resumable subscriptions: id -> highest log sequence delivered, or
+        # None while unknown.
+        self._cursors: Dict[int, Optional[int]] = {}
+        # Highest LOGGED sequence given to plain subscriptions.
+        self._logged_high = 0
         self._next_sub_id = 1
         self._server_time_offset = 0
         self._pending_gets: Dict[str, asyncio.Future] = {}
@@ -292,6 +316,52 @@ class Clasp:
                 }))
 
         return unsubscribe
+
+    def subscribe_resumable(
+        self,
+        pattern: str,
+        callback: SubscriptionCallback,
+        after: Optional[int] = None,
+    ) -> "ResumableSubscription":
+        """
+        Subscribe with a replay cursor, for at-least-once delivery of the
+        events the router logs (relays started with --replay-pattern).
+
+        Events on logged addresses carry a log sequence. The subscription
+        keeps the highest one as its cursor and drops any event at or below
+        it. This client does not reconnect by itself: save ``cursor()`` and
+        pass it as ``after`` when you subscribe again after a reconnect or a
+        restart, and the router sends the logged events you missed.
+
+        Args:
+            pattern: Address pattern
+            callback: Function called with (value, address)
+            after: None starts from now, 0 replays everything the router
+                still holds, a saved cursor replays the events after it. If
+                the router no longer holds events that old it sends ERROR 410
+                and replays what it has.
+
+        Returns:
+            The subscription, with ``cursor()`` and ``unsubscribe()``.
+        """
+        sub_id = self._next_sub_id
+        self._next_sub_id += 1
+        self._subscriptions[sub_id] = (pattern, callback)
+        self._cursors[sub_id] = after
+        asyncio.create_task(self._send({
+            "type": "SUBSCRIBE",
+            "id": sub_id,
+            "pattern": pattern,
+            "options": {"resume": RESUME_FROM_PRESENT if after is None else after},
+        }))
+
+        def unsubscribe():
+            self._cursors.pop(sub_id, None)
+            if sub_id in self._subscriptions:
+                del self._subscriptions[sub_id]
+                asyncio.create_task(self._send({"type": "UNSUBSCRIBE", "id": sub_id}))
+
+        return ResumableSubscription(sub_id, lambda: self._cursors.get(sub_id), unsubscribe)
 
     def on(self, pattern: str, **options) -> Callable[[SubscriptionCallback], SubscriptionCallback]:
         """
@@ -648,6 +718,10 @@ class Clasp:
             if opts.get("history") is not None:
                 opt_flags |= 0x04
                 opt_parts.append(struct.pack('>I', opts["history"]))
+            # Last, after any older option, so older decoders are unaffected.
+            if opts.get("resume") is not None:
+                opt_flags |= 0x10
+                opt_parts.append(struct.pack('>Q', opts["resume"]))
             parts.append(struct.pack('B', opt_flags))
             parts.extend(opt_parts)
 
@@ -717,41 +791,34 @@ class Clasp:
             }
 
         elif msg_type == MSG_PUBLISH:
+            return self._decode_publish_body(data, offset)
+
+        elif msg_type == MSG_LOGGED:
+            seq = struct.unpack_from('>Q', data, offset)[0]
+            return {
+                "type": "LOGGED",
+                "seq": seq,
+                "publish": self._decode_publish_body(data, offset + 8),
+            }
+
+        elif msg_type == MSG_ACK:
             flags = data[offset]
             offset += 1
-            sig_code = (flags >> 5) & 0x07
-            has_ts = (flags & 0x10) != 0
-            has_id = (flags & 0x08) != 0
-            phase_code = flags & 0x07
-
-            address, offset = self._decode_string(data, offset)
-            value_indicator = data[offset]
-            offset += 1
-            value = None
-            if value_indicator == 1:
-                vtype = data[offset]
-                offset += 1
-                value, offset = self._decode_value_data(data, offset, vtype)
-
-            timestamp = None
-            if has_ts:
-                timestamp = struct.unpack_from('>Q', data, offset)[0]
+            ack: Dict[str, Any] = {"type": "ACK"}
+            if flags & 0x01:
+                ack["address"], offset = self._decode_string(data, offset)
+            if flags & 0x02:
+                ack["revision"] = struct.unpack_from('>Q', data, offset)[0]
                 offset += 8
-
-            gesture_id = None
-            if has_id:
-                gesture_id = struct.unpack_from('>I', data, offset)[0]
+            if flags & 0x04:
+                ack["locked"] = data[offset] != 0
+                offset += 1
+            if flags & 0x08:
+                ack["holder"], offset = self._decode_string(data, offset)
+            if flags & 0x10:
+                ack["correlationId"] = struct.unpack_from('>I', data, offset)[0]
                 offset += 4
-
-            return {
-                "type": "PUBLISH",
-                "address": address,
-                "signal": self._signal_type_from_code(sig_code),
-                "value": value,
-                "timestamp": timestamp,
-                "id": gesture_id,
-                "phase": self._phase_from_code(phase_code),
-            }
+            return ack
 
         elif msg_type == MSG_WELCOME:
             version = data[offset]
@@ -764,6 +831,7 @@ class Clasp:
             if feature_flags & 0x20: features.append("stream")
             if feature_flags & 0x10: features.append("gesture")
             if feature_flags & 0x08: features.append("timeline")
+            if feature_flags & 0x02: features.append("resume")
 
             time_val = struct.unpack_from('>Q', data, offset)[0]
             offset += 8
@@ -860,6 +928,44 @@ class Clasp:
 
         else:
             raise ClaspError(f"Unknown message type: 0x{msg_type:02x}")
+
+    def _decode_publish_body(self, data: bytes, offset: int) -> Dict[str, Any]:
+        """A PUBLISH without its type byte, as PUBLISH and LOGGED carry it."""
+        flags = data[offset]
+        offset += 1
+        sig_code = (flags >> 5) & 0x07
+        has_ts = (flags & 0x10) != 0
+        has_id = (flags & 0x08) != 0
+        phase_code = flags & 0x07
+
+        address, offset = self._decode_string(data, offset)
+        value_indicator = data[offset]
+        offset += 1
+        value = None
+        if value_indicator == 1:
+            vtype = data[offset]
+            offset += 1
+            value, offset = self._decode_value_data(data, offset, vtype)
+
+        timestamp = None
+        if has_ts:
+            timestamp = struct.unpack_from('>Q', data, offset)[0]
+            offset += 8
+
+        gesture_id = None
+        if has_id:
+            gesture_id = struct.unpack_from('>I', data, offset)[0]
+            offset += 4
+
+        return {
+            "type": "PUBLISH",
+            "address": address,
+            "signal": self._signal_type_from_code(sig_code),
+            "value": value,
+            "timestamp": timestamp,
+            "id": gesture_id,
+            "phase": self._phase_from_code(phase_code),
+        }
 
     def _encode_string(self, s: str) -> bytes:
         """Encode string with length prefix"""
@@ -1049,6 +1155,41 @@ class Clasp:
             address = msg["address"]
             value = msg.get("value") or msg.get("payload")
             self._notify_subscribers(address, value)
+
+        elif msg_type == "LOGGED":
+            seq = msg["seq"]
+            publish = msg["publish"]
+            address = publish["address"]
+            value = publish.get("value")
+            new_to_plain = seq > self._logged_high
+            for sub_id, (pattern, callback) in list(self._subscriptions.items()):
+                if not self._match_pattern(pattern, address):
+                    continue
+                if sub_id in self._cursors:
+                    cursor = self._cursors[sub_id]
+                    deliver = cursor is None or seq > cursor
+                    if deliver:
+                        self._cursors[sub_id] = seq
+                else:
+                    deliver = new_to_plain
+                if deliver:
+                    try:
+                        callback(value, address)
+                    except Exception as e:
+                        for cb in self._on_error:
+                            cb(e)
+            self._logged_high = max(self._logged_high, seq)
+
+        elif msg_type == "ACK":
+            # The ACK that ends a resumable subscription's catch-up carries
+            # the log position it has reached.
+            sub_id = msg.get("correlationId")
+            position = msg.get("revision")
+            if sub_id in self._cursors and position is not None:
+                pattern = self._subscriptions[sub_id][0]
+                cursor = self._cursors[sub_id]
+                if msg.get("address") == pattern and (cursor is None or position > cursor):
+                    self._cursors[sub_id] = position
 
         elif msg_type == "PING":
             asyncio.create_task(self._send({"type": "PONG"}))
