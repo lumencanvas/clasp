@@ -203,6 +203,10 @@ name = "sustained-load-benchmarks"
 path = "src/bin/sustained_load_benchmarks.rs"
 
 [[bin]]
+name = "fanout-load"
+path = "src/bin/fanout_load.rs"
+
+[[bin]]
 name = "protocol-comparison"
 path = "src/bin/protocol_comparison.rs"
 
