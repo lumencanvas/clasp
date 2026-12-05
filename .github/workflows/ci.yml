@@ -95,11 +95,15 @@ jobs:
 
       # The default workspace test run compiles these out. They cover the
       # federation and OSC bus interest pairing, the journal builder order,
-      # the QUIC background tasks, and the NATS bus reader. mqtt-server is in
-      # the list because the adapters module does not compile without it once
-      # osc-server is on.
+      # the QUIC background tasks, the NATS bus reader, and the MQTT and OSC
+      # server adapters.
       - name: Test clasp-router feature-gated tests
-        run: cargo test -p clasp-router --features federation,osc-server,mqtt-server,quic,journal --lib --test bus_interest_pairing_tests
+        run: cargo test -p clasp-router --features federation,osc-server,mqtt-server,quic,journal --lib --test bus_interest_pairing_tests --test adapter_tests
+
+      - name: Build clasp-router with each adapter alone
+        run: |
+          cargo check -p clasp-router --no-default-features --features osc-server
+          cargo check -p clasp-router --no-default-features --features mqtt-server
 
       - name: Test clasp-bus with nats feature
         run: cargo test -p clasp-bus --features nats --lib

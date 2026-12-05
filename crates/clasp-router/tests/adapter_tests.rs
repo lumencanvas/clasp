@@ -27,6 +27,7 @@ fn find_available_udp_port() -> u16 {
 mod mqtt_adapter_tests {
     use super::*;
     use clasp_router::adapters::MqttServerConfig;
+    use clasp_router::Router;
 
     /// Test MQTT server adapter creation with default config
     #[test]
@@ -127,6 +128,7 @@ mod mqtt_adapter_tests {
 mod osc_adapter_tests {
     use super::*;
     use clasp_router::adapters::OscServerConfig;
+    use clasp_router::Router;
 
     /// Test OSC server adapter creation with default config
     #[test]
@@ -253,7 +255,7 @@ mod multi_protocol_tests {
     use super::*;
     use clasp_router::{
         adapters::{MqttServerConfig, OscServerConfig},
-        MultiProtocolConfig,
+        MultiProtocolConfig, Router,
     };
 
     /// Test multi-protocol config creation
