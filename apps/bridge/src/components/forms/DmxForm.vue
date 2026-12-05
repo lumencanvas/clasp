@@ -42,6 +42,31 @@ onMounted(async () => {
       </select>
     </div>
 
+    <div class="form-group">
+      <label class="form-label">Interface</label>
+      <select
+        class="select"
+        :value="modelValue.dmxInterface ?? 'enttec-pro'"
+        @change="update('dmxInterface', ($event.target as HTMLSelectElement).value)"
+      >
+        <option value="enttec-pro">ENTTEC DMX USB Pro (or compatible)</option>
+        <option value="open-dmx">ENTTEC Open DMX USB / FTDI cable</option>
+        <option value="virtual">Virtual (no hardware)</option>
+      </select>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">Universe</label>
+      <input
+        class="input"
+        type="number"
+        min="0"
+        placeholder="0"
+        :value="modelValue.universe ?? 0"
+        @input="update('universe', Number(($event.target as HTMLInputElement).value))"
+      />
+    </div>
+
     <CollapsibleSection title="ADVANCED">
       <div class="form-group">
         <label class="form-label">Namespace</label>
@@ -75,16 +100,6 @@ onMounted(async () => {
           placeholder="512"
           :value="modelValue.channels ?? 512"
           @input="update('channels', Number(($event.target as HTMLInputElement).value))"
-        />
-      </div>
-      <div class="form-group">
-        <label class="form-label">Baud Rate</label>
-        <input
-          class="input"
-          type="number"
-          placeholder="250000"
-          :value="modelValue.baudRate ?? 250000"
-          @input="update('baudRate', Number(($event.target as HTMLInputElement).value))"
         />
       </div>
       <div class="form-group">

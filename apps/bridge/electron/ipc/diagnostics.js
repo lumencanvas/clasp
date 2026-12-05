@@ -2,7 +2,7 @@ const { ipcMain } = require('electron');
 const WebSocket = require('ws');
 const {
   runningServers, getMainWindow,
-  isBridgeReady, getBridgeService,
+  isBridgeReady, getBridgeService, getBridgeProtocols,
 } = require('./state');
 const { sendToBridge } = require('./bridge-service');
 
@@ -153,6 +153,7 @@ function registerDiagnosticsHandlers() {
     const bridgeService = getBridgeService();
     return {
       ready: isBridgeReady(),
+      protocols: getBridgeProtocols(),
       running: bridgeService !== null,
       pid: bridgeService?.pid || null,
     };

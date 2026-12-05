@@ -3,6 +3,7 @@ import { ref, computed, watch, markRaw, type Component } from 'vue'
 import type { Connection, Protocol } from '../../lib/types'
 import { useConnections } from '../../composables/useConnections'
 import { useNotifications } from '../../composables/useNotifications'
+import { useDiagnostics } from '../../composables/useDiagnostics'
 import { allProtocols, protocolNames, protocolHints } from '../../lib/constants'
 import RouterSelector from '../forms/RouterSelector.vue'
 import OscForm from '../forms/OscForm.vue'
@@ -29,6 +30,7 @@ const formRegistry: Record<Protocol, Component> = {
 
 const { add, edit: editConn } = useConnections()
 const { notify } = useNotifications()
+const { protocolAvailable } = useDiagnostics()
 
 const dialogRef = ref<HTMLDialogElement | null>(null)
 const isEdit = ref(false)
@@ -107,7 +109,9 @@ defineExpose({ open, close })
           <div class="form-group">
             <label class="form-label">Protocol</label>
             <select v-model="protocol" class="select" :disabled="isEdit">
-              <option v-for="p in allProtocols" :key="p" :value="p">{{ protocolNames[p] || p }}</option>
+              <option v-for="p in allProtocols" :key="p" :value="p" :disabled="!protocolAvailable(p)">
+                {{ protocolNames[p] || p }}{{ protocolAvailable(p) ? '' : ' (not in this build)' }}
+              </option>
             </select>
           </div>
           <div class="form-group">

@@ -2,7 +2,7 @@ const { spawn } = require('child_process');
 const readline = require('readline');
 const {
   getMainWindow, getBridgeService, setBridgeService,
-  setBridgeReady, isBridgeReady, runningServers,
+  setBridgeReady, isBridgeReady, runningServers, setBridgeProtocols,
 } = require('./state');
 const { persistLog } = require('./logging');
 const { getBinaryPath } = require('./paths');
@@ -24,9 +24,11 @@ function handleBridgeMessage(message) {
   switch (message.type) {
     case 'ready':
       console.log('[bridge-service] Bridge service is now ready!');
+      setBridgeProtocols(message.protocols);
       setBridgeReady(true);
       if (mainWindow) {
         mainWindow.webContents.send('bridge-ready', true);
+        mainWindow.webContents.send('bridge-protocols', message.protocols ?? null);
       }
       break;
 
@@ -140,6 +142,7 @@ function startBridgeService() {
       console.log(`Bridge service exited with code: ${code}`);
       setBridgeService(null);
       setBridgeReady(false);
+      setBridgeProtocols(null);
       const mainWindow = getMainWindow();
       if (mainWindow) {
         mainWindow.webContents.send('bridge-ready', false);
@@ -150,6 +153,7 @@ function startBridgeService() {
       console.error('Bridge service error:', err);
       setBridgeService(null);
       setBridgeReady(false);
+      setBridgeProtocols(null);
       const mainWindow = getMainWindow();
       if (mainWindow) {
         mainWindow.webContents.send('bridge-ready', false);

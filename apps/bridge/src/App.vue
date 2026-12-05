@@ -26,7 +26,7 @@ const { addSignal, startRateCounter, stopRateCounter } = useMonitor()
 const { load: loadDevices, upsert: upsertDevice } = useDevices()
 const { load: loadTokens } = useTokens()
 const { addServerLog } = useLogs()
-const { checkBridgeStatus, updateStats, setBridgeReady } = useDiagnostics()
+const { checkBridgeStatus, updateStats, setBridgeReady, setBridgeProtocols } = useDiagnostics()
 const { handleSignal: handleLearnSignal } = useLearnMode()
 const { checkFirstRun } = useOnboarding()
 const { notify } = useNotifications()
@@ -74,6 +74,9 @@ onMounted(async () => {
   cleanups.push(on('bridgeReady', (ready) => {
     setBridgeReady(ready)
     notify(ready ? 'Bridge service connected' : 'Bridge service disconnected', ready ? 'success' : 'error')
+  }))
+  cleanups.push(on('bridgeProtocols', (protocols) => {
+    setBridgeProtocols(protocols)
   }))
   cleanups.push(on('bridgeRouterStatus', (status) => {
     handleBridgeRouterStatus(status)

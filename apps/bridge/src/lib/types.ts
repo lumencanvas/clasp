@@ -134,6 +134,7 @@ export interface Connection {
   artnetMode?: 'channel' | 'universe'
   syncAddress?: string
   // DMX extended
+  dmxInterface?: 'enttec-pro' | 'open-dmx' | 'ftdi' | 'virtual'
   baudRate?: number
   direction?: 'input' | 'output' | 'both'
   channels?: number
@@ -440,7 +441,7 @@ export interface ClaspAPI {
   getAllServerStats: () => Promise<ServerStats[]>
   healthCheck: (id: string) => Promise<{ healthy: boolean }>
   runDiagnostics: () => Promise<DiagnosticsResult>
-  getBridgeStatus: () => Promise<{ ready: boolean }>
+  getBridgeStatus: () => Promise<{ ready: boolean; protocols?: string[] | null }>
   sendTestSignal: (config: any) => Promise<{ success: boolean; error?: string }>
   sendTestSignalBatch: (signals: any[]) => Promise<any>
   sendSignal: (bridgeId: string | any, address?: string, value?: any) => Promise<void>
@@ -473,6 +474,7 @@ export interface ClaspAPI {
   onLearnedSignal: (callback: (signal: Signal) => void) => () => void
   onServerStatsUpdate: (callback: (stats: ServerStats[]) => void) => () => void
   onBridgeReady: (callback: (ready: boolean) => void) => () => void
+  onBridgeProtocols: (callback: (protocols: string[] | null) => void) => () => void
   onBridgeRouterStatus: (callback: (status: { bridgeId: string; connected: boolean; error?: string; routerId?: string }) => void) => () => void
 }
 

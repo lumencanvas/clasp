@@ -4,14 +4,17 @@ import { useElectron } from './useElectron'
 
 const serverStats = ref(new Map<string, ServerStats>())
 const bridgeServiceReady = ref(false)
+// Protocols the bridge service was built with; null when unknown.
+const bridgeProtocols = ref<string[] | null>(null)
 const diagnosticsResult = ref<DiagnosticsResult | null>(null)
 const continuousTestInterval = ref<ReturnType<typeof setInterval> | null>(null)
 
 async function checkBridgeStatus() {
   const { invoke } = useElectron()
   try {
-    const status = await invoke<{ ready: boolean }>('getBridgeStatus')
+    const status = await invoke<{ ready: boolean; protocols?: string[] | null }>('getBridgeStatus')
     bridgeServiceReady.value = status?.ready ?? false
+    bridgeProtocols.value = status?.protocols ?? null
   } catch {
     bridgeServiceReady.value = false
   }
@@ -25,6 +28,15 @@ function updateStats(stats: ServerStats[]) {
 
 function setBridgeReady(ready: boolean) {
   bridgeServiceReady.value = ready
+}
+
+function setBridgeProtocols(protocols: string[] | null) {
+  bridgeProtocols.value = protocols
+}
+
+/** Whether the bridge service can run `protocol` (true while unknown). */
+function protocolAvailable(protocol: string): boolean {
+  return bridgeProtocols.value === null || bridgeProtocols.value.includes(protocol)
 }
 
 async function runDiagnostics() {
@@ -70,6 +82,9 @@ export function useDiagnostics() {
   return {
     serverStats: readonly(serverStats),
     bridgeServiceReady: readonly(bridgeServiceReady),
+    bridgeProtocols: readonly(bridgeProtocols),
+    setBridgeProtocols,
+    protocolAvailable,
     diagnosticsResult: readonly(diagnosticsResult),
     continuousTestInterval: readonly(continuousTestInterval),
     checkBridgeStatus,

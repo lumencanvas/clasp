@@ -1,85 +1,86 @@
 ---
 title: DMX Bridge
-description: Bridge DMX-512 via USB to CLASP
+description: Drive DMX-512 fixtures from CLASP through a USB DMX interface
 order: 6
 ---
 
 # DMX Bridge
 
-Bridge DMX-512 via USB interfaces to CLASP. Channel values from a DMX universe are mapped to CLASP addresses, allowing physical lighting fixtures to be read from and written to through the CLASP signal graph.
+The DMX bridge sends one DMX-512 universe out of a USB DMX interface. Setting a CLASP address sets a channel, and the bridge sends the whole universe to the fixtures at the refresh rate, as DMX expects. It is output only.
 
-## Quick Start
+For DMX over a network, use the [Art-Net](artnet.md) or [sACN](sacn.md) bridge instead.
 
-```bash
-clasp bridge dmx --port /dev/ttyUSB0 --target ws://localhost:7330
+## Supported interfaces
+
+| Interface | Setting | How it works |
+|---|---|---|
+| ENTTEC DMX USB Pro and compatible widgets | `enttec-pro` | The widget generates the DMX signal; the bridge sends it one "Send DMX" message per frame. |
+| ENTTEC Open DMX USB, plain FTDI USB to DMX cables | `open-dmx` (or `ftdi`) | The bridge drives the line itself: 250000 baud, 8N2, a break and mark-after-break before each frame. Timing depends on the host, so a Pro-style widget is the more reliable choice. |
+| None | `virtual` | No hardware. Useful for testing a show without fixtures. |
+
+RDM and DMX input are not supported.
+
+## In the Bridge app
+
+Add a connection, choose **DMX**, then pick the serial port, the interface and the universe. The app lists the serial ports it finds. If the interface is not plugged in, or the port is wrong, the connection fails to start with the port's error instead of running silently. If the interface is unplugged while running, the bridge reports an error and keeps trying to reopen it every second.
+
+## Addresses
+
+A SET to `/dmx/{universe}/{channel}` sets that channel. Channels run from 1 to 512; values are rounded and clamped to 0 to 255. SETs for another universe, or outside the namespace, are ignored.
+
+| Address | Value | Effect |
+|---|---|---|
+| `/dmx/0/1` | `255` | Channel 1 of universe 0 full |
+| `/dmx/0/512` | `127.6` | Channel 512 of universe 0 at 128 |
+
+One bridge drives one universe on one interface. Use one bridge per interface for more universes.
+
+## From Rust
+
+The bridge is in the `clasp-bridge` crate behind the `dmx` feature:
+
+```rust
+use clasp_bridge::{Bridge, DmxBridge, DmxBridgeConfig, DmxInterfaceType};
+
+let mut bridge = DmxBridge::new(DmxBridgeConfig {
+    port: Some("/dev/tty.usbserial-EN123456".into()),
+    interface_type: DmxInterfaceType::EnttecPro,
+    universe: 0,
+    namespace: "/dmx".into(),
+    refresh_rate: 40.0,
+});
+let events = bridge.start().await?;
+bridge.set_channel(1, 255);
 ```
 
-On macOS, the port is typically `/dev/tty.usbserial-*`. On Windows, use `COM3` or similar.
-
-## Address Mapping
-
-DMX channels map to CLASP addresses under the `/dmx` namespace:
-
-| DMX Channel | CLASP Address | Value Range |
-|---|---|---|
-| Channel 1 | `/dmx/1` | 0-255 |
-| Channel 100 | `/dmx/100` | 0-255 |
-| Channel 512 | `/dmx/512` | 0-255 |
-
-The mapping is bidirectional:
-
-- **Inbound**: DMX channel values read from the USB interface are published as CLASP Param signals.
-- **Outbound**: Setting `/dmx/{channel}` in CLASP writes the value to the DMX output on the USB interface.
-
-To customize the namespace:
-
-```bash
-clasp bridge dmx --port /dev/ttyUSB0 --namespace /stage/dmx --target ws://localhost:7330
-```
-
-## Supported Hardware
-
-The bridge supports FTDI-based DMX USB interfaces:
-
-| Device | Support | Notes |
-|---|---|---|
-| ENTTEC Open DMX USB | Full | Output only, no RDM |
-| ENTTEC DMX USB Pro | Full | Input and output, RDM capable |
-| ENTTEC DMX USB Pro Mk2 | Full | Two universes |
-| Generic FTDI USB-to-serial | Basic | Output only, may require driver configuration |
-
-The ENTTEC DMX USB Pro is recommended for bidirectional operation (reading and writing DMX values).
+`DmxBridge::list_ports()` lists the serial ports on the machine.
 
 ## Configuration
 
-| Option | CLI Flag | Default | Description |
-|---|---|---|---|
-| Serial port | `--port` | -- | Path to USB serial device (required) |
-| Target router | `--target` | `ws://localhost:7330` | WebSocket URL of the CLASP router |
-| Namespace | `--namespace` | `/dmx` | CLASP path prefix for bridged channels |
-| Baud rate | `--baud` | `250000` | Serial baud rate (standard DMX is 250000) |
-| Direction | `--direction` | `both` | `input`, `output`, or `both` |
-| Channels | `--channels` | `1-512` | Channel range to bridge |
-| Refresh rate | `--refresh` | `40` | DMX output refresh rate in Hz |
+| Field | Default | Description |
+|---|---|---|
+| `port` | none | Serial port of the interface: `/dev/tty.usbserial-*` on macOS, `/dev/ttyUSB*` on Linux, `COM3` and the like on Windows. Not needed for `virtual`. |
+| `interface_type` | `virtual` | See the table above. The Bridge app defaults to `enttec-pro`. |
+| `universe` | `0` | The universe number in the addresses. |
+| `namespace` | `/dmx` | Address prefix. |
+| `refresh_rate` | `44` (app: `40`) | Frames per second, above 0 and at most 44. |
 
 ## Troubleshooting
 
-**Device not found**
-- List available serial ports: `ls /dev/tty.usb*` (macOS) or `ls /dev/ttyUSB*` (Linux)
-- On Linux, ensure the user has permission: `sudo usermod -aG dialout $USER` (requires logout/login)
-- On macOS, install FTDI VCP drivers if the device does not appear
+**The connection fails to start**
+- The error names the port. Check it is the interface's port and that nothing else (another app, a second bridge) has it open.
+- On Linux, add your user to the `dialout` group: `sudo usermod -aG dialout $USER`, then log out and in.
+- On macOS and Windows, install the FTDI VCP driver if the interface does not show up as a serial port.
 
-**No DMX output**
-- Verify the baud rate is 250000 (standard DMX-512)
-- Check cable connections -- DMX uses 5-pin XLR (or 3-pin in some fixtures)
-- Confirm the interface supports output (ENTTEC Open DMX USB is output-only)
+**Fixtures flicker with an Open DMX or FTDI cable**
+- The host sets the frame timing for these cables, so a busy machine can disturb it. Lower the refresh rate, or use an ENTTEC DMX USB Pro style widget, which times the signal itself.
 
-**Flickering fixtures**
-- Reduce the channel range with `--channels` to avoid sending data for unused channels
-- Ensure only one bridge instance is writing to the same USB interface
+**Nothing happens**
+- Check the universe in the addresses matches the bridge's universe.
+- Check the DMX cable and the fixtures' start addresses.
 
 ## Next Steps
 
-- [sACN Bridge](sacn.md) -- bridge sACN/E1.31 streaming over multicast
-- [Art-Net Bridge](artnet.md) -- bridge DMX over Ethernet
-- [Protocol Bridges Overview](../protocols/README.md) -- all 8 protocol bridges
+- [sACN Bridge](sacn.md): DMX over the network with multicast
+- [Art-Net Bridge](artnet.md): DMX over Ethernet
+- [Protocol Bridges Overview](../protocols/README.md)

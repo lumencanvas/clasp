@@ -4,11 +4,12 @@ const path = require('path');
 const fs = require('fs');
 const {
   runningServers, claspMonitors, bridgeRouterConnections,
-  MAX_LOG_LINES, getMainWindow, isBridgeReady,
+  MAX_LOG_LINES, getMainWindow, isBridgeReady, getBridgeProtocols,
 } = require('./state');
 const { sendToBridge } = require('./bridge-service');
 const { connectBridgeToRouter, createClaspMonitor } = require('./router-connection');
 const { getBinaryPath } = require('./paths');
+const { assertProtocolBuilt, dmxBridgeConfig } = require('./protocols');
 
 function createServerStats() {
   return {
@@ -415,7 +416,7 @@ async function startDmxServer(config) {
     source_addr: serialPort,
     target: 'clasp',
     target_addr: 'internal',
-    config: { universe: config.universe || 0 },
+    config: dmxBridgeConfig(config),
   });
 
   return createBridgeServer(
@@ -481,6 +482,7 @@ async function startServer(config) {
 
   const starter = starters[serverType];
   if (!starter) throw new Error(`Unknown server type: ${serverType}`);
+  assertProtocolBuilt(serverType, getBridgeProtocols());
 
   const result = await starter(config);
   return { id: serverId, status: result.status || 'running' };

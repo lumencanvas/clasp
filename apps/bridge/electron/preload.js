@@ -107,6 +107,10 @@ const api = {
     ipcRenderer.on('bridge-ready', (event, ready) => callback(ready));
     return () => ipcRenderer.removeAllListeners('bridge-ready');
   },
+  onBridgeProtocols: (callback) => {
+    ipcRenderer.on('bridge-protocols', (event, protocols) => callback(protocols));
+    return () => ipcRenderer.removeAllListeners('bridge-protocols');
+  },
   onBridgeRouterStatus: (callback) => {
     ipcRenderer.on('bridge-router-status', (event, status) => callback(status));
     return () => ipcRenderer.removeAllListeners('bridge-router-status');
