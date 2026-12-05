@@ -25,11 +25,9 @@ async fn main() {
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
-            "--url" | "-u" => {
-                if i + 1 < args.len() {
-                    url = Some(args[i + 1].clone());
-                    i += 1;
-                }
+            "--url" | "-u" if i + 1 < args.len() => {
+                url = Some(args[i + 1].clone());
+                i += 1;
             }
             "--json" | "-j" => {
                 json_output = true;
@@ -37,11 +35,9 @@ async fn main() {
             "--verbose" | "-v" => {
                 verbose = true;
             }
-            "--timeout" | "-t" => {
-                if i + 1 < args.len() {
-                    timeout_secs = args[i + 1].parse().unwrap_or(5);
-                    i += 1;
-                }
+            "--timeout" | "-t" if i + 1 < args.len() => {
+                timeout_secs = args[i + 1].parse().unwrap_or(5);
+                i += 1;
             }
             "--help" | "-h" => {
                 print_help();

@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use clasp_transport::{
-    Transport, TransportServer, TransportSender, WebSocketServer, WebSocketTransport,
+    Transport, TransportSender, TransportServer, WebSocketServer, WebSocketTransport,
 };
 
 async fn bind_server() -> (String, WebSocketServer) {
