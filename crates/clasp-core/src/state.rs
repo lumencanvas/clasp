@@ -61,7 +61,7 @@ impl StateStoreConfig {
 }
 
 /// Clock used to mint cluster revisions: microseconds since the Unix epoch.
-pub type RevisionClockFn = Arc<dyn Fn() -> u64 + Send + Sync>;
+pub type RevisionClockFn = Arc<dyn Fn() -> u64 + Send + Sync + std::panic::RefUnwindSafe>;
 
 /// Cluster revision mode for a node that shares Param state with other nodes.
 ///

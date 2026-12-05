@@ -213,9 +213,11 @@ pub struct RouterConfig {
     /// Maximum sessions
     pub max_sessions: usize,
     /// Session idle timeout in seconds (0 disables it). A session with no
-    /// traffic in either direction for this long is torn down and its
-    /// connection is closed, so the client can reconnect. Clients that may
-    /// sit quiet for longer should send PING as a keepalive.
+    /// traffic in either direction for this long is sent a CLASP PING and,
+    /// where the transport has one, a transport keepalive (a WebSocket ping,
+    /// which any WebSocket stack answers by itself). If nothing comes back by
+    /// the next sweep, the session is torn down with ERROR 502 and its
+    /// connection closed, so the client can reconnect.
     pub session_timeout: u64,
     /// Security mode (Open or Authenticated)
     pub security_mode: SecurityMode,
@@ -3775,6 +3777,8 @@ mod session_lifecycle_tests {
     struct PeerSender {
         sent: Arc<parking_lot::Mutex<Vec<Message>>>,
         closes: Arc<AtomicUsize>,
+        keepalives: Arc<AtomicUsize>,
+        received: Arc<parking_lot::Mutex<Option<std::time::Instant>>>,
     }
 
     #[async_trait::async_trait]
@@ -3795,6 +3799,13 @@ mod session_lifecycle_tests {
             self.closes.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
+        fn send_keepalive(&self) -> bool {
+            self.keepalives.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+        fn last_received(&self) -> Option<std::time::Instant> {
+            *self.received.lock()
+        }
     }
 
     struct PeerReceiver(mpsc::Receiver<TransportEvent>);
@@ -3813,6 +3824,11 @@ mod session_lifecycle_tests {
         inbound: mpsc::Sender<TransportEvent>,
         sent: Arc<parking_lot::Mutex<Vec<Message>>>,
         closes: Arc<AtomicUsize>,
+        /// Transport keepalives the router sent this peer.
+        keepalives: Arc<AtomicUsize>,
+        /// What the transport reports as the last time it heard the peer.
+        /// `None` (the default) is a transport that does not track it.
+        received: Arc<parking_lot::Mutex<Option<std::time::Instant>>>,
     }
 
     impl Peer {
@@ -3827,9 +3843,13 @@ mod session_lifecycle_tests {
             let (inbound, rx) = mpsc::channel(64);
             let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
             let closes = Arc::new(AtomicUsize::new(0));
+            let keepalives = Arc::new(AtomicUsize::new(0));
+            let received = Arc::new(parking_lot::Mutex::new(None));
             let sender = PeerSender {
                 sent: Arc::clone(&sent),
                 closes: Arc::clone(&closes),
+                keepalives: Arc::clone(&keepalives),
+                received: Arc::clone(&received),
             };
             *router.running.write() = true;
             router.handle_connection(
@@ -3841,6 +3861,8 @@ mod session_lifecycle_tests {
                 inbound,
                 sent,
                 closes,
+                keepalives,
+                received,
             };
             peer.send(Message::Hello(HelloMessage {
                 version: 2,
@@ -3976,6 +3998,34 @@ mod session_lifecycle_tests {
         // The connection's own teardown ran after the sweep and found nothing
         // left to release; it must not have disturbed anything either.
         assert_eq!(router.sessions.len(), 0);
+    }
+
+    /// A client that ignores the CLASP PING (clasp-client 4.5 and earlier,
+    /// the WASM client) but whose transport answers the keepalive the probe
+    /// also sends (a WebSocket stack answers a WebSocket ping by itself) is
+    /// alive, and the sweep keeps it.
+    #[tokio::test]
+    async fn idle_sweep_keeps_a_session_whose_transport_answers_the_keepalive() {
+        let (router, _bus) = router_with_active_bus();
+        let peer = Peer::connect(&router).await;
+        populate(&router, &peer).await;
+
+        assert_eq!(sweep(&router, Duration::ZERO).await, 0);
+        assert_eq!(pings_sent_to(&peer), 1);
+        assert_eq!(
+            peer.keepalives.load(Ordering::SeqCst),
+            1,
+            "the probe also asks the transport"
+        );
+
+        // The CLASP PING goes unanswered, but the transport hears a reply.
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        *peer.received.lock() = Some(std::time::Instant::now());
+
+        assert_eq!(sweep(&router, Duration::ZERO).await, 0);
+        assert_eq!(router.sessions.len(), 1);
+        assert_eq!(router.subscriptions.len(), 1);
+        assert!(!peer.inbound.is_closed());
     }
 
     /// A normal disconnect goes through the same teardown and leaves nothing.

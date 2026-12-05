@@ -61,6 +61,25 @@ pub trait TransportSender: Send + Sync {
 
     /// Close the sender
     async fn close(&self) -> Result<()>;
+
+    /// Ask the peer for a sign of life below the CLASP protocol, if the
+    /// transport has a way to: a WebSocket ping, which the peer's WebSocket
+    /// stack answers by itself. That reaches clients that do not answer a
+    /// CLASP PING. Returns `false` if the transport has no such probe.
+    ///
+    /// The default has none.
+    fn send_keepalive(&self) -> bool {
+        false
+    }
+
+    /// When anything last arrived from the peer, counting what never reaches
+    /// the receiver, such as replies to [`send_keepalive`](Self::send_keepalive).
+    /// `None` if the transport does not track it.
+    ///
+    /// The default does not track it.
+    fn last_received(&self) -> Option<std::time::Instant> {
+        None
+    }
 }
 
 /// Trait for receiving data

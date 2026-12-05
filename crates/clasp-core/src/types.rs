@@ -468,9 +468,11 @@ pub struct SubscribeOptions {
     pub window: Option<u32>,
     /// Ask for a resumable subscription on a router with an event log.
     /// Logged events are then delivered as LOGGED messages carrying their
-    /// log sequence. `Some(0)` starts live; `Some(n)` first replays the
-    /// logged events after sequence `n` that the session may read. A router
-    /// without an event log ignores it (its WELCOME has no "resume" feature).
+    /// log sequence. `Some(n)` first replays the retained logged events after
+    /// sequence `n` that the session may read, so `Some(0)` replays everything
+    /// retained; `Some(u64::MAX)` starts from the present. A cursor older than
+    /// the log's retention is refused with ERROR 410. A router without an
+    /// event log ignores the option (its WELCOME has no "resume" feature).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<u64>,
 }
@@ -577,10 +579,12 @@ pub struct ReplayMessage {
     pub types: Vec<SignalType>,
 }
 
-/// LOGGED message: a PUBLISH from the router's event log, sent only to
-/// subscriptions that asked for `resume`. `seq` is the event's position in
-/// the log; a client resubscribes with the highest `seq` it has seen to get
-/// what it missed.
+/// LOGGED message: a PUBLISH from the router's event log, carrying the
+/// event's position in the log as `seq`. A session gets logged events as
+/// LOGGED once any of its subscriptions matching the address asked for
+/// `resume`; one frame then serves all of that session's matching
+/// subscriptions, plain ones included. A client resubscribes with the
+/// highest `seq` it has seen to get what it missed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoggedMessage {
     pub seq: u64,

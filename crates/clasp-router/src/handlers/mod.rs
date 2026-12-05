@@ -282,7 +282,7 @@ pub(crate) fn try_send_with_drop_tracking_sync(
         )
         .increment(1);
 
-        match session.record_drop(signal) {
+        match session.record_drop_of(signal) {
             DropOutcome::Notify => {
                 let session = Arc::clone(session);
                 let session_id = session_id.clone();

@@ -428,14 +428,28 @@ impl Session {
         // A failed send leaves the probe unanswered, which is the right
         // outcome for a connection that cannot be written to.
         let _ = self.sender.try_send(ping);
+        // Clients older than the CLASP PING reply (Rust clasp-client 4.5 and
+        // earlier, the WASM client) ignore it, but their WebSocket stack
+        // answers a WebSocket ping by itself.
+        self.sender.send_keepalive();
     }
 
     /// Whether the idle sweep has probed this session and nothing has
     /// happened on it since.
     pub(crate) fn idle_probe_unanswered(&self) -> bool {
         match *self.idle_probe.lock() {
-            Some(probed_at) => *self.last_activity.read() <= probed_at,
+            Some(probed_at) => self.last_seen() <= probed_at,
             None => false,
+        }
+    }
+
+    /// The later of the last CLASP activity and the last time the transport
+    /// received anything, which includes replies to a transport keepalive.
+    fn last_seen(&self) -> Instant {
+        let activity = *self.last_activity.read();
+        match self.sender.last_received() {
+            Some(received) if received > activity => received,
+            _ => activity,
         }
     }
 
@@ -446,7 +460,7 @@ impl Session {
 
     /// Get idle duration
     pub fn idle_duration(&self) -> std::time::Duration {
-        self.last_activity.read().elapsed()
+        self.last_seen().elapsed()
     }
 
     /// Check and increment rate limit counter
@@ -480,10 +494,18 @@ impl Session {
         self.messages_this_second.load(Ordering::Relaxed)
     }
 
+    /// Record a dropped message and say whether the client should be sent a
+    /// drop notification. The 4.5 form, kept for callers of it: the drop is
+    /// counted as a Param. [`record_drop_of`](Self::record_drop_of) records
+    /// the signal type and can also ask for a disconnect.
+    pub fn record_drop(&self) -> bool {
+        matches!(self.record_drop_of(SignalType::Param), DropOutcome::Notify)
+    }
+
     /// Record a dropped message of the given signal type and decide what the
     /// caller should do about it: nothing, send a 503 overflow notification, or
     /// disconnect a persistently slow Event consumer.
-    pub fn record_drop(&self, signal: SignalType) -> DropOutcome {
+    pub fn record_drop_of(&self, signal: SignalType) -> DropOutcome {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -639,12 +661,12 @@ mod tests {
         let session = Session::stub(None);
 
         for _ in 0..3 {
-            session.record_drop(SignalType::Event);
+            session.record_drop_of(SignalType::Event);
         }
         for _ in 0..2 {
-            session.record_drop(SignalType::Param);
+            session.record_drop_of(SignalType::Param);
         }
-        session.record_drop(SignalType::Stream);
+        session.record_drop_of(SignalType::Stream);
 
         assert_eq!(session.drops_by_type(SignalType::Event), 3);
         assert_eq!(session.drops_by_type(SignalType::Param), 2);
@@ -663,20 +685,20 @@ mod tests {
         // Below the threshold, an Event consumer is never disconnected.
         for _ in 0..(EVENT_DROP_DISCONNECT_THRESHOLD - 1) {
             assert!(!matches!(
-                session.record_drop(SignalType::Event),
+                session.record_drop_of(SignalType::Event),
                 DropOutcome::Disconnect
             ));
         }
 
         // Crossing the threshold within one window escalates to disconnect.
         assert!(matches!(
-            session.record_drop(SignalType::Event),
+            session.record_drop_of(SignalType::Event),
             DropOutcome::Disconnect
         ));
 
         // Disconnect is initiated only once; further drops do not re-trigger it.
         assert!(!matches!(
-            session.record_drop(SignalType::Event),
+            session.record_drop_of(SignalType::Event),
             DropOutcome::Disconnect
         ));
     }
@@ -694,7 +716,7 @@ mod tests {
             let session = Session::stub(None);
             for _ in 0..(EVENT_DROP_DISCONNECT_THRESHOLD + 10) {
                 assert!(!matches!(
-                    session.record_drop(signal),
+                    session.record_drop_of(signal),
                     DropOutcome::Disconnect
                 ));
             }

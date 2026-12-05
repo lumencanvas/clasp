@@ -524,6 +524,10 @@ async fn handle_mqtt_connection(
                     }
                     Ok(_) => {
                         mqtt_session.touch();
+                        // Any packet, PINGREQ included, is activity for the
+                        // router's idle sweep too, which cannot probe an MQTT
+                        // client with a CLASP PING.
+                        session.touch();
 
                         // Process all complete packets in buffer
                         loop {
@@ -1262,6 +1266,34 @@ mod tests {
         let closed = closed_by_server(&mut stream, &mut read).await;
         assert!(closed, "connection must close at token expiry");
         assert_eq!(h.sessions.len(), 0);
+    }
+
+    /// MQTT traffic, a PINGREQ included, is activity for the router's idle
+    /// sweep. Without it a client that only publishes looks idle to the
+    /// router, cannot answer the CLASP PING probe, and is disconnected.
+    #[tokio::test]
+    async fn mqtt_traffic_is_activity_for_the_router_session() {
+        let h = auth_harness("read:/**,write:/**", None).await;
+        let (mut stream, mut read) = connect(&h.addr).await;
+        let session = h.sessions.iter().next().unwrap().value().clone();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(session.idle_duration() >= Duration::from_millis(300));
+
+        let mut buf = BytesMut::new();
+        mqttbytes::v4::PingReq.write(&mut buf).unwrap();
+        stream.write_all(&buf).await.unwrap();
+        loop {
+            match next_packet(&mut stream, &mut read).await {
+                Some(Packet::PingResp) => break,
+                Some(_) => continue,
+                None => panic!("connection closed before PINGRESP"),
+            }
+        }
+        assert!(
+            session.idle_duration() < Duration::from_millis(200),
+            "a PINGREQ must count as activity, idle for {:?}",
+            session.idle_duration()
+        );
     }
 
     /// A session the router evicts (the token recheck found the token

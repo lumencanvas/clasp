@@ -7,6 +7,7 @@ use parking_lot::Mutex;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::{
@@ -157,7 +158,12 @@ async fn write_drain_loop<S>(
 /// Create the outbound policy queue and writer task for one connection, and
 /// return the [`WebSocketSender`] that feeds it. Shared by the client and server
 /// paths so both use the same queue-and-drain machinery.
-fn spawn_writer<S>(write: S, capacity: usize, connected: Arc<Mutex<bool>>) -> WebSocketSender
+fn spawn_writer<S>(
+    write: S,
+    capacity: usize,
+    connected: Arc<Mutex<bool>>,
+    received: Arc<Mutex<Instant>>,
+) -> WebSocketSender
 where
     S: futures_util::Sink<WsMessage> + Unpin + Send + 'static,
     <S as futures_util::Sink<WsMessage>>::Error: std::fmt::Display,
@@ -179,6 +185,7 @@ where
         notify,
         closed,
         connected,
+        received,
     }
 }
 
@@ -216,6 +223,8 @@ pub struct WebSocketSender {
     notify: Arc<Notify>,
     closed: Arc<AtomicBool>,
     connected: Arc<Mutex<bool>>,
+    /// When the reader last saw a frame of any kind, pongs included.
+    received: Arc<Mutex<Instant>>,
 }
 
 #[async_trait]
@@ -267,6 +276,21 @@ impl TransportSender for WebSocketSender {
 
     fn is_connected(&self) -> bool {
         *self.connected.lock()
+    }
+
+    fn send_keepalive(&self) -> bool {
+        if !self.is_connected() {
+            return false;
+        }
+        self.queue
+            .lock()
+            .push_unbounded(WsMessage::Ping(Vec::new()), None);
+        self.notify.notify_one();
+        true
+    }
+
+    fn last_received(&self) -> Option<Instant> {
+        Some(*self.received.lock())
     }
 
     async fn close(&self) -> Result<()> {
@@ -364,7 +388,9 @@ impl Transport for WebSocketTransport {
         let connected_read = connected.clone();
 
         // Outbound: policy queue drained by a writer task (one flush per wake).
-        let sender = spawn_writer(write, DEFAULT_CHANNEL_BUFFER_SIZE, connected);
+        let received = Arc::new(Mutex::new(Instant::now()));
+        let received_read = Arc::clone(&received);
+        let sender = spawn_writer(write, DEFAULT_CHANNEL_BUFFER_SIZE, connected, received);
 
         // Spawn reader task
         let event_tx_clone = event_tx.clone();
@@ -377,6 +403,7 @@ impl Transport for WebSocketTransport {
             while let Some(result) = read.next().await {
                 match result {
                     Ok(msg) => {
+                        *received_read.lock() = Instant::now();
                         match msg {
                             WsMessage::Binary(data) => {
                                 let _ = event_tx_clone
@@ -595,7 +622,9 @@ impl TransportServer for WebSocketServer {
         let connected_read = connected.clone();
 
         // Outbound: policy queue drained by a writer task (one flush per wake).
-        let sender = spawn_writer(write, buffer_size, connected);
+        let received = Arc::new(Mutex::new(Instant::now()));
+        let received_read = Arc::clone(&received);
+        let sender = spawn_writer(write, buffer_size, connected, received);
 
         // Spawn reader task
         let event_tx_clone = event_tx.clone();
@@ -606,27 +635,33 @@ impl TransportServer for WebSocketServer {
 
             while let Some(result) = read.next().await {
                 match result {
-                    Ok(msg) => match msg {
-                        WsMessage::Binary(data) => {
-                            let _ = event_tx_clone
-                                .send(TransportEvent::Data(Bytes::from(data)))
-                                .await;
+                    Ok(msg) => {
+                        // Any frame shows the peer is there. A pong never
+                        // reaches the receiver, so this is how a reply to
+                        // send_keepalive is seen.
+                        *received_read.lock() = Instant::now();
+                        match msg {
+                            WsMessage::Binary(data) => {
+                                let _ = event_tx_clone
+                                    .send(TransportEvent::Data(Bytes::from(data)))
+                                    .await;
+                            }
+                            WsMessage::Close(frame) => {
+                                let reason = frame.map(|f| f.reason.to_string());
+                                let _ = event_tx_clone
+                                    .send(TransportEvent::Disconnected { reason })
+                                    .await;
+                                break;
+                            }
+                            WsMessage::Ping(_) | WsMessage::Pong(_) => {
+                                // tungstenite auto-responds to Ping with Pong
+                            }
+                            WsMessage::Text(_) => {
+                                debug!("Ignoring unexpected text WebSocket frame");
+                            }
+                            _ => {}
                         }
-                        WsMessage::Close(frame) => {
-                            let reason = frame.map(|f| f.reason.to_string());
-                            let _ = event_tx_clone
-                                .send(TransportEvent::Disconnected { reason })
-                                .await;
-                            break;
-                        }
-                        WsMessage::Ping(_) | WsMessage::Pong(_) => {
-                            // tungstenite auto-responds to Ping with Pong
-                        }
-                        WsMessage::Text(_) => {
-                            debug!("Ignoring unexpected text WebSocket frame");
-                        }
-                        _ => {}
-                    },
+                    }
                     Err(e) => {
                         let _ = event_tx_clone
                             .send(TransportEvent::Disconnected {
