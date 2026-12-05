@@ -45,7 +45,9 @@ let history = journal.query("/lights/**", None, None, Some(100), &[]).await?;
 
 The most consequential crate. A write-through cache backed by DefraDB.
 
-The hot path (`get`/`set`) operates on a DashMap in-memory cache at sub-100us. Writes queue to an unbounded channel and flush asynchronously to DefraDB via a background worker. A separate sync task polls DefraDB for remote changes from P2P peers and merges them into the local cache using revision comparison.
+The hot path (`get`/`set`) operates on a DashMap in-memory cache at sub-100us. Writes go into a bounded write-back queue that keeps the latest write per address and flush asynchronously to DefraDB via a background worker. A separate sync task polls DefraDB for remote changes and merges them into the local cache using revision comparison.
+
+The relay uses it with `--state-backend defra --defra-url ...` (feature `defra-state`). In a cluster every pod points at the same DefraDB; writes are ordered by `(revision, origin)` with wall-clock revisions, as described in [docs/defra/state-store.md](docs/defra/state-store.md#conflict-resolution).
 
 This is the crate that makes CLASP's ephemeral router state durable and distributed.
 
@@ -66,6 +68,7 @@ Configuration knobs via `DefraStateConfig`:
 - `sync_interval`: default 5 seconds
 - `preload`: load all state from DefraDB on startup
 - `write_batch_size`: batch size for async flush
+- `max_pending_writes`: default 100,000 distinct addresses waiting to be written
 
 **Tests**: 19 unit (cache, conflict resolution, TTL, conversions) + 3 integration (write-through persistence, load from DefraDB, two-node P2P sync)
 
@@ -181,7 +184,9 @@ println!("{}", id.peer_id());   // 12D3KooW...
 
 ### Multi-router topologies without federation
 
-Two CLASP routers backed by peered DefraDB nodes converge state automatically. Router A sets `/lights/brightness` to 0.8. DefraDB syncs the document. Router B's sync worker picks it up. Any client on Router B sees the change. No federation protocol needed: DefraDB's Merkle CRDTs handle it.
+Two CLASP routers backed by peered DefraDB nodes converge state automatically. Router A sets `/lights/brightness` to 0.8. DefraDB syncs the document. Router B's sync worker picks it up within `sync_interval`. Any client on Router B sees the change. No federation protocol needed: DefraDB's Merkle CRDTs handle it.
+
+For several relays serving one address space with changes delivered at once, run them as a [cluster](docs/deployment/cluster.md): a NATS signal bus between them and `--state-backend defra` on every pod.
 
 ### Browser-to-browser DefraDB sync
 
@@ -261,7 +266,7 @@ CLASP uses `*` (one segment) and `**` (multi-segment) wildcards. DefraDB `_like`
 `SignalSender` and `SignalReceiver` traits, not direct `clasp-client` dependency. Enables mock-based unit testing.
 
 ### ADR-006: Write-through cache
-DashMap for sub-100us hot path. Unbounded channel + background worker for async DefraDB writes. CLASP conflict strategies (LWW, Max, Min, Lock) enforced in CLASP layer; DefraDB stores resolved results.
+DashMap for sub-100us hot path. A bounded, per-address coalescing write-back queue and a background worker for async DefraDB writes (it was an unbounded channel until the relay-scaling work; a slow DefraDB could grow it without limit). CLASP conflict strategies (LWW, Max, Min, Lock) enforced in CLASP layer; DefraDB stores resolved results.
 
 ### ADR-007: Timestamps stored as seconds
 DefraDB `Int` is 32-bit signed. CLASP timestamps (microseconds) are divided by 1,000,000 for storage and multiplied back on read. Valid until 2038. If DefraDB adds Int64, migrate to microsecond precision.

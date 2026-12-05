@@ -2,7 +2,7 @@
 
 **Goal:** Take the relay from a single-process router that crashes under sustained load to a symmetric cluster that scales horizontally by adding identical pods, without losing the zero-dependency single-binary path.
 
-**Status (2026-11-24):** Phases 0 to 4 are built on branch `relay-scaling` (not merged, no PR). Phase 5 is not started. Each phase section below ends with a "Built" note recording what shipped and where it deliberately differs from the plan. The plan text itself was verified against commit `a78a96e` (2026-04-05); line references in it are historical.
+**Status (2026-12-04):** Phases 0 to 5 are built on branch `relay-scaling` (not merged, no PR), and both Phase 5 gates pass. What is left after the plan is listed in `.internal/ROADMAP.md`. Each phase section below ends with a "Built" note recording what shipped and where it deliberately differs from the plan. The plan text itself was verified against commit `a78a96e` (2026-04-05); line references in it are historical.
 
 This document supersedes the earlier draft scaling plan. The "Corrections applied" section records what changed from that draft and why, so the reasoning is not lost.
 
@@ -223,6 +223,8 @@ Changes:
 Files: `crates/clasp-caps`, the handlers, bus and presence integration.
 
 Done when: an Event published while a subscriber is briefly disconnected is delivered on reconnect, and a capability token scoped to `/lights/**` for Param-write only is enforced against an attempt to emit an Event there.
+
+Built: both gates pass. Event replay follows `.internal/QOS-REPLAY-DESIGN.md` and differs from the plan above: no per-subscriber durable consumers (there is no resume identity, and durables would leak), but client-held cursors over one event log. `--replay-pattern` chooses the logged addresses; a single relay keeps the log in memory, a cluster in the JetStream stream `CLASP_EVENTS`, which every pod reads in the same order. Resumable subscriptions are in the Rust, JS and Python clients (wire: SUBSCRIBE `resume`, LOGGED 0x25, WELCOME `resume`, ERROR 410). Capability tokens are hardened (a delegation is bound to its parent's key, write rules see the token's subject) and scopes can be limited by signal type. Also built in this phase: token expiry and revocation recheck (`--token-recheck`), MQTT held to token scopes, a NATS permissions config, and signed tokens for cluster-wide login. Not built: the delivery-time scope recheck, which only matters if scopes ever change within a session; today a scope change closes the session at the next recheck.
 
 ---
 
