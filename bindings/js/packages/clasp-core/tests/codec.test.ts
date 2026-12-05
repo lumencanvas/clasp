@@ -1,5 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { encodeFrame, decodeFrame, MAGIC_BYTE, QoS, encode, decode } from '../src/codec';
+import {
+  encodeFrame,
+  decodeFrame,
+  MAGIC_BYTE,
+  QoS,
+  encode,
+  decode,
+  encodeMessageBinary,
+  decodeMessageBinary,
+  RESUME_FROM_PRESENT,
+} from '../src/codec';
 import type { SetMessage } from '../src/types';
 
 describe('Frame Codec', () => {
@@ -288,5 +298,92 @@ describe('SET with TTL', () => {
     const decoded = decode(encode(msg)) as SetMessage;
     expect(decoded.ttl).toBe(35);
     expect(decoded.absolute).toBeUndefined(); // sliding
+  });
+});
+
+// Golden bytes from the Rust codec (clasp-core 4.5, event replay).
+const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+const fromHex = (s: string) => new Uint8Array(s.match(/../g)!.map((x) => parseInt(x, 16)));
+
+describe('Event replay', () => {
+  const chatPublish = {
+    type: 'PUBLISH' as const,
+    address: '/chat/a',
+    signal: 'event' as const,
+    value: 'hi',
+    timestamp: 99,
+  };
+
+  it('encodes LOGGED as a sequence and a PUBLISH body, as Rust does', () => {
+    const bytes = encodeMessageBinary({ type: 'LOGGED', seq: 0x0a0b, publish: chatPublish });
+    expect(hex(bytes)).toBe('250000000000000a0b3000072f636861742f610108000268690000000000000063');
+  });
+
+  it('decodes a LOGGED from Rust', () => {
+    const msg = decodeMessageBinary(fromHex('250000000000000a0b3000072f636861742f610108000268690000000000000063'));
+    expect(msg.type).toBe('LOGGED');
+    if (msg.type !== 'LOGGED') return;
+    expect(msg.seq).toBe(0x0a0b);
+    expect(msg.publish.address).toBe('/chat/a');
+    expect(msg.publish.signal).toBe('event');
+    expect(msg.publish.value).toBe('hi');
+    expect(msg.publish.timestamp).toBe(99);
+  });
+
+  it('writes resume after the older SUBSCRIBE options, as Rust does', () => {
+    const bytes = encodeMessageBinary({
+      type: 'SUBSCRIBE',
+      id: 7,
+      pattern: '/chat/**',
+      types: ['event'],
+      options: { maxRate: 30, history: 5, window: 2, resume: 0x0102030405060708n },
+    });
+    expect(hex(bytes)).toBe(
+      '100000000700082f636861742f2a2a021d0000001e00000005000000020102030405060708',
+    );
+  });
+
+  it('asks to start from the present with the largest u64', () => {
+    const bytes = encodeMessageBinary({
+      type: 'SUBSCRIBE',
+      id: 7,
+      pattern: '/chat/**',
+      options: { resume: RESUME_FROM_PRESENT },
+    });
+    expect(hex(bytes)).toBe('100000000700082f636861742f2a2aff10ffffffffffffffff');
+  });
+
+  it('round-trips resume, as a number when it is safe and a bigint when not', () => {
+    for (const resume of [0, 123456789, RESUME_FROM_PRESENT]) {
+      const msg = decodeMessageBinary(encodeMessageBinary({ type: 'SUBSCRIBE', id: 1, pattern: '/a', options: { resume } }));
+      if (msg.type !== 'SUBSCRIBE') throw new Error(msg.type);
+      expect(msg.options?.resume).toBe(resume);
+    }
+  });
+
+  it('leaves SUBSCRIBE without resume unchanged', () => {
+    const bytes = encodeMessageBinary({
+      type: 'SUBSCRIBE',
+      id: 7,
+      pattern: '/chat/**',
+      types: ['event'],
+      options: { maxRate: 30, history: 5, window: 2 },
+    });
+    expect(hex(bytes)).toBe('100000000700082f636861742f2a2a020d0000001e0000000500000002');
+  });
+
+  it('carries the resume feature in WELCOME as bit 0x02, as Rust does', () => {
+    const welcome = {
+      type: 'WELCOME' as const,
+      version: 1,
+      session: 's',
+      name: 'r',
+      features: ['param', 'event', 'resume'],
+      time: 5,
+    };
+    expect(hex(encodeMessageBinary(welcome))).toBe('0201c200000000000000050001730001720000');
+    const back = decodeMessageBinary(fromHex('0201c200000000000000050001730001720000'));
+    if (back.type !== 'WELCOME') throw new Error(back.type);
+    expect(back.features).toEqual(['param', 'event', 'resume']);
   });
 });

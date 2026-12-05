@@ -33,7 +33,7 @@
  * @module
  */
 
-import { encode, decode, encodeMessage } from './codec';
+import { encode, decode, encodeMessage, RESUME_FROM_PRESENT } from './codec';
 import {
   Message,
   Value,
@@ -49,6 +49,7 @@ import {
   WelcomeMessage,
   SnapshotMessage,
   PublishMessage,
+  LoggedMessage,
   ParamValue,
   AckMessage,
   ErrorMessage,
@@ -109,7 +110,16 @@ export class Clasp {
   private sessionId: string | null = null;
   private _connected = false;
   private params = new Map<string, Value>();
-  private subscriptions = new Map<number, { pattern: string; callback: SubscriptionCallback }>();
+  /**
+   * `cursor` is undefined for a plain subscription. For a resumable one it is
+   * the highest log sequence delivered, or null while unknown.
+   */
+  private subscriptions = new Map<
+    number,
+    { pattern: string; callback: SubscriptionCallback; cursor?: number | null }
+  >();
+  /** Highest LOGGED sequence given to plain subscriptions. */
+  private loggedHigh = 0;
   private nextSubId = 1;
   private serverTimeOffset = 0;
   private pendingGets = new Map<string, (value: Value) => void>();
@@ -299,6 +309,56 @@ export class Clasp {
     return () => {
       this.subscriptions.delete(id);
       this.send({ type: 'UNSUBSCRIBE', id });
+    };
+  }
+
+  /**
+   * Subscribe with a replay cursor, for at-least-once delivery of the events
+   * the router logs (relays started with `--replay-pattern`).
+   *
+   * Events on logged addresses carry a log sequence. The client keeps the
+   * highest one as this subscription's cursor, sends it when it resubscribes
+   * after a reconnect, and drops any event at or below it, so the callback
+   * sees each logged event once even across disconnects.
+   *
+   * @param options.after - Where to start: omit to start from now, `0` to
+   *   replay everything the router still holds, or a cursor saved from an
+   *   earlier run. If the router no longer holds events that old it sends
+   *   ERROR 410 (see `getLastError()`) and replays what it has.
+   * @returns The subscription: `cursor()` gives the position to save,
+   *   `unsubscribe()` removes it.
+   *
+   * @example
+   * ```typescript
+   * const sub = clasp.subscribeResumable('/chat/**', (msg) => show(msg), {
+   *   after: Number(localStorage.getItem('chat-cursor') ?? 0),
+   * });
+   * window.addEventListener('beforeunload', () => {
+   *   localStorage.setItem('chat-cursor', String(sub.cursor() ?? 0));
+   * });
+   * ```
+   */
+  subscribeResumable(
+    pattern: string,
+    callback: SubscriptionCallback,
+    options?: { after?: number },
+  ): { id: number; cursor(): number | null; unsubscribe: Unsubscribe } {
+    const id = this.nextSubId++;
+    const cursor = options?.after ?? null;
+    this.subscriptions.set(id, { pattern, callback, cursor });
+    this.send({
+      type: 'SUBSCRIBE',
+      id,
+      pattern,
+      options: { resume: cursor ?? RESUME_FROM_PRESENT },
+    });
+    return {
+      id,
+      cursor: () => this.subscriptions.get(id)?.cursor ?? null,
+      unsubscribe: () => {
+        this.subscriptions.delete(id);
+        this.send({ type: 'UNSUBSCRIBE', id });
+      },
     };
   }
 
@@ -691,6 +751,10 @@ export class Clasp {
         id,
         pattern: sub.pattern,
       };
+      // A resumable subscription asks for what it missed while disconnected.
+      if (sub.cursor !== undefined) {
+        msg.options = { resume: sub.cursor ?? RESUME_FROM_PRESENT };
+      }
       this.send(msg);
     }
   }
@@ -765,6 +829,26 @@ export class Clasp {
         break;
       }
 
+      case 'LOGGED': {
+        const logged = message as LoggedMessage;
+        const pub = logged.publish;
+        const value = pub.value ?? pub.payload ?? null;
+        const newToPlain = logged.seq > this.loggedHigh;
+        for (const [, sub] of this.subscriptions) {
+          if (!matchPattern(sub.pattern, pub.address)) continue;
+          let deliver: boolean;
+          if (sub.cursor === undefined) {
+            deliver = newToPlain;
+          } else {
+            deliver = sub.cursor === null || logged.seq > sub.cursor;
+            if (deliver) sub.cursor = logged.seq;
+          }
+          if (deliver) sub.callback(value, pub.address);
+        }
+        this.loggedHigh = Math.max(this.loggedHigh, logged.seq);
+        break;
+      }
+
       case 'PING':
         this.send({ type: 'PONG' });
         break;
@@ -782,6 +866,14 @@ export class Clasp {
 
       case 'ACK': {
         const ack = message as AckMessage;
+        // The ACK that ends a resumable subscription's catch-up carries the
+        // log position it has reached.
+        if (ack.correlationId !== undefined && ack.revision !== undefined) {
+          const sub = this.subscriptions.get(ack.correlationId);
+          if (sub && sub.cursor !== undefined && ack.address === sub.pattern) {
+            if (sub.cursor === null || ack.revision > sub.cursor) sub.cursor = ack.revision;
+          }
+        }
         // Acknowledgment received - could be extended to track pending requests
         // For now, just log at debug level
         if (typeof console.debug === 'function') {

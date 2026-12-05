@@ -116,6 +116,13 @@ export interface SubscribeOptions {
   epsilon?: number;
   history?: number;
   window?: number;
+  /**
+   * Ask for the logged events after this log sequence before live ones
+   * (event replay). `0` replays everything the router still holds, and
+   * `RESUME_FROM_PRESENT` starts from now. Deliveries then arrive as LOGGED
+   * messages. Routers without an event log ignore it.
+   */
+  resume?: number | bigint;
 }
 
 /** UNSUBSCRIBE message */
@@ -165,6 +172,16 @@ export interface PublishMessage {
   keyframes?: TimelineKeyframe[];
   /** Whether the timeline should loop (for signal='timeline') */
   loop?: boolean;
+}
+
+/**
+ * LOGGED message: an event on a logged address, sent to a subscription that
+ * asked for `resume`, with its position in the router's event log.
+ */
+export interface LoggedMessage {
+  type: 'LOGGED';
+  seq: number;
+  publish: PublishMessage;
 }
 
 /** SNAPSHOT message */
@@ -259,6 +276,7 @@ export type Message =
   | SetMessage
   | GetMessage
   | PublishMessage
+  | LoggedMessage
   | SnapshotMessage
   | BundleMessage
   | AckMessage

@@ -63,6 +63,7 @@ export const MSG = {
   SET: 0x21,
   GET: 0x22,
   SNAPSHOT: 0x23,
+  LOGGED: 0x25,
   BUNDLE: 0x30,
   SYNC: 0x40,
   PING: 0x41,
@@ -72,6 +73,12 @@ export const MSG = {
   QUERY: 0x60,
   RESULT: 0x61,
 } as const;
+
+/**
+ * The `resume` value that asks the router to start a resumable subscription
+ * from the present (the largest u64).
+ */
+export const RESUME_FROM_PRESENT = 0xffffffffffffffffn;
 
 /** Value type codes */
 export const VAL = {
@@ -300,6 +307,11 @@ export function encodeMessageBinary(message: Message): Uint8Array {
     case 'PUBLISH':
       offset = encodePublish(view, offset, message);
       break;
+    case 'LOGGED':
+      view.setUint8(offset++, MSG.LOGGED);
+      view.setBigUint64(offset, BigInt(message.seq), false);
+      offset = encodePublishBody(view, offset + 8, message.publish);
+      break;
     case 'SET':
       offset = encodeSet(view, offset, message);
       break;
@@ -469,7 +481,11 @@ function encodeSet(view: DataView, offset: number, msg: SetMessage): number {
 
 function encodePublish(view: DataView, offset: number, msg: PublishMessage): number {
   view.setUint8(offset++, MSG.PUBLISH);
+  return encodePublishBody(view, offset, msg);
+}
 
+/** A PUBLISH without its type byte, as PUBLISH and LOGGED carry it. */
+function encodePublishBody(view: DataView, offset: number, msg: PublishMessage): number {
   const sigCode = msg.signal ? getSignalTypeCode(msg.signal) : SIG.EVENT;
   const phaseCode = msg.phase ? getPhaseCode(msg.phase) : PHASE.START;
 
@@ -558,7 +574,7 @@ function encodeWelcome(view: DataView, offset: number, msg: WelcomeMessage): num
   view.setUint8(offset++, MSG.WELCOME);
   view.setUint8(offset++, msg.version);
 
-  // Feature flags
+  // Feature flags (as HELLO; 0x02 is the router's event log)
   let features = 0;
   for (const f of msg.features) {
     if (f === 'param') features |= 0x80;
@@ -566,6 +582,7 @@ function encodeWelcome(view: DataView, offset: number, msg: WelcomeMessage): num
     if (f === 'stream') features |= 0x20;
     if (f === 'gesture') features |= 0x10;
     if (f === 'timeline') features |= 0x08;
+    if (f === 'resume') features |= 0x02;
   }
   view.setUint8(offset++, features);
 
@@ -662,6 +679,7 @@ function encodeSubscribe(view: DataView, offset: number, msg: SubscribeMessage):
     if (msg.options.epsilon !== undefined) optFlags |= 0x02;
     if (msg.options.history !== undefined) optFlags |= 0x04;
     if (msg.options.window !== undefined) optFlags |= 0x08;
+    if (msg.options.resume !== undefined) optFlags |= 0x10;
     view.setUint8(offset++, optFlags);
 
     if (msg.options.maxRate !== undefined) {
@@ -679,6 +697,11 @@ function encodeSubscribe(view: DataView, offset: number, msg: SubscribeMessage):
     if (msg.options.window !== undefined) {
       view.setUint32(offset, msg.options.window, false);
       offset += 4;
+    }
+    // Last, so decoders that predate it read the other options unchanged.
+    if (msg.options.resume !== undefined) {
+      view.setBigUint64(offset, BigInt(msg.options.resume), false);
+      offset += 8;
     }
   } else {
     view.setUint8(offset++, 0);
@@ -874,6 +897,12 @@ function decodeV3Binary(data: Uint8Array): Message {
       return decodeUnsubscribe(view, offset);
     case MSG.PUBLISH:
       return decodePublish(view, offset);
+    case MSG.LOGGED:
+      return {
+        type: 'LOGGED',
+        seq: Number(view.getBigUint64(offset, false)),
+        publish: decodePublish(view, offset + 8),
+      };
     case MSG.SET:
       return decodeSet(view, offset);
     case MSG.GET:
@@ -1035,6 +1064,7 @@ function decodeWelcome(view: DataView, offset: number): WelcomeMessage {
   if (featureFlags & 0x20) features.push('stream');
   if (featureFlags & 0x10) features.push('gesture');
   if (featureFlags & 0x08) features.push('timeline');
+  if (featureFlags & 0x02) features.push('resume');
 
   const time = Number(view.getBigUint64(offset, false));
   offset += 8;
@@ -1159,6 +1189,11 @@ function decodeSubscribe(view: DataView, offset: number): SubscribeMessage {
     if (optFlags & 0x08) {
       options.window = view.getUint32(offset, false);
       offset += 4;
+    }
+    if (optFlags & 0x10) {
+      const resume = view.getBigUint64(offset, false);
+      offset += 8;
+      options.resume = resume <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(resume) : resume;
     }
   }
 
