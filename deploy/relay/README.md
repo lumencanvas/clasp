@@ -103,6 +103,7 @@ Core:
   -n, --name <NAME>            Server name [default: CLASP Relay]
   -v, --verbose                Enable verbose logging
       --max-sessions <N>       Maximum clients [default: 1000]
+      --max-subscriptions <N>  Maximum subscriptions per client [default: 1000]
       --session-timeout <SEC>  Idle time before a session is probed with PING;
                                closed with ERROR 502 if nothing comes back
                                [default: 300, 0 disables]

@@ -210,7 +210,8 @@ pub struct RouterConfig {
     pub name: String,
     /// Supported features
     pub features: Vec<String>,
-    /// Maximum sessions
+    /// Maximum concurrent sessions (0 = unlimited). A connection past the
+    /// limit is closed before its handshake.
     pub max_sessions: usize,
     /// Session idle timeout in seconds (0 disables it). A session with no
     /// traffic in either direction for this long is sent a CLASP PING and,
@@ -221,7 +222,8 @@ pub struct RouterConfig {
     pub session_timeout: u64,
     /// Security mode (Open or Authenticated)
     pub security_mode: SecurityMode,
-    /// Maximum subscriptions per session (0 = unlimited)
+    /// Maximum subscriptions per session (0 = unlimited). A SUBSCRIBE past
+    /// the limit is answered with ERROR 429.
     pub max_subscriptions_per_session: usize,
     /// Enable gesture move coalescing (reduces bandwidth for high-frequency touch input)
     pub gesture_coalescing: bool,
@@ -297,6 +299,24 @@ impl RouterConfigBuilder {
 
     pub fn gesture_coalesce_interval_ms(mut self, ms: u64) -> Self {
         self.config.gesture_coalesce_interval_ms = ms;
+        self
+    }
+
+    /// Maximum subscriptions per session (0 = unlimited).
+    pub fn max_subscriptions_per_session(mut self, max: usize) -> Self {
+        self.config.max_subscriptions_per_session = max;
+        self
+    }
+
+    /// Per-session message rate limit, enforced when rate limiting is on.
+    pub fn max_messages_per_second(mut self, max: u32) -> Self {
+        self.config.max_messages_per_second = max;
+        self
+    }
+
+    /// Turn per-session rate limiting on or off.
+    pub fn rate_limiting_enabled(mut self, enabled: bool) -> Self {
+        self.config.rate_limiting_enabled = enabled;
         self
     }
 
@@ -836,7 +856,7 @@ impl Router {
 
             // Enforce max_sessions limit
             let current_sessions = self.sessions.len();
-            if current_sessions >= self.config.max_sessions {
+            if self.config.max_sessions > 0 && current_sessions >= self.config.max_sessions {
                 warn!(
                     "Rejecting connection from {}: max sessions reached ({}/{})",
                     addr, current_sessions, self.config.max_sessions

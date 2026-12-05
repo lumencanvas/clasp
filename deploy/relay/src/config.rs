@@ -81,6 +81,11 @@ pub struct Cli {
     #[arg(long, default_value = "1000")]
     pub max_sessions: usize,
 
+    /// Maximum subscriptions per client (0 = unlimited). Past it, SUBSCRIBE
+    /// is answered with ERROR 429.
+    #[arg(long, default_value = "1000")]
+    pub max_subscriptions: usize,
+
     /// Session timeout in seconds
     #[arg(long, default_value = "300")]
     pub session_timeout: u64,
@@ -406,6 +411,7 @@ pub struct RelayConfig {
 
     // -- Sessions --
     pub max_sessions: usize,
+    pub max_subscriptions: usize,
     pub session_timeout: u64,
 
     // -- TTL --
@@ -530,6 +536,7 @@ impl Default for RelayConfig {
             osc_port: None,
             osc_namespace: "/osc".into(),
             max_sessions: 1000,
+            max_subscriptions: 1000,
             session_timeout: 300,
             no_ttl: false,
             param_ttl: 3600,
@@ -634,6 +641,7 @@ impl From<Cli> for RelayConfig {
             osc_port: cli.osc_port,
             osc_namespace: cli.osc_namespace,
             max_sessions: cli.max_sessions,
+            max_subscriptions: cli.max_subscriptions,
             session_timeout: cli.session_timeout,
             no_ttl: cli.no_ttl,
             param_ttl: cli.param_ttl,
@@ -1046,6 +1054,15 @@ mod tests {
         assert!(!cli.verbose);
         assert!(!cli.no_websocket);
         assert!(!cli.no_ttl);
+        assert_eq!(RelayConfig::from(cli).max_subscriptions, 1000);
+    }
+
+    /// The relay used to pass 100 here, which the router ignored in favor of
+    /// a fixed 1000; the default keeps 1000 now that the router reads it.
+    #[test]
+    fn cli_parses_max_subscriptions() {
+        let cli = Cli::parse_from(["clasp-relay", "--max-subscriptions", "5"]);
+        assert_eq!(RelayConfig::from(cli).max_subscriptions, 5);
     }
 
     #[test]

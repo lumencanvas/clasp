@@ -18,9 +18,13 @@ pub(crate) async fn handle_subscribe(
 ) -> Option<MessageResult> {
     let session = ctx.session.as_ref()?;
 
-    let current_subs = session.subscriptions().len();
-    let max_subs = 1000;
-    if current_subs >= max_subs {
+    let held = session.subscriptions();
+    let current_subs = held.len();
+    let max_subs = ctx.config.max_subscriptions_per_session;
+    // Resubscribing with an id the session already holds replaces it, so it
+    // does not count against the limit.
+    let replaces = held.contains(&sub.id);
+    if max_subs > 0 && current_subs >= max_subs && !replaces {
         warn!(
             "Session {} subscription limit reached ({}/{})",
             session.id, current_subs, max_subs

@@ -102,7 +102,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             f.push("federation".to_string());
             f
         },
-        max_subscriptions_per_session: 100,
+        max_subscriptions_per_session: config.max_subscriptions,
         gesture_coalescing: true,
         gesture_coalesce_interval_ms: 16,
         max_messages_per_second: if auth_enabled { 30 } else { 0 },

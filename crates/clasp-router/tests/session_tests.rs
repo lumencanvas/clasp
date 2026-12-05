@@ -269,23 +269,11 @@ async fn test_max_sessions_limit() {
         }
     }
 
-    // At least verify that connections work and we tracked them
-    // Note: If max_sessions is enforced, connect_success should be <= 3
-    // If not enforced, this test documents the current behavior
-    assert!(
-        connect_success >= 1,
-        "Should have at least 1 successful connection, got {} success, {} failed",
-        connect_success,
-        connect_failed
+    assert_eq!(
+        (connect_success, connect_failed),
+        (3, 2),
+        "three sessions fit, the other two are refused"
     );
-
-    // If limit IS enforced (feature complete), fail if we exceeded
-    // TODO: Uncomment when max_sessions is properly enforced
-    // assert!(
-    //     connect_success <= 3,
-    //     "Max sessions exceeded: {} > 3",
-    //     connect_success
-    // );
 
     // Cleanup
     for client in clients {
@@ -721,4 +709,45 @@ async fn test_session_after_server_restart() {
 
     client2.close().await;
     handle2.abort();
+}
+
+/// max_sessions 0 means unlimited, as the relay's --max-sessions help says.
+/// It used to refuse every connection.
+#[tokio::test]
+async fn zero_max_sessions_is_unlimited() {
+    let router = TestRouter::start_with_config(RouterConfig {
+        max_sessions: 0,
+        ..Default::default()
+    })
+    .await;
+    let client = timeout(Duration::from_secs(2), Clasp::connect_to(&router.url()))
+        .await
+        .expect("connect timed out")
+        .expect("connect failed");
+    assert!(client.session_id().is_some());
+    client.close().await;
+}
+
+/// SUBSCRIBE past max_subscriptions_per_session gets ERROR 429; 0 means
+/// unlimited. The limit used to be a fixed 1000 whatever the config said.
+#[tokio::test]
+async fn the_subscription_limit_comes_from_the_config() {
+    for (limit, accepted) in [(2usize, 2usize), (0, 5)] {
+        let router = TestRouter::start_with_config(RouterConfig {
+            max_subscriptions_per_session: limit,
+            ..Default::default()
+        })
+        .await;
+        let client = Clasp::connect_to(&router.url()).await.unwrap();
+        for i in 0..5 {
+            client
+                .subscribe(&format!("/limit/{i}"), |_, _| {})
+                .await
+                .unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let refused = client.last_error().filter(|e| e.code == 429).is_some();
+        assert_eq!(refused, accepted < 5, "limit {limit}");
+        client.close().await;
+    }
 }

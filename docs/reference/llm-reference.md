@@ -497,10 +497,10 @@ session.enable_encryption().await?;
 |-------|------|---------|-------------|
 | `name` | String | `"Clasp Router"` | Router display name |
 | `features` | Vec<String> | `param`, `event`, `stream`, `timeline`, `gesture` | Feature tags sent in WELCOME |
-| `max_sessions` | usize | `100` | Max concurrent clients |
+| `max_sessions` | usize | `100` | Max concurrent clients (0 = unlimited) |
 | `session_timeout` | u64 | `300` | Idle timeout (seconds). A session with no traffic either way this long is sent a PING (and a WebSocket ping); if nothing comes back by the next sweep it is closed with ERROR 502. `0` disables it |
 | `security_mode` | SecurityMode | `Open` | `Open` or `Authenticated` |
-| `max_subscriptions_per_session` | usize | `1000` | Not read; the router allows 1000 subscriptions per session and answers ERROR 429 past that |
+| `max_subscriptions_per_session` | usize | `1000` | Subscriptions per session (0 = unlimited); past it SUBSCRIBE gets ERROR 429 |
 | `gesture_coalescing` | bool | `true` | Coalesce rapid gesture updates |
 | `gesture_coalesce_interval_ms` | u64 | `16` | Min interval between coalesced dispatches |
 | `max_messages_per_second` | u32 | `1000` | Per-session rate limit (0 = unlimited) |
@@ -519,14 +519,17 @@ pub enum SecurityMode {
 ### Embedded Router (Rust)
 
 ```rust
-use clasp_router::{Router, RouterConfigBuilder, SecurityMode};
+use clasp_core::SecurityMode;
+use clasp_router::{Router, RouterConfigBuilder};
 
-let router = RouterConfigBuilder::new()
+let config = RouterConfigBuilder::new()
     .name("My Router")
     .max_sessions(128)
     .security_mode(SecurityMode::Authenticated)
     .build();
 
+// Authenticated mode also needs a validator: router.with_validator(...)
+let router = Router::new(config);
 router.serve_websocket("0.0.0.0:7330").await?;
 ```
 

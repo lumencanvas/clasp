@@ -6,31 +6,35 @@ order: 7
 
 # Router Config
 
-Reference for the `RouterConfig` struct and `Router` type used when embedding a CLASP router directly in a Rust application. For the relay server CLI (which wraps the router with configuration files and auth), see [Relay CLI Reference](relay-cli.md).
+Reference for the `RouterConfig` struct and `Router` type used when embedding a CLASP router directly in a Rust application. For the relay server CLI (which wraps the router with flags, auth and cluster backends), see [Relay CLI Reference](relay-cli.md).
 
 ## RouterConfig Fields
 
-| Field                            | Type           | Default            | Description                                                       |
-|----------------------------------|----------------|--------------------|-------------------------------------------------------------------|
-| `name`                           | `String`       | `"CLASP Router"`   | Human-readable router name, advertised during discovery           |
-| `features`                       | `Vec<String>`  | `[]`               | Feature tags advertised to clients (e.g., `["lighting", "audio"]`)|
-| `max_sessions`                   | `usize`        | `256`              | Maximum concurrent client sessions                                |
-| `session_timeout`                | `u64`          | `30`               | Seconds of inactivity before a session is closed                  |
-| `security_mode`                  | `SecurityMode` | `Open`             | Authentication mode: `Open` or `Authenticated`                    |
-| `max_subscriptions_per_session`  | `usize`        | `0`                | Maximum subscriptions per session. `0` means unlimited.           |
-| `gesture_coalescing`             | `bool`         | `false`            | Whether to coalesce rapid gesture updates into fewer dispatches   |
-| `gesture_coalesce_interval_ms`   | `u64`          | `16`               | Minimum interval in ms between coalesced gesture dispatches       |
-| `max_messages_per_second`        | `u32`          | `0`                | Per-session rate limit. `0` means unlimited.                      |
-| `rate_limiting_enabled`          | `bool`         | `false`            | Whether per-session rate limiting is enforced                     |
+`RouterConfig::default()` gives the values below. Build one with a struct literal ending in `..Default::default()`, or with `RouterConfigBuilder`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `name` | `String` | `"Clasp Router"` | Router name, sent in WELCOME |
+| `features` | `Vec<String>` | `param`, `event`, `stream`, `timeline`, `gesture` | Features advertised to clients |
+| `max_sessions` | `usize` | `100` | Maximum concurrent sessions. `0` means unlimited. A connection past the limit is closed before its handshake |
+| `session_timeout` | `u64` | `300` | Idle timeout in seconds (`0` disables it). A quiet session gets a CLASP PING and a WebSocket ping, and is closed with ERROR 502 if neither is answered by the next sweep |
+| `security_mode` | `SecurityMode` | `Open` | `Open` or `Authenticated` |
+| `max_subscriptions_per_session` | `usize` | `1000` | Maximum subscriptions per session. `0` means unlimited. A SUBSCRIBE past the limit gets ERROR 429 |
+| `gesture_coalescing` | `bool` | `true` | Coalesce rapid gesture moves |
+| `gesture_coalesce_interval_ms` | `u64` | `16` | Interval between coalesced gesture moves |
+| `max_messages_per_second` | `u32` | `1000` | Per-session message rate, enforced when `rate_limiting_enabled` is set. Past it the message is dropped and the client gets ERROR 429 |
+| `rate_limiting_enabled` | `bool` | `true` | Enforce `max_messages_per_second` |
+| `state_config` | `RouterStateConfig` | 10,000 params, 1 hour TTL, LRU eviction; 10,000 signals, 1 hour TTL | Limits of the parameter and signal stores |
+
+The `clasp-relay` binary sets its own values from its flags (for example `--max-sessions` defaults to 1000 there, and rate limiting is on only with auth).
 
 ## RouterConfigBuilder
 
-The builder pattern is the recommended way to construct a `RouterConfig`. Obtain a builder from `Router::builder()`.
-
 ```rust
-use clasp_router::{Router, SecurityMode};
+use clasp_core::SecurityMode;
+use clasp_router::{Router, RouterConfigBuilder};
 
-let router = Router::builder()
+let config = RouterConfigBuilder::new()
     .name("Stage Controller")
     .max_sessions(50)
     .session_timeout(60)
@@ -38,116 +42,118 @@ let router = Router::builder()
     .max_subscriptions_per_session(100)
     .gesture_coalescing(true)
     .gesture_coalesce_interval_ms(8)
-    .max_messages_per_second(1000)
+    .max_messages_per_second(500)
     .rate_limiting_enabled(true)
     .build();
+
+let router = Router::new(config);
 ```
 
-### Builder Methods
-
-| Method                              | Parameter          | Description                                     |
-|-------------------------------------|--------------------|-------------------------------------------------|
-| `name()`                            | `impl Into<String>`| Set the router name                             |
-| `max_sessions()`                    | `usize`            | Set maximum concurrent sessions                 |
-| `session_timeout()`                 | `u64`              | Set session timeout in seconds                  |
-| `security_mode()`                   | `SecurityMode`     | Set authentication mode                         |
-| `max_subscriptions_per_session()`   | `usize`            | Set per-session subscription limit              |
-| `gesture_coalescing()`              | `bool`             | Enable or disable gesture coalescing            |
-| `gesture_coalesce_interval_ms()`    | `u64`              | Set coalescing interval in milliseconds         |
-| `max_messages_per_second()`         | `u32`              | Set per-session message rate limit              |
-| `rate_limiting_enabled()`           | `bool`             | Enable or disable rate limiting                 |
-| `build()`                           | --                 | Consume the builder, return a `Router`          |
-
-All builder methods return `&mut Self` for chaining, except `build()` which consumes the builder and returns a `Router` instance.
+| Method | Parameter | Sets |
+|---|---|---|
+| `name()` | `impl Into<String>` | `name` |
+| `max_sessions()` | `usize` | `max_sessions` |
+| `session_timeout()` | `u64` | `session_timeout` |
+| `security_mode()` | `SecurityMode` | `security_mode` |
+| `max_subscriptions_per_session()` | `usize` | `max_subscriptions_per_session` |
+| `gesture_coalescing()` | `bool` | `gesture_coalescing` |
+| `gesture_coalesce_interval_ms()` | `u64` | `gesture_coalesce_interval_ms` |
+| `max_messages_per_second()` | `u32` | `max_messages_per_second` |
+| `rate_limiting_enabled()` | `bool` | `rate_limiting_enabled` |
+| `build()` | | returns the `RouterConfig` |
 
 ## SecurityMode
 
-```rust
-pub enum SecurityMode {
-    Open,
-    Authenticated,
-}
-```
-
-| Variant         | Description                                                                                   |
-|-----------------|-----------------------------------------------------------------------------------------------|
-| `Open`          | No authentication required. Any client may connect and access all addresses.                  |
-| `Authenticated` | Clients must present a valid CPSK capability token on connect. The token's scopes restrict which addresses can be read or written. Use `set_write_validator()` to enforce custom write policies. |
+| Variant | Description |
+|---|---|
+| `Open` | No token needed. Sessions without a token may read and write everything. |
+| `Authenticated` | HELLO must carry a token the router's validator accepts; the token's scopes limit what the session may read, write and subscribe to. Set the validator with `with_validator` (for example a `CpskValidator`). |
 
 ## Router Methods
 
-### Construction
+### Construction and extension
 
-| Method                  | Signature                                       | Description                             |
-|-------------------------|--------------------------------------------------|-----------------------------------------|
-| `Router::new(config)`   | `fn new(config: RouterConfig) -> Router`         | Create a router from a config struct    |
-| `Router::builder()`     | `fn builder() -> RouterConfigBuilder`            | Create a builder with defaults          |
+| Method | Description |
+|---|---|
+| `Router::new(config)` | Create a router |
+| `with_validator(v)` / `set_validator(v)` | Token validator (`TokenValidator`), used in `Authenticated` mode |
+| `set_write_validator(v)` | A `WriteValidator`: `validate_write(address, value, session, state)` returns `Err(message)` to refuse a write |
+| `set_snapshot_filter(f)` | A `SnapshotFilter`: `filter_snapshot(params, session, state)` returns the params a session may see |
+| `with_transforms(t)` | A `SignalTransform` applied to SETs |
+| `with_journal(j)` | An `Arc<dyn Journal>` that records state changes (`journal` feature) |
+| `with_rules(engine)` | A rules engine (`rules` feature) |
+| `with_event_log(log)` | An event log for resumable subscriptions |
+| `with_signal_bus(...)`, `with_presence(...)`, `with_pod_id(...)` | Cluster backends; see [Cluster](../deployment/cluster.md) |
+| `with_token_recheck(interval)` | Recheck token expiry and revocation on open sessions |
 
 ### Serving
 
-| Method              | Signature                                                                    | Description                                    |
-|---------------------|------------------------------------------------------------------------------|------------------------------------------------|
-| `serve_websocket()` | `async fn serve_websocket(&self, addr: &str) -> Result<()>`                 | Listen for WebSocket connections on `addr`      |
-| `serve_quic()`      | `async fn serve_quic(&self, addr: &str, cert: &Path, key: &Path) -> Result<()>` | Listen for QUIC connections with TLS        |
-| `serve_on()`        | `async fn serve_on(&self, server: impl Transport) -> Result<()>`             | Listen on a custom transport implementation    |
-| `serve_multi()`     | `async fn serve_multi(&self, configs: Vec<ServeConfig>) -> Result<()>`       | Listen on multiple transports concurrently     |
+| Method | Description |
+|---|---|
+| `serve_websocket(addr)` | Listen for WebSocket connections (`websocket` feature) |
+| `serve(addr)` | Same as `serve_websocket` |
+| `serve_quic(addr, cert_der, key_der)` | Listen for QUIC connections (`quic` feature) |
+| `serve_on(server)` | Serve any `TransportServer` |
+| `serve_multi(transports)` | Serve several `TransportConfig` listeners at once |
+| `serve_all(config)` | Serve a `MultiProtocolConfig` (transports plus MQTT and OSC adapters) |
+| `stop()` | Stop serving and close sessions |
 
-### State and Extensibility
+### Inspection
 
-| Method                  | Signature                                                                       | Description                                                    |
-|-------------------------|---------------------------------------------------------------------------------|----------------------------------------------------------------|
-| `state()`               | `fn state(&self) -> &RouterState`                                               | Access the router's parameter state store                      |
-| `set_write_validator()` | `fn set_write_validator(&self, f: impl Fn(&Session, &str, &Value) -> bool)`     | Set a callback that approves or rejects writes by address      |
-| `set_snapshot_filter()`  | `fn set_snapshot_filter(&self, f: impl Fn(&Session, &str, &Value) -> bool)`     | Filter which parameters are included in snapshots for a session|
-| `set_rules_engine()`    | `fn set_rules_engine(&self, rules: RulesEngine)`                                | Attach a rules engine for reactive automation                  |
-| `set_journal()`         | `fn set_journal(&self, journal: impl Journal)`                                  | Attach a journal for state persistence                         |
+| Method | Description |
+|---|---|
+| `state()` | The router's `RouterState` |
+| `session_count()` | Open sessions |
+| `subscription_count()` | Subscriptions across all sessions |
+| `security_mode()` | The configured `SecurityMode` |
 
 ## Example
 
-A minimal embedded router with WebSocket transport:
+A minimal embedded router:
 
 ```rust
-use clasp_router::{Router, SecurityMode};
+use clasp_router::{Router, RouterConfig};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let router = Router::builder()
-        .name("My Router")
-        .max_sessions(100)
-        .security_mode(SecurityMode::Open)
-        .build();
-
+    let router = Router::new(RouterConfig {
+        name: "My Router".into(),
+        max_sessions: 500,
+        ..Default::default()
+    });
     router.serve_websocket("0.0.0.0:7330").await?;
     Ok(())
 }
 ```
 
-An authenticated router with rate limiting, a write validator, and persistence:
+A router that only lets a session write under its own namespace:
 
 ```rust
-use clasp_router::{Router, SecurityMode};
-use clasp_journal::SqliteJournal;
+use clasp_core::Value;
+use clasp_router::{Router, RouterConfig, RouterState, Session, WriteValidator};
+
+struct OwnNamespace;
+
+impl WriteValidator for OwnNamespace {
+    fn validate_write(
+        &self,
+        address: &str,
+        _value: &Value,
+        session: &Session,
+        _state: &RouterState,
+    ) -> Result<(), String> {
+        if address.starts_with(&format!("/clients/{}/", session.id)) {
+            Ok(())
+        } else {
+            Err("write outside your namespace".into())
+        }
+    }
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let router = Router::builder()
-        .name("Production Router")
-        .max_sessions(500)
-        .session_timeout(120)
-        .security_mode(SecurityMode::Authenticated)
-        .rate_limiting_enabled(true)
-        .max_messages_per_second(500)
-        .build();
-
-    // Only allow writes under the client's own namespace
-    router.set_write_validator(|session, address, _value| {
-        address.starts_with(&format!("/clients/{}/", session.id()))
-    });
-
-    // Persist state to SQLite
-    let journal = SqliteJournal::open("state.db").await?;
-    router.set_journal(journal);
-
+    let mut router = Router::new(RouterConfig::default());
+    router.set_write_validator(OwnNamespace);
     router.serve_websocket("0.0.0.0:7330").await?;
     Ok(())
 }
@@ -155,6 +161,6 @@ async fn main() -> anyhow::Result<()> {
 
 ## Next Steps
 
-- [Relay CLI Reference](relay-cli.md) -- the `clasp-relay` binary that wraps this config with CLI flags and JSON configuration
-- [Rules Schema](rules-schema.md) -- JSON schema for the rules engine
-- [Architecture](../concepts/architecture.md) -- how the router fits into the CLASP system
+- [Relay CLI Reference](relay-cli.md): the `clasp-relay` binary, which sets this config from flags
+- [Rules Schema](rules-schema.md): JSON schema for the rules engine
+- [Architecture](../concepts/architecture.md): how the router fits into the CLASP system
