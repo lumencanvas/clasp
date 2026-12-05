@@ -273,19 +273,21 @@ impl Session {
             .any(|scope| scope.allows_write(address, signal))
     }
 
-    /// Check if this session has an explicit read scope for the given address.
+    /// Check if this session has a read or admin scope for the given address.
     ///
     /// Unlike `has_scope(Action::Read, ...)`, this does NOT match write scopes
     /// (which normally imply read via `Action::Write.allows(Action::Read)`).
     /// Use this for SUBSCRIBE checks to prevent write-only scopes from granting
-    /// subscription access to paths they should only write to.
+    /// subscription access to paths they should only write to. Admin covers
+    /// read, so an admin scope may subscribe.
     pub fn has_strict_read_scope(&self, address: &str) -> bool {
         if self.scopes.is_empty() && !self.authenticated {
             return true;
         }
-        self.scopes
-            .iter()
-            .any(|scope| scope.action() == Action::Read && scope.allows(Action::Read, address))
+        self.scopes.iter().any(|scope| {
+            matches!(scope.action(), Action::Read | Action::Admin)
+                && scope.allows(Action::Read, address)
+        })
     }
 
     /// Get the scopes for this session
@@ -612,6 +614,25 @@ pub(crate) async fn sleep_until_token_expiry(expires_at: Option<SystemTime>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn session_with(scopes: &str) -> Session {
+        let mut session = Session::stub(None);
+        session.set_authenticated(
+            "token".to_string(),
+            None,
+            clasp_core::security::parse_scopes(scopes).unwrap(),
+        );
+        session
+    }
+
+    /// SUBSCRIBE needs read or admin: admin covers read, write does not.
+    #[test]
+    fn admin_may_subscribe_and_write_may_not() {
+        assert!(session_with("admin:/**").has_strict_read_scope("/a/b"));
+        assert!(session_with("read:/a/**").has_strict_read_scope("/a/b"));
+        assert!(!session_with("write:/a/**").has_strict_read_scope("/a/b"));
+        assert!(!session_with("admin:/x/**").has_strict_read_scope("/a/b"));
+    }
 
     #[test]
     fn record_drop_partitions_by_signal_type() {
