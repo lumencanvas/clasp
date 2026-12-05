@@ -41,7 +41,8 @@ export class BridgeCommand {
   get addr(): string | undefined {
     const o = this.options
     if (o.addr) return o.addr
-    if (this.protocol === 'mqtt' && o.broker) return o.broker.replace(/^mqtts?:\/\//, '')
+    // mqtt:// is the default; mqtts:// is kept so the bridge sees TLS was asked for.
+    if (this.protocol === 'mqtt' && o.broker) return o.broker.replace(/^mqtt:\/\//, '')
     if (this.protocol === 'dmx' && o.serial) return o.serial
     if (o.port !== undefined && DEFAULT_PORTS[this.protocol] > 0 && this.protocol !== 'sacn') {
       return `0.0.0.0:${o.port}`
@@ -61,7 +62,11 @@ export class BridgeCommand {
     return { ...out, ...(o.extra ?? {}) }
   }
 
-  /** The CLI command to run this bridge. The token is left to `CLASP_TOKEN`. */
+  /**
+   * The CLI command to run this bridge. A token given in the options is
+   * included as `--token`; a command line can be seen by other users of the
+   * machine, so prefer `env` (`CLASP_TOKEN`) where that matters.
+   */
   get command(): string {
     const parts = ['clasp', 'bridge', '-b', this.protocol]
     const addr = this.addr
@@ -72,6 +77,7 @@ export class BridgeCommand {
       parts.push('-o', shellQuote(`${key}=${text}`))
     }
     parts.push('-r', shellQuote(this.routerUrl))
+    if (this.options.token) parts.push('--token', shellQuote(this.options.token))
     return parts.join(' ')
   }
 
@@ -95,7 +101,15 @@ export class BridgeCommand {
    * (`cargo install clasp-cli`); set it with `options.image`.
    */
   toDockerCompose(): string {
-    const port = this.options.port ?? DEFAULT_PORTS[this.protocol]
+    // Only bridges that listen get a published port. Inside the container
+    // they must listen on every interface, or the published port reaches
+    // nothing (the CLI binds WebSocket and HTTP to 127.0.0.1 by default).
+    const listens = DEFAULT_PORTS[this.protocol] > 0
+    const port = listens ? (this.options.port ?? DEFAULT_PORTS[this.protocol]) : 0
+    const env = { ...this.env }
+    if (listens && !env.CLASP_BRIDGE_ADDR && this.protocol !== 'sacn') {
+      env.CLASP_BRIDGE_ADDR = `0.0.0.0:${port}`
+    }
     const lines = [
       `  bridge-${this.protocol}:`,
       `    image: ${this.options.image ?? 'clasp-cli'}`,
@@ -106,7 +120,7 @@ export class BridgeCommand {
       lines.push(`      - "${port}:${port}/${UDP.has(this.protocol) ? 'udp' : 'tcp'}"`)
     }
     lines.push(`    environment:`)
-    for (const [name, value] of Object.entries(this.env)) {
+    for (const [name, value] of Object.entries(env)) {
       lines.push(`      ${name}: ${JSON.stringify(value)}`)
     }
     return lines.join('\n')

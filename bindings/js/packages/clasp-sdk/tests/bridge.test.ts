@@ -57,14 +57,21 @@ describe('BridgeCommand', () => {
       )
     })
 
-    it('leaves the token out of the command and ignores unsupported options', () => {
+    it('passes the token and ignores unsupported options', () => {
       const cmd = new BridgeCommand('osc', ROUTER, {
         token: 'cpsk_abc',
         namespace: '/stage',
         reconnect: true,
         subnet: 1,
       }).command
-      expect(cmd).toBe('clasp bridge -b osc -r ws://localhost:7330')
+      expect(cmd).toBe('clasp bridge -b osc -r ws://localhost:7330 --token cpsk_abc')
+    })
+
+    it('keeps an mqtts:// broker so TLS is not dropped', () => {
+      expect(new BridgeCommand('mqtt', ROUTER, { broker: 'mqtts://b:8883' }).addr).toBe(
+        'mqtts://b:8883'
+      )
+      expect(new BridgeCommand('mqtt', ROUTER, { broker: 'mqtt://b:1883' }).addr).toBe('b:1883')
     })
   })
 
@@ -107,6 +114,17 @@ describe('BridgeCommand', () => {
       expect(new BridgeCommand('http', ROUTER).toDockerCompose()).toContain('"3000:3000/tcp"')
       expect(new BridgeCommand('mqtt', ROUTER).toDockerCompose()).not.toContain('ports:')
       expect(new BridgeCommand('midi', ROUTER).toDockerCompose()).not.toContain('ports:')
+      // A port option on a bridge that connects out publishes nothing.
+      expect(new BridgeCommand('mqtt', ROUTER, { port: 1883 }).toDockerCompose()).not.toContain(
+        'ports:'
+      )
+    })
+
+    it('listens on every interface inside the container', () => {
+      const compose = new BridgeCommand('websocket', ROUTER).toDockerCompose()
+      expect(compose).toContain('"8080:8080/tcp"')
+      expect(compose).toContain('CLASP_BRIDGE_ADDR: "0.0.0.0:8080"')
+      expect(new BridgeCommand('websocket', ROUTER).env.CLASP_BRIDGE_ADDR).toBeUndefined()
     })
 
     it('takes the image', () => {
