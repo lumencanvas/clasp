@@ -11,8 +11,8 @@ Updated 2026-12-04. One list of what is left, in the order it is planned. Detail
 
 Small fixes found along the way, each with a test:
 
-1. Codec allocation amplification: decoders call `with_capacity(count)` with a count read off the wire before reading the elements.
-2. `crates/clasp-router/tests/adapter_tests.rs` does not compile (blocks `clippy --all-targets --features full`); `osc-server` alone does not compile without `mqtt-server`.
+1. DONE 7258ac0: codec allocation amplification (a 3 byte frame reserved 8 MB).
+2. DONE f222ac5: `adapter_tests.rs` compiles and runs in CI; each adapter feature builds alone.
 3. `DEFRA.md` and `docs/defra/state-store.md` still describe the old standalone state store and flags that do not exist.
 4. Stale poll-sync paragraph in `SCALING-PLAN.md`.
 
@@ -23,10 +23,11 @@ Needs a decision before building:
 
 Larger follow-ups, can ship after the branch merges:
 
-7. Cross-pod late-joiner state for in-memory clusters (today a pod's snapshot holds only what its own clients were subscribed to).
-8. Rules engine, MQTT and OSC adapters across pods (pod-local today).
-9. Per-pod cap on distinct bus subjects.
-10. Delivery-time scope recheck (Phase 5 item c): only needed if scopes ever change within a session; today a scope change closes the session.
+7. Protocol pages document a `clasp bridge <protocol> --flag ...` CLI that does not exist: the CLI's `bridge` command takes `-b TYPE -o key=value` and knows only osc, midi, artnet, mqtt, websocket and http (see `docs/protocols/sacn.md`, `artnet.md`, `websocket.md`, `docs/reference/clasp-cli.md`, `docs/sdk/easy-client.md`). Either rewrite the pages or add the protocols to the CLI.
+8. Cross-pod late-joiner state for in-memory clusters (today a pod's snapshot holds only what its own clients were subscribed to).
+9. Rules engine, MQTT and OSC adapters across pods (pod-local today).
+10. Per-pod cap on distinct bus subjects.
+11. Delivery-time scope recheck (Phase 5 item c): only needed if scopes ever change within a session; today a scope change closes the session.
 
 ## 2. Bridge: all the protocols (needed by the other project's 1.14)
 
@@ -34,12 +35,18 @@ The Bridge app has forms for sACN and DMX, but the `clasp-service` binary it bun
 
 Turning on `full` is not enough for DMX: in `crates/clasp-bridge/src/dmx.rs` the ENTTEC DMX USB Pro and Open DMX / FTDI outputs are stubs that log "not yet implemented, using virtual mode" and send nothing. sACN is implemented.
 
-1. Implement USB DMX output in `clasp-bridge` behind the `dmx` feature: ENTTEC Pro framing (0x7E, label 6, length, start code plus 512 slots, 0xE7) and Open DMX / FTDI (250000 baud 8N2, break and mark-after-break before each frame). Test the framing without hardware (byte-level unit tests, and a pty for the serial path); verify on a real interface before release.
-2. Port listing that finds the interfaces on macOS, Linux and Windows (today it scans `/dev` names only and returns nothing on Windows).
-3. Build `clasp-service` with sACN and DMX (and Socket.IO if it builds on all four release targets) in `release.yml` and in the Bridge app's packaging. Check the Linux build dependencies the serial crate brings (libudev).
-4. Have `clasp-service` report which protocols it was built with, and have the Bridge app hide or disable the ones it lacks, so a build without a protocol cannot offer it.
-5. Docs: bridge protocol pages for sACN and USB DMX, and the supported interfaces.
-6. Ship it in the next CLASP release (below).
+Built 2026-12-04 (5634ac6, cb89776):
+
+1. DONE USB DMX output in `clasp-bridge` (`dmx` feature): ENTTEC Pro Send DMX messages and raw Open DMX / FTDI framing with break and mark-after-break, reopen after unplug, serialport-based port listing on all platforms (no libudev needed). Tested with byte-level tests and a pty.
+2. DONE `clasp-service` defaults include sACN, DMX and Socket.IO, so `release.yml` and the Bridge app packaging (both run a plain `cargo build -p clasp-service`) carry them. Lens stays opt-in.
+3. DONE the service reports its protocols in `ready`; the app greys out and refuses the others.
+4. DONE DMX docs page rewritten.
+
+Left:
+
+5. Hardware check before release, on an ENTTEC DMX USB Pro and an Open DMX / FTDI cable: fixtures respond, the Open DMX break is long enough (the serial break mapping cannot be tested on a pty), unplug and replug recovers. Windows: port listing and 250000 baud on the FTDI driver.
+6. A CI run of the release workflow's build matrix (macOS x64/arm64, Linux, Windows) to confirm sACN, serialport and Socket.IO build on every target.
+7. Ship it in the next CLASP release (below).
 
 ## 3. Release
 
