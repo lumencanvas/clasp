@@ -13,8 +13,8 @@ Small fixes found along the way, each with a test:
 
 1. DONE 7258ac0: codec allocation amplification (a 3 byte frame reserved 8 MB).
 2. DONE f222ac5: `adapter_tests.rs` compiles and runs in CI; each adapter feature builds alone.
-3. `DEFRA.md` and `docs/defra/state-store.md` still describe the old standalone state store and flags that do not exist.
-4. Stale poll-sync paragraph in `SCALING-PLAN.md`.
+3. DONE fde41b6: `DEFRA.md` and `docs/defra/state-store.md` describe the state store as built.
+4. DONE fde41b6: stale poll-sync paragraph in `SCALING-PLAN.md`.
 
 Needs a decision before building:
 
@@ -23,7 +23,7 @@ Needs a decision before building:
 
 Larger follow-ups, can ship after the branch merges:
 
-7. Protocol pages document a `clasp bridge <protocol> --flag ...` CLI that does not exist: the CLI's `bridge` command takes `-b TYPE -o key=value` and knows only osc, midi, artnet, mqtt, websocket and http (see `docs/protocols/sacn.md`, `artnet.md`, `websocket.md`, `docs/reference/clasp-cli.md`, `docs/sdk/easy-client.md`). Either rewrite the pages or add the protocols to the CLI.
+7. DONE 4acbd97, f677792: `clasp bridge -b PROTOCOL` runs any of the nine bridges against a router (it was a stub); protocol pages, CLI reference, docs-site configurator and the SDK's BridgeCommand now describe and generate the real command. Found and fixed on the way: MIDI output ignored the addresses input writes, HTTP GET used a different address than PUT, the Bridge app dropped MQTT credentials.
 8. Cross-pod late-joiner state for in-memory clusters (today a pod's snapshot holds only what its own clients were subscribed to).
 9. Rules engine, MQTT and OSC adapters across pods (pod-local today).
 10. Per-pod cap on distinct bus subjects.
@@ -53,4 +53,5 @@ Left:
 Needs an explicit go-ahead: PR of `relay-scaling` to `main`, then a release (crates, npm `@clasp-to/core`, Python, Docker, Bridge app). Release notes are listed in the project handoff (behavior changes from Phases 0 to 5, the replay wire additions, the Python reconnect fix). Also:
 
 - A Docker image that can carry the cluster crates (today it builds against crates.io 4.5).
+- A Docker image with the `clasp` CLI: the SDK's `BridgeCommand.toDockerCompose()` defaults to an image named `clasp-cli`, which is not published.
 - DO marketplace deploy button uses a private snapshot ID.
