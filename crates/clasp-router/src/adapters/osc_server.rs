@@ -362,7 +362,7 @@ impl OscServerAdapter {
     }
 
     /// Start outgoing message handler
-    fn start_outgoing_handler(&self, socket: Arc<UdpSocket>) {
+    fn start_outgoing_handler(&self, _socket: Arc<UdpSocket>) {
         // This is handled through the OscTransportSender
         // which converts CLASP messages to OSC and sends them
     }
@@ -471,7 +471,7 @@ impl OscTransportSender {
 impl clasp_transport::TransportSender for OscTransportSender {
     async fn send(&self, data: Bytes) -> std::result::Result<(), clasp_transport::TransportError> {
         let socket = self.socket.read().clone();
-        let socket = socket.ok_or_else(|| clasp_transport::TransportError::NotConnected)?;
+        let socket = socket.ok_or(clasp_transport::TransportError::NotConnected)?;
 
         // Decode CLASP message and convert to OSC
         if let Ok((msg, _)) = codec::decode(&data) {
@@ -479,7 +479,7 @@ impl clasp_transport::TransportSender for OscTransportSender {
                 socket
                     .send_to(&osc_data, self.peer_addr)
                     .await
-                    .map_err(|e| clasp_transport::TransportError::Io(e))?;
+                    .map_err(clasp_transport::TransportError::Io)?;
             }
         }
         Ok(())

@@ -25,7 +25,7 @@ fn find_available_udp_port() -> u16 {
 
 #[cfg(feature = "mqtt-server")]
 mod mqtt_adapter_tests {
-    use super::*;
+
     use clasp_router::adapters::MqttServerConfig;
     use clasp_router::Router;
 
@@ -74,7 +74,7 @@ mod mqtt_adapter_tests {
     fn test_mqtt_wildcard_topic_conversion() {
         // MQTT "#" -> CLASP "**"
         // MQTT "+" -> CLASP "*"
-        let namespace = "/mqtt";
+        let _namespace = "/mqtt";
 
         // Single-level wildcard
         let topic_single = "sensors/+/temp";
@@ -90,10 +90,6 @@ mod mqtt_adapter_tests {
     /// Test MQTT adapter integration with router state
     #[tokio::test]
     async fn test_mqtt_adapter_shares_router_state() {
-        use clasp_router::adapters::MqttServerAdapter;
-        use dashmap::DashMap;
-        use std::sync::Arc;
-
         let router = Router::default();
         let state = router.state();
 
@@ -126,7 +122,7 @@ mod mqtt_adapter_tests {
 
 #[cfg(feature = "osc-server")]
 mod osc_adapter_tests {
-    use super::*;
+
     use clasp_router::adapters::OscServerConfig;
     use clasp_router::Router;
 
@@ -252,7 +248,7 @@ mod osc_adapter_tests {
 
 #[cfg(all(feature = "mqtt-server", feature = "osc-server", feature = "websocket"))]
 mod multi_protocol_tests {
-    use super::*;
+
     use clasp_router::{
         adapters::{MqttServerConfig, OscServerConfig},
         MultiProtocolConfig, Router,
@@ -260,6 +256,8 @@ mod multi_protocol_tests {
 
     /// Test multi-protocol config creation
     #[test]
+    // The update covers `quic`, which exists only with that feature.
+    #[allow(clippy::needless_update)]
     fn test_multi_protocol_config_creation() {
         let config = MultiProtocolConfig {
             websocket_addr: Some("127.0.0.1:7330".to_string()),

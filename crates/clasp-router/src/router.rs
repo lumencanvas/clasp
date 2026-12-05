@@ -2893,8 +2893,8 @@ mod federation_tests {
         // (these are compile-time checks essentially)
         const MAX_PATTERNS: usize = 1000;
         const MAX_REVISIONS: usize = 10_000;
-        assert!(MAX_PATTERNS > 0 && MAX_PATTERNS <= 10_000);
-        assert!(MAX_REVISIONS > 0 && MAX_REVISIONS <= 100_000);
+        const _: () = assert!(MAX_PATTERNS > 0 && MAX_PATTERNS <= 10_000);
+        const _: () = assert!(MAX_REVISIONS > 0 && MAX_REVISIONS <= 100_000);
     }
 
     // --- Pattern matcher edge case / fuzz tests ---
