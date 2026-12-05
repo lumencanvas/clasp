@@ -219,6 +219,34 @@ pub struct Cli {
     #[arg(long = "presence-heartbeat", default_value = "15")]
     pub presence_heartbeat: u64,
 
+    // -- Event replay --
+
+    /// Address pattern whose Events are logged for replay, repeatable (e.g.
+    /// /chat/**). A client that subscribes with a resume cursor gets the
+    /// logged events it missed while disconnected. On a single relay the log
+    /// is in memory and lost on restart; with --nats-url it is a JetStream
+    /// stream shared by every relay, so a client can resume on any of them.
+    #[arg(long = "replay-pattern")]
+    pub replay_pattern: Vec<String>,
+
+    /// Oldest logged event kept, in seconds.
+    #[arg(long = "replay-max-age", default_value = "600")]
+    pub replay_max_age: u64,
+
+    /// Most bytes of logged events kept: a number of bytes or a size with a
+    /// K, M or G suffix (powers of 1024).
+    #[arg(long = "replay-max-bytes", default_value = "64M", value_parser = parse_size)]
+    pub replay_max_bytes: u64,
+
+    /// JetStream stream that holds the log (needs --nats-url; default
+    /// CLASP_EVENTS).
+    #[arg(long = "replay-stream")]
+    pub replay_stream: Option<String>,
+
+    /// Replicas of the JetStream stream (needs --nats-url; default 1).
+    #[arg(long = "replay-replicas")]
+    pub replay_replicas: Option<usize>,
+
     // -- Capability Tokens --
 
     /// Trust anchor key file(s) for capability tokens, repeatable: the root
@@ -429,6 +457,18 @@ pub struct RelayConfig {
     /// Presence heartbeat interval, seconds.
     pub presence_heartbeat: u64,
 
+    // -- Event replay --
+    /// Patterns whose Events are logged. Empty turns the event log off.
+    pub replay_patterns: Vec<String>,
+    /// Oldest logged event kept, seconds.
+    pub replay_max_age: u64,
+    /// Most bytes of logged events kept.
+    pub replay_max_bytes: u64,
+    /// JetStream stream name; `None` is the default.
+    pub replay_stream: Option<String>,
+    /// JetStream stream replicas; `None` is one.
+    pub replay_replicas: Option<usize>,
+
     // -- Capability Tokens --
     pub trust_anchor: Vec<PathBuf>,
     pub cap_max_depth: usize,
@@ -518,6 +558,11 @@ impl Default for RelayConfig {
             redis_url: None,
             presence_ttl: 30,
             presence_heartbeat: 15,
+            replay_patterns: Vec::new(),
+            replay_max_age: 600,
+            replay_max_bytes: 64 * 1024 * 1024,
+            replay_stream: None,
+            replay_replicas: None,
             trust_anchor: Vec::new(),
             cap_max_depth: 5,
             token_signing_key: None,
@@ -617,6 +662,11 @@ impl From<Cli> for RelayConfig {
             redis_url: cli.redis_url,
             presence_ttl: cli.presence_ttl,
             presence_heartbeat: cli.presence_heartbeat,
+            replay_patterns: cli.replay_pattern,
+            replay_max_age: cli.replay_max_age,
+            replay_max_bytes: cli.replay_max_bytes,
+            replay_stream: cli.replay_stream,
+            replay_replicas: cli.replay_replicas,
             trust_anchor: cli.trust_anchor,
             cap_max_depth: cli.cap_max_depth,
             token_signing_key: cli.token_signing_key,
@@ -700,6 +750,29 @@ impl RelayConfig {
             }
         }
 
+        for pattern in &self.replay_patterns {
+            clasp_core::address::Pattern::compile(pattern)
+                .map_err(|e| format!("Invalid --replay-pattern '{}': {}", pattern, e))?;
+        }
+        if self.replay_stream.is_some() || self.replay_replicas.is_some() {
+            if self.replay_patterns.is_empty() {
+                return Err("--replay-stream and --replay-replicas need --replay-pattern".into());
+            }
+            if self.nats_url.is_none() {
+                return Err(
+                    "--replay-stream and --replay-replicas need --nats-url: without it the event log is in memory"
+                        .into(),
+                );
+            }
+        }
+        if !self.replay_patterns.is_empty() && (self.replay_max_age == 0 || self.replay_max_bytes == 0)
+        {
+            return Err("--replay-max-age and --replay-max-bytes must be above zero".into());
+        }
+        if self.replay_replicas == Some(0) {
+            return Err("--replay-replicas must be at least 1".into());
+        }
+
         if self.redis_url.is_some() {
             if self.nats_url.is_none() {
                 return Err(
@@ -717,6 +790,25 @@ impl RelayConfig {
 
         Ok(())
     }
+}
+
+/// Parse a size: a number of bytes, or a number with a K, M or G suffix
+/// (powers of 1024, case and a trailing B ignored).
+pub fn parse_size(s: &str) -> Result<u64, String> {
+    let t = s.trim().to_ascii_uppercase();
+    let t = t.strip_suffix('B').unwrap_or(&t);
+    let (digits, unit) = match t.chars().last() {
+        Some('K') => (&t[..t.len() - 1], 1u64 << 10),
+        Some('M') => (&t[..t.len() - 1], 1 << 20),
+        Some('G') => (&t[..t.len() - 1], 1 << 30),
+        _ => (t, 1),
+    };
+    digits
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .ok_or_else(|| format!("'{}' is not a size (examples: 1048576, 512K, 64M, 1G)", s))
 }
 
 /// Build the pod id for this process start.
@@ -1203,6 +1295,87 @@ mod tests {
         assert_eq!(config.presence_ttl, 20);
         assert_eq!(config.presence_heartbeat, 5);
         config.validate_cluster().unwrap();
+    }
+
+    #[test]
+    fn replay_flags_are_read() {
+        let cli = Cli::parse_from([
+            "clasp-relay",
+            "--nats-url",
+            "nats://nats:4222",
+            "--replay-pattern",
+            "/chat/**",
+            "--replay-pattern",
+            "/alerts/*",
+            "--replay-max-age",
+            "120",
+            "--replay-max-bytes",
+            "32M",
+            "--replay-stream",
+            "EVENTS",
+            "--replay-replicas",
+            "3",
+        ]);
+        let config = RelayConfig::from(cli);
+        assert_eq!(config.replay_patterns, vec!["/chat/**", "/alerts/*"]);
+        assert_eq!(config.replay_max_age, 120);
+        assert_eq!(config.replay_max_bytes, 32 << 20);
+        assert_eq!(config.replay_stream.as_deref(), Some("EVENTS"));
+        assert_eq!(config.replay_replicas, Some(3));
+        config.validate_cluster().unwrap();
+    }
+
+    #[test]
+    fn replay_is_off_by_default() {
+        let config = RelayConfig::from(Cli::parse_from(["clasp-relay"]));
+        assert!(config.replay_patterns.is_empty());
+        assert_eq!(config.replay_max_age, 600);
+        assert_eq!(config.replay_max_bytes, 64 << 20);
+        assert_eq!(config.replay_stream, None);
+        assert_eq!(config.replay_replicas, None);
+        assert_eq!(RelayConfig::default().replay_max_bytes, 64 << 20);
+    }
+
+    #[test]
+    fn sizes_take_a_unit() {
+        assert_eq!(parse_size("1048576"), Ok(1 << 20));
+        assert_eq!(parse_size("512K"), Ok(512 << 10));
+        assert_eq!(parse_size("64m"), Ok(64 << 20));
+        assert_eq!(parse_size("2GB"), Ok(2 << 30));
+        for bad in ["", "M", "1T", "-1", "1.5G", "99999999999999G"] {
+            assert!(parse_size(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn validate_cluster_checks_the_replay_flags() {
+        let with = |f: &dyn Fn(&mut RelayConfig)| {
+            let mut config = RelayConfig {
+                replay_patterns: vec!["/chat/**".into()],
+                ..Default::default()
+            };
+            f(&mut config);
+            config.validate_cluster()
+        };
+        assert!(with(&|_| {}).is_ok(), "an in-memory log needs no NATS");
+        let bad_pattern = with(&|c| c.replay_patterns = vec!["chat/**".into()]).unwrap_err();
+        assert!(bad_pattern.contains("--replay-pattern"), "{bad_pattern}");
+        let no_nats = with(&|c| c.replay_stream = Some("S".into())).unwrap_err();
+        assert!(no_nats.contains("--nats-url"), "{no_nats}");
+        let no_pattern = with(&|c| {
+            c.replay_patterns.clear();
+            c.replay_replicas = Some(3);
+        })
+        .unwrap_err();
+        assert!(no_pattern.contains("--replay-pattern"), "{no_pattern}");
+        let zero_age = with(&|c| c.replay_max_age = 0).unwrap_err();
+        assert!(zero_age.contains("--replay-max-age"), "{zero_age}");
+        let zero_replicas = with(&|c| {
+            c.nats_url = Some("nats://nats:4222".into());
+            c.replay_replicas = Some(0);
+        })
+        .unwrap_err();
+        assert!(zero_replicas.contains("--replay-replicas"), "{zero_replicas}");
     }
 
     #[test]

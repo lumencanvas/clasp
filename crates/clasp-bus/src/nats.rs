@@ -354,6 +354,12 @@ impl NatsSignalBus {
     /// The inbound channel capacity [`connect`](Self::connect) uses.
     pub const DEFAULT_INBOUND_CAPACITY: usize = DEFAULT_INBOUND_CAPACITY;
 
+    /// The NATS connection this bus uses, for other NATS work on the same
+    /// connection (the JetStream event log).
+    pub fn client(&self) -> async_nats::Client {
+        self.client.clone()
+    }
+
     /// Number of slow-consumer events the NATS client has reported on this
     /// connection since it was made.
     ///

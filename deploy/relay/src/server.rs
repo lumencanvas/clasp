@@ -162,6 +162,61 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         }
     }
 
+    // Event log for resumable subscriptions if --replay-pattern is set: a
+    // JetStream stream shared by the cluster with --nats-url, otherwise a ring
+    // in this relay's memory.
+    if !config.replay_patterns.is_empty() {
+        #[cfg(feature = "nats")]
+        let shared = match nats_bus {
+            Some(ref bus) => {
+                let mut log_config = clasp_bus::JetStreamLogConfig {
+                    max_age: Duration::from_secs(config.replay_max_age),
+                    max_bytes: i64::try_from(config.replay_max_bytes).unwrap_or(i64::MAX),
+                    ..Default::default()
+                };
+                if let Some(ref stream) = config.replay_stream {
+                    log_config.stream = stream.clone();
+                }
+                if let Some(replicas) = config.replay_replicas {
+                    log_config.replicas = replicas;
+                }
+                let stream = log_config.stream.clone();
+                let log = clasp_bus::JetStreamLog::open(bus.client(), log_config)
+                    .await
+                    .with_context(|| format!("Failed to set up the JetStream event log stream {stream}"))?;
+                let log = clasp_router::EventLog::shared(&config.replay_patterns, Arc::new(log))
+                    .context("Invalid --replay-pattern")?;
+                tracing::info!(
+                    "Event log: JetStream stream {} for {}",
+                    stream,
+                    config.replay_patterns.join(", ")
+                );
+                Some(log)
+            }
+            None => None,
+        };
+        #[cfg(not(feature = "nats"))]
+        let shared: Option<clasp_router::EventLog> = None;
+        let log = match shared {
+            Some(log) => log,
+            None => {
+                let log = clasp_router::EventLog::new(clasp_router::ReplayConfig {
+                    patterns: config.replay_patterns.clone(),
+                    max_bytes: usize::try_from(config.replay_max_bytes).unwrap_or(usize::MAX),
+                    max_age: Duration::from_secs(config.replay_max_age),
+                    ..Default::default()
+                })
+                .context("Invalid --replay-pattern")?;
+                tracing::info!(
+                    "Event log: in memory (single relay) for {}",
+                    config.replay_patterns.join(", ")
+                );
+                log
+            }
+        };
+        router = router.with_event_log(Arc::new(log));
+    }
+
     // Session presence if --redis-url is set. The router registers each
     // session under its pod id, heartbeats them, and routes a direct message
     // for a session on another pod to that pod's mailbox on the signal bus.
