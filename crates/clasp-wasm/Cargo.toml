@@ -51,5 +51,9 @@ serde-wasm-bindgen = "0.6"
 
 console_error_panic_hook = { version = "0.1", optional = true }
 
+# clasp-core makes v4 UUIDs. On wasm32 their randomness has to come from JS.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { workspace = true, features = ["js"] }
+
 [dev-dependencies]
 wasm-bindgen-test = "0.3"

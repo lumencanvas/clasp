@@ -221,6 +221,14 @@ impl ClaspWasm {
                                 );
                             }
                         }
+                        Message::Ping => {
+                            // The router probes an idle session with a PING and
+                            // closes it if nothing comes back.
+                            if let Ok(bytes) = codec::encode(&Message::Pong) {
+                                let array = js_sys::Uint8Array::from(bytes.as_ref());
+                                let _ = ws_msg.send_with_array_buffer(&array.buffer());
+                            }
+                        }
                         _ => {}
                     }
                 }
