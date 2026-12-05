@@ -156,14 +156,11 @@ cargo run --example bundles_and_scheduling
 A complete development environment is available:
 
 ```bash
-# Start CLASP router + MQTT broker
-docker-compose up -d clasp-router mqtt
-
-# Start with Redis for distributed state
-docker-compose --profile distributed up -d
+# Start the CLASP relay and an MQTT broker
+docker compose up -d
 
 # Stop
-docker-compose down
+docker compose down
 ```
 
 ## Environment Variables

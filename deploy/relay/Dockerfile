@@ -9,7 +9,8 @@
 # Run:
 #   docker run -p 7330:7330 clasp-relay
 
-FROM rust:1.85-slim-bookworm AS builder
+# 1.88: redis 1.8, used by the presence-redis feature in full, needs it.
+FROM rust:1.88-slim-bookworm AS builder
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y \
