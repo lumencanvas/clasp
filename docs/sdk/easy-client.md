@@ -138,18 +138,26 @@ Generate bridge commands for any supported protocol:
 
 ```typescript
 const osc = c.bridge('osc', { port: 9000 })
-osc.command           // 'clasp bridge osc --router ws://...'
-osc.toDockerCompose() // Docker service YAML
-osc.toEnv()           // env var format
+osc.command           // 'clasp bridge -b osc -a 0.0.0.0:9000 -r ws://...'
+osc.toEnv()           // CLASP_BRIDGE_PROTOCOL=osc, CLASP_ROUTER=..., the variables clasp bridge reads
+osc.toDockerCompose() // a service running `clasp bridge` configured by those variables
 
 const mqtt = c.bridge('mqtt', {
   broker: 'mqtt://localhost:1883',
   topics: ['sensors/#'],
 })
 
-const dmx = c.bridge('dmx', { serial: '/dev/ttyUSB0' })
-const artnet = c.bridge('artnet', { universe: 3, subnet: 1 })
+// The token goes to CLASP_TOKEN in toEnv() and toDockerCompose(), not the command
+const authed = c.bridge('osc', { port: 9000, token: 'cpsk_...' })
+
+// DMX on a USB interface; `extra` passes any other protocol option
+const dmx = c.bridge('dmx', { serial: '/dev/ttyUSB0', universe: 1, extra: { interface: 'enttec-pro' } })
+
+// Art-Net in and out
+const artnet = c.bridge('artnet', { universe: 3, output: '10.0.0.50:6454' })
 ```
+
+The commands run [`clasp bridge`](../reference/clasp-cli.md#clasp-bridge) from the `clasp-cli` crate (`cargo install clasp-cli`). For Docker, use an image that contains it and pass it as `image`. `namespace`, `reconnect` and `subnet` are not supported by `clasp bridge` and are ignored.
 
 ## Rules
 

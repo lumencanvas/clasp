@@ -10,13 +10,13 @@ Bridge OpenSound Control (OSC) messages to CLASP. OSC addresses map directly to 
 
 ## Quick Start
 
-**Standalone bridge** -- runs as a separate process, connects to a router:
+**Standalone bridge**: runs as a separate process and connects to a router:
 
 ```bash
-clasp osc --listen 8000 --target ws://localhost:7330
+clasp bridge -b osc -a 0.0.0.0:8000 -r ws://localhost:7330
 ```
 
-**Embedded in relay** -- runs inside the relay process:
+**Embedded in relay**: runs inside the relay process:
 
 ```bash
 clasp-relay --osc-port 8000
@@ -37,12 +37,10 @@ OSC addresses map one-to-one to CLASP paths by prepending the namespace prefix (
 The mapping is bidirectional:
 
 - **Inbound**: OSC messages arriving on the listen port are translated to CLASP signals and forwarded to the router.
-- **Outbound**: CLASP signals published to addresses under `/osc/**` are translated back to OSC messages and sent to the originating OSC client (or a configured target).
-
-To customize the namespace:
+- **Outbound**: values set under `/osc/**` by other clients are translated back to OSC messages and sent to the address given with `--output`. Without `--output` the standalone bridge only receives.
 
 ```bash
-clasp osc --listen 8000 --namespace /stage/osc --target ws://localhost:7330
+clasp bridge -b osc -a 0.0.0.0:8000 --output 192.168.1.20:9000 -r ws://localhost:7330
 ```
 
 ## Value Mapping
@@ -65,13 +63,16 @@ OSC argument types map to CLASP value types:
 
 ## Configuration
 
-| Option | CLI Flag | Default | Description |
-|---|---|---|---|
-| Listen port | `--listen` | `8000` | UDP port for incoming OSC messages |
-| Target router | `--target` | `ws://localhost:7330` | WebSocket URL of the CLASP router |
-| Namespace | `--namespace` | `/osc` | CLASP path prefix for bridged addresses |
-| Send port | `--send-port` | (auto) | UDP port for outbound OSC messages |
-| Transport | `--transport` | `udp` | `udp` or `tcp` |
+With `clasp bridge -b osc`:
+
+| Flag | Default | Description |
+|---|---|---|
+| `-a`, `--addr` | `0.0.0.0:9000` | UDP address to listen on |
+| `--output` | none | UDP address to send OSC to |
+| `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
+| `--token` | `$CLASP_TOKEN` | Token for the router |
+
+The standalone bridge uses UDP and the `/osc` namespace. From Rust, `OscBridgeConfig` in the `clasp-bridge` crate (`osc` feature) sets the namespace. The relay's embedded adapter takes `--osc-namespace`.
 
 ## Embedded Mode
 
@@ -88,22 +89,21 @@ Embedded mode supports the same address and value mappings as standalone mode.
 ## Troubleshooting
 
 **No messages received**
-- Verify the listen port matches what your OSC sender is targeting: `clasp osc --listen 8000`
-- Check firewall rules -- UDP port must be open for inbound traffic
-- Confirm the sender is using UDP (not TCP) if the bridge is in default UDP mode
+- Verify the listen address matches what your OSC sender is targeting (`-a 0.0.0.0:8000`). `clasp osc -p 8000` prints what arrives, without a router, to check the sender.
+- Check firewall rules: the UDP port must be open for inbound traffic.
+- Confirm the sender uses UDP.
 
 **Namespace mismatch**
-- If you set a custom namespace with `--namespace`, CLASP clients must subscribe to that namespace (e.g., `/stage/osc/**` instead of `/osc/**`)
+- If the relay runs with a custom `--osc-namespace`, CLASP clients must subscribe to that namespace (e.g., `/stage/osc/**` instead of `/osc/**`)
 
 **Messages received but not forwarded**
-- Check that the target router is reachable: `curl -s ws://localhost:7330` or verify the relay is running
-- Look at bridge logs for connection errors: `clasp osc --listen 8000 --target ws://localhost:7330 --log-level debug`
+- The bridge prints `Connected` once it reaches the router; if it exits with a connection error, check the `-r` URL and that the relay is running.
+- Look at bridge logs for details: `clasp --log-level debug bridge -b osc -a 0.0.0.0:8000`
 
 **OSC bundles not arriving atomically**
 - Ensure the CLASP client subscribes with bundle awareness. Bundles are delivered as atomic units only to subscribers that request bundle delivery.
 
 ## Next Steps
 
-- [MIDI Bridge](midi.md) -- bridge MIDI controllers and instruments
-- [Protocol Bridges Overview](../protocols/README.md) -- all 8 protocol bridges
-- Bridge Configuration -- address mapping and value transforms
+- [MIDI Bridge](midi.md): bridge MIDI controllers and instruments
+- [Protocol Bridges Overview](../protocols/README.md)

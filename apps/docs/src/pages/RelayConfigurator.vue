@@ -34,22 +34,19 @@ const DEFAULTS = {
   registryEnabled: false, registryDbPath: '',
 
   // Standalone Bridges
-  artnetEnabled: false, artnetNamespace: '/artnet', artnetInterface: '0.0.0.0',
-  artnetUniverses: '0-15', artnetNormalize: false, artnetMode: 'channel',
+  artnetEnabled: false, artnetBind: '0.0.0.0:6454', artnetUniverse: '', artnetOutput: '',
 
-  dmxEnabled: false, dmxSerialPort: '', dmxNamespace: '/dmx', dmxBaud: 250000,
-  dmxDirection: 'both', dmxChannels: '1-512', dmxRefresh: 40,
+  dmxEnabled: false, dmxSerialPort: '', dmxInterface: 'enttec-pro', dmxUniverse: 0, dmxRefresh: 40,
 
-  sacnEnabled: false, sacnNamespace: '/sacn', sacnInterface: '0.0.0.0',
-  sacnUniverses: '1-10', sacnPriority: 100, sacnMode: 'channel', sacnSourceName: 'clasp-sacn',
+  sacnEnabled: false, sacnMode: 'receiver', sacnUniverses: '1', sacnPriority: 100,
+  sacnSourceName: 'CLASP sACN Bridge',
 
-  midiEnabled: false, midiDevice: '', midiNamespace: '/midi',
+  midiEnabled: false, midiInput: '', midiOutput: '',
 
-  httpBridgeEnabled: false, httpBridgePort: 8080, httpBridgeBind: '0.0.0.0',
-  httpBridgeCors: '*', httpBridgeToken: '',
+  httpBridgeEnabled: false, httpBridgePort: 3000, httpBridgeBind: '0.0.0.0',
+  httpBridgeCors: true,
 
-  wsBridgeEnabled: false, wsBridgePort: 9000, wsBridgeBind: '0.0.0.0',
-  wsBridgeToken: ''
+  wsBridgeEnabled: false, wsBridgePort: 8080, wsBridgeBind: '0.0.0.0'
 }
 
 // ---------- State ----------
@@ -391,64 +388,66 @@ curl -X POST ${base}/guest \\
 })
 
 // ---------- Output: Standalone Bridges ----------
+// Quote a value for a POSIX shell when it needs it.
+function shellQuote(value) {
+  const text = String(value)
+  return /^[A-Za-z0-9_./:@-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`
+}
+
 const bridgesOutput = computed(() => {
   const target = `ws://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.wsPort}`
   const cmds = []
 
+  // clasp bridge -b PROTOCOL [-a ADDR] [--output ADDR] [-o key=value]... -r ROUTER
+  const bridge = (protocol, addr, extra = []) => {
+    const parts = [`clasp bridge -b ${protocol}`]
+    if (addr) parts.push(`-a ${shellQuote(addr)}`)
+    parts.push(...extra, `-r ${target}`)
+    return parts.join(' \\\n  ')
+  }
+  const universeList = (text) => '[' + String(text).split(/[\s,]+/).filter(Boolean).map(Number).filter(Number.isInteger).join(',') + ']'
+
   if (config.artnetEnabled) {
-    const parts = [`clasp bridge artnet --target ${target}`]
-    if (config.artnetNamespace !== '/artnet') parts.push(`--namespace ${config.artnetNamespace}`)
-    if (config.artnetInterface !== '0.0.0.0') parts.push(`--interface ${config.artnetInterface}`)
-    if (config.artnetUniverses !== '0-15') parts.push(`--universes ${config.artnetUniverses}`)
-    if (config.artnetNormalize) parts.push('--normalize')
-    if (config.artnetMode !== 'channel') parts.push(`--mode ${config.artnetMode}`)
-    cmds.push('# Art-Net bridge (DMX over Ethernet)\n' + parts.join(' \\\n  '))
+    const extra = []
+    if (config.artnetOutput) extra.push(`--output ${config.artnetOutput}`)
+    if (String(config.artnetUniverse).trim() !== '') extra.push(`-o universe=${Number(config.artnetUniverse)}`)
+    cmds.push('# Art-Net bridge (DMX over Ethernet)\n' + bridge('artnet', config.artnetBind !== '0.0.0.0:6454' && config.artnetBind, extra))
   }
 
   if (config.dmxEnabled) {
-    const port = config.dmxSerialPort || '/dev/ttyUSB0'
-    const parts = [`clasp bridge dmx --port ${port} --target ${target}`]
-    if (config.dmxNamespace !== '/dmx') parts.push(`--namespace ${config.dmxNamespace}`)
-    if (config.dmxBaud !== 250000) parts.push(`--baud ${config.dmxBaud}`)
-    if (config.dmxDirection !== 'both') parts.push(`--direction ${config.dmxDirection}`)
-    if (config.dmxChannels !== '1-512') parts.push(`--channels ${config.dmxChannels}`)
-    if (config.dmxRefresh !== 40) parts.push(`--refresh ${config.dmxRefresh}`)
-    cmds.push('# DMX bridge (USB serial)\n' + parts.join(' \\\n  '))
+    const extra = [`-o interface=${config.dmxInterface}`, `-o universe=${Number(config.dmxUniverse) || 0}`]
+    if (Number(config.dmxRefresh) !== 40) extra.push(`-o refresh_rate=${Number(config.dmxRefresh)}`)
+    cmds.push('# DMX bridge (USB interface)\n' + bridge('dmx', config.dmxSerialPort || '/dev/ttyUSB0', extra))
   }
 
   if (config.sacnEnabled) {
-    const parts = [`clasp bridge sacn --target ${target}`]
-    if (config.sacnNamespace !== '/sacn') parts.push(`--namespace ${config.sacnNamespace}`)
-    if (config.sacnInterface !== '0.0.0.0') parts.push(`--interface ${config.sacnInterface}`)
-    if (config.sacnUniverses !== '1-10') parts.push(`--universes ${config.sacnUniverses}`)
-    if (config.sacnPriority !== 100) parts.push(`--priority ${config.sacnPriority}`)
-    if (config.sacnMode !== 'channel') parts.push(`--mode ${config.sacnMode}`)
-    if (config.sacnSourceName !== 'clasp-sacn') parts.push(`--source-name "${config.sacnSourceName}"`)
-    cmds.push('# sACN bridge (E1.31 multicast)\n' + parts.join(' \\\n  '))
+    const extra = [`-o mode=${config.sacnMode}`, `-o 'universes=${universeList(config.sacnUniverses)}'`]
+    if (config.sacnMode !== 'receiver') {
+      if (Number(config.sacnPriority) !== 100) extra.push(`-o priority=${Number(config.sacnPriority)}`)
+      if (config.sacnSourceName && config.sacnSourceName !== 'CLASP sACN Bridge') {
+        extra.push(`-o source_name=${shellQuote(config.sacnSourceName)}`)
+      }
+    }
+    cmds.push('# sACN bridge (E1.31 multicast)\n' + bridge('sacn', null, extra))
   }
 
   if (config.midiEnabled) {
-    const parts = [`clasp bridge midi --target ${target}`]
-    if (config.midiDevice) parts.push(`--device "${config.midiDevice}"`)
-    if (config.midiNamespace !== '/midi') parts.push(`--namespace ${config.midiNamespace}`)
-    cmds.push('# MIDI bridge\n' + parts.join(' \\\n  '))
+    const extra = config.midiOutput ? [`--output ${shellQuote(config.midiOutput)}`] : []
+    cmds.push('# MIDI bridge\n' + bridge('midi', config.midiInput, extra))
   }
 
   if (config.httpBridgeEnabled) {
-    const parts = [`clasp bridge http --port ${config.httpBridgePort} --target ${target}`]
-    if (config.httpBridgeBind !== '0.0.0.0') parts.push(`--bind ${config.httpBridgeBind}`)
-    if (config.httpBridgeCors !== '*') parts.push(`--cors "${config.httpBridgeCors}"`)
-    if (config.httpBridgeToken) parts.push(`--token "${config.httpBridgeToken}"`)
-    cmds.push('# HTTP REST bridge\n' + parts.join(' \\\n  '))
+    const extra = config.httpBridgeCors ? [] : ['-o cors=false']
+    cmds.push('# HTTP REST bridge\n' + bridge('http', `${config.httpBridgeBind}:${config.httpBridgePort}`, extra))
   }
 
   if (config.wsBridgeEnabled) {
-    const parts = [`clasp bridge websocket --port ${config.wsBridgePort} --target ${target}`]
-    if (config.wsBridgeBind !== '0.0.0.0') parts.push(`--bind ${config.wsBridgeBind}`)
-    if (config.wsBridgeToken) parts.push(`--token "${config.wsBridgeToken}"`)
-    cmds.push('# WebSocket JSON bridge\n' + parts.join(' \\\n  '))
+    cmds.push('# WebSocket JSON bridge\n' + bridge('websocket', `${config.wsBridgeBind}:${config.wsBridgePort}`))
   }
 
+  if (cmds.length && config.authEnabled) {
+    cmds.unshift('# The relay requires a token: export CLASP_TOKEN=... before running these')
+  }
   if (!cmds.length) return '(Enable standalone bridges to generate commands)'
   return cmds.join('\n\n')
 })
@@ -557,25 +556,16 @@ const portConflicts = computed(() => {
 
       <!-- STANDALONE BRIDGES -->
       <ConfigSection title="Standalone Bridges" :badge="[config.artnetEnabled && 'ArtNet', config.dmxEnabled && 'DMX', config.sacnEnabled && 'sACN', config.midiEnabled && 'MIDI', config.httpBridgeEnabled && 'HTTP', config.wsBridgeEnabled && 'WS'].filter(Boolean).join('+') || ''">
-        <p class="rc-section-note">Separate processes that connect to the relay as clients. Each runs as <code>clasp bridge &lt;protocol&gt;</code>.</p>
+        <p class="rc-section-note">Separate processes that connect to the relay as clients. Each runs as <code>clasp bridge -b &lt;protocol&gt;</code>.</p>
 
         <div class="rc-subsection">
           <FieldRow label="Art-Net">
             <ToggleSwitch v-model="config.artnetEnabled" />
           </FieldRow>
           <template v-if="config.artnetEnabled">
-            <FieldRow label="Namespace" v-model="config.artnetNamespace" hint="default: /artnet" />
-            <FieldRow label="Interface" v-model="config.artnetInterface" hint="default: 0.0.0.0" />
-            <FieldRow label="Universes" v-model="config.artnetUniverses" hint="default: 0-15" />
-            <FieldRow label="Normalize" hint="map 0-255 to 0.0-1.0">
-              <ToggleSwitch v-model="config.artnetNormalize" />
-            </FieldRow>
-            <FieldRow label="Mode">
-              <select class="rc-select" v-model="config.artnetMode">
-                <option value="channel">channel</option>
-                <option value="universe">universe</option>
-              </select>
-            </FieldRow>
+            <FieldRow label="Listen" v-model="config.artnetBind" hint="default: 0.0.0.0:6454" />
+            <FieldRow label="Universe" v-model="config.artnetUniverse" placeholder="all" />
+            <FieldRow label="Send to" v-model="config.artnetOutput" placeholder="node:6454 (optional)" />
           </template>
         </div>
 
@@ -585,36 +575,35 @@ const portConflicts = computed(() => {
           </FieldRow>
           <template v-if="config.dmxEnabled">
             <FieldRow label="Serial Port" v-model="config.dmxSerialPort" placeholder="/dev/ttyUSB0" />
-            <FieldRow label="Namespace" v-model="config.dmxNamespace" hint="default: /dmx" />
-            <FieldRow label="Baud Rate" type="number" v-model="config.dmxBaud" hint="default: 250000" />
-            <FieldRow label="Direction">
-              <select class="rc-select" v-model="config.dmxDirection">
-                <option value="both">both</option>
-                <option value="input">input</option>
-                <option value="output">output</option>
+            <FieldRow label="Interface">
+              <select class="rc-select" v-model="config.dmxInterface">
+                <option value="enttec-pro">enttec-pro</option>
+                <option value="open-dmx">open-dmx</option>
+                <option value="virtual">virtual</option>
               </select>
             </FieldRow>
-            <FieldRow label="Channels" v-model="config.dmxChannels" hint="default: 1-512" />
-            <FieldRow label="Refresh (Hz)" type="number" v-model="config.dmxRefresh" hint="default: 40" />
+            <FieldRow label="Universe" type="number" v-model="config.dmxUniverse" hint="default: 0" />
+            <FieldRow label="Refresh (Hz)" type="number" v-model="config.dmxRefresh" hint="default: 40, max 44" :min="1" :max="44" />
           </template>
         </div>
 
         <div class="rc-subsection">
-          <FieldRow label="sACN (E1.31)">
+          <FieldRow label="sACN">
             <ToggleSwitch v-model="config.sacnEnabled" />
           </FieldRow>
           <template v-if="config.sacnEnabled">
-            <FieldRow label="Namespace" v-model="config.sacnNamespace" hint="default: /sacn" />
-            <FieldRow label="Interface" v-model="config.sacnInterface" hint="default: 0.0.0.0" />
-            <FieldRow label="Universes" v-model="config.sacnUniverses" hint="default: 1-10" />
-            <FieldRow label="Priority" type="number" v-model="config.sacnPriority" hint="default: 100" :min="0" :max="200" />
             <FieldRow label="Mode">
               <select class="rc-select" v-model="config.sacnMode">
-                <option value="channel">channel</option>
-                <option value="universe">universe</option>
+                <option value="receiver">receiver</option>
+                <option value="sender">sender</option>
+                <option value="bidirectional">bidirectional</option>
               </select>
             </FieldRow>
-            <FieldRow label="Source Name" v-model="config.sacnSourceName" hint="default: clasp-sacn" />
+            <FieldRow label="Universes" v-model="config.sacnUniverses" hint="comma separated, default: 1" />
+            <template v-if="config.sacnMode !== 'receiver'">
+              <FieldRow label="Priority" type="number" v-model="config.sacnPriority" hint="default: 100" :min="0" :max="200" />
+              <FieldRow label="Source Name" v-model="config.sacnSourceName" hint="default: CLASP sACN Bridge" />
+            </template>
           </template>
         </div>
 
@@ -623,8 +612,8 @@ const portConflicts = computed(() => {
             <ToggleSwitch v-model="config.midiEnabled" />
           </FieldRow>
           <template v-if="config.midiEnabled">
-            <FieldRow label="Device" v-model="config.midiDevice" placeholder="Launchpad Pro (optional)" />
-            <FieldRow label="Namespace" v-model="config.midiNamespace" hint="default: /midi" />
+            <FieldRow label="Input" v-model="config.midiInput" placeholder="first input (optional)" />
+            <FieldRow label="Output" v-model="config.midiOutput" placeholder="first output (optional)" />
           </template>
         </div>
 
@@ -633,10 +622,11 @@ const portConflicts = computed(() => {
             <ToggleSwitch v-model="config.httpBridgeEnabled" />
           </FieldRow>
           <template v-if="config.httpBridgeEnabled">
-            <FieldRow label="Port" type="number" v-model="config.httpBridgePort" hint="default: 8080" />
+            <FieldRow label="Port" type="number" v-model="config.httpBridgePort" hint="default: 3000" />
             <FieldRow label="Bind" v-model="config.httpBridgeBind" hint="default: 0.0.0.0" />
-            <FieldRow label="CORS" v-model="config.httpBridgeCors" hint="default: *" />
-            <FieldRow label="Auth Token" v-model="config.httpBridgeToken" placeholder="optional Bearer token" />
+            <FieldRow label="CORS" hint="any origin">
+              <ToggleSwitch v-model="config.httpBridgeCors" />
+            </FieldRow>
           </template>
         </div>
 
@@ -645,9 +635,8 @@ const portConflicts = computed(() => {
             <ToggleSwitch v-model="config.wsBridgeEnabled" />
           </FieldRow>
           <template v-if="config.wsBridgeEnabled">
-            <FieldRow label="Port" type="number" v-model="config.wsBridgePort" hint="default: 9000" />
+            <FieldRow label="Port" type="number" v-model="config.wsBridgePort" hint="default: 8080" />
             <FieldRow label="Bind" v-model="config.wsBridgeBind" hint="default: 0.0.0.0" />
-            <FieldRow label="Auth Token" v-model="config.wsBridgeToken" placeholder="optional token" />
           </template>
         </div>
       </ConfigSection>

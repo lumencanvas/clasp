@@ -10,11 +10,13 @@ Bridge sACN (E1.31 Streaming ACN) to CLASP. sACN is a standard for streaming DMX
 
 ## Quick Start
 
+Start a CLASP router, then the bridge:
+
 ```bash
-clasp bridge sacn --target ws://localhost:7330
+clasp bridge -b sacn -o 'universes=[1,2]' -r ws://localhost:7330
 ```
 
-The bridge joins multicast groups for the configured universes and begins receiving sACN packets.
+The bridge joins the multicast groups for the universes and sends the channel values it receives to the router. You can also add an sACN connection in the Bridge app.
 
 ## Address Mapping
 
@@ -26,38 +28,38 @@ sACN universe/channel pairs map to CLASP addresses under the `/sacn` namespace, 
 | Universe 1, Channel 512 | `/sacn/1/512` | 0-255 |
 | Universe 10, Channel 100 | `/sacn/10/100` | 0-255 |
 
-- Universes range from 1 to 63999
-- Channels range from 1 to 512 per universe
+- Universes range from 1 to 63999.
+- Channels range from 1 to 512 per universe.
 
-The mapping is bidirectional. Setting `/sacn/1/100` to `128` in CLASP causes the bridge to transmit an sACN packet updating universe 1, channel 100.
-
-To customize the namespace:
+In `sender` or `bidirectional` mode, setting `/sacn/1/100` to `128` in CLASP makes the bridge send universe 1 with channel 100 at 128. Floats from 0.0 to 1.0 are scaled to 0 to 255.
 
 ```bash
-clasp bridge sacn --namespace /venue/sacn --target ws://localhost:7330
+clasp bridge -b sacn -o mode=sender -o 'universes=[1]' -o priority=120
 ```
 
 ## Multicast
 
-sACN uses IP multicast for efficient one-to-many distribution. Each universe has a dedicated multicast group address (`239.255.{universe_high}.{universe_low}`). The bridge automatically:
+sACN uses IP multicast for one-to-many distribution. Each universe has its own group address (`239.255.{universe_high}.{universe_low}`). The bridge joins the groups for its universes on start and leaves them on stop, so switches with IGMP snooping deliver only the universes it asked for. To send to particular receivers instead, turn multicast off and list them:
 
-- Joins multicast groups for all configured universes on startup
-- Leaves multicast groups on shutdown
-- Handles IGMP membership so network switches can optimize traffic delivery
-
-This is more network-efficient than Art-Net's broadcast approach, especially in installations with many universes spread across multiple network segments.
+```bash
+clasp bridge -b sacn -o mode=sender -o multicast=false -o 'unicast_destinations=["10.0.0.20"]'
+```
 
 ## Configuration
 
-| Option | CLI Flag | Default | Description |
-|---|---|---|---|
-| Target router | `--target` | `ws://localhost:7330` | WebSocket URL of the CLASP router |
-| Namespace | `--namespace` | `/sacn` | CLASP path prefix for bridged addresses |
-| Interface | `--interface` | `0.0.0.0` | Network interface to bind for multicast |
-| Universes | `--universes` | `1-10` | sACN universes to subscribe to |
-| Priority | `--priority` | `100` | sACN source priority (0-200) for outbound packets |
-| Mode | `--mode` | `channel` | `channel` (individual values) or `universe` (full frame) |
-| Source name | `--source-name` | `clasp-sacn` | sACN source name for outbound packets |
+| Flag or option | Default | Description |
+|---|---|---|
+| `-a`, `--addr` | all interfaces | Address to bind |
+| `-o mode=` | `receiver` | `receiver`, `sender` or `bidirectional` |
+| `-o universes=` | `[1]` | Universes to receive or send |
+| `-o priority=` | `100` | Priority of the packets the bridge sends (0 to 200) |
+| `-o source_name=` | `CLASP sACN Bridge` | Source name in the packets the bridge sends |
+| `-o multicast=` | `true` | Send by multicast |
+| `-o unicast_destinations=` | none | Receivers to send to by unicast |
+| `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
+| `--token` | `$CLASP_TOKEN` | Token for the router |
+
+From Rust, `SacnBridgeConfig` in the `clasp-bridge` crate (`sacn` feature) also sets the namespace, preview data and the sync address.
 
 ## sACN vs Art-Net
 
@@ -77,18 +79,18 @@ If you are already using Art-Net, see the [Art-Net Bridge](artnet.md). Both brid
 
 **No sACN data received**
 - Verify multicast is working on your network: `tcpdump -i en0 multicast and udp port 5568`
-- Ensure the `--interface` flag points to the correct network interface
+- If the machine has several network interfaces, bind the one on the lighting network with `-a`
 - Check that network switches support IGMP snooping (or disable it for testing)
 
 **Missing universes**
-- Confirm the `--universes` range includes the universes your sACN source is transmitting
-- Each universe requires joining a separate multicast group -- some switches limit IGMP group membership
+- Confirm `universes` includes the universes your sACN source is transmitting
+- Each universe joins a separate multicast group; some switches limit IGMP group membership
 
 **Priority conflicts**
-- sACN supports per-source priority (0-200, higher wins). If another source has higher priority, its values take precedence. Set `--priority` to match or exceed the other source.
+- sACN supports per-source priority (0-200, higher wins). If another source has higher priority, its values take precedence. Set `-o priority=` to match or exceed the other source.
 
 ## Next Steps
 
-- [HTTP Bridge](http.md) -- REST API access to CLASP state
-- [Art-Net Bridge](artnet.md) -- alternative DMX-over-Ethernet protocol
-- [Protocol Bridges Overview](../protocols/README.md) -- all 8 protocol bridges
+- [HTTP Bridge](http.md): REST API access to CLASP state
+- [Art-Net Bridge](artnet.md): alternative DMX-over-Ethernet protocol
+- [Protocol Bridges Overview](../protocols/README.md)

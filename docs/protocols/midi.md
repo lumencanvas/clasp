@@ -6,117 +6,79 @@ order: 3
 
 # MIDI Bridge
 
-Bridge MIDI messages to CLASP signals. Control Change, Note On/Off, Program Change, Pitch Bend, and other MIDI message types are translated into CLASP addresses and values, allowing MIDI controllers and instruments to participate in the CLASP signal graph.
+Bridge MIDI to CLASP signals. Control Change, Note On/Off, Program Change, Pitch Bend, clock and transport messages become CLASP addresses and values, so MIDI controllers and instruments can take part in the CLASP signal graph.
 
 ## Quick Start
 
-```bash
-clasp midi --target ws://localhost:7330
-```
-
-The bridge auto-detects available MIDI ports. To select a specific device:
+Start a CLASP router, then the bridge:
 
 ```bash
-clasp midi --device "Launchpad Pro" --target ws://localhost:7330
+clasp bridge -b midi -r ws://localhost:7330
 ```
+
+With no ports given the bridge opens the first MIDI input and the first MIDI output. To pick them, give part of each port's name:
+
+```bash
+clasp bridge -b midi -a "Launchpad Pro" --output "Launchpad Pro" -r ws://localhost:7330
+```
+
+You can also add a MIDI connection in the Bridge app, which lists the ports it finds.
 
 ## Address Mapping
 
-MIDI messages are mapped to CLASP addresses using a structured path scheme under the `/midi` namespace:
+Addresses are under `/midi/default` (the namespace, then the device segment). Channels are numbered 0 to 15, as on the wire.
 
-| MIDI Message | CLASP Address | Example |
+| MIDI Message | CLASP Address | Signal | Value |
+|---|---|---|---|
+| Control Change | `/midi/default/ch/{channel}/cc/{controller}` | Param (SET) | 0 to 127 |
+| Note On / Off | `/midi/default/ch/{channel}/note` | Event | `{note, velocity, on}` |
+| Program Change | `/midi/default/ch/{channel}/program` | Event | 0 to 127 |
+| Pitch Bend | `/midi/default/ch/{channel}/bend` | Param (SET) | -8192 to 8191, centre 0 |
+| Clock | `/midi/default/clock` | Event | none |
+| Start, Continue, Stop | `/midi/default/transport` | Event | `"start"`, `"continue"`, `"stop"` |
+
+Values are the raw MIDI numbers. Sources such as OSC faders send 0.0 to 1.0; scale them in a rule or in the client.
+
+A Note On with velocity 0 arrives with `on: false`, as MIDI treats it as a Note Off.
+
+## Sending MIDI
+
+The bridge sends MIDI out of its output port for values set or emitted under `/midi` by other clients:
+
+| Address | Value | Sends |
 |---|---|---|
-| Control Change | `/midi/ch/{channel}/cc/{controller}` | `/midi/ch/1/cc/74` |
-| Note On / Off | `/midi/ch/{channel}/note/{note}` | `/midi/ch/1/note/60` |
-| Program Change | `/midi/ch/{channel}/program` | `/midi/ch/10/program` |
-| Pitch Bend | `/midi/ch/{channel}/pitch` | `/midi/ch/1/pitch` |
-| Channel Pressure | `/midi/ch/{channel}/pressure` | `/midi/ch/1/pressure` |
-| Poly Aftertouch | `/midi/ch/{channel}/poly/{note}` | `/midi/ch/1/poly/60` |
+| `.../ch/{channel}/cc/{controller}` | integer, clamped to 0 to 127 | Control Change |
+| `.../ch/{channel}/bend` | integer, -8192 to 8191 | Pitch Bend |
+| `.../ch/{channel}/program` | integer | Program Change |
+| `.../ch/{channel}/note` | `{note, velocity, on}` (`on` defaults to velocity above 0) | Note On or Off |
 
-Channels are numbered 1-16 (matching MIDI convention). Note numbers are 0-127.
+The device segment is optional on output: `/midi/ch/0/cc/7` and `/midi/default/ch/0/cc/7` both send CC 7 on channel 0. A value the bridge just received from its input is not sent back out.
 
-The mapping is bidirectional: setting a value on `/midi/ch/1/cc/74` sends a CC message on channel 1, controller 74, to the connected MIDI device.
+## Configuration
 
-## Signal Type Mapping
-
-| MIDI Message | CLASP Signal Type | Details |
+| Flag | Default | Description |
 |---|---|---|
-| Control Change | Param | Continuous value, persisted in state |
-| Note On | Event | Emitted with velocity value |
-| Note Off | Event | Emitted with velocity 0 |
-| Program Change | Param | Program number as integer |
-| Pitch Bend | Param | Centered at 0.5, range 0.0-1.0 |
-| Channel Pressure | Param | Pressure value 0.0-1.0 |
+| `-a`, `--addr` | first input | Input port: part of its name |
+| `--output` | first output | Output port: part of its name |
+| `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
+| `--token` | `$CLASP_TOKEN` | Token for the router |
 
-## Value Mapping
-
-MIDI values (0-127) are normalized to floating-point range 0.0-1.0 for CC and pressure messages:
-
-| MIDI Value | CLASP Value |
-|---|---|
-| 0 | 0.0 |
-| 64 | 0.5 (approx) |
-| 127 | 1.0 |
-
-This normalization makes MIDI values directly compatible with other CLASP sources. A fader sending MIDI CC and an OSC fader sending 0.0-1.0 produce equivalent values in the CLASP state.
-
-Note On events carry the velocity as a normalized float (0.0-1.0). Note Off events carry velocity 0.
-
-Pitch Bend is normalized from the 14-bit MIDI range (0-16383) to 0.0-1.0, with center at 0.5.
-
-Program Change values remain as integers (0-127).
-
-## Device Selection
-
-List available MIDI devices:
-
-```bash
-clasp midi --list
-```
-
-Output:
-
-```
-Available MIDI ports:
-  [0] Launchpad Pro  (input/output)
-  [1] IAC Driver     (input/output)
-  [2] USB MIDI       (input only)
-```
-
-Select by name or index:
-
-```bash
-clasp midi --device "Launchpad Pro" --target ws://localhost:7330
-clasp midi --device 0 --target ws://localhost:7330
-```
-
-To bridge multiple MIDI devices, run multiple bridge instances with different namespaces:
-
-```bash
-clasp midi --device "Launchpad Pro" --namespace /midi/launchpad --target ws://localhost:7330
-clasp midi --device "USB MIDI" --namespace /midi/keyboard --target ws://localhost:7330
-```
+From Rust, `MidiBridgeConfig` in the `clasp-bridge` crate (`midi` feature) also sets the namespace and the device segment; `MidiBridge::list_input_ports()` lists the inputs. Run one bridge per device, each with its own device segment, to tell devices apart.
 
 ## Troubleshooting
 
 **No MIDI devices found**
-- Check that the device is connected and recognized by the OS
-- On Linux, ensure the user has permission to access `/dev/snd/*` or is in the `audio` group
-- On macOS, virtual MIDI ports (IAC Driver) must be enabled in Audio MIDI Setup
+- Check that the device is connected and recognized by the OS.
+- On Linux, ensure the user may access `/dev/snd/*` or is in the `audio` group.
+- On macOS, virtual MIDI ports (IAC Driver) must be enabled in Audio MIDI Setup.
 
-**Messages received but values wrong**
-- CC values are normalized to 0.0-1.0. If you need raw 0-127 integers, use a value transform in the bridge configuration
-- Note numbers are 0-indexed (Middle C = 60)
+**Values look wrong**
+- Values are raw MIDI numbers (0 to 127, pitch bend centred on 0), and channels start at 0.
 
-**Bidirectional feedback loop**
-- If a MIDI controller sends a CC and the bridge echoes it back, some controllers enter a feedback loop. Use the `--no-echo` flag to suppress outbound messages that originated from the same device
-
-**High latency**
-- MIDI is inherently low-latency. If you observe delays, check the network connection between the bridge and the router
-- Use `--log-level debug` to see per-message timestamps
+**Feedback loops**
+- If the output port feeds back into the input (the same controller, or a MIDI thru), a value can circle. Use separate ports, or turn off local echo on the controller.
 
 ## Next Steps
 
-- [MQTT Bridge](mqtt.md) -- bridge MQTT topics and messages
-- [Protocol Bridges Overview](../protocols/README.md) -- all 8 protocol bridges
-- Bridge Configuration -- custom address mappings and value transforms
+- [MQTT Bridge](mqtt.md): bridge MQTT topics and messages
+- [Protocol Bridges Overview](../protocols/README.md)

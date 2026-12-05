@@ -6,178 +6,106 @@ order: 8
 
 # HTTP Bridge
 
-Bridge HTTP REST requests to CLASP. The HTTP bridge exposes a REST API for getting and setting CLASP state from any HTTP client -- curl, browser fetch, webhooks, or backend services. No CLASP SDK required.
+Bridge HTTP requests to CLASP. The HTTP bridge serves a small REST API for setting values, sending events and reading values under its namespace from any HTTP client: curl, browser fetch, webhooks or backend services. No CLASP SDK required.
 
 ## Quick Start
 
+Start a CLASP router, then the bridge:
+
 ```bash
-clasp http --port 8080 --target ws://localhost:7330
+clasp bridge -b http -a 0.0.0.0:3000 -r ws://localhost:7330
 ```
 
-The bridge starts an HTTP server on port 8080 and connects to the CLASP router. You can immediately interact with CLASP state:
+The bridge serves HTTP on port 3000 and connects to the router. Paths under `/api` map to CLASP addresses under `/http`:
 
 ```bash
-# Set a value
-curl -X PUT http://localhost:8080/v1/state/lights/brightness \
+# Set /http/lights/brightness
+curl -X PUT http://localhost:3000/api/lights/brightness \
   -H "Content-Type: application/json" \
   -d '{"value": 0.8}'
 
-# Get a value
-curl http://localhost:8080/v1/state/lights/brightness
+# Read it back
+curl http://localhost:3000/api/lights/brightness
 
-# Emit an event
-curl -X POST http://localhost:8080/v1/emit/cue/go \
+# Emit an event at /http/cue/go
+curl -X POST http://localhost:3000/api/cue/go \
   -H "Content-Type: application/json" \
   -d '{"value": {"scene": "intro"}}'
 
-# Get all state
-curl http://localhost:8080/v1/snapshot
+# Every value the bridge holds
+curl http://localhost:3000/api/signals
 ```
+
+You can also add an HTTP connection in the Bridge app.
 
 ## Endpoints
 
-| Method | Path | Description |
+| Method | Path | Does |
 |---|---|---|
-| `GET` | `/v1/state/{address}` | Get the current value at an address |
-| `PUT` | `/v1/state/{address}` | Set a Param value at an address |
-| `POST` | `/v1/emit/{address}` | Emit an Event signal |
-| `GET` | `/v1/snapshot` | Get the full state tree |
-| `GET` | `/v1/snapshot/{prefix}` | Get state under a prefix |
-| `DELETE` | `/v1/state/{address}` | Remove a value from state |
+| `PUT` | `/api/{path}` | SET `/http/{path}` to the body's `value` (or to the whole body if it has no `value`) |
+| `POST` | `/api/{path}` | Emit an event at `/http/{path}` with the body's `value` (or the whole body) |
+| `DELETE` | `/api/{path}` | SET `/http/{path}` to null, if the bridge holds a value there |
+| `GET` | `/api/{path}` | The value at `/http/{path}`, or 404 |
+| `GET` | `/api/signals` | Every value the bridge holds, as `{signals: [{address, value}], count}` |
+| `GET` | `/api/health` | `{status: "ok"}` |
 
-### GET /v1/state/{address}
+Responses are JSON. A PUT answers `{address, value, status: "set"}`, a POST `{address, value, status: "published"}`.
 
-Returns the current value at the given address:
+## What GET returns
 
-```bash
-curl http://localhost:8080/v1/state/lights/brightness
-```
+The bridge answers GET from the values it holds: those PUT through it, and the values set under `/http/` on the router, which it receives because it subscribes to its namespace. Values outside `/http/` are not readable through the bridge; use an SDK, or set them under `/http/` with a rule.
 
-```json
-{
-  "address": "/lights/brightness",
-  "value": 0.8,
-  "revision": 42,
-  "timestamp": "2026-02-21T12:00:00Z"
-}
-```
+## Values
 
-Returns `404` if the address has no value.
+JSON maps to CLASP values directly:
 
-### PUT /v1/state/{address}
-
-Sets a Param value:
-
-```bash
-curl -X PUT http://localhost:8080/v1/state/lights/brightness \
-  -H "Content-Type: application/json" \
-  -d '{"value": 0.5}'
-```
-
-```json
-{
-  "address": "/lights/brightness",
-  "value": 0.5,
-  "revision": 43
-}
-```
-
-### POST /v1/emit/{address}
-
-Emits an Event signal. Events are not stored in state:
-
-```bash
-curl -X POST http://localhost:8080/v1/emit/cue/go \
-  -H "Content-Type: application/json" \
-  -d '{"value": {"scene": "finale"}}'
-```
-
-```json
-{
-  "address": "/cue/go",
-  "status": "emitted"
-}
-```
-
-### GET /v1/snapshot
-
-Returns the full state tree as a JSON object:
-
-```bash
-curl http://localhost:8080/v1/snapshot
-```
-
-```json
-{
-  "/lights/brightness": 0.8,
-  "/lights/color": [255, 0, 128],
-  "/mixer/ch/1/fader": 0.6
-}
-```
-
-Filter by prefix:
-
-```bash
-curl http://localhost:8080/v1/snapshot/lights
-```
-
-```json
-{
-  "/lights/brightness": 0.8,
-  "/lights/color": [255, 0, 128]
-}
-```
-
-## Request/Response Format
-
-All request and response bodies use JSON with `Content-Type: application/json`.
-
-**Value types** in request bodies:
-
-| JSON Type | CLASP Type |
+| JSON | CLASP |
 |---|---|
-| number (integer) | i64 |
-| number (float) | f64 |
-| string | string |
-| boolean | bool |
-| array | array |
+| number | Int or Float |
+| string | String |
+| boolean | Bool |
+| array | Array |
 | object | Map |
-| null | null (deletes the value) |
+| null | Null |
 
 ## Configuration
 
-| Option | CLI Flag | Default | Description |
-|---|---|---|---|
-| Listen port | `--port` | `8080` | HTTP server port |
-| Target router | `--target` | `ws://localhost:7330` | WebSocket URL of the CLASP router |
-| Bind address | `--bind` | `0.0.0.0` | Network interface to bind |
-| CORS origins | `--cors` | `*` | Allowed CORS origins |
-| Auth token | `--token` | -- | Require Bearer token for requests |
+With `clasp bridge -b http`:
+
+| Flag or option | Default | Description |
+|---|---|---|
+| `-a`, `--addr` | `0.0.0.0:3000` | Address to serve on |
+| `-o base_path=` | `/api` | Path prefix of the endpoints |
+| `-o cors=` | `true` | Send CORS headers allowing any origin |
+| `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
+| `--token` | `$CLASP_TOKEN` | Token for the router |
+
+The bridge does not check requests itself: anyone who can reach its port can set values under `/http/`. Bind it to `127.0.0.1` or put it behind a proxy that authenticates, and give it a router token scoped to `/http/**`.
+
+From Rust, `HttpBridgeConfig` in the `clasp-bridge` crate (`http` feature) also sets the namespace and a client mode that sends CLASP values to an HTTP endpoint.
 
 ## Use Cases
 
-**Webhooks**: receive HTTP webhooks from third-party services (GitHub, Stripe, IFTTT) and translate them into CLASP events.
+**Webhooks**: receive HTTP webhooks from third-party services and turn them into CLASP events.
 
 **REST integrations**: connect backend services written in any language to CLASP without installing an SDK.
 
-**One-shot queries**: quickly inspect or set state from the command line with curl.
+**One-shot queries**: inspect or set values from the command line with curl.
 
-**Dashboards**: fetch state snapshots for monitoring dashboards that poll rather than subscribe.
+**Dashboards**: poll values for dashboards that cannot subscribe.
 
 ## Troubleshooting
 
-**CORS errors in browser**
-- Set `--cors` to the origin of your web app: `clasp http --port 8080 --cors "http://localhost:5173"`
-- For development, `--cors "*"` allows all origins
+**CORS errors in the browser**
+- CORS is on by default and allows any origin. If it was turned off with `-o cors=false`, turn it back on or serve the page from the bridge's origin.
 
 **404 on GET**
-- The address has no value in state. Verify the address exists by checking `/v1/snapshot`
+- The bridge holds no value at that address yet. Check `/api/signals`, and remember paths map under `/http/`.
 
-**Connection refused to target router**
-- Ensure the relay is running at the URL specified by `--target`
+**The bridge exits with a connection error**
+- Check the `-r` URL and that the relay is running.
 
 ## Next Steps
 
-- [WebSocket Bridge](websocket.md) -- persistent connections with JSON messages
-- [Protocol Bridges Overview](../protocols/README.md) -- all 8 protocol bridges
-- Bridge Configuration -- address mapping and auth configuration
+- [WebSocket Bridge](websocket.md): persistent connections with JSON messages
+- [Protocol Bridges Overview](../protocols/README.md)

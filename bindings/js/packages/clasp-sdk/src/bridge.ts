@@ -1,18 +1,30 @@
 import type { BridgeProtocol, BridgeOptions } from './types'
 
-/** Default ports for bridge protocols. */
+/** Default ports for bridge protocols (0: none to publish). */
 const DEFAULT_PORTS: Record<BridgeProtocol, number> = {
   osc: 9000,
-  midi: 0, // no port
-  mqtt: 1883,
+  midi: 0, // MIDI port, not a network port
+  mqtt: 0, // connects out to a broker
   artnet: 6454,
   sacn: 5568,
-  dmx: 0, // serial, no port
+  dmx: 0, // serial port
+  websocket: 8080,
+  http: 3000,
+  socketio: 0, // connects out to a server
+}
+
+/** Protocols whose port is UDP. */
+const UDP = new Set<BridgeProtocol>(['osc', 'artnet', 'sacn'])
+
+/** Quote a value for a POSIX shell when it needs it. */
+function shellQuote(value: string): string {
+  return /^[A-Za-z0-9_./:@=-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`
 }
 
 /**
- * Bridge command generator. Does not spawn processes --
- * provides CLI commands and Docker Compose config for running bridges.
+ * Bridge command generator for `clasp bridge`. Does not spawn processes:
+ * gives the CLI command, the environment variables the CLI reads, and a
+ * Docker Compose service.
  */
 export class BridgeCommand {
   readonly protocol: BridgeProtocol
@@ -25,150 +37,85 @@ export class BridgeCommand {
     this.options = options
   }
 
-  /** The CLI command to run this bridge. */
+  /** The protocol side's address (`--addr`), or undefined for the CLI default. */
+  get addr(): string | undefined {
+    const o = this.options
+    if (o.addr) return o.addr
+    if (this.protocol === 'mqtt' && o.broker) return o.broker.replace(/^mqtts?:\/\//, '')
+    if (this.protocol === 'dmx' && o.serial) return o.serial
+    if (o.port !== undefined && DEFAULT_PORTS[this.protocol] > 0 && this.protocol !== 'sacn') {
+      return `0.0.0.0:${o.port}`
+    }
+    return undefined
+  }
+
+  /** Protocol options (`-o key=value`, or `CLASP_BRIDGE_OPTIONS`). */
+  get bridgeOptions(): Record<string, unknown> {
+    const o = this.options
+    const out: Record<string, unknown> = {}
+    if (this.protocol === 'mqtt' && o.topics?.length) out.topics = o.topics
+    if (o.universe !== undefined) {
+      if (this.protocol === 'sacn') out.universes = [o.universe]
+      else if (this.protocol === 'artnet' || this.protocol === 'dmx') out.universe = o.universe
+    }
+    return { ...out, ...(o.extra ?? {}) }
+  }
+
+  /** The CLI command to run this bridge. The token is left to `CLASP_TOKEN`. */
   get command(): string {
-    const parts = ['clasp', 'bridge', this.protocol]
-    parts.push('--router', this.routerUrl)
-
-    const port = this.options.port ?? DEFAULT_PORTS[this.protocol]
-    if (port > 0) {
-      parts.push('--port', String(port))
+    const parts = ['clasp', 'bridge', '-b', this.protocol]
+    const addr = this.addr
+    if (addr) parts.push('-a', shellQuote(addr))
+    if (this.options.output) parts.push('--output', shellQuote(this.options.output))
+    for (const [key, value] of Object.entries(this.bridgeOptions)) {
+      const text = typeof value === 'string' ? value : JSON.stringify(value)
+      parts.push('-o', shellQuote(`${key}=${text}`))
     }
-
-    if (this.options.namespace) {
-      parts.push('--namespace', this.options.namespace)
-    }
-
-    if (this.options.token) {
-      parts.push('--token', this.options.token)
-    }
-
-    if (this.options.reconnect !== undefined) {
-      parts.push('--reconnect', String(this.options.reconnect))
-    }
-
-    if (this.protocol === 'mqtt' && this.options.broker) {
-      parts.push('--broker', this.options.broker)
-    }
-
-    if (this.protocol === 'mqtt' && this.options.topics?.length) {
-      for (const topic of this.options.topics) {
-        parts.push('--topic', topic)
-      }
-    }
-
-    if (this.protocol === 'dmx' && this.options.serial) {
-      parts.push('--serial', this.options.serial)
-    }
-
-    if (this.protocol === 'artnet') {
-      if (this.options.universe !== undefined) {
-        parts.push('--universe', String(this.options.universe))
-      }
-      if (this.options.subnet !== undefined) {
-        parts.push('--subnet', String(this.options.subnet))
-      }
-    }
-
+    parts.push('-r', shellQuote(this.routerUrl))
     return parts.join(' ')
   }
 
-  /** Generate a Docker Compose service entry. */
+  /** The environment variables `clasp bridge` reads, as name to value. */
+  get env(): Record<string, string> {
+    const env: Record<string, string> = {
+      CLASP_BRIDGE_PROTOCOL: this.protocol,
+      CLASP_ROUTER: this.routerUrl,
+    }
+    const addr = this.addr
+    if (addr) env.CLASP_BRIDGE_ADDR = addr
+    if (this.options.output) env.CLASP_BRIDGE_OUTPUT = this.options.output
+    const options = this.bridgeOptions
+    if (Object.keys(options).length) env.CLASP_BRIDGE_OPTIONS = JSON.stringify(options)
+    if (this.options.token) env.CLASP_TOKEN = this.options.token
+    return env
+  }
+
+  /**
+   * A Docker Compose service entry. The image must contain the `clasp` CLI
+   * (`cargo install clasp-cli`); set it with `options.image`.
+   */
   toDockerCompose(): string {
     const port = this.options.port ?? DEFAULT_PORTS[this.protocol]
-    const namespace = this.options.namespace ?? `/${this.protocol}`
-    const serviceName = `bridge-${this.protocol}`
-
     const lines = [
-      `  ${serviceName}:`,
-      `    image: clasp-relay`,
-      `    command: ${this.command}`,
+      `  bridge-${this.protocol}:`,
+      `    image: ${this.options.image ?? 'clasp-cli'}`,
+      `    command: ["clasp", "bridge"]`,
     ]
-
     if (port > 0) {
       lines.push(`    ports:`)
-      const portProto = this.protocol === 'osc' || this.protocol === 'artnet' || this.protocol === 'sacn'
-        ? 'udp'
-        : 'tcp'
-      lines.push(`      - "${port}:${port}/${portProto}"`)
+      lines.push(`      - "${port}:${port}/${UDP.has(this.protocol) ? 'udp' : 'tcp'}"`)
     }
-
     lines.push(`    environment:`)
-    lines.push(`      CLASP_ROUTER: ${this.routerUrl}`)
-    lines.push(`      CLASP_BRIDGE_NAMESPACE: ${namespace}`)
-
-    if (this.options.token) {
-      lines.push(`      CLASP_TOKEN: ${this.options.token}`)
+    for (const [name, value] of Object.entries(this.env)) {
+      lines.push(`      ${name}: ${JSON.stringify(value)}`)
     }
-
-    if (this.options.reconnect !== undefined) {
-      lines.push(`      CLASP_RECONNECT: "${this.options.reconnect}"`)
-    }
-
-    if (this.protocol === 'mqtt' && this.options.broker) {
-      lines.push(`      MQTT_BROKER: ${this.options.broker}`)
-    }
-
-    if (this.protocol === 'dmx' && this.options.serial) {
-      lines.push(`      CLASP_BRIDGE_SERIAL: ${this.options.serial}`)
-    }
-
-    if (this.protocol === 'artnet') {
-      if (this.options.universe !== undefined) {
-        lines.push(`      CLASP_BRIDGE_UNIVERSE: "${this.options.universe}"`)
-      }
-      if (this.options.subnet !== undefined) {
-        lines.push(`      CLASP_BRIDGE_SUBNET: "${this.options.subnet}"`)
-      }
-    }
-
     return lines.join('\n')
   }
 
-  /** Generate environment variable format. */
+  /** The environment variables in `.env` format. */
   toEnv(): string {
-    const port = this.options.port ?? DEFAULT_PORTS[this.protocol]
-    const namespace = this.options.namespace ?? `/${this.protocol}`
-
-    const lines = [
-      `CLASP_ROUTER=${this.routerUrl}`,
-      `CLASP_BRIDGE_PROTOCOL=${this.protocol}`,
-      `CLASP_BRIDGE_NAMESPACE=${namespace}`,
-    ]
-
-    if (port > 0) {
-      lines.push(`CLASP_BRIDGE_PORT=${port}`)
-    }
-
-    if (this.options.token) {
-      lines.push(`CLASP_TOKEN=${this.options.token}`)
-    }
-
-    if (this.options.reconnect !== undefined) {
-      lines.push(`CLASP_RECONNECT=${this.options.reconnect}`)
-    }
-
-    if (this.protocol === 'mqtt' && this.options.broker) {
-      lines.push(`MQTT_BROKER=${this.options.broker}`)
-    }
-
-    if (this.options.topics?.length) {
-      lines.push(`MQTT_TOPICS=${this.options.topics.join(',')}`)
-    }
-
-    if (this.protocol === 'dmx' && this.options.serial) {
-      lines.push(`CLASP_BRIDGE_SERIAL=${this.options.serial}`)
-    }
-
-    if (this.protocol === 'artnet') {
-      if (this.options.universe !== undefined) {
-        lines.push(`CLASP_BRIDGE_UNIVERSE=${this.options.universe}`)
-      }
-      if (this.options.subnet !== undefined) {
-        lines.push(`CLASP_BRIDGE_SUBNET=${this.options.subnet}`)
-      }
-    }
-
-    return lines.join('\n')
+    return Object.entries(this.env)
+      .map(([name, value]) => `${name}=${shellQuote(value)}`)
+      .join('\n')
   }
 }

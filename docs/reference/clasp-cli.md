@@ -44,7 +44,7 @@ clasp server --protocol websocket --port 8080
 
 ## clasp osc
 
-Start an OSC server that bridges OSC messages to CLASP signals.
+Listen for OSC and print each message as a CLASP signal. It does not connect to a router; to bridge OSC to a router, use [`clasp bridge -b osc`](#clasp-bridge).
 
 ```
 clasp osc [OPTIONS]
@@ -61,7 +61,7 @@ clasp osc --port 9000
 
 ## clasp mqtt
 
-Connect to an MQTT broker and bridge messages to CLASP signals.
+Connect to an MQTT broker and print each message as a CLASP signal. It does not connect to a router; to bridge MQTT to a router, use [`clasp bridge -b mqtt`](#clasp-bridge).
 
 ```
 clasp mqtt [OPTIONS]
@@ -80,7 +80,7 @@ clasp mqtt --host broker.local --topic "sensors/#" --topic "lights/#"
 
 ## clasp http
 
-Start an HTTP REST API server that bridges HTTP requests to CLASP signals.
+Start an HTTP REST API server and print each request as a CLASP signal. It does not connect to a router; to bridge HTTP to a router, use [`clasp bridge -b http`](#clasp-bridge).
 
 ```
 clasp http [OPTIONS]
@@ -108,7 +108,7 @@ clasp http --bind 0.0.0.0:3000 --base-path /api
 
 ## clasp websocket
 
-Start a WebSocket server or client.
+Start a WebSocket server or client and print each message as a CLASP signal. It does not connect to a router; to bridge to a router, use [`clasp bridge -b websocket`](#clasp-bridge).
 
 ```
 clasp websocket [OPTIONS]
@@ -129,15 +129,7 @@ clasp websocket --mode client --url ws://router.local:7330
 
 ## clasp midi
 
-Start a MIDI bridge (via the generic bridge command).
-
-```
-clasp bridge --bridge-type midi [OPTIONS]
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `-o`, `--opt` | none | Configuration key=value pairs (repeatable) |
+There is no separate MIDI command; use [`clasp bridge -b midi`](#clasp-bridge).
 
 ## clasp pub
 
@@ -178,18 +170,48 @@ clasp sub '/sensors/temperature/*'
 
 ## clasp bridge
 
-Generic bridge launcher for protocol bridges.
+Run a protocol bridge connected to a CLASP router. What the bridge receives from its protocol is sent to the router under the protocol's namespace; SETs the router delivers under that namespace are sent out through the bridge. The bridge is built the same way as in the Bridge app, so a protocol takes the same options in both.
 
 ```
-clasp bridge --bridge-type <TYPE> [OPTIONS]
+clasp bridge -b <PROTOCOL> [OPTIONS]
 ```
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required | Bridge type: `osc`, `midi`, `artnet`, `mqtt`, `websocket`, `http` |
-| `-o`, `--opt` | none | Configuration key=value pairs (repeatable) |
+| `-b`, `--bridge-type` | required | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio` |
+| `-a`, `--addr` | per protocol | The protocol side: bind address, URL, broker, MIDI port or serial port (table below) |
+| `--output` | none | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
+| `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
+| `--token` | `$CLASP_TOKEN` | Token for the router, if it requires one |
+| `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. A value that is JSON (`3`, `true`, `[1,2]`) is taken as JSON; anything else is a string. |
 
-For protocol-specific options, use the dedicated subcommands (`clasp osc`, `clasp mqtt`, `clasp http`, `clasp websocket`) instead.
+| Protocol | Namespace | `--addr` (default) | Options |
+|----------|-----------|--------------------|---------|
+| `osc` | `/osc` | UDP bind address (`0.0.0.0:9000`) | none |
+| `midi` | `/midi/default` | Part of the input port's name (first input) | none |
+| `artnet` | `/artnet` | UDP bind address (`0.0.0.0:6454`) | `universe` |
+| `sacn` | `/sacn` | Bind address (all interfaces) | `mode` (`receiver`, `sender`, `bidirectional`; default `receiver`), `universes` (default `[1]`), `priority` (100), `source_name`, `multicast` (true), `unicast_destinations` |
+| `dmx` | `/dmx` | Serial port (required) | `interface` (`enttec-pro`, `open-dmx`, `ftdi`, `virtual`; default `virtual`), `universe` (0), `refresh_rate` (40) |
+| `mqtt` | `/mqtt` | Broker `host:port` (`localhost:1883`) | `topics` (default `["#"]`) |
+| `websocket` | `/ws` | Bind address, or URL in client mode (`0.0.0.0:8080`) | `mode` (`server` or `client`) |
+| `http` | `/http` | Bind address (`0.0.0.0:3000`) | `base_path` (`/api`), `cors` (true) |
+| `socketio` | `/socketio` | Socket.IO server URL (required) | `sio_namespace` (`/`), `events` (`["message"]`), `auth` |
+
+```bash
+# OSC from a mixer into the router
+clasp bridge -b osc -a 0.0.0.0:8000 -r ws://router:7330
+
+# Receive sACN universes 1 and 2
+clasp bridge -b sacn -o 'universes=[1,2]'
+
+# Drive an ENTTEC DMX USB Pro from /dmx/1/{channel}
+clasp bridge -b dmx -a /dev/tty.usbserial-EN123456 -o interface=enttec-pro -o universe=1
+
+# MQTT sensors into the router
+clasp bridge -b mqtt -a broker.local:1883 -o 'topics=["sensors/#"]'
+```
+
+The router may echo a write back to the client that made it; the bridge does not send a value it just received back out through its protocol.
 
 ## clasp key
 

@@ -140,24 +140,45 @@ export type RuleTransform =
   | { type: 'round'; precision?: number }
   | { type: 'abs' }
 
-/** Bridge protocol types. */
-export type BridgeProtocol = 'osc' | 'midi' | 'mqtt' | 'artnet' | 'sacn' | 'dmx'
+/** Bridge protocol types (the protocols `clasp bridge` runs). */
+export type BridgeProtocol =
+  | 'osc'
+  | 'midi'
+  | 'mqtt'
+  | 'artnet'
+  | 'sacn'
+  | 'dmx'
+  | 'websocket'
+  | 'http'
+  | 'socketio'
 
-/** Options for bridge creation. */
+/** Options for a `clasp bridge` command. */
 export interface BridgeOptions {
+  /** Port to listen on (OSC, Art-Net, WebSocket, HTTP); becomes `--addr 0.0.0.0:{port}` */
   port?: number
-  namespace?: string
+  /** The protocol side's address (`--addr`), when a port is not enough */
+  addr?: string
+  /** OSC, MIDI and Art-Net: where to send output of the same protocol (`--output`) */
+  output?: string
+  /** MQTT broker, `host:port` or `mqtt://host:port` */
   broker?: string
+  /** MQTT topic filters to subscribe to */
   topics?: string[]
-  /** Auth token for router connection */
+  /** Token for the router (passed as `CLASP_TOKEN`) */
   token?: string
-  /** Enable auto-reconnect to router */
-  reconnect?: boolean
-  /** Serial device path (for DMX) */
+  /** Serial port (DMX) */
   serial?: string
-  /** ArtNet universe number */
+  /** Universe (Art-Net, DMX; for sACN the one universe received) */
   universe?: number
-  /** ArtNet subnet number */
+  /** Other protocol options, passed as `-o key=value` */
+  extra?: Record<string, unknown>
+  /** Docker image with the `clasp` CLI, for `toDockerCompose()` (default `clasp-cli`) */
+  image?: string
+  /** @deprecated Not supported by `clasp bridge`; ignored. Bridges use their protocol's namespace. */
+  namespace?: string
+  /** @deprecated Not supported by `clasp bridge`; ignored. */
+  reconnect?: boolean
+  /** @deprecated Not supported by `clasp bridge`; ignored. */
   subnet?: number
 }
 

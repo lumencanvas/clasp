@@ -2,6 +2,7 @@
 //!
 //! Start protocol servers, bridges, and manage CLASP signals from the command line.
 
+mod bridge;
 mod crypto;
 mod entity;
 mod identity;
@@ -60,15 +61,47 @@ enum Commands {
         port: u16,
     },
 
-    /// Start a protocol bridge
+    /// Run a protocol bridge connected to a CLASP router
     Bridge {
-        /// Bridge type (osc, midi, artnet, mqtt, websocket, http)
-        #[arg(short, long)]
+        /// Protocol: osc, midi, artnet, sacn, dmx, mqtt, websocket, http,
+        /// socketio
+        #[arg(short, long, env = "CLASP_BRIDGE_PROTOCOL")]
         bridge_type: String,
 
-        /// Configuration options (key=value pairs)
+        /// The protocol side's address: bind address, URL, broker, MIDI port
+        /// or serial port. Defaults per protocol where one makes sense.
+        #[arg(short, long, env = "CLASP_BRIDGE_ADDR")]
+        addr: Option<String>,
+
+        /// For OSC, MIDI and Art-Net: where to send output of the same
+        /// protocol. Without it OSC and Art-Net only receive and MIDI uses
+        /// the first output port.
+        #[arg(long, env = "CLASP_BRIDGE_OUTPUT")]
+        output: Option<String>,
+
+        /// CLASP router URL
+        #[arg(
+            short,
+            long,
+            env = "CLASP_ROUTER",
+            default_value = "ws://localhost:7330"
+        )]
+        router: String,
+
+        /// Token for the router, if it requires one
+        #[arg(long, env = "CLASP_TOKEN")]
+        token: Option<String>,
+
+        /// Protocol options as key=value, repeatable (for example
+        /// -o universe=1 -o interface=enttec-pro). Values that are JSON
+        /// (numbers, true, [1,2]) are taken as JSON.
         #[arg(short, long)]
         opt: Vec<String>,
+
+        /// Protocol options as one JSON object, for configuring by
+        /// environment. `-o` options override its keys.
+        #[arg(long, env = "CLASP_BRIDGE_OPTIONS", hide = true)]
+        options_json: Option<String>,
     },
 
     /// Start an OSC server
@@ -597,8 +630,8 @@ async fn main() -> Result<()> {
             server::run_server(&protocol, &bind, port, &mut shutdown_rx).await?;
         }
 
-        Commands::Bridge { bridge_type, opt } => {
-            run_bridge(&bridge_type, opt, &mut shutdown_rx).await?;
+        bridge @ Commands::Bridge { .. } => {
+            run_bridge(bridge, &mut shutdown_rx).await?;
         }
 
         Commands::Osc { port, bind } => {
@@ -979,53 +1012,53 @@ fn setup_logging(level: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-async fn run_bridge(
-    bridge_type: &str,
-    opts: Vec<String>,
-    shutdown_rx: &mut mpsc::Receiver<()>,
-) -> Result<()> {
+/// Run `clasp bridge`; `command` is the parsed `Commands::Bridge`.
+async fn run_bridge(command: Commands, shutdown_rx: &mut mpsc::Receiver<()>) -> Result<()> {
+    let Commands::Bridge {
+        bridge_type,
+        addr,
+        output,
+        router,
+        token,
+        opt,
+        options_json,
+    } = command
+    else {
+        unreachable!("run_bridge is given the bridge command");
+    };
+    let (bridge_type, router) = (bridge_type.as_str(), router.as_str());
+    let spec = bridge::spec(bridge_type, addr, output, options_json.as_deref(), &opt)?;
     println!(
-        "{} Starting {} bridge",
+        "{} Starting {} bridge on {} for {}",
         "CLASP".cyan().bold(),
-        bridge_type.green()
+        bridge_type.green(),
+        if spec.addr.is_empty() {
+            "(default)"
+        } else {
+            spec.addr.as_str()
+        },
+        router
     );
+    let made = clasp_bridge::create_bridge(spec)
+        .with_context(|| format!("creating the {} bridge", bridge_type))?;
 
-    // Parse options into a map
-    let _options: std::collections::HashMap<String, String> = opts
-        .iter()
-        .filter_map(|opt| {
-            let parts: Vec<&str> = opt.splitn(2, '=').collect();
-            if parts.len() == 2 {
-                Some((parts[0].to_string(), parts[1].to_string()))
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    match bridge_type {
-        "osc" => {
-            println!("  Use 'clasp osc' for OSC-specific options");
-        }
-        "mqtt" => {
-            println!("  Use 'clasp mqtt' for MQTT-specific options");
-        }
-        "websocket" | "ws" => {
-            println!("  Use 'clasp websocket' for WebSocket-specific options");
-        }
-        "http" => {
-            println!("  Use 'clasp http' for HTTP-specific options");
-        }
-        _ => {
-            println!("{}", format!("Unknown bridge type: {}", bridge_type).red());
-            return Ok(());
-        }
+    let mut builder =
+        clasp_client::Clasp::builder(router).name(&format!("clasp bridge {}", bridge_type));
+    if let Some(token) = token.as_deref() {
+        builder = builder.token(token);
     }
+    let client = builder
+        .connect()
+        .await
+        .with_context(|| format!("connecting to {}", router))?;
+    println!("{} Connected to {}", "OK".green().bold(), router);
 
-    // Wait for shutdown
-    shutdown_rx.recv().await;
+    bridge::forward(made, &client, async {
+        shutdown_rx.recv().await;
+    })
+    .await?;
+    client.close().await;
     println!("{}", "Bridge stopped".yellow());
-
     Ok(())
 }
 

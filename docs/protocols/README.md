@@ -6,7 +6,7 @@ order: 1
 
 # Protocol Bridges
 
-CLASP bridges 8 external protocols bidirectionally. Devices speaking OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, or WebSocket can participate in the same signal routing graph without modification. A lighting desk sending Art-Net, a synthesizer sending MIDI, and a web dashboard using WebSocket all share the same address space and see each other's state.
+CLASP bridges external protocols to its signals. Devices speaking OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, WebSocket or Socket.IO can participate in the same signal routing graph without modification. A lighting desk sending Art-Net, a synthesizer sending MIDI, and a web dashboard using WebSocket all share the same address space and see each other's state.
 
 ## How Bridging Works
 
@@ -16,7 +16,7 @@ A bridge sits between an external protocol and a CLASP router. It performs two t
 
 **Outbound**: the bridge subscribes to CLASP signals matching its namespace. When a signal arrives from the router, it translates it back into the external protocol's format and sends it to the external device.
 
-This bidirectional translation means any CLASP client can control an OSC synthesizer, any MQTT sensor can feed data to a web dashboard, and any Art-Net lighting fixture can be driven from a Python script -- all without those devices knowing CLASP exists.
+This bidirectional translation means any CLASP client can control an OSC synthesizer, any MQTT sensor can feed data to a web dashboard, and any Art-Net lighting fixture can be driven from a Python script, all without those devices knowing CLASP exists.
 
 ## Two Modes
 
@@ -24,14 +24,16 @@ Bridges run in one of two modes depending on your deployment needs.
 
 ### Standalone Bridge
 
-A standalone bridge is a separate process that connects to a CLASP router as a client. Use the `clasp <protocol>` CLI commands:
+A standalone bridge is a separate process that connects to a CLASP router as a client. Run one with `clasp bridge`, or add a connection in the Bridge app:
 
 ```bash
-clasp osc --listen 8000 --target ws://localhost:7330
-clasp midi --target ws://localhost:7330
-clasp mqtt --broker mqtt://localhost:1883 --target ws://localhost:7330
-clasp http --port 8080 --target ws://localhost:7330
+clasp bridge -b osc -a 0.0.0.0:8000 -r ws://localhost:7330
+clasp bridge -b midi -a "IAC Driver Bus 1" -r ws://localhost:7330
+clasp bridge -b mqtt -a localhost:1883 -r ws://localhost:7330
+clasp bridge -b http -a 0.0.0.0:8080 -r ws://localhost:7330
 ```
+
+See the [CLI reference](../reference/clasp-cli.md#clasp-bridge) for each protocol's address and options. (`clasp osc`, `clasp mqtt`, `clasp http` and `clasp websocket` only print what they receive; they do not connect to a router.)
 
 Standalone bridges can run on different machines from the router, making them suitable for distributed setups where protocol devices are on separate networks.
 
@@ -92,8 +94,9 @@ Each protocol's native message types map to CLASP signal types:
 | sACN | UDP multicast | [sACN Bridge](sacn.md) |
 | HTTP | TCP | [HTTP Bridge](http.md) |
 | WebSocket | TCP | [WebSocket Bridge](websocket.md) |
+| Socket.IO | TCP | none yet; see the [CLI reference](../reference/clasp-cli.md#clasp-bridge) |
 
-All bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`).
+All bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). `clasp bridge` and the Bridge app are built with all of them.
 
 ## Next Steps
 

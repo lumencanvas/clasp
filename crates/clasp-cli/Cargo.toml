@@ -16,7 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 clasp-core = { workspace = true }
-clasp-bridge = { workspace = true, features = ["osc", "midi", "artnet", "mqtt", "websocket", "http"] }
+clasp-bridge = { workspace = true, features = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http"] }
+clasp-client = { workspace = true }
 clasp-transport = { workspace = true, features = ["websocket", "udp", "quic"] }
 clasp-caps = { workspace = true, optional = true }
 clasp-registry = { workspace = true, optional = true }
@@ -58,6 +59,10 @@ bs58 = { workspace = true }
 # Utils
 ctrlc = "3.4"
 dirs = "5.0"
+
+[dev-dependencies]
+async-trait = { workspace = true }
+clasp-test-utils = { workspace = true }
 
 [features]
 default = ["caps", "registry"]

@@ -10,13 +10,13 @@ Bridge MQTT messages to CLASP. MQTT topics map to CLASP paths under the `/mqtt` 
 
 ## Quick Start
 
-**Standalone bridge** -- connects to an existing MQTT broker and forwards messages to a CLASP router:
+**Standalone bridge**: connects to an existing MQTT broker and forwards messages to a CLASP router:
 
 ```bash
-clasp mqtt --broker mqtt://localhost:1883 --target ws://localhost:7330
+clasp bridge -b mqtt -a localhost:1883 -r ws://localhost:7330
 ```
 
-**Embedded in relay** -- the relay itself becomes an MQTT broker:
+**Embedded in relay**: the relay itself becomes an MQTT broker:
 
 ```bash
 clasp-relay --mqtt-port 1883
@@ -46,28 +46,13 @@ MQTT wildcard subscriptions (`+` and `#`) are translated to CLASP glob patterns 
 | `sensors/+/temp` | `/mqtt/sensors/*/temp` |
 | `sensors/#` | `/mqtt/sensors/**` |
 
-To customize the namespace:
-
-```bash
-clasp mqtt --broker mqtt://localhost:1883 --namespace /iot --target ws://localhost:7330
-```
+The standalone bridge uses the `/mqtt` namespace; the relay's embedded broker takes `--mqtt-namespace`.
 
 ## Signal Type Mapping
 
-MQTT's retained flag determines the CLASP signal type:
+Every MQTT message becomes a SET (a Param): the latest value per topic is kept in CLASP state and given to late joiners, whether or not the message was retained. In the other direction, a value set under `/mqtt/` is published to the matching topic.
 
-| MQTT Message | CLASP Signal Type | Behavior |
-|---|---|---|
-| Retained message | Param | Stored in state, delivered to late joiners |
-| Non-retained message | Event | Fire-and-forget, not stored |
-
-MQTT QoS levels map to CLASP delivery guarantees:
-
-| MQTT QoS | CLASP QoS | Guarantee |
-|---|---|---|
-| QoS 0 | Fire | At most once, no acknowledgment |
-| QoS 1 | Confirm | At least once, acknowledged |
-| QoS 2 | Commit | Exactly once, two-phase |
+The standalone bridge's `qos` option is the QoS of its MQTT subscription and publishes, between the bridge and the broker. It does not change how CLASP delivers the value.
 
 ## Embedded Server Mode
 
@@ -120,15 +105,24 @@ CLASP: /mqtt/firmware/chunk  bytes(...)
 
 ## Configuration
 
-| Option | CLI Flag | Default | Description |
-|---|---|---|---|
-| Broker URL | `--broker` | -- | MQTT broker to connect to (standalone mode) |
-| Target router | `--target` | `ws://localhost:7330` | WebSocket URL of the CLASP router |
-| Namespace | `--namespace` | `/mqtt` | CLASP path prefix for bridged topics |
-| Client ID | `--client-id` | (auto) | MQTT client ID |
-| Username | `--username` | -- | MQTT broker username |
-| Password | `--password` | -- | MQTT broker password |
-| Subscribe | `--subscribe` | `#` | MQTT topic filter to subscribe to |
+With `clasp bridge -b mqtt`:
+
+| Flag or option | Default | Description |
+|---|---|---|
+| `-a`, `--addr` | `localhost:1883` | Broker as `host:port` |
+| `-o topics=` | `["#"]` | Topic filters to subscribe to, as a JSON list |
+| `-o username=`, `-o password=` | none | Broker credentials |
+| `-o client_id=` | `clasp-bridge-cli-{pid}` | MQTT client ID |
+| `-o qos=` | `0` | Subscription QoS (0 to 2) |
+| `-o keep_alive=` | `60` | Keep-alive in seconds |
+| `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
+| `--token` | `$CLASP_TOKEN` | Token for the router |
+
+```bash
+clasp bridge -b mqtt -a broker.local:1883 -o 'topics=["sensors/#"]' -o username=bridge -o password="$MQTT_PASSWORD"
+```
+
+The Bridge app's MQTT form sets the same options.
 
 ## Troubleshooting
 
@@ -137,7 +131,7 @@ CLASP: /mqtt/firmware/chunk  bytes(...)
 - Check that the broker allows connections from the bridge's IP address
 
 **Messages not appearing in CLASP**
-- Confirm the bridge's `--subscribe` filter matches the topics you expect
+- Confirm the bridge's `topics` filters match the topics you expect
 - Check the namespace: messages appear under `/mqtt/...` by default, not at the root
 
 **Retained messages not synced**
@@ -149,6 +143,5 @@ CLASP: /mqtt/firmware/chunk  bytes(...)
 
 ## Next Steps
 
-- [Art-Net Bridge](artnet.md) -- bridge DMX over Ethernet
-- [Protocol Bridges Overview](../protocols/README.md) -- all 8 protocol bridges
-- Bridge Configuration -- custom topic mappings and value transforms
+- [Art-Net Bridge](artnet.md): bridge DMX over Ethernet
+- [Protocol Bridges Overview](../protocols/README.md)

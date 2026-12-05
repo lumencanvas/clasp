@@ -354,15 +354,15 @@ client.bundle(vec![
 
 | Bridge | External Address | CLASP Address | Signal Mapping | CLI |
 |--------|-----------------|---------------|----------------|-----|
-| OSC | `/synth/volume` | `/osc/synth/volume` | message -> Param | `clasp osc --port 9000` |
-| MIDI | Ch 1, CC 74 | `/midi/ch/1/cc/74` | CC -> Param, Note -> Event | `clasp midi` |
-| MQTT | `sensors/temp` | `/mqtt/sensors/temp` | retained -> Param, non-retained -> Event | `clasp mqtt --host localhost` |
-| Art-Net | Universe 1, Ch 1 | `/artnet/1/1` | DMX frame -> Stream | `clasp artnet` |
-| DMX | Channel 100 | `/dmx/100` | channel -> Param | `clasp dmx` |
-| sACN | Universe 2, Ch 50 | `/sacn/2/50` | DMX frame -> Stream | `clasp sacn` |
-| HTTP | `PUT /api/lights/on` | `/lights/on` | GET->Get, PUT->Set, POST->Event | `clasp http --port 8080` |
-| WebSocket | JSON message | mapped address | JSON -> Param/Event | `clasp websocket` |
-| Socket.IO | event name | mapped address | event -> Event | via bridge config |
+| OSC | `/synth/volume` | `/osc/synth/volume` | message -> Param | `clasp bridge -b osc -a 0.0.0.0:9000` |
+| MIDI | Ch 0, CC 74 | `/midi/default/ch/0/cc/74` | CC, bend -> Param; note, program -> Event | `clasp bridge -b midi` |
+| MQTT | `sensors/temp` | `/mqtt/sensors/temp` | message -> Param | `clasp bridge -b mqtt -a localhost:1883` |
+| Art-Net | Universe 1, Ch 1 | `/artnet/1/1` | changed channel -> Param (0-255) | `clasp bridge -b artnet` |
+| DMX (USB, output) | Universe 0, Ch 100 | `/dmx/0/100` | Param -> channel | `clasp bridge -b dmx -a PORT -o interface=enttec-pro` |
+| sACN | Universe 2, Ch 50 | `/sacn/2/50` | channel -> Param (0-255) | `clasp bridge -b sacn -o 'universes=[2]'` |
+| HTTP | `PUT /api/lights/on` | `/http/lights/on` | GET -> cached value, PUT -> Set, POST -> Event | `clasp bridge -b http -a 0.0.0.0:3000` |
+| WebSocket | `{"address","value"}` | the given address | JSON -> Param | `clasp bridge -b websocket -a 0.0.0.0:8080` |
+| Socket.IO | event name | `/socketio/...` | event -> Event | `clasp bridge -b socketio -a URL` |
 
 Namespace prefix is configurable (e.g., `--osc-namespace /osc`).
 
