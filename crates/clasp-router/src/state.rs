@@ -162,8 +162,22 @@ impl RouterState {
         self.journal.as_ref()
     }
 
-    /// Register signals from an ANNOUNCE message
-    pub fn register_signals(&self, signals: Vec<SignalDefinition>) {
+    /// Register signals from an ANNOUNCE message, all or none. Returns
+    /// false, registering nothing, when the addresses not yet registered
+    /// among them would take the registry past `max_signals`. Replacing a
+    /// definition already held is always accepted.
+    #[must_use = "a false return means nothing was registered"]
+    pub fn register_signals(&self, signals: Vec<SignalDefinition>) -> bool {
+        if let Some(max) = self.config.max_signals {
+            let new: std::collections::HashSet<&str> = signals
+                .iter()
+                .map(|signal| signal.address.as_str())
+                .filter(|address| !self.signals.contains_key(*address))
+                .collect();
+            if self.signals.len() + new.len() > max {
+                return false;
+            }
+        }
         let now = Instant::now();
         for signal in signals {
             let address = signal.address.clone();
@@ -176,6 +190,7 @@ impl RouterState {
                 },
             );
         }
+        true
     }
 
     /// Query signals matching a pattern
@@ -686,11 +701,48 @@ mod tests {
             },
         ];
 
-        state.register_signals(signals);
+        assert!(state.register_signals(signals));
         assert_eq!(state.signal_count(), 2);
 
         let queried = state.query_signals("/test/**");
         assert_eq!(queried.len(), 2);
+    }
+
+    /// The registry holds at most `max_signals` addresses. An announcement
+    /// that would add more is refused whole; replacing what is held is not.
+    #[test]
+    fn announced_signals_stop_at_max_signals() {
+        let state = RouterState::with_config(RouterStateConfig {
+            param_config: StateStoreConfig::unlimited(),
+            signal_ttl: None,
+            max_signals: Some(2),
+        });
+        let signal = |address: &str, datatype: &str| SignalDefinition {
+            address: address.to_string(),
+            signal_type: clasp_core::SignalType::Param,
+            datatype: Some(datatype.to_string()),
+            access: None,
+            meta: None,
+        };
+        let datatype = |address: &str| {
+            state
+                .query_signals(address)
+                .first()
+                .and_then(|s| s.datatype.clone())
+        };
+
+        assert!(state.register_signals(vec![signal("/a", "float"), signal("/b", "float")]));
+        assert!(!state.register_signals(vec![signal("/c", "float")]));
+        assert!(!state.register_signals(vec![signal("/a", "int"), signal("/c", "int")]));
+        assert_eq!(
+            datatype("/a").as_deref(),
+            Some("float"),
+            "none of it registered"
+        );
+        assert!(state.register_signals(vec![signal("/a", "int"), signal("/a", "bool")]));
+        assert_eq!(datatype("/a").as_deref(), Some("bool"));
+        assert_eq!(state.signal_count(), 2);
+        assert!(state.query_signals("/c").is_empty());
     }
 
     #[test]
@@ -712,7 +764,7 @@ mod tests {
             meta: None,
         }];
 
-        state.register_signals(signals);
+        assert!(state.register_signals(signals));
         assert_eq!(state.signal_count(), 1);
 
         // Immediate cleanup should remove nothing
@@ -757,7 +809,7 @@ mod tests {
             access: None,
             meta: None,
         }];
-        state.register_signals(signals);
+        assert!(state.register_signals(signals));
 
         assert_eq!(state.len(), 1);
         assert_eq!(state.signal_count(), 1);

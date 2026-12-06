@@ -50,7 +50,7 @@ Bit 2-0:  Encoding version (0=MessagePack legacy, 1+=binary)
 |------|------|-----------|-------------|-------------|
 | `0x01` | Hello | C -> S | Fire | Connection initiation |
 | `0x02` | Welcome | S -> C | Fire | Connection accepted |
-| `0x03` | Announce | S -> C | Fire | Signal namespace advertisement |
+| `0x03` | Announce | C -> S | Fire | Signal definitions a client offers ([Announce and Query](#announce-0x03-and-query-0x60)) |
 | `0x04` | FederationSync | S <-> S | Confirm | Router-to-router federation sync |
 | `0x10` | Subscribe | C -> S | Confirm | Subscribe to address pattern |
 | `0x11` | Unsubscribe | C -> S | Confirm | Cancel subscription |
@@ -291,6 +291,19 @@ An ACK that ends a resumable subscription's catch-up carries the subscription's 
 [seq:u64]             (position in the router's event log)
 [publish body]        (a PUBLISH without its 0x20 type byte)
 ```
+
+### Announce (0x03) and Query (0x60)
+
+A client sends ANNOUNCE to describe the signals it offers: for each one an address, a signal type and optional metadata (datatype, unit, range, default). The router keeps the definitions and acknowledges with an ACK whose address is the announcement's namespace. Announcing an address again replaces its definition. A definition is dropped once it has not been announced for the router's signal TTL (an hour by default on the relay, `--signal-ttl`).
+
+QUERY asks for the definitions whose address matches a pattern; the router answers with RESULT.
+
+When the router requires tokens:
+
+- Each signal of an ANNOUNCE needs a `write` or `admin` scope that allows its signal type at its address, as a SET or PUBLISH of that signal would. If one is missing, the router answers ERROR 301 naming that address and registers none of the announcement.
+- RESULT holds only definitions at addresses a `read` or `admin` scope of the token covers.
+
+The router holds at most a fixed number of definitions (10,000 by default, 100,000 on the relay; no limit with `--no-ttl`). An ANNOUNCE that would add new addresses past that limit gets ERROR 429 and registers nothing; replacing definitions already held is always accepted.
 
 ### String Encoding
 

@@ -3,12 +3,10 @@
 //! Lightweight handlers for protocol housekeeping: heartbeat, signal discovery,
 //! journal replay, signal announcement, and clock synchronization.
 
-use clasp_core::{codec, AckMessage, Message};
+use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode};
 #[cfg(feature = "journal")]
-use clasp_core::{ErrorMessage, PublishMessage, SecurityMode, SetMessage};
-use tracing::debug;
-#[cfg(feature = "journal")]
-use tracing::warn;
+use clasp_core::{PublishMessage, SetMessage};
+use tracing::{debug, warn};
 
 use super::{HandlerContext, MessageResult};
 
@@ -18,11 +16,17 @@ pub(crate) async fn handle_ping(_ctx: &HandlerContext<'_>) -> Option<MessageResu
     Some(MessageResult::Send(bytes))
 }
 
+/// Answer with the announced signals matching the pattern. With tokens, only
+/// those at addresses a read or admin scope covers.
 pub(crate) async fn handle_query(
     query: &clasp_core::QueryMessage,
     ctx: &HandlerContext<'_>,
 ) -> Option<MessageResult> {
-    let signals = ctx.state.query_signals(&query.pattern);
+    let mut signals = ctx.state.query_signals(&query.pattern);
+    if ctx.security_mode == SecurityMode::Authenticated {
+        let session = ctx.session.as_ref()?;
+        signals.retain(|signal| session.has_strict_read_scope(&signal.address));
+    }
     let result = Message::Result(clasp_core::ResultMessage { signals });
     let bytes = codec::encode(&result).ok()?;
     Some(MessageResult::Send(bytes))
@@ -118,11 +122,34 @@ pub(crate) async fn handle_replay(
     Some(MessageResult::None)
 }
 
+/// Keep the announced signal definitions for QUERY, all or none. With
+/// tokens, each signal needs a scope that may write it, as a SET or PUBLISH
+/// of that signal would.
 pub(crate) async fn handle_announce(
     announce: &clasp_core::AnnounceMessage,
     ctx: &HandlerContext<'_>,
 ) -> Option<MessageResult> {
-    ctx.state.register_signals(announce.signals.clone());
+    if ctx.security_mode == SecurityMode::Authenticated {
+        let session = ctx.session.as_ref()?;
+        if let Some(signal) = announce
+            .signals
+            .iter()
+            .find(|signal| !session.has_write_scope(&signal.address, signal.signal_type))
+        {
+            warn!(
+                "Session {} denied ANNOUNCE of {} - insufficient scope",
+                session.id, signal.address
+            );
+            return error(301, "Insufficient scope for announce", &signal.address);
+        }
+    }
+    if !ctx.state.register_signals(announce.signals.clone()) {
+        warn!(
+            "Signal registry full, ANNOUNCE of {} refused",
+            announce.namespace
+        );
+        return error(429, "Signal registry full", &announce.namespace);
+    }
     debug!(
         "Registered {} signals in namespace {}",
         announce.signals.len(),
@@ -136,6 +163,17 @@ pub(crate) async fn handle_announce(
         correlation_id: None,
     });
     let bytes = codec::encode(&ack).ok()?;
+    Some(MessageResult::Send(bytes))
+}
+
+fn error(code: u16, message: &str, address: &str) -> Option<MessageResult> {
+    let error = Message::Error(ErrorMessage {
+        code,
+        message: message.to_string(),
+        address: Some(address.to_string()),
+        correlation_id: None,
+    });
+    let bytes = codec::encode(&error).ok()?;
     Some(MessageResult::Send(bytes))
 }
 

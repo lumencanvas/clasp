@@ -4497,6 +4497,130 @@ mod session_lifecycle_tests {
         assert!(eventually(|| router.subscriptions.len() == 1).await);
     }
 
+    fn signal(address: &str, signal_type: clasp_core::SignalType) -> clasp_core::SignalDefinition {
+        clasp_core::SignalDefinition {
+            address: address.to_string(),
+            signal_type,
+            datatype: None,
+            access: None,
+            meta: None,
+        }
+    }
+
+    fn announce(signals: Vec<clasp_core::SignalDefinition>) -> Message {
+        Message::Announce(clasp_core::AnnounceMessage {
+            namespace: "/ns".to_string(),
+            signals,
+            meta: None,
+        })
+    }
+
+    fn acks(peer: &Peer) -> usize {
+        peer.sent
+            .lock()
+            .iter()
+            .filter(|m| matches!(m, Message::Ack(_)))
+            .count()
+    }
+
+    /// Each announced signal needs a scope that may write it, signal type
+    /// included; one without refuses the whole announcement.
+    #[tokio::test]
+    async fn an_announcement_needs_a_write_scope_for_each_signal() {
+        use clasp_core::SignalType;
+        let router = authenticated_router(&[(TOKEN_A, "write[param]:/mine/**,read:/**", None)]);
+        let peer = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+        let refused_at = |address: &str| {
+            peer.sent.lock().iter().any(|m| {
+                matches!(m, Message::Error(e) if e.code == 301 && e.address.as_deref() == Some(address))
+            })
+        };
+
+        peer.send(announce(vec![
+            signal("/mine/level", SignalType::Param),
+            signal("/mine/hit", SignalType::Event),
+        ]))
+        .await;
+        assert!(eventually(|| refused_at("/mine/hit")).await);
+        assert_eq!(router.state.signal_count(), 0, "none of it registered");
+
+        peer.send(announce(vec![signal("/theirs/level", SignalType::Param)]))
+            .await;
+        assert!(eventually(|| refused_at("/theirs/level")).await);
+
+        peer.send(announce(vec![signal("/mine/level", SignalType::Param)]))
+            .await;
+        assert!(eventually(|| acks(&peer) == 1).await);
+        assert_eq!(router.state.signal_count(), 1);
+    }
+
+    /// QUERY answers with the announced signals the token may read only.
+    #[tokio::test]
+    async fn a_query_returns_only_signals_the_token_may_read() {
+        use clasp_core::SignalType;
+        let router = authenticated_router(&[
+            (TOKEN_A, "read:/public/**", None),
+            (TOKEN_B, "admin:/**", None),
+        ]);
+        assert!(router.state.register_signals(vec![
+            signal("/public/level", SignalType::Param),
+            signal("/secret/level", SignalType::Param),
+        ]));
+        let addresses = |peer: &Peer| {
+            peer.sent.lock().iter().rev().find_map(|m| match m {
+                Message::Result(r) => {
+                    let mut found: Vec<String> =
+                        r.signals.iter().map(|s| s.address.clone()).collect();
+                    found.sort();
+                    Some(found)
+                }
+                _ => None,
+            })
+        };
+        let query = Message::Query(clasp_core::QueryMessage {
+            pattern: "/**".to_string(),
+        });
+
+        let reader = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+        reader.send(query.clone()).await;
+        assert!(eventually(|| addresses(&reader).is_some()).await);
+        assert_eq!(addresses(&reader).unwrap(), vec!["/public/level"]);
+
+        let admin = Peer::connect_with_token(&router, Some(TOKEN_B.to_string())).await;
+        admin.send(query).await;
+        assert!(eventually(|| addresses(&admin).is_some()).await);
+        assert_eq!(
+            addresses(&admin).unwrap(),
+            vec!["/public/level", "/secret/level"]
+        );
+    }
+
+    /// An announcement past the registry's limit gets ERROR 429.
+    #[tokio::test]
+    async fn an_announcement_past_the_signal_limit_is_refused() {
+        use clasp_core::SignalType;
+        let router = Router::new(RouterConfig {
+            state_config: crate::state::RouterStateConfig {
+                max_signals: Some(1),
+                ..Default::default()
+            },
+            ..RouterConfig::default()
+        });
+        let peer = Peer::connect(&router).await;
+
+        peer.send(announce(vec![
+            signal("/a", SignalType::Param),
+            signal("/b", SignalType::Param),
+        ]))
+        .await;
+        assert!(eventually(|| last_error(&peer) == Some(429)).await);
+        assert_eq!(router.state.signal_count(), 0);
+
+        peer.send(announce(vec![signal("/a", SignalType::Param)]))
+            .await;
+        assert!(eventually(|| acks(&peer) == 1).await);
+    }
+
     /// The snapshot that follows WELCOME holds only what the token may read,
     /// by the rule SUBSCRIBE applies: a read or admin scope, not a write
     /// scope. It used to hold every parameter on the router.
