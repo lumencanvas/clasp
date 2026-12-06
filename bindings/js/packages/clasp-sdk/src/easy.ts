@@ -117,9 +117,22 @@ export class EasyClient {
     this.client.set(address, value)
   }
 
-  /** Get current value (from cache or server). */
+  /**
+   * Get current value (from cache or server). Rejects with "No value at ..."
+   * for an address with no value (routers 5.0 and later), or "Timeout" from
+   * older routers.
+   */
   async get(address: string): Promise<Value> {
     return this.client.get(address)
+  }
+
+  /**
+   * Get current value, or undefined if the router says the address has no
+   * value. Older routers do not answer for such an address, so against them
+   * this rejects with "Timeout" after 5 s.
+   */
+  async getOptional(address: string): Promise<Value | undefined> {
+    return this.client.getOptional(address)
   }
 
   /**

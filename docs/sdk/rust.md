@@ -83,6 +83,10 @@ client.set("/lights/color", Value::from_json(r#"{"r":255,"g":100,"b":0}"#)?).awa
 let brightness = client.get("/lights/brightness").await?;
 println!("Brightness: {:?}", brightness);
 
+// None if the router says nothing is set there. A 5.0 router answers at
+// once; an older one does not answer, and this fails with Timeout after 5 s.
+let maybe = client.get_optional("/lights/unset").await?;
+
 // Read from local cache (no network call)
 if let Some(cached) = client.cached("/lights/brightness") {
     println!("Cached: {:?}", cached);

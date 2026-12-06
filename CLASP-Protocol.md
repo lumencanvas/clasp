@@ -644,6 +644,8 @@ Nodes advertise their signals:
 }
 ```
 
+An address with no value gets no reply unless the client's HELLO listed the `notfound` feature; then the router answers with ERROR 201 (`AddressNotFound`) carrying the address, and the client fails that GET at once instead of waiting out its timeout.
+
 ### SNAPSHOT (Response to GET or on connect)
 ```javascript
 {

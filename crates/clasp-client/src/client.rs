@@ -1,6 +1,7 @@
 //! Main Clasp client implementation
 
 use bytes::Bytes;
+use clasp_core::error::ErrorCode;
 use clasp_core::{
     codec, time::ClockSync, BundleMessage, ErrorMessage, GesturePhase, GetMessage, HelloMessage,
     Message, PublishMessage, SetMessage, SignalDefinition, SignalType, SubscribeMessage,
@@ -15,6 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, Notify};
+
+/// The HELLO feature that asks the router for ERROR 201 on a GET miss.
+const NOT_FOUND_FEATURE: &str = "notfound";
 use tracing::{debug, error, info, warn};
 
 use crate::builder::ClaspBuilder;
@@ -97,7 +101,7 @@ pub struct Clasp {
     clock: RwLock<ClockSync>,
 
     /// Pending get requests
-    pending_gets: Arc<DashMap<String, oneshot::Sender<Value>>>,
+    pending_gets: Arc<DashMap<String, oneshot::Sender<Option<Value>>>>,
 
     /// Announced signals (from server)
     signals: Arc<DashMap<String, SignalDefinition>>,
@@ -213,7 +217,7 @@ impl Clasp {
         let hello = Message::Hello(HelloMessage {
             version: PROTOCOL_VERSION,
             name: self.name.clone(),
-            features: self.features.clone(),
+            features: self.hello_features(),
             capabilities: None,
             token: self.token.clone(),
         });
@@ -459,7 +463,7 @@ impl Clasp {
         let hello = Message::Hello(HelloMessage {
             version: PROTOCOL_VERSION,
             name: self.name.clone(),
-            features: self.features.clone(),
+            features: self.hello_features(),
             capabilities: None,
             token: self.token.clone(),
         });
@@ -798,11 +802,39 @@ impl Clasp {
         self.send_message(&msg).await
     }
 
-    /// Get current value (cached or request)
+    /// The features this client's HELLO lists: the configured ones plus
+    /// `notfound`, which asks the router to answer a GET for an address with
+    /// no value instead of leaving it to time out. A router that does not
+    /// know the feature ignores it.
+    fn hello_features(&self) -> Vec<String> {
+        let mut features = self.features.clone();
+        if !features.iter().any(|f| f == NOT_FOUND_FEATURE) {
+            features.push(NOT_FOUND_FEATURE.to_string());
+        }
+        features
+    }
+
+    /// Get current value (cached or request).
+    ///
+    /// An address with no value fails at once with
+    /// `ClientError::Other("no value at ...")` on a router that supports it
+    /// (5.0 and later); an older router does not answer, and the call fails
+    /// with [`ClientError::Timeout`] after 5 s. Use
+    /// [`get_optional`](Self::get_optional) to tell the two apart.
     pub async fn get(&self, address: &str) -> Result<Value> {
+        self.get_optional(address)
+            .await?
+            .ok_or_else(|| ClientError::Other(format!("no value at {}", address)))
+    }
+
+    /// Get current value (cached or request), or `None` if the router says
+    /// the address has no value (or none this client may see). Routers older
+    /// than 5.0 do not answer for such an address, so against them this
+    /// fails with [`ClientError::Timeout`] after 5 s instead.
+    pub async fn get_optional(&self, address: &str) -> Result<Option<Value>> {
         // Check cache first
         if let Some(value) = self.params.get(address) {
-            return Ok(value.clone());
+            return Ok(Some(value.clone()));
         }
 
         // Request from server
@@ -1140,7 +1172,7 @@ fn handle_message(
     msg: &Message,
     params: &Arc<DashMap<String, Value>>,
     subscriptions: &Arc<Subscriptions>,
-    pending_gets: &Arc<DashMap<String, oneshot::Sender<Value>>>,
+    pending_gets: &Arc<DashMap<String, oneshot::Sender<Option<Value>>>>,
     signals: &Arc<DashMap<String, SignalDefinition>>,
     last_error: &Arc<RwLock<Option<ErrorMessage>>>,
 ) {
@@ -1164,7 +1196,7 @@ fn handle_message(
 
                 // Complete pending gets
                 if let Some((_, tx)) = pending_gets.remove(&param.address) {
-                    let _ = tx.send(param.value.clone());
+                    let _ = tx.send(Some(param.value.clone()));
                 }
 
                 // Notify subscribers
@@ -1219,6 +1251,21 @@ fn handle_message(
             subscriptions
                 .logged_high
                 .fetch_max(logged.seq, Ordering::SeqCst);
+        }
+
+        // A router that knows the `notfound` feature answers a GET for an
+        // address with no value with ERROR 201. It is the reply to that GET,
+        // not a failure, so it fails only that GET and is not logged.
+        Message::Error(error)
+            if error.code == ErrorCode::AddressNotFound as u16 && error.address.is_some() =>
+        {
+            let address = error.address.as_deref().unwrap_or_default();
+            match pending_gets.remove(address) {
+                Some((_, tx)) => {
+                    let _ = tx.send(None);
+                }
+                None => debug!("No value at {} (its GET already ended)", address),
+            }
         }
 
         Message::Error(error) => {
@@ -1324,7 +1371,7 @@ mod tests {
     struct Harness {
         subscriptions: Arc<Subscriptions>,
         params: Arc<DashMap<String, Value>>,
-        pending_gets: Arc<DashMap<String, oneshot::Sender<Value>>>,
+        pending_gets: Arc<DashMap<String, oneshot::Sender<Option<Value>>>>,
         signals: Arc<DashMap<String, SignalDefinition>>,
         last_error: Arc<RwLock<Option<ErrorMessage>>>,
         seen: Arc<Mutex<Vec<(u32, String)>>>,

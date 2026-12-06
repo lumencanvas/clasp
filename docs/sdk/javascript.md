@@ -55,6 +55,11 @@ client.set('/lights/color', { r: 255, g: 100, b: 0 });
 const brightness = await client.get('/lights/brightness');
 console.log(brightness); // 0.8
 
+// undefined if the router says nothing is set there (get() rejects instead).
+// A 5.0 router answers at once; an older one does not answer, and both
+// reject with "Timeout" after 5 s.
+const maybe = await client.getOptional('/lights/unset');
+
 // Read from local cache (no network call, returns undefined if not cached)
 const cached = client.cached('/lights/brightness');
 ```

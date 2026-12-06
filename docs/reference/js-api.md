@@ -68,7 +68,8 @@ The main client class. All state operations, subscriptions, and signal methods a
 | Method                             | Returns           | Description                                              |
 |------------------------------------|-------------------|----------------------------------------------------------|
 | `set(address: string, value: Value, options?: SetOptions)` | `void`          | Set a parameter value on the router                      |
-| `get(address: string)`             | `Promise<Value>`  | Request the current value from the router (round-trip)   |
+| `get(address: string)`             | `Promise<Value>`  | Request the current value from the router (round-trip). An address with no value rejects at once with "No value at ..." on a 5.0 router, or with "Timeout" after 5 s on an older one |
+| `getOptional(address: string)`     | `Promise<Value \| undefined>` | As `get`, but resolves `undefined` when the router says the address has no value |
 | `cached(address: string)`         | `Value \| undefined` | Return the locally cached value, or `undefined` if not yet received |
 
 ### SetOptions

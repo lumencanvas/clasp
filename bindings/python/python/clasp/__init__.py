@@ -25,7 +25,14 @@ Example:
 __version__ = "3.0.1"
 __author__ = "LumenCanvas"
 
-from .client import Clasp, ClaspBuilder, ResumableSubscription, RESUME_FROM_PRESENT
+from .client import (
+    Clasp,
+    ClaspBuilder,
+    ClaspError,
+    NotFoundError,
+    ResumableSubscription,
+    RESUME_FROM_PRESENT,
+)
 from .types import (
     Value,
     SignalType,
@@ -39,6 +46,8 @@ from .types import (
 __all__ = [
     "Clasp",
     "ClaspBuilder",
+    "ClaspError",
+    "NotFoundError",
     "ResumableSubscription",
     "RESUME_FROM_PRESENT",
     "Value",

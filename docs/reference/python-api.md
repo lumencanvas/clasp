@@ -85,7 +85,7 @@ client = Clasp(
 | Method                                        | Returns          | Description                                             |
 |-----------------------------------------------|------------------|---------------------------------------------------------|
 | `set(address: str, value: Value, *, ttl: Optional[int] = None, absolute: bool = False)` | `None` | Set a parameter value on the router |
-| `get(address: str, timeout: float = 5.0)`     | `Awaitable[Value]`| Request the current value from the router (round-trip) |
+| `get(address: str, timeout: float = 5.0)`     | `Awaitable[Value]`| Request the current value from the router (round-trip). An address with no value raises `NotFoundError` (a `ClaspError`) at once on a 5.0 router, or `ClaspError("Get timeout")` after `timeout` on an older one |
 | `cached(address: str)`                        | `Value \| None`  | Return the locally cached value, or `None`              |
 
 **TTL keyword arguments** for `set()`:

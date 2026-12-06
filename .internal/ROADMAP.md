@@ -16,10 +16,10 @@ Small fixes found along the way, each with a test:
 3. DONE fde41b6: `DEFRA.md` and `docs/defra/state-store.md` describe the state store as built.
 4. DONE fde41b6: stale poll-sync paragraph in `SCALING-PLAN.md`.
 
-Needs a decision before building:
+Decided 2026-12-05:
 
-5. GET on an address with no value sends no reply, so the client waits out its 5 s timeout. Options: reply with an empty SNAPSHOT, or an ERROR 201 `AddressNotFound`. Wire-visible.
-6. Session resume token (HELLO carries a token, a reconnect keeps its session id). Event replay already covers missed events; this would cover identity (P2P peers, presence). Wire change.
+5. DONE: GET on an address with no value. A client opts in with the HELLO feature `notfound` (bit 0x01, free in 4.5 and ignored by 4.5 routers); the router then answers a miss with ERROR 201 carrying the address, and the client fails that GET at once. Clients that do not opt in get no reply, as from 4.5, so no existing client sees a new ERROR (they log every ERROR: console.error, warn, print). Rejected: an empty SNAPSHOT, because it carries no address and the router already sends an empty SNAPSHOT after WELCOME, so a client could not tell which GET it answers. The 5.0 Rust, JS and Python clients opt in; new `get_optional` (Rust), `getOptional` (JS core and SDK), `NotFoundError` (Python). All four pairings of 4.5.0 and 5.0 client and router pass the compat scenario.
+6. DEFERRED, not on this branch: session resume token. Event replay already restores missed events. Keeping a session id across reconnects is an identity feature: it needs a design for binding the resume token to the auth token, expiry, presence ownership in a cluster (the newest registration currently wins), and what a stolen token allows (taking over a P2P identity). Build it when a user needs stable P2P identity across reconnects, with a written design first.
 
 Larger follow-ups, can ship after the branch merges:
 
@@ -27,7 +27,7 @@ Larger follow-ups, can ship after the branch merges:
 8. Cross-pod late-joiner state for in-memory clusters (today a pod's snapshot holds only what its own clients were subscribed to).
 9. Rules engine, MQTT and OSC adapters across pods (pod-local today).
 10. DONE: per-pod cap on distinct bus subjects (`--max-bus-subjects`, `Router::with_bus_subject_limit`, default unlimited).
-11. Delivery-time scope recheck (Phase 5 item c): only needed if scopes ever change within a session; today a scope change closes the session.
+11. CLOSED (decided 2026-12-05): delivery-time scope recheck. Scopes never change within a session: a token whose scopes change closes the session at the next recheck (error 301), and the client reconnects with the new scopes. Reopen only if scopes become mutable in place.
 12. DONE: `max_subscriptions_per_session` is read (relay `--max-subscriptions`, default 1000), and `max_sessions = 0` means unlimited. Also fixed: MQTT UNSUBSCRIBE removed nothing.
 13. DONE: an event too large for a LOGGED frame (within 8 bytes of the frame limit) is delivered unlogged. In a cluster it used to reach no one.
 
@@ -44,11 +44,11 @@ Built 2026-12-04 (5634ac6, cb89776):
 3. DONE the service reports its protocols in `ready`; the app greys out and refuses the others.
 4. DONE DMX docs page rewritten.
 
+Fixed 2026-12-05: the app now sends the MIDI inputPort, the sACN universes, priority, source name, multicast, bind and destinations, and the Art-Net host and port (connections saved with the older single universe, bind or device fields run as before). Still not sent: namespaces and Art-Net subnet (the factory has no option for them); MIDI output ignores the device segment. (MQTT bridge TLS: DONE 2026-12-05, mqtts:// plus tls_ca option.)
+
 Left:
 
 5. Hardware check before release, on an ENTTEC DMX USB Pro and an Open DMX / FTDI cable: fixtures respond, the Open DMX break is long enough (the serial break mapping cannot be tested on a pty), unplug and replug recovers. Windows: port listing and 250000 baud on the FTDI driver.
-FIXED 2026-12-05: the app now sends the MIDI inputPort, the sACN universes, priority, source name, multicast, bind and destinations, and the Art-Net host and port (connections saved with the older single universe, bind or device fields run as before). Still not sent: namespaces and Art-Net subnet (the factory has no option for them); MIDI output ignores the device segment. (MQTT bridge TLS: DONE 2026-12-05, mqtts:// plus tls_ca option.)
-
 6. A CI run of the release workflow's build matrix (macOS x64/arm64, Linux, Windows) to confirm sACN, serialport and Socket.IO build on every target.
 7. Ship it in the next CLASP release (below).
 
@@ -75,9 +75,10 @@ Behavior changes to put in the release notes:
 - Bridge app: sACN, Art-Net and MIDI connections now run with what their forms hold (universe list, priority, source name, listen host and port, MIDI input). A saved connection whose form values were ignored before (for example sACN universes 5, which ran on universe 1) now uses them.
 - Bridge factory: an option of the wrong type fails the create with an error naming it (4.5 silently used the default). MQTT TLS schemes (mqtts://, ssl://, tls://) connect over TLS (4.5 `clasp bridge -b mqtt` did not run an MQTT bridge at all); ws:// and wss:// are an error. Art-Net and DMX floats round instead of truncating.
 - Bridge app: a failed start shows the error instead of "running".
+- GET on an address with no value: 5.0 clients fail it at once (Rust `get()` returns `ClientError::Other("no value at ...")`, JS rejects "No value at ...", Python raises `NotFoundError`) instead of timing out after 5 s, when the router is 5.0. Code that caught the timeout still catches this. Against a 4.5 router nothing changes. Wire addition: HELLO feature bit 0x01 `notfound`, and ERROR 201 sent only to clients that set it.
+- clasp-core's `test_v3_benchmark_set_encoding` is an ignored benchmark now (it failed on busy machines).
 
 Also:
 
-- A Docker image that can carry the cluster crates (today it builds against crates.io 4.5).
-- A Docker image with the `clasp` CLI: the SDK's `BridgeCommand.toDockerCompose()` defaults to an image named `clasp-cli`, which is not published.
+- DONE ee05475: the repo-root `Dockerfile` builds the relay (default target, carries the cluster crates) and the `clasp` CLI (`--target cli`) from the checkout. Publishing a `clasp-cli` image, the name the SDK's `BridgeCommand.toDockerCompose()` defaults to, is part of the release.
 - DO marketplace deploy button uses a private snapshot ID.

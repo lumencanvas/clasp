@@ -61,6 +61,11 @@ import {
 } from './types';
 import { ClaspBuilder } from './builder';
 
+/** The HELLO feature that asks the router for ERROR 201 on a GET miss. */
+const NOT_FOUND_FEATURE = 'notfound';
+/** ERROR code for an address with no value. */
+const ADDRESS_NOT_FOUND = 201;
+
 /**
  * Pattern matching for subscriptions
  */
@@ -122,7 +127,8 @@ export class Clasp {
   private loggedHigh = 0;
   private nextSubId = 1;
   private serverTimeOffset = 0;
-  private pendingGets = new Map<string, (value: Value) => void>();
+  /** GETs waiting for the router, by address: a value, or undefined for none. */
+  private pendingGets = new Map<string, (value: Value | undefined) => void>();
   private signals = new Map<string, SignalDefinition>();
   private lastError: ErrorMessage | null = null;
   private reconnectAttempts = 0;
@@ -397,9 +403,26 @@ export class Clasp {
   }
 
   /**
-   * Get current value (from cache or server)
+   * Get current value (from cache or server).
+   *
+   * An address with no value rejects at once with "No value at ..." on a
+   * router that supports it (5.0 and later); an older router does not
+   * answer, and the promise rejects with "Timeout" after 5 s. Use
+   * {@link getOptional} to tell the two apart.
    */
   async get(address: string): Promise<Value> {
+    const value = await this.getOptional(address);
+    if (value === undefined) throw new Error(`No value at ${address}`);
+    return value;
+  }
+
+  /**
+   * Get current value (from cache or server), or undefined if the router
+   * says the address has no value (or none this client may see). Routers
+   * older than 5.0 do not answer for such an address, so against them this
+   * rejects with "Timeout" after 5 s instead.
+   */
+  async getOptional(address: string): Promise<Value | undefined> {
     // Check cache first
     if (this.params.has(address)) {
       return this.params.get(address)!;
@@ -760,11 +783,17 @@ export class Clasp {
   }
 
   private sendHello(): void {
+    // `notfound` asks the router to answer a GET for an address with no value
+    // instead of leaving it to time out; a router that does not know the
+    // feature ignores it.
+    const features = this.options.features!.includes(NOT_FOUND_FEATURE)
+      ? this.options.features!
+      : [...this.options.features!, NOT_FOUND_FEATURE];
     const hello: HelloMessage = {
       type: 'HELLO',
       version: PROTOCOL_VERSION,
       name: this.options.name!,
-      features: this.options.features!,
+      features,
       token: this.options.token,
     };
     this.send(hello);
@@ -859,6 +888,17 @@ export class Clasp {
 
       case 'ERROR': {
         const error = message as ErrorMessage;
+        // A router that knows the `notfound` feature answers a GET for an
+        // address with no value with ERROR 201. It is the reply to that GET,
+        // not a failure, so it settles only that GET and is not logged.
+        if (error.code === ADDRESS_NOT_FOUND && error.address !== undefined) {
+          const resolver = this.pendingGets.get(error.address);
+          if (resolver) {
+            this.pendingGets.delete(error.address);
+            resolver(undefined);
+          }
+          break;
+        }
         console.error(`CLASP error ${error.code}: ${error.message}`, error.address ? `(address: ${error.address})` : '');
         this.lastError = error;
         break;

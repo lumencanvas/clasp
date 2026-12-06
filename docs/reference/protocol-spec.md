@@ -142,6 +142,8 @@ Client                          Server
 3. Client sends **Subscribe** messages for address patterns of interest.
 4. For each subscription, the server sends a **Snapshot** containing the current state of the parameters it matches, if there are any.
 
+A **Get** is answered with a **Snapshot** holding the one value. An address with no value (or one the client may not see) gets no reply, so the client's GET times out, unless the client's Hello carried `notfound`: then the server sends **Error** 201 with the address, and the client fails that GET at once. The 5.0 Rust, JavaScript and Python clients set `notfound`; older clients and routers never see the bit or the reply.
+
 The server does not acknowledge a plain SUBSCRIBE. A rejected subscription gets an **Error** (301 for missing read scope, 202 for an invalid pattern, 429 at the subscription limit). The only ACK for a subscription is the one that ends a resumable subscription's catch-up (see [Event Replay](#event-replay)).
 
 If the Hello includes a token that fails validation, the server sends an **Error** message and closes the connection.
@@ -158,7 +160,7 @@ If the Hello includes a token that fails validation, the server sends an **Error
 [token:string]        (empty string = no token)
 ```
 
-Feature flags bitmask: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x10)`, `timeline(0x08)`, `federation(0x04)`.
+Feature flags bitmask: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x10)`, `timeline(0x08)`, `federation(0x04)`, `notfound(0x01)`: the client wants an Error 201 in reply to a GET of an address with no value (see [Connection Handshake](#connection-handshake)). A router that does not know a bit ignores it.
 
 ### Welcome (0x02)
 
@@ -317,7 +319,7 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 | Code | Name | Description |
 |------|------|-------------|
 | 200 | `InvalidAddress` | Address string does not conform to CLASP path rules (must start with `/`, no empty segments) |
-| 201 | `AddressNotFound` | GET or SUBSCRIBE target does not match any known signal |
+| 201 | `AddressNotFound` | Reply to a GET of an address with no value, sent only to a client whose Hello carried `notfound`. The error's address is the GET's. |
 | 202 | `PatternError` | Subscription pattern contains invalid wildcard syntax |
 
 ### Auth Errors (300-399)

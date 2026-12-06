@@ -88,6 +88,21 @@ class ClaspError(Exception):
     pass
 
 
+class NotFoundError(ClaspError):
+    """A GET for an address with no value (or none this client may see).
+
+    Raised at once by routers 5.0 and later; an older router does not answer
+    such a GET, which then fails with a plain ClaspError("Get timeout").
+    """
+    pass
+
+
+# The HELLO feature that asks the router for ERROR 201 on a GET miss.
+NOT_FOUND_FEATURE = "notfound"
+# ERROR code for an address with no value.
+ADDRESS_NOT_FOUND = 201
+
+
 class ResumableSubscription:
     """A subscription made with ``Clasp.subscribe_resumable``."""
 
@@ -236,12 +251,17 @@ class Clasp:
                 subprotocols=[WS_SUBPROTOCOL],
             )
 
-            # Send HELLO
+            # Send HELLO. `notfound` asks the router to answer a GET for an
+            # address with no value instead of leaving it to time out; a
+            # router that does not know the feature ignores it.
+            features = list(self.features)
+            if NOT_FOUND_FEATURE not in features:
+                features.append(NOT_FOUND_FEATURE)
             await self._send({
                 "type": "HELLO",
                 "version": PROTOCOL_VERSION,
                 "name": self.name,
-                "features": self.features,
+                "features": features,
                 "token": self.token,
             })
 
@@ -446,7 +466,12 @@ class Clasp:
         await self._send(msg)
 
     async def get(self, address: str, timeout: float = 5.0) -> Value:
-        """Get current value"""
+        """Get current value.
+
+        Raises NotFoundError at once for an address with no value on a router
+        that supports it (5.0 and later); an older router does not answer,
+        and this raises ClaspError("Get timeout") after `timeout` seconds.
+        """
         # Check cache first
         if address in self._params:
             return self._params[address]
@@ -460,7 +485,7 @@ class Clasp:
         try:
             return await asyncio.wait_for(future, timeout=timeout)
         except asyncio.TimeoutError:
-            del self._pending_gets[address]
+            self._pending_gets.pop(address, None)
             raise ClaspError("Get timeout")
 
     async def emit(self, address: str, payload: Value = None) -> None:
@@ -737,6 +762,7 @@ class Clasp:
                 if f == "stream": features |= 0x20
                 if f == "gesture": features |= 0x10
                 if f == "timeline": features |= 0x08
+                if f == "notfound": features |= 0x01
             parts.append(struct.pack('B', features))
             parts.append(self._encode_string(msg.get("name", "")))
             parts.append(self._encode_string(msg.get("token") or ""))
@@ -1261,6 +1287,15 @@ class Clasp:
                     break
 
         elif msg_type == "ERROR":
+            # A router that knows the `notfound` feature answers a GET for an
+            # address with no value with ERROR 201. It is the reply to that
+            # GET, not a failure, so it fails only that GET and is not printed.
+            address = msg.get("address")
+            if msg.get("code") == ADDRESS_NOT_FOUND and address is not None:
+                future = self._pending_gets.pop(address, None)
+                if future is not None and not future.done():
+                    future.set_exception(NotFoundError(f"No value at {address}"))
+                return
             print(f"CLASP error: {msg.get('code')} - {msg.get('message')}")
 
     def _notify_subscribers(self, address: str, value: Value) -> None:

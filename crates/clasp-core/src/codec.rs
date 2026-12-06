@@ -348,6 +348,7 @@ fn encode_hello(buf: &mut BytesMut, msg: &HelloMessage) -> Result<()> {
             "gesture" => features |= 0x10,
             "timeline" => features |= 0x08,
             "federation" => features |= 0x04,
+            "notfound" => features |= 0x01,
             _ => {}
         }
     }
@@ -1082,6 +1083,9 @@ fn decode_hello(buf: &mut &[u8]) -> Result<Message> {
     }
     if feature_flags & 0x04 != 0 {
         features.push("federation".to_string());
+    }
+    if feature_flags & 0x01 != 0 {
+        features.push("notfound".to_string());
     }
 
     let name = decode_string(buf)?;
@@ -1928,6 +1932,26 @@ mod tests {
 
         assert_eq!(frame.flags.qos, QoS::Fire);
         assert_eq!(frame.flags.version, 1); // binary encoding
+    }
+
+    /// `notfound` rides in the feature byte's spare low bit, which a 4.5
+    /// router never reads, and survives a round trip.
+    #[test]
+    fn hello_carries_the_notfound_feature_in_bit_0x01() {
+        let msg = Message::Hello(HelloMessage {
+            version: 1,
+            name: "c".to_string(),
+            features: vec!["param".to_string(), "notfound".to_string()],
+            capabilities: None,
+            token: None,
+        });
+        let encoded = encode(&msg).unwrap();
+        // Frame header (4 bytes), then HELLO type, version, feature byte.
+        assert_eq!(encoded[6], 0x80 | 0x01);
+        match decode(&encoded).unwrap().0 {
+            Message::Hello(hello) => assert_eq!(hello.features, vec!["param", "notfound"]),
+            other => panic!("expected HELLO, got {other:?}"),
+        }
     }
 
     #[test]

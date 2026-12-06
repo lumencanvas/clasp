@@ -70,6 +70,14 @@ print(brightness)  # 0.8
 # Read state with custom timeout
 color = await client.get('/lights/color', timeout=10.0)
 
+# Nothing set there: a 5.0 router answers at once with NotFoundError (a
+# ClaspError); an older one does not answer, and get() times out.
+from clasp import NotFoundError
+try:
+    await client.get('/lights/unset')
+except NotFoundError:
+    pass
+
 # Read from local cache (no network call, returns None if not cached)
 cached = client.cached('/lights/brightness')
 ```
