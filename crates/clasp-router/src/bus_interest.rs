@@ -59,6 +59,8 @@ pub(crate) struct BusInterest {
     bus: Arc<dyn SignalBus>,
     root: String,
     interest: Mutex<Interest>,
+    /// Most distinct bus subjects this pod subscribes to (0 = unlimited).
+    max_subjects: std::sync::atomic::AtomicUsize,
 }
 
 impl BusInterest {
@@ -67,7 +69,18 @@ impl BusInterest {
             bus,
             root: DEFAULT_SUBJECT_ROOT.to_string(),
             interest: Mutex::new(Interest::default()),
+            max_subjects: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Cap the distinct bus subjects this pod subscribes to (0 = unlimited).
+    pub(crate) fn set_max_subjects(&self, max: usize) {
+        self.max_subjects
+            .store(max, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn max_subjects(&self) -> usize {
+        self.max_subjects.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether the bus performs cross-pod work. When false (the in-process
@@ -120,9 +133,13 @@ impl BusInterest {
     /// the same call, so the caller never has to pair a displaced subscription
     /// by hand. The new subjects are taken before the old ones are released so
     /// a subject common to both is never dropped and re-subscribed.
-    pub(crate) async fn add(&self, session: &SessionId, sub_id: u32, pattern: &str) {
+    ///
+    /// Returns false, changing nothing, if the pattern needs subjects this
+    /// pod does not subscribe to yet and they would take it past its subject
+    /// limit. Always true on the in-process bus.
+    pub(crate) async fn add(&self, session: &SessionId, sub_id: u32, pattern: &str) -> bool {
         if !self.is_active() {
-            return;
+            return true;
         }
         let subjects = match Address::parse(pattern) {
             Ok(addr) => subscribe_interest(&self.root, &addr).subjects,
@@ -131,6 +148,23 @@ impl BusInterest {
             Err(_) => Vec::new(),
         };
         let mut interest = self.interest.lock().await;
+        let max = self.max_subjects();
+        if max > 0 {
+            let mut new: Vec<&String> = subjects
+                .iter()
+                .filter(|s| !interest.counts.contains_key(*s))
+                .collect();
+            new.dedup();
+            if !new.is_empty() && interest.counts.len() + new.len() > max {
+                warn!(
+                    "Bus subject limit reached ({} of {}), refusing {}",
+                    interest.counts.len(),
+                    max,
+                    pattern
+                );
+                return false;
+            }
+        }
         for subject in &subjects {
             let count = interest.counts.entry(subject.clone()).or_insert(0);
             *count += 1;
@@ -162,6 +196,7 @@ impl BusInterest {
         {
             interest.registrations.remove(session);
         }
+        true
     }
 
     /// Drop the cross-pod interest registered for `(session, sub_id)`,
@@ -322,6 +357,32 @@ mod tests {
             *bus.unsubscribed.lock().unwrap(),
             vec!["clasp.room.*".to_string()]
         );
+    }
+
+    /// Past the subject limit a pattern that needs a new subject is refused
+    /// and changes nothing; patterns whose subjects the pod already holds
+    /// still register, and a released subject makes room again.
+    #[tokio::test]
+    async fn the_subject_limit_refuses_only_new_subjects() {
+        let bus = Arc::new(RecordingBus::default());
+        let interest = BusInterest::new(bus.clone());
+        interest.set_max_subjects(2);
+
+        assert!(interest.add(&sid("a"), 1, "/room/*").await);
+        assert!(interest.add(&sid("a"), 2, "/lights/*").await);
+        assert!(
+            !interest.add(&sid("a"), 3, "/audio/*").await,
+            "a third subject"
+        );
+        assert!(
+            interest.add(&sid("b"), 1, "/room/*").await,
+            "a held subject"
+        );
+        assert_eq!(bus.subscribed.lock().unwrap().len(), 2);
+        assert_eq!(interest.registration_count().await, 3);
+
+        interest.remove(&sid("a"), 2).await;
+        assert!(interest.add(&sid("a"), 3, "/audio/*").await, "room again");
     }
 
     /// The invariant behind the federation/MQTT/OSC fix: a release for a key

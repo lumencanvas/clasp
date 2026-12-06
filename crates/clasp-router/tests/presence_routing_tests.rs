@@ -1051,6 +1051,7 @@ async fn default_router_is_unchanged() {
         Wiring {
             bus: false,
             presence: None,
+            max_bus_subjects: 0,
         },
     )
     .await;

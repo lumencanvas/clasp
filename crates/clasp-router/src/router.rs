@@ -591,8 +591,21 @@ impl Router {
         bus: Arc<dyn clasp_bus::SignalBus>,
         inbound: tokio::sync::mpsc::Receiver<clasp_bus::InboundSignal>,
     ) -> Self {
+        let max_subjects = self.bus_interest.max_subjects();
         self.bus_interest = Arc::new(crate::bus_interest::BusInterest::new(bus));
+        self.bus_interest.set_max_subjects(max_subjects);
         self.bus_inbound = Some(Arc::new(tokio::sync::Mutex::new(inbound)));
+        self
+    }
+
+    /// Cap the distinct signal-bus subjects this pod subscribes to (0, the
+    /// default, is unlimited). Each distinct subscription pattern costs the
+    /// pod one or two NATS subscriptions; clients that subscribe to many
+    /// distinct patterns can grow that without bound. Past the cap, a
+    /// SUBSCRIBE that needs a subject the pod does not hold yet gets ERROR
+    /// 429; patterns already covered still work. No effect without a bus.
+    pub fn with_bus_subject_limit(self, max: usize) -> Self {
+        self.bus_interest.set_max_subjects(max);
         self
     }
 

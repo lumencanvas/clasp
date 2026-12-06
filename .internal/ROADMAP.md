@@ -26,7 +26,7 @@ Larger follow-ups, can ship after the branch merges:
 7. DONE 4acbd97, f677792: `clasp bridge -b PROTOCOL` runs any of the nine bridges against a router (it was a stub); protocol pages, CLI reference, docs-site configurator and the SDK's BridgeCommand now describe and generate the real command. Found and fixed on the way: MIDI output ignored the addresses input writes, HTTP GET used a different address than PUT, the Bridge app dropped MQTT credentials.
 8. Cross-pod late-joiner state for in-memory clusters (today a pod's snapshot holds only what its own clients were subscribed to).
 9. Rules engine, MQTT and OSC adapters across pods (pod-local today).
-10. Per-pod cap on distinct bus subjects.
+10. DONE: per-pod cap on distinct bus subjects (`--max-bus-subjects`, `Router::with_bus_subject_limit`, default unlimited).
 11. Delivery-time scope recheck (Phase 5 item c): only needed if scopes ever change within a session; today a scope change closes the session.
 12. DONE: `max_subscriptions_per_session` is read (relay `--max-subscriptions`, default 1000), and `max_sessions = 0` means unlimited. Also fixed: MQTT UNSUBSCRIBE removed nothing.
 13. DONE: an event too large for a LOGGED frame (within 8 bytes of the frame limit) is delivered unlogged. In a cluster it used to reach no one.

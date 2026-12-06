@@ -204,6 +204,12 @@ pub struct Cli {
     #[arg(long = "nats-require-tls")]
     pub nats_require_tls: bool,
 
+    /// Most distinct NATS subjects this pod subscribes to for its clients'
+    /// subscriptions (0 = unlimited). Past it, a SUBSCRIBE to a pattern no
+    /// client on this pod holds yet gets ERROR 429.
+    #[arg(long = "max-bus-subjects", default_value = "0")]
+    pub max_bus_subjects: usize,
+
     // -- Presence --
 
     /// Redis URL for session presence (e.g. redis://redis:6379). Records which
@@ -454,6 +460,7 @@ pub struct RelayConfig {
     pub nats_creds: Option<PathBuf>,
     pub nats_tls_ca: Option<PathBuf>,
     pub nats_require_tls: bool,
+    pub max_bus_subjects: usize,
 
     // -- Presence --
     /// Redis URL. `Some` enables cross-pod session presence.
@@ -560,6 +567,7 @@ impl Default for RelayConfig {
             nats_password: None,
             nats_token: None,
             nats_creds: None,
+            max_bus_subjects: 0,
             nats_tls_ca: None,
             nats_require_tls: false,
             redis_url: None,
@@ -666,6 +674,7 @@ impl From<Cli> for RelayConfig {
             nats_token: cli.nats_token,
             nats_creds: cli.nats_creds,
             nats_tls_ca: cli.nats_tls_ca,
+            max_bus_subjects: cli.max_bus_subjects,
             nats_require_tls: cli.nats_require_tls,
             redis_url: cli.redis_url,
             presence_ttl: cli.presence_ttl,
@@ -1063,6 +1072,10 @@ mod tests {
     fn cli_parses_max_subscriptions() {
         let cli = Cli::parse_from(["clasp-relay", "--max-subscriptions", "5"]);
         assert_eq!(RelayConfig::from(cli).max_subscriptions, 5);
+        let cli = Cli::parse_from(["clasp-relay"]);
+        assert_eq!(RelayConfig::from(cli).max_bus_subjects, 0, "unlimited");
+        let cli = Cli::parse_from(["clasp-relay", "--max-bus-subjects", "500"]);
+        assert_eq!(RelayConfig::from(cli).max_bus_subjects, 500);
     }
 
     #[test]

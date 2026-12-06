@@ -112,7 +112,8 @@ pub async fn run(config: RelayConfig) -> Result<()> {
 
     let mut router = Router::new(router_config)
         .with_pod_id(pod_id.clone())
-        .with_token_recheck(Duration::from_secs(config.token_recheck));
+        .with_token_recheck(Duration::from_secs(config.token_recheck))
+        .with_bus_subject_limit(config.max_bus_subjects);
 
     // Durable parameter state in DefraDB if selected. Every pod pointed at the
     // same DefraDB then shares one parameter store.

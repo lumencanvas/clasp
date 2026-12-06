@@ -484,3 +484,38 @@ async fn overlapping_interest_delivers_an_event_exactly_once_per_client() {
         "the /a/b client must receive each event exactly once"
     );
 }
+
+/// A pod at its bus subject limit refuses a SUBSCRIBE to a new pattern with
+/// ERROR 429, keeps serving patterns it already holds, and registers no
+/// interest for the refused one.
+#[tokio::test]
+async fn a_pod_at_its_bus_subject_limit_refuses_new_patterns() {
+    let wiring = Wiring {
+        max_bus_subjects: 1,
+        ..Wiring::bus_only()
+    };
+    let pods = Cluster::start(&["A", "B"], wiring).await;
+    let (first, _) = subscribe_on_b(&pods, "/room/*").await;
+    let held = pods.broker.interest_count("B");
+
+    let second = Clasp::connect_to(&pods.pod("B").url()).await.unwrap();
+    second.subscribe("/room/*", |_, _| {}).await.unwrap();
+    second.subscribe("/lights/*", |_, _| {}).await.unwrap();
+    let refused = wait_for(
+        || async { second.last_error().is_some_and(|e| e.code == 429) },
+        DEFAULT_CHECK_INTERVAL,
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(refused, "a new pattern past the limit gets 429");
+    assert_eq!(pods.broker.interest_count("B"), held, "no new interest");
+    assert!(
+        second
+            .last_error()
+            .and_then(|e| e.address)
+            .is_some_and(|a| a == "/lights/*"),
+        "the held pattern was accepted, the new one refused"
+    );
+    first.close().await;
+    second.close().await;
+}

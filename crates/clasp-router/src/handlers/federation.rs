@@ -149,7 +149,14 @@ async fn handle_declare_namespaces(
                 // the peer also receives signals that originate on other pods
                 // and so the release at re-declare and teardown is paired with
                 // a registration. Also releases whatever this id displaced.
-                ctx.bus_interest.add(&session.id, sub_id, pattern).await;
+                if !ctx.bus_interest.add(&session.id, sub_id, pattern).await {
+                    warn!(
+                        "Federation: bus subject limit reached, not routing {} to peer {}",
+                        pattern, router_id
+                    );
+                    remove_federation_subscription(session, sub_id, ctx).await;
+                    continue;
+                }
                 debug!(
                     "Federation: auto-subscribed peer {} to {}",
                     router_id, pattern

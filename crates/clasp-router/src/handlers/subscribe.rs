@@ -66,6 +66,29 @@ pub(crate) async fn handle_subscribe(
         sub.options.clone().unwrap_or_default(),
     ) {
         Ok(subscription) => {
+            // Register cross-pod interest first, so signals matching this
+            // pattern from other pods reach us (no-op on the in-process
+            // default bus), and so a pod at its bus subject limit can refuse
+            // before anything else changes. If this id displaced a prior
+            // subscription with a different pattern, the registration it held
+            // is released by the same call.
+            if !ctx
+                .bus_interest
+                .add(&session.id, sub.id, &sub.pattern)
+                .await
+            {
+                let error = Message::Error(ErrorMessage {
+                    code: 429,
+                    message: "This server has reached its limit of distinct subscription \
+                              patterns"
+                        .to_string(),
+                    address: Some(sub.pattern.clone()),
+                    correlation_id: None,
+                });
+                let bytes = codec::encode(&error).ok()?;
+                return Some(MessageResult::Send(bytes));
+            }
+
             // A resumable subscription starts holding logged events before it
             // can match any, so none can overtake its replay.
             let resume = match (ctx.event_log, subscription.options.resume) {
@@ -95,13 +118,6 @@ pub(crate) async fn handle_subscribe(
 
             ctx.subscriptions.add(subscription);
             session.add_subscription(sub.id);
-            // Register cross-pod interest so signals matching this pattern from
-            // other pods reach us (no-op on the in-process default bus). If
-            // this id displaced a prior subscription with a different pattern,
-            // the registration it held is released by the same call.
-            ctx.bus_interest
-                .add(&session.id, sub.id, &sub.pattern)
-                .await;
             #[cfg(feature = "metrics")]
             metrics::gauge!("clasp_subscriptions_active").increment(1.0);
             debug!("Session {} subscribed to {}", session.id, sub.pattern);

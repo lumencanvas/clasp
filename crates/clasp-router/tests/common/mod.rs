@@ -415,6 +415,8 @@ pub struct Wiring {
     pub bus: bool,
     /// Share one presence store with this TTL and heartbeat interval.
     pub presence: Option<(Duration, Duration)>,
+    /// Each pod's bus subject limit (0 = unlimited).
+    pub max_bus_subjects: usize,
 }
 
 impl Wiring {
@@ -423,6 +425,7 @@ impl Wiring {
         Self {
             bus: true,
             presence: None,
+            max_bus_subjects: 0,
         }
     }
 
@@ -431,6 +434,7 @@ impl Wiring {
         Self {
             bus: true,
             presence: Some((ttl, heartbeat)),
+            max_bus_subjects: 0,
         }
     }
 
@@ -439,6 +443,7 @@ impl Wiring {
         Self {
             bus: false,
             presence: Some((ttl, heartbeat)),
+            max_bus_subjects: 0,
         }
     }
 }
@@ -490,7 +495,9 @@ impl Cluster {
 
         let mut pods = Vec::with_capacity(ids.len());
         for id in ids {
-            let mut router = Router::new(test_config()).with_pod_id(*id);
+            let mut router = Router::new(test_config())
+                .with_pod_id(*id)
+                .with_bus_subject_limit(wiring.max_bus_subjects);
             if wiring.bus {
                 let (bus, rx) = broker.pod(id);
                 router = router.with_signal_bus(bus, rx);
