@@ -47,7 +47,7 @@ Built 2026-12-04 (5634ac6, cb89776):
 Left:
 
 5. Hardware check before release, on an ENTTEC DMX USB Pro and an Open DMX / FTDI cable: fixtures respond, the Open DMX break is long enough (the serial break mapping cannot be tested on a pty), unplug and replug recovers. Windows: port listing and 250000 baud on the FTDI driver.
-Found, not changed (would alter what saved connections open): the app never sends MIDI inputPort, the sACN form's universes, priority, multicast, bind and destinations, Art-Net host and port, or namespaces; MIDI output ignores the device segment. MQTT bridge has no TLS.
+Found, not changed (would alter what saved connections open): the app never sends MIDI inputPort, the sACN form's universes, priority, multicast, bind and destinations, Art-Net host and port, or namespaces; MIDI output ignores the device segment. (MQTT bridge TLS: DONE 2026-12-05, mqtts:// plus tls_ca option.)
 
 6. A CI run of the release workflow's build matrix (macOS x64/arm64, Linux, Windows) to confirm sACN, serialport and Socket.IO build on every target.
 7. Ship it in the next CLASP release (below).
@@ -72,7 +72,7 @@ Behavior changes to put in the release notes:
 - `clasp pub` and `clasp sub` work (they were stubs).
 - The relay Dockerfile needs Rust 1.88 (redis 1.8 in `full`).
 - sACN channels move by one in both directions (the DMX start code is now sent and skipped, per the standard); anyone who compensated must undo it. sACN bidirectional now receives, unchanged universes are resent every 0.9 s, the sender uses an ephemeral port.
-- Bridge factory: an option of the wrong type fails the create with an error naming it (4.5 silently used the default). MQTT TLS schemes are an error, not a plaintext connection. Art-Net and DMX floats round instead of truncating.
+- Bridge factory: an option of the wrong type fails the create with an error naming it (4.5 silently used the default). MQTT TLS schemes (mqtts://, ssl://, tls://) connect over TLS (4.5 `clasp bridge -b mqtt` did not run an MQTT bridge at all); ws:// and wss:// are an error. Art-Net and DMX floats round instead of truncating.
 - Bridge app: a failed start shows the error instead of "running".
 
 Also:

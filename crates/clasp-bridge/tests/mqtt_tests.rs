@@ -265,3 +265,69 @@ async fn test_mqtt_qos_mapping() {
     let _rx1 = bridge1.start().await.expect("Failed to start QoS 1 bridge");
     bridge1.stop().await.expect("Failed to stop QoS 1 bridge");
 }
+
+/// The bridge connects to a TLS broker, trusting a private CA, and gets its
+/// own publish back through its subscription.
+///
+/// Needs a broker with a TLS listener whose certificate the CA signed:
+///   CLASP_TEST_MQTTS_URL=mqtts://localhost:8883 CLASP_TEST_MQTTS_CA=ca.pem \
+///     cargo test -p clasp-bridge --test mqtt_tests -- --ignored tls
+#[tokio::test]
+#[ignore = "needs a TLS MQTT broker at CLASP_TEST_MQTTS_URL"]
+async fn the_bridge_round_trips_through_a_tls_broker() {
+    let url = env::var("CLASP_TEST_MQTTS_URL").expect("CLASP_TEST_MQTTS_URL");
+    let ca = std::fs::read(env::var("CLASP_TEST_MQTTS_CA").expect("CLASP_TEST_MQTTS_CA"))
+        .expect("read the CA file");
+    let broker = clasp_bridge::factory::mqtt_broker(&url).unwrap();
+    assert!(broker.tls, "{url} is not a TLS address");
+
+    let config = MqttBridgeConfig {
+        broker_host: broker.host,
+        broker_port: broker.port,
+        subscribe_topics: vec!["tls-test/#".to_string()],
+        ..Default::default()
+    };
+    let mut bridge = MqttBridge::new(config).with_tls_ca(ca);
+    let mut rx = bridge.start().await.expect("start");
+
+    wait_for_event(&mut rx, "connected").await;
+    // Let the subscription reach the broker before publishing.
+    sleep(Duration::from_millis(300)).await;
+
+    bridge
+        .send(clasp_core::Message::Set(clasp_core::SetMessage {
+            address: "/mqtt/tls-test/value".to_string(),
+            value: Value::Float(0.5),
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        }))
+        .await
+        .expect("publish");
+    wait_for_event(&mut rx, "message").await;
+    bridge.stop().await.unwrap();
+}
+
+/// Wait up to 10 s for a Connected event (`want` = "connected") or for the
+/// tls-test SET (`want` = "message").
+async fn wait_for_event(rx: &mut mpsc::Receiver<BridgeEvent>, want: &str) {
+    let found = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(event) = rx.recv().await {
+            match event {
+                BridgeEvent::Connected if want == "connected" => return true,
+                BridgeEvent::ToClasp(msg) if want == "message" => {
+                    if let clasp_core::Message::Set(set) = *msg {
+                        assert_eq!(set.address, "/mqtt/tls-test/value");
+                        assert_eq!(set.value, Value::Float(0.5));
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    })
+    .await;
+    assert_eq!(found, Ok(true), "no {want} event");
+}

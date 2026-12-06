@@ -156,7 +156,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
         }
 
         #[cfg(feature = "mqtt")]
-        "mqtt" => Box::new(MqttBridge::new(mqtt_config(&id, &source_addr, options)?)),
+        "mqtt" => Box::new(mqtt_bridge(&id, &source_addr, options)?),
 
         #[cfg(feature = "websocket")]
         "websocket" => {
@@ -433,23 +433,33 @@ fn bad_option(key: &str, wanted: &str, got: &serde_json::Value) -> BridgeError {
     BridgeError::Other(format!("Option {} must be {}, not {}", key, wanted, got))
 }
 
-/// The MQTT broker host and port from `host`, `host:port`, `[v6]:port` or
-/// the same with `mqtt://` or `tcp://` in front; the port defaults to 1883.
-/// A TLS broker (`mqtts://`, `ssl://`, `tls://`) is an error: this bridge
-/// connects over plain TCP only, and must not quietly drop the encryption
-/// the address asks for.
+/// An MQTT broker address, parsed by [`mqtt_broker`].
 #[cfg(feature = "mqtt")]
-pub fn mqtt_broker(addr: &str) -> Result<(String, u16)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MqttBroker {
+    pub host: String,
+    pub port: u16,
+    /// Connect over TLS.
+    pub tls: bool,
+}
+
+/// The MQTT broker from `host`, `host:port`, `[v6]:port` or the same with a
+/// scheme in front. `mqtt://` and `tcp://` (or no scheme) connect over plain
+/// TCP, port 1883 by default; `mqtts://`, `ssl://` and `tls://` over TLS,
+/// port 8883 by default. MQTT over WebSocket is not supported.
+#[cfg(feature = "mqtt")]
+pub fn mqtt_broker(addr: &str) -> Result<MqttBroker> {
     let addr = addr.trim();
-    let rest = match addr.split_once("://") {
-        None => addr,
+    let (rest, tls) = match addr.split_once("://") {
+        None => (addr, false),
         Some((scheme, rest)) => match scheme.to_ascii_lowercase().as_str() {
-            "mqtt" | "tcp" => rest,
-            "mqtts" | "ssl" | "tls" | "mqtt+ssl" | "wss" => {
+            "mqtt" | "tcp" => (rest, false),
+            "mqtts" | "ssl" | "tls" | "mqtt+ssl" => (rest, true),
+            "ws" | "wss" => {
                 return Err(BridgeError::Other(format!(
-                    "MQTT over TLS ({}) is not supported by this bridge yet; use a \
-                     plain mqtt:// broker, or a local TLS proxy in front of {}",
-                    addr, rest
+                    "MQTT over WebSocket ({}) is not supported by this bridge; use \
+                     the broker's TCP listener (mqtt:// or mqtts://)",
+                    addr
                 )))
             }
             _ => {
@@ -461,6 +471,7 @@ pub fn mqtt_broker(addr: &str) -> Result<(String, u16)> {
         },
     };
     let rest = rest.trim_end_matches('/');
+    let default_port = if tls { 8883 } else { 1883 };
     let bad_port = |port: &str| {
         BridgeError::Other(format!("MQTT broker port must be 1 to 65535, not {}", port))
     };
@@ -474,7 +485,7 @@ pub fn mqtt_broker(addr: &str) -> Result<(String, u16)> {
             .ok_or_else(|| BridgeError::Other(format!("Bad MQTT broker address {}", addr)))?;
         match after.strip_prefix(':') {
             Some(port) => (host, port_of(port)?),
-            None if after.is_empty() => (host, 1883),
+            None if after.is_empty() => (host, default_port),
             None => {
                 return Err(BridgeError::Other(format!(
                     "Bad MQTT broker address {}",
@@ -485,9 +496,9 @@ pub fn mqtt_broker(addr: &str) -> Result<(String, u16)> {
     } else {
         match rest.rsplit_once(':') {
             // More than one colon: a bare IPv6 address, no port.
-            Some((host, _)) if host.contains(':') => (rest, 1883),
+            Some((host, _)) if host.contains(':') => (rest, default_port),
             Some((host, port)) => (host, port_of(port)?),
-            None => (rest, 1883),
+            None => (rest, default_port),
         }
     };
     if host.is_empty() {
@@ -495,7 +506,33 @@ pub fn mqtt_broker(addr: &str) -> Result<(String, u16)> {
             "MQTT needs a broker address (host or host:port)".to_string(),
         ));
     }
-    Ok((host.to_string(), port))
+    Ok(MqttBroker {
+        host: host.to_string(),
+        port,
+        tls,
+    })
+}
+
+/// The MQTT bridge for `addr` (see [`mqtt_broker`]) and the options of
+/// [`mqtt_config`], plus `tls_ca`: a PEM file with the CA certificates to
+/// trust for a TLS broker instead of the platform's.
+#[cfg(feature = "mqtt")]
+fn mqtt_bridge(id: &str, source_addr: &str, options: Options) -> Result<MqttBridge> {
+    let broker = mqtt_broker(source_addr)?;
+    let bridge = MqttBridge::new(mqtt_config(id, source_addr, options)?);
+    match (broker.tls, options.text("tls_ca")?) {
+        (false, None) => Ok(bridge),
+        (false, Some(_)) => Err(BridgeError::Other(
+            "Option tls_ca needs a TLS broker address (mqtts://host)".to_string(),
+        )),
+        (true, None) => Ok(bridge.with_tls()),
+        (true, Some(path)) => {
+            let pem = std::fs::read(&path).map_err(|e| {
+                BridgeError::Other(format!("Cannot read tls_ca file {}: {}", path, e))
+            })?;
+            Ok(bridge.with_tls_ca(pem))
+        }
+    }
 }
 
 /// The MQTT bridge's config: `addr` is the broker (see [`mqtt_broker`]);
@@ -504,10 +541,10 @@ pub fn mqtt_broker(addr: &str) -> Result<(String, u16)> {
 /// with the username only.
 #[cfg(feature = "mqtt")]
 fn mqtt_config(id: &str, source_addr: &str, options: Options) -> Result<MqttBridgeConfig> {
-    let (broker_host, broker_port) = mqtt_broker(source_addr)?;
+    let broker = mqtt_broker(source_addr)?;
     Ok(MqttBridgeConfig {
-        broker_host,
-        broker_port,
+        broker_host: broker.host,
+        broker_port: broker.port,
         client_id: options
             .text("client_id")?
             .unwrap_or_else(|| format!("clasp-bridge-{}", id)),
@@ -641,6 +678,29 @@ mod tests {
 
     #[cfg(feature = "mqtt")]
     #[test]
+    fn mqtt_tls_ca_needs_a_tls_broker_and_a_readable_file() {
+        let ca = |v: &str| json!({ "tls_ca": v });
+        let err = |addr: &str, opts: &serde_json::Value| {
+            mqtt_bridge("b1", addr, Options(Some(opts)))
+                .err()
+                .expect("an error")
+                .to_string()
+        };
+        assert!(err("broker", &ca("/x.pem")).contains("TLS broker"));
+        assert!(err("mqtts://broker", &ca("/no/such/ca.pem")).contains("Cannot read"));
+
+        let dir = std::env::temp_dir().join(format!("clasp-ca-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("ca.pem");
+        std::fs::write(&file, "pem").unwrap();
+        let opts = ca(file.to_str().unwrap());
+        assert!(mqtt_bridge("b1", "mqtts://broker", Options(Some(&opts))).is_ok());
+        assert!(mqtt_bridge("b1", "mqtts://broker", Options(None)).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(feature = "mqtt")]
+    #[test]
     fn mqtt_options_from_the_cli_and_a_single_topic() {
         // `-o qos=1 -o topics=sensors/# -o client_id=7 -o password=` as text.
         let c = mqtt_config(
@@ -669,15 +729,18 @@ mod tests {
     #[cfg(feature = "mqtt")]
     #[test]
     fn mqtt_broker_addresses() {
-        let ok = |a: &str| mqtt_broker(a).unwrap();
-        assert_eq!(ok("broker"), ("broker".to_string(), 1883));
-        assert_eq!(ok("tcp://broker:1999"), ("broker".to_string(), 1999));
-        assert_eq!(ok("[::1]:1999"), ("::1".to_string(), 1999));
-        assert_eq!(ok("::1"), ("::1".to_string(), 1883));
-        for tls in ["mqtts://broker:8883", "ssl://broker", "tls://broker:8883"] {
-            let err = mqtt_broker(tls).unwrap_err().to_string();
-            assert!(err.contains("TLS"), "{tls}: {err}");
-        }
+        let ok = |a: &str| {
+            let b = mqtt_broker(a).unwrap();
+            (b.host, b.port, b.tls)
+        };
+        assert_eq!(ok("broker"), ("broker".to_string(), 1883, false));
+        assert_eq!(ok("tcp://broker:1999"), ("broker".to_string(), 1999, false));
+        assert_eq!(ok("[::1]:1999"), ("::1".to_string(), 1999, false));
+        assert_eq!(ok("::1"), ("::1".to_string(), 1883, false));
+        assert_eq!(ok("mqtts://broker"), ("broker".to_string(), 8883, true));
+        assert_eq!(ok("ssl://broker:9000"), ("broker".to_string(), 9000, true));
+        assert_eq!(ok("tls://[::1]"), ("::1".to_string(), 8883, true));
+        assert!(mqtt_broker("wss://broker").is_err());
         assert!(mqtt_broker("broker:port").is_err());
         assert!(mqtt_broker("").is_err());
         assert!(mqtt_broker("http://broker").is_err());

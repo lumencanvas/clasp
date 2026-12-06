@@ -17,7 +17,7 @@ midi = ["midir"]
 artnet = ["artnet_protocol"]
 sacn = ["sacn-lib"]
 dmx = ["serialport"]
-mqtt = ["rumqttc"]
+mqtt = ["rumqttc", "rustls-native-certs"]
 websocket = ["tokio-tungstenite"]
 socketio = ["rust_socketio"]
 http = ["axum", "tower", "tower-http", "reqwest"]
@@ -52,6 +52,9 @@ sacn-lib = { package = "sacn", version = "0.11", optional = true }
 
 # Protocols - Modern
 rumqttc = { version = "0.24", optional = true }
+# The platform root certificates for MQTT over TLS. 0.7 matches the rustls
+# that rumqttc 0.24 uses.
+rustls-native-certs = { version = "0.7", optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 rust_socketio = { version = "0.6", optional = true, default-features = false, features = ["async"] }
 

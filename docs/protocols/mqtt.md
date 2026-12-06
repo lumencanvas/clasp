@@ -109,12 +109,13 @@ With `clasp bridge -b mqtt`:
 
 | Flag or option | Default | Description |
 |---|---|---|
-| `-a`, `--addr` | `localhost:1883` | Broker as `host`, `host:port` or `mqtt://host:port` (port 1883 if none) |
+| `-a`, `--addr` | `localhost:1883` | Broker as `host`, `host:port` or `mqtt://host:port` (port 1883 if none), or `mqtts://host:port` for TLS (port 8883 if none) |
 | `-o topics=` | `["#"]` | Topic filters to subscribe to: a JSON list, or one topic |
 | `-o username=`, `-o password=` | none | Broker credentials. A username without a password logs in with the username only. |
 | `-o client_id=` | `clasp-bridge-cli-{pid}` | MQTT client ID |
 | `-o qos=` | `0` | Subscription QoS (0 to 2) |
 | `-o keep_alive=` | `60` | Keep-alive in seconds |
+| `-o tls_ca=` | none | PEM file with the CA certificates to trust for an `mqtts://` broker, instead of the system's |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
 | `--token` | `$CLASP_TOKEN` | Token for the router |
 
@@ -124,13 +125,21 @@ clasp bridge -b mqtt -a broker.local:1883 -o 'topics=["sensors/#"]' -o username=
 
 The Bridge app's MQTT form sets the same options.
 
-The bridge connects over plain TCP. It does not do TLS yet: a broker given as `mqtts://`, `ssl://` or `tls://` fails the start with an error rather than connecting unencrypted. To reach a TLS-only broker, run a local TLS proxy (such as stunnel) and point the bridge at it.
+A broker given as `mqtts://`, `ssl://` or `tls://` is reached over TLS. The bridge checks the broker's certificate against the system's root certificates, or only against the CA in `tls_ca` for a broker with a private certificate:
+
+```bash
+clasp bridge -b mqtt -a mqtts://broker.example.com -o username=bridge -o password="$MQTT_PASSWORD"
+clasp bridge -b mqtt -a mqtts://10.0.0.5:8883 -o tls_ca=/etc/mosquitto/ca.pem
+```
+
+In Rust, `MqttBridge::new(config).with_tls()` or `.with_tls_ca(pem)` does the same. Client certificates and MQTT over WebSocket are not supported.
 
 ## Troubleshooting
 
 **Connection refused to broker**
 - Verify the broker URL is correct and the broker is running: `mosquitto_sub -h localhost -p 1883 -t '#'`
-- Port 8883 is usually TLS, which the bridge does not speak; use the broker's plain TCP port.
+- Port 8883 is usually TLS: use `mqtts://host:8883`, not `host:8883`.
+- A TLS error naming the certificate means the broker's certificate is not signed by a CA the bridge trusts; pass the CA with `-o tls_ca=`.
 - Check that the broker allows connections from the bridge's IP address
 
 **Messages not appearing in CLASP**

@@ -77,6 +77,16 @@ pub struct MqttBridge {
     mqtt_config: MqttBridgeConfig,
     client: Option<AsyncClient>,
     running: Arc<Mutex<bool>>,
+    tls: Option<MqttTls>,
+}
+
+/// Which certificates a TLS broker connection trusts.
+#[derive(Debug, Clone)]
+enum MqttTls {
+    /// The platform's root certificates.
+    Platform,
+    /// Only the CA certificates in this PEM.
+    Ca(Vec<u8>),
 }
 
 impl MqttBridge {
@@ -94,7 +104,22 @@ impl MqttBridge {
             mqtt_config,
             client: None,
             running: Arc::new(Mutex::new(false)),
+            tls: None,
         }
+    }
+
+    /// Connect to the broker over TLS, trusting the platform's root
+    /// certificates. Brokers on TLS usually listen on port 8883.
+    pub fn with_tls(mut self) -> Self {
+        self.tls = Some(MqttTls::Platform);
+        self
+    }
+
+    /// Connect to the broker over TLS, trusting only the CA certificates in
+    /// `pem` (for a broker with a private or self-signed certificate).
+    pub fn with_tls_ca(mut self, pem: Vec<u8>) -> Self {
+        self.tls = Some(MqttTls::Ca(pem));
+        self
     }
 
     /// Convert MQTT topic to CLASP address
@@ -201,6 +226,36 @@ fn mqtt_options(config: &MqttBridgeConfig) -> MqttOptions {
     options
 }
 
+/// The TLS transport for `tls`. Fails, instead of connecting with no trusted
+/// roots, if the platform has no root certificates to offer.
+fn tls_transport(tls: &MqttTls) -> Result<rumqttc::Transport> {
+    use rumqttc::tokio_rustls::rustls::{ClientConfig, RootCertStore};
+    match tls {
+        MqttTls::Ca(pem) => Ok(rumqttc::Transport::tls(pem.clone(), None, None)),
+        MqttTls::Platform => {
+            let certs = rustls_native_certs::load_native_certs().map_err(|e| {
+                BridgeError::Other(format!(
+                    "MQTT over TLS: could not load the system root certificates: {}",
+                    e
+                ))
+            })?;
+            let mut roots = RootCertStore::empty();
+            let (_added, _ignored) = roots.add_parsable_certificates(certs);
+            if roots.is_empty() {
+                return Err(BridgeError::Other(
+                    "MQTT over TLS: the system has no root certificates; install them \
+                     (ca-certificates) or give the broker's CA with the tls_ca option"
+                        .to_string(),
+                ));
+            }
+            let config = ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            Ok(rumqttc::Transport::tls_with_config(config.into()))
+        }
+    }
+}
+
 #[async_trait]
 impl Bridge for MqttBridge {
     fn config(&self) -> &BridgeConfig {
@@ -212,7 +267,10 @@ impl Bridge for MqttBridge {
             return Err(BridgeError::Other("Bridge already running".to_string()));
         }
 
-        let mqttoptions = mqtt_options(&self.mqtt_config);
+        let mut mqttoptions = mqtt_options(&self.mqtt_config);
+        if let Some(tls) = &self.tls {
+            mqttoptions.set_transport(tls_transport(tls)?);
+        }
 
         // Create client
         let (client, mut eventloop) = AsyncClient::new(mqttoptions, 100);
