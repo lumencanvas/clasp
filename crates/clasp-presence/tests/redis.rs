@@ -20,6 +20,12 @@ fn redis_url() -> String {
     std::env::var("TEST_REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:16379".to_string())
 }
 
+/// `SCRIPT FLUSH` empties the script cache of the whole server, under every
+/// test's feet. The test that flushes holds this exclusively; every other
+/// test on the server holds it shared for its whole run, so they still run in
+/// parallel with each other but never across a flush.
+static SCRIPT_CACHE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
 /// A store whose keys sit under a prefix unique to this test run, so tests
 /// can share one server and run in parallel.
 async fn store(ttl: Duration) -> RedisPresence {
@@ -33,6 +39,7 @@ async fn store(ttl: Duration) -> RedisPresence {
 #[tokio::test]
 #[ignore = "needs a Redis server at TEST_REDIS_URL"]
 async fn redis_passes_conformance() {
+    let _shared = SCRIPT_CACHE.read().await;
     let store = store(TTL).await;
     conformance::run(&store, TTL).await;
 }
@@ -40,6 +47,7 @@ async fn redis_passes_conformance() {
 #[tokio::test]
 #[ignore = "needs a Redis server at TEST_REDIS_URL"]
 async fn redis_passes_conformance_through_a_trait_object() {
+    let _shared = SCRIPT_CACHE.read().await;
     let store: Box<dyn PresenceStore> = Box::new(store(TTL).await);
     conformance::run(store.as_ref(), TTL).await;
 }
@@ -47,6 +55,7 @@ async fn redis_passes_conformance_through_a_trait_object() {
 #[tokio::test]
 #[ignore = "needs a Redis server at TEST_REDIS_URL"]
 async fn two_stores_with_one_prefix_see_each_other() {
+    let _shared = SCRIPT_CACHE.read().await;
     let a = store(Duration::from_secs(10)).await;
     let b = RedisPresence::connect(&redis_url(), Duration::from_secs(10))
         .await
@@ -75,6 +84,7 @@ async fn two_stores_with_one_prefix_see_each_other() {
 #[tokio::test]
 #[ignore = "needs a Redis server at TEST_REDIS_URL"]
 async fn stores_with_different_prefixes_are_isolated() {
+    let _shared = SCRIPT_CACHE.read().await;
     let a = store(Duration::from_secs(10)).await;
     let b = store(Duration::from_secs(10)).await;
     assert_ne!(a.prefix(), b.prefix());
@@ -86,6 +96,7 @@ async fn stores_with_different_prefixes_are_isolated() {
 #[tokio::test]
 #[ignore = "needs a Redis server at TEST_REDIS_URL"]
 async fn heartbeat_of_five_thousand_sessions_registers_them_all() {
+    let _shared = SCRIPT_CACHE.read().await;
     let store = store(Duration::from_secs(30)).await;
     let sessions: Vec<String> = (0..5000).map(|i| format!("bulk-{i}")).collect();
 
@@ -139,6 +150,7 @@ async fn heartbeat_of_five_thousand_sessions_registers_them_all() {
 #[tokio::test]
 #[ignore = "needs a Redis server at TEST_REDIS_URL"]
 async fn heartbeat_refreshes_the_ttl_in_milliseconds() {
+    let _shared = SCRIPT_CACHE.read().await;
     let ttl = Duration::from_millis(400);
     let store = store(ttl).await;
     let sessions = vec!["kept".to_string()];
@@ -169,6 +181,7 @@ async fn heartbeat_refreshes_the_ttl_in_milliseconds() {
 #[tokio::test]
 #[ignore = "needs a Redis server at TEST_REDIS_URL; flushes the server's script cache"]
 async fn heartbeat_survives_a_script_cache_flush() {
+    let _exclusive = SCRIPT_CACHE.write().await;
     let store = store(Duration::from_secs(10)).await;
     let sessions: Vec<String> = (0..3).map(|i| format!("flush-{i}")).collect();
     assert!(store
@@ -254,6 +267,7 @@ async fn connecting_to_a_server_that_never_answers_times_out() {
 #[tokio::test]
 #[ignore = "needs a Redis server at TEST_REDIS_URL; takes a few seconds"]
 async fn a_server_that_stops_answering_cannot_block_a_caller() {
+    let _shared = SCRIPT_CACHE.read().await;
     // A proxy in front of the real server lets the test cut the store off
     // mid-flight: after `stall` is set, bytes are swallowed and never
     // answered, which is what a hung Redis looks like from the client.
@@ -329,4 +343,97 @@ async fn a_server_that_stops_answering_cannot_block_a_caller() {
         elapsed < Duration::from_secs(4),
         "calls against a hung server took {elapsed:?}"
     );
+}
+
+/// The driver answers an unknown script by loading it and calling it again,
+/// once. A flush between the load and that call (a second client, or a
+/// failover in progress) fails it too; unregister runs the script again.
+///
+/// A proxy makes the flush land exactly there: after the client's first
+/// SCRIPT LOAD, it holds the next EVALSHA until a SCRIPT FLUSH has run on
+/// another connection. The client sends that EVALSHA only once it has the
+/// LOAD reply, so the order is load, flush, call.
+#[tokio::test]
+#[ignore = "needs a Redis server at TEST_REDIS_URL; flushes the server's script cache"]
+async fn unregister_survives_a_flush_between_load_and_call() {
+    let _exclusive = SCRIPT_CACHE.write().await;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn flush_scripts() {
+        let client = redis::Client::open(redis_url()).unwrap();
+        let mut conn = client.get_multiplexed_async_connection().await.unwrap();
+        let _: () = redis::cmd("SCRIPT")
+            .arg("FLUSH")
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+    }
+
+    let upstream = redis_url()
+        .trim_start_matches("redis://")
+        .trim_end_matches('/')
+        .to_string();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // Armed by the test; set once the flush has been injected.
+    let armed = Arc::new(AtomicBool::new(false));
+    let injected = Arc::new(AtomicUsize::new(0));
+    let (proxy_armed, proxy_injected) = (armed.clone(), injected.clone());
+    let proxy = tokio::spawn(async move {
+        loop {
+            let Ok((client, _)) = listener.accept().await else {
+                continue;
+            };
+            let (armed, injected) = (proxy_armed.clone(), proxy_injected.clone());
+            let upstream = upstream.clone();
+            tokio::spawn(async move {
+                let Ok(server) = tokio::net::TcpStream::connect(&upstream).await else {
+                    return;
+                };
+                let (mut client_read, mut client_write) = client.into_split();
+                let (mut server_read, mut server_write) = server.into_split();
+                tokio::spawn(async move {
+                    let _ = tokio::io::copy(&mut server_read, &mut client_write).await;
+                });
+                let mut loaded = false;
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = match client_read.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => n,
+                    };
+                    let chunk = String::from_utf8_lossy(&buf[..n]).to_ascii_uppercase();
+                    if armed.load(Ordering::SeqCst) {
+                        if chunk.contains("LOAD") {
+                            loaded = true;
+                        } else if loaded && chunk.contains("EVALSHA") {
+                            armed.store(false, Ordering::SeqCst);
+                            flush_scripts().await;
+                            injected.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                    if server_write.write_all(&buf[..n]).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+
+    let store = RedisPresence::connect(&format!("redis://127.0.0.1:{port}"), TTL)
+        .await
+        .expect("connect through the proxy")
+        .with_prefix(format!("clasp-test:{}:", conformance::unique_prefix()));
+    store.register("s", "pod-a").await.unwrap();
+    // Start from an empty cache, so the first call is refused and loads.
+    flush_scripts().await;
+    armed.store(true, Ordering::SeqCst);
+
+    let removed = store.unregister("s", "pod-a").await;
+    proxy.abort();
+    assert_eq!(injected.load(Ordering::SeqCst), 1, "the flush was injected");
+    assert!(removed.expect("unregister across a second flush"));
+    assert_eq!(store.find_pod("s").await.unwrap(), None);
 }

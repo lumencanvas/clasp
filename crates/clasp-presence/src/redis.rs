@@ -289,6 +289,21 @@ impl RedisPresence {
     }
 }
 
+impl RedisPresence {
+    /// Run the unregister script once (the driver loads it if needed).
+    async fn unregister_round_trip(&self, session_id: &str, pod_id: &str) -> Result<i64, Failure> {
+        let mut invocation = self.unregister.prepare_invoke();
+        invocation.key(self.key(session_id)).arg(pod_id);
+        let mut conn = self.manager.clone();
+        bounded(
+            "presence unregister",
+            ROUND_TRIP_DEADLINE,
+            invocation.invoke_async(&mut conn),
+        )
+        .await
+    }
+}
+
 #[async_trait]
 impl PresenceStore for RedisPresence {
     async fn register(&self, session_id: &str, pod_id: &str) -> PresenceResult<Option<String>> {
@@ -329,15 +344,16 @@ impl PresenceStore for RedisPresence {
     }
 
     async fn unregister(&self, session_id: &str, pod_id: &str) -> PresenceResult<bool> {
-        let mut invocation = self.unregister.prepare_invoke();
-        invocation.key(self.key(session_id)).arg(pod_id);
-        let mut conn = self.manager.clone();
-        let removed: i64 = bounded(
-            "presence unregister",
-            ROUND_TRIP_DEADLINE,
-            invocation.invoke_async(&mut conn),
-        )
-        .await?;
+        let removed = match self.unregister_round_trip(session_id, pod_id).await {
+            // The driver loads an unknown script and calls it again, once. A
+            // second flush between the two (another client, or a failover in
+            // progress) fails that call too. The script only deletes the key
+            // if this pod still owns it, so running it again is safe.
+            Err(Failure::Driver(err)) if is_no_script(&err) => {
+                self.unregister_round_trip(session_id, pod_id).await?
+            }
+            other => other?,
+        };
         Ok(removed > 0)
     }
 
