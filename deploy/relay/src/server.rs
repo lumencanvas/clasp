@@ -317,7 +317,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     if let Some(ref rules_path) = config.rules {
         let json = std::fs::read_to_string(rules_path)
             .with_context(|| format!("Failed to read rules file {}", rules_path.display()))?;
-        let rules: Vec<clasp_rules::Rule> = serde_json::from_str(&json)
+        let rules = clasp_rules::parse_rules_file(&json)
             .with_context(|| format!("Failed to parse rules JSON from {}", rules_path.display()))?;
         let mut engine = clasp_rules::RulesEngine::new();
         for rule in &rules {

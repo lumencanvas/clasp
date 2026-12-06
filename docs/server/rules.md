@@ -236,23 +236,23 @@ Values below `min` become `min`; values above `max` become `max`.
 
 ### threshold
 
-Outputs one of two values depending on whether the input is above or below a threshold.
+Outputs `true` if the input is greater than `value` and `false` otherwise.
 
 ```json
-{"type": "threshold", "value": 50.0, "above": 1.0, "below": 0.0}
+{"type": "threshold", "value": 50.0}
 ```
 
-If input >= `value`, output is `above`. Otherwise, output is `below`.
+Other outputs are not supported: a file that sets `above` to anything but `true` or `below` to anything but `false` is refused when it loads.
 
 ### invert
 
-Subtracts the value from 1.0. Useful for inverting normalized (0-1) ranges.
+Subtracts the value from 1.0. Useful for inverting normalized (0-1) ranges. Give `min` and `max` to invert another range.
 
 ```json
 {"type": "invert"}
 ```
 
-Formula: `output = 1.0 - input`
+Formula: `output = max - (input - min)`, with `min` 0 and `max` 1 unless given.
 
 ## Loop Prevention
 

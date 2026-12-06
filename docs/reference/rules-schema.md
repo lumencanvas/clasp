@@ -6,11 +6,11 @@ order: 6
 
 # Rules Schema
 
-Complete reference for the rules engine JSON file loaded via the `--rules` CLI flag or the `set_rules_engine()` router method. For a guided walkthrough of building rules, see the examples below.
+Complete reference for the rules engine JSON file loaded via the `--rules` relay flag. In Rust, `clasp_rules::parse_rules_file` reads the same format, and `Router::with_rules` installs the engine. For a guided walkthrough of building rules, see the examples below.
 
 ## Top-Level Structure
 
-A rules file is a JSON object with a single `rules` key containing an array of Rule objects.
+A rules file is a JSON object with a single `rules` key containing an array of Rule objects. A bare array of Rule objects is accepted too. The relay refuses to start if any rule does not parse, and names that rule in the error.
 
 ```json
 {
@@ -26,12 +26,12 @@ A rules file is a JSON object with a single `rules` key containing an array of R
 | Field        | Type           | Required | Default | Description                                         |
 |--------------|----------------|----------|---------|-----------------------------------------------------|
 | `id`         | string         | Yes      | --      | Unique identifier for the rule                      |
-| `name`       | string         | Yes      | --      | Human-readable name                                 |
+| `name`       | string         | No       | the id  | Human-readable name                                 |
 | `enabled`    | bool           | No       | `true`  | Whether the rule is active                          |
 | `trigger`    | Trigger        | Yes      | --      | What causes the rule to evaluate                    |
 | `conditions` | Condition[]    | No       | `[]`    | All conditions must be true for actions to execute  |
 | `actions`    | RuleAction[]   | Yes      | --      | Actions to execute when triggered and conditions met|
-| `cooldown`   | number         | No       | --      | Minimum seconds between firings                     |
+| `cooldown`   | number         | No       | --      | Minimum seconds between firings (fractions allowed) |
 
 ## Triggers
 
@@ -173,7 +173,8 @@ Emits an event signal.
 |-----------|--------|----------|--------------------------|
 | `type`    | string | Yes      | Must be `"publish"`      |
 | `address` | string | Yes      | Event address to emit on |
-| `value`   | any    | Yes      | Event payload            |
+| `value`   | any    | No       | Event payload            |
+| `signal`  | string | No       | `event` (default), `stream`, `gesture` or `timeline` |
 
 ### set_from_trigger
 
@@ -255,29 +256,29 @@ Input `150` with `min: 0, max: 100` produces output `100`.
 
 ### threshold
 
-Converts a numeric value to one of two binary outputs based on a cutoff.
+Converts a numeric value to `true` when it is greater than the cutoff and `false` otherwise.
 
 ```json
-{ "type": "threshold", "value": 50, "above": true, "below": false }
+{ "type": "threshold", "value": 50 }
 ```
 
 | Field   | Type   | Required | Description                              |
 |---------|--------|----------|------------------------------------------|
 | `value` | number | Yes      | Threshold cutoff                         |
-| `above` | any    | Yes      | Output when input >= threshold           |
-| `below` | any    | Yes      | Output when input < threshold            |
+| `above` | bool   | No       | Output when input > threshold; only `true` is supported |
+| `below` | bool   | No       | Output otherwise; only `false` is supported |
 
-Input `75` with `value: 50, above: true, below: false` produces output `true`.
+Input `75` with `value: 50` produces `true`; input `50` produces `false`. A file that asks for other outputs is refused when it loads. A non-numeric input passes through unchanged.
 
 ### invert
 
-Computes `1.0 - value`. Useful for inverting normalized (0.0--1.0) values.
+Computes `max - (value - min)`, with `min` 0 and `max` 1 unless given, so by default `1.0 - value`. Useful for inverting normalized (0.0 to 1.0) values.
 
 ```json
 { "type": "invert" }
 ```
 
-Input `0.3` produces output `0.7`.
+Input `0.3` produces output `0.7`. With `{ "type": "invert", "min": 0, "max": 255 }`, input `55` produces `200`.
 
 ## Complete Example
 
