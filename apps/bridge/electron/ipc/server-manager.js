@@ -9,7 +9,14 @@ const {
 const { sendToBridge, createBridgeOnService } = require('./bridge-service');
 const { connectBridgeToRouter, createClaspMonitor } = require('./router-connection');
 const { getBinaryPath } = require('./paths');
-const { assertProtocolBuilt, dmxBridgeConfig, mqttBridgeConfig } = require('./protocols');
+const {
+  assertProtocolBuilt,
+  dmxBridgeConfig,
+  mqttBridgeConfig,
+  sacnBridgeSpec,
+  artnetAddr,
+  midiInput,
+} = require('./protocols');
 
 function createServerStats() {
   return {
@@ -365,7 +372,7 @@ async function startHttpServer(config) {
 }
 
 async function startArtNetServer(config) {
-  const addr = config.bind || '0.0.0.0:6454';
+  const addr = artnetAddr(config);
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
   await createBridgeOnService({
@@ -384,25 +391,26 @@ async function startArtNetServer(config) {
   return createBridgeServer(
     config,
     `Art-Net on ${addr} (${config.subnet || 0}:${config.universe || 0})`,
-    6454
+    parseInt(addr.split(':').pop()) || 6454
   );
 }
 
 async function startSacnServer(config) {
-  const universe = config.universe || 1;
+  const spec = sacnBridgeSpec(config);
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
   await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'sacn',
-    source_addr: `${config.bind || '0.0.0.0'}:5568`,
+    source_addr: spec.source_addr,
     target: 'clasp',
     target_addr: 'internal',
-    config: { universe },
+    config: spec.config,
   });
 
-  return createBridgeServer(config, `sACN universe ${universe}`, 5568);
+  const list = spec.config.universes.join(', ');
+  return createBridgeServer(config, `sACN universe ${list} on ${spec.source_addr}`, config.port || 5568);
 }
 
 async function startDmxServer(config) {
@@ -427,19 +435,20 @@ async function startDmxServer(config) {
 }
 
 async function startMidiServer(config) {
+  const input = midiInput(config);
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
   await createBridgeOnService({
     type: 'create_bridge',
     id: config.id,
     source: 'midi',
-    source_addr: config.device || 'default',
+    source_addr: input,
     target: 'clasp',
     target_addr: 'internal',
     config: { channel: config.channel || 0 },
   });
 
-  return createBridgeServer(config, `MIDI ${config.device || 'default'}`, null);
+  return createBridgeServer(config, `MIDI ${input}`, null);
 }
 
 async function startSocketIoServer(config) {

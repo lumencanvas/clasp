@@ -47,4 +47,55 @@ function mqttBridgeConfig(config) {
   return out;
 }
 
-module.exports = { assertProtocolBuilt, dmxBridgeConfig, mqttBridgeConfig };
+/** `host:port`, bracketing a bare IPv6 host. */
+function hostPort(host, port) {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
+/**
+ * The source address and create_bridge config for an sACN connection from
+ * the app's form. The form's universe list wins; a connection saved before
+ * the list existed keeps its single universe (default 1). The receive
+ * address is the advanced bind address, else the form's host, else the
+ * older `bind` field.
+ */
+function sacnBridgeSpec(config) {
+  const universes = Array.isArray(config.universes) && config.universes.length
+    ? config.universes
+    : [config.universe || 1];
+  const host = config.bindAddress || config.host || config.bind || '0.0.0.0';
+  const out = {
+    universes,
+    priority: config.priority ?? 100,
+    multicast: config.multicast ?? true,
+  };
+  if (config.sourceName) out.source_name = config.sourceName;
+  if (Array.isArray(config.unicastDestinations) && config.unicastDestinations.length) {
+    out.unicast_destinations = config.unicastDestinations;
+  }
+  return { source_addr: hostPort(host, config.port || 5568), config: out };
+}
+
+/**
+ * The Art-Net listen address from the app's form (host and port), or the
+ * older `bind` field (`ip:port`) of a connection saved before the form had
+ * them.
+ */
+function artnetAddr(config) {
+  if (config.bind) return config.bind;
+  return hostPort(config.host || '0.0.0.0', config.port || 6454);
+}
+
+/** The MIDI input port the form picked, or the older `device`, or default. */
+function midiInput(config) {
+  return config.inputPort || config.device || 'default';
+}
+
+module.exports = {
+  assertProtocolBuilt,
+  dmxBridgeConfig,
+  mqttBridgeConfig,
+  sacnBridgeSpec,
+  artnetAddr,
+  midiInput,
+};

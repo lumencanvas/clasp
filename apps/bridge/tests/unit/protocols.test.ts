@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { assertProtocolBuilt, dmxBridgeConfig, mqttBridgeConfig } from '../../electron/ipc/protocols.js';
+import {
+  assertProtocolBuilt,
+  dmxBridgeConfig,
+  mqttBridgeConfig,
+  sacnBridgeSpec,
+  artnetAddr,
+  midiInput,
+} from '../../electron/ipc/protocols.js';
 
 describe('assertProtocolBuilt', () => {
   it('refuses a protocol the bridge service was built without', () => {
@@ -48,5 +55,61 @@ describe('mqttBridgeConfig', () => {
   it('defaults to every topic', () => {
     expect(mqttBridgeConfig({})).toEqual({ topics: ['#'], qos: 0, keep_alive: 60 });
     expect(mqttBridgeConfig({ topics: [] }).topics).toEqual(['#']);
+  });
+});
+
+describe('sacnBridgeSpec', () => {
+  it('sends the universes, priority, name and address the form holds', () => {
+    expect(
+      sacnBridgeSpec({
+        universes: [5, 6],
+        priority: 150,
+        sourceName: 'Desk',
+        multicast: false,
+        unicastDestinations: ['10.0.0.9'],
+        host: '10.0.0.2',
+        port: 5568,
+      })
+    ).toEqual({
+      source_addr: '10.0.0.2:5568',
+      config: {
+        universes: [5, 6],
+        priority: 150,
+        multicast: false,
+        source_name: 'Desk',
+        unicast_destinations: ['10.0.0.9'],
+      },
+    });
+  });
+
+  it('prefers the advanced bind address and brackets IPv6', () => {
+    expect(sacnBridgeSpec({ host: '0.0.0.0', bindAddress: '::1' }).source_addr).toBe('[::1]:5568');
+  });
+
+  it('keeps a connection saved with one universe and bind as it ran', () => {
+    expect(sacnBridgeSpec({ universe: 3, bind: '192.168.1.4' })).toEqual({
+      source_addr: '192.168.1.4:5568',
+      config: { universes: [3], priority: 100, multicast: true },
+    });
+    expect(sacnBridgeSpec({ universes: [] }).config.universes).toEqual([1]);
+  });
+});
+
+describe('artnetAddr', () => {
+  it('listens where the form says', () => {
+    expect(artnetAddr({ host: '10.0.0.2', port: 6455 })).toBe('10.0.0.2:6455');
+    expect(artnetAddr({})).toBe('0.0.0.0:6454');
+  });
+
+  it('keeps the bind of a connection saved before the form had host and port', () => {
+    expect(artnetAddr({ bind: '2.0.0.1:6454', host: '0.0.0.0' })).toBe('2.0.0.1:6454');
+  });
+});
+
+describe('midiInput', () => {
+  it('opens the input port the form picked', () => {
+    expect(midiInput({ inputPort: 'nanoKONTROL2' })).toBe('nanoKONTROL2');
+    expect(midiInput({ device: 'Old Device' })).toBe('Old Device');
+    expect(midiInput({ inputPort: '' })).toBe('default');
   });
 });

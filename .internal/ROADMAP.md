@@ -47,7 +47,7 @@ Built 2026-12-04 (5634ac6, cb89776):
 Left:
 
 5. Hardware check before release, on an ENTTEC DMX USB Pro and an Open DMX / FTDI cable: fixtures respond, the Open DMX break is long enough (the serial break mapping cannot be tested on a pty), unplug and replug recovers. Windows: port listing and 250000 baud on the FTDI driver.
-Found, not changed (would alter what saved connections open): the app never sends MIDI inputPort, the sACN form's universes, priority, multicast, bind and destinations, Art-Net host and port, or namespaces; MIDI output ignores the device segment. (MQTT bridge TLS: DONE 2026-12-05, mqtts:// plus tls_ca option.)
+FIXED 2026-12-05: the app now sends the MIDI inputPort, the sACN universes, priority, source name, multicast, bind and destinations, and the Art-Net host and port (connections saved with the older single universe, bind or device fields run as before). Still not sent: namespaces and Art-Net subnet (the factory has no option for them); MIDI output ignores the device segment. (MQTT bridge TLS: DONE 2026-12-05, mqtts:// plus tls_ca option.)
 
 6. A CI run of the release workflow's build matrix (macOS x64/arm64, Linux, Windows) to confirm sACN, serialport and Socket.IO build on every target.
 7. Ship it in the next CLASP release (below).
@@ -72,6 +72,7 @@ Behavior changes to put in the release notes:
 - `clasp pub` and `clasp sub` work (they were stubs).
 - The relay Dockerfile needs Rust 1.88 (redis 1.8 in `full`).
 - sACN channels move by one in both directions (the DMX start code is now sent and skipped, per the standard); anyone who compensated must undo it. sACN bidirectional now receives, unchanged universes are resent every 0.9 s, the sender uses an ephemeral port.
+- Bridge app: sACN, Art-Net and MIDI connections now run with what their forms hold (universe list, priority, source name, listen host and port, MIDI input). A saved connection whose form values were ignored before (for example sACN universes 5, which ran on universe 1) now uses them.
 - Bridge factory: an option of the wrong type fails the create with an error naming it (4.5 silently used the default). MQTT TLS schemes (mqtts://, ssl://, tls://) connect over TLS (4.5 `clasp bridge -b mqtt` did not run an MQTT bridge at all); ws:// and wss:// are an error. Art-Net and DMX floats round instead of truncating.
 - Bridge app: a failed start shows the error instead of "running".
 
