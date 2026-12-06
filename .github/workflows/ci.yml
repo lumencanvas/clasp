@@ -49,7 +49,6 @@ jobs:
 
       - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-        continue-on-error: true  # Don't fail on clippy warnings initially
 
       - name: Build
         run: cargo build --workspace
