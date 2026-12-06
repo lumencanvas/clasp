@@ -542,6 +542,17 @@ pub struct Cluster {
 
 impl Cluster {
     pub async fn start(ids: &[&str], wiring: Wiring) -> Self {
+        Self::start_with(ids, wiring, |_, router| router).await
+    }
+
+    /// Like [`start`](Self::start), with `build` applied to each pod's router
+    /// (given its id) before it is wired and served, for builders such as
+    /// `with_rules` that [`Wiring`] does not cover.
+    pub async fn start_with(
+        ids: &[&str],
+        wiring: Wiring,
+        build: impl Fn(&str, Router) -> Router,
+    ) -> Self {
         let broker = LoopbackBroker::new();
         let store = wiring
             .presence
@@ -549,7 +560,7 @@ impl Cluster {
 
         let mut pods = Vec::with_capacity(ids.len());
         for id in ids {
-            let mut router = Router::new(test_config())
+            let mut router = build(id, Router::new(test_config()))
                 .with_pod_id(*id)
                 .with_bus_subject_limit(wiring.max_bus_subjects)
                 .with_bus_state_sync(wiring.state_sync);

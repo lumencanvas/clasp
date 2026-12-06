@@ -350,10 +350,9 @@ clasp-relay --pod-id "$HOSTNAME"
   this off). A GET without a subscription is answered from the pod's own state
   and can miss values written elsewhere. Use `--state-backend defra` to give
   all pods one parameter store.
-- The MQTT and OSC adapters are pod-local. A message entering through
-  `--mqtt-port` or `--osc-port` reaches subscribers on that pod only.
-- Rule-engine actions (`--rules`) are pod-local. A SET or PUBLISH produced by a
-  rule is not sent to other pods.
+- `on_interval` rules (`--rules`) run on every pod's own timer, and their
+  actions stay on that pod. Rules a write triggers run on the pod that took the
+  write, and their actions reach every pod. MQTT and OSC writes reach every pod.
 - `--persist` is per pod. Each pod restores its own snapshot file, so pods can
   start out disagreeing. The relay warns when it is combined with `--nats-url`.
 - The bus is at-most-once. A signal published while a pod is disconnected from

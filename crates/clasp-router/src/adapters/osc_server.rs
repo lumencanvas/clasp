@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tracing::{debug, error, info, warn};
 
+use crate::bus_interest::BusInterest;
 use crate::error::{Result, RouterError};
 use crate::session::{Session, SessionId};
 use crate::state::RouterState;
@@ -129,6 +130,9 @@ pub struct OscServerAdapter {
     running: Arc<RwLock<bool>>,
     /// UDP socket for sending replies
     socket: Arc<RwLock<Option<Arc<UdpSocket>>>>,
+    /// The router's cross-pod bus. With it, OSC auto-subscriptions register
+    /// bus interest and OSC messages reach other pods, as CLASP SETs do.
+    bus: Option<Arc<BusInterest>>,
 }
 
 impl OscServerAdapter {
@@ -147,7 +151,15 @@ impl OscServerAdapter {
             osc_sessions: Arc::new(DashMap::new()),
             running: Arc::new(RwLock::new(false)),
             socket: Arc::new(RwLock::new(None)),
+            bus: None,
         }
+    }
+
+    /// Join the router's cross-pod bus (the router does this when it starts
+    /// the adapter).
+    pub(crate) fn with_bus(mut self, bus: Arc<BusInterest>) -> Self {
+        self.bus = Some(bus);
+        self
     }
 
     /// Start the OSC server
@@ -176,7 +188,7 @@ impl OscServerAdapter {
                     let data = &buf[..len];
 
                     // Get or create session for this peer
-                    let osc_session = self.get_or_create_session(peer_addr);
+                    let osc_session = self.get_or_create_session(peer_addr).await;
                     osc_session.touch();
                     // A packet is activity for the router's idle sweep too.
                     if let Some(session) = self.sessions.get(&osc_session.clasp_session_id) {
@@ -203,7 +215,7 @@ impl OscServerAdapter {
     }
 
     /// Get or create an OSC session for a peer address
-    fn get_or_create_session(&self, peer_addr: SocketAddr) -> Arc<OscSession> {
+    async fn get_or_create_session(&self, peer_addr: SocketAddr) -> Arc<OscSession> {
         if let Some(session) = self.osc_sessions.get(&peer_addr) {
             // The router's idle sweep may have evicted the CLASP session. Then
             // this peer starts over with a new one rather than keep a session
@@ -214,6 +226,9 @@ impl OscServerAdapter {
         }
         if let Some((_, stale)) = self.osc_sessions.remove(&peer_addr) {
             self.subscriptions.remove_session(&stale.clasp_session_id);
+            if let Some(ref bus) = self.bus {
+                bus.remove_session(&stale.clasp_session_id).await;
+            }
         }
 
         // Create new OSC session
@@ -240,6 +255,18 @@ impl OscServerAdapter {
                 vec![],
                 Default::default(),
             ) {
+                // OSC cannot be told about a refusal, so a pod at its bus
+                // subject limit still delivers this pod's own writes to the
+                // peer, and only the cross-pod ones are missing.
+                if let Some(ref bus) = self.bus {
+                    if !bus.add(&clasp_session_id, sub_id, &pattern).await {
+                        warn!(
+                            "OSC peer {} gets no writes from other pods under {}: this pod \
+                             is at its bus subject limit",
+                            peer_addr, pattern
+                        );
+                    }
+                }
                 self.subscriptions.add(subscription);
                 osc_session.subscriptions.write().insert(pattern);
             }
@@ -309,6 +336,10 @@ impl OscServerAdapter {
                         }
                     }
                 }
+                // To other pods, with its revision, as a CLASP SET.
+                if let Some(bus) = self.bus.as_ref().filter(|bus| bus.is_active()) {
+                    bus.publish(&clasp_address, bytes).await;
+                }
             }
         }
     }
@@ -327,6 +358,7 @@ impl OscServerAdapter {
         let subscriptions = Arc::clone(&self.subscriptions);
         let running = Arc::clone(&self.running);
         let timeout = Duration::from_secs(self.config.session_timeout_secs);
+        let bus = self.bus.clone();
 
         tokio::spawn(async move {
             let check_interval = Duration::from_secs(10);
@@ -355,6 +387,9 @@ impl OscServerAdapter {
                         // Clean up CLASP session
                         clasp_sessions.remove(&osc_session.clasp_session_id);
                         subscriptions.remove_session(&osc_session.clasp_session_id);
+                        if let Some(ref bus) = bus {
+                            bus.remove_session(&osc_session.clasp_session_id).await;
+                        }
                     }
                 }
             }

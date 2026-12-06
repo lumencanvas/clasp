@@ -31,6 +31,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
 
+use crate::bus_interest::BusInterest;
 use crate::error::{Result, RouterError};
 use crate::router::WriteValidator;
 use crate::session::{Session, SessionId};
@@ -166,6 +167,9 @@ pub struct MqttServerAdapter {
     /// The router's write validator (app-config rules), applied to every
     /// PUBLISH like a CLASP SET
     write_validator: Option<Arc<dyn WriteValidator>>,
+    /// The router's cross-pod bus. With it, MQTT subscriptions register bus
+    /// interest and MQTT PUBLISHes reach other pods, as CLASP ones do.
+    bus: Option<Arc<BusInterest>>,
     /// TLS acceptor (if configured)
     #[cfg(feature = "mqtts")]
     tls_acceptor: Option<TlsAcceptor>,
@@ -188,9 +192,17 @@ impl MqttServerAdapter {
             running: Arc::new(RwLock::new(false)),
             validator: None,
             write_validator: None,
+            bus: None,
             #[cfg(feature = "mqtts")]
             tls_acceptor: None,
         }
+    }
+
+    /// Join the router's cross-pod bus (the router does this when it starts
+    /// the adapter).
+    pub(crate) fn with_bus(mut self, bus: Arc<BusInterest>) -> Self {
+        self.bus = Some(bus);
+        self
     }
 
     /// Set a token validator for authentication
@@ -255,6 +267,7 @@ impl MqttServerAdapter {
         let subscriptions = Arc::clone(&self.subscriptions);
         let running = Arc::clone(&self.running);
         let timeout = Duration::from_secs(self.config.session_timeout_secs);
+        let bus = self.bus.clone();
 
         tokio::spawn(async move {
             let check_interval = Duration::from_secs(30);
@@ -283,6 +296,9 @@ impl MqttServerAdapter {
                         // Clean up CLASP session
                         clasp_sessions.remove(&mqtt_session.clasp_session_id);
                         subscriptions.remove_session(&mqtt_session.clasp_session_id);
+                        if let Some(ref bus) = bus {
+                            bus.remove_session(&mqtt_session.clasp_session_id).await;
+                        }
                     }
                 }
             }
@@ -299,6 +315,7 @@ impl MqttServerAdapter {
         let running = Arc::clone(&self.running);
         let validator = self.validator.clone();
         let write_validator = self.write_validator.clone();
+        let bus = self.bus.clone();
 
         tokio::spawn(async move {
             if let Err(e) = handle_mqtt_connection(
@@ -312,6 +329,7 @@ impl MqttServerAdapter {
                 running,
                 validator,
                 write_validator,
+                bus,
             )
             .await
             {
@@ -344,6 +362,7 @@ async fn handle_mqtt_connection(
     running: Arc<RwLock<bool>>,
     validator: Option<Arc<dyn TokenValidator>>,
     write_validator: Option<Arc<dyn WriteValidator>>,
+    bus: Option<Arc<BusInterest>>,
 ) -> Result<()> {
     let mut read_buf = BytesMut::with_capacity(4096);
 
@@ -545,6 +564,7 @@ async fn handle_mqtt_connection(
                                         &state,
                                         &clasp_sessions,
                                         write_validator.as_deref(),
+                                        bus.as_deref(),
                                         &mut stream,
                                     ).await {
                                         warn!("Error handling MQTT packet: {}", e);
@@ -588,6 +608,9 @@ async fn handle_mqtt_connection(
     mqtt_sessions.remove(&client_id);
     clasp_sessions.remove(&clasp_session_id);
     subscriptions.remove_session(&clasp_session_id);
+    if let Some(ref bus) = bus {
+        bus.remove_session(&clasp_session_id).await;
+    }
 
     info!("MQTT session {} cleaned up", client_id);
     Ok(())
@@ -603,6 +626,7 @@ async fn handle_mqtt_packet(
     state: &Arc<RouterState>,
     clasp_sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
     write_validator: Option<&dyn WriteValidator>,
+    bus: Option<&BusInterest>,
     stream: &mut TcpStream,
 ) -> Result<()> {
     // The scopes live on the CLASP session. One the router has already
@@ -662,6 +686,18 @@ async fn handle_mqtt_packet(
                     Default::default(),
                 ) {
                     Ok(subscription) => {
+                        // Cross-pod interest first, as for a CLASP SUBSCRIBE,
+                        // so a pod at its bus subject limit refuses before
+                        // anything changes.
+                        if let Some(bus) = bus {
+                            if !bus
+                                .add(&mqtt_session.clasp_session_id, sub_id, &clasp_pattern)
+                                .await
+                            {
+                                return_codes.push(SubscribeReasonCode::Failure);
+                                continue;
+                            }
+                        }
                         subscriptions.add(subscription);
                         mqtt_session
                             .mqtt_subscriptions
@@ -773,6 +809,10 @@ async fn handle_mqtt_packet(
                             }
                         }
                     }
+                    // To other pods, with its revision, as a CLASP SET.
+                    if let Some(bus) = bus.filter(|bus| bus.is_active()) {
+                        bus.publish(&clasp_address, bytes).await;
+                    }
                 }
 
                 // Send PUBACK for QoS 1
@@ -795,6 +835,9 @@ async fn handle_mqtt_packet(
                 let removed = mqtt_session.mqtt_subscriptions.lock().remove(topic);
                 if let Some(sub_id) = removed {
                     subscriptions.remove(&mqtt_session.clasp_session_id, sub_id);
+                    if let Some(bus) = bus {
+                        bus.remove(&mqtt_session.clasp_session_id, sub_id).await;
+                    }
                 }
             }
 

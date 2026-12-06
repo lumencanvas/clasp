@@ -68,11 +68,14 @@ These cross pods:
 - Parameter values a pod fetches from the others when it starts to need a subject (see [Late joiners](#late-joiners)).
 - P2P announces.
 - P2P signals to a session on another pod, when presence is configured.
+- Writes through the MQTT and OSC adapters (`--mqtt-port`, `--osc-port`), as parameter SETs. MQTT subscriptions and OSC peers take bus interest like any client, so they also receive writes made on other pods.
+- SETs and PUBLISHes of rules that a SET or PUBLISH triggered (`on_change`, `on_threshold`, `on_event`). Only the pod that took the write runs those rules, so each action happens once in the cluster.
 
 These do not:
 
-- Traffic entering through the MQTT and OSC adapters.
-- SETs and PUBLISHes produced by rule-engine actions.
+- Actions of `on_interval` rules. Every pod runs its own timer and applies them locally, so each subscriber gets them from its own pod, once per interval. Sending them across would repeat each one once per pod.
+
+Rule conditions, thresholds and `set_from_trigger` read the state of the pod that runs the rule, which with `--state-backend memory` holds only the addresses its clients subscribe to (see [Late joiners](#late-joiners)).
 
 ## Parameters and revisions
 

@@ -134,12 +134,14 @@ pub(crate) async fn handle(
                     |addr| ctx.state.get(addr),
                 );
                 if !actions.is_empty() {
-                    crate::router::execute_rule_actions(
+                    crate::router::execute_rule_actions_across_pods(
                         actions,
                         ctx.state,
                         ctx.sessions,
                         ctx.subscriptions,
-                    );
+                        ctx.bus_interest,
+                    )
+                    .await;
                 }
             }
 

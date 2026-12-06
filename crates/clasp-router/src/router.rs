@@ -1602,6 +1602,12 @@ impl Router {
     pub async fn serve_all(&self, config: MultiProtocolConfig) -> Result<()> {
         use futures::future::select_all;
 
+        // The pod's own bus subjects, before an MQTT or OSC client can need
+        // them. `serve_on` does the same for WebSocket; this covers a pod that
+        // serves only the adapters. Both calls do nothing the second time.
+        self.presence.ensure_mailbox(&self.bus_interest).await;
+        self.bus_interest.ensure_state_sync(&self.pod_id).await;
+
         let mut handles: Vec<tokio::task::JoinHandle<Result<()>>> = vec![];
         let mut protocol_names: Vec<&str> = vec![];
 
@@ -1654,6 +1660,7 @@ impl Router {
             if let Some(ref write_validator) = self.write_validator {
                 adapter = adapter.with_write_validator(Arc::clone(write_validator));
             }
+            let adapter = adapter.with_bus(Arc::clone(&self.bus_interest));
             handles.push(tokio::spawn(async move { adapter.serve().await }));
         }
 
@@ -1674,7 +1681,8 @@ impl Router {
                 Arc::clone(&self.sessions),
                 Arc::clone(&self.subscriptions),
                 Arc::clone(&self.state),
-            );
+            )
+            .with_bus(Arc::clone(&self.bus_interest));
             handles.push(tokio::spawn(async move { adapter.serve().await }));
         }
 
@@ -2560,11 +2568,18 @@ async fn evict_if_still_idle(
     true
 }
 
-/// Execute pending actions produced by the rules engine.
+/// Execute pending actions produced by the rules engine, on this pod only.
 ///
 /// Applies SET actions to state and broadcasts to subscribers.
 /// PUBLISH actions are encoded and broadcast to matching subscribers.
 /// Actions carry an origin like "rule:my_rule_id" to prevent re-triggering.
+///
+/// Nothing is sent to other pods. The router runs the rules a SET or PUBLISH
+/// triggers through a path that also puts their results on its signal bus,
+/// since only the pod that took the write runs them. This function is for
+/// callers that run rules on their own, such as an interval timer, which in
+/// a cluster runs on every pod: sending those results across too would
+/// repeat each action once per pod.
 #[cfg(feature = "rules")]
 pub fn execute_rule_actions(
     actions: Vec<clasp_rules::PendingAction>,
@@ -2572,6 +2587,37 @@ pub fn execute_rule_actions(
     sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
     subscriptions: &Arc<SubscriptionManager>,
 ) {
+    let _ = apply_rule_actions(actions, state, sessions, subscriptions);
+}
+
+/// Execute the actions of rules a write on this pod triggered, and send the
+/// resulting SETs and PUBLISHes to other pods, as the write itself was.
+#[cfg(feature = "rules")]
+pub(crate) async fn execute_rule_actions_across_pods(
+    actions: Vec<clasp_rules::PendingAction>,
+    state: &Arc<RouterState>,
+    sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
+    subscriptions: &Arc<SubscriptionManager>,
+    bus: &crate::bus_interest::BusInterest,
+) {
+    let frames = apply_rule_actions(actions, state, sessions, subscriptions);
+    if bus.is_active() {
+        for (address, frame) in frames {
+            bus.publish(&address, frame).await;
+        }
+    }
+}
+
+/// Apply rule actions locally. Returns each frame delivered, with its
+/// address, so a caller can send it to other pods.
+#[cfg(feature = "rules")]
+fn apply_rule_actions(
+    actions: Vec<clasp_rules::PendingAction>,
+    state: &Arc<RouterState>,
+    sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
+    subscriptions: &Arc<SubscriptionManager>,
+) -> Vec<(String, bytes::Bytes)> {
+    let mut frames = Vec::new();
     for action in actions {
         match action.action {
             clasp_rules::RuleAction::Set { address, value } => {
@@ -2608,6 +2654,7 @@ pub fn execute_rule_actions(
                                     );
                                 }
                             }
+                            frames.push((address.clone(), bytes));
                         }
                         debug!("Rule {} applied SET to {}", action.rule_id, address);
                     }
@@ -2646,6 +2693,7 @@ pub fn execute_rule_actions(
                             );
                         }
                     }
+                    frames.push((address.clone(), bytes));
                 }
                 debug!("Rule {} applied PUBLISH to {}", action.rule_id, address);
             }
@@ -2686,6 +2734,7 @@ pub fn execute_rule_actions(
                                         );
                                     }
                                 }
+                                frames.push((address.clone(), bytes));
                             }
                             debug!(
                                 "Rule {} applied SetFromTrigger to {}",
@@ -2706,6 +2755,7 @@ pub fn execute_rule_actions(
             }
         }
     }
+    frames
 }
 
 /// Check if a federation `request` pattern is covered by a `declared` namespace pattern.

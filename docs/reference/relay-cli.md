@@ -114,7 +114,7 @@ The bus is trusted: a relay delivers what arrives on it without checking scopes 
 
 Combining `--persist` with `--nats-url` logs a warning: each pod restores its own local snapshot, so pods can start with different values for the same address.
 
-Known limits of a cluster: delivery follows subscription interest, so with `--state-backend memory` a pod holds only the parameters its own clients were subscribed to when they were written; the MQTT and OSC adapters and rule-engine actions are pod-local; sessions do not resume across reconnects, though a resumable subscription gets the logged events it missed (see [Event replay](#event-replay)). See [Running a Cluster](../deployment/cluster.md).
+Known limits of a cluster: with `--state-backend memory`, a pod holds the parameters written while its clients were subscribed, plus those it fetches from other pods when it starts to need a subject, so a GET without a subscription can miss a value held elsewhere; `on_interval` rule actions stay on each pod; sessions do not resume across reconnects, though a resumable subscription gets the logged events it missed (see [Event replay](#event-replay)). See [Running a Cluster](../deployment/cluster.md).
 
 ## Event replay
 

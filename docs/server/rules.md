@@ -113,6 +113,8 @@ Fires periodically on a timer.
 
 Useful for periodic state checks, heartbeat signals, or cleanup tasks.
 
+In a [cluster](../deployment/cluster.md#what-crosses-pods), every relay runs its own timer and applies the actions locally, so they do not reach other relays.
+
 ## Conditions
 
 Conditions are an optional array of state checks. All conditions must be true for the rule to fire. If any condition fails, the trigger is consumed but no actions execute.
@@ -157,7 +159,7 @@ Sets a param to a fixed value.
 
 ### publish
 
-Emits an event. The event is delivered to the matching subscribers on this relay and is not stored: it does not go into the event log even on a `--replay-pattern` address, and in a [cluster](../deployment/cluster.md) it does not reach other relays. SETs made by rule actions also stay on the relay that ran the rule.
+Emits an event. The event is delivered to the matching subscribers and is not stored: it does not go into the event log even on a `--replay-pattern` address. In a [cluster](../deployment/cluster.md#what-crosses-pods), the events and SETs of a rule that a write triggered reach every relay; those of an `on_interval` rule stay on the relay whose timer fired.
 
 ```json
 {
