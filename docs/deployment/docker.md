@@ -19,14 +19,15 @@ docker build -t clasp-relay .
 
 The Dockerfile always builds with `--features full`; there is no build argument to choose features. It needs a Rust 1.88 or later builder image, because `full` includes `presence-redis` and the `redis` crate requires Rust 1.88.
 
-**Building a version that is not on crates.io yet.** The Dockerfile removes the `[patch.crates-io]` section that points `deploy/relay` at the repository's crates, so it can only build a relay whose crates are already published. For unreleased source, such as the cluster and event replay features before their crates are published, build the binary from the repository with Cargo and copy it into a runtime image:
+**Building from the repository source.** The `deploy/relay` Dockerfile removes the `[patch.crates-io]` section that points the relay at the repository's crates, so it can only build a relay whose crates are already published. To build an image from this checkout instead, including features whose crates are not on crates.io yet (the cluster backends and event replay), use the `Dockerfile` at the repository root:
 
 ```bash
-cd deploy/relay
-cargo build --release --features full
-# then copy target/release/clasp-relay into an image based on debian:bookworm-slim,
-# the same runtime stage the Dockerfile uses
+# from the repository root
+docker build -t clasp-relay .                  # the relay, --features full
+docker build -t clasp-cli --target cli .       # the clasp CLI, for clasp bridge
 ```
+
+The root image's default command is `--ws-port 7330 --health-port 7360`, with the same health check. The CLI image runs `clasp`, so `docker run --rm clasp-cli bridge -b mqtt -a mqtts://broker.example.com -r ws://relay:7330` runs a bridge. USB devices (DMX interfaces, MIDI) need the device passed in with `--device`, and multicast protocols (sACN, Art-Net broadcast) usually need `--network host`.
 
 The image's default command is `--ws-port 7330 --health-port 7360 --name relay.clasp.chat`, with a health check on `http://localhost:7360/healthz`. Arguments given to `docker run` replace that command, so pass `--health-port 7360` yourself if you keep the built-in health check.
 

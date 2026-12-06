@@ -19,7 +19,8 @@ The Dockerfile builds `--features full` from the crates published on
 crates.io, not from this repository. Until the crates this version depends on
 (`clasp-router` with the cluster features, `clasp-bus`, `clasp-presence`) are
 published, the image cannot be built from this version of the source. Build
-with Cargo from the repository (Option 2) instead.
+the image from the repository root instead (`docker build -t clasp-relay .`
+there), which compiles this checkout, or build with Cargo (Option 2).
 
 ### Option 2: Cargo
 

@@ -1,0 +1,19 @@
+# Build context for the repo-root Dockerfile: Rust sources only.
+**/target
+**/node_modules
+.git
+.internal
+.claude
+apps
+site
+docs
+docs-archive
+bindings
+assets
+examples
+lenses
+**/*.md
+!crates/**/README.md
+!tools/**/README.md
+!deploy/relay/README.md
+**/.DS_Store

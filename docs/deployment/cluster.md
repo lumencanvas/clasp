@@ -135,7 +135,7 @@ WebSocket connections are long-lived, so the load balancer only spreads new conn
 - **No strong read.** A GET reads the local pod's state.
 - **Bus subjects grow with distinct patterns.** Each distinct subscription pattern on a pod costs it one or two NATS subscriptions, released when the last client using the pattern leaves. If clients may subscribe to many distinct patterns, cap it per pod with `--max-bus-subjects`; past the cap, new patterns get ERROR 429.
 - **`--persist` is per pod.** Each pod restores its own snapshot file, so pods can start out disagreeing. The relay warns when it is combined with `--nats-url`.
-- **Docker.** The relay Dockerfile builds from the crates published on crates.io. Until the crates this version depends on are published, it cannot build this version at all, cluster backends or not. Build the relay from this repository with Cargo (`cd deploy/relay && cargo build --release --features full`, Rust 1.88 or later) and package that binary.
+- **Docker.** The `deploy/relay` Dockerfile builds from the crates published on crates.io, so until the crates this version depends on are published it cannot build this version. Build the image from the repository root instead (`docker build -t clasp-relay .`), which compiles this checkout.
 
 ## Next steps
 
