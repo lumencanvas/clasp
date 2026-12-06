@@ -17,7 +17,7 @@
 //!
 //! Triggers, actions and transforms are tagged by `type` in snake case,
 //! `name` defaults to the id, `enabled` to true, and `cooldown` is in seconds.
-//! A bare array of rules is accepted too.
+//! A bare array of rules is accepted too. Ids must be unique and not empty.
 //!
 //! [`Rule`]'s own serde form (externally tagged, `{"OnChange": {...}}`, with
 //! every field given) was the only one the relay read before this format
@@ -33,7 +33,9 @@ use crate::error::{Result, RulesError};
 use crate::rule::{CompareOp, Condition, Rule, RuleAction, Transform, Trigger};
 
 /// Parse a rules file. Every rule must parse; the first that does not is
-/// reported with its position and id.
+/// reported with its position and id. A repeated id is an error: the engine
+/// keeps one rule per id, so a second rule with the id would silently
+/// replace the first.
 pub fn parse_rules_file(json: &str) -> Result<Vec<Rule>> {
     let document: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| RulesError::InvalidRule(format!("rules file is not JSON: {e}")))?;
@@ -53,11 +55,24 @@ pub fn parse_rules_file(json: &str) -> Result<Vec<Rule>> {
             ))
         }
     };
-    items
+    let rules = items
         .into_iter()
         .enumerate()
         .map(|(index, item)| parse_rule(index, item))
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    let mut seen = std::collections::HashMap::new();
+    for (index, rule) in rules.iter().enumerate() {
+        if rule.id.is_empty() {
+            return Err(RulesError::InvalidRule(format!("rule {index}: empty id")));
+        }
+        if let Some(first) = seen.insert(rule.id.as_str(), index) {
+            return Err(RulesError::InvalidRule(format!(
+                "rule {index} ({}): rule {first} has the same id",
+                rule.id
+            )));
+        }
+    }
+    Ok(rules)
 }
 
 fn parse_rule(index: usize, item: serde_json::Value) -> Result<Rule> {
@@ -433,6 +448,20 @@ mod tests {
         assert!(err.contains("on_chnage"), "{err}");
 
         for (json, needle) in [
+            (
+                r#"[{"id": "a", "trigger": {"type": "on_change", "pattern": "/a"},
+                     "actions": [{"type": "set", "address": "/b", "value": 1}]},
+                    {"id": "b", "trigger": {"type": "on_change", "pattern": "/a"},
+                     "actions": [{"type": "set", "address": "/b", "value": 1}]},
+                    {"id": "a", "trigger": {"type": "on_interval", "seconds": 1},
+                     "actions": [{"type": "set", "address": "/b", "value": 1}]}]"#,
+                "rule 2 (a): rule 0 has the same id",
+            ),
+            (
+                r#"[{"id": "", "trigger": {"type": "on_change", "pattern": "/a"},
+                     "actions": [{"type": "set", "address": "/b", "value": 1}]}]"#,
+                "rule 0: empty id",
+            ),
             (r#"{"rule": []}"#, "\"rules\" array"),
             ("7", "\"rules\" array"),
             ("{", "not JSON"),

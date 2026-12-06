@@ -10,7 +10,7 @@ Complete reference for the rules engine JSON file loaded via the `--rules` relay
 
 ## Top-Level Structure
 
-A rules file is a JSON object with a single `rules` key containing an array of Rule objects. A bare array of Rule objects is accepted too. The relay refuses to start if any rule does not parse, and names that rule in the error.
+A rules file is a JSON object with a single `rules` key containing an array of Rule objects. A bare array of Rule objects is accepted too. The relay refuses to start if any rule does not parse or two rules share an id, and names the rule in the error.
 
 ```json
 {
