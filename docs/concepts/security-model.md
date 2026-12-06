@@ -158,6 +158,8 @@ Patterns use path-style matching:
 
 Scopes are checked on every operation, not just at connection time. If a client with `read:/lighting/**` sends a SET message to `/lighting/zone-1/brightness`, the router rejects the operation with an authorization error. The state is not modified, no subscribers are notified, and the client receives an error response.
 
+The snapshot a client receives right after WELCOME holds only the params a `read` or `admin` scope of its token covers, by the same rule as `subscribe`. A `write` scope alone does not put a param in it.
+
 ## Session Lifecycle
 
 ```

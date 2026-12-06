@@ -181,6 +181,12 @@ pub(crate) async fn handle(
     let _ = ctx.sender.send(response).await;
 
     let mut full_snapshot = ctx.state.full_snapshot();
+    // The same rule as SUBSCRIBE: only what a read or admin scope covers.
+    if ctx.security_mode == SecurityMode::Authenticated {
+        full_snapshot
+            .params
+            .retain(|param| new_session.has_strict_read_scope(&param.address));
+    }
     if let Some(ref filter) = ctx.snapshot_filter {
         full_snapshot.params =
             filter.filter_snapshot(full_snapshot.params, &new_session, ctx.state);

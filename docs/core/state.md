@@ -65,7 +65,7 @@ client.on('/lights/*/brightness', (value, meta) => {
 
 ## Late-Joiner Sync
 
-When a client subscribes to a pattern, the router immediately sends a SNAPSHOT message containing the current value, revision, writer, and timestamp for every matching param. This means new clients start with the correct state without any extra coordination.
+When a client subscribes to a pattern, the router immediately sends a SNAPSHOT message containing the current value, revision, writer, and timestamp for every matching param. This means new clients start with the correct state without any extra coordination. The router also sends one SNAPSHOT of every param right after WELCOME; with authentication on, it holds only the params the client's token may read.
 
 The snapshot contains a `ParamValue` for each matching address:
 

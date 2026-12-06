@@ -65,6 +65,7 @@ Version numbers (upgrade audit, 2026-12-05). The wire protocol is compatible bot
 - Python: PyPI is at 4.2.0; this release carries the reconnect and robustness fixes.
 
 Behavior changes to put in the release notes:
+- Security: in authenticated mode, the SNAPSHOT sent right after WELCOME held every param on the router, whatever the token's scopes (a `read:/public/**` token got `/secret/**` values at connect). It now holds only what a read or admin scope covers, the rule SUBSCRIBE uses. Present in 4.5 and earlier; every authenticated relay, including the demo relay, leaks until upgraded. A write-only token no longer gets values at connect (GET still works for it).
 
 - Idle sweep: a session quiet for `--session-timeout` gets a CLASP PING and a WebSocket ping, and is closed with ERROR 502 if neither is answered by the next sweep. On 4.5 it was removed silently after 300 s without outbound sends. WebSocket stacks answer the ping themselves, so 4.5 Rust and WASM clients (which ignore CLASP PING) stay connected. MQTT and OSC traffic counts as activity.
 - An `admin` scope can subscribe. On 4.5 only a `read` scope could, so an admin token was refused SUBSCRIBE; `write` still cannot subscribe. Only widens what a token allows.

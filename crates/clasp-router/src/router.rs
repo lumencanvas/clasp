@@ -4436,6 +4436,57 @@ mod session_lifecycle_tests {
     const TOKEN_A: &str = "cpsk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const TOKEN_B: &str = "cpsk_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+    /// Addresses in every SNAPSHOT `peer` has been sent.
+    fn snapshot_addresses(peer: &Peer) -> Vec<String> {
+        let mut addresses: Vec<String> = peer
+            .sent
+            .lock()
+            .iter()
+            .filter_map(|m| match m {
+                Message::Snapshot(s) => Some(s.params.iter().map(|p| p.address.clone())),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        addresses.sort();
+        addresses
+    }
+
+    /// The snapshot that follows WELCOME holds only what the token may read,
+    /// by the rule SUBSCRIBE applies: a read or admin scope, not a write
+    /// scope. It used to hold every parameter on the router.
+    #[tokio::test]
+    async fn the_connect_snapshot_holds_only_what_the_token_may_read() {
+        let router = authenticated_router(&[
+            (TOKEN_A, "read:/public/**,write:/drafts/**", None),
+            (TOKEN_B, "admin:/**", None),
+        ]);
+        let seed: SessionId = "seed".to_string();
+        for address in ["/public/a", "/drafts/b", "/secret/c"] {
+            router
+                .state
+                .set(
+                    address,
+                    clasp_core::Value::Int(1),
+                    &seed,
+                    None,
+                    false,
+                    false,
+                    None,
+                )
+                .unwrap();
+        }
+
+        let scoped = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+        assert_eq!(snapshot_addresses(&scoped), ["/public/a"]);
+
+        let admin = Peer::connect_with_token(&router, Some(TOKEN_B.to_string())).await;
+        assert_eq!(
+            snapshot_addresses(&admin),
+            ["/drafts/b", "/public/a", "/secret/c"]
+        );
+    }
+
     /// A token revoked after HELLO must stop being served: the session, its
     /// subscriptions and its connection go on the next recheck, and a session
     /// whose token still holds is left alone.
