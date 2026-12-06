@@ -41,9 +41,7 @@ pub(crate) async fn handle_subscribe(
         return Some(MessageResult::Send(bytes));
     }
 
-    if ctx.security_mode == SecurityMode::Authenticated
-        && !session.has_strict_read_scope(&sub.pattern)
-    {
+    if ctx.security_mode == SecurityMode::Authenticated && !session.may_read_pattern(&sub.pattern) {
         warn!(
             "Session {} denied SUBSCRIBE to {} - insufficient scope",
             session.id, sub.pattern

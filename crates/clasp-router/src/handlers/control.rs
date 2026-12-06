@@ -36,7 +36,7 @@ pub(crate) async fn handle_replay(
     let session = ctx.session.as_ref()?;
 
     if ctx.security_mode == SecurityMode::Authenticated
-        && !session.has_strict_read_scope(&replay.pattern)
+        && !session.may_read_pattern(&replay.pattern)
     {
         warn!(
             "Session {} denied REPLAY to {} - insufficient scope",

@@ -2758,87 +2758,15 @@ fn apply_rule_actions(
     frames
 }
 
-/// Check if a federation `request` pattern is covered by a `declared` namespace pattern.
-///
-/// A request is covered if every address it could match is also matched by the declared
-/// namespace. This handles:
-/// - Exact match: `/sensors/temp` covered by `/sensors/temp`
-/// - Concrete within glob: `/sensors/temp/1` covered by `/sensors/**`
-/// - Sub-pattern within glob: `/sensors/temp/**` covered by `/sensors/**`
+/// Whether a federation `request` pattern is covered by a `declared`
+/// namespace: every address the request can match is one the namespace
+/// matches, by [`Pattern::covers`](clasp_core::address::Pattern::covers).
+/// `/sensors/temp/**` is covered by `/sensors/**`; `/a/x/c` is not covered by
+/// `/a/**/b`, which an earlier version of this check let through.
 #[cfg(feature = "federation")]
 pub(crate) fn federation_pattern_covered_by(request: &str, declared: &str) -> bool {
-    // Exact match
-    if request == declared {
-        return true;
-    }
-
-    // If the request has no wildcards, we can use glob_match to check if
-    // the declared namespace covers it as a literal address.
-    // We must NOT do this when request contains wildcards, because glob_match
-    // would treat `**` in the request as literal characters.
-    let request_has_wildcards = request.contains('*');
-    if !request_has_wildcards && clasp_core::address::glob_match(declared, request) {
-        return true;
-    }
-
-    // Sub-pattern check: strip wildcards from request and check prefix coverage
-    // e.g., `/sensors/temp/**` is covered by `/sensors/**`
-    let decl_parts: Vec<&str> = declared.split('/').filter(|s| !s.is_empty()).collect();
-    let req_parts: Vec<&str> = request.split('/').filter(|s| !s.is_empty()).collect();
-
-    let mut di = 0;
-    let mut ri = 0;
-
-    while di < decl_parts.len() && ri < req_parts.len() {
-        let dp = decl_parts[di];
-        let rp = req_parts[ri];
-
-        if dp == "**" {
-            // Declared namespace has **, covers everything below this prefix
-            return true;
-        }
-
-        if rp == "**" {
-            // Request has ** — it's wider than anything except declared **
-            // (which was already checked above)
-            return false;
-        }
-
-        if dp == "*" {
-            // Declared * matches any single segment in request
-            // (rp == "**" already handled above)
-            if rp == "*" {
-                // Both are single wildcards — equivalent at this position
-                di += 1;
-                ri += 1;
-                continue;
-            }
-            // rp is a literal — covered by declared *
-            di += 1;
-            ri += 1;
-            continue;
-        }
-
-        if rp == "*" {
-            // Request has * where declared has literal — request is wider, not covered
-            return false;
-        }
-
-        if dp != rp {
-            return false;
-        }
-
-        di += 1;
-        ri += 1;
-    }
-
-    // If declared is exhausted but request still has segments, not covered
-    // (unless declared ended with **)
-    if di < decl_parts.len() && decl_parts[di] == "**" {
-        return true;
-    }
-
-    di >= decl_parts.len() && ri >= req_parts.len()
+    request == declared
+        || clasp_core::address::Pattern::compile(declared).is_ok_and(|ns| ns.covers(request))
 }
 
 #[cfg(all(test, feature = "federation"))]
@@ -3019,11 +2947,22 @@ mod federation_tests {
 
     #[test]
     fn test_double_slashes() {
-        // Double slashes create empty segments that get filtered
-        assert!(federation_pattern_covered_by(
+        // An empty segment is a segment: `//sensors//temp` is not under
+        // `/sensors`, and the snapshot of it would not be either.
+        assert!(!federation_pattern_covered_by(
             "//sensors//temp",
             "/sensors/**"
         ));
+        assert!(federation_pattern_covered_by("//sensors//temp", "/**"));
+    }
+
+    #[test]
+    fn test_globstar_in_the_middle_of_declared() {
+        assert!(federation_pattern_covered_by("/a/x/b", "/a/**/b"));
+        assert!(federation_pattern_covered_by("/a/*/b", "/a/**/b"));
+        assert!(!federation_pattern_covered_by("/a/x/c", "/a/**/b"));
+        assert!(!federation_pattern_covered_by("/a/*/c", "/a/**/b"));
+        assert!(!federation_pattern_covered_by("/a/**", "/a/**/b"));
     }
 
     #[test]
@@ -3953,6 +3892,16 @@ mod session_lifecycle_tests {
         /// Open a connection presenting `token` in HELLO and complete the
         /// handshake.
         async fn connect_with_token(router: &Router, token: Option<String>) -> Self {
+            Self::connect_with(router, vec![], token).await
+        }
+
+        /// Open a connection whose HELLO lists `features` and presents
+        /// `token`, and complete the handshake.
+        async fn connect_with(
+            router: &Router,
+            features: Vec<String>,
+            token: Option<String>,
+        ) -> Self {
             let (inbound, rx) = mpsc::channel(64);
             let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
             let closes = Arc::new(AtomicUsize::new(0));
@@ -3980,7 +3929,7 @@ mod session_lifecycle_tests {
             peer.send(Message::Hello(HelloMessage {
                 version: 2,
                 name: "peer".to_string(),
-                features: vec![],
+                features,
                 capabilities: None,
                 token,
             }))
@@ -4450,6 +4399,102 @@ mod session_lifecycle_tests {
             .collect();
         addresses.sort();
         addresses
+    }
+
+    /// A subscription wider than the token's read scope is refused, even when
+    /// the scope matches the pattern as if it were an address.
+    #[tokio::test]
+    async fn a_subscription_wider_than_the_read_scope_is_refused() {
+        let router = authenticated_router(&[(TOKEN_A, "read:/public/*", None)]);
+        let seed: SessionId = "seed".to_string();
+        router
+            .state
+            .set(
+                "/public/x/private",
+                clasp_core::Value::Int(1),
+                &seed,
+                None,
+                false,
+                false,
+                None,
+            )
+            .unwrap();
+        let peer = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+        let subscribe = |id: u32, pattern: &str| {
+            Message::Subscribe(clasp_core::SubscribeMessage {
+                id,
+                pattern: pattern.to_string(),
+                types: vec![],
+                options: None,
+            })
+        };
+
+        peer.send(subscribe(1, "/public/**")).await;
+        assert!(eventually(|| last_error(&peer) == Some(301)).await);
+        assert_eq!(router.subscriptions.len(), 0);
+        assert!(snapshot_addresses(&peer).is_empty(), "nothing leaked");
+
+        peer.send(subscribe(2, "/public/*")).await;
+        assert!(eventually(|| router.subscriptions.len() == 1).await);
+    }
+
+    /// A REPLAY pattern wider than the token's read scope is refused.
+    #[cfg(feature = "journal")]
+    #[tokio::test]
+    async fn a_replay_wider_than_the_read_scope_is_refused() {
+        let router = authenticated_router(&[(TOKEN_A, "read:/public/*", None)]);
+        let peer = Peer::connect_with_token(&router, Some(TOKEN_A.to_string())).await;
+        let replay = |pattern: &str| {
+            Message::Replay(clasp_core::ReplayMessage {
+                pattern: pattern.to_string(),
+                from: None,
+                to: None,
+                limit: None,
+                types: vec![],
+            })
+        };
+        let refused = |pattern: &str| {
+            peer.sent.lock().iter().any(|m| {
+                matches!(m, Message::Error(e) if e.code == 301 && e.address.as_deref() == Some(pattern))
+            })
+        };
+
+        peer.send(replay("/public/**")).await;
+        assert!(eventually(|| refused("/public/**")).await);
+
+        peer.send(replay("/public/*")).await;
+        peer.send(Message::Ping).await;
+        assert!(eventually(|| peer.sent.lock().iter().any(|m| matches!(m, Message::Pong))).await);
+        assert!(!refused("/public/*"));
+    }
+
+    /// A federation peer may declare only namespaces its read scope covers.
+    #[cfg(feature = "federation")]
+    #[tokio::test]
+    async fn a_namespace_wider_than_the_read_scope_is_refused() {
+        let router = authenticated_router(&[(TOKEN_A, "read:/site-a/*", None)]);
+        let peer = Peer::connect_with(
+            &router,
+            vec!["federation".to_string()],
+            Some(TOKEN_A.to_string()),
+        )
+        .await;
+        let declare = |pattern: &str| {
+            Message::FederationSync(clasp_core::FederationSyncMessage {
+                op: clasp_core::FederationOp::DeclareNamespaces,
+                patterns: vec![pattern.to_string()],
+                revisions: std::collections::HashMap::new(),
+                since_revision: None,
+                origin: Some("site-a".to_string()),
+            })
+        };
+
+        peer.send(declare("/site-a/**")).await;
+        assert!(eventually(|| last_error(&peer) == Some(403)).await);
+        assert_eq!(router.subscriptions.len(), 0);
+
+        peer.send(declare("/site-a/*")).await;
+        assert!(eventually(|| router.subscriptions.len() == 1).await);
     }
 
     /// The snapshot that follows WELCOME holds only what the token may read,

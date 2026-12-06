@@ -276,10 +276,10 @@ impl Session {
     /// Check if this session has a read or admin scope for the given address.
     ///
     /// Unlike `has_scope(Action::Read, ...)`, this does NOT match write scopes
-    /// (which normally imply read via `Action::Write.allows(Action::Read)`).
-    /// Use this for SUBSCRIBE checks to prevent write-only scopes from granting
-    /// subscription access to paths they should only write to. Admin covers
-    /// read, so an admin scope may subscribe.
+    /// (which normally imply read via `Action::Write.allows(Action::Read)`), so
+    /// a write-only scope does not let a client read what it may only write.
+    /// Admin covers read. For a pattern use
+    /// [`may_read_pattern`](Self::may_read_pattern).
     pub fn has_strict_read_scope(&self, address: &str) -> bool {
         if self.scopes.is_empty() && !self.authenticated {
             return true;
@@ -287,6 +287,21 @@ impl Session {
         self.scopes.iter().any(|scope| {
             matches!(scope.action(), Action::Read | Action::Admin)
                 && scope.allows(Action::Read, address)
+        })
+    }
+
+    /// [`has_strict_read_scope`](Self::has_strict_read_scope) for a pattern:
+    /// a read or admin scope must cover every address `pattern` can match
+    /// (`Scope::allows_pattern`). Use it for SUBSCRIBE and the
+    /// other requests that name a pattern, so `read:/a/*` does not let a
+    /// client subscribe to `/a/**`.
+    pub fn may_read_pattern(&self, pattern: &str) -> bool {
+        if self.scopes.is_empty() && !self.authenticated {
+            return true;
+        }
+        self.scopes.iter().any(|scope| {
+            matches!(scope.action(), Action::Read | Action::Admin)
+                && scope.allows_pattern(Action::Read, pattern)
         })
     }
 
@@ -654,6 +669,23 @@ mod tests {
         assert!(session_with("read:/a/**").has_strict_read_scope("/a/b"));
         assert!(!session_with("write:/a/**").has_strict_read_scope("/a/b"));
         assert!(!session_with("admin:/x/**").has_strict_read_scope("/a/b"));
+    }
+
+    /// A pattern must be covered by a read or admin scope, not merely match
+    /// it as an address would.
+    #[test]
+    fn a_pattern_needs_a_read_scope_that_covers_it() {
+        assert!(session_with("read:/a/**").may_read_pattern("/a/**"));
+        assert!(session_with("read:/a/*").may_read_pattern("/a/*"));
+        assert!(!session_with("read:/a/*").may_read_pattern("/a/**"));
+        assert!(!session_with("read:/a/*/c").may_read_pattern("/a/**/c"));
+        assert!(!session_with("write:/a/**").may_read_pattern("/a/*"));
+        assert!(session_with("admin:/**").may_read_pattern("/**"));
+        assert!(!session_with("admin:/*").may_read_pattern("/**"));
+        let mut open = Session::stub(None);
+        open.set_authenticated("token".to_string(), None, Vec::new());
+        assert!(!open.may_read_pattern("/a"), "authenticated with no scopes");
+        assert!(Session::stub(None).may_read_pattern("/**"), "open mode");
     }
 
     #[test]

@@ -75,7 +75,7 @@ impl axum::extract::FromRequestParts<Arc<RegistryState>> for AdminToken {
 
         match state.validator.validate(token) {
             ValidationResult::Valid(info) => {
-                if info.has_scope(Action::Admin, "/**") {
+                if info.has_scope_for_pattern(Action::Admin, "/**") {
                     Ok(AdminToken)
                 } else {
                     Err((
@@ -598,6 +598,31 @@ mod tests {
             .uri("/api/entities/test-id/token")
             .header("content-type", "application/json")
             .header("authorization", format!("Bearer {}", read_token))
+            .body(Body::from(r#"{"keypair_hex":"aa"}"#))
+            .unwrap();
+
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    /// An admin scope one level deep does not open the registry: `/*`
+    /// matches the text `/**` as if it were an address, but covers far less.
+    #[tokio::test]
+    async fn test_mint_token_with_one_level_admin_scope_returns_403() {
+        let (state, _admin_token) = make_test_state();
+
+        let shallow_token = CpskValidator::generate_token();
+        let scopes = vec![Scope::new(Action::Admin, "/*").unwrap()];
+        let info = TokenInfo::new(shallow_token.clone(), scopes);
+        state.validator.register(shallow_token.clone(), info);
+
+        let app = make_app(state);
+
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/entities/test-id/token")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {}", shallow_token))
             .body(Body::from(r#"{"keypair_hex":"aa"}"#))
             .unwrap();
 

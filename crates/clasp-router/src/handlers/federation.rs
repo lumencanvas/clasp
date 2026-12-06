@@ -89,7 +89,7 @@ async fn handle_declare_namespaces(
 
     if ctx.security_mode == SecurityMode::Authenticated {
         for pattern in &fed_msg.patterns {
-            if !session.has_strict_read_scope(pattern) {
+            if !session.may_read_pattern(pattern) {
                 warn!(
                     "Federation peer {} lacks read scope for namespace {}",
                     router_id, pattern
@@ -242,9 +242,7 @@ async fn handle_request_sync(
             return Some(MessageResult::Send(bytes));
         }
 
-        if ctx.security_mode == SecurityMode::Authenticated
-            && !session.has_strict_read_scope(pattern)
-        {
+        if ctx.security_mode == SecurityMode::Authenticated && !session.may_read_pattern(pattern) {
             warn!(
                 "Federation RequestSync: session lacks read scope for {}",
                 pattern

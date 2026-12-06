@@ -160,6 +160,8 @@ Scopes are checked on every operation, not just at connection time. If a client 
 
 The snapshot a client receives right after WELCOME holds only the params a `read` or `admin` scope of its token covers, by the same rule as `subscribe`. A `write` scope alone does not put a param in it.
 
+A subscription pattern must fall entirely inside one `read` or `admin` scope. `read:/lighting/*` allows subscribing to `/lighting/*` or `/lighting/zone-1`, but not to `/lighting/**`, which reaches deeper levels; the router refuses that with ERROR 301. The same rule applies to REPLAY, MQTT topic filters and federation namespaces. A pattern with `?`, `[...]` or `{...}` is allowed only by the identical scope or by a scope over `/**`.
+
 ## Session Lifecycle
 
 ```

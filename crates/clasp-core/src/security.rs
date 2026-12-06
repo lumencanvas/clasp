@@ -292,6 +292,18 @@ impl Scope {
         self.action.allows(action) && self.pattern.matches(address)
     }
 
+    /// Check if this scope allows the given action on every address that
+    /// `pattern` can match (see [`Pattern::covers`]). For a pattern without
+    /// wildcards this is [`allows`](Self::allows). Use it where the address
+    /// is a subscription pattern or other glob: `read:/a/*` allows the
+    /// address `/a/**` (its `*` matches that segment) but not the pattern.
+    pub fn allows_pattern(&self, action: Action, pattern: &str) -> bool {
+        if action == Action::Write && self.signals.is_some() {
+            return false;
+        }
+        self.action.allows(action) && self.pattern.covers(pattern)
+    }
+
     /// Check if this scope allows writing a `signal` to `address`: a SET is a
     /// param, a PUBLISH has the signal type it declares (event if none).
     pub fn allows_write(&self, address: &str, signal: SignalType) -> bool {
@@ -381,6 +393,14 @@ impl TokenInfo {
         self.scopes
             .iter()
             .any(|scope| scope.allows(action, address))
+    }
+
+    /// Check if one scope of the token allows the given action on every
+    /// address `pattern` can match, as [`Scope::allows_pattern`].
+    pub fn has_scope_for_pattern(&self, action: Action, pattern: &str) -> bool {
+        self.scopes
+            .iter()
+            .any(|scope| scope.allows_pattern(action, pattern))
     }
 
     /// Set the subject
@@ -895,6 +915,31 @@ mod tests {
         assert!(info.has_scope(Action::Write, "/lights/room"));
         assert!(!info.has_scope(Action::Write, "/sensors/temp"));
         assert!(!info.is_expired());
+    }
+
+    /// A scope checked against a pattern must cover all of it: matching the
+    /// pattern as if it were an address lets `*` match a `**` segment.
+    #[test]
+    fn a_pattern_is_allowed_only_if_the_scope_covers_all_of_it() {
+        let one_level = Scope::parse("read:/public/*").unwrap();
+        assert!(
+            one_level.allows(Action::Read, "/public/**"),
+            "the address form"
+        );
+        assert!(!one_level.allows_pattern(Action::Read, "/public/**"));
+        assert!(one_level.allows_pattern(Action::Read, "/public/*"));
+        assert!(one_level.allows_pattern(Action::Read, "/public/a"));
+
+        let typed = Scope::parse("write[event]:/a/**").unwrap();
+        assert!(!typed.allows_pattern(Action::Write, "/a/**"));
+        assert!(typed.allows_pattern(Action::Read, "/a/**"));
+
+        let admin_one_level =
+            TokenInfo::new("t".to_string(), vec![Scope::parse("admin:/*").unwrap()]);
+        assert!(admin_one_level.has_scope(Action::Admin, "/**"));
+        assert!(!admin_one_level.has_scope_for_pattern(Action::Admin, "/**"));
+        let admin = TokenInfo::new("t".to_string(), vec![Scope::parse("admin:/**").unwrap()]);
+        assert!(admin.has_scope_for_pattern(Action::Admin, "/**"));
     }
 
     #[test]

@@ -637,7 +637,7 @@ async fn handle_mqtt_packet(
     let may_read = |pattern: &str| {
         session
             .as_ref()
-            .is_some_and(|s| s.has_strict_read_scope(pattern))
+            .is_some_and(|s| s.may_read_pattern(pattern))
     };
     let may_write = |address: &str| {
         session
@@ -1223,6 +1223,17 @@ mod tests {
             h.state.get("/mqtt/secret/x").is_none(),
             "a write outside the token's scope must not be applied"
         );
+    }
+
+    /// A filter must fit inside the token's read scope: `#` reaches every
+    /// depth, which a one-level scope does not cover.
+    #[tokio::test]
+    async fn mqtt_filter_wider_than_the_read_scope_is_refused() {
+        let h = auth_harness("read:/mqtt/open/*", None).await;
+        let (mut stream, mut read) = connect(&h.addr).await;
+
+        assert!(subscribe(&mut stream, &mut read, "open/+").await);
+        assert!(!subscribe(&mut stream, &mut read, "open/#").await);
     }
 
     /// Refuses writes under /mqtt/guarded, whoever makes them.
