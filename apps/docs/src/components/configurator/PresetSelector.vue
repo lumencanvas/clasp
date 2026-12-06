@@ -76,7 +76,7 @@ const PRESETS = {
         {
           id: 'rule_1',
           name: 'Temperature Alert',
-          trigger: { type: 'on_threshold', address: '/sensors/*/temperature', threshold: 40, direction: 'above' },
+          trigger: { type: 'on_threshold', address: '/sensors/hall/temperature', threshold: 40, direction: 'above' },
           conditions: [],
           actions: [
             { type: 'set', address: '/alerts/temperature', value: 'HIGH' },
@@ -113,7 +113,7 @@ const PRESETS = {
           trigger: { type: 'on_change', address: '/lights/master' },
           conditions: [],
           actions: [
-            { type: 'set_from_trigger', address: '/dmx/1/dimmer', value: '', transform: 'value * 255' }
+            { type: 'set_from_trigger', address: '/dmx/1/dimmer', value: '', transform: { type: 'scale', factor: 255, offset: 0 } }
           ],
           cooldown: 0
         }

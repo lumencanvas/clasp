@@ -1,4 +1,6 @@
 <script setup>
+import { TRANSFORM_TYPES, TRANSFORM_FIELDS } from './rulesFile.js'
+
 const props = defineProps({
   rule: { type: Object, required: true }
 })
@@ -20,7 +22,7 @@ function setTriggerType(type) {
   const base = { type }
   if (type === 'on_change') base.address = ''
   if (type === 'on_threshold') { base.address = ''; base.threshold = 0; base.direction = 'above' }
-  if (type === 'on_event') { base.address = ''; base.event = '' }
+  if (type === 'on_event') base.address = ''
   if (type === 'on_interval') base.seconds = 60
   emit('update', { ...props.rule, trigger: base })
 }
@@ -53,6 +55,20 @@ function updateAction(i, field, value) {
   emit('update', { ...props.rule, actions: acts })
 }
 
+// The transform of a set_from_trigger action; links saved by earlier
+// versions of this page hold a text expression, which reads as identity.
+function transformOf(act) {
+  return act.transform && typeof act.transform === 'object' ? act.transform : { type: 'identity' }
+}
+
+function setTransformType(i, type) {
+  updateAction(i, 'transform', { type, ...TRANSFORM_FIELDS[type] })
+}
+
+function updateTransform(i, field, value) {
+  updateAction(i, 'transform', { ...transformOf(props.rule.actions[i]), [field]: value })
+}
+
 function removeAction(i) {
   emit('update', { ...props.rule, actions: props.rule.actions.filter((_, idx) => idx !== i) })
 }
@@ -80,7 +96,7 @@ function removeAction(i) {
 
       <template v-if="rule.trigger">
         <div v-if="rule.trigger.type === 'on_change' || rule.trigger.type === 'on_threshold' || rule.trigger.type === 'on_event'" class="rule-trigger-fields">
-          <input class="rule-field-input" :value="rule.trigger.address" @input="updateTrigger('address', $event.target.value)" placeholder="Address pattern" />
+          <input class="rule-field-input" :value="rule.trigger.address" @input="updateTrigger('address', $event.target.value)" :placeholder="rule.trigger.type === 'on_threshold' ? 'Exact address' : 'Address pattern'" />
         </div>
         <div v-if="rule.trigger.type === 'on_threshold'" class="rule-trigger-fields">
           <input class="rule-field-input" type="number" :value="rule.trigger.threshold" @input="updateTrigger('threshold', Number($event.target.value))" placeholder="Threshold" />
@@ -88,9 +104,6 @@ function removeAction(i) {
             <option value="above">Above</option>
             <option value="below">Below</option>
           </select>
-        </div>
-        <div v-if="rule.trigger.type === 'on_event'" class="rule-trigger-fields">
-          <input class="rule-field-input" :value="rule.trigger.event" @input="updateTrigger('event', $event.target.value)" placeholder="Event name" />
         </div>
         <div v-if="rule.trigger.type === 'on_interval'" class="rule-trigger-fields">
           <input class="rule-field-input" type="number" :value="rule.trigger.seconds" @input="updateTrigger('seconds', Number($event.target.value))" placeholder="Seconds" />
@@ -106,7 +119,7 @@ function removeAction(i) {
         <select class="rule-select-sm" :value="cond.operator" @change="updateCondition(i, 'operator', $event.target.value)">
           <option v-for="op in OPERATORS" :key="op" :value="op">{{ op }}</option>
         </select>
-        <input class="rule-field-input" :value="cond.value" @input="updateCondition(i, 'value', $event.target.value)" placeholder="Value" />
+        <input class="rule-field-input" :value="cond.value" @input="updateCondition(i, 'value', $event.target.value)" placeholder="Value (JSON or text)" />
         <button class="rule-mini-remove" @click="removeCondition(i)">&times;</button>
       </div>
       <button class="add-btn-sm" @click="addCondition">+ Condition</button>
@@ -119,9 +132,23 @@ function removeAction(i) {
         <select class="rule-select-sm" :value="act.type" @change="updateAction(i, 'type', $event.target.value)">
           <option v-for="a in ACTION_TYPES" :key="a" :value="a">{{ a }}</option>
         </select>
-        <input class="rule-field-input" :value="act.address" @input="updateAction(i, 'address', $event.target.value)" placeholder="Address" />
-        <input v-if="act.type !== 'set_from_trigger'" class="rule-field-input" :value="act.value" @input="updateAction(i, 'value', $event.target.value)" placeholder="Value" />
-        <input v-if="act.type === 'set_from_trigger'" class="rule-field-input" :value="act.transform" @input="updateAction(i, 'transform', $event.target.value)" placeholder="Transform expr" />
+        <input v-if="act.type !== 'delay'" class="rule-field-input" :value="act.address" @input="updateAction(i, 'address', $event.target.value)" placeholder="Address" />
+        <input v-if="act.type === 'set' || act.type === 'publish'" class="rule-field-input" :value="act.value" @input="updateAction(i, 'value', $event.target.value)" :placeholder="act.type === 'publish' ? 'Value (optional)' : 'Value (JSON or text)'" />
+        <template v-if="act.type === 'set_from_trigger'">
+          <select class="rule-select-sm" :value="transformOf(act).type" @change="setTransformType(i, $event.target.value)">
+            <option v-for="t in TRANSFORM_TYPES" :key="t" :value="t">{{ t }}</option>
+          </select>
+          <input
+            v-for="(_, field) in TRANSFORM_FIELDS[transformOf(act).type]"
+            :key="field"
+            class="rule-field-input rule-field-sm"
+            type="number"
+            :value="transformOf(act)[field]"
+            :placeholder="field"
+            :title="field"
+            @input="updateTransform(i, field, Number($event.target.value))"
+          />
+        </template>
         <input v-if="act.type === 'delay'" class="rule-field-input rule-field-sm" type="number" :value="act.delayMs" @input="updateAction(i, 'delayMs', Number($event.target.value))" placeholder="ms" />
         <button class="rule-mini-remove" @click="removeAction(i)">&times;</button>
       </div>
@@ -229,8 +256,11 @@ function removeAction(i) {
   margin-bottom: 0.3rem;
 }
 
-.rule-cond-row .rule-field-input,
-.rule-action-row .rule-field-input { flex: 1; min-width: 0; }
+.rule-action-row { flex-wrap: wrap; }
+
+.rule-cond-row .rule-field-input { flex: 1; min-width: 0; }
+.rule-action-row .rule-field-input { flex: 1 1 8rem; min-width: 0; }
+.rule-action-row .rule-field-sm { flex: 0 0 4.5rem; }
 
 .rule-mini-remove {
   width: 22px; height: 22px; padding: 0;

@@ -10,6 +10,7 @@ import WriteRuleBuilder from '../components/configurator/WriteRuleBuilder.vue'
 import VisibilityBuilder from '../components/configurator/VisibilityBuilder.vue'
 import TransformBuilder from '../components/configurator/TransformBuilder.vue'
 import RuleBuilder from '../components/configurator/RuleBuilder.vue'
+import { rulesFile } from '../components/configurator/rulesFile.js'
 
 // ---------- Defaults ----------
 const DEFAULTS = {
@@ -311,29 +312,9 @@ function formatCheck(c) {
 const rulesOutput = computed(() => {
   if (!config.rulesEnabled || !config.rules.length) return '(Enable Rules Engine and add rules to generate)'
 
-  const rules = config.rules
-    .filter(r => r.name && r.trigger?.type)
-    .map(r => {
-      const rule = { id: r.id, name: r.name, trigger: { ...r.trigger } }
-      if (r.conditions?.length) rule.conditions = r.conditions.filter(c => c.address)
-      if (r.actions?.length) {
-        rule.actions = r.actions.map(a => {
-          const out = { type: a.type }
-          if (a.address) out.address = a.address
-          if (a.type === 'set_from_trigger') {
-            if (a.transform) out.transform = a.transform
-          } else if (a.value !== undefined && a.value !== '') {
-            out.value = a.value
-          }
-          if (a.type === 'delay' && a.delayMs) out.delay_ms = a.delayMs
-          return out
-        })
-      }
-      if (r.cooldown) rule.cooldown_ms = r.cooldown
-      return rule
-    })
-
-  return JSON.stringify({ rules }, null, 2)
+  const file = rulesFile(config.rules)
+  if (!file.rules.length) return '(Give a rule a trigger and an action to generate)'
+  return JSON.stringify(file, null, 2)
 })
 
 // ---------- Output: Client Examples ----------
