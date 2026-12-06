@@ -387,78 +387,17 @@ fn signal_types_within(child: Option<SignalTypes>, parent: Option<SignalTypes>) 
     }
 }
 
-/// Check if `child` pattern is a subset of `parent` pattern.
-///
-/// A pattern is a subset if every address it matches is also matched by the parent.
-/// Simple heuristic: check segment-by-segment prefix match with wildcard handling.
+/// Check if `child` pattern is a subset of `parent` pattern: every address
+/// `child` can match is one `parent` matches, by
+/// [`Pattern::covers`](clasp_core::address::Pattern::covers), the rule the
+/// router applies to the scopes. A parent of `/**` covers everything.
 ///
 /// See pentest CAP-10: Pattern Wildcard Injection, PAT-04: pattern_is_subset Edge Cases
 pub fn pattern_is_subset(child: &str, parent: &str) -> bool {
-    // Exact match
-    if child == parent {
-        return true;
-    }
-
-    // Parent is "/**" or "**" -- matches everything
-    if parent == "/**" || parent == "**" {
-        return true;
-    }
-
-    let parent_parts: Vec<&str> = parent.split('/').filter(|s| !s.is_empty()).collect();
-    let child_parts: Vec<&str> = child.split('/').filter(|s| !s.is_empty()).collect();
-
-    // Walk through parent segments
-    let mut pi = 0;
-    let mut ci = 0;
-
-    while pi < parent_parts.len() && ci < child_parts.len() {
-        let pp = parent_parts[pi];
-        let cp = child_parts[ci];
-
-        if pp == "**" {
-            // Parent ** matches any remaining child segments
-            return true;
-        }
-
-        if pp == "*" {
-            // ** is wider than *, not a subset (prevents scope widening).
-            // See pentest CAP-10: Pattern Wildcard Injection
-            if cp == "**" {
-                return false;
-            }
-            // Parent * matches one child segment
-            pi += 1;
-            ci += 1;
-            continue;
-        }
-
-        if cp == "**" {
-            // Child ** is wider than parent literal -- NOT a subset
-            return false;
-        }
-
-        if cp == "*" {
-            // Child * at position where parent has literal -- NOT a subset
-            // (child could match things parent doesn't)
-            return false;
-        }
-
-        // Both literal: must match
-        if pp != cp {
-            return false;
-        }
-
-        pi += 1;
-        ci += 1;
-    }
-
-    // If parent has remaining ** at end, child is a subset
-    if pi < parent_parts.len() && parent_parts[pi] == "**" {
-        return true;
-    }
-
-    // Both must be exhausted for equal-length patterns
-    pi >= parent_parts.len() && ci >= child_parts.len()
+    child == parent
+        || parent == "/**"
+        || parent == "**"
+        || clasp_core::address::Pattern::compile(parent).is_ok_and(|p| p.covers(child))
 }
 
 #[cfg(test)]
@@ -625,6 +564,11 @@ mod tests {
         // ** is wider than *, not a subset
         assert!(!pattern_is_subset("/lights/**", "/lights/*"));
         assert!(!pattern_is_subset("/**", "/*"));
+        // A `**` in the middle of the parent stands for any depth there, not
+        // for anything below it.
+        assert!(pattern_is_subset("/a/x/b", "/a/**/b"));
+        assert!(!pattern_is_subset("/a/x/c", "/a/**/b"));
+        assert!(!pattern_is_subset("/a/**", "/a/**/b"));
     }
 
     // --- Negative tests ---
