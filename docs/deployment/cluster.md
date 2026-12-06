@@ -42,7 +42,7 @@ See the [Relay CLI reference](../reference/relay-cli.md) for every flag.
 Every pod trusts what arrives on NATS, so NATS is the cluster's security boundary. The repository ships a server config for it, `deploy/relay/config/nats-cluster.conf`:
 
 - Relay pods log in as the `relay` user of a dedicated `CLASP` account. Other users of the same server cannot see CLASP traffic.
-- That user may publish and subscribe only on `clasp.>` (signals) and `clasp-direct.>` (per-pod mailboxes), plus what the event log needs: publishing on `clasp-log.>` and the JetStream API subjects of the `CLASP_EVENTS` stream, and replies on `_INBOX.>`. The relay needs nothing else.
+- That user may publish and subscribe only on `clasp.>` (signals), `clasp-direct.>` (per-pod mailboxes) and `clasp-state.>` (parameter values for [late joiners](#late-joiners)), plus what the event log needs: publishing on `clasp-log.>` and the JetStream API subjects of the `CLASP_EVENTS` stream, and replies on `_INBOX.>`. The relay needs nothing else.
 - Connections without credentials are refused.
 - `max_payload` is set to 17 MB. A CLASP frame carries at most 65535 payload bytes, so the NATS default of 1 MB already fits any signal; keep `max_payload` at 1 MB or more. A signal larger than `max_payload` would be delivered on the pod that received it but not to other pods, and the pod would log `Signal bus publish ... failed`.
 
@@ -65,6 +65,7 @@ These cross pods:
 
 - PUBLISH: events, streams, gestures and timelines, including inside bundles.
 - Parameter SETs, including inside bundles.
+- Parameter values a pod fetches from the others when it starts to need a subject (see [Late joiners](#late-joiners)).
 - P2P announces.
 - P2P signals to a session on another pod, when presence is configured.
 
@@ -84,9 +85,24 @@ So all pods that receive a set of writes settle on the same value, and a client 
 
 What this does not give you:
 
-- Delivery follows interest. With the default `--state-backend memory`, a pod holds a parameter only if one of its clients was subscribed to it when it was written. A GET, or the snapshot sent on SUBSCRIBE, on a pod that had no interest at the time can miss the value. Use `--state-backend defra` so every pod reads one durable store.
+- A GET is answered from the pod's own state, so a GET for an address no client on that pod subscribes to can miss a value written on another pod (see [Late joiners](#late-joiners)). Use `--state-backend defra` so every pod reads one durable store.
 - If clocks drift apart by more than the gap between two writes to the same address, the pod with the faster clock wins.
 - Locks (`ConflictStrategy::Lock`) are held per pod. A newer write from another pod replaces a value locked locally.
+
+### Late joiners
+
+The bus carries a SET only to the pods that have interest in it when it is written. With the default `--state-backend memory`, a pod therefore holds a parameter only if one of its clients was subscribed to it at the time.
+
+To fill the gap, a pod that starts to need a NATS subject (the first subscription on that pod that maps to it) asks every other pod for the parameter values under the subject. Each pod answers with the values it holds, and the asking pod applies them by the rule for a live SET from another pod: only if newer. The subscribing client gets the pod's own snapshot at once and the fetched values as SETs right after, a few milliseconds later on a local network. A value the pod already held is not sent to its subscribers again.
+
+Requests for one subject go out at most once a second. A pod that subscribes again inside that second asks once more when the second ends, so a value written while it had no interest still arrives. `--no-bus-state-sync` turns the fetch off. With `--state-backend defra` it is off, since every pod reads the same store.
+
+What it does not cover:
+
+- A GET without a subscription triggers no fetch (see above).
+- Values restored with `--persist` carry no cluster revision and are not sent until they are written again.
+- A fetched value's TTL starts again on the pod that fetched it.
+- A pod that is down or unreachable when the request goes out contributes nothing. A value only it held arrives with the next write.
 
 ## Presence and direct messages
 
@@ -132,7 +148,7 @@ WebSocket connections are long-lived, so the load balancer only spreads new conn
 - **Scopes are fixed per connection.** A token's scopes are read at HELLO. A session closes when its token expires. A session whose token now grants different scopes is closed at the next `--token-recheck` pass, and one whose token was revoked at the second pass, so a revoked token is served for at most two recheck periods.
 - **CPSK tokens are per pod.** Tokens issued by `--auth-port` live in the memory of the pod that issued them, so a client that logs in on one pod and connects to another is rejected, and every token is lost when its pod restarts. In a cluster, start every pod with the same `--token-signing-key`: the auth endpoints then issue [signed tokens](../auth/cpsk.md#signed-tokens-for-a-cluster) that every pod accepts without a shared store. They cannot be revoked before they expire. [Capability tokens](../auth/capability-tokens.md) also work on every pod; issue them with `--subject` so app config write rules can check them, since a token without a subject is refused on every path a rule covers.
 - **The bus is at most once.** A signal published while a pod is disconnected from NATS, or dropped because a pod cannot keep up (logged as a slow-consumer event), is not redelivered to that pod. Events on `--replay-pattern` addresses go through JetStream instead and are not lost this way.
-- **No strong read.** A GET reads the local pod's state.
+- **No strong read.** A GET reads the local pod's state, and a subscriber on a pod that had no interest gets values held elsewhere a moment after its snapshot (see [Late joiners](#late-joiners)).
 - **Bus subjects grow with distinct patterns.** Each distinct subscription pattern on a pod costs it one or two NATS subscriptions, released when the last client using the pattern leaves. If clients may subscribe to many distinct patterns, cap it per pod with `--max-bus-subjects`; past the cap, new patterns get ERROR 429.
 - **`--persist` is per pod.** Each pod restores its own snapshot file, so pods can start out disagreeing. The relay warns when it is combined with `--nats-url`.
 - **Docker.** The `deploy/relay` Dockerfile builds from the crates published on crates.io, so until the crates this version depends on are published it cannot build this version. Build the image from the repository root instead (`docker build -t clasp-relay .`), which compiles this checkout.

@@ -592,9 +592,27 @@ impl Router {
         inbound: tokio::sync::mpsc::Receiver<clasp_bus::InboundSignal>,
     ) -> Self {
         let max_subjects = self.bus_interest.max_subjects();
+        let state_sync = self.bus_interest.state_sync_enabled();
         self.bus_interest = Arc::new(crate::bus_interest::BusInterest::new(bus));
         self.bus_interest.set_max_subjects(max_subjects);
+        self.bus_interest.set_state_sync(state_sync);
         self.bus_inbound = Some(Arc::new(tokio::sync::Mutex::new(inbound)));
+        self
+    }
+
+    /// Whether a pod that starts to need a bus subject asks the other pods
+    /// for the Param values under it (on by default; no effect without a
+    /// bus).
+    ///
+    /// The bus only carries a write to the pods that had interest when it
+    /// was made, so with in-memory state a client subscribing on a pod that
+    /// had none would miss values written earlier on other pods. With this
+    /// on, the pod fetches them when it first subscribes the subject, and
+    /// the client gets them as SETs right after its snapshot. Turn it off
+    /// when every pod reads one shared store (`with_defra_state`), where
+    /// there is nothing to fetch.
+    pub fn with_bus_state_sync(self, enabled: bool) -> Self {
+        self.bus_interest.set_state_sync(enabled);
         self
     }
 
@@ -840,6 +858,9 @@ impl Router {
         // to a subject nobody receives yet. A no-op unless both a cross-pod
         // bus and a presence store are configured.
         self.presence.ensure_mailbox(&self.bus_interest).await;
+        // Likewise the late-joiner state subjects, before the first client
+        // subscription can send a request. A no-op without a cross-pod bus.
+        self.bus_interest.ensure_state_sync(&self.pod_id).await;
 
         info!("Router accepting connections");
         *self.running.write() = true;
@@ -1073,6 +1094,7 @@ impl Router {
         let subscriptions = Arc::clone(&self.subscriptions);
         let sessions = Arc::clone(&self.sessions);
         let presence = Arc::clone(&self.presence);
+        let bus_interest = Arc::clone(&self.bus_interest);
         let alive = BackgroundTaskGuard::new(&self.background);
 
         let mut shutdown_rx = self.shutdown.subscribe();
@@ -1124,9 +1146,15 @@ impl Router {
                 //
                 // A mailbox subject carries a frame for one session and goes
                 // to that session only. It never reaches the address fan-out.
+                // State requests and replies are pod-to-pod traffic for
+                // late-joiner state (see `state_sync`).
                 let delivered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if clasp_bus::is_delivery_subject(&signal.subject) {
                         handlers::deliver_direct(&signal, &sessions, &presence)
+                    } else if clasp_bus::is_state_request_subject(&signal.subject) {
+                        crate::state_sync::respond(&signal, &state, &bus_interest)
+                    } else if clasp_bus::is_state_reply_subject(&signal.subject) {
+                        crate::state_sync::apply(&signal, &state, &subscriptions, &sessions)
                     } else {
                         handlers::deliver_inbound(&signal, &state, &subscriptions, &sessions)
                     }
@@ -1441,8 +1469,10 @@ impl Router {
     #[cfg(feature = "quic")]
     async fn serve_quic_transport(&self, server: QuicTransport) -> Result<()> {
         self.prepare_event_log().await?;
-        // Mailbox before the first connection, as in `serve_on`.
+        // Mailbox and state subjects before the first connection, as in
+        // `serve_on`.
         self.presence.ensure_mailbox(&self.bus_interest).await;
+        self.bus_interest.ensure_state_sync(&self.pod_id).await;
 
         *self.running.write() = true;
 

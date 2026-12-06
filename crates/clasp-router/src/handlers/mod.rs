@@ -726,44 +726,66 @@ pub(crate) fn deliver_inbound(
             );
         }
         Message::Set(set_msg) => {
-            // The broadcast SET always carries its assigned revision; without
-            // one the write cannot be ordered, so drop it.
-            let Some(revision) = set_msg.revision else {
-                return;
-            };
-            // Adopt the remote value into local Param state. It applies only
-            // when (revision, publishing pod id) is greater than what this pod
-            // holds, so two pods that wrote at the same revision settle on the
-            // same one. A stale or duplicate write applies nothing and is not
-            // delivered, so a subscriber never sees an older value than its
-            // cache already has.
-            if !state.apply_remote(
-                &set_msg.address,
-                set_msg.value.clone(),
-                revision,
-                Some(signal.origin.as_str()),
-                REMOTE_WRITER,
-                set_msg.ttl,
-            ) {
-                return;
-            }
-            let subscribers = subscriptions
-                .find_subscribers(&set_msg.address, Some(clasp_core::SignalType::Param));
-            if subscribers.is_empty() {
-                return;
-            }
-            let data = Bytes::copy_from_slice(payload);
-            broadcast_to_subscriber_list(
-                &data,
-                &subscribers,
+            deliver_remote_set(
+                set_msg,
+                payload,
+                &signal.origin,
+                state,
+                subscriptions,
                 sessions,
-                None,
-                clasp_core::SignalType::Param,
-                Some(std::sync::Arc::from(set_msg.address.as_str())),
             );
         }
         _ => {}
     }
+}
+
+/// Apply a SET minted on pod `origin` to local Param state and, if it changed
+/// anything, deliver `payload` (the encoded SET) to local subscribers.
+///
+/// Shared by live cross-pod writes and late-joiner state replies, so both
+/// follow one ordering rule.
+pub(crate) fn deliver_remote_set(
+    set_msg: &clasp_core::SetMessage,
+    payload: &[u8],
+    origin: &str,
+    state: &Arc<RouterState>,
+    subscriptions: &Arc<SubscriptionManager>,
+    sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
+) {
+    // The broadcast SET always carries its assigned revision; without one
+    // the write cannot be ordered, so drop it.
+    let Some(revision) = set_msg.revision else {
+        return;
+    };
+    // Adopt the remote value into local Param state. It applies only when
+    // (revision, minting pod id) is greater than what this pod holds, so two
+    // pods that wrote at the same revision settle on the same one. A stale or
+    // duplicate write applies nothing and is not delivered, so a subscriber
+    // never sees an older value than its cache already has.
+    if !state.apply_remote(
+        &set_msg.address,
+        set_msg.value.clone(),
+        revision,
+        Some(origin),
+        REMOTE_WRITER,
+        set_msg.ttl,
+    ) {
+        return;
+    }
+    let subscribers =
+        subscriptions.find_subscribers(&set_msg.address, Some(clasp_core::SignalType::Param));
+    if subscribers.is_empty() {
+        return;
+    }
+    let data = Bytes::copy_from_slice(payload);
+    broadcast_to_subscriber_list(
+        &data,
+        &subscribers,
+        sessions,
+        None,
+        clasp_core::SignalType::Param,
+        Some(std::sync::Arc::from(set_msg.address.as_str())),
+    );
 }
 
 #[cfg(test)]

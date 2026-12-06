@@ -61,16 +61,65 @@ pub(crate) struct BusInterest {
     interest: Mutex<Interest>,
     /// Most distinct bus subjects this pod subscribes to (0 = unlimited).
     max_subjects: std::sync::atomic::AtomicUsize,
+    /// Whether a newly needed subject asks the other pods for the values
+    /// under it (see [`crate::state_sync`]). On unless turned off.
+    state_sync: std::sync::atomic::AtomicBool,
+    /// Whether this pod has subscribed the state request and reply
+    /// subjects, so it can answer requests and receive replies.
+    state_sync_ready: Mutex<bool>,
+    state_requests: Arc<crate::state_sync::StateRequests>,
 }
 
 impl BusInterest {
     pub(crate) fn new(bus: Arc<dyn SignalBus>) -> Self {
         Self {
+            state_requests: crate::state_sync::StateRequests::new(
+                Arc::clone(&bus),
+                DEFAULT_SUBJECT_ROOT.to_string(),
+            ),
             bus,
             root: DEFAULT_SUBJECT_ROOT.to_string(),
             interest: Mutex::new(Interest::default()),
             max_subjects: std::sync::atomic::AtomicUsize::new(0),
+            state_sync: std::sync::atomic::AtomicBool::new(true),
+            state_sync_ready: Mutex::new(false),
         }
+    }
+
+    /// Turn late-joiner state requests on or off (on by default).
+    pub(crate) fn set_state_sync(&self, enabled: bool) {
+        self.state_sync
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn state_sync_enabled(&self) -> bool {
+        self.state_sync.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Subscribe the state request subject and this pod's reply subject,
+    /// unless done already. Like the mailbox, they belong to the pod and are
+    /// kept for the life of the router. Returns whether state sync is ready.
+    pub(crate) async fn ensure_state_sync(&self, pod_id: &str) -> bool {
+        if !self.is_active() || !self.state_sync_enabled() {
+            return false;
+        }
+        let mut ready = self.state_sync_ready.lock().await;
+        if *ready {
+            return true;
+        }
+        let reply = clasp_bus::state_reply_subject(pod_id);
+        for subject in [clasp_bus::STATE_REQUEST_SUBJECT, reply.as_str()] {
+            if let Err(e) = self.bus.subscribe(subject).await {
+                warn!(
+                    "Signal bus subscribe to {} failed: {}. Pods that start to need a subject \
+                     will not fetch its values from this pod, or this pod from them",
+                    subject, e
+                );
+                return false;
+            }
+        }
+        *ready = true;
+        true
     }
 
     /// Cap the distinct bus subjects this pod subscribes to (0 = unlimited).
@@ -165,12 +214,14 @@ impl BusInterest {
                 return false;
             }
         }
+        let mut newly_held = Vec::new();
         for subject in &subjects {
             let count = interest.counts.entry(subject.clone()).or_insert(0);
             *count += 1;
             if *count == 1 {
-                if let Err(e) = self.bus.subscribe(subject).await {
-                    warn!("Signal bus subscribe to {} failed: {}", subject, e);
+                match self.bus.subscribe(subject).await {
+                    Ok(()) => newly_held.push(subject.clone()),
+                    Err(e) => warn!("Signal bus subscribe to {} failed: {}", subject, e),
                 }
             }
         }
@@ -196,7 +247,28 @@ impl BusInterest {
         {
             interest.registrations.remove(session);
         }
+        drop(interest);
+        self.request_state(&newly_held).await;
         true
+    }
+
+    /// Ask the other pods for the values under subjects this pod has just
+    /// started to receive. Until now no SET under them reached this pod, so
+    /// its state holds only what its own clients wrote there.
+    ///
+    /// The request asks for everything a subject covers, not only the
+    /// pattern that made the pod subscribe: a later pattern that maps to the
+    /// same subject adds no new subject and so sends no request. Each request
+    /// follows its subject's SUBSCRIBE on the same connection, so the bus has
+    /// the subscription before any pod answers and no live write in between
+    /// is missed.
+    async fn request_state(&self, subjects: &[String]) {
+        if subjects.is_empty() || !*self.state_sync_ready.lock().await {
+            return;
+        }
+        for subject in subjects {
+            self.state_requests.request(subject).await;
+        }
     }
 
     /// Drop the cross-pod interest registered for `(session, sub_id)`,

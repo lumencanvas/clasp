@@ -106,6 +106,7 @@ Requires: `--features nats` for the `--nats-*` flags. `--pod-id` works in every 
 | `--nats-tls-ca` | none | none | PEM file with the CA certificate(s) that signed the NATS server certificate. |
 | `--nats-require-tls` | none | off | Refuse to talk to NATS without TLS. |
 | `--max-bus-subjects` | none | `0` | Most distinct NATS subjects this pod subscribes to for its clients (0 = unlimited). Each distinct subscription pattern costs one or two. Past the limit, a SUBSCRIBE to a pattern no client on the pod holds yet gets ERROR 429; patterns already held still work. |
+| `--no-bus-state-sync` | none | off | Do not fetch parameter values from other pods when this pod starts to need a NATS subject. Without the fetch, a client subscribing on this pod gets only values written while some client here was subscribed. The fetch is always off with `--state-backend defra`. See [Late joiners](../deployment/cluster.md#late-joiners). |
 
 Choose at most one of user and password, token, or credentials file. Giving any `--nats-*` option without `--nats-url` is an error. Command-line arguments are visible in `ps`, so pass secrets through the environment variables; a flag wins over its variable when both are set.
 

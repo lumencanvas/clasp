@@ -102,6 +102,7 @@ pub mod state;
 pub mod state_backend;
 #[cfg(feature = "defra-state")]
 pub mod state_defra;
+mod state_sync;
 pub mod subscription;
 
 // Protocol adapters (feature-gated)

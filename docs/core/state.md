@@ -80,6 +80,8 @@ SNAPSHOT {
 
 After the snapshot, the client receives live updates for any further writes.
 
+In a [cluster](../deployment/cluster.md#late-joiners) with in-memory state, a pod with no earlier interest in the pattern fetches values held by other pods when the client subscribes. Those arrive as SETs right after the snapshot.
+
 ## Conflict Resolution
 
 When multiple clients write to the same param concurrently, the router applies a conflict resolution strategy. The strategy is set per-param and defaults to LWW.

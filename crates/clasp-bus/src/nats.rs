@@ -1049,7 +1049,8 @@ mod tests {
         .await
         .is_err());
 
-        // A signal subject and a mailbox subject both cross pods.
+        // A signal subject, a mailbox subject and a state-sync subject all
+        // cross pods.
         let (pod_a, _rx_a) = NatsSignalBus::connect_with_options(&url, "pod-a", relay(), 64)
             .await
             .expect("relay user connects");
@@ -1058,8 +1059,10 @@ mod tests {
             .expect("relay user connects");
         let signal = format!("clasp.permtest.n{nonce}");
         let mailbox = crate::delivery_subject(&format!("pod-b-{nonce}"));
+        let state = crate::state_reply_subject(&format!("pod-b-{nonce}"));
         pod_b.subscribe(&signal).await.unwrap();
         pod_b.subscribe(&mailbox).await.unwrap();
+        pod_b.subscribe(&state).await.unwrap();
         pod_b.client.flush().await.unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         pod_a
@@ -1070,8 +1073,12 @@ mod tests {
             .publish(&mailbox, Bytes::from_static(b"direct"))
             .await
             .unwrap();
+        pod_a
+            .publish(&state, Bytes::from_static(b"state"))
+            .await
+            .unwrap();
         let mut got = Vec::new();
-        for _ in 0..2 {
+        for _ in 0..3 {
             let inbound = tokio::time::timeout(Duration::from_secs(2), rx_b.recv())
                 .await
                 .expect("pod B receives within timeout")
@@ -1079,7 +1086,7 @@ mod tests {
             got.push(inbound.subject);
         }
         got.sort();
-        let mut want = vec![signal.clone(), mailbox.clone()];
+        let mut want = vec![signal.clone(), mailbox.clone(), state.clone()];
         want.sort();
         assert_eq!(got, want);
 

@@ -175,9 +175,66 @@ pub fn subscribe_interest(root: &str, pattern: &Address) -> SubjectInterest {
     }
 }
 
+/// The CLASP pattern matching exactly the addresses a NATS subject from
+/// [`publish_subject`] or [`subscribe_interest`] covers: `*` stays `*`, `>`
+/// becomes `**`, and every other token is decoded back to its segment.
+///
+/// Returns `None` for a subject that is not under `root`, has no token past
+/// it, or has a token that does not decode.
+pub fn subject_pattern(root: &str, subject: &str) -> Option<String> {
+    let rest = subject.strip_prefix(root)?.strip_prefix('.')?;
+    let mut pattern = String::with_capacity(rest.len() + 1);
+    for token in rest.split('.') {
+        pattern.push('/');
+        match token {
+            "*" => pattern.push('*'),
+            ">" => pattern.push_str("**"),
+            literal => pattern.push_str(&decode_segment(literal)?),
+        }
+    }
+    Some(pattern)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every subject `subscribe_interest` produces maps back to a pattern
+    /// whose subjects include it, so a request built from a subject asks for
+    /// everything the subject delivers.
+    #[test]
+    fn subject_pattern_inverts_the_subject_mapping() {
+        for (subject, pattern) in [
+            ("clasp.room.*", "/room/*"),
+            ("clasp.room.>", "/room/**"),
+            ("clasp.room", "/room"),
+            ("clasp.>", "/**"),
+            ("clasp.a%2Eb.c", "/a.b/c"),
+        ] {
+            assert_eq!(subject_pattern("clasp", subject).as_deref(), Some(pattern));
+        }
+        for p in [
+            "/room/*",
+            "/room/**",
+            "/a/**/b",
+            "/a/x*/c",
+            "/**",
+            "/lights/1",
+        ] {
+            for subject in subscribe_interest("clasp", &addr(p)).subjects {
+                let back = subject_pattern("clasp", &subject).unwrap();
+                assert!(
+                    subscribe_interest("clasp", &addr(&back))
+                        .subjects
+                        .contains(&subject),
+                    "{p} -> {subject} -> {back}"
+                );
+            }
+        }
+        for not in ["clasp", "claspx.a", "other.a", "clasp.%zz"] {
+            assert_eq!(subject_pattern("clasp", not), None, "{not}");
+        }
+    }
 
     fn addr(s: &str) -> Address {
         Address::parse(s).unwrap()

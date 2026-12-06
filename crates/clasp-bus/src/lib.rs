@@ -23,6 +23,7 @@ pub mod delivery;
 pub mod jetstream;
 #[cfg(feature = "nats")]
 pub mod nats;
+pub mod state_sync;
 pub mod subject;
 
 /// The NATS client crate, re-exported so a caller can build the
@@ -41,7 +42,11 @@ pub use delivery::{
 pub use jetstream::{JetStreamLog, JetStreamLogConfig, LogBounds, LogEntry};
 #[cfg(feature = "nats")]
 pub use nats::NatsSignalBus;
+pub use state_sync::{
+    is_state_reply_subject, is_state_request_subject, state_reply_subject, StateEntry, StateReply,
+    StateRequest, StateSyncError, STATE_REQUEST_SUBJECT, STATE_SUBJECT_ROOT, STATE_SYNC_VERSION,
+};
 pub use subject::{
-    decode_segment, encode_segment, publish_subject, subscribe_interest, SubjectInterest,
-    DEFAULT_SUBJECT_ROOT,
+    decode_segment, encode_segment, publish_subject, subject_pattern, subscribe_interest,
+    SubjectInterest, DEFAULT_SUBJECT_ROOT,
 };

@@ -210,6 +210,13 @@ pub struct Cli {
     #[arg(long = "max-bus-subjects", default_value = "0")]
     pub max_bus_subjects: usize,
 
+    /// Do not fetch parameter values from other pods when this pod starts to
+    /// need a NATS subject. Without the fetch, a client subscribing here gets
+    /// only the values written while some client on this pod was subscribed.
+    /// Off on its own with --state-backend defra, where pods share one store.
+    #[arg(long = "no-bus-state-sync")]
+    pub no_bus_state_sync: bool,
+
     // -- Presence --
 
     /// Redis URL for session presence (e.g. redis://redis:6379). Records which
@@ -461,6 +468,7 @@ pub struct RelayConfig {
     pub nats_tls_ca: Option<PathBuf>,
     pub nats_require_tls: bool,
     pub max_bus_subjects: usize,
+    pub no_bus_state_sync: bool,
 
     // -- Presence --
     /// Redis URL. `Some` enables cross-pod session presence.
@@ -568,6 +576,7 @@ impl Default for RelayConfig {
             nats_token: None,
             nats_creds: None,
             max_bus_subjects: 0,
+            no_bus_state_sync: false,
             nats_tls_ca: None,
             nats_require_tls: false,
             redis_url: None,
@@ -675,6 +684,7 @@ impl From<Cli> for RelayConfig {
             nats_creds: cli.nats_creds,
             nats_tls_ca: cli.nats_tls_ca,
             max_bus_subjects: cli.max_bus_subjects,
+            no_bus_state_sync: cli.no_bus_state_sync,
             nats_require_tls: cli.nats_require_tls,
             redis_url: cli.redis_url,
             presence_ttl: cli.presence_ttl,
@@ -1076,6 +1086,14 @@ mod tests {
         assert_eq!(RelayConfig::from(cli).max_bus_subjects, 0, "unlimited");
         let cli = Cli::parse_from(["clasp-relay", "--max-bus-subjects", "500"]);
         assert_eq!(RelayConfig::from(cli).max_bus_subjects, 500);
+    }
+
+    #[test]
+    fn cli_parses_no_bus_state_sync() {
+        let cli = Cli::parse_from(["clasp-relay"]);
+        assert!(!RelayConfig::from(cli).no_bus_state_sync, "on by default");
+        let cli = Cli::parse_from(["clasp-relay", "--no-bus-state-sync"]);
+        assert!(RelayConfig::from(cli).no_bus_state_sync);
     }
 
     #[test]

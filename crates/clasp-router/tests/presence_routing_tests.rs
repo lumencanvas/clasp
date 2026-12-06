@@ -1052,6 +1052,7 @@ async fn default_router_is_unchanged() {
             bus: false,
             presence: None,
             max_bus_subjects: 0,
+            state_sync: true,
         },
     )
     .await;

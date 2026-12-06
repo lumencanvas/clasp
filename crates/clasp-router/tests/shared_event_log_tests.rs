@@ -53,8 +53,16 @@ impl Pod {
 
     /// A pod that logs `pattern`. The signal bus is shared by every test,
     /// so a test whose events travel over it uses a prefix of its own.
+    ///
+    /// The pod id gets the test's stream name as a suffix. Every pod on the
+    /// bus hears every other pod's state requests, and a receiver drops
+    /// duplicates by (pod id, sequence), so two tests' `pod-b`s on one
+    /// server would pass as one pod and lose each other's signals. Real pod
+    /// ids are unique per process.
     async fn start_logging(name: &str, config: &JetStreamLogConfig, pattern: &str) -> Self {
         let url = nats_url();
+        let name = format!("{name}-{}", config.stream);
+        let name = name.as_str();
         let (bus, inbound) = NatsSignalBus::connect(&url, name).await.expect("NATS bus");
         let client = async_nats::connect(&url).await.expect("NATS");
         let log = JetStreamLog::open(client, config.clone())

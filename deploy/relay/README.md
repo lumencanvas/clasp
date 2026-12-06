@@ -344,11 +344,12 @@ clasp-relay --pod-id "$HOSTNAME"
 **Known limits.**
 
 - Delivery follows interest. A pod receives from the bus only the addresses its
-  own clients are subscribed to at that moment, so with the default
-  `--state-backend memory` a pod holds a parameter only if it had a matching
-  subscriber when the value was written. A GET, or the snapshot sent on
-  SUBSCRIBE, on another pod can miss values written before that. Use
-  `--state-backend defra` to give all pods one parameter store.
+  own clients are subscribed to at that moment. When a pod starts to need a
+  subject, it fetches the values under it from the other pods, so a late
+  subscriber gets them right after its snapshot (`--no-bus-state-sync` turns
+  this off). A GET without a subscription is answered from the pod's own state
+  and can miss values written elsewhere. Use `--state-backend defra` to give
+  all pods one parameter store.
 - The MQTT and OSC adapters are pod-local. A message entering through
   `--mqtt-port` or `--osc-port` reaches subscribers on that pod only.
 - Rule-engine actions (`--rules`) are pod-local. A SET or PUBLISH produced by a

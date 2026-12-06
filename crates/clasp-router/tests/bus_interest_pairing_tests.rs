@@ -38,13 +38,26 @@ struct RecordingBus {
     unsubscribed: Mutex<Vec<String>>,
 }
 
+/// The recorded subscribe and unsubscribe calls for address subjects. The
+/// late-joiner state subjects every pod with a bus holds for its whole life
+/// are left out: these tests are about address interest.
 impl RecordingBus {
     fn subscribed(&self) -> Vec<String> {
-        self.subscribed.lock().unwrap().clone()
+        addresses_only(&self.subscribed.lock().unwrap())
     }
     fn unsubscribed(&self) -> Vec<String> {
-        self.unsubscribed.lock().unwrap().clone()
+        addresses_only(&self.unsubscribed.lock().unwrap())
     }
+}
+
+fn addresses_only(subjects: &[String]) -> Vec<String> {
+    subjects
+        .iter()
+        .filter(|s| {
+            !clasp_bus::is_state_request_subject(s) && !clasp_bus::is_state_reply_subject(s)
+        })
+        .cloned()
+        .collect()
 }
 
 #[async_trait]

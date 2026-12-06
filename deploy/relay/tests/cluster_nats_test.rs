@@ -159,16 +159,29 @@ async fn two_relays_share_signals_over_nats() {
     let got = reader.get(&param_addr).await.expect("GET on relay 2");
     assert_eq!(got, Value::Int(42), "relay 2 must hold the value set on relay 1");
 
-    // Not asserted, only reported: delivery follows interest, so a value
-    // written where relay 2 has no subscriber is not expected to be there with
-    // the in-memory state backend.
-    let quiet_addr = format!("/b3-quiet/{}/param", std::process::id());
+    // ---- Late joiner: a value written where relay 2 had no interest --------
+    //
+    // The bus did not carry it to relay 2. A SUBSCRIBE there makes relay 2
+    // fetch it from relay 1, and the subscriber gets it after its snapshot.
+    let quiet_ns = format!("/b3-quiet/{}", std::process::id());
+    let quiet_addr = format!("{quiet_ns}/param");
     publisher.set(&quiet_addr, Value::Int(7)).await.expect("set");
     tokio::time::sleep(Duration::from_millis(200)).await;
-    eprintln!(
-        "GET on relay 2 for an address with no subscriber on relay 2: {:?}",
-        reader.get(&quiet_addr).await
-    );
+    let sent = Instant::now();
+    let mut late_joined = collect(&reader, &format!("{quiet_ns}/*")).await;
+    let (value, address, arrived) = tokio::time::timeout(Duration::from_secs(5), late_joined.recv())
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "the value set on relay 1 never reached a late subscriber on relay 2.\nrelay1:\n{}\nrelay2:\n{}",
+                relay1.log(),
+                relay2.log()
+            )
+        })
+        .expect("subscriber channel closed");
+    assert_eq!(address, quiet_addr);
+    assert_eq!(value, Value::Int(7));
+    eprintln!("late-joiner value fetched from relay 1 in {:?}", arrived.duration_since(sent));
 
     // ---- SIGTERM: relay 1 leaves promptly and cleanly ----------------------
     relay1.sigterm();

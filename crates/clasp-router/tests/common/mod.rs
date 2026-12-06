@@ -160,14 +160,11 @@ impl LoopbackBroker {
         }
     }
 
-    /// Number of subjects a pod currently has interest in (test readiness probe).
+    /// Number of subjects a pod currently has interest in (test readiness
+    /// probe). Like [`interests`](Self::interests), leaves out the pod's
+    /// state-sync subjects.
     pub fn interest_count(&self, pod: &str) -> usize {
-        self.pods
-            .lock()
-            .unwrap()
-            .get(pod)
-            .map(|e| e.interest.len())
-            .unwrap_or(0)
+        self.interests(pod).len()
     }
 
     /// Deliver a published subject to every pod OTHER than the origin, once
@@ -219,26 +216,70 @@ impl LoopbackBroker {
 
     /// Subjects the bus actually forwarded to `pod`. Used to assert bus-interest
     /// filtering at the bus boundary, before any receiving-pod local trie.
+    /// Leaves out state-sync traffic, like [`forwarded`](Self::forwarded).
     pub fn forwarded_to(&self, pod: &str) -> Vec<String> {
+        self.forwarded()
+            .into_iter()
+            .filter(|(p, _)| p == pod)
+            .map(|(_, subject)| subject)
+            .collect()
+    }
+
+    /// Every `(target_pod, subject)` of state-sync traffic (late-joiner state
+    /// requests and replies) the bus forwarded, in order.
+    pub fn state_sync_forwarded(&self) -> Vec<(String, String)> {
         self.forwarded
             .lock()
             .unwrap()
             .iter()
-            .filter(|(p, _)| p == pod)
-            .map(|(_, subject)| subject.clone())
+            .filter(|(_, subject)| is_state_sync(subject))
+            .cloned()
             .collect()
+    }
+
+    /// The state-sync subjects a pod has subscribed, sorted.
+    pub fn state_sync_interests(&self, pod: &str) -> Vec<String> {
+        let mut subjects: Vec<String> = self
+            .pods
+            .lock()
+            .unwrap()
+            .get(pod)
+            .map(|e| {
+                e.interest
+                    .iter()
+                    .filter(|s| is_state_sync(s))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        subjects.sort();
+        subjects
     }
 }
 
+/// Whether `subject` is pod-to-pod late-joiner state traffic. Every pod with
+/// a bus holds these subjects, so the interest and traffic accessors that
+/// tests use to check address and mailbox routing leave them out.
+fn is_state_sync(subject: &str) -> bool {
+    clasp_bus::is_state_request_subject(subject) || clasp_bus::is_state_reply_subject(subject)
+}
+
 impl LoopbackBroker {
-    /// The subjects a pod currently has interest in, sorted.
+    /// The subjects a pod currently has interest in, sorted, leaving out its
+    /// state-sync subjects (see [`state_sync_interests`](Self::state_sync_interests)).
     pub fn interests(&self, pod: &str) -> Vec<String> {
         let mut subjects: Vec<String> = self
             .pods
             .lock()
             .unwrap()
             .get(pod)
-            .map(|e| e.interest.iter().cloned().collect())
+            .map(|e| {
+                e.interest
+                    .iter()
+                    .filter(|s| !is_state_sync(s))
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
         subjects.sort();
         subjects
@@ -253,9 +294,17 @@ impl LoopbackBroker {
             .is_some_and(|e| e.interest.contains(subject))
     }
 
-    /// Every `(target_pod, subject)` the bus forwarded, in order.
+    /// Every `(target_pod, subject)` the bus forwarded, in order, leaving
+    /// out state-sync traffic (see
+    /// [`state_sync_forwarded`](Self::state_sync_forwarded)).
     pub fn forwarded(&self) -> Vec<(String, String)> {
-        self.forwarded.lock().unwrap().clone()
+        self.forwarded
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, subject)| !is_state_sync(subject))
+            .cloned()
+            .collect()
     }
 
     /// Put a payload on the fabric as if pod `origin` had published it. For
@@ -417,6 +466,8 @@ pub struct Wiring {
     pub presence: Option<(Duration, Duration)>,
     /// Each pod's bus subject limit (0 = unlimited).
     pub max_bus_subjects: usize,
+    /// Late-joiner state requests between pods (the router's default is on).
+    pub state_sync: bool,
 }
 
 impl Wiring {
@@ -426,6 +477,7 @@ impl Wiring {
             bus: true,
             presence: None,
             max_bus_subjects: 0,
+            state_sync: true,
         }
     }
 
@@ -435,6 +487,7 @@ impl Wiring {
             bus: true,
             presence: Some((ttl, heartbeat)),
             max_bus_subjects: 0,
+            state_sync: true,
         }
     }
 
@@ -444,6 +497,7 @@ impl Wiring {
             bus: false,
             presence: Some((ttl, heartbeat)),
             max_bus_subjects: 0,
+            state_sync: true,
         }
     }
 }
@@ -497,7 +551,8 @@ impl Cluster {
         for id in ids {
             let mut router = Router::new(test_config())
                 .with_pod_id(*id)
-                .with_bus_subject_limit(wiring.max_bus_subjects);
+                .with_bus_subject_limit(wiring.max_bus_subjects)
+                .with_bus_state_sync(wiring.state_sync);
             if wiring.bus {
                 let (bus, rx) = broker.pod(id);
                 router = router.with_signal_bus(bus, rx);
