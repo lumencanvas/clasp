@@ -1,12 +1,9 @@
 import { describe, it, expect, afterAll } from 'vitest';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync } from 'node:fs';
-import { createServer, connect as tcpConnect } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import type { ChildProcess } from 'node:child_process';
 import { Clasp } from '../src/client';
 import { decode, RESUME_FROM_PRESENT } from '../src/codec';
 import type { Message, PublishMessage, Value } from '../src/types';
+import { RELAY_BUILT, spawnRelay, until } from './relay';
 
 /** A client whose socket is a stub, so messages can be fed in directly. */
 function harness() {
@@ -128,65 +125,14 @@ describe('Resumable subscriptions', () => {
   });
 });
 
-// End to end against the relay binary, when it has been built
-// (cargo build in deploy/relay). Set CLASP_RELAY_BIN to use another one.
-const RELAY_BIN =
-  process.env.CLASP_RELAY_BIN ??
-  resolve(__dirname, '../../../../../deploy/relay/target/debug/clasp-relay');
-
-async function freePort(): Promise<number> {
-  return new Promise((done) => {
-    const server = createServer();
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => done(port));
-    });
-  });
-}
-
-async function portOpen(port: number, ms = 20_000): Promise<boolean> {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    const open = await new Promise<boolean>((done) => {
-      const socket = tcpConnect(port, '127.0.0.1');
-      socket.on('connect', () => {
-        socket.destroy();
-        done(true);
-      });
-      socket.on('error', () => {
-        socket.destroy();
-        done(false);
-      });
-    });
-    if (open) return true;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  return false;
-}
-
-async function until(check: () => boolean, ms = 10_000): Promise<boolean> {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (check()) return true;
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  return false;
-}
-
-describe.skipIf(!existsSync(RELAY_BIN))('Resumable subscriptions against the relay', () => {
+describe.skipIf(!RELAY_BUILT)('Resumable subscriptions against the relay', () => {
   let relay: ChildProcess | undefined;
   afterAll(() => relay?.kill());
 
   async function startRelay(): Promise<string> {
-    const port = await freePort();
-    relay = spawn(
-      RELAY_BIN,
-      ['--host', '127.0.0.1', '--ws-port', String(port), '--replay-pattern', '/chat/**'],
-      // An empty directory, so the relay finds no app config.
-      { cwd: mkdtempSync(join(tmpdir(), 'clasp-replay-')), stdio: 'ignore' },
-    );
-    expect(await portOpen(port)).toBe(true);
-    return `ws://127.0.0.1:${port}`;
+    const started = await spawnRelay(['--replay-pattern', '/chat/**']);
+    relay = started.relay;
+    return started.url;
   }
 
   it('gets the events missed while the connection was down', async () => {

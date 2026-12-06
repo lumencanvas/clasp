@@ -83,6 +83,12 @@ SIG_GESTURE = 3
 SIG_TIMELINE = 4
 
 
+def _same_value(a: Any, b: Any) -> bool:
+    """Whether two values are the same: equal and of the same type, so that
+    ``1``, ``1.0`` and ``True`` differ."""
+    return type(a) is type(b) and a == b
+
+
 class ClaspError(Exception):
     """CLASP client error"""
     pass
@@ -203,6 +209,13 @@ class Clasp:
         self._connected = False
         self._params: Dict[str, Value] = {}
         self._subscriptions: Dict[int, tuple] = {}  # id -> (pattern, callback)
+        # For each cached param, its revision and when it arrived, on the
+        # _arrivals count. A subscription's entry in _sub_since is that count
+        # when it was made, so it has been given every param that arrived
+        # after it.
+        self._param_arrivals: Dict[str, tuple] = {}  # address -> (revision, order)
+        self._arrivals = 0
+        self._sub_since: Dict[int, int] = {}
         # Options of plain subscriptions, sent again after a reconnect.
         self._sub_options: Dict[int, Dict[str, Any]] = {}
         # Resumable subscriptions: id -> highest log sequence delivered, or
@@ -363,6 +376,7 @@ class Clasp:
         self._next_sub_id += 1
 
         self._subscriptions[sub_id] = (pattern, callback)
+        self._sub_since[sub_id] = self._arrivals
         if options:
             self._sub_options[sub_id] = options
 
@@ -376,6 +390,7 @@ class Clasp:
 
         def unsubscribe():
             self._sub_options.pop(sub_id, None)
+            self._sub_since.pop(sub_id, None)
             if sub_id in self._subscriptions:
                 del self._subscriptions[sub_id]
                 asyncio.create_task(self._send({
@@ -415,6 +430,7 @@ class Clasp:
         sub_id = self._next_sub_id
         self._next_sub_id += 1
         self._subscriptions[sub_id] = (pattern, callback)
+        self._sub_since[sub_id] = self._arrivals
         self._cursors[sub_id] = after
         asyncio.create_task(self._send({
             "type": "SUBSCRIBE",
@@ -425,6 +441,7 @@ class Clasp:
 
         def unsubscribe():
             self._cursors.pop(sub_id, None)
+            self._sub_since.pop(sub_id, None)
             if sub_id in self._subscriptions:
                 del self._subscriptions[sub_id]
                 asyncio.create_task(self._send({"type": "UNSUBSCRIBE", "id": sub_id}))
@@ -1218,21 +1235,33 @@ class Clasp:
         if msg_type == "SET":
             address = msg["address"]
             value = msg["value"]
-            self._params[address] = value
+            self._cache_param(address, value, msg.get("revision"))
             self._notify_subscribers(address, value)
 
         elif msg_type == "SNAPSHOT":
             for param in msg.get("params", []):
                 address = param["address"]
                 value = param["value"]
-                self._params[address] = value
+                # A snapshot repeats what the client may already hold: the
+                # one after WELCOME and the one each SUBSCRIBE gets both hold
+                # values older subscriptions were given. Those go only to
+                # subscriptions made since the value arrived.
+                held = self._param_arrivals.get(address)
+                unchanged = (
+                    held is not None
+                    and held[0] == param.get("revision")
+                    and address in self._params
+                    and _same_value(self._params[address], value)
+                )
+                # After the notifications below, every subscription has it.
+                self._cache_param(address, value, param.get("revision"))
 
                 # Resolve pending gets
                 if address in self._pending_gets:
                     self._pending_gets[address].set_result(value)
                     del self._pending_gets[address]
 
-                self._notify_subscribers(address, value)
+                self._notify_subscribers(address, value, held[1] if unchanged else None)
 
         elif msg_type == "PUBLISH":
             address = msg["address"]
@@ -1298,9 +1327,20 @@ class Clasp:
                 return
             print(f"CLASP error: {msg.get('code')} - {msg.get('message')}")
 
-    def _notify_subscribers(self, address: str, value: Value) -> None:
-        """Notify matching subscribers"""
-        for pattern, callback in self._subscriptions.values():
+    def _cache_param(self, address: str, value: Value, revision: Optional[int]) -> None:
+        self._params[address] = value
+        self._arrivals += 1
+        self._param_arrivals[address] = (revision, self._arrivals)
+
+    def _notify_subscribers(
+        self, address: str, value: Value, arrived_at: Optional[int] = None
+    ) -> None:
+        """Notify matching subscribers. With ``arrived_at``, the arrival order
+        of a value the client already held, only subscriptions made since then
+        are notified."""
+        for sub_id, (pattern, callback) in list(self._subscriptions.items()):
+            if arrived_at is not None and self._sub_since.get(sub_id, 0) < arrived_at:
+                continue
             if self._match_pattern(pattern, address):
                 try:
                     callback(value, address)

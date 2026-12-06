@@ -121,8 +121,15 @@ export class Clasp {
    */
   private subscriptions = new Map<
     number,
-    { pattern: string; callback: SubscriptionCallback; cursor?: number | null }
+    { pattern: string; callback: SubscriptionCallback; cursor?: number | null; since: number }
   >();
+  /**
+   * For each cached param, its revision and when it arrived, on the
+   * `arrivals` count. A subscription's `since` is that count when it was
+   * made, so it has been given every param that arrived after it.
+   */
+  private paramArrivals = new Map<string, { revision: number | undefined; order: number }>();
+  private arrivals = 0;
   /** Highest LOGGED sequence given to plain subscriptions. */
   private loggedHigh = 0;
   private nextSubId = 1;
@@ -301,7 +308,7 @@ export class Clasp {
   subscribe(pattern: string, callback: SubscriptionCallback, options?: { maxRate?: number; epsilon?: number }): Unsubscribe {
     const id = this.nextSubId++;
 
-    this.subscriptions.set(id, { pattern, callback });
+    this.subscriptions.set(id, { pattern, callback, since: this.arrivals });
 
     const msg: SubscribeMessage = {
       type: 'SUBSCRIBE',
@@ -351,7 +358,7 @@ export class Clasp {
   ): { id: number; cursor(): number | null; unsubscribe: Unsubscribe } {
     const id = this.nextSubId++;
     const cursor = options?.after ?? null;
-    this.subscriptions.set(id, { pattern, callback, cursor });
+    this.subscriptions.set(id, { pattern, callback, cursor, since: this.arrivals });
     this.send({
       type: 'SUBSCRIBE',
       id,
@@ -817,7 +824,7 @@ export class Clasp {
 
       case 'SET': {
         const set = message as SetMessage;
-        this.params.set(set.address, set.value);
+        this.cacheParam(set.address, set.value, set.revision);
         this.notifySubscribers(set.address, set.value);
         break;
       }
@@ -825,7 +832,18 @@ export class Clasp {
       case 'SNAPSHOT': {
         const snapshot = message as SnapshotMessage;
         for (const param of snapshot.params) {
-          this.params.set(param.address, param.value);
+          // A snapshot repeats what the client may already hold: the one
+          // after WELCOME and the one each SUBSCRIBE gets both hold values
+          // older subscriptions were given. Those go only to subscriptions
+          // made since the value arrived.
+          const held = this.paramArrivals.get(param.address);
+          const unchanged =
+            held !== undefined &&
+            held.revision === param.revision &&
+            this.params.has(param.address) &&
+            sameValue(this.params.get(param.address)!, param.value);
+          // After the notifications below, every subscription has it.
+          this.cacheParam(param.address, param.value, param.revision);
 
           // Resolve pending gets
           const resolver = this.pendingGets.get(param.address);
@@ -834,7 +852,7 @@ export class Clasp {
             this.pendingGets.delete(param.address);
           }
 
-          this.notifySubscribers(param.address, param.value, param);
+          this.notifySubscribers(param.address, param.value, param, unchanged ? held.order : undefined);
         }
         break;
       }
@@ -972,11 +990,50 @@ export class Clasp {
     }
   }
 
-  private notifySubscribers(address: string, value: Value, meta?: ParamValue): void {
+  private cacheParam(address: string, value: Value, revision: number | undefined): void {
+    this.params.set(address, value);
+    this.paramArrivals.set(address, { revision, order: ++this.arrivals });
+  }
+
+  /**
+   * Call the callback of each subscription matching `address`. With
+   * `arrivedAt`, the arrival order of a value the client already held, only
+   * subscriptions made since then are called.
+   */
+  private notifySubscribers(address: string, value: Value, meta?: ParamValue, arrivedAt?: number): void {
     for (const [, sub] of this.subscriptions) {
+      if (arrivedAt !== undefined && sub.since < arrivedAt) continue;
       if (matchPattern(sub.pattern, address)) {
         sub.callback(value, address, meta);
       }
     }
   }
+}
+
+/** Whether two values are the same, element by element for lists, maps and bytes. */
+function sameValue(a: Value, b: Value): boolean {
+  if (a === b) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Number.isNaN(a) && Number.isNaN(b);
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (a instanceof Uint8Array || b instanceof Uint8Array) {
+    return (
+      a instanceof Uint8Array &&
+      b instanceof Uint8Array &&
+      a.length === b.length &&
+      a.every((byte, i) => byte === b[i])
+    );
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, i) => sameValue(item, b[i]))
+    );
+  }
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && sameValue(a[key], b[key]))
+  );
 }

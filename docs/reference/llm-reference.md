@@ -745,12 +745,12 @@ clasp-crypto = { version = "4.1", features = ["client"] }
 
 ### Late-Joiner Sync
 
-Clients receive a SNAPSHOT on connect containing all current param values. No extra code needed -- `subscribe` callbacks fire with cached state immediately.
+Clients receive a SNAPSHOT on connect with the current param values their token may read, and each SUBSCRIBE gets one for its pattern. No extra code needed: a `subscribe` callback is called once with the current value of each matching param, then on every change. After a reconnect it is called only for values that changed meanwhile.
 
 ```javascript
 // Late joiner automatically gets current brightness
-client.subscribe('/lights/brightness', (addr, val) => {
-  updateUI(val); // fires immediately with cached value, then on changes
+client.subscribe('/lights/brightness', (val, addr) => {
+  updateUI(val); // called with the current value, then on changes
 });
 ```
 

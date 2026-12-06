@@ -43,6 +43,9 @@ struct ClientSubscription {
     /// For a resumable subscription, the highest log sequence it has been
     /// given, or `CURSOR_UNKNOWN`. `None` for a plain subscription.
     cursor: Option<AtomicU64>,
+    /// `Subscriptions::arrivals` when the subscription was made: it has been
+    /// given every param that arrived after. `u64::MAX` until it is set.
+    since: AtomicU64,
 }
 
 impl ClientSubscription {
@@ -68,6 +71,30 @@ struct Subscriptions {
     /// subscription has no cursor of its own; this keeps a catch-up replay
     /// for a resumable subscription from handing it events again.
     logged_high: AtomicU64,
+    /// How many param values have been cached, counting each new one.
+    arrivals: AtomicU64,
+    /// For each cached param, its revision and its place in `arrivals`.
+    param_arrivals: DashMap<String, (Option<u64>, u64)>,
+}
+
+impl Subscriptions {
+    /// Add a subscription. It is put in the map before its `since` is read,
+    /// so a value that arrives meanwhile reaches it at worst twice, never
+    /// not at all.
+    fn insert(&self, id: u32, subscription: ClientSubscription) {
+        self.map.insert(id, subscription);
+        if let Some(sub) = self.map.get(&id) {
+            sub.since
+                .store(self.arrivals.load(Ordering::SeqCst), Ordering::SeqCst);
+        }
+    }
+
+    /// Record that the value of `address` cached now is new.
+    fn arrived(&self, address: &str, revision: Option<u64>) {
+        let order = self.arrivals.fetch_add(1, Ordering::SeqCst) + 1;
+        self.param_arrivals
+            .insert(address.to_string(), (revision, order));
+    }
 }
 
 /// A Clasp client
@@ -698,12 +725,13 @@ impl Clasp {
     ) -> Result<u32> {
         let id = self.next_sub_id.fetch_add(1, Ordering::SeqCst);
         let resume = cursor.as_ref().map(|c| c.load(Ordering::SeqCst));
-        self.subscriptions.map.insert(
+        self.subscriptions.insert(
             id,
             ClientSubscription {
                 pattern: pattern.to_string(),
                 callback,
                 cursor,
+                since: AtomicU64::new(u64::MAX),
             },
         );
 
@@ -1180,6 +1208,7 @@ fn handle_message(
         Message::Set(set) => {
             // Update cache
             params.insert(set.address.clone(), set.value.clone());
+            subscriptions.arrived(&set.address, set.revision);
 
             // Notify subscribers
             for entry in subscriptions.map.iter() {
@@ -1192,7 +1221,25 @@ fn handle_message(
 
         Message::Snapshot(snapshot) => {
             for param in &snapshot.params {
+                // A snapshot repeats what the client may already hold: the
+                // one after WELCOME and the one each SUBSCRIBE gets both hold
+                // values older subscriptions were given. Those go only to
+                // subscriptions made since the value arrived.
+                let held = subscriptions
+                    .param_arrivals
+                    .get(&param.address)
+                    .map(|entry| *entry);
+                let arrived_at = held
+                    .filter(|(revision, _)| *revision == Some(param.revision))
+                    .filter(|_| {
+                        params
+                            .get(&param.address)
+                            .is_some_and(|value| *value == param.value)
+                    })
+                    .map(|(_, order)| order);
+                // After the notifications below, every subscription has it.
                 params.insert(param.address.clone(), param.value.clone());
+                subscriptions.arrived(&param.address, Some(param.revision));
 
                 // Complete pending gets
                 if let Some((_, tx)) = pending_gets.remove(&param.address) {
@@ -1202,6 +1249,9 @@ fn handle_message(
                 // Notify subscribers
                 for entry in subscriptions.map.iter() {
                     let sub = entry.value();
+                    if arrived_at.is_some_and(|order| sub.since.load(Ordering::SeqCst) < order) {
+                        continue;
+                    }
                     if clasp_core::address::glob_match(&sub.pattern, &param.address) {
                         (sub.callback)(param.value.clone(), &param.address);
                     }
@@ -1392,7 +1442,7 @@ mod tests {
         /// Register subscription `id`; `cursor` makes it resumable.
         fn subscribe(&self, id: u32, pattern: &str, cursor: Option<u64>) {
             let seen = Arc::clone(&self.seen);
-            self.subscriptions.map.insert(
+            self.subscriptions.insert(
                 id,
                 ClientSubscription {
                     pattern: pattern.to_string(),
@@ -1400,6 +1450,7 @@ mod tests {
                         seen.lock().push((id, address.to_string()))
                     }),
                     cursor: cursor.map(AtomicU64::new),
+                    since: AtomicU64::new(u64::MAX),
                 },
             );
         }
@@ -1447,9 +1498,114 @@ mod tests {
             self.subscriptions.map.get(&id).unwrap().resume_option()
         }
 
+        fn snapshot(&self, params: &[(&str, Value, u64)]) {
+            self.receive(Message::Snapshot(clasp_core::SnapshotMessage {
+                params: params
+                    .iter()
+                    .map(|(address, value, revision)| clasp_core::ParamValue {
+                        address: address.to_string(),
+                        value: value.clone(),
+                        revision: *revision,
+                        writer: None,
+                        timestamp: None,
+                    })
+                    .collect(),
+            }));
+        }
+
+        fn set(&self, address: &str, value: Value, revision: u64) {
+            self.receive(Message::Set(SetMessage {
+                address: address.to_string(),
+                value,
+                revision: Some(revision),
+                lock: false,
+                unlock: false,
+                ttl: None,
+            }));
+        }
+
         fn take(&self) -> Vec<(u32, String)> {
             std::mem::take(&mut *self.seen.lock())
         }
+    }
+
+    fn at(id: u32, address: &str) -> (u32, String) {
+        (id, address.to_string())
+    }
+
+    /// The snapshot after WELCOME and the one a SUBSCRIBE gets can both hold
+    /// a value; a subscription made before either is given it once.
+    #[test]
+    fn a_subscription_made_before_the_connect_snapshot_gets_each_value_once() {
+        let h = Harness::new();
+        h.subscribe(1, "/a/**", None);
+        h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+        h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+        assert_eq!(h.take(), vec![at(1, "/a/x")]);
+    }
+
+    #[test]
+    fn a_new_subscription_gets_values_an_older_one_already_had() {
+        let h = Harness::new();
+        h.subscribe(1, "/a/**", None);
+        h.set("/a/x", Value::Int(1), 3);
+        h.subscribe(2, "/a/x", None);
+        h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+        assert_eq!(h.take(), vec![at(1, "/a/x"), at(2, "/a/x")]);
+    }
+
+    /// A value repeated for one new subscription is not repeated to it again
+    /// when the next new subscription's snapshot holds it too.
+    #[test]
+    fn a_repeated_value_reaches_each_new_subscription_once() {
+        let h = Harness::new();
+        h.subscribe(1, "/a/**", None);
+        h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+        h.subscribe(2, "/a/x", None);
+        h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+        h.subscribe(3, "/a/*", None);
+        h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+        assert_eq!(h.take(), vec![at(1, "/a/x"), at(2, "/a/x"), at(3, "/a/x")]);
+    }
+
+    #[test]
+    fn a_new_revision_goes_to_every_subscription() {
+        let h = Harness::new();
+        h.subscribe(1, "/a/**", None);
+        h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+        h.snapshot(&[("/a/x", Value::Int(2), 4)]);
+        // The same value written again, perhaps while the client was away.
+        h.snapshot(&[("/a/x", Value::Int(2), 5)]);
+        assert_eq!(h.take().len(), 3);
+    }
+
+    /// A router that restarted counts revisions from the start again.
+    #[test]
+    fn a_different_value_at_the_same_revision_goes_to_every_subscription() {
+        let h = Harness::new();
+        h.subscribe(1, "/a/**", None);
+        h.snapshot(&[("/a/x", Value::Int(1), 1)]);
+        h.snapshot(&[("/a/x", Value::Float(1.0), 1)]);
+        h.snapshot(&[("/a/x", Value::Int(5), 1)]);
+        assert_eq!(h.take().len(), 3);
+        assert_eq!(*h.params.get("/a/x").unwrap(), Value::Int(5));
+    }
+
+    /// A subscription added while values arrive is never left without one:
+    /// until its start is recorded, nothing is skipped for it.
+    #[test]
+    fn a_subscription_not_yet_dated_skips_nothing() {
+        let h = Harness::new();
+        h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+        h.subscribe(1, "/a/**", None);
+        h.subscriptions
+            .map
+            .get(&1)
+            .unwrap()
+            .since
+            .store(u64::MAX, Ordering::SeqCst);
+        h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+        assert_eq!(h.take(), vec![at(1, "/a/x")]);
     }
 
     #[test]

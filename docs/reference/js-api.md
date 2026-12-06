@@ -87,7 +87,7 @@ The main client class. All state operations, subscriptions, and signal methods a
 | `on(pattern: string, callback: SubscriptionCallback, options?: SubscribeOptions)` | `() => void` | Shorthand for `subscribe()`. |
 | `subscribeResumable(pattern: string, callback: SubscriptionCallback, options?: { after?: number })` | `{ id: number; cursor(): number \| null; unsubscribe(): void }` | Subscribe with a replay cursor; see [Event Replay](../core/replay.md). `after` omitted starts from now, `0` replays everything the relay holds, a saved cursor replays what came after it. |
 
-**SubscriptionCallback**: `(value: Value, address: string, meta?: ParamValue) => void`. The value comes first. `meta` (address, value, revision, writer, timestamp) is passed only for params delivered in a snapshot.
+**SubscriptionCallback**: `(value: Value, address: string, meta?: ParamValue) => void`. The value comes first. `meta` (address, value, revision, writer, timestamp) is passed only for params delivered in a snapshot. A snapshot value the client already holds at the same revision goes only to subscriptions that have not had it, so a callback is not called twice for one value by the snapshot after connecting and the one its SUBSCRIBE gets.
 
 The object `subscribeResumable()` returns has no exported type name. `cursor()` is the log sequence of the last event delivered, or the position the relay reported when the subscription caught up; `null` before either. Save it and pass it as `after` to resume in a later run.
 
