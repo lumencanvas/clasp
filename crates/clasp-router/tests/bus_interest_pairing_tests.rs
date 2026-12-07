@@ -139,7 +139,7 @@ mod federation {
     use std::collections::HashMap;
 
     fn room_subjects() -> Vec<String> {
-        vec!["clasp.room.>".to_string(), "clasp.room".to_string()]
+        vec!["clasp.room.>".to_string()]
     }
 
     struct Harness {
@@ -281,7 +281,7 @@ mod federation {
 
         // Re-declare a different namespace: the old one is released.
         declare(&peer, &mut peer_rx, &["/other/**"]).await;
-        let other = vec!["clasp.other.>".to_string(), "clasp.other".to_string()];
+        let other = vec!["clasp.other.>".to_string()];
         assert_eq!(
             h.bus.subscribed(),
             [room_subjects(), other.clone()].concat()
@@ -386,7 +386,7 @@ mod osc {
         let (client, mut client_rx) = WebSocketTransport::connect(&url).await.unwrap();
         handshake(&client, &mut client_rx, "client", &["param"]).await;
         subscribe(&client, 1, "/osc/**").await;
-        let osc_subjects = vec!["clasp.osc.>".to_string(), "clasp.osc".to_string()];
+        let osc_subjects = vec!["clasp.osc.>".to_string()];
         assert!(
             eventually(Duration::from_secs(2), || bus.subscribed() == osc_subjects).await,
             "client subscription should register bus interest, got {:?}",

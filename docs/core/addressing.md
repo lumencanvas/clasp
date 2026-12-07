@@ -45,12 +45,14 @@ Wildcards are used in subscriptions and auth scopes to match multiple addresses.
 
 ### Multi-segment wildcard: `**`
 
-`**` matches zero or more segments. It is typically used at the end of a pattern.
+`**` at the end of a pattern matches one or more segments, so `/lights/**` covers everything under `/lights` but not `/lights` itself; subscribe to both for both. In the middle of a pattern `**` matches zero or more segments.
 
 | Pattern | Matches | Does Not Match |
 |---------|---------|----------------|
-| `/lights/**` | `/lights`, `/lights/room1`, `/lights/room1/brightness`, `/lights/room1/zone/a/brightness` | `/audio/room1` |
+| `/lights/**` | `/lights/room1`, `/lights/room1/brightness`, `/lights/room1/zone/a/brightness` | `/lights`, `/audio/room1` |
 | `/lumen/**/opacity` | `/lumen/opacity`, `/lumen/scene/0/opacity`, `/lumen/scene/0/layer/3/opacity` | `/lumen/scene/0/color` |
+
+Subscriptions, snapshots and auth scopes all use this rule.
 
 ### Combining wildcards
 
@@ -58,7 +60,8 @@ You can combine `*` and `**` in the same pattern:
 
 ```
 /lights/*/zone/**    matches /lights/room1/zone/a/brightness
-                     matches /lights/room2/zone
+                     matches /lights/room2/zone/a
+                     does not match /lights/room2/zone
                      does not match /lights/room1/brightness
 ```
 

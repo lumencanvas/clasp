@@ -109,7 +109,7 @@ Universe 1, Ch 47  ->  /dmx/1/47  Param u8
 
 Wildcards (subscribe only):
 *   = one segment
-**  = any segments
+**  = one or more segments at the end, zero or more in the middle
 
 /lumen/scene/*/layer/**/opacity
 ```

@@ -13,7 +13,7 @@
 //! | Username/Password | Token auth |
 
 use bytes::{Bytes, BytesMut};
-use clasp_core::{codec, Message, SetMessage, SignalType, TokenInfo, Value};
+use clasp_core::{codec, Message, SetMessage, SignalType, TokenInfo};
 use dashmap::DashMap;
 use mqttbytes::v4::{
     ConnAck, ConnectReturnCode, Packet, PingResp, PubAck, Publish, SubAck, SubscribeReasonCode,
@@ -28,7 +28,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+
+mod payload;
+mod topics;
+use payload::{mqtt_payload_to_value, value_to_mqtt_payload};
 use tokio::sync::mpsc;
+use topics::{
+    clasp_address_to_mqtt_topic, mqtt_topic_to_clasp_address, mqtt_topic_to_clasp_pattern,
+    parent_topic, PARENT_TOPIC,
+};
 use tracing::{debug, error, info, warn};
 
 use crate::bus_interest::BusInterest;
@@ -617,6 +625,41 @@ async fn handle_mqtt_connection(
 }
 
 /// Handle a single MQTT packet
+/// Hold the extra subscription `parent_id` for the parent topic of a filter
+/// ending in `/#`, or drop the one an earlier SUBSCRIBE of the filter held
+/// when `parent` is `None`. Returns the parent's pattern when it is held.
+async fn hold_parent_topic(
+    parent: Option<String>,
+    session_id: &SessionId,
+    parent_id: u32,
+    subscriptions: &SubscriptionManager,
+    bus: Option<&BusInterest>,
+) -> Option<String> {
+    if let Some(parent) = parent {
+        if let Ok(subscription) = Subscription::new(
+            parent_id,
+            session_id.clone(),
+            &parent,
+            vec![],
+            Default::default(),
+        ) {
+            let interest = match bus {
+                Some(bus) => bus.add(session_id, parent_id, &parent).await,
+                None => true,
+            };
+            if interest {
+                subscriptions.add(subscription);
+                return Some(parent);
+            }
+        }
+    }
+    subscriptions.remove(session_id, parent_id);
+    if let Some(bus) = bus {
+        bus.remove(session_id, parent_id).await;
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_mqtt_packet(
     packet: &Packet,
@@ -709,8 +752,26 @@ async fn handle_mqtt_packet(
                             topic_filter, clasp_pattern
                         );
 
+                        // The parent topic of `a/#`, when the token may read
+                        // it. The router delivers each write once per
+                        // session, so the two subscriptions never repeat one.
+                        let parent = parent_topic(topic_filter)
+                            .map(|parent| mqtt_topic_to_clasp_pattern(&config.namespace, parent))
+                            .filter(|parent| may_read(parent));
+                        let parent = hold_parent_topic(
+                            parent,
+                            &mqtt_session.clasp_session_id,
+                            sub_id | PARENT_TOPIC,
+                            subscriptions,
+                            bus,
+                        )
+                        .await;
+
                         // Send current state matching this pattern as retained messages
-                        let snapshot = state.snapshot(&clasp_pattern);
+                        let mut snapshot = state.snapshot(&clasp_pattern);
+                        if let Some(parent) = &parent {
+                            snapshot.params.extend(state.snapshot(parent).params);
+                        }
                         for param in snapshot.params {
                             let mqtt_topic =
                                 clasp_address_to_mqtt_topic(&config.namespace, &param.address);
@@ -834,9 +895,11 @@ async fn handle_mqtt_packet(
             for topic in &unsubscribe.topics {
                 let removed = mqtt_session.mqtt_subscriptions.lock().remove(topic);
                 if let Some(sub_id) = removed {
-                    subscriptions.remove(&mqtt_session.clasp_session_id, sub_id);
-                    if let Some(bus) = bus {
-                        bus.remove(&mqtt_session.clasp_session_id, sub_id).await;
+                    for id in [sub_id, sub_id | PARENT_TOPIC] {
+                        subscriptions.remove(&mqtt_session.clasp_session_id, id);
+                        if let Some(bus) = bus {
+                            bus.remove(&mqtt_session.clasp_session_id, id).await;
+                        }
                     }
                 }
             }
@@ -869,96 +932,6 @@ async fn handle_mqtt_packet(
     }
 
     Ok(())
-}
-
-/// Convert MQTT topic filter to CLASP pattern
-///
-/// MQTT wildcards:
-/// - `+` matches a single level (CLASP: `*`)
-/// - `#` matches multiple levels (CLASP: `**`)
-fn mqtt_topic_to_clasp_pattern(namespace: &str, topic: &str) -> String {
-    let clasp_path = topic.replace('+', "*").replace('#', "**");
-    format!("{}/{}", namespace, clasp_path)
-}
-
-/// Convert MQTT topic to CLASP address (for publish)
-fn mqtt_topic_to_clasp_address(namespace: &str, topic: &str) -> String {
-    format!("{}/{}", namespace, topic)
-}
-
-/// Convert CLASP address to MQTT topic
-fn clasp_address_to_mqtt_topic(namespace: &str, address: &str) -> String {
-    address
-        .strip_prefix(namespace)
-        .unwrap_or(address)
-        .trim_start_matches('/')
-        .to_string()
-}
-
-/// Convert MQTT payload to CLASP Value
-fn mqtt_payload_to_value(payload: &[u8]) -> Value {
-    if let Ok(text) = std::str::from_utf8(payload) {
-        // Try JSON first
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(text) {
-            return json_to_clasp_value(json);
-        }
-        // Try as number
-        if let Ok(f) = text.parse::<f64>() {
-            return Value::Float(f);
-        }
-        // Try as bool
-        match text {
-            "true" => return Value::Bool(true),
-            "false" => return Value::Bool(false),
-            _ => {}
-        }
-        // Return as string
-        return Value::String(text.to_string());
-    }
-    Value::Bytes(payload.to_vec())
-}
-
-/// Convert serde JSON to CLASP Value
-fn json_to_clasp_value(json: serde_json::Value) -> Value {
-    match json {
-        serde_json::Value::Null => Value::Null,
-        serde_json::Value::Bool(b) => Value::Bool(b),
-        serde_json::Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Value::Int(i)
-            } else if let Some(f) = n.as_f64() {
-                Value::Float(f)
-            } else {
-                Value::Null
-            }
-        }
-        serde_json::Value::String(s) => Value::String(s),
-        serde_json::Value::Array(arr) => {
-            Value::Array(arr.into_iter().map(json_to_clasp_value).collect())
-        }
-        serde_json::Value::Object(obj) => {
-            let map: HashMap<String, Value> = obj
-                .into_iter()
-                .map(|(k, v)| (k, json_to_clasp_value(v)))
-                .collect();
-            Value::Map(map)
-        }
-    }
-}
-
-/// Convert CLASP Value to MQTT payload bytes
-fn value_to_mqtt_payload(value: &Value) -> Vec<u8> {
-    match value {
-        Value::Null => b"null".to_vec(),
-        Value::Bool(b) => (if *b { "true" } else { "false" }).as_bytes().to_vec(),
-        Value::Int(i) => i.to_string().into_bytes(),
-        Value::Float(f) => f.to_string().into_bytes(),
-        Value::String(s) => s.as_bytes().to_vec(),
-        Value::Bytes(b) => b.clone(),
-        Value::Array(_) | Value::Map(_) => {
-            serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec())
-        }
-    }
 }
 
 /// Transport sender implementation for MQTT clients
@@ -1048,415 +1021,4 @@ fn clasp_to_mqtt_publish(msg: &Message) -> Option<Bytes> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A running adapter that requires a token, and the state it writes to.
-    struct AuthHarness {
-        addr: String,
-        state: Arc<RouterState>,
-        sessions: Arc<DashMap<SessionId, Arc<Session>>>,
-        subscriptions: Arc<SubscriptionManager>,
-        _adapter: Arc<MqttServerAdapter>,
-    }
-
-    const TOKEN: &str = "cpsk_mqttmqttmqttmqttmqttmqttmqttmqtt";
-
-    async fn auth_harness(scopes: &str, ttl: Option<Duration>) -> AuthHarness {
-        auth_harness_with(scopes, ttl, None).await
-    }
-
-    async fn auth_harness_with(
-        scopes: &str,
-        ttl: Option<Duration>,
-        write_validator: Option<Arc<dyn WriteValidator>>,
-    ) -> AuthHarness {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let addr = format!("127.0.0.1:{port}");
-        let cpsk = clasp_core::CpskValidator::new();
-        let mut info = TokenInfo::new(
-            TOKEN.to_string(),
-            clasp_core::security::parse_scopes(scopes).unwrap(),
-        );
-        if let Some(ttl) = ttl {
-            info = info.with_expires_in(ttl);
-        }
-        cpsk.register(TOKEN.to_string(), info);
-        let sessions = Arc::new(DashMap::new());
-        let state = Arc::new(RouterState::new());
-        let subscriptions = Arc::new(SubscriptionManager::new());
-        let adapter = Arc::new(
-            MqttServerAdapter::new(
-                MqttServerConfig {
-                    bind_addr: addr.clone(),
-                    require_auth: true,
-                    ..MqttServerConfig::default()
-                },
-                Arc::clone(&sessions),
-                Arc::clone(&subscriptions),
-                Arc::clone(&state),
-            )
-            .with_validator(Arc::new(cpsk)),
-        );
-        let adapter = match write_validator {
-            Some(v) => Arc::new(Arc::into_inner(adapter).unwrap().with_write_validator(v)),
-            None => adapter,
-        };
-        let serving = Arc::clone(&adapter);
-        tokio::spawn(async move { serving.serve().await });
-        AuthHarness {
-            addr,
-            state,
-            sessions,
-            subscriptions,
-            _adapter: adapter,
-        }
-    }
-
-    /// Connect with the test token and wait for CONNACK.
-    async fn connect(addr: &str) -> (TcpStream, BytesMut) {
-        let mut stream = None;
-        for _ in 0..100 {
-            if let Ok(s) = TcpStream::connect(addr).await {
-                stream = Some(s);
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        let mut stream = stream.expect("adapter listening");
-        let mut connect = mqttbytes::v4::Connect::new("tester");
-        connect.set_login("user", TOKEN);
-        let mut buf = BytesMut::new();
-        connect.write(&mut buf).unwrap();
-        stream.write_all(&buf).await.unwrap();
-        let mut read = BytesMut::new();
-        match next_packet(&mut stream, &mut read).await {
-            Some(Packet::ConnAck(ack)) => assert_eq!(ack.code, ConnectReturnCode::Success),
-            other => panic!("expected CONNACK, got {other:?}"),
-        }
-        (stream, read)
-    }
-
-    async fn next_packet(stream: &mut TcpStream, read: &mut BytesMut) -> Option<Packet> {
-        loop {
-            match mqttbytes::v4::read(read, 65535) {
-                Ok(packet) => return Some(packet),
-                Err(mqttbytes::Error::InsufficientBytes(_)) => {}
-                Err(e) => panic!("parse error: {e}"),
-            }
-            let n = tokio::time::timeout(Duration::from_secs(2), stream.read_buf(read))
-                .await
-                .ok()?
-                .ok()?;
-            if n == 0 {
-                return None;
-            }
-        }
-    }
-
-    /// Whether the server closes the connection (end of stream) within two
-    /// seconds. A read that only times out is not a close.
-    async fn closed_by_server(stream: &mut TcpStream, read: &mut BytesMut) -> bool {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                match stream.read_buf(read).await {
-                    Ok(0) | Err(_) => return,
-                    Ok(_) => read.clear(),
-                }
-            }
-        })
-        .await
-        .is_ok()
-    }
-
-    async fn subscribe(stream: &mut TcpStream, read: &mut BytesMut, topic: &str) -> bool {
-        let mut sub = mqttbytes::v4::Subscribe::new(topic, QoS::AtMostOnce);
-        sub.pkid = 1;
-        let mut buf = BytesMut::new();
-        sub.write(&mut buf).unwrap();
-        stream.write_all(&buf).await.unwrap();
-        loop {
-            match next_packet(stream, read).await {
-                Some(Packet::SubAck(ack)) => {
-                    return matches!(ack.return_codes[0], SubscribeReasonCode::Success(_))
-                }
-                Some(_) => continue,
-                None => panic!("connection closed before SUBACK"),
-            }
-        }
-    }
-
-    async fn publish(stream: &mut TcpStream, read: &mut BytesMut, topic: &str) {
-        let mut publish = Publish::new(topic, QoS::AtLeastOnce, "1");
-        publish.pkid = 7;
-        let mut buf = BytesMut::new();
-        publish.write(&mut buf).unwrap();
-        stream.write_all(&buf).await.unwrap();
-        loop {
-            match next_packet(stream, read).await {
-                Some(Packet::PubAck(ack)) if ack.pkid == 7 => return,
-                Some(_) => continue,
-                None => panic!("connection closed before PUBACK"),
-            }
-        }
-    }
-
-    /// An MQTT client is held to its token's scopes, as a CLASP client is:
-    /// no subscription or write outside them.
-    #[tokio::test]
-    async fn mqtt_client_is_held_to_its_token_scopes() {
-        let h = auth_harness("read:/mqtt/open/**,write:/mqtt/open/**", None).await;
-        let (mut stream, mut read) = connect(&h.addr).await;
-
-        assert!(subscribe(&mut stream, &mut read, "open/#").await);
-        assert!(!subscribe(&mut stream, &mut read, "secret/#").await);
-        assert!(!subscribe(&mut stream, &mut read, "#").await);
-
-        publish(&mut stream, &mut read, "open/x").await;
-        publish(&mut stream, &mut read, "secret/x").await;
-        assert!(h.state.get("/mqtt/open/x").is_some());
-        assert!(
-            h.state.get("/mqtt/secret/x").is_none(),
-            "a write outside the token's scope must not be applied"
-        );
-    }
-
-    /// A filter must fit inside the token's read scope: `#` reaches every
-    /// depth, which a one-level scope does not cover.
-    #[tokio::test]
-    async fn mqtt_filter_wider_than_the_read_scope_is_refused() {
-        let h = auth_harness("read:/mqtt/open/*", None).await;
-        let (mut stream, mut read) = connect(&h.addr).await;
-
-        assert!(subscribe(&mut stream, &mut read, "open/+").await);
-        assert!(!subscribe(&mut stream, &mut read, "open/#").await);
-    }
-
-    /// Refuses writes under /mqtt/guarded, whoever makes them.
-    struct GuardedPrefix;
-
-    impl WriteValidator for GuardedPrefix {
-        fn validate_write(
-            &self,
-            address: &str,
-            _value: &Value,
-            _session: &Session,
-            _state: &RouterState,
-        ) -> std::result::Result<(), String> {
-            if address.starts_with("/mqtt/guarded/") {
-                Err("guarded".to_string())
-            } else {
-                Ok(())
-            }
-        }
-    }
-
-    /// The router's write validator (app-config write rules in the relay)
-    /// applies to MQTT PUBLISH as it does to a CLASP SET. The scopes alone
-    /// would allow both writes.
-    #[tokio::test]
-    async fn mqtt_publish_is_held_to_the_write_validator() {
-        let h = auth_harness_with("write:/mqtt/**", None, Some(Arc::new(GuardedPrefix))).await;
-        let (mut stream, mut read) = connect(&h.addr).await;
-
-        publish(&mut stream, &mut read, "open/x").await;
-        publish(&mut stream, &mut read, "guarded/x").await;
-        assert!(h.state.get("/mqtt/open/x").is_some());
-        assert!(
-            h.state.get("/mqtt/guarded/x").is_none(),
-            "a write the validator refuses must not be applied"
-        );
-    }
-
-    /// The router hands its write validator to the MQTT adapter it starts.
-    #[tokio::test]
-    async fn router_applies_its_write_validator_to_mqtt() {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let addr = format!("127.0.0.1:{port}");
-        let cpsk = clasp_core::CpskValidator::new();
-        cpsk.register(
-            TOKEN.to_string(),
-            TokenInfo::new(
-                TOKEN.to_string(),
-                clasp_core::security::parse_scopes("write:/mqtt/**").unwrap(),
-            ),
-        );
-        let mut router = crate::Router::new(crate::RouterConfig {
-            security_mode: clasp_core::SecurityMode::Authenticated,
-            ..crate::RouterConfig::default()
-        })
-        .with_validator(cpsk);
-        router.set_write_validator(GuardedPrefix);
-        let router = Arc::new(router);
-        let serving = Arc::clone(&router);
-        let mqtt_addr = addr.clone();
-        tokio::spawn(async move {
-            serving
-                .serve_all(crate::MultiProtocolConfig {
-                    mqtt: Some(MqttServerConfig {
-                        bind_addr: mqtt_addr,
-                        ..MqttServerConfig::default()
-                    }),
-                    ..crate::MultiProtocolConfig::default()
-                })
-                .await
-        });
-
-        let (mut stream, mut read) = connect(&addr).await;
-        publish(&mut stream, &mut read, "open/x").await;
-        publish(&mut stream, &mut read, "guarded/x").await;
-        assert!(router.state().get("/mqtt/open/x").is_some());
-        assert!(router.state().get("/mqtt/guarded/x").is_none());
-        router.stop();
-    }
-
-    /// An MQTT publish sets a param, so a write scope limited to other
-    /// signal types does not cover it.
-    #[tokio::test]
-    async fn mqtt_publish_needs_a_scope_that_writes_params() {
-        let h = auth_harness("write[event|stream]:/mqtt/**,write[param]:/mqtt/p/**", None).await;
-        let (mut stream, mut read) = connect(&h.addr).await;
-
-        publish(&mut stream, &mut read, "p/x").await;
-        publish(&mut stream, &mut read, "e/x").await;
-        assert!(h.state.get("/mqtt/p/x").is_some());
-        assert!(h.state.get("/mqtt/e/x").is_none());
-    }
-
-    /// The MQTT connection ends when its token expires.
-    #[tokio::test]
-    async fn mqtt_connection_ends_when_its_token_expires() {
-        let h = auth_harness("read:/**,write:/**", Some(Duration::from_millis(300))).await;
-        let (mut stream, mut read) = connect(&h.addr).await;
-        assert_eq!(h.sessions.len(), 1);
-        let closed = closed_by_server(&mut stream, &mut read).await;
-        assert!(closed, "connection must close at token expiry");
-        assert_eq!(h.sessions.len(), 0);
-    }
-
-    /// MQTT traffic, a PINGREQ included, is activity for the router's idle
-    /// sweep. Without it a client that only publishes looks idle to the
-    /// router, cannot answer the CLASP PING probe, and is disconnected.
-    #[tokio::test]
-    async fn mqtt_traffic_is_activity_for_the_router_session() {
-        let h = auth_harness("read:/**,write:/**", None).await;
-        let (mut stream, mut read) = connect(&h.addr).await;
-        let session = h.sessions.iter().next().unwrap().value().clone();
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(session.idle_duration() >= Duration::from_millis(300));
-
-        let mut buf = BytesMut::new();
-        mqttbytes::v4::PingReq.write(&mut buf).unwrap();
-        stream.write_all(&buf).await.unwrap();
-        loop {
-            match next_packet(&mut stream, &mut read).await {
-                Some(Packet::PingResp) => break,
-                Some(_) => continue,
-                None => panic!("connection closed before PINGRESP"),
-            }
-        }
-        assert!(
-            session.idle_duration() < Duration::from_millis(200),
-            "a PINGREQ must count as activity, idle for {:?}",
-            session.idle_duration()
-        );
-    }
-
-    /// UNSUBSCRIBE removes the subscription, and subscribing to a filter
-    /// again replaces it rather than adding a second one. Both used to leave
-    /// subscriptions behind, so an unsubscribed client kept receiving.
-    #[tokio::test]
-    async fn unsubscribe_removes_and_resubscribe_replaces() {
-        let h = auth_harness("read:/**,write:/**", None).await;
-        let (mut stream, mut read) = connect(&h.addr).await;
-        assert!(subscribe(&mut stream, &mut read, "a/#").await);
-        assert!(subscribe(&mut stream, &mut read, "a/#").await);
-        assert!(subscribe(&mut stream, &mut read, "b/#").await);
-        assert_eq!(
-            h.subscriptions.len(),
-            2,
-            "the same filter twice is one subscription"
-        );
-
-        let mut unsub = mqttbytes::v4::Unsubscribe::new("a/#");
-        unsub.pkid = 3;
-        let mut buf = BytesMut::new();
-        unsub.write(&mut buf).unwrap();
-        stream.write_all(&buf).await.unwrap();
-        loop {
-            match next_packet(&mut stream, &mut read).await {
-                Some(Packet::UnsubAck(_)) => break,
-                Some(_) => continue,
-                None => panic!("connection closed before UNSUBACK"),
-            }
-        }
-        assert_eq!(h.subscriptions.len(), 1, "a/# is gone, b/# stays");
-        assert!(h
-            .subscriptions
-            .find_subscribers("/mqtt/a/x", None)
-            .is_empty());
-    }
-
-    /// A session the router evicts (the token recheck found the token
-    /// revoked) ends the MQTT connection too.
-    #[tokio::test]
-    async fn mqtt_connection_ends_when_the_router_evicts_its_session() {
-        let h = auth_harness("read:/**,write:/**", None).await;
-        let (mut stream, mut read) = connect(&h.addr).await;
-        let session = h.sessions.iter().next().unwrap().value().clone();
-        session.evict();
-        let closed = closed_by_server(&mut stream, &mut read).await;
-        assert!(closed, "connection must close on eviction");
-    }
-
-    #[test]
-    fn test_topic_to_clasp_pattern() {
-        assert_eq!(
-            mqtt_topic_to_clasp_pattern("/mqtt", "sensors/temp"),
-            "/mqtt/sensors/temp"
-        );
-        assert_eq!(
-            mqtt_topic_to_clasp_pattern("/mqtt", "sensors/+/temp"),
-            "/mqtt/sensors/*/temp"
-        );
-        assert_eq!(
-            mqtt_topic_to_clasp_pattern("/mqtt", "sensors/#"),
-            "/mqtt/sensors/**"
-        );
-    }
-
-    #[test]
-    fn test_address_to_topic() {
-        assert_eq!(
-            clasp_address_to_mqtt_topic("/mqtt", "/mqtt/sensors/temp"),
-            "sensors/temp"
-        );
-    }
-
-    #[test]
-    fn test_payload_parsing() {
-        // Number
-        let value = mqtt_payload_to_value(b"42.5");
-        assert!(matches!(value, Value::Float(f) if (f - 42.5).abs() < 0.001));
-
-        // Boolean
-        let value = mqtt_payload_to_value(b"true");
-        assert!(matches!(value, Value::Bool(true)));
-
-        // JSON
-        let value = mqtt_payload_to_value(b"{\"temp\": 25}");
-        assert!(matches!(value, Value::Map(_)));
-
-        // String
-        let value = mqtt_payload_to_value(b"hello world");
-        assert!(matches!(value, Value::String(s) if s == "hello world"));
-    }
-}
+mod tests;

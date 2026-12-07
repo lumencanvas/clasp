@@ -427,9 +427,9 @@ async fn overlapping_interest_delivers_an_event_exactly_once_per_client() {
         .await
         .expect("subscribe /a/b failed");
 
-    // `/a/**` registers `clasp.a.>` and `clasp.a`; `/a/b` adds `clasp.a.b`.
+    // `/a/**` registers `clasp.a.>`; `/a/b` adds `clasp.a.b`.
     let ready = wait_for(
-        || async { pods.broker.interest_count("B") >= 3 },
+        || async { pods.broker.interest_count("B") >= 2 },
         DEFAULT_CHECK_INTERVAL,
         Duration::from_secs(5),
     )

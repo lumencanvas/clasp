@@ -60,22 +60,12 @@ import {
   SignalDefinition,
 } from './types';
 import { ClaspBuilder } from './builder';
+import { matchPattern } from './pattern';
 
 /** The HELLO feature that asks the router for ERROR 201 on a GET miss. */
 const NOT_FOUND_FEATURE = 'notfound';
 /** ERROR code for an address with no value. */
 const ADDRESS_NOT_FOUND = 201;
-
-/**
- * Pattern matching for subscriptions
- */
-function matchPattern(pattern: string, address: string): boolean {
-  const regex = pattern
-    .replace(/\*\*/g, '§§')
-    .replace(/\*/g, '[^/]+')
-    .replace(/§§/g, '.*');
-  return new RegExp(`^${regex}$`).test(address);
-}
 
 /**
  * CLASP client for real-time communication with CLASP routers.

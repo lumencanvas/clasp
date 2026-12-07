@@ -5,10 +5,10 @@
 //!
 //! - CLASP `*` matches exactly one segment; NATS `*` matches exactly one token.
 //!   These map directly.
-//! - CLASP `**` matches ZERO or more segments and may appear mid-pattern; NATS
-//!   `>` matches ONE or more trailing tokens and is valid only at the end. So a
-//!   trailing CLASP `**` needs both the `prefix` (zero case) and `prefix.>`
-//!   (one-or-more case), and a mid-pattern `**` has no NATS equivalent at all.
+//! - A trailing CLASP `**` matches ONE or more segments, like NATS `>`, so
+//!   `prefix/**` maps to `prefix.>` exactly. A CLASP `**` may also appear
+//!   mid-pattern, where it matches zero or more segments; NATS has no
+//!   equivalent for that.
 //! - CLASP segments are arbitrary strings split on `/` and may contain `.`,
 //!   spaces, or literal `*`/`>`; NATS tokens are `.`-delimited and treat
 //!   `.`/`*`/`>`/space specially.
@@ -129,22 +129,15 @@ pub fn subscribe_interest(root: &str, pattern: &Address) -> SubjectInterest {
 
     for (i, seg) in segs.iter().enumerate() {
         if seg == "**" {
-            // Each `**` (and every further `**`) can match zero segments, so the
-            // remaining pattern matches zero-or-more segments exactly when every
-            // segment from here on is `**`. In that case the bare prefix (zero
-            // trailing segments) is itself a match, like a plain trailing `**`.
+            // When every segment from here on is `**`, the rest of the pattern
+            // matches one or more segments (a trailing `**` needs one, the
+            // others may take none), which is what NATS `>` matches: an exact
+            // cover.
             let mut with_gt = tokens.clone();
             with_gt.push(">".to_string());
             if segs[i..].iter().all(|s| s == "**") {
-                // NATS `>` covers one-or-more; add the bare prefix for the zero
-                // case (skipped when the prefix is just the root, since every
-                // address has at least one segment). This is an exact cover.
-                let mut subjects = vec![with_gt.join(".")];
-                if tokens.len() > 1 {
-                    subjects.push(tokens.join("."));
-                }
                 return SubjectInterest {
-                    subjects,
+                    subjects: vec![with_gt.join(".")],
                     needs_local_filter,
                 };
             }
@@ -297,9 +290,9 @@ mod tests {
     }
 
     #[test]
-    fn trailing_doublestar_covers_zero_and_more() {
+    fn trailing_doublestar_covers_one_and_more() {
         let i = subscribe_interest("clasp", &addr("/lumen/**"));
-        assert_eq!(i.subjects, ["clasp.lumen.>", "clasp.lumen"]);
+        assert_eq!(i.subjects, ["clasp.lumen.>"]);
         assert!(!i.needs_local_filter);
     }
 
@@ -334,11 +327,13 @@ mod tests {
     /// Reference matcher modeling the router's authoritative delivery matcher
     /// (`SubscriptionManager`'s segment trie + `glob_match` for partial
     /// wildcards), NOT `Address::matches`: `*` matches exactly one segment, `**`
-    /// matches zero or more segments (including consecutive `**`), an embedded
-    /// `*` is a within-segment glob, and a literal is exact.
+    /// matches zero or more segments in the middle and one or more at the end
+    /// (including consecutive `**`), an embedded `*` is a within-segment glob,
+    /// and a literal is exact.
     fn router_matches(pat: &[&str], addr: &[&str]) -> bool {
         match pat.split_first() {
             None => addr.is_empty(),
+            Some((&"**", [])) => !addr.is_empty(),
             Some((&"**", rest)) => (0..=addr.len()).any(|k| router_matches(rest, &addr[k..])),
             Some((&"*", rest)) => !addr.is_empty() && router_matches(rest, &addr[1..]),
             Some((p, rest)) if p.contains('*') => {
@@ -379,8 +374,8 @@ mod tests {
             "/zone5*/level",
             "/a/b/c",
             "/midi/*/cc/*",
-            // Consecutive globstars: the tail matches zero, so the bare prefix
-            // must be covered (regression for the missed-delivery blocker).
+            // Consecutive globstars: the tail matches one or more segments
+            // (regression for the missed-delivery blocker).
             "/a/**/**",
             "/a/b/**/**",
             "/*/**/**",

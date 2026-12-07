@@ -347,7 +347,7 @@ Path patterns used in `write_rules`, `snapshot_transforms`, and `snapshot_visibi
 |---------|-------------|
 | `{name}` | Named capture: matches a single path segment and captures its value |
 | `*` | Wildcard: matches any single path segment (no capture) |
-| `**` | Multi-wildcard: matches all remaining segments (must be last) |
+| `**` | Multi-wildcard: matches all remaining segments, none included (must be last). A rule for `/app/room/{roomId}/**` also covers `/app/room/r1`, unlike a subscription to the same pattern |
 | `/literal` | Exact segment match |
 
 **Reserved captures:**

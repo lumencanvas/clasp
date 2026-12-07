@@ -43,6 +43,8 @@ pub const MAGIC: u8 = 0x53; // 'S' for Stream
 /// Protocol version (used in HELLO messages)
 pub const VERSION: u8 = 1;
 
+pub mod pattern;
+
 /// Message type codes (standard CLASP binary format)
 pub mod msg {
     pub const HELLO: u8 = 0x01;
@@ -1137,50 +1139,7 @@ pub mod server {
                 Err(_) => return false,
             };
 
-            // Simple wildcard matching
-            // * matches one segment, ** matches any number of segments
-            Self::match_pattern(pattern, address)
-        }
-
-        fn match_pattern(pattern: &str, address: &str) -> bool {
-            // Simple iterative matching without heap allocation
-            // Split into segments manually
-            let mut pattern_iter = pattern.split('/').filter(|s| !s.is_empty());
-            let mut address_iter = address.split('/').filter(|s| !s.is_empty());
-
-            loop {
-                match (pattern_iter.next(), address_iter.next()) {
-                    (None, None) => return true,
-                    (Some("**"), _) => {
-                        // ** matches zero or more segments
-                        // Check if there's more pattern after **
-                        if let Some(next_pattern) = pattern_iter.next() {
-                            // Must find next_pattern in remaining address
-                            loop {
-                                match address_iter.next() {
-                                    None => return next_pattern == "**",
-                                    Some(seg) if seg == next_pattern || next_pattern == "*" => {
-                                        // Continue matching rest
-                                        break;
-                                    }
-                                    Some(_) => continue,
-                                }
-                            }
-                        } else {
-                            // ** at end matches everything
-                            return true;
-                        }
-                    }
-                    (Some("*"), Some(_)) => continue,
-                    (Some(p), Some(a)) if p == a => continue,
-                    (None, Some(_)) => return false,
-                    (Some(_), None) => {
-                        // Check if remaining pattern is just **
-                        return pattern_iter.all(|p| p == "**");
-                    }
-                    _ => return false,
-                }
-            }
+            crate::pattern::matches(pattern, address)
         }
     }
 

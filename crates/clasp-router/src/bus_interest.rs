@@ -375,7 +375,7 @@ mod tests {
     }
 
     fn room() -> Vec<String> {
-        vec!["clasp.room.>".to_string(), "clasp.room".to_string()]
+        vec!["clasp.room.>".to_string()]
     }
 
     #[tokio::test]
@@ -383,8 +383,8 @@ mod tests {
         let bus = Arc::new(RecordingBus::default());
         let interest = BusInterest::new(bus.clone());
 
-        // First subscriber to /room/** subscribes its subjects on the bus.
-        // /room/** maps to [clasp.room.>, clasp.room].
+        // First subscriber to /room/** subscribes its subject on the bus.
+        // /room/** maps to clasp.room.> (one or more segments past /room).
         interest.add(&sid("a"), 1, "/room/**").await;
         assert_eq!(*bus.subscribed.lock().unwrap(), room());
 
@@ -392,7 +392,7 @@ mod tests {
         interest.add(&sid("b"), 1, "/room/**").await;
         assert_eq!(
             bus.subscribed.lock().unwrap().len(),
-            2,
+            1,
             "no duplicate subscribe"
         );
 
@@ -403,7 +403,7 @@ mod tests {
             "still one subscriber"
         );
 
-        // Removing the last unsubscribes both subjects.
+        // Removing the last unsubscribes the subject.
         interest.remove(&sid("b"), 1).await;
         assert_eq!(*bus.unsubscribed.lock().unwrap(), room());
     }
@@ -479,7 +479,7 @@ mod tests {
         assert_eq!(*bus.unsubscribed.lock().unwrap(), room());
         interest.remove(&sid("client"), 1).await;
         interest.remove_session(&sid("client")).await;
-        assert_eq!(bus.unsubscribed.lock().unwrap().len(), 2, "released once");
+        assert_eq!(bus.unsubscribed.lock().unwrap().len(), 1, "released once");
 
         // Nothing is left behind.
         let state = interest.interest.lock().await;
@@ -508,11 +508,7 @@ mod tests {
         unsubscribed.sort();
         assert_eq!(
             unsubscribed,
-            vec![
-                "clasp.room".to_string(),
-                "clasp.room.>".to_string(),
-                "clasp.solo.x".to_string()
-            ]
+            vec!["clasp.room.>".to_string(), "clasp.solo.x".to_string()]
         );
     }
 
