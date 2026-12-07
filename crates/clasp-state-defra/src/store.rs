@@ -537,7 +537,7 @@ impl DefraStateStore {
     pub fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)> {
         self.cache
             .iter()
-            .filter(|entry| glob_match::glob_match(pattern, entry.key()))
+            .filter(|entry| clasp_core::address::glob_match(pattern, entry.key()))
             .map(|entry| (entry.key().clone(), entry.value().clone()))
             .collect()
     }

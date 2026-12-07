@@ -387,12 +387,11 @@ fn reference_matches(pattern: &[&str], address: &[&str]) -> bool {
     }
 }
 
-/// Live delivery matches the reference on every pattern of up to four
-/// segments built from literals, `*` and `**`, for every address of up
-/// to four segments. `glob_match` (the snapshot, the scopes, the Rust
-/// client) never matches more than the reference; it matches less in a
-/// few patterns where a `**` must take a segment equal to the literal
-/// after it (`/**/a/*` misses `/a/a/a`), a bug of glob-match 0.2.
+/// Live delivery and `glob_match` (the snapshot, the scopes, the journals,
+/// the Rust client) both match the reference on every pattern of up to
+/// four segments built from literals, `*` and `**`, for every address of up
+/// to four segments. glob-match 0.2, used for whole patterns before, missed
+/// some (`/**/a/*` and `/a/a/a`).
 #[test]
 fn delivery_matches_the_reference() {
     fn sequences(alphabet: &[&str], max: usize) -> Vec<Vec<String>> {
@@ -431,8 +430,9 @@ fn delivery_matches_the_reference() {
             if delivered != expected {
                 wrong.push(format!("delivery {pattern_str} {address_str}: {delivered}"));
             }
-            if clasp_core::address::glob_match(&pattern_str, &address_str) && !expected {
-                wrong.push(format!("glob_match {pattern_str} {address_str}: true"));
+            let matched = clasp_core::address::glob_match(&pattern_str, &address_str);
+            if matched != expected {
+                wrong.push(format!("glob_match {pattern_str} {address_str}: {matched}"));
             }
         }
     }

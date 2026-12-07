@@ -13,6 +13,10 @@
 
 use crate::{Error, Result};
 
+mod glob;
+pub use glob::glob_match;
+use glob::segment_matches;
+
 /// A parsed Clasp address
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Address {
@@ -78,9 +82,9 @@ impl Address {
         self.segments.iter().any(|s| s.contains('*'))
     }
 
-    /// Check if this address matches a pattern
+    /// Check if this address matches a pattern, as [`glob_match`] does.
     pub fn matches(&self, pattern: &Address) -> bool {
-        match_segments(&self.segments, &pattern.segments)
+        glob_match(pattern.as_str(), self.as_str())
     }
 }
 
@@ -103,53 +107,6 @@ impl TryFrom<String> for Address {
 
     fn try_from(s: String) -> Result<Self> {
         Address::parse(&s)
-    }
-}
-
-/// Match address segments against pattern segments
-fn match_segments(addr: &[String], pattern: &[String]) -> bool {
-    let mut ai = 0;
-    let mut pi = 0;
-
-    while pi < pattern.len() {
-        let pat = &pattern[pi];
-
-        if pat == "**" {
-            // ** matches zero or more segments
-            if pi == pattern.len() - 1 {
-                // ** at end matches everything
-                return true;
-            }
-
-            // Try to match remaining pattern after **
-            let next_pat = &pattern[pi + 1];
-            while ai < addr.len() {
-                if match_single(&addr[ai], next_pat) {
-                    // Try matching rest of pattern
-                    if match_segments(&addr[ai..], &pattern[pi + 1..]) {
-                        return true;
-                    }
-                }
-                ai += 1;
-            }
-            return false;
-        } else if ai >= addr.len() || !match_single(&addr[ai], pat) {
-            return false;
-        }
-
-        ai += 1;
-        pi += 1;
-    }
-
-    ai == addr.len()
-}
-
-/// Match a single segment against a pattern segment
-fn match_single(segment: &str, pattern: &str) -> bool {
-    if pattern == "*" {
-        true
-    } else {
-        segment == pattern
     }
 }
 
@@ -191,12 +148,10 @@ impl Pattern {
         })
     }
 
-    /// Check if an address matches this pattern
-    /// Uses glob_match for consistent behavior with client-side matching
+    /// Check if an address matches this pattern, as [`glob_match`] does.
     pub fn matches(&self, addr: &str) -> bool {
         if self.address.is_pattern() {
-            // Use glob_match for pattern matching (consistent with client)
-            glob_match::glob_match(self.address.as_str(), addr)
+            glob_match(self.address.as_str(), addr)
         } else {
             // Exact match for non-patterns
             addr == self.address.as_str()
@@ -298,15 +253,11 @@ fn covers_segments(outer: &[&str], inner: &[&str]) -> bool {
                 }
                 any
             } else if j < m && inner[j] != "**" {
-                // glob_match does not let a final `*` right after a `**`
-                // match an empty last segment (`/a/**/*` misses `/a/`).
-                let refuses_empty = i + 1 == n && i > 0 && outer[i - 1] == "**";
                 let segment_covered = if inner[j].contains('*') {
                     // A wildcard segment: only `*` or the same glob covers it.
-                    let may_be_empty = inner[j].chars().all(|c| c == '*');
-                    (outer[i] == "*" || outer[i] == inner[j]) && !(refuses_empty && may_be_empty)
+                    outer[i] == "*" || outer[i] == inner[j]
                 } else {
-                    match_single(inner[j], outer[i]) && !(refuses_empty && inner[j].is_empty())
+                    segment_matches(outer[i], inner[j])
                 };
                 segment_covered && covered[i + 1][j + 1]
             } else {
@@ -315,11 +266,6 @@ fn covers_segments(outer: &[&str], inner: &[&str]) -> bool {
         }
     }
     covered[0][0]
-}
-
-// Use glob-match for simple cases
-pub fn glob_match(pattern: &str, address: &str) -> bool {
-    glob_match::glob_match(pattern, address)
 }
 
 #[cfg(test)]
@@ -452,6 +398,9 @@ mod tests {
             "/*/b**",
             "/a/**c",
             "/**b",
+            "/a/bc/*",
+            "/b*/*",
+            "/*c/**",
         ];
         for outer in patterns {
             let compiled = Pattern::compile(outer).unwrap();

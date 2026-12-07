@@ -54,6 +54,10 @@ Wildcards are used in subscriptions and auth scopes to match multiple addresses.
 
 Subscriptions, snapshots and auth scopes all use this rule.
 
+### Wildcards inside a segment
+
+A `*` that shares a segment with other characters matches within that segment only: `/zone*/level` matches `/zone/level` and `/zone5/level`, not `/zone5/a/level`. A `**` inside a segment, as in `/zone**`, is the same as `*` there; only a `**` that is a whole segment spans segments.
+
 ### Combining wildcards
 
 You can combine `*` and `**` in the same pattern:
