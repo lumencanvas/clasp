@@ -298,7 +298,8 @@ impl Journal for DefraJournal {
         }
 
         let filter_str = filters.join(", ");
-        let limit_str = match limit {
+        let exact = convert::like_is_exact(pattern);
+        let limit_str = match limit.filter(|_| exact) {
             Some(l) => format!(", limit: {l}"),
             None => String::new(),
         };
@@ -323,7 +324,14 @@ impl Journal for DefraJournal {
             .await
             .map_err(JournalError::from)?;
 
-        Self::parse_entries(&data)
+        // `_like` reads `*` and `**` alike as `%`, which also crosses `/`: a
+        // replay must not return what the pattern does not match.
+        let mut entries = Self::parse_entries(&data)?;
+        entries.retain(|entry| clasp_core::address::glob_match(pattern, &entry.address));
+        if let Some(limit) = limit {
+            entries.truncate(limit as usize);
+        }
+        Ok(entries)
     }
 
     async fn since(&self, seq: u64, limit: Option<u32>) -> Result<Vec<JournalEntry>> {

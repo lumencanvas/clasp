@@ -70,11 +70,11 @@ impl TransportReceiver for PeerReceiver {
 }
 
 /// Test handle on one scripted connection.
-struct Peer {
+pub(super) struct Peer {
     /// Feeds the router's read loop. `is_closed()` turns true once the
     /// connection task has exited and dropped its receiver.
     inbound: mpsc::Sender<TransportEvent>,
-    sent: Arc<parking_lot::Mutex<Vec<Message>>>,
+    pub(super) sent: Arc<parking_lot::Mutex<Vec<Message>>>,
     closes: Arc<AtomicUsize>,
     /// Transport keepalives the router sent this peer.
     keepalives: Arc<AtomicUsize>,
@@ -91,7 +91,7 @@ impl Peer {
 
     /// Open a connection presenting `token` in HELLO and complete the
     /// handshake.
-    async fn connect_with_token(router: &Router, token: Option<String>) -> Self {
+    pub(super) async fn connect_with_token(router: &Router, token: Option<String>) -> Self {
         Self::connect_with(router, vec![], token).await
     }
 
@@ -142,7 +142,7 @@ impl Peer {
         peer
     }
 
-    async fn send(&self, msg: Message) {
+    pub(super) async fn send(&self, msg: Message) {
         self.inbound
             .send(TransportEvent::Data(codec::encode(&msg).unwrap()))
             .await
@@ -165,7 +165,7 @@ impl Peer {
     }
 }
 
-async fn eventually(check: impl Fn() -> bool) -> bool {
+pub(super) async fn eventually(check: impl Fn() -> bool) -> bool {
     let start = std::time::Instant::now();
     while start.elapsed() < Duration::from_secs(2) {
         if check() {
@@ -538,7 +538,7 @@ async fn evicted_websocket_client_sees_error_then_close() {
     let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
 }
 
-fn authenticated_router(tokens: &[(&str, &str, Option<Duration>)]) -> Router {
+pub(super) fn authenticated_router(tokens: &[(&str, &str, Option<Duration>)]) -> Router {
     let cpsk = CpskValidator::new();
     for (token, scopes, ttl) in tokens {
         let mut info = clasp_core::TokenInfo::new(
@@ -577,7 +577,7 @@ fn last_error(peer: &Peer) -> Option<u16> {
     })
 }
 
-const TOKEN_A: &str = "cpsk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub(super) const TOKEN_A: &str = "cpsk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TOKEN_B: &str = "cpsk_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 /// Addresses in every SNAPSHOT `peer` has been sent.

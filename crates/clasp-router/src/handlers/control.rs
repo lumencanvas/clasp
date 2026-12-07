@@ -68,6 +68,14 @@ pub(crate) async fn handle_replay(
             .await
         {
             Ok(entries) => {
+                // Whatever the backend returned, send only what the pattern
+                // matches and the session may read: a journal that matched
+                // too much (SQLite LIKE did) must not widen a REPLAY.
+                let authenticated = ctx.security_mode == SecurityMode::Authenticated;
+                let entries = entries.into_iter().filter(|entry| {
+                    clasp_core::address::glob_match(&replay.pattern, &entry.address)
+                        && (!authenticated || session.has_strict_read_scope(&entry.address))
+                });
                 for entry in entries {
                     let msg = if entry.msg_type == 0x21 {
                         Message::Set(SetMessage {

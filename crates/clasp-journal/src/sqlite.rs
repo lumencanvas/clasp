@@ -17,22 +17,11 @@ use crate::entry::{JournalEntry, ParamSnapshot};
 use crate::error::{JournalError, Result};
 use crate::journal::Journal;
 
+mod filter;
+use filter::PatternFilter;
+
 #[cfg(feature = "integrity")]
 type HmacSha256 = Hmac<Sha256>;
-
-/// SQL filter strategy for address patterns.
-enum PatternFilter {
-    /// No wildcards — use `WHERE address = ?`
-    Exact(String),
-    /// Ends with `/**` — use `WHERE address LIKE '<prefix>%'`
-    Prefix(String),
-    /// Ends with `/*` — use `LIKE '<prefix>%' AND NOT LIKE '<prefix>%/%'`
-    PrefixOneLevel(String),
-    /// `/**` or `**` — no address filter needed
-    MatchAll,
-    /// Wildcards in middle segments — fall back to Rust glob_match
-    Complex,
-}
 
 /// SQLite-backed journal for persistent storage.
 ///
@@ -144,47 +133,6 @@ impl SqliteJournal {
         Ok(())
     }
 
-    /// Classify a CLASP address pattern for SQL-level filtering.
-    ///
-    /// Pushes simple patterns to SQL WHERE clauses instead of fetching all rows
-    /// and filtering in Rust, which is O(n) on the full journal.
-    fn pattern_to_sql_filter(pattern: &str) -> PatternFilter {
-        // /** or ** matches everything
-        if pattern == "/**" || pattern == "**" {
-            return PatternFilter::MatchAll;
-        }
-
-        // No wildcards at all => exact match
-        if !pattern.contains('*') {
-            return PatternFilter::Exact(pattern.to_string());
-        }
-
-        let parts: Vec<&str> = pattern.split('/').collect();
-        // Check if only the last segment contains a wildcard
-        let wildcard_in_middle = parts[..parts.len().saturating_sub(1)]
-            .iter()
-            .any(|p| p.contains('*'));
-
-        if wildcard_in_middle {
-            return PatternFilter::Complex;
-        }
-
-        let last = *parts.last().unwrap_or(&"");
-        let prefix = parts[..parts.len() - 1].join("/");
-        let prefix_with_slash = format!("{}/", prefix);
-
-        if last == "**" {
-            // /foo/** -> LIKE '/foo/%'
-            PatternFilter::Prefix(prefix_with_slash)
-        } else if last == "*" {
-            // /foo/* -> LIKE '/foo/%' AND NOT LIKE '/foo/%/%'
-            PatternFilter::PrefixOneLevel(prefix_with_slash)
-        } else {
-            // Last segment has embedded wildcard like "temp*" — complex
-            PatternFilter::Complex
-        }
-    }
-
     fn signal_type_to_str(st: &SignalType) -> &'static str {
         match st {
             SignalType::Param => "param",
@@ -291,34 +239,9 @@ impl Journal for SqliteJournal {
         );
         let mut sql_params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
-        // Push pattern filtering to SQL where possible
-        let sql_filter = Self::pattern_to_sql_filter(pattern);
-        let needs_rust_filter = match &sql_filter {
-            PatternFilter::Exact(addr) => {
-                sql.push_str(&format!(" AND address = ?{}", sql_params.len() + 1));
-                sql_params.push(Box::new(addr.clone()));
-                false
-            }
-            PatternFilter::Prefix(prefix) => {
-                // Globstar: /foo/** -> LIKE '/foo/%'
-                let like = format!("{}%", prefix);
-                sql.push_str(&format!(" AND address LIKE ?{}", sql_params.len() + 1));
-                sql_params.push(Box::new(like));
-                false
-            }
-            PatternFilter::PrefixOneLevel(prefix) => {
-                // Single wildcard at end: /foo/* -> LIKE '/foo/%' AND NOT LIKE '/foo/%/%'
-                let like = format!("{}%", prefix);
-                let not_like = format!("{}%/%", prefix);
-                sql.push_str(&format!(" AND address LIKE ?{}", sql_params.len() + 1));
-                sql_params.push(Box::new(like));
-                sql.push_str(&format!(" AND address NOT LIKE ?{}", sql_params.len() + 1));
-                sql_params.push(Box::new(not_like));
-                false
-            }
-            PatternFilter::MatchAll => false,
-            PatternFilter::Complex => true,
-        };
+        let filter = PatternFilter::new(pattern);
+        filter.push_sql(&mut sql, &mut sql_params);
+        let needs_rust_filter = filter.needs_rust_filter();
 
         if let Some(from) = from {
             sql.push_str(&format!(" AND timestamp >= ?{}", sql_params.len() + 1));
@@ -338,10 +261,13 @@ impl Journal for SqliteJournal {
 
         sql.push_str(" ORDER BY seq ASC");
 
-        if let Some(limit) = limit {
+        // The SQL of a pattern that needs the Rust filter selects more rows
+        // than it matches, so its limit is applied after that filter.
+        if let Some(limit) = limit.filter(|_| !needs_rust_filter) {
             sql.push_str(&format!(" LIMIT ?{}", sql_params.len() + 1));
             sql_params.push(Box::new(limit as i64));
         }
+        let limit = limit.map_or(usize::MAX, |l| l as usize);
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
             sql_params.iter().map(|p| p.as_ref()).collect();
@@ -375,8 +301,14 @@ impl Journal for SqliteJournal {
 
         let mut results = Vec::new();
         for row in rows {
+            if results.len() >= limit {
+                break;
+            }
             let (entry, _value_json, stored_hmac) =
                 row.map_err(|e| JournalError::StorageError(e.to_string()))?;
+            if needs_rust_filter && !clasp_core::address::glob_match(pattern, &entry.address) {
+                continue;
+            }
 
             // Verify HMAC integrity if key is configured and entry has an HMAC
             #[cfg(feature = "integrity")]
@@ -400,14 +332,7 @@ impl Journal for SqliteJournal {
             }
             let _ = stored_hmac; // Suppress unused warning when integrity feature is off
 
-            // Only fall back to Rust-side glob filtering for complex patterns
-            if needs_rust_filter {
-                if clasp_core::address::glob_match(pattern, &entry.address) {
-                    results.push(entry);
-                }
-            } else {
-                results.push(entry);
-            }
+            results.push(entry);
         }
 
         Ok(results)
@@ -927,35 +852,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(results.len(), 0);
-    }
-
-    #[test]
-    fn test_pattern_to_sql_filter() {
-        // Exact
-        match SqliteJournal::pattern_to_sql_filter("/sensors/temp") {
-            PatternFilter::Exact(s) => assert_eq!(s, "/sensors/temp"),
-            _ => panic!("expected Exact"),
-        }
-        // Globstar
-        match SqliteJournal::pattern_to_sql_filter("/sensors/**") {
-            PatternFilter::Prefix(s) => assert_eq!(s, "/sensors/"),
-            _ => panic!("expected Prefix"),
-        }
-        // Single wildcard
-        match SqliteJournal::pattern_to_sql_filter("/sensors/*") {
-            PatternFilter::PrefixOneLevel(s) => assert_eq!(s, "/sensors/"),
-            _ => panic!("expected PrefixOneLevel"),
-        }
-        // Match all
-        assert!(matches!(
-            SqliteJournal::pattern_to_sql_filter("/**"),
-            PatternFilter::MatchAll
-        ));
-        // Complex (wildcard in middle)
-        assert!(matches!(
-            SqliteJournal::pattern_to_sql_filter("/sensors/*/temp"),
-            PatternFilter::Complex
-        ));
     }
 
     #[tokio::test]

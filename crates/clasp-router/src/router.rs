@@ -2787,5 +2787,8 @@ mod background_task_tests;
 #[cfg(test)]
 mod session_lifecycle_tests;
 
+#[cfg(all(test, feature = "journal"))]
+mod replay_tests;
+
 #[cfg(test)]
 mod presence_heartbeat_tests;
