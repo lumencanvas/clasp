@@ -4,19 +4,22 @@ namespace ClaspCodec {
 
 // Split-free wildcard matcher for CLASP address patterns.
 // Patterns use '/' as segment separator.
-// '*'  matches exactly one segment.
-// '**' matches zero or more segments.
+// As the router delivers: '*' matches within one segment (a whole '*'
+// segment is any one segment, 'zone*' a segment starting with "zone"), and a
+// whole '**' segment matches zero or more segments in the middle of a
+// pattern and one or more at its end.
 bool matchPattern(const char* pattern, const char* address) {
   // Both exhausted
   if (*pattern == '\0' && *address == '\0') return true;
 
-  // '**' can match zero or more segments
-  if (pattern[0] == '/' && pattern[1] == '*' && pattern[2] == '*') {
+  // A whole '**' segment
+  if (pattern[0] == '/' && pattern[1] == '*' && pattern[2] == '*' &&
+      (pattern[3] == '\0' || pattern[3] == '/')) {
     // Skip the '/**'
     const char* rest = pattern + 3;
 
-    // '/**' at end matches everything remaining
-    if (*rest == '\0') return true;
+    // At the end it needs at least one more segment: '/a/**' is not '/a'.
+    if (*rest == '\0') return *address == '/';
 
     // Try matching rest against every suffix of address
     const char* a = address;
@@ -52,13 +55,16 @@ bool matchPattern(const char* pattern, const char* address) {
     return matchPattern(pattern + 1, address + 1);
   }
 
-  // '*' matches a single segment (everything up to next '/' or end)
+  // '*' matches any run of characters within the current segment: try
+  // each end up to the next '/'.
   if (*pattern == '*') {
     const char* rest = pattern + 1;
     const char* a = address;
-    // Consume the current segment in address
-    while (*a != '\0' && *a != '/') a++;
-    return matchPattern(rest, a);
+    for (;;) {
+      if (matchPattern(rest, a)) return true;
+      if (*a == '\0' || *a == '/') return false;
+      a++;
+    }
   }
 
   // Literal character match

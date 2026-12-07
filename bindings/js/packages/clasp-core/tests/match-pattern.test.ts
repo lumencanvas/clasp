@@ -57,4 +57,10 @@ describe('Subscription pattern matching', () => {
     expect(matchPattern('/sensor.temp', '/sensorxtemp')).toBe(false);
     expect(matchPattern('/a+b/(c)', '/a+b/(c)')).toBe(true);
   });
+
+  it('keeps a ** inside a segment within it, as the router does', () => {
+    expect(matchPattern('/a/b**', '/a/bc')).toBe(true);
+    expect(matchPattern('/a/b**', '/a/bc/d')).toBe(false);
+    expect(matchPattern('/a/**x', '/a/b/x')).toBe(false);
+  });
 });

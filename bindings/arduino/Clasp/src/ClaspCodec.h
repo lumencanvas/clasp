@@ -507,7 +507,8 @@ namespace ClaspCodec {
   // --- Wildcard pattern matching ---
 
   // Match an address against a pattern with * and ** wildcards.
-  // '*' matches a single path segment, '**' matches any number of segments.
+  // '*' matches within one path segment; a whole '**' segment matches zero
+  // or more segments in the middle of a pattern, one or more at its end.
   bool matchPattern(const char* pattern, const char* address);
 
 } // namespace ClaspCodec
