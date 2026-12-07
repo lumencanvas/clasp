@@ -96,3 +96,14 @@ async def test_an_unsubscribed_subscription_is_forgotten(client):
     unsubscribe = client.subscribe("/a/**", record("a"))
     unsubscribe()
     assert client._sub_since == {}
+
+
+def test_values_compare_by_type_at_every_depth():
+    from clasp.client import _same_value
+
+    assert not _same_value([1], [1.0])
+    assert not _same_value({"k": 1}, {"k": True})
+    assert not _same_value([1, 2], [1])
+    assert _same_value([1, {"k": [2.5, b"x"]}], [1, {"k": [2.5, b"x"]}])
+    assert _same_value(float("nan"), float("nan"))
+    assert not _same_value(1.0, float("nan"))

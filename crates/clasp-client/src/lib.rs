@@ -94,6 +94,7 @@ pub mod client;
 pub mod error;
 #[cfg(feature = "p2p")]
 pub mod p2p;
+mod same_value;
 
 pub use builder::ClaspBuilder;
 pub use client::Clasp;

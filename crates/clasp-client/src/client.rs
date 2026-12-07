@@ -1232,9 +1232,9 @@ fn handle_message(
                 let arrived_at = held
                     .filter(|(revision, _)| *revision == Some(param.revision))
                     .filter(|_| {
-                        params
-                            .get(&param.address)
-                            .is_some_and(|value| *value == param.value)
+                        params.get(&param.address).is_some_and(|value| {
+                            crate::same_value::same_value(&value, &param.value)
+                        })
                     })
                     .map(|(_, order)| order);
                 // After the notifications below, every subscription has it.
