@@ -991,10 +991,18 @@ export class Clasp {
    * subscriptions made since then are called.
    */
   private notifySubscribers(address: string, value: Value, meta?: ParamValue, arrivedAt?: number): void {
-    for (const [, sub] of this.subscriptions) {
+    // A copy: a subscription made by a callback here gets the value from
+    // its own snapshot, not also from this loop.
+    for (const sub of [...this.subscriptions.values()]) {
       if (arrivedAt !== undefined && sub.since < arrivedAt) continue;
-      if (matchPattern(sub.pattern, address)) {
+      if (!matchPattern(sub.pattern, address)) continue;
+      // One callback that throws must not cost the others the value: its
+      // arrival is already recorded, so a later snapshot would not repeat it.
+      try {
         sub.callback(value, address, meta);
+      } catch (e) {
+        const error = e instanceof Error ? e : new Error(String(e));
+        this.onErrorCallbacks.forEach((cb) => cb(error));
       }
     }
   }

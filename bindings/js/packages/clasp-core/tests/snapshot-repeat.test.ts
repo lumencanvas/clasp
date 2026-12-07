@@ -32,6 +32,32 @@ function harness() {
 }
 
 describe('Snapshots that repeat held values', () => {
+  it('still notifies the other subscriptions when a callback throws', () => {
+    const h = harness();
+    const errors: string[] = [];
+    h.client.onError((e) => errors.push(e.message));
+    h.client.subscribe('/a/**', () => {
+      throw new Error('boom');
+    });
+    h.client.subscribe('/a/x', h.record('b'));
+    h.snapshot(h.param('/a/x', 1, 3));
+    h.snapshot(h.param('/a/x', 1, 3));
+    expect(h.seen).toEqual(['b /a/x=1']);
+    expect(errors).toEqual(['boom']);
+  });
+
+  it('gives a subscription made in a callback the value once', () => {
+    const h = harness();
+    h.client.subscribe('/a/**', () => {
+      if (h.seen.length === 0) h.client.subscribe('/a/x', h.record('inner'));
+      h.seen.push('outer');
+    });
+    h.snapshot(h.param('/a/x', 1, 3));
+    // The inner subscription's own snapshot.
+    h.snapshot(h.param('/a/x', 1, 3));
+    expect(h.seen).toEqual(['outer', 'inner /a/x=1']);
+  });
+
   it('gives a subscription made before the connect snapshot each value once', () => {
     const h = harness();
     h.client.subscribe('/a/**', h.record('a'));
