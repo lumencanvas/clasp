@@ -12,6 +12,8 @@ use clasp_router::{RouterState, Session, SnapshotFilter, WriteValidator};
 use serde::Deserialize;
 use std::collections::HashMap;
 
+mod validate;
+
 // ---------------------------------------------------------------------------
 // Config types
 // ---------------------------------------------------------------------------
@@ -201,8 +203,9 @@ impl Default for RateLimitConfig {
 ///
 /// - `{name}` captures a single segment
 /// - `*` matches any single segment (no capture)
-/// - `**` matches everything remaining (must be last; if mid-pattern, remaining
-///   segments are silently ignored)
+/// - `**` matches everything remaining, none included. It must be the last
+///   segment: [`AppConfig::validate`] refuses a config with one in the middle,
+///   which this function would read as the end of the pattern
 /// - `{session}` is reserved — it's substituted before matching
 pub fn match_address<'a>(pattern: &'a str, address: &'a str) -> Option<HashMap<&'a str, &'a str>> {
     let pat_segments: Vec<&str> = pattern.split('/').collect();

@@ -38,6 +38,9 @@ pub async fn run(config: RelayConfig) -> Result<()> {
 
     // Reject cluster flag combinations that cannot work before anything connects.
     config.validate_cluster().map_err(anyhow::Error::msg)?;
+    if let Some(app_config) = &config.app_config {
+        app_config.validate().map_err(anyhow::Error::msg)?;
+    }
 
     // The pod id identifies this process start in a cluster. It is built once
     // here and given to the router, the signal bus (as its origin) and, later,
