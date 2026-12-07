@@ -569,6 +569,9 @@ mod tests {
         assert!(pattern_is_subset("/a/x/b", "/a/**/b"));
         assert!(!pattern_is_subset("/a/x/c", "/a/**/b"));
         assert!(!pattern_is_subset("/a/**", "/a/**/b"));
+        // A `**` inside a segment crosses segments, so `*` does not hold it.
+        assert!(!pattern_is_subset("/a/x**", "/a/*"));
+        assert!(pattern_is_subset("/a/x**", "/a/x**"));
     }
 
     // --- Negative tests ---

@@ -211,8 +211,9 @@ impl Pattern {
     /// Matching the pattern as if it were an address is not enough: a `*`
     /// here matches the literal segment `**` there, which stands for any
     /// depth. The answer errs on the side of `false`: a pattern this one does
-    /// cover can be refused (one using `?`, `[...]` or `{...}`, or a few
-    /// unusual combinations of `**`), one it does not cover never passes.
+    /// cover can be refused (one using `?`, `[...]`, `{...}`, a `**` inside
+    /// a segment, or a few unusual combinations of `**`), one it does not
+    /// cover never passes.
     ///
     /// [`matches`]: Self::matches
     pub fn covers(&self, pattern: &str) -> bool {
@@ -226,9 +227,14 @@ impl Pattern {
             // An exact address covers no glob.
             return false;
         }
-        if outer.contains(['?', '[', '{', '\\']) || pattern.contains(['?', '[', '{', '\\']) {
-            // Not compared segment by segment: `{a,b/c}` can even span
-            // segments. Only the same glob, or everything, covers it.
+        if outer.contains(['?', '[', '{', '\\'])
+            || pattern.contains(['?', '[', '{', '\\'])
+            || has_partial_globstar(outer)
+            || has_partial_globstar(pattern)
+        {
+            // Not compared segment by segment: `{a,b/c}` can span segments,
+            // and so can a `**` inside a segment (`/a/x**` matches
+            // `/a/x/y/z`). Only the same glob, or everything, covers it.
             return outer == pattern || outer == "/**";
         }
         let outer: Vec<&str> = outer.split('/').collect();
@@ -245,6 +251,14 @@ impl Pattern {
     pub fn address(&self) -> &Address {
         &self.address
     }
+}
+
+/// Whether a segment of `pattern` holds `**` with other characters, such as
+/// `x**`: glob_match lets that cross segment boundaries.
+fn has_partial_globstar(pattern: &str) -> bool {
+    pattern
+        .split('/')
+        .any(|segment| segment.contains("**") && segment != "**")
 }
 
 /// Whether the glob `outer` covers the glob `inner`, segment by segment.
@@ -333,6 +347,8 @@ mod tests {
             ("/a/**/c", "/a/c"),
             ("/a/b*", "/a/b*"),
             ("/a/b*", "/a/bc"),
+            ("/a/x**", "/a/x**"),
+            ("/**", "/a/x**"),
         ] {
             assert!(covers(outer, inner), "{outer} should cover {inner}");
         }
@@ -355,6 +371,13 @@ mod tests {
             ("/a/*", "/a/\\*"),
             ("/a/b", "/a/*"),
             ("/**/b", "/**"),
+            // A `**` inside a segment crosses segments in glob_match.
+            ("/public/*", "/public/x**"),
+            ("/a/*", "/a/**x"),
+            ("/a/*", "/a/x**y"),
+            ("/a/*", "/a/***"),
+            ("/a/*/c", "/a/b**/c"),
+            ("/a/x**", "/a/x*"),
         ] {
             assert!(!covers(outer, inner), "{outer} should not cover {inner}");
         }
@@ -425,6 +448,10 @@ mod tests {
             "/**/b/**",
             "/a/*c",
             "/*/*/*",
+            "/a/b**",
+            "/*/b**",
+            "/a/**c",
+            "/**b",
         ];
         for outer in patterns {
             let compiled = Pattern::compile(outer).unwrap();

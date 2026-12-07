@@ -624,8 +624,18 @@ async fn a_subscription_wider_than_the_read_scope_is_refused() {
         })
     };
 
-    peer.send(subscribe(1, "/public/**")).await;
-    assert!(eventually(|| last_error(&peer) == Some(301)).await);
+    let refused = |pattern: &str| {
+        peer.sent.lock().iter().any(|m| {
+            matches!(m, Message::Error(e) if e.code == 301 && e.address.as_deref() == Some(pattern))
+        })
+    };
+
+    // `x**` is one segment to the trie, but its snapshot and replay are
+    // expanded by glob_match, where it crosses segments.
+    for (id, pattern) in [(1, "/public/**"), (3, "/public/x**")] {
+        peer.send(subscribe(id, pattern)).await;
+        assert!(eventually(|| refused(pattern)).await, "{pattern}");
+    }
     assert_eq!(router.subscriptions.len(), 0);
     assert!(snapshot_addresses(&peer).is_empty(), "nothing leaked");
 
@@ -654,8 +664,10 @@ async fn a_replay_wider_than_the_read_scope_is_refused() {
         })
     };
 
-    peer.send(replay("/public/**")).await;
-    assert!(eventually(|| refused("/public/**")).await);
+    for pattern in ["/public/**", "/public/x**"] {
+        peer.send(replay(pattern)).await;
+        assert!(eventually(|| refused(pattern)).await, "{pattern}");
+    }
 
     peer.send(replay("/public/*")).await;
     peer.send(Message::Ping).await;
