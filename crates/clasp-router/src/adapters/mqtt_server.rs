@@ -627,14 +627,17 @@ async fn handle_mqtt_connection(
 /// Handle a single MQTT packet
 /// Hold the extra subscription `parent_id` for the parent topic of a filter
 /// ending in `/#`, or drop the one an earlier SUBSCRIBE of the filter held
-/// when `parent` is `None`. Returns the parent's pattern when it is held.
+/// when `parent` is `None`. Returns the parent's pattern when it is held,
+/// and `Err` when it is wanted but cannot be held (the pod is at its bus
+/// subject limit), having dropped any earlier one.
 async fn hold_parent_topic(
     parent: Option<String>,
     session_id: &SessionId,
     parent_id: u32,
     subscriptions: &SubscriptionManager,
     bus: Option<&BusInterest>,
-) -> Option<String> {
+) -> std::result::Result<Option<String>, ()> {
+    let wanted = parent.is_some();
     if let Some(parent) = parent {
         if let Ok(subscription) = Subscription::new(
             parent_id,
@@ -649,7 +652,7 @@ async fn hold_parent_topic(
             };
             if interest {
                 subscriptions.add(subscription);
-                return Some(parent);
+                return Ok(Some(parent));
             }
         }
     }
@@ -657,7 +660,11 @@ async fn hold_parent_topic(
     if let Some(bus) = bus {
         bus.remove(session_id, parent_id).await;
     }
-    None
+    if wanted {
+        Err(())
+    } else {
+        Ok(None)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -742,6 +749,40 @@ async fn handle_mqtt_packet(
                             }
                         }
                         subscriptions.add(subscription);
+
+                        // The parent topic of `a/#`, when the token may read
+                        // it. The router delivers each write once per
+                        // session, so the two subscriptions never repeat one.
+                        let parent = parent_topic(topic_filter)
+                            .map(|parent| mqtt_topic_to_clasp_pattern(&config.namespace, parent))
+                            .filter(|parent| may_read(parent));
+                        let session_id = &mqtt_session.clasp_session_id;
+                        let parent = match hold_parent_topic(
+                            parent,
+                            session_id,
+                            sub_id | PARENT_TOPIC,
+                            subscriptions,
+                            bus,
+                        )
+                        .await
+                        {
+                            Ok(parent) => parent,
+                            Err(()) => {
+                                // Without its parent topic the filter would
+                                // be served in part: refuse all of it, as at
+                                // the subject limit.
+                                subscriptions.remove(session_id, sub_id);
+                                if let Some(bus) = bus {
+                                    bus.remove(session_id, sub_id).await;
+                                }
+                                mqtt_session
+                                    .mqtt_subscriptions
+                                    .lock()
+                                    .remove(topic_filter.as_str());
+                                return_codes.push(SubscribeReasonCode::Failure);
+                                continue;
+                            }
+                        };
                         mqtt_session
                             .mqtt_subscriptions
                             .lock()
@@ -751,21 +792,6 @@ async fn handle_mqtt_packet(
                             "MQTT subscription {} -> CLASP pattern {}",
                             topic_filter, clasp_pattern
                         );
-
-                        // The parent topic of `a/#`, when the token may read
-                        // it. The router delivers each write once per
-                        // session, so the two subscriptions never repeat one.
-                        let parent = parent_topic(topic_filter)
-                            .map(|parent| mqtt_topic_to_clasp_pattern(&config.namespace, parent))
-                            .filter(|parent| may_read(parent));
-                        let parent = hold_parent_topic(
-                            parent,
-                            &mqtt_session.clasp_session_id,
-                            sub_id | PARENT_TOPIC,
-                            subscriptions,
-                            bus,
-                        )
-                        .await;
 
                         // Send current state matching this pattern as retained messages
                         let mut snapshot = state.snapshot(&clasp_pattern);

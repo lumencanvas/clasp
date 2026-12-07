@@ -13,13 +13,15 @@ struct AuthHarness {
 const TOKEN: &str = "cpsk_mqttmqttmqttmqttmqttmqttmqttmqtt";
 
 async fn auth_harness(scopes: &str, ttl: Option<Duration>) -> AuthHarness {
-    auth_harness_with(scopes, ttl, None).await
+    auth_harness_with(scopes, ttl, |adapter| adapter).await
 }
 
+/// As [`auth_harness`], with `customize` applied to the adapter before it
+/// serves.
 async fn auth_harness_with(
     scopes: &str,
     ttl: Option<Duration>,
-    write_validator: Option<Arc<dyn WriteValidator>>,
+    customize: impl FnOnce(MqttServerAdapter) -> MqttServerAdapter,
 ) -> AuthHarness {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -39,7 +41,7 @@ async fn auth_harness_with(
     let sessions = Arc::new(DashMap::new());
     let state = Arc::new(RouterState::new());
     let subscriptions = Arc::new(SubscriptionManager::new());
-    let adapter = Arc::new(
+    let adapter = Arc::new(customize(
         MqttServerAdapter::new(
             MqttServerConfig {
                 bind_addr: addr.clone(),
@@ -51,11 +53,7 @@ async fn auth_harness_with(
             Arc::clone(&state),
         )
         .with_validator(Arc::new(cpsk)),
-    );
-    let adapter = match write_validator {
-        Some(v) => Arc::new(Arc::into_inner(adapter).unwrap().with_write_validator(v)),
-        None => adapter,
-    };
+    ));
     let serving = Arc::clone(&adapter);
     tokio::spawn(async move { serving.serve().await });
     AuthHarness {
@@ -210,7 +208,10 @@ impl WriteValidator for GuardedPrefix {
 /// would allow both writes.
 #[tokio::test]
 async fn mqtt_publish_is_held_to_the_write_validator() {
-    let h = auth_harness_with("write:/mqtt/**", None, Some(Arc::new(GuardedPrefix))).await;
+    let h = auth_harness_with("write:/mqtt/**", None, |adapter| {
+        adapter.with_write_validator(Arc::new(GuardedPrefix))
+    })
+    .await;
     let (mut stream, mut read) = connect(&h.addr).await;
 
     publish(&mut stream, &mut read, "open/x").await;
@@ -397,6 +398,42 @@ async fn a_multilevel_filter_also_matches_its_parent_topic() {
         }
         assert_eq!(h.subscriptions.find_subscribers("/mqtt/a/x", None).len(), 1);
     }
+}
+
+/// A filter whose parent topic cannot be held, because the pod is at its
+/// bus subject limit, is refused whole: nothing of it stays, so the subject
+/// it took is free again.
+#[tokio::test]
+async fn a_filter_whose_parent_topic_cannot_be_held_is_refused() {
+    struct ActiveBus;
+    #[async_trait::async_trait]
+    impl clasp_bus::SignalBus for ActiveBus {
+        async fn publish(&self, _: &str, _: bytes::Bytes) -> clasp_bus::BusResult<()> {
+            Ok(())
+        }
+        async fn subscribe(&self, _: &str) -> clasp_bus::BusResult<()> {
+            Ok(())
+        }
+        async fn unsubscribe(&self, _: &str) -> clasp_bus::BusResult<()> {
+            Ok(())
+        }
+        fn is_local(&self) -> bool {
+            false
+        }
+    }
+    let interest = Arc::new(BusInterest::new(Arc::new(ActiveBus)));
+    // `a/#` needs two subjects, `clasp.mqtt.a.>` and `clasp.mqtt.a`.
+    interest.set_max_subjects(1);
+    let bus = Arc::clone(&interest);
+    let h = auth_harness_with("read:/**", None, |adapter| adapter.with_bus(bus)).await;
+    let (mut stream, mut read) = connect(&h.addr).await;
+
+    assert!(!subscribe(&mut stream, &mut read, "a/#").await);
+    assert_eq!(h.subscriptions.len(), 0);
+    assert!(
+        subscribe(&mut stream, &mut read, "b/+").await,
+        "the refused filter released its subject"
+    );
 }
 
 /// A session the router evicts (the token recheck found the token
