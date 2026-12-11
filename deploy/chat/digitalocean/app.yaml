@@ -30,7 +30,7 @@ spec:
       envs:
         - key: RUST_LOG
           value: info
-      run_command: clasp-relay --ws-port 7330 --auth-port 7350
+      run_command: clasp-relay --ws-port 7330 --auth-port 7350 --app-config /etc/clasp/chat.json
       health_check:
         http_path: /
         port: 7330

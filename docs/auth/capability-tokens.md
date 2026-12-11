@@ -20,13 +20,13 @@ cargo build --release --features caps
 At runtime, give the relay one or more trust anchors: the public keys whose tokens it accepts. Tokens are checked in authenticated mode, so `--auth-port` is needed as well:
 
 ```bash
-clasp-relay --auth-port 7331 --trust-anchor ./root.pub
+clasp-relay --auth-port 7331 --trust-anchor ./root.pub --no-guest --no-register
 ```
 
 Multiple trust anchors are supported:
 
 ```bash
-clasp-relay --auth-port 7331 --trust-anchor a.pub --trust-anchor b.pub
+clasp-relay --auth-port 7331 --trust-anchor a.pub --trust-anchor b.pub --no-guest --no-register
 ```
 
 `--auth-port` also serves the register, login and guest endpoints, and they cannot be turned off. Without an [app config](../server/app-config.md#scope-templates), the tokens they issue grant `read:/**` and `write:/**` to anyone who can reach the port. A relay meant to accept only capability tokens still needs an app config whose scope templates grant little or nothing, and the auth port should not be reachable from untrusted networks.
@@ -127,7 +127,7 @@ The relay checks every link of the chain. Each delegation must satisfy:
 Configure the maximum chain depth:
 
 ```bash
-clasp-relay --auth-port 7331 --trust-anchor root.pub --cap-max-depth 3
+clasp-relay --auth-port 7331 --trust-anchor root.pub --cap-max-depth 3 --no-guest --no-register
 ```
 
 ## Signal-Type Scopes

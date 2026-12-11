@@ -37,6 +37,7 @@ services:
       - "7350:7350"
     command: >
       --auth-port 7350
+        --app-config /etc/clasp/chat.json
         --persist /data/state.db
         --cors-origin http://localhost:5173
     volumes:

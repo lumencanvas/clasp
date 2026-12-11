@@ -72,6 +72,8 @@ async fn a_public_key_anchor_admits_tokens_held_to_typed_scopes() {
         auth_db.to_str().unwrap(),
         "--trust-anchor",
         anchor_file.to_str().unwrap(),
+        "--no-guest",
+        "--no-register",
     ]);
 
     let stranger = SigningKey::from_bytes(&[12u8; 32]);

@@ -38,6 +38,10 @@ pub async fn run(config: RelayConfig) -> Result<()> {
 
     // Reject cluster flag combinations that cannot work before anything connects.
     config.validate_cluster().map_err(anyhow::Error::msg)?;
+    config
+        .auth
+        .check(config.auth_port, config.app_config.is_some())
+        .map_err(anyhow::Error::msg)?;
     if let Some(app_config) = &config.app_config {
         app_config.validate().map_err(anyhow::Error::msg)?;
     }
@@ -554,8 +558,6 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                 "Auth scopes: {} template(s) from app config",
                 scope_templates.as_ref().unwrap().len()
             );
-        } else {
-            tracing::warn!("No app config scopes -- tokens will have full read/write access");
         }
 
         #[allow(unused_mut)]
@@ -567,7 +569,8 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         )
         .expect("Failed to initialize auth database")
         .with_token_lifetime((config.token_ttl > 0).then(|| Duration::from_secs(config.token_ttl)))
-        .with_trusted_proxies(config.auth.trusted_proxies.clone());
+        .with_trusted_proxies(config.auth.trusted_proxies.clone())
+        .with_endpoints(!config.auth.no_guest, !config.auth.no_register);
         #[cfg(feature = "caps")]
         if let Some(signer) = token_signer {
             auth_state = auth_state.with_signer(signer);

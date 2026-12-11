@@ -128,6 +128,8 @@ Auth:
       --auth-port <PORT>       Auth HTTP server port (enables authentication)
       --auth-db <PATH>         Auth user database path [default: relay-auth.db]
       --cors-origin <ORIGIN>   Allowed CORS origin(s), comma-separated
+      --no-guest               Turn off /auth/guest
+      --no-register            Turn off /auth/register (logins still work)
       --trusted-proxy <CIDR>   Reverse proxy whose X-Forwarded-For names the client
                                for the auth rate limits (repeatable)
                                [default: unset, which allows any origin]
@@ -201,7 +203,7 @@ Lenses (requires --features lens):
 
 App Config:
       --app-config <PATH>      Application config JSON (scopes, write rules, snapshot rules).
-                               Auto-detects from /etc/clasp/ or ./config/ if not specified.
+                               Read only from this flag.
 
 Federation (requires --features federation):
       --federation-hub <URL>   Hub WebSocket URL for leaf mode
@@ -222,19 +224,19 @@ Operations:
 clasp-relay
 
 # With authentication
-clasp-relay --auth-port 7350
+clasp-relay --auth-port 7350 --app-config config/chat.json
 
 # With auth + journal persistence
-clasp-relay --auth-port 7350 --journal ./journal.db
+clasp-relay --auth-port 7350 --app-config config/chat.json --journal ./journal.db
 
 # With app-specific config (chat, etc.)
 clasp-relay --auth-port 7350 --app-config config/chat.json
 
 # With rules engine
-clasp-relay --auth-port 7350 --rules ./rules.json
+clasp-relay --auth-port 7350 --app-config config/chat.json --rules ./rules.json
 
 # With entity registry
-clasp-relay --auth-port 7350 --registry-db ./registry.db
+clasp-relay --auth-port 7350 --registry-db ./registry.db --no-guest --no-register
 
 # With federation (leaf connecting to hub)
 clasp-relay --federation-hub ws://hub:7330 --federation-namespace "/local/**"
@@ -243,7 +245,7 @@ clasp-relay --federation-hub ws://hub:7330 --federation-namespace "/local/**"
 clasp-relay --mqtt-port 1883 --osc-port 8000 --quic-port 7331 --cert cert.pem --key key.pem
 
 # Kitchen sink
-clasp-relay --auth-port 7350 --journal ./journal.db --registry-db ./registry.db \
+clasp-relay --auth-port 7350 --app-config config/chat.json --journal ./journal.db --registry-db ./registry.db \
   --rules ./rules.json --trust-anchor ./anchor.pub
 ```
 
@@ -541,14 +543,8 @@ The `--app-config` flag loads a JSON file that defines application-specific beha
 - **Snapshot visibility** — owner-only paths, friendship checks, public sub-paths
 - **Rate limits** — login/register attempt throttling
 
-### Auto-detection
-
-When `--app-config` is not specified, the relay checks these paths in order:
-
-1. `/etc/clasp/*.json` — system/Docker install
-2. `./config/*.json` — local dev (from the relay working directory)
-
-If exactly one `.json` file is found, it is used automatically. If multiple files exist, the relay skips auto-detection and requires an explicit `--app-config` flag.
+The relay reads an app config only from `--app-config`. With `--auth-port` it does not
+start without one unless `--no-guest` and `--no-register` are both given.
 
 ### Writing a config
 

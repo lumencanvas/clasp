@@ -185,6 +185,10 @@ const cliOutput = computed(() => {
 
   if (config.appConfigEnabled) {
     lines.push('  --app-config app-config.json')
+  } else if (config.authEnabled) {
+    // Guest and register need app config scope templates
+    lines.push('  --no-guest')
+    lines.push('  --no-register')
   }
 
   if (config.rulesEnabled) {

@@ -16,7 +16,7 @@ Start the relay with the `--auth-port` flag to enable the auth HTTP server:
 clasp-relay --auth-port 7350 --app-config ./config/app.json
 ```
 
-The scopes of every token the auth endpoints issue come from the app config's [scope templates](../server/app-config.md#scope-templates), with `{userId}` replaced by the user's id. Clients cannot choose their scopes. Without an app config, every register, login and guest token grants `read:/**` and `write:/**`, and the relay logs a warning. The guest endpoint is always on, so on a relay without an app config anyone who can reach the auth port gets full read and write access.
+The scopes of every token the auth endpoints issue come from the app config's [scope templates](../server/app-config.md#scope-templates), with `{userId}` replaced by the user's id. Clients cannot choose their scopes. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
 
 Additional options:
 
@@ -39,7 +39,7 @@ Give every pod the same signing key and the auth endpoints issue signed tokens i
 
 ```bash
 clasp key generate --out token.key      # once; distribute it like a password
-clasp-relay --auth-port 7350 --token-signing-key token.key ...
+clasp-relay --auth-port 7350 --app-config app.json --token-signing-key token.key ...
 ```
 
 A signed token (`rtk_...`) carries the user id, the scopes and the expiry, signed with the key. Any pod with the key accepts it, with no shared store, and it survives restarts. The user id travels with it, so app config write rules and snapshot filters work as they do with CPSK tokens. Clients use it exactly like a CPSK token.
@@ -114,7 +114,7 @@ curl -X POST http://localhost:7350/auth/guest \
 
 The relay chooses every guest id. To come back as the same guest, send `user_id` and `guest_secret` together; the secret is sent only once, so the client keeps it. A `user_id` the relay did not issue, or one sent without its secret, is refused with 409, since guest ids are public (presence shows them). Guests unseen for 90 days are forgotten.
 
-A guest token gets the same scope templates as a registered user, with `{userId}` set to the guest's id. There is no separate guest scope set and no flag to turn the endpoint off. To limit what guests can reach, write the scope templates around `{userId}` so each identity only reaches its own paths.
+A guest token gets the same scope templates as a registered user, with `{userId}` set to the guest's id. There is no separate guest scope set; `--no-guest` turns the endpoint off (and `--no-register` the register endpoint). To limit what guests can reach, write the scope templates around `{userId}` so each identity only reaches its own paths.
 
 ## Connecting with a Token
 
@@ -174,7 +174,7 @@ A rate-limited request gets HTTP 429. Failures against one username do not lock 
 The `--admin-token` flag points to a file containing (or that will contain) an admin token with `admin:/**` scope:
 
 ```bash
-clasp-relay --auth-port 7350 --admin-token ./admin.token
+clasp-relay --auth-port 7350 --admin-token ./admin.token --no-guest --no-register
 ```
 
 If the file does not exist, the relay generates a new admin token and writes it to the file with `0600` permissions. This token is required for managing the entity registry and other admin operations.

@@ -435,14 +435,9 @@ Path patterns used in `write_rules`, `snapshot_transforms`, and `snapshot_visibi
 }
 ```
 
-## Auto-Detection
+## Loading
 
-If `--app-config` is not specified, the relay auto-detects the config file by searching:
-
-1. `/etc/clasp/` -- if the directory contains exactly one `.json` file, it is used
-2. `./config/` -- if the directory contains exactly one `.json` file, it is used
-
-If a directory contains multiple `.json` files, auto-detection is skipped and `--app-config` must be specified explicitly.
+The relay reads an app config only from `--app-config`; it does not look for one in `/etc/clasp/` or `./config/`.
 
 ## Next Steps
 

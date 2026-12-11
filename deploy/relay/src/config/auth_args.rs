@@ -12,4 +12,28 @@ pub struct AuthArgs {
     /// ignored.
     #[arg(long = "trusted-proxy", value_name = "CIDR")]
     pub trusted_proxies: Vec<Cidr>,
+
+    /// Turn off /auth/guest, which gives a token to anyone who asks.
+    #[arg(long = "no-guest")]
+    pub no_guest: bool,
+
+    /// Turn off /auth/register. Existing users can still log in.
+    #[arg(long = "no-register")]
+    pub no_register: bool,
+}
+
+impl AuthArgs {
+    /// Refuse an auth server that would hand out tokens with no app config
+    /// to scope them: /auth/guest and /auth/register give a token to anyone.
+    pub fn check(&self, auth_port: Option<u16>, has_app_config: bool) -> Result<(), String> {
+        if auth_port.is_none() || has_app_config || (self.no_guest && self.no_register) {
+            return Ok(());
+        }
+        Err(
+            "--auth-port serves /auth/guest and /auth/register, which give a token \
+             to anyone; their scopes come from the scope templates of an app config. \
+             Pass --app-config, or turn both endpoints off with --no-guest --no-register."
+                .to_string(),
+        )
+    }
 }

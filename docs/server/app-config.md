@@ -16,7 +16,7 @@ Load an app config by passing the file path to the relay:
 clasp-relay --app-config config/myapp.json
 ```
 
-If `--app-config` is not specified, the relay attempts auto-detection. It checks `/etc/clasp/*.json` and then `./config/*.json`. If exactly one JSON file is found across those locations, it is loaded automatically. If multiple files are found, none is loaded and you must specify the path explicitly.
+The relay reads an app config only from `--app-config`; it does not look for one.
 
 ## Structure
 
@@ -70,7 +70,7 @@ write[event]:/app/events/alice/**
 
 The `read` action controls subscriptions, snapshots and GET. The `write` action controls SET and PUBLISH; it allows neither SUBSCRIBE nor GET. `admin` covers both, and `federation` lets a leaf act as a [federation](./federation.md#authentication) peer. A signal-type list narrows a write scope: `write[event]:` allows publishing events only, `write[param]:` allows SET only; see [Signal Types in Scopes](../auth/README.md#signal-types-in-scopes). Wildcards `*` (single segment) and `**` (multi-segment) work in patterns. A template with an action the relay does not know is dropped.
 
-Without a `scopes` section, every token the auth endpoints issue, guest tokens included, grants `read:/**` and `write:/**`.
+Without a `scopes` section, the tokens the auth endpoints issue grant nothing. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
 
 ## Write Rules
 

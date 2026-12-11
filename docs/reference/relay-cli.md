@@ -56,6 +56,8 @@ clasp-relay [OPTIONS]
 | `--auth-port` | none | Auth HTTP server port (enables authentication subsystem) |
 | `--auth-db` | `relay-auth.db` | Auth database path (SQLite). Holds user accounts; tokens are kept in memory. |
 | `--cors-origin` | unset (any origin) | Allowed CORS origin(s) for the auth API (comma-separated). If not set, CORS is permissive (development only). |
+| `--no-guest` | off | Turn off `/auth/guest`. |
+| `--no-register` | off | Turn off `/auth/register`; existing users can still log in. |
 | `--trusted-proxy` | none | Address or CIDR block of a reverse proxy in front of the auth port (repeatable). The auth rate limits then count the client named in `X-Forwarded-For` (the rightmost address that is not a trusted proxy) instead of the proxy. Without it the header is ignored. IPv6 clients are counted per /64. |
 | `--admin-token` | none | Admin token file path. If the file exists, reads the token from it. If not, generates a new admin token and writes it to the file. The token is registered with `admin:/**` scope (no expiry). |
 | `--token-ttl` | `86400` | Lifetime in seconds of the tokens the auth endpoints issue, and the default for other CPSK tokens registered without an expiry (0 = no expiry). |
@@ -182,7 +184,7 @@ Requires: `--features lens`
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--app-config` | auto-detect | JSON file defining scopes, write rules, and snapshot rules. If not specified, auto-detects from `/etc/clasp/` or `./config/` (single JSON file in the directory). See [App Config Schema](app-config-schema.md). |
+| `--app-config` | none | JSON file defining scopes, write rules, and snapshot rules. The relay does not look for one elsewhere. See [App Config Schema](app-config-schema.md). |
 
 ## Federation
 
@@ -277,7 +279,7 @@ clasp-relay \
   --cors-origin "https://app.example.com"
 ```
 
-Give `--auth-port` an app config with `scopes` templates. Without one, every token the auth endpoints issue, guest tokens included, grants `read:/**` and `write:/**`.
+Give `--auth-port` an app config with `scopes` templates. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
 
 **Multi-protocol with QUIC and MQTT** (features `quic` and `mqtt-server`):
 

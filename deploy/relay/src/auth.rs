@@ -39,8 +39,11 @@ pub struct AuthState {
     register_limiter: Mutex<RateLimiter>,
     passwords: Passwords,
     /// Scope templates from app config. `{userId}` is replaced at token issue time.
-    /// If None, issues full read/write tokens.
+    /// If None, tokens grant nothing.
     scope_templates: Option<Vec<String>>,
+    /// Whether /auth/guest and /auth/register are served.
+    guest_enabled: bool,
+    register_enabled: bool,
     /// Rate limit configuration (from app config or defaults).
     rate_config: crate::app_config::RateLimitConfig,
     /// Lifetime of issued tokens (None = no expiry).
@@ -82,6 +85,8 @@ impl AuthState {
                 std::thread::available_parallelism().map_or(2, |n| n.get()),
             ),
             scope_templates,
+            guest_enabled: true,
+            register_enabled: true,
             rate_config,
             token_lifetime: Some(DEFAULT_TOKEN_LIFETIME),
             trusted_proxies: Vec::new(),
@@ -93,6 +98,13 @@ impl AuthState {
     /// Set the lifetime of issued tokens (None = no expiry). Default: 1 day.
     pub fn with_token_lifetime(mut self, lifetime: Option<Duration>) -> Self {
         self.token_lifetime = lifetime;
+        self
+    }
+
+    /// Whether to serve /auth/guest and /auth/register (both on by default).
+    pub fn with_endpoints(mut self, guest: bool, register: bool) -> Self {
+        self.guest_enabled = guest;
+        self.register_enabled = register;
         self
     }
 
@@ -148,8 +160,8 @@ impl AuthState {
                 .map(|s| s.replace("{userId}", user_id))
                 .collect(),
             None => {
-                tracing::warn!("No app config -- issuing full read/write token");
-                vec!["read:/**".into(), "write:/**".into()]
+                tracing::warn!("No app config scope templates: the token grants nothing");
+                Vec::new()
             }
         }
     }
@@ -555,10 +567,14 @@ pub fn auth_router(state: Arc<AuthState>, cors_origins: Option<&str>) -> Router 
         }
     };
 
-    Router::new()
-        .route("/auth/register", post(register))
-        .route("/auth/login", post(login))
-        .route("/auth/guest", post(guest))
+    let mut router = Router::new().route("/auth/login", post(login));
+    if state.register_enabled {
+        router = router.route("/auth/register", post(register));
+    }
+    if state.guest_enabled {
+        router = router.route("/auth/guest", post(guest));
+    }
+    router
         .layer(cors)
         .with_state(state)
 }

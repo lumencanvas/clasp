@@ -93,7 +93,7 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-`--app-config` sets the scope templates for the tokens `--auth-port` issues; without it every token, guest tokens included, grants `read:/**` and `write:/**`. See [App Config](../server/app-config.md). `LimitNOFILE` raises the file-descriptor limit so connections are not capped near 1000; see [Scaling and Tuning](scaling.md) for the host sysctls.
+`--app-config` sets the scope templates for the tokens `--auth-port` issues; without it the relay refuses to start unless `--no-guest` and `--no-register` turn off the endpoints that give tokens to anyone. See [App Config](../server/app-config.md). `LimitNOFILE` raises the file-descriptor limit so connections are not capped near 1000; see [Scaling and Tuning](scaling.md) for the host sysctls.
 
 Generate an admin token and enable the service:
 

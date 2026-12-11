@@ -742,6 +742,13 @@ fi
 [ "$ENABLE_REGISTRY" = true ] && add_flag "--registry-db" "$REGISTRY_DB"
 [ "$ENABLE_RULES" = true ] && add_flag "--rules" "$RULES_PATH"
 [ "$ENABLE_APP_CONFIG" = true ] && add_flag "--app-config" "$APP_CONFIG_PATH"
+# Guest and register give a token to anyone; their scopes come from the app
+# config, and the relay will not start with them on and no app config.
+# Without one, only the admin token and other configured tokens work.
+if [ "$ENABLE_AUTH" = true ] && [ "$ENABLE_APP_CONFIG" != true ]; then
+  add_bare_flag "--no-guest"
+  add_bare_flag "--no-register"
+fi
 [ "$ENABLE_LENSES" = true ] && add_flag "--lenses" "$LENSES_PATH"
 
 if [ "$ENABLE_FEDERATION" = true ]; then

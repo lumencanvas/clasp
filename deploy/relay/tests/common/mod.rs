@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -34,13 +34,28 @@ impl RelayProcess {
         relay
     }
 
+    /// [`start`](Self::start), after `prepare` has filled the relay's
+    /// working directory.
+    pub fn start_with(extra_args: &[&str], prepare: impl FnOnce(&Path)) -> Self {
+        let relay = Self::spawn_with(extra_args, prepare);
+        relay.wait_until_listening(Duration::from_secs(20));
+        relay
+    }
+
     /// Start the relay without waiting for it to listen. Used for runs that
     /// are expected to fail at startup.
     pub fn spawn(extra_args: &[&str]) -> Self {
+        Self::spawn_with(extra_args, |_| {})
+    }
+
+    /// [`spawn`](Self::spawn), after `prepare` has filled the relay's working
+    /// directory (empty otherwise).
+    pub fn spawn_with(extra_args: &[&str], prepare: impl FnOnce(&Path)) -> Self {
         let ws_port = free_port();
-        // The relay auto-detects an app config from ./config, and this crate
-        // has one. Run in an empty directory so the test gets a plain relay.
+        // Run in a directory of the test's own, so nothing in this crate's
+        // tree (such as ./config) affects the relay.
         let dir = tempfile::tempdir().expect("temp dir");
+        prepare(dir.path());
         let log_path = dir.path().join("relay.log");
         let log = std::fs::File::create(&log_path).expect("create log file");
 

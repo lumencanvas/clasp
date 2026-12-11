@@ -18,7 +18,7 @@ Before going to production, verify each item on this checklist. Not everything i
 ## Authentication
 
 - [ ] Auth HTTP server enabled: `--auth-port 7350`
-- [ ] App config with `scopes` templates loaded. Without them every token the auth port issues, guest tokens included, grants `read:/**` and `write:/**`
+- [ ] App config with `scopes` templates passed with `--app-config`, or `--no-guest --no-register` on a relay that only accepts capability, signed or entity tokens
 - [ ] CORS restricted to your domain: `--cors-origin https://yourdomain.com`
 - [ ] Admin token file created and secured: `--admin-token /secure/admin.token`
 - [ ] Admin token file has restricted permissions (`chmod 600`)
@@ -41,7 +41,6 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] Application config loaded: `--app-config config/myapp.json`
 - [ ] Write rules tested against your access patterns
 - [ ] Snapshot visibility rules configured
-- [ ] Config files placed in `/etc/clasp/*.json` or `./config/*.json` for auto-detection
 
 ## Limits
 

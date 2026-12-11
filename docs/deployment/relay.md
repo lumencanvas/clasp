@@ -122,7 +122,7 @@ clasp-relay \
   --admin-token ./secrets/admin.token
 ```
 
-The app config's `scopes` templates decide what the issued tokens allow. Without them every token, guest tokens included, grants `read:/**` and `write:/**`. See [App Config](../server/app-config.md).
+The app config's `scopes` templates decide what the issued tokens allow. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing. See [App Config](../server/app-config.md).
 
 **With auth and journal:**
 

@@ -19,7 +19,7 @@ cargo build --release --features registry
 At runtime, specify the registry database and enable the auth port:
 
 ```bash
-clasp-relay --auth-port 7350 --registry-db ./registry.db
+clasp-relay --auth-port 7350 --registry-db ./registry.db --no-guest --no-register
 ```
 
 The registry REST API is served on the same auth port alongside the CPSK auth endpoints.

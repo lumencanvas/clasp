@@ -121,7 +121,7 @@ clasp token cap create --key root.key --subject site-a \
 # Output: cap_<token>
 
 # Hub
-clasp-relay --auth-port 7350 --trust-anchor root.pub
+clasp-relay --auth-port 7350 --trust-anchor root.pub --no-guest --no-register
 
 # Leaf: --federation-token takes the token itself, not a file
 clasp-relay \
@@ -158,7 +158,7 @@ services:
     ports:
       - "7330:7330"
       - "7350:7350"
-    command: clasp-relay --auth-port 7350 --trust-anchor /etc/clasp/root.pub
+    command: clasp-relay --auth-port 7350 --trust-anchor /etc/clasp/root.pub --no-guest --no-register
     volumes:
       - ./root.pub:/etc/clasp/root.pub:ro
 
