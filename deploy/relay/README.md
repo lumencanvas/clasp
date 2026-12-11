@@ -470,8 +470,8 @@ The tokens are CPSK tokens (`cpsk_<uuid>`) held in this relay's memory, or,
 with `--token-signing-key`, signed `rtk_` tokens that every relay with the same
 key accepts. Their lifetime is `--token-ttl`. Scopes use `action:pattern`:
 - `read:/**`: SUBSCRIBE and GET on all addresses
-- `write:/lights/**`: SET and PUBLISH on the lights namespace, and GET. A write
-  scope does not allow SUBSCRIBE.
+- `write:/lights/**`: SET and PUBLISH on the lights namespace. A write scope
+  does not allow SUBSCRIBE or GET.
 - `admin:/**`: everything `read` and `write` allow, plus the registry API
 
 Every connected session's token is validated again every `--token-recheck`

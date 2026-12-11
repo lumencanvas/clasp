@@ -65,7 +65,7 @@ clasp token cap create \
 # Output: cap_<base64url...>
 ```
 
-This token can write anything under `/lights/` and GET those addresses for 30 days. Subscribing needs a `read` scope as well; see [Scope Format](../auth/README.md#scope-format).
+This token can write anything under `/lights/` for 30 days. Reading those addresses (SUBSCRIBE or GET) needs a `read` scope as well; see [Scope Format](../auth/README.md#scope-format).
 
 Add `--subject` to name who the token acts for:
 
