@@ -4,11 +4,11 @@
 //! exchange between federated CLASP routers. Only sessions with the `federation`
 //! feature flag may use these operations.
 
-use clasp_core::{codec, AckMessage, Action, ErrorMessage, Message, SecurityMode, SnapshotMessage};
+use clasp_core::{AckMessage, ErrorMessage, Message, SecurityMode};
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 
-use super::{send_chunked_snapshot, HandlerContext, MessageResult};
+use super::{HandlerContext, MessageResult};
 
 /// Resource limits for federation operations.
 /// See pentest FED-02: Pattern Count Exhaustion
@@ -34,8 +34,7 @@ pub(crate) async fn handle(
             address: None,
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     match fed_msg.op {
@@ -78,8 +77,7 @@ async fn handle_declare_namespaces(
             address: None,
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     let router_id = fed_msg
@@ -100,8 +98,7 @@ async fn handle_declare_namespaces(
                     address: None,
                     correlation_id: None,
                 });
-                let bytes = codec::encode(&error).ok()?;
-                return Some(MessageResult::Send(bytes));
+                return Some(MessageResult::Send(error));
             }
         }
     }
@@ -180,8 +177,7 @@ async fn handle_declare_namespaces(
         holder: None,
         correlation_id: None,
     });
-    let bytes = codec::encode(&ack).ok()?;
-    Some(MessageResult::Send(bytes))
+    Some(MessageResult::Send(ack))
 }
 
 /// Remove one subscription of a federation peer from the trie, the session,
@@ -217,8 +213,7 @@ async fn handle_request_sync(
             address: None,
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     // See pentest FED-05: Unauthorized Sync Request, FED-07: Pattern Coverage Bypass
@@ -238,8 +233,7 @@ async fn handle_request_sync(
                 address: None,
                 correlation_id: None,
             });
-            let bytes = codec::encode(&error).ok()?;
-            return Some(MessageResult::Send(bytes));
+            return Some(MessageResult::Send(error));
         }
 
         if ctx.security_mode == SecurityMode::Authenticated && !session.may_read_pattern(pattern) {
@@ -253,8 +247,7 @@ async fn handle_request_sync(
                 address: None,
                 correlation_id: None,
             });
-            let bytes = codec::encode(&error).ok()?;
-            return Some(MessageResult::Send(bytes));
+            return Some(MessageResult::Send(error));
         }
     }
 
@@ -265,11 +258,9 @@ async fn handle_request_sync(
             snapshot.params.retain(|p| p.revision > since);
         }
 
-        if let Some(ref filter) = ctx.snapshot_filter {
-            snapshot.params = filter.filter_snapshot(snapshot.params, session, ctx.state);
-        }
-
-        send_chunked_snapshot(ctx.sender, snapshot).await;
+        ctx.deliverer
+            .send_snapshot(session, snapshot.params, true)
+            .await;
     }
 
     let complete = Message::FederationSync(clasp_core::FederationSyncMessage {
@@ -279,8 +270,7 @@ async fn handle_request_sync(
         since_revision: None,
         origin: Some(ctx.config.name.clone()),
     });
-    let bytes = codec::encode(&complete).ok()?;
-    Some(MessageResult::Send(bytes))
+    Some(MessageResult::Send(complete))
 }
 
 async fn handle_revision_vector(
@@ -304,8 +294,7 @@ async fn handle_revision_vector(
             address: None,
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     debug!(
@@ -329,16 +318,6 @@ async fn handle_revision_vector(
             continue;
         }
 
-        if ctx.security_mode == SecurityMode::Authenticated
-            && !session.has_scope(Action::Read, addr)
-        {
-            debug!(
-                "Federation: skipping revision for {} (insufficient scope)",
-                addr
-            );
-            continue;
-        }
-
         if let Some(local_ps) = ctx.state.get_state(addr) {
             if local_ps.revision > *peer_rev {
                 delta_params.push(clasp_core::ParamValue {
@@ -352,12 +331,11 @@ async fn handle_revision_vector(
         }
     }
 
-    if !delta_params.is_empty() {
-        let snapshot = SnapshotMessage {
-            params: delta_params,
-        };
-        send_chunked_snapshot(ctx.sender, snapshot).await;
-    }
+    // The delivery path keeps only what the peer may read and the policy
+    // shows, as for any other session.
+    ctx.deliverer
+        .send_snapshot(session, delta_params, false)
+        .await;
 
     Some(MessageResult::None)
 }

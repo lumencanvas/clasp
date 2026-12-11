@@ -3,12 +3,12 @@
 //! In `Authenticated` mode, the client must present a valid token (CPSK, capability,
 //! or entity). On success the handler creates a `Session`, sends WELCOME + snapshot.
 
-use clasp_core::{codec, ErrorMessage, Message, SecurityMode, ValidationResult};
+use clasp_core::{ErrorMessage, Message, SecurityMode, ValidationResult};
 use std::sync::Arc;
 use tracing::{error, info, warn};
 
-use super::{send_chunked_snapshot, HandlerContext, MessageResult};
-use crate::session::Session;
+use super::{HandlerContext, MessageResult};
+use crate::delivery::Deliverer;
 
 pub(crate) async fn handle(
     hello: &clasp_core::HelloMessage,
@@ -35,8 +35,7 @@ pub(crate) async fn handle(
             address: None,
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     // Auth flow: In Open mode, skip validation entirely. In Authenticated mode,
@@ -53,14 +52,13 @@ pub(crate) async fn handle(
                     warn!("Connection rejected: no token provided in authenticated mode");
                     #[cfg(feature = "metrics")]
                     metrics::counter!("clasp_errors_total", "code" => "300").increment(1);
-                    let error = Message::Error(ErrorMessage {
+                    let error = ErrorMessage {
                         code: 300,
                         message: "Authentication required".to_string(),
                         address: None,
                         correlation_id: None,
-                    });
-                    let bytes = codec::encode(&error).ok()?;
-                    let _ = ctx.sender.send(bytes).await;
+                    };
+                    crate::delivery::error_before_session(ctx.outbox, error).await;
                     return Some(MessageResult::Disconnect);
                 }
             };
@@ -71,14 +69,13 @@ pub(crate) async fn handle(
                     error!("Authenticated mode but no token validator configured");
                     #[cfg(feature = "metrics")]
                     metrics::counter!("clasp_errors_total", "code" => "500").increment(1);
-                    let error = Message::Error(ErrorMessage {
+                    let error = ErrorMessage {
                         code: 500,
                         message: "Server misconfiguration".to_string(),
                         address: None,
                         correlation_id: None,
-                    });
-                    let bytes = codec::encode(&error).ok()?;
-                    let _ = ctx.sender.send(bytes).await;
+                    };
+                    crate::delivery::error_before_session(ctx.outbox, error).await;
                     return Some(MessageResult::Disconnect);
                 }
             };
@@ -96,53 +93,47 @@ pub(crate) async fn handle(
                     warn!("Connection rejected: token expired");
                     #[cfg(feature = "metrics")]
                     metrics::counter!("clasp_errors_total", "code" => "302").increment(1);
-                    let error = Message::Error(ErrorMessage {
+                    let error = ErrorMessage {
                         code: 302,
                         message: "Token has expired".to_string(),
                         address: None,
                         correlation_id: None,
-                    });
-                    let bytes = codec::encode(&error).ok()?;
-                    let _ = ctx.sender.send(bytes).await;
+                    };
+                    crate::delivery::error_before_session(ctx.outbox, error).await;
                     return Some(MessageResult::Disconnect);
                 }
                 ValidationResult::Invalid(reason) => {
                     warn!("Connection rejected: invalid token - {}", reason);
                     #[cfg(feature = "metrics")]
                     metrics::counter!("clasp_errors_total", "code" => "300").increment(1);
-                    let error = Message::Error(ErrorMessage {
+                    let error = ErrorMessage {
                         code: 300,
                         message: format!("Invalid token: {}", reason),
                         address: None,
                         correlation_id: None,
-                    });
-                    let bytes = codec::encode(&error).ok()?;
-                    let _ = ctx.sender.send(bytes).await;
+                    };
+                    crate::delivery::error_before_session(ctx.outbox, error).await;
                     return Some(MessageResult::Disconnect);
                 }
                 ValidationResult::NotMyToken => {
                     warn!("Connection rejected: unrecognized token format");
                     #[cfg(feature = "metrics")]
                     metrics::counter!("clasp_errors_total", "code" => "300").increment(1);
-                    let error = Message::Error(ErrorMessage {
+                    let error = ErrorMessage {
                         code: 300,
                         message: "Unrecognized token format".to_string(),
                         address: None,
                         correlation_id: None,
-                    });
-                    let bytes = codec::encode(&error).ok()?;
-                    let _ = ctx.sender.send(bytes).await;
+                    };
+                    crate::delivery::error_before_session(ctx.outbox, error).await;
                     return Some(MessageResult::Disconnect);
                 }
             }
         }
     };
 
-    let mut new_session = Session::new(
-        ctx.sender.clone(),
-        hello.name.clone(),
-        hello.features.clone(),
-    );
+    let mut new_session =
+        Deliverer::session_on(ctx.outbox, hello.name.clone(), hello.features.clone());
 
     if authenticated {
         new_session.set_authenticated(hello.token.clone().unwrap_or_default(), subject, scopes);
@@ -150,6 +141,7 @@ pub(crate) async fn handle(
     }
 
     let new_session = Arc::new(new_session);
+    ctx.deliverer.attach(&new_session);
     let session_id = new_session.id.clone();
     ctx.sessions.insert(session_id.clone(), new_session.clone());
 
@@ -177,21 +169,15 @@ pub(crate) async fn handle(
         features.push("resume".to_string());
     }
     let welcome = new_session.welcome_message(&ctx.config.name, &features);
-    let response = codec::encode(&welcome).ok()?;
-    let _ = ctx.sender.send(response).await;
+    let _ = ctx.deliverer.reply(&new_session, &welcome).await;
 
-    let mut full_snapshot = ctx.state.full_snapshot();
-    // The same rule as SUBSCRIBE: only what a read or admin scope covers.
-    if ctx.security_mode == SecurityMode::Authenticated {
-        full_snapshot
-            .params
-            .retain(|param| new_session.has_strict_read_scope(&param.address));
-    }
-    if let Some(ref filter) = ctx.snapshot_filter {
-        full_snapshot.params =
-            filter.filter_snapshot(full_snapshot.params, &new_session, ctx.state);
-    }
-    send_chunked_snapshot(ctx.sender, full_snapshot).await;
+    // What the session may see of the whole state: the delivery path keeps
+    // only what a read or admin scope covers and the policy shows. Sent
+    // even when empty, so the client knows its initial state is complete.
+    let full_snapshot = ctx.state.full_snapshot();
+    ctx.deliverer
+        .send_snapshot(&new_session, full_snapshot.params, true)
+        .await;
 
     Some(MessageResult::NewSession(new_session))
 }

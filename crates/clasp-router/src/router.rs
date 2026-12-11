@@ -30,8 +30,6 @@ use clasp_core::{
     codec, CpskValidator, ErrorMessage, Message, SecurityMode, SignalType, TokenValidator,
     ValidationResult,
 };
-#[cfg(feature = "rules")]
-use clasp_core::{PublishMessage, SetMessage};
 
 #[cfg(feature = "journal")]
 use clasp_journal::Journal;
@@ -85,26 +83,7 @@ pub trait WriteValidator: Send + Sync {
     ) -> std::result::Result<(), String>;
 }
 
-/// Application-specific snapshot filtering callback.
-///
-/// Called before sending the initial SNAPSHOT after WELCOME, and before sending
-/// subscription snapshots. Allows the application to strip sensitive fields
-/// or restrict visibility of certain paths.
-pub trait SnapshotFilter: Send + Sync {
-    /// Filter a snapshot before delivery to a session.
-    ///
-    /// - `params`: the snapshot parameters to filter
-    /// - `session`: the session receiving the snapshot
-    /// - `state`: the current router state
-    ///
-    /// Returns the filtered list of parameters.
-    fn filter_snapshot(
-        &self,
-        params: Vec<clasp_core::ParamValue>,
-        session: &Session,
-        state: &RouterState,
-    ) -> Vec<clasp_core::ParamValue>;
-}
+pub use crate::delivery::{Deliverer, SnapshotFilter, Visibility};
 
 /// Signal transform applied to SET values before storage.
 ///
@@ -1091,8 +1070,7 @@ impl Router {
     /// applying remote SETs to an orphaned state.
     fn start_bus_inbound_task(&self, inbound: BusInbound) {
         let state = Arc::clone(&self.state);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let sessions = Arc::clone(&self.sessions);
+        let deliverer = self.deliverer();
         let presence = Arc::clone(&self.presence);
         let bus_interest = Arc::clone(&self.bus_interest);
         let alive = BackgroundTaskGuard::new(&self.background);
@@ -1150,13 +1128,13 @@ impl Router {
                 // late-joiner state (see `state_sync`).
                 let delivered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if clasp_bus::is_delivery_subject(&signal.subject) {
-                        handlers::deliver_direct(&signal, &sessions, &presence)
+                        deliverer.deliver_direct(&signal, &presence)
                     } else if clasp_bus::is_state_request_subject(&signal.subject) {
                         crate::state_sync::respond(&signal, &state, &bus_interest)
                     } else if clasp_bus::is_state_reply_subject(&signal.subject) {
-                        crate::state_sync::apply(&signal, &state, &subscriptions, &sessions)
+                        crate::state_sync::apply(&signal, &deliverer)
                     } else {
-                        handlers::deliver_inbound(&signal, &state, &subscriptions, &sessions)
+                        deliverer.deliver_inbound(&signal)
                     }
                 }));
                 if let Err(panic) = delivered {
@@ -1187,8 +1165,7 @@ impl Router {
         let Some(log) = self.event_log.clone() else {
             return;
         };
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let sessions = Arc::clone(&self.sessions);
+        let deliverer = self.deliverer();
         let alive = BackgroundTaskGuard::new(&self.background);
         let mut shutdown_rx = self.shutdown.subscribe();
 
@@ -1213,12 +1190,7 @@ impl Router {
                                 entry = stream.next() => entry,
                             };
                             match entry {
-                                Some(Ok(entry)) => handlers::deliver_shared(
-                                    shared,
-                                    &entry,
-                                    &subscriptions,
-                                    &sessions,
-                                ),
+                                Some(Ok(entry)) => deliverer.deliver_shared(shared, &entry),
                                 Some(Err(e)) => {
                                     warn!("Event log consumer error: {}", e);
                                     break;
@@ -1245,8 +1217,7 @@ impl Router {
             return;
         }
 
-        let sessions = Arc::clone(&self.sessions);
-        let subscriptions = Arc::clone(&self.subscriptions);
+        let deliverer = self.deliverer();
         let bus_interest = Arc::clone(&self.bus_interest);
         let running = Arc::clone(&self.running);
         let flush_interval = Duration::from_millis(self.config.gesture_coalesce_interval_ms);
@@ -1275,21 +1246,12 @@ impl Router {
                 let to_flush = registry.flush_stale();
                 for pub_msg in to_flush {
                     let msg = Message::Publish(pub_msg.clone());
-                    let subscribers =
-                        subscriptions.find_subscribers(&pub_msg.address, Some(SignalType::Gesture));
+                    let subscribers = deliverer
+                        .subscriptions
+                        .find_subscribers(&pub_msg.address, Some(SignalType::Gesture));
 
                     if let Ok(bytes) = codec::encode(&msg) {
-                        for sub_session_id in subscribers {
-                            if let Some(sub_session) = sessions.get(&sub_session_id) {
-                                crate::handlers::try_send_with_drop_tracking_sync(
-                                    sub_session.value(),
-                                    bytes.clone(),
-                                    &sub_session_id,
-                                    SignalType::Gesture,
-                                    None,
-                                );
-                            }
-                        }
+                        deliverer.fanout(&msg, &bytes, &subscribers, None);
 
                         // Cross-pod: forward the coalesced move to interested
                         // pods, matching the inline Forward path in publish.rs.
@@ -1660,7 +1622,9 @@ impl Router {
             if let Some(ref write_validator) = self.write_validator {
                 adapter = adapter.with_write_validator(Arc::clone(write_validator));
             }
-            let adapter = adapter.with_bus(Arc::clone(&self.bus_interest));
+            let adapter = adapter
+                .with_bus(Arc::clone(&self.bus_interest))
+                .with_deliverer(self.deliverer());
             handles.push(tokio::spawn(async move { adapter.serve().await }));
         }
 
@@ -1682,7 +1646,8 @@ impl Router {
                 Arc::clone(&self.subscriptions),
                 Arc::clone(&self.state),
             )
-            .with_bus(Arc::clone(&self.bus_interest));
+            .with_bus(Arc::clone(&self.bus_interest))
+            .with_deliverer(self.deliverer());
             handles.push(tokio::spawn(async move { adapter.serve().await }));
         }
 
@@ -1744,6 +1709,20 @@ impl Router {
         )
     }
 
+    /// The router's delivery path: every frame to a session goes through
+    /// it, and each session gets what its scopes and the visibility policy
+    /// (see [`set_snapshot_filter`](Self::set_snapshot_filter)) let it see.
+    /// Take it after configuring the router; it does not follow a filter
+    /// set later.
+    pub fn deliverer(&self) -> Deliverer {
+        Deliverer::new(
+            Arc::clone(&self.sessions),
+            Arc::clone(&self.subscriptions),
+            Arc::clone(&self.state),
+            self.snapshot_filter.clone(),
+        )
+    }
+
     /// Internal clone for spawning transport tasks.
     /// Shares all Arc state with the original.
     fn clone_internal(&self) -> Self {
@@ -1799,7 +1778,8 @@ impl Router {
         let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
         let gesture_registry = self.gesture_registry.clone();
         let write_validator = self.write_validator.clone();
-        let snapshot_filter = self.snapshot_filter.clone();
+        let deliverer = self.deliverer();
+        let outbox = crate::delivery::Outbox::new(sender);
         let transforms = self.transforms.clone();
         let bus_interest = Arc::clone(&self.bus_interest);
         let presence = Arc::clone(&self.presence);
@@ -1873,7 +1853,8 @@ impl Router {
                 if let Ok((msg, frame)) = codec::decode(&hello_data) {
                     let ctx = handlers::HandlerContext {
                         session: &session,
-                        sender: &sender,
+                        outbox: &outbox,
+                        deliverer: &deliverer,
                         sessions: &sessions,
                         subscriptions: &subscriptions,
                         state: &state,
@@ -1883,7 +1864,6 @@ impl Router {
                         p2p_capabilities: &p2p_capabilities,
                         gesture_registry: &gesture_registry,
                         write_validator: &write_validator,
-                        snapshot_filter: &snapshot_filter,
                         transforms: &transforms,
                         bus_interest: &bus_interest,
                         presence: &presence,
@@ -1899,8 +1879,15 @@ impl Router {
                                 session = Some(s);
                                 handshake_complete = true;
                             }
-                            handlers::MessageResult::Send(bytes) => {
-                                let _ = sender.send(bytes).await;
+                            handlers::MessageResult::Send(Message::Error(error)) => {
+                                crate::delivery::error_before_session(&outbox, error).await;
+                            }
+                            handlers::MessageResult::Send(other) => {
+                                warn!(
+                                    "Not sending {:?} to {}: no session yet",
+                                    other.type_code(),
+                                    addr
+                                );
                             }
                             handlers::MessageResult::Disconnect => {
                                 info!(
@@ -1981,9 +1968,7 @@ impl Router {
                                             address: None,
                                             correlation_id: None,
                                         });
-                                        if let Ok(bytes) = codec::encode(&error) {
-                                            let _ = sender.send(bytes).await;
-                                        }
+                                        let _ = deliverer.reply(s, &error).await;
                                         continue;
                                     }
                                 }
@@ -1994,7 +1979,8 @@ impl Router {
                                 Ok((msg, frame)) => {
                                     let ctx = handlers::HandlerContext {
                                         session: &session,
-                                        sender: &sender,
+                                        outbox: &outbox,
+                                        deliverer: &deliverer,
                                         sessions: &sessions,
                                         subscriptions: &subscriptions,
                                         state: &state,
@@ -2004,8 +1990,7 @@ impl Router {
                                         p2p_capabilities: &p2p_capabilities,
                                         gesture_registry: &gesture_registry,
                                         write_validator: &write_validator,
-                                        snapshot_filter: &snapshot_filter,
-                                        transforms: &transforms,
+                                                        transforms: &transforms,
                                         bus_interest: &bus_interest,
                                         presence: &presence,
                                         event_log: &event_log,
@@ -2030,20 +2015,13 @@ impl Router {
                                                 );
                                                 sessions.remove(&s.id);
                                             }
-                                            handlers::MessageResult::Send(bytes) => {
-                                                if let Err(e) = sender.send(bytes).await {
+                                            handlers::MessageResult::Send(reply) => {
+                                                if let Err(e) =
+                                                    deliverer.reply(&conn_session, &reply).await
+                                                {
                                                     error!("Send error: {}", e);
                                                     break;
                                                 }
-                                            }
-                                            handlers::MessageResult::Broadcast(bytes, exclude) => {
-                                                handlers::broadcast_to_subscribers(
-                                                    &bytes,
-                                                    &sessions,
-                                                    &exclude,
-                                                    SignalType::Event,
-                                                    None,
-                                                );
                                             }
                                             handlers::MessageResult::Disconnect => {
                                                 info!(
@@ -2081,7 +2059,7 @@ impl Router {
                 // a dropped socket. The write-drain loop flushes any queued
                 // frames as the sender drops.
                 if close_transport {
-                    let _ = sender.close().await;
+                    let _ = outbox.close().await;
                 }
 
                 // Cleanup session. A no-op if the idle sweep got here first.
@@ -2304,15 +2282,15 @@ async fn revalidate_session_tokens(
 
 /// Send a session one error frame without waiting on a full queue.
 fn send_close_error(session: &Session, code: u16, message: String) {
-    let error = Message::Error(ErrorMessage {
-        code,
-        message,
-        address: None,
-        correlation_id: None,
-    });
-    if let Ok(bytes) = codec::encode(&error) {
-        let _ = session.try_send(bytes);
-    }
+    crate::delivery::error_now(
+        session,
+        ErrorMessage {
+            code,
+            message,
+            address: None,
+            correlation_id: None,
+        },
+    );
 }
 
 /// Remove a session's presence entry, once. The removal is fenced on this
@@ -2570,24 +2548,21 @@ async fn evict_if_still_idle(
 
 /// Execute pending actions produced by the rules engine, on this pod only.
 ///
-/// Applies SET actions to state and broadcasts to subscribers.
-/// PUBLISH actions are encoded and broadcast to matching subscribers.
-/// Actions carry an origin like "rule:my_rule_id" to prevent re-triggering.
+/// SET actions are applied to state and delivered, PUBLISH actions
+/// delivered, each to the subscribers whose scopes and the visibility
+/// policy let them see it. Actions carry an origin like "rule:my_rule_id"
+/// to prevent re-triggering.
 ///
 /// Nothing is sent to other pods. The router runs the rules a SET or PUBLISH
 /// triggers through a path that also puts their results on its signal bus,
 /// since only the pod that took the write runs them. This function is for
 /// callers that run rules on their own, such as an interval timer, which in
 /// a cluster runs on every pod: sending those results across too would
-/// repeat each action once per pod.
+/// repeat each action once per pod. Take `deliverer` from
+/// [`Router::deliverer`].
 #[cfg(feature = "rules")]
-pub fn execute_rule_actions(
-    actions: Vec<clasp_rules::PendingAction>,
-    state: &Arc<RouterState>,
-    sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
-    subscriptions: &Arc<SubscriptionManager>,
-) {
-    let _ = apply_rule_actions(actions, state, sessions, subscriptions);
+pub fn execute_rule_actions(actions: Vec<clasp_rules::PendingAction>, deliverer: &Deliverer) {
+    deliverer.execute_rule_actions(actions);
 }
 
 /// Execute the actions of rules a write on this pod triggered, and send the
@@ -2595,167 +2570,15 @@ pub fn execute_rule_actions(
 #[cfg(feature = "rules")]
 pub(crate) async fn execute_rule_actions_across_pods(
     actions: Vec<clasp_rules::PendingAction>,
-    state: &Arc<RouterState>,
-    sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
-    subscriptions: &Arc<SubscriptionManager>,
+    deliverer: &Deliverer,
     bus: &crate::bus_interest::BusInterest,
 ) {
-    let frames = apply_rule_actions(actions, state, sessions, subscriptions);
+    let frames = deliverer.apply_rule_actions(actions);
     if bus.is_active() {
         for (address, frame) in frames {
             bus.publish(&address, frame).await;
         }
     }
-}
-
-/// Apply rule actions locally. Returns each frame delivered, with its
-/// address, so a caller can send it to other pods.
-#[cfg(feature = "rules")]
-fn apply_rule_actions(
-    actions: Vec<clasp_rules::PendingAction>,
-    state: &Arc<RouterState>,
-    sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
-    subscriptions: &Arc<SubscriptionManager>,
-) -> Vec<(String, bytes::Bytes)> {
-    let mut frames = Vec::new();
-    for action in actions {
-        match action.action {
-            clasp_rules::RuleAction::Set { address, value } => {
-                match state.set(
-                    &address,
-                    value.clone(),
-                    &action.origin,
-                    None,
-                    false,
-                    false,
-                    None,
-                ) {
-                    Ok(revision) => {
-                        let subscribers =
-                            subscriptions.find_subscribers(&address, Some(SignalType::Param));
-                        let set_msg = Message::Set(SetMessage {
-                            address: address.clone(),
-                            value,
-                            revision: Some(revision),
-                            lock: false,
-                            unlock: false,
-                            ttl: None,
-                        });
-                        if let Ok(bytes) = codec::encode(&set_msg) {
-                            let key: std::sync::Arc<str> = std::sync::Arc::from(address.as_str());
-                            for sub_session_id in subscribers {
-                                if let Some(sub_session) = sessions.get(&sub_session_id) {
-                                    crate::handlers::try_send_with_drop_tracking_sync(
-                                        sub_session.value(),
-                                        bytes.clone(),
-                                        &sub_session_id,
-                                        SignalType::Param,
-                                        Some(key.clone()),
-                                    );
-                                }
-                            }
-                            frames.push((address.clone(), bytes));
-                        }
-                        debug!("Rule {} applied SET to {}", action.rule_id, address);
-                    }
-                    Err(e) => {
-                        warn!("Rule {} SET to {} failed: {:?}", action.rule_id, address, e);
-                    }
-                }
-            }
-            clasp_rules::RuleAction::Publish {
-                address,
-                signal,
-                value,
-            } => {
-                let pub_msg = Message::Publish(PublishMessage {
-                    address: address.clone(),
-                    signal: Some(signal),
-                    value,
-                    payload: None,
-                    samples: None,
-                    rate: None,
-                    id: None,
-                    phase: None,
-                    timestamp: None,
-                    timeline: None,
-                });
-                let subscribers = subscriptions.find_subscribers(&address, Some(signal));
-                if let Ok(bytes) = codec::encode(&pub_msg) {
-                    for sub_session_id in subscribers {
-                        if let Some(sub_session) = sessions.get(&sub_session_id) {
-                            crate::handlers::try_send_with_drop_tracking_sync(
-                                sub_session.value(),
-                                bytes.clone(),
-                                &sub_session_id,
-                                signal,
-                                None,
-                            );
-                        }
-                    }
-                    frames.push((address.clone(), bytes));
-                }
-                debug!("Rule {} applied PUBLISH to {}", action.rule_id, address);
-            }
-            clasp_rules::RuleAction::SetFromTrigger { address, transform } => {
-                if let Some(current) = state.get(&address) {
-                    let transformed = transform.apply(&current);
-                    match state.set(
-                        &address,
-                        transformed.clone(),
-                        &action.origin,
-                        None,
-                        false,
-                        false,
-                        None,
-                    ) {
-                        Ok(revision) => {
-                            let subscribers =
-                                subscriptions.find_subscribers(&address, Some(SignalType::Param));
-                            let set_msg = Message::Set(SetMessage {
-                                address: address.clone(),
-                                value: transformed,
-                                revision: Some(revision),
-                                lock: false,
-                                unlock: false,
-                                ttl: None,
-                            });
-                            if let Ok(bytes) = codec::encode(&set_msg) {
-                                let key: std::sync::Arc<str> =
-                                    std::sync::Arc::from(address.as_str());
-                                for sub_session_id in subscribers {
-                                    if let Some(sub_session) = sessions.get(&sub_session_id) {
-                                        crate::handlers::try_send_with_drop_tracking_sync(
-                                            sub_session.value(),
-                                            bytes.clone(),
-                                            &sub_session_id,
-                                            SignalType::Param,
-                                            Some(key.clone()),
-                                        );
-                                    }
-                                }
-                                frames.push((address.clone(), bytes));
-                            }
-                            debug!(
-                                "Rule {} applied SetFromTrigger to {}",
-                                action.rule_id, address
-                            );
-                        }
-                        Err(e) => {
-                            warn!(
-                                "Rule {} SetFromTrigger to {} failed: {:?}",
-                                action.rule_id, address, e
-                            );
-                        }
-                    }
-                }
-            }
-            clasp_rules::RuleAction::Delay { .. } => {
-                // Delay actions are handled at a higher level (relay timer tasks)
-            }
-        }
-    }
-    frames
 }
 
 /// Whether a federation `request` pattern is covered by a `declared`
@@ -2771,6 +2594,14 @@ pub(crate) fn federation_pattern_covered_by(request: &str, declared: &str) -> bo
 
 #[cfg(all(test, feature = "federation"))]
 mod federation_tests;
+
+#[cfg(test)]
+mod egress_harness;
+
+#[cfg(test)]
+mod egress_paths_tests;
+#[cfg(test)]
+mod egress_tests;
 
 #[cfg(test)]
 mod transform_tests;

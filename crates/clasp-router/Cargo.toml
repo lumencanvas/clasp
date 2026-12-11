@@ -43,6 +43,10 @@ defra-state = ["dep:clasp-state-defra"]
 # clasp-bus; the default build uses the in-process LocalSignalBus and links no
 # NATS code.
 nats = ["clasp-bus/nats"]
+# Check every frame a session's outbox writes against the session's scopes
+# and the visibility policy, and abort on a violation. For test runs only
+# (the router's own unit tests always have it on); never in production.
+egress-oracle = []
 
 [dependencies]
 clasp-core = { workspace = true }

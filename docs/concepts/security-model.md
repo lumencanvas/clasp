@@ -125,10 +125,10 @@ Every token carries a list of scopes that define what the session is allowed to 
 | Action | Allows |
 |---|---|
 | `read` | `subscribe`, `get`, receive snapshots |
-| `write` | `set`, `publish`, and `get` on the same pattern |
+| `write` | `set` and `publish` on the same pattern |
 | `admin` | Everything `read` and `write` allow, subscriptions included, plus the registry and journal REST APIs |
 
-A `write` scope does not allow subscribing. Declare a `read` scope as well for paths a client should both write and watch; leave it out for write-only paths such as another user's inbox.
+A `write` scope does not allow reading: no SUBSCRIBE, no GET, no values in snapshots. Declare a `read` scope as well for paths a client should both write and read; leave it out for write-only paths such as another user's inbox.
 
 A `write` scope can be limited to signal types: `write[param]:/mixer/**` allows SET only, `write[event|stream]:/input/**` allows PUBLISH of events and streams only. See [Signal Types in Scopes](../auth/README.md#signal-types-in-scopes).
 
@@ -148,7 +148,7 @@ Patterns use path-style matching:
 | Scope | Effect |
 |---|---|
 | `read:/lighting/**` | Can subscribe to and get any lighting data. Cannot write. |
-| `write:/lighting/zone-1/*` | Can write and get any param directly under zone-1, but not subscribe to it. Cannot access zone-2. |
+| `write:/lighting/zone-1/*` | Can write any param directly under zone-1, but not read it. Cannot access zone-2. |
 | `write[param]:/mixer/**` | Can SET params under `/mixer/`, but not publish events or streams there. |
 | `write:/chat/room/*/messages` | Can post messages to any chat room. Cannot modify room settings. |
 | `admin:/**` | Can read, subscribe to and write everything. A CPSK token with this scope can also use the registry and journal REST APIs. |

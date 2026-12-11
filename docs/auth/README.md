@@ -30,10 +30,10 @@ Every token carries scopes in the format `action:pattern`.
 | Action | Permits |
 |--------|---------|
 | `read` | subscribe, get |
-| `write` | set, publish, and get on the same paths |
+| `write` | set and publish on the same paths |
 | `admin` | everything `read` and `write` allow, plus the registry and journal REST APIs |
 
-A `write` scope does not allow subscribing: a client that should both write and watch a path needs a `read` scope for it too. This keeps write-only paths, such as another user's inbox, write-only. An `admin` scope covers both reading and writing, subscriptions included.
+A `write` scope does not allow reading (SUBSCRIBE or GET): a client that should both write and read a path needs a `read` scope for it too. This keeps write-only paths, such as another user's inbox, write-only. An `admin` scope covers both reading and writing, subscriptions included.
 
 The registry (`/api/entities`) and journal (`/api/journal/*`) REST APIs check the bearer token against the CPSK store only, so they need a CPSK token with `admin:/**`, such as the one `--admin-token` creates. A narrower admin scope, even `admin:/*`, is refused.
 
@@ -61,7 +61,7 @@ A `write` scope can be limited to the signal types it may write, listed in brack
 
 List several types to allow each of them: `write[event|stream]:/input/**` allows PUBLISH of events and streams under `/input/`.
 
-The types are `param` (a SET), `event`, `stream`, `gesture` and `timeline` (a PUBLISH of that signal type; a PUBLISH that names no type is an event). An MQTT publish is a param. A write scope without a list allows every type. The list only limits writing: the scope still allows GET on its paths. Only `write` scopes take a list; `read[...]` and `admin[...]` are invalid.
+The types are `param` (a SET), `event`, `stream`, `gesture` and `timeline` (a PUBLISH of that signal type; a PUBLISH that names no type is an event). An MQTT publish is a param. A write scope without a list allows every type. The list only limits writing. Only `write` scopes take a list; `read[...]` and `admin[...]` are invalid.
 
 The syntax works in every token type, in app config scope templates, and in `clasp token create --scopes`. A relay older than this feature rejects a typed scope instead of granting it.
 

@@ -143,7 +143,7 @@ await client.get('/sensors/temperature');            // allowed (read:/**)
 await client.set('/admin/config', 'value');          // rejected -- no write scope for /admin/**
 ```
 
-A `write` scope allows SET, PUBLISH and GET on its paths, but not SUBSCRIBE: a client that should watch a path it writes needs a `read` scope for it too. An `admin` scope allows everything `read` and `write` allow, subscriptions included.
+A `write` scope allows SET and PUBLISH on its paths, but not SUBSCRIBE or GET: a client that should read a path it writes needs a `read` scope for it too. An `admin` scope allows everything `read` and `write` allow, subscriptions included.
 
 ## Rate Limits
 

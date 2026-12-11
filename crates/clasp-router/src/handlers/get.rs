@@ -11,7 +11,7 @@
 //! behavior, so no existing client sees an ERROR it does not expect.
 
 use clasp_core::error::ErrorCode;
-use clasp_core::{codec, Action, ErrorMessage, Message, SecurityMode};
+use clasp_core::{ErrorMessage, Message, SecurityMode};
 use tracing::warn;
 
 use super::{HandlerContext, MessageResult};
@@ -22,8 +22,10 @@ pub(crate) async fn handle(
 ) -> Option<MessageResult> {
     let session = ctx.session.as_ref()?;
 
+    // A read or admin scope, as for SUBSCRIBE: a write scope does not let
+    // a client read what it may only write.
     if ctx.security_mode == SecurityMode::Authenticated
-        && !session.has_scope(Action::Read, &get.address)
+        && !session.has_strict_read_scope(&get.address)
     {
         warn!(
             "Session {} denied GET to {} - insufficient scope",
@@ -35,12 +37,11 @@ pub(crate) async fn handle(
             address: Some(get.address.clone()),
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     if let Some(param_state) = ctx.state.get_state(&get.address) {
-        let mut params = vec![clasp_core::ParamValue {
+        let params = vec![clasp_core::ParamValue {
             address: get.address.clone(),
             value: param_state.value,
             revision: param_state.revision,
@@ -48,14 +49,13 @@ pub(crate) async fn handle(
             timestamp: Some(param_state.timestamp),
         }];
 
-        if let Some(ref filter) = ctx.snapshot_filter {
-            params = filter.filter_snapshot(params, session, ctx.state);
-        }
+        // What the policy shows this session; a hidden value reads as a
+        // miss.
+        let params = ctx.deliverer.admit_params(session, params);
 
         if !params.is_empty() {
             let snapshot = Message::Snapshot(clasp_core::SnapshotMessage { params });
-            let bytes = codec::encode(&snapshot).ok()?;
-            return Some(MessageResult::Send(bytes));
+            return Some(MessageResult::Send(snapshot));
         }
     }
 
@@ -66,8 +66,7 @@ pub(crate) async fn handle(
             address: Some(get.address.clone()),
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     Some(MessageResult::None)

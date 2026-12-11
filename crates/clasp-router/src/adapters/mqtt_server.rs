@@ -30,8 +30,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 mod payload;
+mod sender;
 mod topics;
 use payload::{mqtt_payload_to_value, value_to_mqtt_payload};
+use sender::MqttTransportSender;
 use tokio::sync::mpsc;
 use topics::{
     clasp_address_to_mqtt_topic, mqtt_topic_to_clasp_address, mqtt_topic_to_clasp_pattern,
@@ -178,6 +180,9 @@ pub struct MqttServerAdapter {
     /// The router's cross-pod bus. With it, MQTT subscriptions register bus
     /// interest and MQTT PUBLISHes reach other pods, as CLASP ones do.
     bus: Option<Arc<BusInterest>>,
+    /// Delivery to CLASP sessions, with the router's visibility policy
+    /// once the router starts the adapter.
+    deliverer: crate::delivery::Deliverer,
     /// TLS acceptor (if configured)
     #[cfg(feature = "mqtts")]
     tls_acceptor: Option<TlsAcceptor>,
@@ -191,6 +196,12 @@ impl MqttServerAdapter {
         subscriptions: Arc<SubscriptionManager>,
         state: Arc<RouterState>,
     ) -> Self {
+        let deliverer = crate::delivery::Deliverer::new(
+            Arc::clone(&sessions),
+            Arc::clone(&subscriptions),
+            Arc::clone(&state),
+            None,
+        );
         Self {
             config,
             sessions,
@@ -201,6 +212,7 @@ impl MqttServerAdapter {
             validator: None,
             write_validator: None,
             bus: None,
+            deliverer,
             #[cfg(feature = "mqtts")]
             tls_acceptor: None,
         }
@@ -210,6 +222,14 @@ impl MqttServerAdapter {
     /// the adapter).
     pub(crate) fn with_bus(mut self, bus: Arc<BusInterest>) -> Self {
         self.bus = Some(bus);
+        self
+    }
+
+    /// Deliver through the router's delivery path, so MQTT clients and the
+    /// CLASP clients MQTT writes reach are held to its visibility policy
+    /// (the router does this when it starts the adapter).
+    pub(crate) fn with_deliverer(mut self, deliverer: crate::delivery::Deliverer) -> Self {
+        self.deliverer = deliverer;
         self
     }
 
@@ -324,6 +344,7 @@ impl MqttServerAdapter {
         let validator = self.validator.clone();
         let write_validator = self.write_validator.clone();
         let bus = self.bus.clone();
+        let deliverer = self.deliverer.clone();
 
         tokio::spawn(async move {
             if let Err(e) = handle_mqtt_connection(
@@ -338,6 +359,7 @@ impl MqttServerAdapter {
                 validator,
                 write_validator,
                 bus,
+                deliverer,
             )
             .await
             {
@@ -371,6 +393,7 @@ async fn handle_mqtt_connection(
     validator: Option<Arc<dyn TokenValidator>>,
     write_validator: Option<Arc<dyn WriteValidator>>,
     bus: Option<Arc<BusInterest>>,
+    deliverer: crate::delivery::Deliverer,
 ) -> Result<()> {
     let mut read_buf = BytesMut::with_capacity(4096);
 
@@ -498,6 +521,7 @@ async fn handle_mqtt_connection(
         clasp_session.set_token_expiry(info.expires_at);
     }
     let clasp_session = Arc::new(clasp_session);
+    deliverer.attach(&clasp_session);
     let session = Arc::clone(&clasp_session);
     let clasp_session_id = clasp_session.id.clone();
     clasp_sessions.insert(clasp_session_id.clone(), clasp_session);
@@ -573,6 +597,7 @@ async fn handle_mqtt_connection(
                                         &clasp_sessions,
                                         write_validator.as_deref(),
                                         bus.as_deref(),
+                                        &deliverer,
                                         &mut stream,
                                     ).await {
                                         warn!("Error handling MQTT packet: {}", e);
@@ -677,6 +702,7 @@ async fn handle_mqtt_packet(
     clasp_sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
     write_validator: Option<&dyn WriteValidator>,
     bus: Option<&BusInterest>,
+    deliverer: &crate::delivery::Deliverer,
     stream: &mut TcpStream,
 ) -> Result<()> {
     // The scopes live on the CLASP session. One the router has already
@@ -793,12 +819,18 @@ async fn handle_mqtt_packet(
                             topic_filter, clasp_pattern
                         );
 
-                        // Send current state matching this pattern as retained messages
+                        // Send current state matching this pattern as
+                        // retained messages: what the client may read and
+                        // the visibility policy shows it.
                         let mut snapshot = state.snapshot(&clasp_pattern);
                         if let Some(parent) = &parent {
                             snapshot.params.extend(state.snapshot(parent).params);
                         }
-                        for param in snapshot.params {
+                        let retained = match session.as_deref() {
+                            Some(session) => deliverer.retained_for(session, snapshot.params),
+                            None => Vec::new(),
+                        };
+                        for param in retained {
                             let mqtt_topic =
                                 clasp_address_to_mqtt_topic(&config.namespace, &param.address);
                             let payload = value_to_mqtt_payload(&param.value);
@@ -888,14 +920,13 @@ async fn handle_mqtt_packet(
                 let broadcast_msg = Message::Set(updated_set);
 
                 if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                    for sub_session_id in subscribers {
-                        // Don't send back to the MQTT sender
-                        if sub_session_id != mqtt_session.clasp_session_id {
-                            if let Some(sub_session) = clasp_sessions.get(&sub_session_id) {
-                                let _ = sub_session.try_send(bytes.clone());
-                            }
-                        }
-                    }
+                    // Not back to the MQTT sender.
+                    deliverer.fanout(
+                        &broadcast_msg,
+                        &bytes,
+                        &subscribers,
+                        Some(&mqtt_session.clasp_session_id),
+                    );
                     // To other pods, with its revision, as a CLASP SET.
                     if let Some(bus) = bus.filter(|bus| bus.is_active()) {
                         bus.publish(&clasp_address, bytes).await;
@@ -958,92 +989,6 @@ async fn handle_mqtt_packet(
     }
 
     Ok(())
-}
-
-/// Transport sender implementation for MQTT clients
-struct MqttTransportSender {
-    tx: mpsc::Sender<Bytes>,
-}
-
-impl MqttTransportSender {
-    fn new(tx: mpsc::Sender<Bytes>) -> Self {
-        Self { tx }
-    }
-}
-
-#[async_trait::async_trait]
-impl clasp_transport::TransportSender for MqttTransportSender {
-    async fn send(&self, data: Bytes) -> std::result::Result<(), clasp_transport::TransportError> {
-        // MQTT clients receive CLASP messages as MQTT PUBLISH packets
-        // We need to convert the CLASP message to MQTT format
-        // For now, this is a placeholder - actual implementation would parse
-        // the CLASP message and convert to MQTT PUBLISH
-
-        // Decode CLASP message
-        if let Ok((msg, _)) = codec::decode(&data) {
-            if let Some(mqtt_data) = clasp_to_mqtt_publish(&msg) {
-                self.tx
-                    .send(mqtt_data)
-                    .await
-                    .map_err(|e| clasp_transport::TransportError::SendFailed(e.to_string()))?;
-            }
-        }
-        Ok(())
-    }
-
-    fn try_send(&self, data: Bytes) -> std::result::Result<(), clasp_transport::TransportError> {
-        if let Ok((msg, _)) = codec::decode(&data) {
-            if let Some(mqtt_data) = clasp_to_mqtt_publish(&msg) {
-                self.tx
-                    .try_send(mqtt_data)
-                    .map_err(|e| clasp_transport::TransportError::SendFailed(e.to_string()))?;
-            }
-        }
-        Ok(())
-    }
-
-    fn is_connected(&self) -> bool {
-        !self.tx.is_closed()
-    }
-
-    async fn close(&self) -> std::result::Result<(), clasp_transport::TransportError> {
-        // Channel will be closed when dropped
-        Ok(())
-    }
-}
-
-/// Convert CLASP message to MQTT PUBLISH packet bytes
-fn clasp_to_mqtt_publish(msg: &Message) -> Option<Bytes> {
-    let (address, value) = match msg {
-        Message::Set(set) => (&set.address, &set.value),
-        Message::Publish(pub_msg) => {
-            if let Some(val) = &pub_msg.value {
-                (&pub_msg.address, val)
-            } else {
-                return None;
-            }
-        }
-        Message::Snapshot(_) => {
-            // For snapshots, we'd need to send multiple PUBLISH packets
-            // This is handled separately
-            return None;
-        }
-        _ => return None,
-    };
-
-    // Strip /mqtt prefix to get MQTT topic
-    let topic = address
-        .strip_prefix("/mqtt/")
-        .unwrap_or(address.trim_start_matches('/'));
-    let payload = value_to_mqtt_payload(value);
-
-    let publish = Publish::new(topic, QoS::AtMostOnce, payload);
-    let mut buf = BytesMut::new();
-    if publish.write(&mut buf).is_ok() {
-        Some(buf.freeze())
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]

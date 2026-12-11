@@ -133,6 +133,9 @@ pub struct OscServerAdapter {
     /// The router's cross-pod bus. With it, OSC auto-subscriptions register
     /// bus interest and OSC messages reach other pods, as CLASP SETs do.
     bus: Option<Arc<BusInterest>>,
+    /// Delivery to CLASP sessions, with the router's visibility policy
+    /// once the router starts the adapter.
+    deliverer: crate::delivery::Deliverer,
 }
 
 impl OscServerAdapter {
@@ -143,6 +146,12 @@ impl OscServerAdapter {
         subscriptions: Arc<SubscriptionManager>,
         state: Arc<RouterState>,
     ) -> Self {
+        let deliverer = crate::delivery::Deliverer::new(
+            Arc::clone(&sessions),
+            Arc::clone(&subscriptions),
+            Arc::clone(&state),
+            None,
+        );
         Self {
             config,
             sessions,
@@ -152,6 +161,7 @@ impl OscServerAdapter {
             running: Arc::new(RwLock::new(false)),
             socket: Arc::new(RwLock::new(None)),
             bus: None,
+            deliverer,
         }
     }
 
@@ -159,6 +169,14 @@ impl OscServerAdapter {
     /// the adapter).
     pub(crate) fn with_bus(mut self, bus: Arc<BusInterest>) -> Self {
         self.bus = Some(bus);
+        self
+    }
+
+    /// Deliver through the router's delivery path, so OSC peers and the
+    /// CLASP clients OSC writes reach are held to its visibility policy
+    /// (the router does this when it starts the adapter).
+    pub(crate) fn with_deliverer(mut self, deliverer: crate::delivery::Deliverer) -> Self {
+        self.deliverer = deliverer;
         self
     }
 
@@ -238,6 +256,7 @@ impl OscServerAdapter {
             format!("osc:{}", peer_addr),
             vec!["osc".to_string()],
         ));
+        self.deliverer.attach(&clasp_session);
         let clasp_session_id = clasp_session.id.clone();
         self.sessions
             .insert(clasp_session_id.clone(), Arc::clone(&clasp_session));
@@ -328,14 +347,13 @@ impl OscServerAdapter {
             let broadcast_msg = Message::Set(updated_set);
 
             if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                for sub_session_id in subscribers {
-                    // Don't send back to the OSC sender
-                    if sub_session_id != osc_session.clasp_session_id {
-                        if let Some(sub_session) = self.sessions.get(&sub_session_id) {
-                            let _ = sub_session.try_send(bytes.clone());
-                        }
-                    }
-                }
+                // Not back to the OSC sender.
+                self.deliverer.fanout(
+                    &broadcast_msg,
+                    &bytes,
+                    &subscribers,
+                    Some(&osc_session.clasp_session_id),
+                );
                 // To other pods, with its revision, as a CLASP SET.
                 if let Some(bus) = self.bus.as_ref().filter(|bus| bus.is_active()) {
                     bus.publish(&clasp_address, bytes).await;

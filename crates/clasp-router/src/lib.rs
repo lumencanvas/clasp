@@ -90,6 +90,7 @@
 //! - [`error`] - Error types
 
 mod bus_interest;
+pub mod delivery;
 pub mod error;
 pub mod event_log;
 pub mod gesture;
@@ -113,6 +114,7 @@ pub use clasp_bus::{InboundSignal, LocalSignalBus, SignalBus};
 pub use clasp_presence::{InMemoryPresence, NoopPresence, PresenceStore};
 #[cfg(feature = "defra-state")]
 pub use clasp_state_defra::DefraStateConfig;
+pub use delivery::Deliverer;
 pub use error::{Result, RouterError};
 pub use event_log::{EventLog, ReplayConfig};
 pub use gesture::{GestureRegistry, GestureResult};
@@ -121,7 +123,7 @@ pub use p2p::{analyze_address, P2PAddressType, P2PCapabilities};
 pub use router::QuicServerConfig;
 pub use router::{
     MultiProtocolConfig, Router, RouterConfig, RouterConfigBuilder, SignalTransform,
-    SnapshotFilter, TransportConfig, WriteValidator, DEFAULT_TOKEN_RECHECK_INTERVAL,
+    SnapshotFilter, TransportConfig, Visibility, WriteValidator, DEFAULT_TOKEN_RECHECK_INTERVAL,
 };
 pub use session::{Session, SessionId};
 pub use state::{RouterState, RouterStateConfig};

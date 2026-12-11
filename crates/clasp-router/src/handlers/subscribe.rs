@@ -3,11 +3,11 @@
 //! Manages per-session subscriptions with glob-pattern matching, enforces
 //! per-session subscription limits, and sends filtered snapshots on subscribe.
 
-use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode};
+use clasp_core::{AckMessage, ErrorMessage, Message, SecurityMode};
 use std::sync::Arc;
 use tracing::{debug, warn};
 
-use super::{send_chunked_snapshot, HandlerContext, MessageResult};
+use super::{HandlerContext, MessageResult};
 use crate::event_log::EventLog;
 use crate::session::Session;
 use crate::subscription::Subscription;
@@ -37,8 +37,7 @@ pub(crate) async fn handle_subscribe(
             address: Some(sub.pattern.clone()),
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     if ctx.security_mode == SecurityMode::Authenticated && !session.may_read_pattern(&sub.pattern) {
@@ -52,8 +51,7 @@ pub(crate) async fn handle_subscribe(
             address: Some(sub.pattern.clone()),
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     match Subscription::new(
@@ -83,8 +81,7 @@ pub(crate) async fn handle_subscribe(
                     address: Some(sub.pattern.clone()),
                     correlation_id: None,
                 });
-                let bytes = codec::encode(&error).ok()?;
-                return Some(MessageResult::Send(bytes));
+                return Some(MessageResult::Send(error));
             }
 
             // A resumable subscription starts holding logged events before it
@@ -120,13 +117,10 @@ pub(crate) async fn handle_subscribe(
             metrics::gauge!("clasp_subscriptions_active").increment(1.0);
             debug!("Session {} subscribed to {}", session.id, sub.pattern);
 
-            let mut snapshot = ctx.state.snapshot(&sub.pattern);
-            if let Some(ref filter) = ctx.snapshot_filter {
-                snapshot.params = filter.filter_snapshot(snapshot.params, session, ctx.state);
-            }
-            if !snapshot.params.is_empty() {
-                send_chunked_snapshot(ctx.sender, snapshot).await;
-            }
+            let snapshot = ctx.state.snapshot(&sub.pattern);
+            ctx.deliverer
+                .send_snapshot(session, snapshot.params, false)
+                .await;
 
             if let Some((log, cursor, subscription)) = resume {
                 catch_up(&log, cursor, &subscription, session, ctx).await;
@@ -140,8 +134,7 @@ pub(crate) async fn handle_subscribe(
                 address: Some(sub.pattern.clone()),
                 correlation_id: None,
             });
-            let bytes = codec::encode(&error).ok()?;
-            return Some(MessageResult::Send(bytes));
+            return Some(MessageResult::Send(error));
         }
     }
 
@@ -175,7 +168,7 @@ async fn catch_up(
                 pattern, session.id, e
             );
             session.resume_state().pending = None;
-            super::disconnect_to_resume(session, "the event log could not be read");
+            crate::delivery::disconnect_to_resume(session, "the event log could not be read");
             return;
         }
     };
@@ -186,9 +179,7 @@ async fn catch_up(
             address: Some(pattern.clone()),
             correlation_id: Some(subscription.id),
         });
-        if let Ok(bytes) = codec::encode(&error) {
-            let _ = ctx.sender.send(bytes).await;
-        }
+        let _ = ctx.deliverer.reply(session, &error).await;
     }
 
     let mut batch = replay.events;
@@ -200,7 +191,7 @@ async fn catch_up(
                 state.pending = None;
                 state.overflowed = false;
                 drop(state);
-                super::disconnect_lagging(session);
+                crate::delivery::disconnect_lagging(session);
                 return;
             }
             let pending = state.pending.get_or_insert_with(Vec::new);
@@ -216,7 +207,7 @@ async fn catch_up(
             if event.seq <= sent_through {
                 continue;
             }
-            if ctx.sender.send(event.frame.clone()).await.is_err() {
+            if ctx.deliverer.send_logged(session, &event).await.is_err() {
                 session.resume_state().pending = None;
                 return;
             }
@@ -231,9 +222,7 @@ async fn catch_up(
         holder: None,
         correlation_id: Some(subscription.id),
     });
-    if let Ok(bytes) = codec::encode(&ack) {
-        let _ = ctx.sender.send(bytes).await;
-    }
+    let _ = ctx.deliverer.reply(session, &ack).await;
 }
 
 pub(crate) async fn handle_unsubscribe(

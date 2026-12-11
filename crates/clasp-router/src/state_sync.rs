@@ -38,15 +38,10 @@ use clasp_bus::{
     StateRequest, STATE_REQUEST_SUBJECT,
 };
 use clasp_core::{codec, Message, SetMessage};
-use dashmap::DashMap;
 use tracing::{debug, warn};
 
 use crate::bus_interest::BusInterest;
-use crate::handlers::deliver_remote_set;
-use crate::session::Session;
 use crate::state::RouterState;
-use crate::subscription::SubscriptionManager;
-use crate::SessionId;
 
 /// Least time between two state requests for one subject.
 pub(crate) const REQUEST_INTERVAL: Duration = Duration::from_secs(1);
@@ -229,12 +224,7 @@ pub(crate) fn reply_chunks(state: &RouterState, pattern: &str, chunk_bytes: usiz
 
 /// Apply a state reply: every value goes through the path of a live SET from
 /// its origin pod. Anything in the reply that is not a SET is dropped.
-pub(crate) fn apply(
-    signal: &InboundSignal,
-    state: &Arc<RouterState>,
-    subscriptions: &Arc<SubscriptionManager>,
-    sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
-) {
+pub(crate) fn apply(signal: &InboundSignal, deliverer: &crate::delivery::Deliverer) {
     let reply = match StateReply::decode(&signal.payload) {
         Ok(reply) => reply,
         Err(e) => {
@@ -243,17 +233,10 @@ pub(crate) fn apply(
         }
     };
     for entry in &reply.entries {
-        let Ok((Message::Set(set), _)) = codec::decode(&entry.frame) else {
+        let Ok((message @ Message::Set(_), _)) = codec::decode(&entry.frame) else {
             continue;
         };
-        deliver_remote_set(
-            &set,
-            &entry.frame,
-            &entry.origin,
-            state,
-            subscriptions,
-            sessions,
-        );
+        deliverer.deliver_remote_set(&message, &entry.frame, &entry.origin);
     }
 }
 
@@ -312,12 +295,13 @@ mod tests {
             origin: "pod-c".to_string(),
             payload: chunks[0].to_vec(),
         };
-        apply(
-            &signal,
-            &state,
-            &Arc::new(SubscriptionManager::new()),
-            &Arc::new(DashMap::new()),
+        let deliverer = crate::delivery::Deliverer::new(
+            Default::default(),
+            Default::default(),
+            Arc::clone(&state),
+            None,
         );
+        apply(&signal, &deliverer);
         let held = state.get_state("/room/a").expect("applied");
         assert_eq!(held.value, Value::Int(1));
         assert_eq!(held.revision, 10);

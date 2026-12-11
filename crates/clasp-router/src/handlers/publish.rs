@@ -4,7 +4,7 @@ use bytes::Bytes;
 use clasp_core::{codec, ErrorMessage, Message, SecurityMode, SignalType};
 use tracing::{debug, warn};
 
-use super::{broadcast_to_subscriber_list, HandlerContext, MessageResult};
+use super::{HandlerContext, MessageResult};
 use crate::gesture::GestureResult;
 use crate::p2p::{analyze_address, P2PAddressType};
 
@@ -32,8 +32,7 @@ pub(crate) async fn handle(
             address: Some(pub_msg.address.clone()),
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     // SECURITY: Federation namespace enforcement -- prevents a compromised or
@@ -58,8 +57,7 @@ pub(crate) async fn handle(
                     address: Some(pub_msg.address.clone()),
                     correlation_id: None,
                 });
-                let bytes = codec::encode(&error).ok()?;
-                return Some(MessageResult::Send(bytes));
+                return Some(MessageResult::Send(error));
             }
         }
     }
@@ -83,8 +81,7 @@ pub(crate) async fn handle(
                 address: Some(pub_msg.address.clone()),
                 correlation_id: None,
             });
-            let bytes = codec::encode(&error).ok()?;
-            return Some(MessageResult::Send(bytes));
+            return Some(MessageResult::Send(error));
         }
     }
 
@@ -106,13 +103,11 @@ pub(crate) async fn handle(
                             .subscriptions
                             .find_subscribers(&forward_msg.address, signal_type);
                         if let Ok(bytes) = codec::encode(&msg_to_send) {
-                            broadcast_to_subscriber_list(
+                            ctx.deliverer.fanout(
+                                &msg_to_send,
                                 &bytes,
                                 &subscribers,
-                                ctx.sessions,
                                 Some(&session.id),
-                                signal_type.unwrap_or(SignalType::Event),
-                                None,
                             );
 
                             // Cross-pod: forward this coalesced gesture frame to
@@ -135,13 +130,13 @@ pub(crate) async fn handle(
     }
 
     if let Ok(bytes) = codec::encode(original_msg) {
-        let shared = super::fanout_publish(pub_msg, &bytes, &session.id, ctx).await;
+        let local = super::publish_event(pub_msg, original_msg, &bytes, session, ctx).await;
 
         // Cross-pod fan-out: forward to other pods with interest. Skipped
         // entirely for the in-process default bus (is_active is false), so a
         // single node is unaffected. The receiving pod re-matches against its
         // local trie.
-        if !shared && ctx.bus_interest.is_active() {
+        if local && ctx.bus_interest.is_active() {
             ctx.bus_interest.publish(&pub_msg.address, bytes).await;
         }
     }
@@ -171,9 +166,7 @@ pub(crate) async fn handle(
         if !actions.is_empty() {
             crate::router::execute_rule_actions_across_pods(
                 actions,
-                ctx.state,
-                ctx.sessions,
-                ctx.subscriptions,
+                ctx.deliverer,
                 ctx.bus_interest,
             )
             .await;
@@ -291,8 +284,12 @@ pub(super) async fn handle_p2p(
         P2PAddressType::Signal { target_session } => {
             debug!("P2P signal from {} to {}", session.id, target_session);
             if let Ok(bytes) = codec::encode(original_msg) {
-                if let Some(target) = ctx.sessions.get(&target_session) {
-                    let _ = target.send(bytes).await;
+                let target = ctx
+                    .sessions
+                    .get(&target_session)
+                    .map(|entry| std::sync::Arc::clone(entry.value()));
+                if let Some(target) = target {
+                    let _ = ctx.deliverer.reply(&target, original_msg).await;
                 } else {
                     // Not on this pod. In a cluster the target may be held by
                     // another pod, which gets the exact frame a local target
@@ -315,7 +312,7 @@ pub(super) async fn handle_p2p(
                         address: Some(pub_msg.address.clone()),
                         correlation_id: None,
                     });
-                    return Some(codec::encode(&error).ok().map(MessageResult::Send));
+                    return Some(Some(MessageResult::Send(error)));
                 }
             }
             Some(Some(MessageResult::None))
@@ -326,14 +323,8 @@ pub(super) async fn handle_p2p(
 
             let subscribers = ctx.subscriptions.find_subscribers(&pub_msg.address, None);
             if let Ok(bytes) = codec::encode(original_msg) {
-                broadcast_to_subscriber_list(
-                    &bytes,
-                    &subscribers,
-                    ctx.sessions,
-                    Some(&session.id),
-                    pub_msg.signal.unwrap_or(SignalType::Event),
-                    None,
-                );
+                ctx.deliverer
+                    .fanout(original_msg, &bytes, &subscribers, Some(&session.id));
 
                 // Cross-pod: an announce is how peers learn a session id, so
                 // it has to reach announce subscribers on every pod, exactly

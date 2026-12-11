@@ -3,7 +3,7 @@
 use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode, SignalType};
 use tracing::warn;
 
-use super::{broadcast_to_subscriber_list, HandlerContext, MessageResult};
+use super::{HandlerContext, MessageResult};
 
 pub(crate) async fn handle(
     set: &clasp_core::SetMessage,
@@ -25,8 +25,7 @@ pub(crate) async fn handle(
             address: Some(set.address.clone()),
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     // SECURITY: Federation namespace enforcement -- prevents a compromised or
@@ -51,8 +50,7 @@ pub(crate) async fn handle(
                     address: Some(set.address.clone()),
                     correlation_id: None,
                 });
-                let bytes = codec::encode(&error).ok()?;
-                return Some(MessageResult::Send(bytes));
+                return Some(MessageResult::Send(error));
             }
         }
     }
@@ -70,8 +68,7 @@ pub(crate) async fn handle(
                 address: Some(set.address.clone()),
                 correlation_id: None,
             });
-            let bytes = codec::encode(&error).ok()?;
-            return Some(MessageResult::Send(bytes));
+            return Some(MessageResult::Send(error));
         }
     }
 
@@ -105,14 +102,8 @@ pub(crate) async fn handle(
             let broadcast_msg = Message::Set(updated_set);
 
             if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                broadcast_to_subscriber_list(
-                    &bytes,
-                    &subscribers,
-                    ctx.sessions,
-                    None,
-                    SignalType::Param,
-                    Some(std::sync::Arc::from(set.address.as_str())),
-                );
+                ctx.deliverer
+                    .fanout(&broadcast_msg, &bytes, &subscribers, None);
 
                 // Cross-pod propagation: forward the Param change (with its
                 // assigned revision) to other pods with interest. Skipped on the
@@ -136,9 +127,7 @@ pub(crate) async fn handle(
                 if !actions.is_empty() {
                     crate::router::execute_rule_actions_across_pods(
                         actions,
-                        ctx.state,
-                        ctx.sessions,
-                        ctx.subscriptions,
+                        ctx.deliverer,
                         ctx.bus_interest,
                     )
                     .await;
@@ -152,8 +141,7 @@ pub(crate) async fn handle(
                 holder: None,
                 correlation_id: None,
             });
-            let ack_bytes = codec::encode(&ack).ok()?;
-            Some(MessageResult::Send(ack_bytes))
+            Some(MessageResult::Send(ack))
         }
         Err(e) => {
             #[cfg(feature = "metrics")]
@@ -164,8 +152,7 @@ pub(crate) async fn handle(
                 address: Some(set.address.clone()),
                 correlation_id: None,
             });
-            let bytes = codec::encode(&error).ok()?;
-            Some(MessageResult::Send(bytes))
+            Some(MessageResult::Send(error))
         }
     }
 }

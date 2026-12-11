@@ -180,7 +180,7 @@ write[event|stream]:/input/**   # PUBLISH events and streams only
 admin:/**                       # everything: write, GET and subscribe
 ```
 
-`admin` covers `write` and `read`, including SUBSCRIBE. `write` allows SET, PUBLISH and GET on its paths but not SUBSCRIBE; add a `read` scope to subscribe.
+`admin` covers `write` and `read`, including SUBSCRIBE. `write` allows SET and PUBLISH on its paths but not SUBSCRIBE or GET; add a `read` scope to read.
 
 ## Connection Patterns
 

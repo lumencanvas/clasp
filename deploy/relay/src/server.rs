@@ -825,7 +825,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     }
 
     // Get shared state refs for persistence, rules, and federation tasks
-    let (sessions_arc, subscriptions_arc, state_arc) = router.shared_state();
+    let (_, _, state_arc) = router.shared_state();
 
     // Spawn interval rule timer tasks
     #[cfg(feature = "rules")]
@@ -834,8 +834,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             for (rule_id, seconds) in interval_rules {
                 let engine = Arc::clone(&rules_engine);
                 let state = Arc::clone(&state_arc);
-                let sessions = Arc::clone(&sessions_arc);
-                let subs = Arc::clone(&subscriptions_arc);
+                let deliverer = router.deliverer();
                 tokio::spawn(async move {
                     let mut interval = tokio::time::interval(Duration::from_secs(seconds));
                     loop {
@@ -845,7 +844,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                             |addr| state.get(addr),
                         );
                         if !actions.is_empty() {
-                            clasp_router::execute_rule_actions(actions, &state, &sessions, &subs);
+                            deliverer.execute_rule_actions(actions);
                         }
                     }
                 });
@@ -892,8 +891,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             ..Default::default()
         };
         let fed_state = Arc::clone(&state_arc);
-        let fed_sessions = Arc::clone(&sessions_arc);
-        let fed_subs = Arc::clone(&subscriptions_arc);
+        let fed_deliverer = router.deliverer();
         tracing::info!(
             "Federation: leaf mode, hub={}, id={}, namespaces={:?}",
             hub_url,
@@ -901,7 +899,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             fed_config.owned_namespaces
         );
         tokio::spawn(async move {
-            crate::federation::run_federation_leaf(fed_config, fed_state, fed_sessions, fed_subs).await;
+            crate::federation::run_federation_leaf(fed_config, fed_state, fed_deliverer).await;
         });
     }
 

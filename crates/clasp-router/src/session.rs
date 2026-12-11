@@ -76,8 +76,9 @@ pub struct Session {
     pub name: String,
     /// Client features
     pub features: Vec<String>,
-    /// Transport sender for this session
-    sender: Arc<dyn TransportSender>,
+    /// The only handle on this session's transport. Writing to it is
+    /// private to the delivery module.
+    pub(crate) outbox: crate::delivery::Outbox,
     /// Active subscriptions (subscription IDs)
     subscriptions: RwLock<HashSet<u32>>,
     /// Session creation time
@@ -191,7 +192,7 @@ impl Session {
             id: Uuid::new_v4().to_string(),
             name,
             features,
-            sender,
+            outbox: crate::delivery::Outbox::new(sender),
             subscriptions: RwLock::new(HashSet::new()),
             created_at: now,
             last_activity: RwLock::new(now),
@@ -322,45 +323,6 @@ impl Session {
         self.token_expires_at
     }
 
-    /// Send a message to this session
-    pub async fn send(&self, data: Bytes) -> Result<(), clasp_transport::TransportError> {
-        self.sender.send(data).await?;
-        *self.last_activity.write() = Instant::now();
-        Ok(())
-    }
-
-    /// Try to send a message without blocking (for broadcasts)
-    /// Returns Ok if sent or queued, Err if buffer is full
-    pub fn try_send(&self, data: Bytes) -> Result<(), clasp_transport::TransportError> {
-        self.sender.try_send(data)?;
-        *self.last_activity.write() = Instant::now();
-        Ok(())
-    }
-
-    /// Try to send without blocking, applying a per-message drop policy when the
-    /// outbound queue is full. Returns the `PushOutcome` so the caller can
-    /// account for any dropped or coalesced message. `key` is the coalesce key
-    /// (a parameter address) used only by `DropPolicy::Coalesce`.
-    pub fn try_send_classified(
-        &self,
-        data: Bytes,
-        policy: clasp_transport::DropPolicy,
-        key: Option<Arc<str>>,
-    ) -> Result<clasp_transport::PushOutcome, clasp_transport::TransportError> {
-        let outcome = self.sender.try_send_classified(data, policy, key)?;
-        *self.last_activity.write() = Instant::now();
-        Ok(outcome)
-    }
-
-    /// Send a Clasp message
-    pub async fn send_message(&self, message: &Message) -> Result<(), clasp_core::Error> {
-        let data = clasp_core::codec::encode(message)?;
-        self.send(data)
-            .await
-            .map_err(|e| clasp_core::Error::ConnectionError(e.to_string()))?;
-        Ok(())
-    }
-
     /// Create welcome message for this session
     pub fn welcome_message(&self, server_name: &str, server_features: &[String]) -> Message {
         Message::Welcome(WelcomeMessage {
@@ -390,7 +352,7 @@ impl Session {
 
     /// Check if connected
     pub fn is_connected(&self) -> bool {
-        self.sender.is_connected()
+        self.outbox.is_connected()
     }
 
     /// Close the transport for this session. Queues a transport-level close so
@@ -398,7 +360,7 @@ impl Session {
     /// tears down and removes the session. Used to disconnect a persistently
     /// slow consumer.
     pub async fn close(&self) -> Result<(), clasp_transport::TransportError> {
-        self.sender.close().await
+        self.outbox.close().await
     }
 
     /// Tell the connection task that owns this session to stop. The signal is
@@ -436,17 +398,12 @@ impl Session {
     /// would itself make the session look alive. Any later activity (the
     /// client's PONG, or anything else it sends) answers the probe.
     pub(crate) fn send_idle_probe(&self) {
-        let Ok(ping) = clasp_core::codec::encode(&Message::Ping) else {
-            return;
-        };
         *self.idle_probe.lock() = Some(Instant::now());
-        // A failed send leaves the probe unanswered, which is the right
-        // outcome for a connection that cannot be written to.
-        let _ = self.sender.try_send(ping);
+        crate::delivery::probe(&self.outbox);
         // Clients older than the CLASP PING reply (Rust clasp-client 4.5 and
         // earlier, the WASM client) ignore it, but their WebSocket stack
         // answers a WebSocket ping by itself.
-        self.sender.send_keepalive();
+        self.outbox.send_keepalive();
     }
 
     /// Whether the idle sweep has probed this session and nothing has
@@ -462,7 +419,7 @@ impl Session {
     /// received anything, which includes replies to a transport keepalive.
     fn last_seen(&self) -> Instant {
         let activity = *self.last_activity.read();
-        match self.sender.last_received() {
+        match self.outbox.last_received() {
             Some(received) if received > activity => received,
             _ => activity,
         }

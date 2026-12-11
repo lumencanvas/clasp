@@ -3,7 +3,7 @@
 //! Lightweight handlers for protocol housekeeping: heartbeat, signal discovery,
 //! journal replay, signal announcement, and clock synchronization.
 
-use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode};
+use clasp_core::{AckMessage, ErrorMessage, Message, SecurityMode};
 #[cfg(feature = "journal")]
 use clasp_core::{PublishMessage, SetMessage};
 use tracing::{debug, warn};
@@ -12,24 +12,21 @@ use super::{HandlerContext, MessageResult};
 
 pub(crate) async fn handle_ping(_ctx: &HandlerContext<'_>) -> Option<MessageResult> {
     let pong = Message::Pong;
-    let bytes = codec::encode(&pong).ok()?;
-    Some(MessageResult::Send(bytes))
+    Some(MessageResult::Send(pong))
 }
 
-/// Answer with the announced signals matching the pattern. With tokens, only
-/// those at addresses a read or admin scope covers.
+/// Answer with the announced signals matching the pattern that the session
+/// may see: with tokens, only those at addresses a read or admin scope
+/// covers, and none the visibility policy hides.
 pub(crate) async fn handle_query(
     query: &clasp_core::QueryMessage,
     ctx: &HandlerContext<'_>,
 ) -> Option<MessageResult> {
-    let mut signals = ctx.state.query_signals(&query.pattern);
-    if ctx.security_mode == SecurityMode::Authenticated {
-        let session = ctx.session.as_ref()?;
-        signals.retain(|signal| session.has_strict_read_scope(&signal.address));
-    }
+    // The delivery path keeps only the signals the session may read and
+    // the policy does not hide.
+    let signals = ctx.state.query_signals(&query.pattern);
     let result = Message::Result(clasp_core::ResultMessage { signals });
-    let bytes = codec::encode(&result).ok()?;
-    Some(MessageResult::Send(bytes))
+    Some(MessageResult::Send(result))
 }
 
 #[cfg(feature = "journal")]
@@ -52,8 +49,7 @@ pub(crate) async fn handle_replay(
             address: Some(replay.pattern.clone()),
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     if let Some(journal) = ctx.state.journal() {
@@ -69,12 +65,11 @@ pub(crate) async fn handle_replay(
         {
             Ok(entries) => {
                 // Whatever the backend returned, send only what the pattern
-                // matches and the session may read: a journal that matched
-                // too much (SQLite LIKE did) must not widen a REPLAY.
-                let authenticated = ctx.security_mode == SecurityMode::Authenticated;
+                // matches: a journal that matched too much (SQLite LIKE did)
+                // must not widen a REPLAY. The delivery path then keeps only
+                // what the session may read and the policy shows.
                 let entries = entries.into_iter().filter(|entry| {
                     clasp_core::address::glob_match(&replay.pattern, &entry.address)
-                        && (!authenticated || session.has_strict_read_scope(&entry.address))
                 });
                 for entry in entries {
                     let msg = if entry.msg_type == 0x21 {
@@ -100,9 +95,7 @@ pub(crate) async fn handle_replay(
                             timeline: None,
                         })
                     };
-                    if let Ok(bytes) = codec::encode(&msg) {
-                        let _ = ctx.sender.send(bytes).await;
-                    }
+                    let _ = ctx.deliverer.reply(session, &msg).await;
                 }
             }
             Err(e) => {
@@ -112,8 +105,7 @@ pub(crate) async fn handle_replay(
                     address: Some(replay.pattern.clone()),
                     correlation_id: None,
                 });
-                let bytes = codec::encode(&error).ok()?;
-                return Some(MessageResult::Send(bytes));
+                return Some(MessageResult::Send(error));
             }
         }
     } else {
@@ -123,8 +115,7 @@ pub(crate) async fn handle_replay(
             address: Some(replay.pattern.clone()),
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     Some(MessageResult::None)
@@ -170,8 +161,7 @@ pub(crate) async fn handle_announce(
         holder: None,
         correlation_id: None,
     });
-    let bytes = codec::encode(&ack).ok()?;
-    Some(MessageResult::Send(bytes))
+    Some(MessageResult::Send(ack))
 }
 
 fn error(code: u16, message: &str, address: &str) -> Option<MessageResult> {
@@ -181,8 +171,7 @@ fn error(code: u16, message: &str, address: &str) -> Option<MessageResult> {
         address: Some(address.to_string()),
         correlation_id: None,
     });
-    let bytes = codec::encode(&error).ok()?;
-    Some(MessageResult::Send(bytes))
+    Some(MessageResult::Send(error))
 }
 
 pub(crate) async fn handle_sync(
@@ -195,6 +184,5 @@ pub(crate) async fn handle_sync(
         t2: Some(now),
         t3: Some(now),
     });
-    let bytes = codec::encode(&response).ok()?;
-    Some(MessageResult::Send(bytes))
+    Some(MessageResult::Send(response))
 }

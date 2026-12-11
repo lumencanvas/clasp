@@ -3,11 +3,10 @@
 //! Connects to a hub router via WebSocket and bridges state between local
 //! and remote routers using namespace-scoped forwarding.
 
-use clasp_core::{codec, Message, SetMessage, SignalType};
+use clasp_core::{Message, SetMessage};
 use clasp_federation::{FederationConfig, FederationLink, FederationManager, LinkEvent};
-use clasp_router::{session::{Session, SessionId}, RouterState, SubscriptionManager};
+use clasp_router::{Deliverer, RouterState};
 use clasp_transport::{Transport, WebSocketTransport};
-use dashmap::DashMap;
 use std::sync::Arc;
 
 /// Run the federation leaf, connecting to a hub and bridging state.
@@ -17,8 +16,7 @@ use std::sync::Arc;
 pub async fn run_federation_leaf(
     config: FederationConfig,
     state: Arc<RouterState>,
-    sessions: Arc<DashMap<SessionId, Arc<Session>>>,
-    subscriptions: Arc<SubscriptionManager>,
+    deliverer: Deliverer,
 ) {
     let mut manager = FederationManager::new(config.clone());
     let event_tx = manager.event_sender();
@@ -96,8 +94,8 @@ pub async fn run_federation_leaf(
             } => {
                 match state.set(&address, value.clone(), &origin, revision, false, false, None) {
                     Ok(rev) => {
-                        let subscribers =
-                            subscriptions.find_subscribers(&address, Some(SignalType::Param));
+                        // Each local subscriber gets what its scopes and the
+                        // relay's visibility policy let it see.
                         let set_msg = Message::Set(SetMessage {
                             address: address.clone(),
                             value,
@@ -105,18 +103,11 @@ pub async fn run_federation_leaf(
                             lock: false,
                             unlock: false, ttl: None,
                         });
-                        if let Ok(bytes) = codec::encode(&set_msg) {
-                            for sub_session_id in &subscribers {
-                                if let Some(sub_session) = sessions.get(sub_session_id) {
-                                    let _ = sub_session.value().try_send(bytes.clone());
-                                }
-                            }
-                        }
+                        deliverer.deliver(&set_msg);
                         tracing::debug!(
-                            "Federation: applied remote SET {} rev={} -> {} subscriber(s)",
+                            "Federation: applied remote SET {} rev={}",
                             address,
-                            rev,
-                            subscribers.len()
+                            rev
                         );
                     }
                     Err(e) => {
@@ -131,20 +122,11 @@ pub async fn run_federation_leaf(
             LinkEvent::RemotePublish { message, origin } => {
                 // Extract address from the publish message for subscriber lookup
                 if let Message::Publish(ref pub_msg) = message {
-                    let signal_type = pub_msg.signal.unwrap_or(SignalType::Event);
-                    let subscribers =
-                        subscriptions.find_subscribers(&pub_msg.address, Some(signal_type));
-                    if let Ok(bytes) = codec::encode(&message) {
-                        for sub_session_id in &subscribers {
-                            if let Some(sub_session) = sessions.get(sub_session_id) {
-                                let _ = sub_session.value().try_send(bytes.clone());
-                            }
-                        }
-                    }
+                    deliverer.deliver(&message);
                     tracing::debug!(
-                        "Federation: forwarded remote PUBLISH from {} to {} subscriber(s)",
-                        origin,
-                        subscribers.len()
+                        "Federation: forwarded remote PUBLISH on {} from {}",
+                        pub_msg.address,
+                        origin
                     );
                 } else {
                     tracing::debug!("Federation: received non-publish remote message from {}", origin);

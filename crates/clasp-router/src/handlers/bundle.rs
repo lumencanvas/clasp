@@ -7,7 +7,7 @@
 use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode, SetMessage, SignalType};
 use tracing::{debug, error, warn};
 
-use super::{broadcast_to_subscriber_list, HandlerContext, MessageResult};
+use super::{HandlerContext, MessageResult};
 
 pub(crate) async fn handle(
     bundle: &clasp_core::BundleMessage,
@@ -38,8 +38,7 @@ pub(crate) async fn handle(
                         address: Some(set.address.clone()),
                         correlation_id: None,
                     });
-                    let err_bytes = codec::encode(&err).ok()?;
-                    return Some(MessageResult::Send(err_bytes));
+                    return Some(MessageResult::Send(err));
                 }
 
                 if let Some(ref validator) = ctx.write_validator {
@@ -56,8 +55,7 @@ pub(crate) async fn handle(
                             address: Some(set.address.clone()),
                             correlation_id: None,
                         });
-                        let err_bytes = codec::encode(&err).ok()?;
-                        return Some(MessageResult::Send(err_bytes));
+                        return Some(MessageResult::Send(err));
                     }
                 }
 
@@ -83,8 +81,7 @@ pub(crate) async fn handle(
                         address: Some(pub_msg.address.clone()),
                         correlation_id: None,
                     });
-                    let err_bytes = codec::encode(&err).ok()?;
-                    return Some(MessageResult::Send(err_bytes));
+                    return Some(MessageResult::Send(err));
                 }
 
                 if let Some(ref validator) = ctx.write_validator {
@@ -106,8 +103,7 @@ pub(crate) async fn handle(
                             address: Some(pub_msg.address.clone()),
                             correlation_id: None,
                         });
-                        let err_bytes = codec::encode(&err).ok()?;
-                        return Some(MessageResult::Send(err_bytes));
+                        return Some(MessageResult::Send(err));
                     }
                 }
 
@@ -136,14 +132,8 @@ pub(crate) async fn handle(
                 let broadcast_msg = Message::Set(updated_set);
 
                 if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                    broadcast_to_subscriber_list(
-                        &bytes,
-                        &subscribers,
-                        ctx.sessions,
-                        None,
-                        SignalType::Param,
-                        Some(std::sync::Arc::from(set.address.as_str())),
-                    );
+                    ctx.deliverer
+                        .fanout(&broadcast_msg, &bytes, &subscribers, None);
 
                     // Cross-pod: forward the bundled Param change (with its
                     // assigned revision) to interested pods, as set.rs does for a
@@ -170,18 +160,18 @@ pub(crate) async fn handle(
         // acknowledged.
         if let Some(result) = super::publish::handle_p2p(pub_msg, &inner_msg, ctx, session).await {
             if let Some(MessageResult::Send(error)) = result {
-                let _ = ctx.sender.send(error).await;
+                let _ = ctx.deliverer.reply(session, &error).await;
             }
             continue;
         }
 
         if let Ok(bytes) = codec::encode(&inner_msg) {
-            let shared = super::fanout_publish(pub_msg, &bytes, &session.id, ctx).await;
+            let local = super::publish_event(pub_msg, &inner_msg, &bytes, session, ctx).await;
 
             // Cross-pod: forward the bundled event to interested pods, as
             // publish.rs does for a standalone PUBLISH. Skipped on the default
             // in-process bus.
-            if !shared && ctx.bus_interest.is_active() {
+            if local && ctx.bus_interest.is_active() {
                 ctx.bus_interest.publish(&pub_msg.address, bytes).await;
             }
         }
@@ -194,6 +184,5 @@ pub(crate) async fn handle(
         holder: None,
         correlation_id: None,
     });
-    let ack_bytes = codec::encode(&ack).ok()?;
-    Some(MessageResult::Send(ack_bytes))
+    Some(MessageResult::Send(ack))
 }
