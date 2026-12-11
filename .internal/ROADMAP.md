@@ -1,11 +1,54 @@
 # CLASP Roadmap
 
-Updated 2026-12-05. One list of what is left, in the order it is planned. Detail lives in the linked files; this file says what and in which order.
+Updated 2026-12-11. One list of what is left, in the order it is planned. Detail lives in the linked files; this file says what and in which order.
 
 ## Where things stand
 
 - **v4.5.0** is released (24 crates, npm SDK, Docker image).
-- **Branch `relay-scaling`** (not merged, not pushed, no PR) carries the 6-phase scaling plan in `SCALING-PLAN.md`. Phases 0 to 4 are built. Phase 5 items done: token expiry and revocation recheck, MQTT auth, NATS permissions, cluster-wide signed login, capability-token hardening with signal-type scopes, and event replay (JetStream QoS, design in `QOS-REPLAY-DESIGN.md`). Both Phase 5 gates pass.
+- **2026-12-11 release audit: not ready.** All test suites pass, but the relay leaks values that app-config visibility rules should hide and an anonymous client can stall or exhaust it. Most of it is also in 4.5, so the demo relay is exposed. Section 0 is the work before any release; exploit-level detail stays in the untracked `AUDIT-2026-12-11.md`.
+- **Branch `relay-scaling`** (pushed to origin 2026-12-08, no PR) carries the 6-phase scaling plan in `SCALING-PLAN.md`. Phases 0 to 4 are built. Phase 5 items done: token expiry and revocation recheck, MQTT auth, NATS permissions, cluster-wide signed login, capability-token hardening with signal-type scopes, and event replay (JetStream QoS, design in `QOS-REPLAY-DESIGN.md`). Both Phase 5 gates pass.
+
+## 0. Before any release (2026-12-11 audit)
+
+In this order. Each fix gets a test that fails on the old code, and a release note in section 3.
+
+A. Visibility (about 2 days):
+1. Apply the relay's `snapshot_filter` per recipient on every send path, not only the WELCOME and SUBSCRIBE snapshots and GET: live fan-out (SET, PUBLISH, BUNDLE, LOGGED, gesture flush, rule actions, MQTT and OSC writes), cross-pod delivery and state-sync replies, MQTT retained values, REPLAY, resume catch-up, QUERY, federation RevisionVector and the federation leaf. One choke point in the delivery code, so a new path cannot forget it.
+2. Federation peer status needs more than a HELLO feature (a scope or a configured peer list).
+3. Relay guest auth: a client may not pick an existing guest's `user_id`.
+4. Smaller: GET with a write-only scope, write-rule errors that reveal hidden values, the short `user_id` panic, the `a/b` vs `/a/b` trie mismatch.
+
+B. Resource limits (2 to 3 days):
+1. Cap address and pattern length and segment count at decode.
+2. Replace the subscription trie's backtracking match with one that cannot go exponential on nested `**` (same approach as `glob_match`), with a timing test.
+3. Move the WebSocket peek and upgrade out of the accept loop, with a handshake timeout. Measured locally: 200 concurrent connects already get connection resets from the 128-entry listen backlog, so this also matters for reconnect storms.
+4. Byte-bounded reply queue that disconnects when full; write timeout.
+5. Rendezvous off by default. Rate limit on in open mode. BUNDLE counts its operations.
+6. Feature paths: MQTT parse-error loop and CONNECT timeout, QUIC and OSC session caps, P2P send without a lock held across await, journal REPLAY limit and retention.
+7. Snapshot chunks sized by bytes, not count (800 ordinary params can exceed a frame and are dropped today).
+8. Standalone `clasp-router` binary: max sessions is fixed at 100 with no flag, and the cap overshot to 129 under concurrent connects.
+
+C. Release mechanics (about 1 day): crate pins `4.5` to `5.0` (workspace and relay), true `rust-version`, SDK range `^4.4.0`, dev-dependency cycles, PUBLISHING.md order (adds clasp-bus, clasp-presence), commit lockfiles or drop `--locked` in the Dockerfile, CHANGELOG, Python `__version__`, router and caps README text, `cargo update` for the 97 advisories, the quic clippy warnings, Arduino `library.properties`, commit the fuzz/target deletions.
+
+D. Then: CI on the branch (PR with go-ahead), build matrix, DMX hardware check, release, upgrade the demo relay first.
+
+## 4. Performance (after the release, measure first)
+
+Local baseline 2026-12-11 (release relay, open mode, loopback, Apple M-series, no TLS): about 20 to 27 KB of relay memory per idle WebSocket connection with one subscription; about 10 us of relay CPU per ingress SET with one subscriber; about 3.5 us per delivery with 20 subscribers. Memory is reused across connection waves (no growth), but not returned to the OS. A $6 droplet is slower per core and runs Caddy for TLS, so the real number must be measured there.
+
+1. A committed Rust load tool (idle connections, fan-in, fan-out, reconnect storm) and a run on a $6 droplet behind Caddy, with heap and CPU profiles. Nothing below starts before this.
+2. Subscription removal by a per-session index instead of a scan of every subscription plus a walk of the whole trie under the write lock (verified in `subscription.rs`).
+3. Zero-copy fan-out: the frame is encoded once, then copied per subscriber (`data.to_vec()` in `websocket.rs`) because tokio-tungstenite 0.21 takes a `Vec`. Newer versions take `Bytes`.
+4. Implement `max_rate` and `epsilon`. They are in the wire protocol and the docs promise router-side downsampling, but the router ignores them. This is the cheapest way to send less.
+5. Compact session ids (strings today) and fewer allocations per match (segment `Vec`, `HashSet`, result `Vec`), if the profile shows them.
+6. Fewer tasks per connection (reader, writer and session today), if the profile shows memory there.
+7. Cluster: state-sync makes every pod scan its state per request. Partitioned state ownership needs a design first.
+Low value: indexed coalescing (the queue is capped at 256 entries).
+
+## 5. Protocol ideas (designs first, behind HELLO feature bits like `notfound`)
+
+- Address aliases (like MQTT 5 topic aliases): a session registers an id for an address once and then sends the id. Saves bytes and parsing for repeated high-rate addresses; needs per-session tables and scope checks at registration.
+- Batching: BUNDLE already exists. Measure whether a packed batch beats it before adding a format.
 
 ## 1. Finish the scaling branch
 
