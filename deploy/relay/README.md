@@ -128,6 +128,8 @@ Auth:
       --auth-port <PORT>       Auth HTTP server port (enables authentication)
       --auth-db <PATH>         Auth user database path [default: relay-auth.db]
       --cors-origin <ORIGIN>   Allowed CORS origin(s), comma-separated
+      --trusted-proxy <CIDR>   Reverse proxy whose X-Forwarded-For names the client
+                               for the auth rate limits (repeatable)
                                [default: unset, which allows any origin]
       --admin-token <PATH>     Admin token file (read, or generated if missing)
       --token-ttl <SEC>        Lifetime of issued tokens [default: 86400]

@@ -566,7 +566,8 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             rate_config,
         )
         .expect("Failed to initialize auth database")
-        .with_token_lifetime((config.token_ttl > 0).then(|| Duration::from_secs(config.token_ttl)));
+        .with_token_lifetime((config.token_ttl > 0).then(|| Duration::from_secs(config.token_ttl)))
+        .with_trusted_proxies(config.auth.trusted_proxies.clone());
         #[cfg(feature = "caps")]
         if let Some(signer) = token_signer {
             auth_state = auth_state.with_signer(signer);

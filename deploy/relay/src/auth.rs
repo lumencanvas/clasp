@@ -9,7 +9,7 @@ use argon2::{
     Argon2,
 };
 use axum::{
-    extract::{ConnectInfo, State},
+    extract::State,
     http::StatusCode,
     routing::post,
     Json, Router,
@@ -19,12 +19,14 @@ use clasp_core::security::{CpskValidator, Scope, TokenInfo};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tower_http::cors::CorsLayer;
 
+mod client_ip;
 mod guests;
+
+pub use client_ip::Cidr;
 
 /// Lifetime of issued tokens unless the relay sets another (--token-ttl).
 pub const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(86400);
@@ -93,6 +95,8 @@ pub struct AuthState {
     rate_config: crate::app_config::RateLimitConfig,
     /// Lifetime of issued tokens (None = no expiry).
     token_lifetime: Option<Duration>,
+    /// Proxies whose X-Forwarded-For names the client (--trusted-proxy).
+    trusted_proxies: Vec<Cidr>,
     /// When set, issue signed tokens that every pod with the key accepts,
     /// instead of CPSK tokens known only to this process.
     #[cfg(feature = "caps")]
@@ -127,6 +131,7 @@ impl AuthState {
             scope_templates,
             rate_config,
             token_lifetime: Some(DEFAULT_TOKEN_LIFETIME),
+            trusted_proxies: Vec::new(),
             #[cfg(feature = "caps")]
             signer: None,
         })
@@ -135,6 +140,13 @@ impl AuthState {
     /// Set the lifetime of issued tokens (None = no expiry). Default: 1 day.
     pub fn with_token_lifetime(mut self, lifetime: Option<Duration>) -> Self {
         self.token_lifetime = lifetime;
+        self
+    }
+
+    /// Count requests from these proxies against the client named in
+    /// X-Forwarded-For instead of the proxy.
+    pub fn with_trusted_proxies(mut self, proxies: Vec<Cidr>) -> Self {
+        self.trusted_proxies = proxies;
         self
     }
 
@@ -260,7 +272,7 @@ async fn register(
     State(state): State<Arc<AuthState>>,
     request: axum::extract::Request,
 ) -> Result<Json<AuthResponse>, (StatusCode, Json<ErrorResponse>)> {
-    let ip = extract_ip(request.extensions());
+    let ip = client_ip::rate_key(&request, &state.trusted_proxies);
 
     // Rate limit registration per IP
     let register_window = Duration::from_secs(state.rate_config.register_window_secs);
@@ -368,21 +380,12 @@ async fn register(
 }
 
 
-/// Extract client IP from ConnectInfo extension (set by into_make_service_with_connect_info).
-/// Falls back to "unknown" when not available (e.g., in tests).
-fn extract_ip(extensions: &axum::http::Extensions) -> String {
-    extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip().to_string())
-        .unwrap_or_else(|| "unknown".to_string())
-}
-
 /// Login an existing user (with brute-force protection — H7).
 async fn login(
     State(state): State<Arc<AuthState>>,
     request: axum::extract::Request,
 ) -> Result<Json<AuthResponse>, (StatusCode, Json<ErrorResponse>)> {
-    let ip = extract_ip(request.extensions());
+    let ip = client_ip::rate_key(&request, &state.trusted_proxies);
 
     // Parse body
     let bytes = axum::body::to_bytes(request.into_body(), 1024 * 16)
@@ -490,7 +493,7 @@ async fn guest(
     State(state): State<Arc<AuthState>>,
     request: axum::extract::Request,
 ) -> Result<Json<AuthResponse>, (StatusCode, Json<ErrorResponse>)> {
-    let ip = extract_ip(request.extensions());
+    let ip = client_ip::rate_key(&request, &state.trusted_proxies);
 
     // Rate limit guest creation per IP
     let register_window = Duration::from_secs(state.rate_config.register_window_secs);

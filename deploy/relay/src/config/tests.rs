@@ -587,3 +587,18 @@ fn boot_pod_id_treats_a_blank_name_as_unset() {
     assert!(boot_pod_id(Some("")).starts_with("relay-"));
     assert!(boot_pod_id(Some("  ")).starts_with("relay-"));
 }
+
+#[test]
+fn trusted_proxies_are_parsed() {
+    let cli = Cli::parse_from([
+        "clasp-relay",
+        "--trusted-proxy",
+        "127.0.0.1",
+        "--trusted-proxy",
+        "10.0.0.0/8",
+    ]);
+    let config = RelayConfig::from(cli);
+    assert_eq!(config.auth.trusted_proxies.len(), 2);
+    assert!(config.auth.trusted_proxies[1].contains("10.9.9.9".parse().unwrap()));
+    assert!(Cli::try_parse_from(["clasp-relay", "--trusted-proxy", "10.0.0.0/40"]).is_err());
+}

@@ -24,6 +24,7 @@ Additional options:
 |------|---------|-------------|
 | `--auth-db` | `relay-auth.db` | SQLite database file for user accounts. Tokens are not stored in it. |
 | `--cors-origin` | any origin | Comma-separated allowed origins for CORS. When unset, CORS is permissive (any origin), which is for development only. |
+| `--trusted-proxy` | none | Address or CIDR block of a reverse proxy such as Caddy (repeatable). The rate limits then count the client named in `X-Forwarded-For` instead of the proxy; without it, every client behind the proxy shares one limit. IPv6 clients are counted per /64. |
 | `--token-ttl` | `86400` | Token lifetime in seconds (default 1 day, 0 = no expiry) |
 | `--token-recheck` | `15` | Seconds between revalidations of connected sessions' tokens (0 = never) |
 | `--admin-token` | none | Path to admin token file (auto-generated if missing) |

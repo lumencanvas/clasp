@@ -13,6 +13,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod auth_args;
+pub use auth_args::AuthArgs;
+
 #[cfg(feature = "rendezvous")]
 pub use clasp_discovery::rendezvous::{RendezvousConfig, RendezvousServer};
 
@@ -129,6 +132,9 @@ pub struct Cli {
     /// If not set, CORS is permissive (development only).
     #[arg(long)]
     pub cors_origin: Option<String>,
+
+    #[command(flatten)]
+    pub auth: AuthArgs,
 
     // -- Journal --
 
@@ -442,6 +448,7 @@ pub struct RelayConfig {
 
     // -- Auth --
     pub cors_origin: Option<String>,
+    pub auth: AuthArgs,
     pub token_ttl: u64,
     /// Token recheck interval, seconds. 0 turns it off.
     pub token_recheck: u64,
@@ -561,6 +568,7 @@ impl Default for RelayConfig {
             persist: None,
             persist_interval: 30,
             cors_origin: None,
+            auth: AuthArgs::default(),
             token_ttl: 86400,
             token_recheck: 15,
             admin_token: None,
@@ -668,6 +676,7 @@ impl From<Cli> for RelayConfig {
             persist: cli.persist,
             persist_interval: cli.persist_interval,
             cors_origin: cli.cors_origin,
+            auth: cli.auth,
             token_ttl: cli.token_ttl,
             token_recheck: cli.token_recheck,
             admin_token: cli.admin_token,
