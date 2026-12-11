@@ -4,10 +4,6 @@
 //! SQLite user storage, and CPSK token generation with scoped permissions.
 
 use anyhow::Result;
-use argon2::{
-    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
-    Argon2,
-};
 use axum::{
     extract::State,
     http::StatusCode,
@@ -16,71 +12,24 @@ use axum::{
 };
 use axum::http::{HeaderValue, Method};
 use clasp_core::security::{CpskValidator, Scope, TokenInfo};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tower_http::cors::CorsLayer;
 
 mod client_ip;
 mod guests;
+mod password;
+mod rate_limit;
+
+use password::{HashError, Passwords};
+use rate_limit::{user_delay, RateLimiter};
 
 pub use client_ip::Cidr;
 
 /// Lifetime of issued tokens unless the relay sets another (--token-ttl).
 pub const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(86400);
-
-/// Per-key rate limiter for auth endpoints (H7, M6).
-/// See pentest ADM-01: Brute-Force Login
-struct RateLimiter {
-    /// key -> (attempt_count, window_start)
-    attempts: HashMap<String, (u32, Instant)>,
-}
-
-impl RateLimiter {
-    fn new() -> Self {
-        Self { attempts: HashMap::new() }
-    }
-
-    /// Check if the key is currently rate-limited. Returns true if blocked.
-    fn is_blocked(&mut self, key: &str, max_attempts: u32, window: Duration) -> bool {
-        let now = Instant::now();
-        if let Some((count, start)) = self.attempts.get(key) {
-            if now.duration_since(*start) > window {
-                self.attempts.remove(key);
-                return false;
-            }
-            *count >= max_attempts
-        } else {
-            false
-        }
-    }
-
-    /// Record an attempt. Returns the current count.
-    fn record(&mut self, key: &str, window: Duration) -> u32 {
-        let now = Instant::now();
-        let entry = self.attempts.entry(key.to_string()).or_insert((0, now));
-        if now.duration_since(entry.1) > window {
-            *entry = (1, now);
-            1
-        } else {
-            entry.0 += 1;
-            entry.0
-        }
-    }
-
-    /// Clear attempts for a key (on success).
-    fn clear(&mut self, key: &str) {
-        self.attempts.remove(key);
-    }
-
-    /// Prune entries older than the window.
-    fn prune(&mut self, window: Duration) {
-        let now = Instant::now();
-        self.attempts.retain(|_, (_, start)| now.duration_since(*start) <= window);
-    }
-}
 
 /// Shared auth state
 pub struct AuthState {
@@ -88,6 +37,7 @@ pub struct AuthState {
     validator: Arc<CpskValidator>,
     login_limiter: Mutex<RateLimiter>,
     register_limiter: Mutex<RateLimiter>,
+    passwords: Passwords,
     /// Scope templates from app config. `{userId}` is replaced at token issue time.
     /// If None, issues full read/write tokens.
     scope_templates: Option<Vec<String>>,
@@ -128,6 +78,9 @@ impl AuthState {
             validator,
             login_limiter: Mutex::new(RateLimiter::new()),
             register_limiter: Mutex::new(RateLimiter::new()),
+            passwords: Passwords::new(
+                std::thread::available_parallelism().map_or(2, |n| n.get()),
+            ),
             scope_templates,
             rate_config,
             token_lifetime: Some(DEFAULT_TOKEN_LIFETIME),
@@ -235,6 +188,17 @@ fn db_error() -> (StatusCode, Json<ErrorResponse>) {
 const NOT_YOUR_GUEST_ID: &str =
     "This guest identity is not yours. Ask without user_id for a new one.";
 
+fn hash_error(e: HashError) -> (StatusCode, Json<ErrorResponse>) {
+    match e {
+        HashError::Busy => (StatusCode::SERVICE_UNAVAILABLE, Json(ErrorResponse {
+            error: "Server busy. Please try again.".into(),
+        })),
+        HashError::Failed => (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse {
+            error: "Internal error".into(),
+        })),
+    }
+}
+
 fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -314,14 +278,7 @@ async fn register(
     }
 
     // Hash password with Argon2id (memory-hard, resists GPU/ASIC attacks better than bcrypt)
-    let salt = SaltString::generate(&mut OsRng);
-    let argon2 = Argon2::default();
-    let hash = argon2
-        .hash_password(password.as_bytes(), &salt)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse {
-            error: "Failed to hash password".into(),
-        })))?
-        .to_string();
+    let hash = state.passwords.hash(password).await.map_err(hash_error)?;
 
     // A guest who signs up keeps its id, if it proves the id is its own.
     // (M2): validate format.
@@ -405,68 +362,59 @@ async fn login(
     let login_window = Duration::from_secs(state.rate_config.login_window_secs);
     let login_max = state.rate_config.login_max_attempts;
 
-    // Check rate limits before doing any work
-    {
+    // Failures from one address block it for the window. Failures against
+    // one user only slow that user's logins down, so someone else's
+    // guesses cannot lock the owner out.
+    let user_failures = {
         let mut limiter = state.login_limiter.lock().unwrap();
-        // Periodically prune stale entries
         limiter.prune(login_window);
-
-        if limiter.is_blocked(&ip_key, login_max, login_window)
-            || limiter.is_blocked(&user_key, login_max, login_window)
-        {
+        if limiter.is_blocked(&ip_key, login_max, login_window) {
             tracing::warn!("Login rate-limited: {} / {}", username, ip);
             return Err((StatusCode::TOO_MANY_REQUESTS, Json(ErrorResponse {
                 error: "Too many login attempts. Please wait a minute and try again.".into(),
             })));
         }
+        limiter.count(&user_key, login_window)
+    };
+    let delay = user_delay(user_failures, login_max);
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
     }
 
     // Look up user
-    let (user_id, hash) = {
+    let found: Option<(String, String)> = {
         let db = state.db.lock().unwrap();
-        let mut stmt = db
-            .prepare("SELECT id, password_hash FROM users WHERE username = ?1")
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse {
-                error: "Database error".into(),
-            })))?;
-
-        stmt.query_row([&username], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        }).map_err(|_| {
-            // Record failed attempt (username not found)
-            let mut limiter = state.login_limiter.lock().unwrap();
-            limiter.record(&ip_key, login_window);
-            limiter.record(&user_key, login_window);
-            (StatusCode::UNAUTHORIZED, Json(ErrorResponse {
-                error: "Invalid username or password".into(),
-            }))
-        })?
+        db.query_row(
+            "SELECT id, password_hash FROM users WHERE username = ?1",
+            [&username],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(|_| db_error())?
     };
 
-    // Verify password
-    let parsed_hash = PasswordHash::new(&hash)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse {
-            error: "Internal error".into(),
-        })))?;
-
-    Argon2::default()
-        .verify_password(password.as_bytes(), &parsed_hash)
-        .map_err(|_| {
-            // Record failed attempt (wrong password)
+    // A missing user is checked against a dummy hash, so it takes as long
+    // as a wrong password.
+    let (user_id, stored) = match found {
+        Some((id, hash)) => (Some(id), Some(hash)),
+        None => (None, None),
+    };
+    let matches = state.passwords.verify(password, stored).await.map_err(hash_error)?;
+    let user_id = match user_id {
+        Some(id) if matches => id,
+        _ => {
             let mut limiter = state.login_limiter.lock().unwrap();
             limiter.record(&ip_key, login_window);
             limiter.record(&user_key, login_window);
-            (StatusCode::UNAUTHORIZED, Json(ErrorResponse {
+            return Err((StatusCode::UNAUTHORIZED, Json(ErrorResponse {
                 error: "Invalid username or password".into(),
-            }))
-        })?;
+            })));
+        }
+    };
 
-    // Success — clear rate limit counters for this user/IP
-    {
-        let mut limiter = state.login_limiter.lock().unwrap();
-        limiter.clear(&ip_key);
-        limiter.clear(&user_key);
-    }
+    // Success ends the user's delay. The address keeps its count: a
+    // success with one account must not buy more guesses at others.
+    state.login_limiter.lock().unwrap().clear(&user_key);
 
     let token = state.issue_token(&user_id);
 

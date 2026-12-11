@@ -300,7 +300,7 @@ Throttle authentication endpoints to prevent brute-force attacks.
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `login_max_attempts` | 5 | Max login attempts per IP per window |
+| `login_max_attempts` | 5 | Max failed logins per IP per window; also the number of failures against one username after which its logins are delayed |
 | `login_window_secs` | 60 | Window duration in seconds |
 | `register_max_attempts` | 10 | Max registration attempts per IP per window |
 | `register_window_secs` | 60 | Window duration in seconds |

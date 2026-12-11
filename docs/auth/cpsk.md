@@ -163,11 +163,11 @@ The auth HTTP endpoints are rate-limited to prevent brute-force attacks:
 
 | Endpoint | Default Limit |
 |----------|---------------|
-| `/auth/login` | 5 failed attempts per 60 seconds, per IP and per username |
+| `/auth/login` | 5 failed attempts per 60 seconds per IP; a successful login does not reset it |
 | `/auth/register` | 10 attempts per 60 seconds per IP |
 | `/auth/guest` | Shares the register limit: 10 per 60 seconds per IP |
 
-A rate-limited request gets HTTP 429. The limits are set in the app config file. See [rate_limits](../reference/app-config-schema.md#rate_limits) for details.
+A rate-limited request gets HTTP 429. Failures against one username do not lock it: once it has 5 in the window, each further login for it waits first (250 ms, doubling to 8 s), and a successful login ends the wait. A login for a username that does not exist takes as long as one with a wrong password. Password hashing runs at most one per CPU core at a time; a request that cannot start within 10 seconds gets HTTP 503. The limits are set in the app config file. See [rate_limits](../reference/app-config-schema.md#rate_limits) for details.
 
 ## Admin Token
 
