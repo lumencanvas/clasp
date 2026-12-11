@@ -68,7 +68,7 @@ write:/app/room/*/members/alice
 write[event]:/app/events/alice/**
 ```
 
-The `read` action controls subscriptions, snapshots and GET. The `write` action controls SET and PUBLISH; it allows neither SUBSCRIBE nor GET. `admin` covers both. A signal-type list narrows a write scope: `write[event]:` allows publishing events only, `write[param]:` allows SET only; see [Signal Types in Scopes](../auth/README.md#signal-types-in-scopes). Wildcards `*` (single segment) and `**` (multi-segment) work in patterns. A template with an action the relay does not know is dropped.
+The `read` action controls subscriptions, snapshots and GET. The `write` action controls SET and PUBLISH; it allows neither SUBSCRIBE nor GET. `admin` covers both, and `federation` lets a leaf act as a [federation](./federation.md#authentication) peer. A signal-type list narrows a write scope: `write[event]:` allows publishing events only, `write[param]:` allows SET only; see [Signal Types in Scopes](../auth/README.md#signal-types-in-scopes). Wildcards `*` (single segment) and `**` (multi-segment) work in patterns. A template with an action the relay does not know is dropped.
 
 Without a `scopes` section, every token the auth endpoints issue, guest tokens included, grants `read:/**` and `write:/**`.
 

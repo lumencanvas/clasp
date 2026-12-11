@@ -473,6 +473,8 @@ key accepts. Their lifetime is `--token-ttl`. Scopes use `action:pattern`:
 - `write:/lights/**`: SET and PUBLISH on the lights namespace. A write scope
   does not allow SUBSCRIBE or GET.
 - `admin:/**`: everything `read` and `write` allow, plus the registry API
+- `federation:/site-a/**`: act as a federation peer for that namespace (a hub
+  leaf's token needs it, plus read and write scopes for the data)
 
 Every connected session's token is validated again every `--token-recheck`
 seconds. A session closes when its token expires (ERROR 302), at the next pass

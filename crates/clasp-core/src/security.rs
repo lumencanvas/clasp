@@ -65,6 +65,10 @@ pub enum Action {
     Write,
     /// Full access: all operations
     Admin,
+    /// Act as a federation peer for the namespaces the pattern covers. It
+    /// grants no read or write of its own: a peer still needs those scopes
+    /// for the data it syncs.
+    Federation,
 }
 
 impl Action {
@@ -74,6 +78,7 @@ impl Action {
             Action::Admin => true, // Admin allows everything
             Action::Write => matches!(other, Action::Write | Action::Read),
             Action::Read => matches!(other, Action::Read),
+            Action::Federation => matches!(other, Action::Federation),
         }
     }
 }
@@ -84,6 +89,7 @@ impl fmt::Display for Action {
             Action::Read => write!(f, "read"),
             Action::Write => write!(f, "write"),
             Action::Admin => write!(f, "admin"),
+            Action::Federation => write!(f, "federation"),
         }
     }
 }
@@ -96,6 +102,7 @@ impl FromStr for Action {
             "read" | "r" => Ok(Action::Read),
             "write" | "w" => Ok(Action::Write),
             "admin" | "a" | "*" => Ok(Action::Admin),
+            "federation" => Ok(Action::Federation),
             _ => Err(Error::InvalidPattern(format!("unknown action: {}", s))),
         }
     }

@@ -2595,6 +2595,9 @@ pub(crate) fn federation_pattern_covered_by(request: &str, declared: &str) -> bo
 #[cfg(all(test, feature = "federation"))]
 mod federation_tests;
 
+#[cfg(all(test, feature = "federation"))]
+mod federation_scope_tests;
+
 #[cfg(test)]
 mod egress_harness;
 

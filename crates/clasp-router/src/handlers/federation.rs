@@ -30,7 +30,9 @@ pub(crate) async fn handle(
         );
         let error = Message::Error(ErrorMessage {
             code: 403,
-            message: "FederationSync requires federation feature".to_string(),
+            message:
+                "FederationSync requires the federation feature and, with auth, a federation scope"
+                    .to_string(),
             address: None,
             correlation_id: None,
         });
@@ -87,6 +89,19 @@ async fn handle_declare_namespaces(
 
     if ctx.security_mode == SecurityMode::Authenticated {
         for pattern in &fed_msg.patterns {
+            if !session.may_federate_pattern(pattern) {
+                warn!(
+                    "Federation peer {} lacks federation scope for namespace {}",
+                    router_id, pattern
+                );
+                let error = Message::Error(ErrorMessage {
+                    code: 403,
+                    message: format!("no federation scope for namespace: {}", pattern),
+                    address: None,
+                    correlation_id: None,
+                });
+                return Some(MessageResult::Send(error));
+            }
             if !session.may_read_pattern(pattern) {
                 warn!(
                     "Federation peer {} lacks read scope for namespace {}",

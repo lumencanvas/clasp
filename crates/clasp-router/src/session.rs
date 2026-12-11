@@ -132,7 +132,9 @@ pub struct Session {
     idle_probe: parking_lot::Mutex<Option<Instant>>,
     /// Resumable subscriptions and their catch-up buffer.
     resume: parking_lot::Mutex<crate::event_log::ResumeState>,
-    /// Whether this session is a federation peer (advertised "federation" feature in HELLO)
+    /// Whether this session is a federation peer: it asked with the HELLO
+    /// feature "federation" and, when authenticated, holds a `federation:`
+    /// or `admin:` scope
     #[cfg(feature = "federation")]
     federation_peer: bool,
     /// Federation peer's router ID (from HELLO name or DeclareNamespaces origin)
@@ -247,6 +249,15 @@ impl Session {
         self.token = Some(token);
         self.subject = subject;
         self.scopes = scopes;
+        // The HELLO feature only asks. An authenticated session is a peer
+        // when its token also grants federation somewhere.
+        #[cfg(feature = "federation")]
+        {
+            self.federation_peer &= self
+                .scopes
+                .iter()
+                .any(|scope| matches!(scope.action(), Action::Federation | Action::Admin));
+        }
     }
 
     /// Check if this session has permission for the given action on the given address
@@ -304,6 +315,19 @@ impl Session {
             matches!(scope.action(), Action::Read | Action::Admin)
                 && scope.allows_pattern(Action::Read, pattern)
         })
+    }
+
+    /// Whether a federation or admin scope covers every address `pattern`
+    /// can match, so the session may declare it as a federation namespace.
+    /// Like the other scope checks, true for an unauthenticated session
+    /// (open mode).
+    pub fn may_federate_pattern(&self, pattern: &str) -> bool {
+        if self.scopes.is_empty() && !self.authenticated {
+            return true;
+        }
+        self.scopes
+            .iter()
+            .any(|scope| scope.allows_pattern(Action::Federation, pattern))
     }
 
     /// Get the scopes for this session

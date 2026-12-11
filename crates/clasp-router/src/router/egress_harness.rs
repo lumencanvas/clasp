@@ -83,13 +83,14 @@ pub(super) struct Grant {
     pub scopes: &'static str,
 }
 
-/// The grants the egress tests use. Alice reads everything, Bob reads
-/// part of it, Carol may only write, Dave lives in `/room`, Root is admin.
+/// The grants the egress tests use. Alice reads everything (and may
+/// federate it), Bob reads part of it, Carol may only write, Dave lives in
+/// `/room`, Root is admin.
 pub(super) const GRANTS: [Grant; 5] = [
     Grant {
         token: "cpsk_alicealicealicealicealicealice",
         subject: "alice",
-        scopes: "read:/**,write:/**",
+        scopes: "read:/**,write:/**,federation:/**",
     },
     Grant {
         token: "cpsk_bobbobbobbobbobbobbobbobbobbob",
@@ -115,8 +116,13 @@ pub(super) const GRANTS: [Grant; 5] = [
 
 /// An authenticated router that knows [`GRANTS`] and applies [`TestPolicy`].
 pub(super) fn oracle_router(config: RouterConfig) -> Router {
+    router_with_grants(config, &GRANTS)
+}
+
+/// An authenticated router that knows `grants` and applies [`TestPolicy`].
+pub(super) fn router_with_grants(config: RouterConfig, grants: &[Grant]) -> Router {
     let cpsk = clasp_core::CpskValidator::new();
-    for grant in &GRANTS {
+    for grant in grants {
         let info = clasp_core::TokenInfo::new(
             grant.token.to_string(),
             clasp_core::security::parse_scopes(grant.scopes).unwrap(),
@@ -124,7 +130,7 @@ pub(super) fn oracle_router(config: RouterConfig) -> Router {
         .with_subject(grant.subject);
         cpsk.register(grant.token.to_string(), info);
     }
-    debug_assert!(GRANTS.iter().all(|g| !g.scopes.contains(' ')));
+    debug_assert!(grants.iter().all(|g| !g.scopes.contains(' ')));
     let mut router = Router::new(RouterConfig {
         security_mode: SecurityMode::Authenticated,
         ..config

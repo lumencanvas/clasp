@@ -31,7 +31,8 @@ Every token carries scopes in the format `action:pattern`.
 |--------|---------|
 | `read` | subscribe, get |
 | `write` | set and publish on the same paths |
-| `admin` | everything `read` and `write` allow, plus the registry and journal REST APIs |
+| `admin` | everything `read` and `write` allow, plus the registry and journal REST APIs, and acting as a federation peer |
+| `federation` | acting as a [federation](../server/federation.md#authentication) peer for namespaces inside the pattern; no reading or writing by itself |
 
 A `write` scope does not allow reading (SUBSCRIBE or GET): a client that should both write and read a path needs a `read` scope for it too. This keeps write-only paths, such as another user's inbox, write-only. An `admin` scope covers both reading and writing, subscriptions included.
 

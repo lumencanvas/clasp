@@ -345,10 +345,11 @@ impl SignableToken<'_> {
 /// The single attenuation rule, used by [`CapabilityToken::delegate`] and by
 /// the validator for every link of a chain.
 ///
-/// `admin` covers every action. `write` and `read` cover only themselves: a
-/// write scope does not imply read, since the router allows neither SUBSCRIBE
-/// nor GET with it. A write scope limited to signal types covers only a subset of
-/// those types, and an unlimited write scope covers any. Scopes that are not
+/// `admin` covers every action. `write`, `read` and `federation` cover only
+/// themselves: a write scope does not imply read, since the router allows
+/// neither SUBSCRIBE nor GET with it. A write scope limited to signal types
+/// covers only a subset of those types, and an unlimited write scope covers
+/// any. Scopes that are not
 /// CLASP scopes (custom actions) need the same action string.
 pub fn scope_within(scope: &str, parent_scopes: &[String]) -> bool {
     let Some((child_action, child_pattern)) = scope.split_once(':') else {

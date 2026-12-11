@@ -63,7 +63,7 @@ Ed25519-signed tokens following the UCAN (User Controlled Authorization Networks
 **Delegation rules:**
 - Scopes can only be narrowed, never broadened. A token with `write:/lighting/**` can delegate `write:/lighting/zone-1/**` but not `write:/audio/**`. A token with any scope its parent does not cover is rejected as a whole; the router does not quietly narrow it.
 - Expiration is clamped: a token expires at the earliest expiry in its chain.
-- Actions are not widened: `admin` delegates anything, `write` only `write`, `read` only `read`. A write scope limited to signal types delegates only a subset of them.
+- Actions are not widened: `admin` delegates anything, `write` only `write`, `read` only `read`, `federation` only `federation`. A write scope limited to signal types delegates only a subset of them.
 - The subject set by the root token is kept unchanged through the chain.
 - Maximum delegation depth is enforced to prevent unbounded chains.
 
@@ -126,7 +126,8 @@ Every token carries a list of scopes that define what the session is allowed to 
 |---|---|
 | `read` | `subscribe`, `get`, receive snapshots |
 | `write` | `set` and `publish` on the same pattern |
-| `admin` | Everything `read` and `write` allow, subscriptions included, plus the registry and journal REST APIs |
+| `admin` | Everything `read` and `write` allow, subscriptions included, plus the registry and journal REST APIs and acting as a federation peer |
+| `federation` | Acting as a federation peer for namespaces inside the pattern, nothing else; see [Federation](../server/federation.md#authentication) |
 
 A `write` scope does not allow reading: no SUBSCRIBE, no GET, no values in snapshots. Declare a `read` scope as well for paths a client should both write and read; leave it out for write-only paths such as another user's inbox.
 

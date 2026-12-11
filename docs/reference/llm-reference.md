@@ -169,7 +169,7 @@ Easing types: `linear`, `ease-in`, `ease-out`, `ease-in-out`, `step`, `cubic-bez
 
 ### Auth Scope Format
 
-`action:pattern` where action is `read`, `write`, or `admin`. A write scope can name the signal types it may write: `write[types]:pattern`, types separated by `|`.
+`action:pattern` where action is `read`, `write`, `admin` or `federation`. A write scope can name the signal types it may write: `write[types]:pattern`, types separated by `|`.
 
 ```
 read:/**                        # subscribe and get all paths
@@ -180,7 +180,7 @@ write[event|stream]:/input/**   # PUBLISH events and streams only
 admin:/**                       # everything: write, GET and subscribe
 ```
 
-`admin` covers `write` and `read`, including SUBSCRIBE. `write` allows SET and PUBLISH on its paths but not SUBSCRIBE or GET; add a `read` scope to read.
+`admin` covers `write` and `read`, including SUBSCRIBE. `federation` only lets a router act as a federation peer for namespaces inside its pattern; with auth on, the HELLO feature `federation` without it gives nothing. `write` allows SET and PUBLISH on its paths but not SUBSCRIBE or GET; add a `read` scope to read.
 
 ## Connection Patterns
 

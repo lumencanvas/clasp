@@ -675,11 +675,12 @@ async fn a_replay_wider_than_the_read_scope_is_refused() {
     assert!(!refused("/public/*"));
 }
 
-/// A federation peer may declare only namespaces its read scope covers.
+/// A federation peer may declare only namespaces its read scope covers,
+/// however wide its federation scope.
 #[cfg(feature = "federation")]
 #[tokio::test]
 async fn a_namespace_wider_than_the_read_scope_is_refused() {
-    let router = authenticated_router(&[(TOKEN_A, "read:/site-a/*", None)]);
+    let router = authenticated_router(&[(TOKEN_A, "read:/site-a/*,federation:/**", None)]);
     let peer = Peer::connect_with(
         &router,
         vec!["federation".to_string()],

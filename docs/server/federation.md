@@ -26,10 +26,10 @@ Federation requires the `federation` feature flag at build time. All three relay
 
 ### 1. Start the Hub
 
-The hub accepts connections from leaves. It does not need its own namespace.
+The hub accepts connections from leaves. It does not need its own namespace. Started without `--auth-port` it runs in open mode, where any client may act as a federation peer, so use open mode only on a trusted network and see [Authentication](#authentication) for the rest:
 
 ```bash
-clasp-relay --auth-port 7350 --features federation
+clasp-relay
 ```
 
 ### 2. Start Leaf A
@@ -104,21 +104,32 @@ The origin field also prevents loops in more complex topologies. A message is ne
 
 ## Authentication
 
-Secure leaf-to-hub connections with a shared token:
+On a hub started with `--auth-port`, every leaf presents a token in its HELLO, and the HELLO feature `federation` alone does not make it a peer. The token needs:
+
+- a `federation:` scope (or `admin:`) covering every namespace the leaf declares,
+- a `read` scope covering those namespaces, which is what the hub syncs to the leaf,
+- a `write` scope for the addresses the leaf writes.
+
+A `federation:` scope grants no reading or writing by itself. A token without one connects as an ordinary client, and its federation messages are refused with error 403.
+
+A capability token from the hub's trust anchor fits this well (the hub needs the `caps` feature):
 
 ```bash
-# Hub: set a federation token
-clasp-relay --auth-port 7350 --federation-token ./federation-secret.txt
+clasp token cap create --key root.key --subject site-a \
+  --scopes "federation:/site-a/**,read:/site-a/**,write:/site-a/**" \
+  --expires 90d
+# Output: cap_<token>
 
-# Leaf: provide the same token
+# Hub
+clasp-relay --auth-port 7350 --trust-anchor root.pub
+
+# Leaf: --federation-token takes the token itself, not a file
 clasp-relay \
   --federation-hub ws://hub:7330 \
   --federation-id site-a \
   --federation-namespace "/site-a/**" \
-  --federation-token ./federation-secret.txt
+  --federation-token cap_<token>
 ```
-
-The token file contains a single line of text used as a bearer token during the WebSocket handshake. The hub rejects connections with missing or invalid tokens.
 
 For TLS-encrypted federation links, use `wss://` instead of `ws://`:
 
@@ -127,7 +138,7 @@ clasp-relay \
   --federation-hub wss://hub.example.com:7330 \
   --federation-id site-a \
   --federation-namespace "/site-a/**" \
-  --federation-token ./federation-secret.txt
+  --federation-token cap_<token>
 ```
 
 ## Reconnection
@@ -147,11 +158,9 @@ services:
     ports:
       - "7330:7330"
       - "7350:7350"
-    command: clasp-relay --auth-port 7350
+    command: clasp-relay --auth-port 7350 --trust-anchor /etc/clasp/root.pub
     volumes:
-      - ./federation-secret.txt:/etc/clasp/federation-secret.txt:ro
-    environment:
-      - CLASP_FEDERATION_TOKEN=/etc/clasp/federation-secret.txt
+      - ./root.pub:/etc/clasp/root.pub:ro
 
   leaf-a:
     image: clasp-relay
@@ -162,9 +171,7 @@ services:
         --federation-hub ws://hub:7330
         --federation-id site-a
         --federation-namespace "/site-a/**"
-        --federation-token /etc/clasp/federation-secret.txt
-    volumes:
-      - ./federation-secret.txt:/etc/clasp/federation-secret.txt:ro
+        --federation-token ${SITE_A_TOKEN}
     depends_on:
       - hub
 
@@ -177,17 +184,15 @@ services:
         --federation-hub ws://hub:7330
         --federation-id site-b
         --federation-namespace "/site-b/**"
-        --federation-token /etc/clasp/federation-secret.txt
-    volumes:
-      - ./federation-secret.txt:/etc/clasp/federation-secret.txt:ro
+        --federation-token ${SITE_B_TOKEN}
     depends_on:
       - hub
 ```
 
-Start the federation:
+`SITE_A_TOKEN` and `SITE_B_TOKEN` are capability tokens made as in [Authentication](#authentication), each scoped to its own site. Start the federation:
 
 ```bash
-docker compose up -d
+SITE_A_TOKEN=cap_... SITE_B_TOKEN=cap_... docker compose up -d
 ```
 
 Each leaf exposes its own WebSocket port (7331, 7332) for local client connections. The hub runs on 7330 and handles inter-site traffic.
