@@ -342,15 +342,15 @@ async fn guest_with_invalid_user_id_format_returns_400() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Valid user_id should work
-    let (status, body) = post_json(
+    // A well-formed id passes the format check, but the relay did not issue
+    // it, so it is refused (see guest_identity_test.rs)
+    let (status, _) = post_json(
         app,
         "/auth/guest",
         json!({ "user_id": "u-12345-abcdef", "name": "legit" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["user_id"], "u-12345-abcdef");
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
 /// M6: registration rate limiting — too many registrations from same IP

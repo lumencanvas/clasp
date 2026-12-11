@@ -74,7 +74,7 @@ Response:
 }
 ```
 
-The username must be 2 to 32 characters and the password at least 6. An optional `user_id` field (letters, digits, `-` and `_`, at most 64 characters) keeps an existing guest identity when a guest signs up; without it the relay generates one. The token's scopes come from the scope templates with `{userId}` set to the user id. With `--token-signing-key` the token is an `rtk_` signed token instead.
+The username must be 2 to 32 characters and the password at least 6. A guest who signs up keeps its id by sending it as `user_id` together with the `guest_secret` the relay issued with it; any other `user_id` is refused with 409. Without `user_id` the relay generates an id. The token's scopes come from the scope templates with `{userId}` set to the user id. With `--token-signing-key` the token is an `rtk_` signed token instead.
 
 The password is hashed with Argon2id before storage. The plaintext password is never persisted.
 
@@ -100,7 +100,18 @@ curl -X POST http://localhost:7350/auth/guest \
   -d '{"name": "visitor"}'
 ```
 
-Both fields are optional: `name` is a display name (it may not match a registered username) and `user_id` reuses a guest identity the client kept. The response has the same shape as register, with the display name in `username`.
+`name` is optional: a display name, which may not match a registered username. The response has the same shape as register, with the display name in `username`, plus a `guest_secret` when the relay creates a new guest id:
+
+```json
+{
+  "token": "cpsk_<32 hex characters>",
+  "user_id": "u-1733400000000-a1b2c3d4",
+  "username": "visitor",
+  "guest_secret": "<64 hex characters>"
+}
+```
+
+The relay chooses every guest id. To come back as the same guest, send `user_id` and `guest_secret` together; the secret is sent only once, so the client keeps it. A `user_id` the relay did not issue, or one sent without its secret, is refused with 409, since guest ids are public (presence shows them). Guests unseen for 90 days are forgotten.
 
 A guest token gets the same scope templates as a registered user, with `{userId}` set to the guest's id. There is no separate guest scope set and no flag to turn the endpoint off. To limit what guests can reach, write the scope templates around `{userId}` so each identity only reaches its own paths.
 

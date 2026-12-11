@@ -33,6 +33,19 @@ function setUserId(newId) {
   localStorage.setItem('clasp-chat-userId', newId)
 }
 
+// The secret an auth relay issued with our guest id. Without it the relay
+// will not give a token for that id again.
+const GUEST_SECRET_KEY = 'clasp-chat-guestSecret'
+
+function getGuestSecret() {
+  return localStorage.getItem(GUEST_SECRET_KEY)
+}
+
+function setGuestSecret(secret) {
+  if (secret) localStorage.setItem(GUEST_SECRET_KEY, secret)
+  else localStorage.removeItem(GUEST_SECRET_KEY)
+}
+
 function setStatus(newStatus) {
   status.value = newStatus
   localStorage.setItem('clasp-chat-status', newStatus)
@@ -61,5 +74,7 @@ export function useIdentity() {
     setAvatarColor,
     setStatus,
     announceProfile,
+    getGuestSecret,
+    setGuestSecret,
   }
 }

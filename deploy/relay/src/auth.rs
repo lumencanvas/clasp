@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tower_http::cors::CorsLayer;
 
+mod guests;
+
 /// Lifetime of issued tokens unless the relay sets another (--token-ttl).
 pub const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(86400);
 
@@ -115,6 +117,7 @@ impl AuthState {
                 created_at INTEGER NOT NULL
             );"
         )?;
+        guests::create_table(&conn)?;
 
         Ok(Self {
             db: Mutex::new(conn),
@@ -191,7 +194,9 @@ impl AuthState {
 pub struct AuthRequest {
     username: String,
     password: String,
+    /// A guest id to keep when a guest signs up. Needs `guest_secret`.
     user_id: Option<String>,
+    guest_secret: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -199,6 +204,30 @@ pub struct AuthResponse {
     token: String,
     user_id: String,
     username: String,
+    /// Sent once, with a new guest id: what proves the id is this client's
+    /// on its next guest request or when it signs up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guest_secret: Option<String>,
+}
+
+fn conflict(message: &str) -> (StatusCode, Json<ErrorResponse>) {
+    (StatusCode::CONFLICT, Json(ErrorResponse { error: message.into() }))
+}
+
+fn db_error() -> (StatusCode, Json<ErrorResponse>) {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { error: "Database error".into() }))
+}
+
+/// Refused when a client names a guest id without the secret it was issued
+/// with (or one that was never issued).
+const NOT_YOUR_GUEST_ID: &str =
+    "This guest identity is not yours. Ask without user_id for a new one.";
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
 }
 
 #[derive(Serialize)]
@@ -282,28 +311,29 @@ async fn register(
         })))?
         .to_string();
 
-    // Use client-provided user_id if present (inherits guest identity on upgrade).
-    // Security (C3): reject existing IDs. (M2): validate format.
-    let user_id = match req.user_id.filter(|id| !id.trim().is_empty()) {
-        Some(id) => {
-            if !is_valid_user_id(&id) {
-                return Err((StatusCode::BAD_REQUEST, Json(ErrorResponse {
-                    error: "Invalid user_id format (alphanumeric, hyphens, underscores; max 64 chars)".into(),
-                })));
-            }
-            id
+    // A guest who signs up keeps its id, if it proves the id is its own.
+    // (M2): validate format.
+    let chosen = req.user_id.filter(|id| !id.trim().is_empty());
+    if let Some(id) = &chosen {
+        if !is_valid_user_id(id) {
+            return Err((StatusCode::BAD_REQUEST, Json(ErrorResponse {
+                error: "Invalid user_id format (alphanumeric, hyphens, underscores; max 64 chars)".into(),
+            })));
         }
-        None => generate_user_id(),
-    };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
+    }
+    let user_id = chosen.clone().unwrap_or_else(generate_user_id);
+    let now = unix_now();
 
-    // Insert user (the PRIMARY KEY constraint on `id` also prevents collisions
-    // when a client supplies an existing user_id)
+    // Insert user (the PRIMARY KEY constraint on `id` also prevents collisions)
     {
         let db = state.db.lock().unwrap();
+        if chosen.is_some() {
+            let own = guests::verify(&db, &user_id, req.guest_secret.as_deref())
+                .map_err(|_| db_error())?;
+            if !own {
+                return Err(conflict(NOT_YOUR_GUEST_ID));
+            }
+        }
         db.execute(
             "INSERT INTO users (id, username, password_hash, created_at) VALUES (?1, ?2, ?3, ?4)",
             (&user_id, &username, &hash, &now),
@@ -320,6 +350,9 @@ async fn register(
                 }))
             }
         })?;
+        if chosen.is_some() {
+            guests::remove(&db, &user_id).map_err(|_| db_error())?;
+        }
     }
 
     let token = state.issue_token(&user_id);
@@ -330,6 +363,7 @@ async fn register(
         token,
         user_id,
         username,
+        guest_secret: None,
     }))
 }
 
@@ -439,13 +473,16 @@ async fn login(
         token,
         user_id,
         username,
+        guest_secret: None,
     }))
 }
 
 #[derive(Deserialize)]
 pub struct GuestRequest {
     name: Option<String>,
+    /// A guest id issued earlier, with the `guest_secret` that came with it.
     user_id: Option<String>,
+    guest_secret: Option<String>,
 }
 
 /// Issue a guest token (anonymous access, with IP rate limiting — M6).
@@ -479,36 +516,6 @@ async fn guest(
             error: "Invalid JSON".into(),
         })))?;
 
-    // Use client-provided user_id if present (preserves frontend identity for scope matching).
-    // Security (C3): reject registered IDs. (M2): validate format.
-    let user_id = match req.user_id.filter(|id| !id.trim().is_empty()) {
-        Some(id) => {
-            if !is_valid_user_id(&id) {
-                return Err((StatusCode::BAD_REQUEST, Json(ErrorResponse {
-                    error: "Invalid user_id format".into(),
-                })));
-            }
-            id
-        }
-        None => generate_user_id(),
-    };
-
-    // Reject if this user_id belongs to a registered user
-    {
-        let db = state.db.lock().unwrap();
-        let mut stmt = db
-            .prepare("SELECT 1 FROM users WHERE id = ?1")
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse {
-                error: "Database error".into(),
-            })))?;
-        let id_taken = stmt.exists([&user_id]).unwrap_or(false);
-        if id_taken {
-            return Err((StatusCode::CONFLICT, Json(ErrorResponse {
-                error: "This identity belongs to a registered user. Please sign in.".into(),
-            })));
-        }
-    }
-
     // Check if requested name conflicts with a registered username
     if let Some(ref name) = req.name {
         let name_lower = name.trim().to_lowercase();
@@ -516,22 +523,54 @@ async fn guest(
             let db = state.db.lock().unwrap();
             let mut stmt = db
                 .prepare("SELECT 1 FROM users WHERE LOWER(username) = ?1")
-                .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse {
-                    error: "Database error".into(),
-                })))?;
+                .map_err(|_| db_error())?;
             stmt.exists([&name_lower]).unwrap_or(false)
         };
         if taken {
-            return Err((StatusCode::CONFLICT, Json(ErrorResponse {
-                error: "That name belongs to a registered user. Sign in or pick a different name.".into(),
-            })));
+            return Err(conflict(
+                "That name belongs to a registered user. Sign in or pick a different name.",
+            ));
         }
     }
+
+    // A returning guest names its id and proves it with the secret it was
+    // issued; anyone else gets a new id. (M2): validate format.
+    let now = unix_now();
+    let (user_id, guest_secret) = match req.user_id.filter(|id| !id.trim().is_empty()) {
+        Some(id) => {
+            if !is_valid_user_id(&id) {
+                return Err((StatusCode::BAD_REQUEST, Json(ErrorResponse {
+                    error: "Invalid user_id format".into(),
+                })));
+            }
+            let db = state.db.lock().unwrap();
+            let registered = db
+                .prepare("SELECT 1 FROM users WHERE id = ?1")
+                .and_then(|mut stmt| stmt.exists([&id]))
+                .map_err(|_| db_error())?;
+            if registered {
+                return Err(conflict(
+                    "This identity belongs to a registered user. Please sign in.",
+                ));
+            }
+            if !guests::verify(&db, &id, req.guest_secret.as_deref()).map_err(|_| db_error())? {
+                return Err(conflict(NOT_YOUR_GUEST_ID));
+            }
+            guests::touch(&db, &id, now).map_err(|_| db_error())?;
+            (id, None)
+        }
+        None => {
+            let id = generate_user_id();
+            let db = state.db.lock().unwrap();
+            let secret = guests::create(&db, &id, now).map_err(|_| db_error())?;
+            (id, Some(secret))
+        }
+    };
 
     let guest_name = req.name
         .filter(|n| !n.trim().is_empty())
         .map(|n| n.trim().to_string())
-        .unwrap_or_else(|| format!("guest-{}", &user_id[user_id.len()-6..]));
+        .unwrap_or_else(|| format!("guest-{}", &user_id[user_id.len().saturating_sub(6)..]));
 
     let token = state.issue_token(&user_id);
 
@@ -541,6 +580,7 @@ async fn guest(
         token,
         user_id,
         username: guest_name,
+        guest_secret,
     }))
 }
 
