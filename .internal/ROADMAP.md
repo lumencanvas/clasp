@@ -10,6 +10,8 @@ Updated 2026-12-11. One list of what is left, in the order it is planned. Detail
 
 ## 0. Before any release (2026-12-11 audit)
 
+The second audit pass the same day added auth-server, E2E, Bridge app, deployment and cluster findings; they are workstreams S, R and C in `PLAN-2026-12-11.md`.
+
 In this order. Each fix gets a test that fails on the old code, and a release note in section 3.
 
 A. Visibility (about 2 days):
@@ -43,7 +45,9 @@ Local baseline 2026-12-11 (release relay, open mode, loopback, Apple M-series, n
 5. Compact session ids (strings today) and fewer allocations per match (segment `Vec`, `HashSet`, result `Vec`), if the profile shows them.
 6. Fewer tasks per connection (reader, writer and session today), if the profile shows memory there.
 7. Cluster: state-sync makes every pod scan its state per request. Partitioned state ownership needs a design first.
-Low value: indexed coalescing (the queue is capped at 256 entries).
+Correction after profiling (2026-12-11): the coalescing scan in the outbound queue is the largest single cost when subscribers fall behind (33% of CPU), so indexed coalescing comes first.
+
+The full plan (security, robustness, measurement, efficiency, protocol, cluster, proof, with gates and estimates) is `PLAN-2026-12-11.md`.
 
 ## 5. Protocol ideas (designs first, behind HELLO feature bits like `notfound`)
 
