@@ -27,7 +27,9 @@ COPY src ./src
 # Strip [patch.crates-io] section (only used for local dev, not Docker builds)
 RUN sed -i '/^\[patch\.crates-io\]/,$d' Cargo.toml
 
-# Build the relay binary with all protocol support
+# Build the relay binary with all protocol support. Not --locked: the
+# committed Cargo.lock resolves the clasp crates through the path patch
+# stripped above. The root Dockerfile builds from the checkout, locked.
 RUN cargo build --release --features full
 
 # Runtime image

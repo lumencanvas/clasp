@@ -51,7 +51,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Build
-        run: cargo build --workspace
+        run: cargo build --locked --workspace
+
+      - name: Relay lockfile is current
+        run: cargo metadata --locked --format-version 1 --manifest-path deploy/relay/Cargo.toml > /dev/null
 
       - name: Run unit tests
         run: cargo test --workspace --lib
@@ -209,7 +212,7 @@ jobs:
 
       - name: Run benchmarks
         run: |
-          cargo build --release -p clasp-e2e
+          cargo build --locked --release -p clasp-e2e
           cargo run --release -p clasp-e2e --bin latency-benchmarks 2>&1 | tee benchmark-results.txt
 
       - name: Check for regression
@@ -345,7 +348,7 @@ jobs:
             ${{ runner.os }}-cargo-release-
 
       - name: Build Rust binaries
-        run: cargo build --release -p clasp-service -p clasp-router-server
+        run: cargo build --locked --release -p clasp-service -p clasp-router-server
 
       - name: Install dependencies
         working-directory: apps/bridge

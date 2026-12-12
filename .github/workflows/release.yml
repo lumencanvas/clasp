@@ -58,8 +58,8 @@ jobs:
 
       - name: Build
         run: |
-          cargo build --release --target ${{ matrix.target }} -p clasp-service
-          cargo build --release --target ${{ matrix.target }} -p clasp-cli
+          cargo build --locked --release --target ${{ matrix.target }} -p clasp-service
+          cargo build --locked --release --target ${{ matrix.target }} -p clasp-cli
 
       - name: Package binaries
         shell: bash
@@ -113,8 +113,8 @@ jobs:
 
       - name: Build Rust binaries
         run: |
-          cargo build --release -p clasp-service
-          cargo build --release -p clasp-router-server
+          cargo build --locked --release -p clasp-service
+          cargo build --locked --release -p clasp-router-server
 
       - name: Install dependencies
         working-directory: apps/bridge

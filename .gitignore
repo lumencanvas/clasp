@@ -1,7 +1,11 @@
 # Rust
 **/target/
 **/*.rs.bk
+# Lockfiles of the workspace and the relay are committed (release builds
+# use --locked); those of fuzz targets, lenses and test fixtures are not.
 Cargo.lock
+!/Cargo.lock
+!/deploy/relay/Cargo.lock
 
 # WASM build output
 /pkg/
