@@ -1,15 +1,17 @@
-//! Subscription management — segment-level trie for O(k) pattern matching
+//! Subscription management: a segment-level trie.
 //!
-//! Replaces the previous prefix-based DashMap approach (O(n) per prefix bucket)
-//! with a trie where each node represents a path segment. Wildcards (`*`) and
-//! globstars (`**`) are dedicated child branches, giving O(k) lookup where
-//! k = number of address segments (typically 3-5).
+//! Each node is a path segment; `*` (and partial wildcards such as
+//! `zone5*`) and `**` are dedicated child branches. Matching runs the trie
+//! as an automaton (`matching`), so its cost is the address's segments
+//! times the active branches, whatever the `**` count.
 
 use clasp_core::{address::Pattern, SignalType, SubscribeOptions};
 use parking_lot::RwLock;
 use std::collections::{HashMap, HashSet};
 
 use crate::SessionId;
+
+mod matching;
 
 /// A subscription entry
 #[derive(Debug, Clone)]
@@ -174,103 +176,6 @@ impl TrieNode {
             }
         }
     }
-
-    /// Remove all entries belonging to a session (full tree walk).
-    fn remove_session(&mut self, session_id: &str) {
-        self.subscribers.retain(|e| e.session_id != session_id);
-
-        for child in self.children.values_mut() {
-            child.remove_session(session_id);
-        }
-        self.children.retain(|_, c| !c.is_empty());
-
-        if let Some(ref mut wc) = self.wildcard {
-            wc.remove_session(session_id);
-            if wc.is_empty() {
-                self.wildcard = None;
-            }
-        }
-
-        if let Some(ref mut gs) = self.globstar {
-            gs.remove_session(session_id);
-            if gs.is_empty() {
-                self.globstar = None;
-            }
-        }
-    }
-
-    /// Collect all matching subscribers for the given address segments.
-    fn find_matches(
-        &self,
-        segments: &[&str],
-        idx: usize,
-        signal_type: Option<SignalType>,
-        address: &str,
-        results: &mut HashSet<SessionId>,
-    ) {
-        // --- globstar child: `**` matches zero or more segments in the
-        // middle of a pattern and one or more at its end, as `glob_match`
-        // does (`/a/**` matches `/a/b`, not `/a`; `/a/**/c` matches `/a/c`) ---
-        if let Some(ref gs) = self.globstar {
-            for i in idx..=segments.len() {
-                if i == segments.len() {
-                    if i > idx {
-                        // `**` consumed all remaining segments, at least one
-                        collect_filtered(&gs.subscribers, signal_type, address, results);
-                        // Follow nested globstars (handles `/**/**` patterns)
-                        collect_zero_remaining(gs, signal_type, address, results);
-                    }
-                } else {
-                    // Try the globstar node's literal children at position i
-                    if let Some(child) = gs.children.get(segments[i]) {
-                        child.find_matches(segments, i + 1, signal_type, address, results);
-                    }
-                    // Try the globstar node's wildcard child at position i
-                    if let Some(ref wc) = gs.wildcard {
-                        wc.find_matches(segments, i + 1, signal_type, address, results);
-                    }
-                    // Try nested globstar (handles `/**/a/**/b` patterns)
-                    if let Some(ref nested_gs) = gs.globstar {
-                        // Only recurse into nested globstar for positions beyond idx
-                        // to avoid re-checking the same start position
-                        nested_gs.find_matches(segments, i, signal_type, address, results);
-                    }
-                }
-            }
-        }
-
-        // --- base case: consumed all segments ---
-        if idx >= segments.len() {
-            collect_filtered(&self.subscribers, signal_type, address, results);
-            return;
-        }
-
-        let seg = segments[idx];
-
-        // --- literal match ---
-        if let Some(child) = self.children.get(seg) {
-            child.find_matches(segments, idx + 1, signal_type, address, results);
-        }
-
-        // --- single-segment wildcard (`*`) match ---
-        if let Some(ref wc) = self.wildcard {
-            wc.find_matches(segments, idx + 1, signal_type, address, results);
-        }
-    }
-}
-
-/// Collect subscribers from a node and all its nested globstar children,
-/// representing `**` matching zero remaining segments.
-fn collect_zero_remaining(
-    node: &TrieNode,
-    signal_type: Option<SignalType>,
-    address: &str,
-    results: &mut HashSet<SessionId>,
-) {
-    if let Some(ref gs) = node.globstar {
-        collect_filtered(&gs.subscribers, signal_type, address, results);
-        collect_zero_remaining(gs, signal_type, address, results);
-    }
 }
 
 /// Add matching subscribers to the result set, applying signal-type and
@@ -305,6 +210,31 @@ struct TrieInner {
     root: TrieNode,
     /// Full subscription data for `remove()` return value and `len()`
     subscriptions: HashMap<(SessionId, u32), Subscription>,
+    /// Subscription ids by session, so a session's removal visits only its
+    /// own subscriptions.
+    by_session: HashMap<SessionId, HashSet<u32>>,
+}
+
+impl TrieInner {
+    /// Remove one subscription from the map, the index and the trie.
+    fn take(&mut self, session_id: &SessionId, id: u32) -> Option<Subscription> {
+        let sub = self.subscriptions.remove(&(session_id.clone(), id))?;
+        if let Some(ids) = self.by_session.get_mut(session_id) {
+            ids.remove(&id);
+            if ids.is_empty() {
+                self.by_session.remove(session_id);
+            }
+        }
+        let segments: Vec<&str> = sub
+            .pattern
+            .address()
+            .segments()
+            .iter()
+            .map(String::as_str)
+            .collect();
+        self.root.remove(&segments, session_id, id);
+        Some(sub)
+    }
 }
 
 /// Manages all subscriptions using a segment-level trie.
@@ -318,6 +248,7 @@ impl SubscriptionManager {
             inner: RwLock::new(TrieInner {
                 root: TrieNode::default(),
                 subscriptions: HashMap::new(),
+                by_session: HashMap::new(),
             }),
         }
     }
@@ -349,33 +280,25 @@ impl SubscriptionManager {
             },
         };
 
-        let key = (sub.session_id.clone(), sub.id);
         let mut inner = self.inner.write();
         // Evict any prior subscription under the same (session, id): remove its
         // trie entry so the old pattern no longer matches, and hand it back.
-        let displaced = inner.subscriptions.remove(&key);
-        if let Some(ref old) = displaced {
-            let old_segments: Vec<String> = old.pattern.address().segments().to_vec();
-            let old_refs: Vec<&str> = old_segments.iter().map(|s| s.as_str()).collect();
-            inner.root.remove(&old_refs, &sub.session_id, sub.id);
-        }
+        let displaced = inner.take(&sub.session_id, sub.id);
         inner.root.insert(&segments, entry);
-        inner.subscriptions.insert(key, sub);
+        inner
+            .by_session
+            .entry(sub.session_id.clone())
+            .or_default()
+            .insert(sub.id);
+        inner
+            .subscriptions
+            .insert((sub.session_id.clone(), sub.id), sub);
         displaced
     }
 
     /// Remove a subscription
     pub fn remove(&self, session_id: &SessionId, id: u32) -> Option<Subscription> {
-        let mut inner = self.inner.write();
-        let key = (session_id.clone(), id);
-        if let Some(sub) = inner.subscriptions.remove(&key) {
-            let pattern_segments: Vec<String> = sub.pattern.address().segments().to_vec();
-            let segments: Vec<&str> = pattern_segments.iter().map(|s| s.as_str()).collect();
-            inner.root.remove(&segments, session_id, id);
-            Some(sub)
-        } else {
-            None
-        }
+        self.inner.write().take(session_id, id)
     }
 
     /// Remove all subscriptions for a session, returning their patterns.
@@ -385,15 +308,11 @@ impl SubscriptionManager {
     /// not). Interest is released per session by `BusInterest::remove_session`.
     pub fn remove_session(&self, session_id: &SessionId) -> Vec<String> {
         let mut inner = self.inner.write();
-        let patterns: Vec<String> = inner
-            .subscriptions
-            .iter()
-            .filter(|((sid, _), _)| sid == session_id)
-            .map(|(_, sub)| sub.pattern.address().as_str().to_string())
-            .collect();
-        inner.subscriptions.retain(|k, _| k.0 != *session_id);
-        inner.root.remove_session(session_id);
-        patterns
+        let ids = inner.by_session.remove(session_id).unwrap_or_default();
+        ids.into_iter()
+            .filter_map(|id| inner.take(session_id, id))
+            .map(|sub| sub.pattern.address().as_str().to_string())
+            .collect()
     }
 
     /// Find all sessions subscribed to an address
@@ -422,9 +341,7 @@ impl SubscriptionManager {
 
         let mut results = HashSet::new();
         let inner = self.inner.read();
-        inner
-            .root
-            .find_matches(&segments, 0, signal_type, address, &mut results);
+        matching::find_matches(&inner.root, &segments, signal_type, address, &mut results);
 
         results.into_iter().collect()
     }
@@ -446,5 +363,9 @@ impl Default for SubscriptionManager {
     }
 }
 
+#[cfg(test)]
+mod cost_tests;
+#[cfg(test)]
+mod reference_tests;
 #[cfg(test)]
 mod tests;

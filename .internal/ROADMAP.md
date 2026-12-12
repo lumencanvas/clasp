@@ -22,7 +22,7 @@ A. Visibility (about 2 days):
 
 B. Resource limits (2 to 3 days):
 1. DONE 2026-12-12 (PLAN R1): Cap address and pattern length and segment count at decode.
-2. Replace the subscription trie's backtracking match with one that cannot go exponential on nested `**` (same approach as `glob_match`), with a timing test.
+2. DONE 2026-12-12 (PLAN R2): Replace the subscription trie's backtracking match with one that cannot go exponential on nested `**` (same approach as `glob_match`), with a timing test.
 3. Move the WebSocket peek and upgrade out of the accept loop, with a handshake timeout. Measured locally: 200 concurrent connects already get connection resets from the 128-entry listen backlog, so this also matters for reconnect storms.
 4. Byte-bounded reply queue that disconnects when full; write timeout.
 5. Rendezvous off by default. Rate limit on in open mode. BUNDLE counts its operations.
@@ -152,6 +152,7 @@ Behavior changes to put in the release notes:
 - Bridge app: in-range npm updates for packages with advisories (vue 3.5.47 among them).
 - CI: a relay job lints the shipped relay (`--features full`) and runs its suite through the egress oracle. A nightly fuzz workflow runs libFuzzer on the codec (frame decode, message decode, and a new round-trip target: whatever decodes must encode and decode to the same message) and long seeded runs of the router's egress test that also fail on a panic in any router task.
 - Address limits (PLAN R1): an address or pattern sent to a router is at most 1024 bytes, 64 segments and 8 `**`. Checked once in `clasp-core` when a message is decoded (every CLASP transport, binary and MessagePack) and by the MQTT and OSC adapters. Over a limit: ERROR 200, the session stays; MQTT gets a SUBACK failure or a dropped PUBLISH, OSC a dropped message. Messages a router sends are not checked. Breaking for anyone who used longer addresses.
+- Subscription matching (PLAN R2): the trie is matched as an automaton (a deduplicated set of active states per segment) instead of by backtracking. Before, one subscription with nested `**` and one long SET could stall the router: 8 `**` against 64 segments did not finish 100 lookups in 2 s; now about 1 ms each in a debug build. Removing a session's subscriptions uses a per-session index instead of scanning every subscription and walking the trie (20,000 sessions: over 3 s before, now well under 1 s). Delivery is unchanged, checked against `glob_match` on 400,000 random cases.
 - CI and release: every GitHub Action is pinned to a commit SHA. Release and CI install the Bridge app's packages with `npm ci`. A release publishes SHA256SUMS of its files with a keyless cosign signature (SHA256SUMS.sigstore.json) and signs the relay image. The demo deploy checks the droplet's SSH host key and fails without the `DROPLET_SSH_FINGERPRINT` secret.
 
 - Security: in authenticated mode, the SNAPSHOT sent right after WELCOME held every param on the router, whatever the token's scopes (a `read:/public/**` token got `/secret/**` values at connect). It now holds only what a read or admin scope covers, the rule SUBSCRIBE uses. Present in 4.5 and earlier; every authenticated relay, including the demo relay, leaks until upgraded. A write-only token no longer gets values at connect, and no longer gets them from GET either (see the visibility note).

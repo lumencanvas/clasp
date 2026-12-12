@@ -33,7 +33,7 @@ const MEMBERS: [&str; 3] = [
 /// Steps between membership changes.
 const MEMBERSHIP_EVERY: u64 = 100;
 
-const PATTERNS: [&str; 11] = [
+const PATTERNS: [&str; 15] = [
     "/**",
     "/pub/**",
     "/hidden/**",
@@ -45,6 +45,11 @@ const PATTERNS: [&str; 11] = [
     "/redact/**",
     "/*/meta",
     "/clasp/**",
+    // Nested and leading `**`, as the matcher must handle them.
+    "/**/meta",
+    "/**/**/msg",
+    "/room/**/**",
+    "/**/own/**/note",
 ];
 
 fn value(rng: &mut Rng, n: u64) -> Value {
