@@ -25,7 +25,7 @@ Reference for the `RouterConfig` struct and `Router` type used when embedding a 
 | `max_messages_per_second` | `u32` | `1000` | Sustained operations per second per session, enforced when `rate_limiting_enabled` is set. A BUNDLE counts each message it carries; MQTT and OSC clients are held to it too. Past it messages are dropped and the client gets one ERROR 429 |
 | `rate_limit_burst` | `u32` | `0` | Operations a session may send at once above the sustained rate. `0` means twice the rate |
 | `rate_limiting_enabled` | `bool` | `true` | Enforce `max_messages_per_second` |
-| `state_config` | `RouterStateConfig` | 10,000 params, 1 hour TTL, LRU eviction; 10,000 signals, 1 hour TTL | Limits of the parameter and signal stores |
+| `state_config` | `RouterStateConfig` | 10,000 params, 128 MiB of params, 1 hour TTL, LRU eviction from the largest namespace; 10,000 signals, 1 hour TTL | Limits of the parameter and signal stores |
 
 The `clasp-relay` binary sets its own values from its flags (for example `--max-sessions` defaults to 1000 there, and `--rate-limit` and `--rate-burst` set the rate limit).
 

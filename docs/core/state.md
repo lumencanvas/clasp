@@ -139,7 +139,10 @@ Params expire after a configurable Time-To-Live (TTL) based on their `last_acces
 |------|-------------|---------|
 | `--param-ttl <seconds>` | Set param TTL | 3600 (1 hour) |
 | `--no-ttl` | Disable TTL expiration entirely | - |
-| `--max-params <count>` | Maximum number of params in the store | 10,000 |
+| `--max-params <count>` | Maximum number of params in the store (`0` = no limit) | 100,000 |
+| `--max-state-bytes <size>` | Maximum bytes the params hold, an estimate of their memory (`0` = no limit; `K`, `M`, `G` suffixes) | 256M |
+
+These are the relay's flags and defaults. A router embedded in your own code takes the same limits from `StateStoreConfig` (`max_params`, `max_bytes`); its defaults are 10,000 params and 128 MiB.
 
 ### Per-Message TTL
 
@@ -175,15 +178,15 @@ await client.set('/session/cursor', {'x': 100, 'y': 200}, ttl=30)
 await client.set('/alerts/temp-warning', 'high', ttl=60, ttl_mode='absolute')
 ```
 
-When the store reaches `max-params`, the router evicts entries based on the configured strategy:
+When a write would take the store past either limit, the router evicts params to make room. It evicts from the namespace (the address's first segment, `/chat` for `/chat/room/1`) holding the most bytes, so a client writing many or large values to its own namespace evicts its own params before anyone else's. Within that namespace the configured strategy picks the param:
 
 | Strategy | Behavior |
 |----------|----------|
 | LRU (default) | Evict the least recently accessed param |
 | OldestFirst | Evict the param with the oldest creation timestamp |
-| RejectNew | Reject new params, return an `AtCapacity` error |
+| RejectNew | Evict nothing; refuse the write with an `AtCapacity` error |
 
-Updating or reading an existing param always succeeds regardless of capacity -- eviction only applies when creating new params.
+The param being written is never evicted to make room for itself. A single value larger than the byte limit is refused. Reading never evicts. The store is split into 16 shards by address and each holds a sixteenth of each limit, so the namespace rule applies within a shard.
 
 ## Persistence
 

@@ -97,12 +97,16 @@ pub struct InMemoryStateBackend {
 }
 
 impl InMemoryStateBackend {
-    /// Create a sharded store, dividing the capacity limit across shards so the
-    /// aggregate limit is preserved rather than multiplied by the shard count.
+    /// Create a sharded store, dividing the capacity limits across shards so
+    /// the aggregate limits are preserved rather than multiplied by the shard
+    /// count. Eviction and the namespace accounting are per shard.
     pub fn new(config: StateStoreConfig) -> Self {
         let per_shard = StateStoreConfig {
             max_params: config
                 .max_params
+                .map(|m| m.div_ceil(STATE_SHARD_COUNT).max(1)),
+            max_bytes: config
+                .max_bytes
                 .map(|m| m.div_ceil(STATE_SHARD_COUNT).max(1)),
             ..config
         };

@@ -103,6 +103,8 @@ Requires: `--features journal`
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--max-params` | `100000` | Most params held; `0` for no limit. Past it, a param is evicted from the namespace (first address segment) holding the most bytes, least recently used first. Applies with `--no-ttl` too. |
+| `--max-state-bytes` | `256M` | Most bytes the params hold, as an estimate of their memory; `0` for no limit. A number of bytes or a size with a `K`, `M` or `G` suffix. Eviction as for `--max-params`; a single value larger than this is refused. |
 | `--state-backend` | `memory` | Parameter state backend: `memory` or `defra`. `defra` stores parameter state durably in DefraDB at `--defra-url` (default `http://localhost:9181`), so every relay pointed at the same DefraDB shares one parameter store. Requires `--features defra-state`. |
 
 ## Cluster

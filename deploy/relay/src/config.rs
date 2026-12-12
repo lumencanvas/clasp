@@ -17,10 +17,12 @@ mod auth_args;
 mod journal_args;
 mod listener_args;
 mod rate;
+mod state_args;
 pub use auth_args::AuthArgs;
 pub use journal_args::JournalRetentionArgs;
 pub use listener_args::ListenerArgs;
 pub use rate::RateArgs;
+pub use state_args::StateLimitArgs;
 
 #[cfg(feature = "rendezvous")]
 pub use clasp_discovery::rendezvous::{RendezvousConfig, RendezvousServer};
@@ -176,6 +178,9 @@ pub struct Cli {
     /// `defra-state` feature.
     #[arg(long = "state-backend", default_value = "memory")]
     pub state_backend: String,
+
+    #[command(flatten)]
+    pub state_limits: StateLimitArgs,
 
     // -- Cluster --
 
@@ -480,6 +485,7 @@ pub struct RelayConfig {
     pub defra_url: Option<String>,
     /// Parameter state backend: `memory` or `defra`.
     pub state_backend: String,
+    pub state_limits: StateLimitArgs,
 
     // -- Cluster --
     /// Operator-chosen pod name. `None` generates one. Either way the id in
@@ -599,6 +605,7 @@ impl Default for RelayConfig {
             journal_retention: JournalRetentionArgs::default(),
             defra_url: None,
             state_backend: "memory".into(),
+            state_limits: StateLimitArgs::default(),
             pod_id: None,
             nats_url: None,
             nats_user: None,
@@ -686,6 +693,7 @@ impl From<Cli> for RelayConfig {
             journal_retention: cli.journal_retention,
             defra_url: cli.defra_url,
             state_backend: cli.state_backend,
+            state_limits: cli.state_limits,
             pod_id: cli.pod_id,
             nats_url: cli.nats_url,
             nats_user: cli.nats_user,

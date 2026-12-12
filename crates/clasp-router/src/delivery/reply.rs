@@ -215,5 +215,5 @@ fn encode_split(params: Vec<ParamValue>, frames: &mut Vec<Bytes>) {
 fn param_bytes(param: &ParamValue) -> usize {
     32 + param.address.len()
         + param.writer.as_ref().map_or(0, String::len)
-        + crate::value_size::value_bytes(&param.value)
+        + param.value.approx_bytes()
 }

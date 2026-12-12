@@ -7,6 +7,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod usage;
+use usage::{param_bytes, Usage};
+
 /// Eviction strategy when the state store reaches capacity
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EvictionStrategy {
@@ -24,6 +27,10 @@ pub enum EvictionStrategy {
 pub struct StateStoreConfig {
     /// Maximum number of parameters (None = unlimited)
     pub max_params: Option<usize>,
+    /// Maximum bytes the parameters hold, as an estimate of their memory
+    /// (None = unlimited). Eviction takes from the namespace (first address
+    /// segment) holding the most bytes first.
+    pub max_bytes: Option<usize>,
     /// Time-to-live for parameters without access (None = never expire)
     pub param_ttl: Option<Duration>,
     /// Strategy for eviction when at capacity
@@ -34,6 +41,7 @@ impl Default for StateStoreConfig {
     fn default() -> Self {
         Self {
             max_params: Some(10_000),
+            max_bytes: Some(128 * 1024 * 1024),
             param_ttl: Some(Duration::from_secs(3600)), // 1 hour
             eviction: EvictionStrategy::Lru,
         }
@@ -45,6 +53,7 @@ impl StateStoreConfig {
     pub fn unlimited() -> Self {
         Self {
             max_params: None,
+            max_bytes: None,
             param_ttl: None,
             eviction: EvictionStrategy::Lru,
         }
@@ -54,6 +63,7 @@ impl StateStoreConfig {
     pub fn with_limits(max_params: usize, ttl_secs: u64) -> Self {
         Self {
             max_params: Some(max_params),
+            max_bytes: None,
             param_ttl: Some(Duration::from_secs(ttl_secs)),
             eviction: EvictionStrategy::Lru,
         }
@@ -509,6 +519,7 @@ pub struct StateStore {
     config: StateStoreConfig,
     /// Cluster revision mode. `None` (the default) mints 1, 2, 3 ...
     cluster: Option<ClusterRevisions>,
+    usage: Usage,
 }
 
 impl Default for StateStore {
@@ -517,6 +528,7 @@ impl Default for StateStore {
             params: HashMap::new(),
             config: StateStoreConfig::unlimited(), // Backwards compatible default
             cluster: None,
+            usage: Usage::default(),
         }
     }
 }
@@ -533,6 +545,7 @@ impl StateStore {
             params: HashMap::new(),
             config,
             cluster: None,
+            usage: Usage::default(),
         }
     }
 
@@ -590,8 +603,17 @@ impl StateStore {
         unlock: bool,
         ttl: Option<Ttl>,
     ) -> Result<u64, UpdateError> {
-        if let Some(param) = self.params.get_mut(address) {
-            param.try_update_local(
+        if let Some(param) = self.params.get(address) {
+            let held = param_bytes(address, param);
+            let size = (held + value.approx_bytes()).saturating_sub(param.value.approx_bytes());
+            if size > held {
+                self.make_room(address, Some(held), size)?;
+            }
+            let param = self
+                .params
+                .get_mut(address)
+                .expect("make_room never evicts the param it makes room for");
+            let result = param.try_update_local(
                 value,
                 writer,
                 revision,
@@ -599,33 +621,21 @@ impl StateStore {
                 unlock,
                 ttl,
                 self.cluster.as_ref(),
-            )
+            );
+            let after = param_bytes(address, param);
+            self.usage.resize(address, held, after);
+            result
         } else {
-            // Check capacity before creating new param
-            if let Some(max) = self.config.max_params {
-                if self.params.len() >= max {
-                    match self.config.eviction {
-                        EvictionStrategy::RejectNew => {
-                            return Err(UpdateError::AtCapacity);
-                        }
-                        EvictionStrategy::Lru => {
-                            self.evict_lru();
-                        }
-                        EvictionStrategy::OldestFirst => {
-                            self.evict_oldest();
-                        }
-                    }
-                }
-            }
-
-            // Create new param
             let mut param = ParamState::new_local(value, writer.to_string(), self.cluster.as_ref());
             if lock {
                 param.lock_holder = Some(writer.to_string());
             }
             param.ttl = ttl;
+            let size = param_bytes(address, &param);
+            self.make_room(address, None, size)?;
             let rev = param.revision;
             self.params.insert(address.to_string(), param);
+            self.usage.add(address, size);
             Ok(rev)
         }
     }
@@ -649,49 +659,33 @@ impl StateStore {
         if !remote_revision_acceptable(revision) {
             return false;
         }
-        if let Some(param) = self.params.get_mut(address) {
-            param.apply_remote(value, revision, origin, writer, ttl)
-        } else {
-            // Mirror set()'s capacity and eviction handling for new params.
-            if let Some(max) = self.config.max_params {
-                if self.params.len() >= max {
-                    match self.config.eviction {
-                        EvictionStrategy::RejectNew => return false,
-                        EvictionStrategy::Lru => self.evict_lru(),
-                        EvictionStrategy::OldestFirst => self.evict_oldest(),
-                    }
-                }
+        if let Some(param) = self.params.get(address) {
+            let held = param_bytes(address, param);
+            let size = (held + value.approx_bytes()).saturating_sub(param.value.approx_bytes());
+            if size > held && self.make_room(address, Some(held), size).is_err() {
+                return false;
             }
+            let param = self
+                .params
+                .get_mut(address)
+                .expect("make_room never evicts the param it makes room for");
+            let changed = param.apply_remote(value, revision, origin, writer, ttl);
+            let after = param_bytes(address, param);
+            self.usage.resize(address, held, after);
+            changed
+        } else {
+            // The same capacity and eviction handling as set() for new params.
             let mut param = ParamState::new(value, writer.to_string());
             param.revision = revision;
             param.origin = origin.map(str::to_string);
             param.ttl = ttl;
+            let size = param_bytes(address, &param);
+            if self.make_room(address, None, size).is_err() {
+                return false;
+            }
             self.params.insert(address.to_string(), param);
+            self.usage.add(address, size);
             true
-        }
-    }
-
-    /// Evict the least recently accessed param
-    fn evict_lru(&mut self) {
-        if let Some(oldest_key) = self
-            .params
-            .iter()
-            .min_by_key(|(_, v)| v.last_accessed)
-            .map(|(k, _)| k.clone())
-        {
-            self.params.remove(&oldest_key);
-        }
-    }
-
-    /// Evict the oldest param by creation time (lowest revision is oldest)
-    fn evict_oldest(&mut self) {
-        if let Some(oldest_key) = self
-            .params
-            .iter()
-            .min_by_key(|(_, v)| v.timestamp)
-            .map(|(k, _)| k.clone())
-        {
-            self.params.remove(&oldest_key);
         }
     }
 
@@ -702,20 +696,27 @@ impl StateStore {
         let global_ttl_micros = ttl.as_micros() as u64;
 
         let before = self.params.len();
-        self.params.retain(|_, v| match v.ttl {
-            Some(Ttl::Never) => true,
-            Some(Ttl::Sliding(secs)) => {
-                let cutoff = now.saturating_sub(secs as u64 * 1_000_000);
-                v.last_accessed >= cutoff
+        let usage = &mut self.usage;
+        self.params.retain(|address, v| {
+            let keep = match v.ttl {
+                Some(Ttl::Never) => true,
+                Some(Ttl::Sliding(secs)) => {
+                    let cutoff = now.saturating_sub(secs as u64 * 1_000_000);
+                    v.last_accessed >= cutoff
+                }
+                Some(Ttl::Absolute(secs)) => {
+                    let expires_at = v.timestamp.saturating_add(secs as u64 * 1_000_000);
+                    now < expires_at
+                }
+                None => {
+                    let cutoff = now.saturating_sub(global_ttl_micros);
+                    v.last_accessed >= cutoff
+                }
+            };
+            if !keep {
+                usage.remove(address, param_bytes(address, v));
             }
-            Some(Ttl::Absolute(secs)) => {
-                let expires_at = v.timestamp.saturating_add(secs as u64 * 1_000_000);
-                now < expires_at
-            }
-            None => {
-                let cutoff = now.saturating_sub(global_ttl_micros);
-                v.last_accessed >= cutoff
-            }
+            keep
         });
         before - self.params.len()
     }
@@ -758,12 +759,15 @@ impl StateStore {
 
     /// Remove a param
     pub fn remove(&mut self, address: &str) -> Option<ParamState> {
-        self.params.remove(address)
+        let param = self.params.remove(address)?;
+        self.usage.remove(address, param_bytes(address, &param));
+        Some(param)
     }
 
     /// Clear all params
     pub fn clear(&mut self) {
         self.params.clear();
+        self.usage.clear();
     }
 }
 
@@ -880,6 +884,7 @@ mod tests {
     fn test_state_store_capacity_reject() {
         let config = StateStoreConfig {
             max_params: Some(2),
+            max_bytes: None,
             param_ttl: None,
             eviction: EvictionStrategy::RejectNew,
         };
@@ -908,6 +913,7 @@ mod tests {
     fn test_state_store_capacity_lru_eviction() {
         let config = StateStoreConfig {
             max_params: Some(2),
+            max_bytes: None,
             param_ttl: None,
             eviction: EvictionStrategy::Lru,
         };
@@ -940,6 +946,7 @@ mod tests {
     fn test_state_store_capacity_oldest_eviction() {
         let config = StateStoreConfig {
             max_params: Some(2),
+            max_bytes: None,
             param_ttl: None,
             eviction: EvictionStrategy::OldestFirst,
         };
@@ -990,6 +997,7 @@ mod tests {
     fn test_state_store_cleanup_stale_with_config() {
         let config = StateStoreConfig {
             max_params: None,
+            max_bytes: None,
             param_ttl: Some(Duration::from_millis(5)),
             eviction: EvictionStrategy::Lru,
         };

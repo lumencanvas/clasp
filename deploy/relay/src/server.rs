@@ -62,7 +62,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     let nats_auth = nats_auth_label(&config);
 
     // Create state store configuration based on config flags
-    let state_config = if config.no_ttl {
+    let mut state_config = if config.no_ttl {
         tracing::info!("TTL disabled: parameters and signals persist indefinitely");
         RouterStateConfig::unlimited()
     } else {
@@ -84,6 +84,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         RouterStateConfig {
             param_config: clasp_core::state::StateStoreConfig {
                 max_params: Some(100_000),
+                max_bytes: None,
                 param_ttl,
                 eviction: clasp_core::state::EvictionStrategy::Lru,
             },
@@ -91,6 +92,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             max_signals: Some(100_000),
         }
     };
+    config.state_limits.apply(&mut state_config.param_config);
 
     // Determine security mode based on auth
     let auth_enabled = config.auth_port.is_some();
