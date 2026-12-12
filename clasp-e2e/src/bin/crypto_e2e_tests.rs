@@ -129,7 +129,7 @@ async fn test_encrypted_pubsub_through_router() -> TestResult {
 
     let mut bob = E2ESession::new(mk_config("bob", "/encrypted", store_b));
     bob.start().await.unwrap();
-    let bob_ann = bob.request_group_key().unwrap().unwrap();
+    let bob_ann = bob.request_group_key().await.unwrap().unwrap();
 
     // Key exchange
     let keyex = alice
@@ -149,7 +149,9 @@ async fn test_encrypted_pubsub_through_router() -> TestResult {
     }
 
     // Alice encrypts
-    let envelope = alice.encrypt("encrypted through router").unwrap();
+    let envelope = alice
+        .encrypt("/encrypted/signal", "encrypted through router")
+        .unwrap();
     let envelope_json = serde_json::to_string(&envelope).unwrap();
 
     // Connect clients to router
@@ -214,7 +216,7 @@ async fn test_encrypted_pubsub_through_router() -> TestResult {
     }
 
     // Bob decrypts the envelope
-    let decrypted = bob.decrypt(&envelope).await.unwrap();
+    let decrypted = bob.decrypt("/encrypted/signal", &envelope).await.unwrap();
     if decrypted != "encrypted through router" {
         router.stop();
         return TestResult::fail(
@@ -245,7 +247,7 @@ async fn test_key_exchange_through_router() -> TestResult {
     // Bob requests group key
     let mut bob = E2ESession::new(mk_config("bob", "/keyex-room", store_b));
     bob.start().await.unwrap();
-    let bob_ann = bob.request_group_key().unwrap().unwrap();
+    let bob_ann = bob.request_group_key().await.unwrap().unwrap();
 
     // Connect clients to router for pubkey/keyex distribution
     let alice_client = Clasp::connect_to(&router.url()).await.unwrap();
@@ -290,8 +292,10 @@ async fn test_key_exchange_through_router() -> TestResult {
     }
 
     // Verify both can encrypt/decrypt
-    let envelope = alice.encrypt("via router keyex").unwrap();
-    let decrypted = bob.decrypt(&envelope).await.unwrap();
+    let envelope = alice
+        .encrypt("/keyex-room/msg", "via router keyex")
+        .unwrap();
+    let decrypted = bob.decrypt("/keyex-room/msg", &envelope).await.unwrap();
 
     router.stop();
 
@@ -322,7 +326,7 @@ async fn test_key_rotation_through_router() -> TestResult {
 
     let mut bob = E2ESession::new(mk_config("bob", "/rotation-room", store_b));
     bob.start().await.unwrap();
-    let bob_ann = bob.request_group_key().unwrap().unwrap();
+    let bob_ann = bob.request_group_key().await.unwrap().unwrap();
     let keyex = alice
         .handle_peer_pubkey("bob", &bob_ann)
         .await
@@ -331,7 +335,9 @@ async fn test_key_rotation_through_router() -> TestResult {
     bob.handle_key_exchange(&keyex).await.unwrap();
 
     // Encrypt before rotation
-    let pre_rotation_envelope = alice.encrypt("before rotation").unwrap();
+    let pre_rotation_envelope = alice
+        .encrypt("/rotation-room/msg", "before rotation")
+        .unwrap();
 
     // Rotate key
     let rotation_msgs = alice.rotate_key().await.unwrap();
@@ -349,7 +355,9 @@ async fn test_key_rotation_through_router() -> TestResult {
     }
 
     // Old message should fail with new key
-    let old_result = bob.decrypt(&pre_rotation_envelope).await;
+    let old_result = bob
+        .decrypt("/rotation-room/msg", &pre_rotation_envelope)
+        .await;
     if old_result.is_ok() {
         router.stop();
         return TestResult::fail(
@@ -360,8 +368,13 @@ async fn test_key_rotation_through_router() -> TestResult {
     }
 
     // New message should work
-    let new_envelope = alice.encrypt("after rotation").unwrap();
-    let decrypted = bob.decrypt(&new_envelope).await.unwrap();
+    let new_envelope = alice
+        .encrypt("/rotation-room/msg", "after rotation")
+        .unwrap();
+    let decrypted = bob
+        .decrypt("/rotation-room/msg", &new_envelope)
+        .await
+        .unwrap();
 
     router.stop();
 
@@ -393,7 +406,7 @@ async fn test_multiple_encrypted_rooms() -> TestResult {
 
     let mut bob_room1 = E2ESession::new(mk_config("bob", "/room/1", store_b1));
     bob_room1.start().await.unwrap();
-    let bob_ann1 = bob_room1.request_group_key().unwrap().unwrap();
+    let bob_ann1 = bob_room1.request_group_key().await.unwrap().unwrap();
     let keyex1 = alice_room1
         .handle_peer_pubkey("bob", &bob_ann1)
         .await
@@ -411,7 +424,7 @@ async fn test_multiple_encrypted_rooms() -> TestResult {
 
     let mut carol_room2 = E2ESession::new(mk_config("carol", "/room/2", store_c2));
     carol_room2.start().await.unwrap();
-    let carol_ann = carol_room2.request_group_key().unwrap().unwrap();
+    let carol_ann = carol_room2.request_group_key().await.unwrap().unwrap();
     let keyex2 = alice_room2
         .handle_peer_pubkey("carol", &carol_ann)
         .await
@@ -422,8 +435,8 @@ async fn test_multiple_encrypted_rooms() -> TestResult {
     // Publish encrypted messages through router
     let client = Clasp::connect_to(&router.url()).await.unwrap();
 
-    let env1 = alice_room1.encrypt("room 1 secret").unwrap();
-    let env2 = alice_room2.encrypt("room 2 secret").unwrap();
+    let env1 = alice_room1.encrypt("/room/1/msg", "room 1 secret").unwrap();
+    let env2 = alice_room2.encrypt("/room/2/msg", "room 2 secret").unwrap();
 
     let _ = client
         .set(
@@ -441,21 +454,21 @@ async fn test_multiple_encrypted_rooms() -> TestResult {
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     // Bob decrypts room 1 message
-    let d1 = bob_room1.decrypt(&env1).await.unwrap();
+    let d1 = bob_room1.decrypt("/room/1/msg", &env1).await.unwrap();
     if d1 != "room 1 secret" {
         router.stop();
         return TestResult::fail(name, format!("Room 1: {d1}"), start.elapsed().as_millis());
     }
 
     // Carol decrypts room 2 message
-    let d2 = carol_room2.decrypt(&env2).await.unwrap();
+    let d2 = carol_room2.decrypt("/room/2/msg", &env2).await.unwrap();
     if d2 != "room 2 secret" {
         router.stop();
         return TestResult::fail(name, format!("Room 2: {d2}"), start.elapsed().as_millis());
     }
 
     // Bob should NOT decrypt room 2 message (different key)
-    let cross_result = bob_room1.decrypt(&env2).await;
+    let cross_result = bob_room1.decrypt("/room/2/msg", &env2).await;
     if cross_result.is_ok() {
         router.stop();
         return TestResult::fail(
