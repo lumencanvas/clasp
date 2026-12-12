@@ -88,9 +88,11 @@ clasp http [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bind` | `0.0.0.0:3000` | Bind address (host:port) |
+| `-b`, `--bind` | `127.0.0.1:3000` | Bind address (host:port). Another address than loopback needs `--token` or `--allow-unauthenticated`. |
 | `--base-path` | `/api` | Base path for API endpoints (long form only) |
-| `--cors` | `true` | Enable CORS headers |
+| `--token` | `$CLASP_HTTP_TOKEN` | Bearer token every request but health must carry |
+| `--cors-origin` | none | Browser origin allowed to call the API; repeat for more, `*` for any |
+| `--allow-unauthenticated` | off | Listen on a non-loopback address without a token |
 
 Endpoints created:
 
@@ -103,7 +105,7 @@ Endpoints created:
 | `GET` | `{base}/health` | Health check |
 
 ```bash
-clasp http --bind 0.0.0.0:3000 --base-path /api
+CLASP_HTTP_TOKEN=... clasp http --bind 0.0.0.0:3000 --base-path /api
 ```
 
 ## clasp websocket

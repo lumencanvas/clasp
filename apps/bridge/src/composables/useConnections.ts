@@ -18,7 +18,7 @@ function saveConnections() {
     id: s.id, type: s.type, protocol: s.protocol, name: s.name,
     address: s.address, routerId: s.routerId,
     bind: s.bind, port: s.port, host: s.host, topics: s.topics,
-    mode: s.mode, basePath: s.basePath, cors: s.cors,
+    mode: s.mode, basePath: s.basePath, cors: s.cors, corsOrigins: s.corsOrigins, authToken: s.authToken,
     subnet: s.subnet, universe: s.universe, serialPort: s.serialPort,
     dmxInterface: s.dmxInterface, refreshRate: s.refreshRate,
     token: s.token, namespace: s.namespace,

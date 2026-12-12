@@ -76,9 +76,12 @@ With `clasp bridge -b http`:
 
 | Flag or option | Default | Description |
 |---|---|---|
-| `-a`, `--addr` | `127.0.0.1:3000` | Address to serve on. Pass `-a 0.0.0.0:3000` to serve other machines. |
+| `-a`, `--addr` | `127.0.0.1:3000` | Address to serve on. Pass `-a 0.0.0.0:3000` to serve other machines, with a token. |
 | `-o base_path=` | `/api` | Path prefix of the endpoints |
-| `-o cors=` | `true` | Send CORS headers allowing any origin |
+| `-o token=` | none | Bearer token every request but `{base}/health` must carry (`Authorization: Bearer <token>`) |
+| `-o cors_origins=` | none | Browser origins allowed to call the bridge; `*` for any. None: no CORS headers. |
+| `-o cors=` | `true` | `false` sends no CORS headers even for listed origins |
+| `-o allow_unauthenticated=` | `false` | Serve a non-loopback address without a token |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
 | `--token` | `$CLASP_TOKEN` | Token for the router |
 
@@ -86,9 +89,14 @@ From Rust, `HttpBridgeConfig` in the `clasp-bridge` crate (`http` feature) also 
 
 ## Security
 
-The bridge does not check requests itself: anyone who can reach its port can set values under `/http/`, with the bridge's router token. `clasp bridge` listens on `127.0.0.1` unless told otherwise; the Bridge app listens on the address in its form, `0.0.0.0:3000` if none is given. Before serving other machines, put the bridge behind a proxy that authenticates, and give it a router token scoped to `/http/**`.
+Anyone who can call the bridge can set values under `/http/`, with the bridge's router token, so:
 
-CORS is on by default and allows any origin, any method and any header. A web page open in a browser on a machine that can reach the bridge can then set values through it, even when it listens on `127.0.0.1`. Turn CORS off with `-o cors=false` unless pages from other origins need to call the bridge.
+- It listens on `127.0.0.1` unless told otherwise (`clasp bridge`, `clasp http` and the Bridge app alike).
+- With a token (`-o token=`, the Bridge app's Auth Token field), every request but `{base}/health` needs `Authorization: Bearer <token>`; others get 401.
+- It refuses to start on an address other machines can reach without a token, unless `-o allow_unauthenticated=true`.
+- It sends CORS headers only for the origins in `cors_origins` (`*` for any). With none, a web page from another origin cannot call it, even when it listens on `127.0.0.1`.
+
+Give the bridge a router token scoped to `/http/**`. Until 5.0 the bridge took no token, answered CORS for any origin, and the Bridge app served `0.0.0.0:3000` whatever its form said.
 
 ## Use Cases
 
@@ -103,7 +111,7 @@ CORS is on by default and allows any origin, any method and any header. A web pa
 ## Troubleshooting
 
 **CORS errors in the browser**
-- CORS is on by default and allows any origin. If it was turned off with `-o cors=false`, turn it back on or serve the page from the bridge's origin.
+- Add the page's origin to `cors_origins` (or serve the page from the bridge's origin). With a token, the page must send `Authorization: Bearer <token>`.
 
 **404 on GET**
 - The bridge holds no value at that address yet. Check `/api/signals`, and remember paths map under `/http/`.

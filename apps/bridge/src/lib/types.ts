@@ -108,6 +108,7 @@ export interface Connection {
   // HTTP
   basePath?: string
   cors?: boolean
+  corsOrigins?: string
   // Art-Net / sACN
   subnet?: number
   universe?: number

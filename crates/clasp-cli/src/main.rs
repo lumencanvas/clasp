@@ -5,6 +5,7 @@
 mod bridge;
 mod crypto;
 mod entity;
+mod http_cmd;
 mod identity;
 mod journal;
 mod pubsub;
@@ -150,17 +151,26 @@ enum Commands {
 
     /// Start an HTTP REST API server
     Http {
-        /// Bind address
-        #[arg(short, long, default_value = "0.0.0.0:3000")]
+        /// Bind address (another address than loopback needs --token or
+        /// --allow-unauthenticated)
+        #[arg(short, long, default_value = "127.0.0.1:3000")]
         bind: String,
 
         /// Base path for API endpoints
         #[arg(long, default_value = "/api")]
         base_path: String,
 
-        /// Enable CORS
-        #[arg(long, default_value = "true")]
-        cors: bool,
+        /// Bearer token every request but health must carry
+        #[arg(long, env = "CLASP_HTTP_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+
+        /// Browser origin allowed to call the API (repeat for more; `*` for any)
+        #[arg(long = "cors-origin")]
+        cors_origins: Vec<String>,
+
+        /// Listen on a non-loopback address without a token
+        #[arg(long)]
+        allow_unauthenticated: bool,
     },
 
     /// Set a value on a CLASP router, or send an event with --event
@@ -701,7 +711,9 @@ async fn main() -> Result<()> {
         Commands::Http {
             bind,
             base_path,
-            cors,
+            token,
+            cors_origins,
+            allow_unauthenticated,
         } => {
             println!(
                 "{} Starting HTTP server on {} (base: {})",
@@ -709,7 +721,12 @@ async fn main() -> Result<()> {
                 bind,
                 base_path
             );
-            run_http_server(&bind, &base_path, cors, &mut shutdown_rx).await?;
+            let access = http_cmd::HttpAccess {
+                token,
+                cors_origins,
+                allow_unauthenticated,
+            };
+            http_cmd::run_http_server(&bind, &base_path, access, &mut shutdown_rx).await?;
         }
 
         Commands::Pub {
@@ -1216,50 +1233,6 @@ async fn run_websocket(mode: &str, url: &str, shutdown_rx: &mut mpsc::Receiver<(
     Ok(())
 }
 
-async fn run_http_server(
-    bind: &str,
-    base_path: &str,
-    cors: bool,
-    shutdown_rx: &mut mpsc::Receiver<()>,
-) -> Result<()> {
-    use clasp_bridge::{Bridge, HttpBridge, HttpBridgeConfig, HttpMode};
-
-    let config = HttpBridgeConfig {
-        mode: HttpMode::Server,
-        url: bind.to_string(),
-        base_path: base_path.to_string(),
-        cors_enabled: cors,
-        ..Default::default()
-    };
-
-    let mut bridge = HttpBridge::new(config);
-    let mut event_rx = bridge.start().await?;
-
-    println!("{} HTTP server started", "OK".green().bold());
-    println!("  Endpoints:");
-    println!("    GET  {}/signals       - List all signals", base_path);
-    println!("    GET  {}/*path         - Get signal value", base_path);
-    println!("    PUT  {}/*path         - Set signal value", base_path);
-    println!("    POST {}/*path         - Publish event", base_path);
-    println!("    GET  {}/health        - Health check", base_path);
-
-    loop {
-        tokio::select! {
-            event = event_rx.recv() => {
-                if let Some(event) = event {
-                    println!("{} {:?}", "HTTP".cyan(), event);
-                }
-            }
-            _ = shutdown_rx.recv() => {
-                bridge.stop().await?;
-                break;
-            }
-        }
-    }
-
-    Ok(())
-}
-
 // =========================================================================
 // Key management
 // =========================================================================
@@ -1683,7 +1656,7 @@ fn print_info() {
     println!("{}", "Examples:".green());
     println!("  clasp osc --port 9000            # Start OSC server");
     println!("  clasp mqtt --host broker.local   # Connect to MQTT broker");
-    println!("  clasp http --bind 0.0.0.0:3000   # Start HTTP REST API");
+    println!("  clasp http --bind 127.0.0.1:3000 # Start HTTP REST API");
     println!("  clasp websocket --mode server    # Start WebSocket server");
 }
 

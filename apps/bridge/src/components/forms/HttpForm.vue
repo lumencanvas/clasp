@@ -17,8 +17,8 @@ function update(field: string, value: any) {
       <input
         class="input"
         type="text"
-        placeholder="0.0.0.0"
-        :value="modelValue.host ?? '0.0.0.0'"
+        placeholder="127.0.0.1"
+        :value="modelValue.host ?? '127.0.0.1'"
         @input="update('host', ($event.target as HTMLInputElement).value)"
       />
     </div>
@@ -65,11 +65,22 @@ function update(field: string, value: any) {
         </label>
       </div>
       <div class="form-group">
+        <label class="form-label">Allowed Origins</label>
+        <input
+          class="input"
+          type="text"
+          placeholder="https://show.example, http://localhost:5173"
+          :value="modelValue.corsOrigins ?? ''"
+          @input="update('corsOrigins', ($event.target as HTMLInputElement).value)"
+        />
+        <div class="form-hint">Browser pages from these origins may call the API. Empty: none. * for any.</div>
+      </div>
+      <div class="form-group">
         <label class="form-label">Auth Token</label>
         <input
           class="input"
           type="password"
-          placeholder="Bearer token"
+          placeholder="Required unless the host is 127.0.0.1"
           :value="modelValue.authToken ?? ''"
           @input="update('authToken', ($event.target as HTMLInputElement).value)"
         />

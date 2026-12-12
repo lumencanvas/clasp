@@ -47,6 +47,8 @@ pub mod socketio;
 
 #[cfg(feature = "http")]
 pub mod http;
+#[cfg(feature = "http")]
+mod http_guard;
 
 pub use error::{BridgeError, Result};
 pub use factory::{create_bridge, BridgeSpec};

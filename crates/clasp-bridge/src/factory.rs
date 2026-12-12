@@ -197,13 +197,18 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
                 .string("base_path")?
                 .unwrap_or_else(|| "/api".to_string());
             let cors = options.flag("cors")?.unwrap_or(true);
+            let cors_origins = options.strings("cors_origins")?.unwrap_or_default();
+            let auth_token = options.string("token")?;
+            let allow_unauthenticated = options.flag("allow_unauthenticated")?.unwrap_or(false);
 
             let config = HttpBridgeConfig {
                 mode: HttpMode::Server,
                 url: source_addr.clone(),
                 endpoints: vec![],
                 cors_enabled: cors,
-                cors_origins: vec![],
+                cors_origins,
+                auth_token,
+                allow_unauthenticated,
                 base_path,
                 timeout_secs: 30,
                 namespace: "/http".to_string(),

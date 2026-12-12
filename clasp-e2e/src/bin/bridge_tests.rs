@@ -172,6 +172,7 @@ fn test_http_config_client_mode() -> TestResult {
         namespace: "/api".to_string(),
         poll_interval_ms: 0,
         poll_endpoints: vec![],
+        ..Default::default()
     };
 
     if config.mode == HttpMode::Client

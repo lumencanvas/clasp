@@ -258,7 +258,9 @@ async function startWebSocketServer(config) {
 }
 
 async function startHttpServer(config) {
-  const addr = config.bind || '0.0.0.0:3000';
+  // The form's host and port (it used to be ignored: always 0.0.0.0:3000).
+  const host = !config.host || config.host === 'localhost' ? '127.0.0.1' : config.host;
+  const addr = config.bind || `${host}:${config.port || 3000}`;
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
   await createBridgeOnService({
@@ -271,6 +273,11 @@ async function startHttpServer(config) {
     config: {
       base_path: config.basePath || '/api',
       cors: config.cors !== false,
+      cors_origins: String(config.corsOrigins || '')
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean),
+      ...(config.authToken ? { token: config.authToken } : {}),
     },
   });
 
