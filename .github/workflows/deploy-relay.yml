@@ -16,10 +16,10 @@ jobs:
       packages: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -27,7 +27,7 @@ jobs:
 
       - name: Build and push relay image
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ./deploy/relay
           file: deploy/relay/Dockerfile
@@ -36,12 +36,21 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/clasp-relay:latest
             ghcr.io/${{ github.repository_owner }}/clasp-relay:sha-${{ github.sha }}
 
+      # The droplet's SSH host key, so the deploy cannot be sent to another
+      # host: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the
+      # droplet gives the SHA256 fingerprint to store in this secret.
+      - name: Require the host key fingerprint
+        env:
+          FINGERPRINT: ${{ secrets.DROPLET_SSH_FINGERPRINT }}
+        run: test -n "$FINGERPRINT" || { echo "Set the DROPLET_SSH_FINGERPRINT secret"; exit 1; }
+
       - name: Deploy to Droplet
-        uses: appleboy/ssh-action@v1
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1
         with:
           host: ${{ secrets.DROPLET_IP }}
           username: root
           key: ${{ secrets.DROPLET_SSH_KEY }}
+          fingerprint: ${{ secrets.DROPLET_SSH_FINGERPRINT }}
           envs: GHCR_TOKEN,RELAY_IMAGE
           script: |
             echo "$GHCR_TOKEN" | docker login ghcr.io -u github-actions --password-stdin
