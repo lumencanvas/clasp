@@ -163,9 +163,8 @@ pub fn password_proof(password_hash: &str, announce_input_without_proof: &[u8]) 
 /// A P-256 signing (identity) private key as a JWK, as WebCrypto exports
 /// an extractable ECDSA private key.
 pub fn signing_key_to_jwk(private_key: &[u8]) -> Result<serde_json::Value> {
-    let signing = p256::ecdsa::SigningKey::from_bytes(private_key.into())
-        .map_err(|e| CryptoError::InvalidKey(format!("invalid signing key: {e}")))?;
-    let point = signing.verifying_key().to_encoded_point(false);
+    let signing = crate::primitives::signing_key_from(private_key)?;
+    let point = signing.verifying_key().to_sec1_point(false);
     let public = point.as_bytes();
     Ok(serde_json::json!({
         "crv": "P-256",
@@ -187,8 +186,7 @@ pub fn jwk_to_signing_key(jwk: &serde_json::Value) -> Result<Vec<u8>> {
     let d = B64URL
         .decode(d)
         .map_err(|e| CryptoError::InvalidKey(format!("invalid JWK d: {e}")))?;
-    p256::ecdsa::SigningKey::from_bytes(d.as_slice().into())
-        .map_err(|e| CryptoError::InvalidKey(format!("invalid signing key: {e}")))?;
+    crate::primitives::signing_key_from(&d)?;
     Ok(d)
 }
 
