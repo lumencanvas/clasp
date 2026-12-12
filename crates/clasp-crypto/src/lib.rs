@@ -15,6 +15,7 @@
 pub mod error;
 pub mod primitives;
 pub mod protocol;
+mod signed;
 pub mod storage;
 pub mod types;
 pub mod wire;
@@ -34,5 +35,6 @@ pub use protocol::{E2ESession, E2ESessionConfig};
 pub use storage::FileSystemKeyStore;
 pub use storage::{KeyStore, MemoryKeyStore};
 pub use types::{
-    E2EEnvelope, ECDHKeyPair, KeyData, KeyExchangeMessage, SigningKeyPair, TofuRecord,
+    E2EEnvelope, ECDHKeyPair, KeyData, KeyExchangeMessage, PublicKeyAnnouncement, SigningKeyPair,
+    TofuRecord,
 };

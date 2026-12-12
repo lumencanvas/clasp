@@ -72,7 +72,7 @@ mod inner {
                 .sessions
                 .get(session_path)
                 .ok_or(CryptoError::NoGroupKey)?;
-            let envelope = session.encrypt(value)?;
+            let envelope = session.encrypt(address, value)?;
             let json = serde_json::to_value(&envelope)
                 .map_err(|e| CryptoError::Serialization(e.to_string()))?;
             self.inner
@@ -94,7 +94,7 @@ mod inner {
                 .sessions
                 .get(session_path)
                 .ok_or(CryptoError::NoGroupKey)?;
-            let envelope = session.encrypt(value)?;
+            let envelope = session.encrypt(address, value)?;
             let json = serde_json::to_value(&envelope)
                 .map_err(|e| CryptoError::Serialization(e.to_string()))?;
             self.inner
@@ -153,13 +153,14 @@ mod inner {
                 && value.get("iv").and_then(|v| v.as_str()).is_some()
         }
 
-        /// Try to parse and decrypt an envelope.
+        /// Try to parse and decrypt an envelope received at `address`.
         pub async fn try_decrypt(
             session: &mut E2ESession,
+            address: &str,
             value: &serde_json::Value,
         ) -> Option<String> {
             let envelope: E2EEnvelope = serde_json::from_value(value.clone()).ok()?;
-            session.decrypt(&envelope).await.ok()
+            session.decrypt(address, &envelope).await.ok()
         }
 
         /// Find the session whose base_path is a prefix of the given address.

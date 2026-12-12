@@ -20,6 +20,22 @@ pub trait KeyStore: Send + Sync {
     async fn save_tofu_record(&self, id: &str, record: TofuRecord) -> Result<()>;
     /// Load a TOFU fingerprint record.
     async fn load_tofu_record(&self, id: &str) -> Result<Option<TofuRecord>>;
+    /// Save an identity's signing key (a JWK with the private scalar `d`).
+    /// The default keeps it with the group keys under a reserved id.
+    async fn save_identity_key(&self, identity_id: &str, data: KeyData) -> Result<()> {
+        self.save_group_key(&identity_key_id(identity_id), data)
+            .await
+    }
+    /// Load an identity's signing key.
+    async fn load_identity_key(&self, identity_id: &str) -> Result<Option<KeyData>> {
+        self.load_group_key(&identity_key_id(identity_id)).await
+    }
+}
+
+/// Reserved store id of an identity's signing key: a NUL byte cannot start
+/// a CLASP base path.
+fn identity_key_id(identity_id: &str) -> String {
+    format!("\0identity:{identity_id}")
 }
 
 /// In-memory key store for testing or ephemeral use.

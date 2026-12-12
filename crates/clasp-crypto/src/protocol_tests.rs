@@ -3,6 +3,39 @@
 use super::*;
 use crate::storage::MemoryKeyStore;
 
+const ADDR: &str = "/test/room/1/msg";
+
+/// A signed announcement by `peer_id` under a new identity key each call.
+fn ann_for(peer_id: &str, timestamp: u64) -> PublicKeyAnnouncement {
+    let identity = Identity::generate().unwrap();
+    let ecdh = primitives::generate_ecdh_key_pair();
+    signed::announcement(
+        "/test/room/1",
+        peer_id,
+        &identity,
+        primitives::public_key_to_jwk(&ecdh.public_key).unwrap(),
+        timestamp,
+        None,
+    )
+    .unwrap()
+}
+
+/// A key exchange message that fails any check after the sender id.
+fn keyex_from(from_id: &str) -> KeyExchangeMessage {
+    KeyExchangeMessage {
+        v: WIRE_VERSION as u8,
+        from_id: from_id.to_string(),
+        to_id: "alice".to_string(),
+        timestamp: now_ms(),
+        sender_public_key: serde_json::json!({}),
+        identity_key: serde_json::json!({}),
+        encrypted_key: "AAAA".to_string(),
+        iv: "BBBB".to_string(),
+        sig: String::new(),
+        proof: None,
+    }
+}
+
 fn test_config(store: Arc<dyn KeyStore>) -> E2ESessionConfig {
     E2ESessionConfig {
         identity_id: "alice".to_string(),
@@ -40,11 +73,11 @@ async fn encrypt_decrypt_round_trip() {
     session.start().await.unwrap();
     session.enable_encryption().await.unwrap();
 
-    let envelope = session.encrypt("Hello, world!").unwrap();
+    let envelope = session.encrypt(ADDR, "Hello, world!").unwrap();
     assert_eq!(envelope._e2e, 1);
-    assert_eq!(envelope.v, 1);
+    assert_eq!(envelope.v, 2);
 
-    let decrypted = session.decrypt(&envelope).await.unwrap();
+    let decrypted = session.decrypt(ADDR, &envelope).await.unwrap();
     assert_eq!(decrypted, "Hello, world!");
 }
 
@@ -55,13 +88,13 @@ async fn persists_and_loads_key() {
     let mut session1 = E2ESession::new(test_config(store.clone()));
     session1.start().await.unwrap();
     session1.enable_encryption().await.unwrap();
-    let envelope = session1.encrypt("hello").unwrap();
+    let envelope = session1.encrypt(ADDR, "hello").unwrap();
 
     let mut session2 = E2ESession::new(test_config(store));
     session2.start().await.unwrap();
     assert!(session2.encrypted());
 
-    let decrypted = session2.decrypt(&envelope).await.unwrap();
+    let decrypted = session2.decrypt(ADDR, &envelope).await.unwrap();
     assert_eq!(decrypted, "hello");
 }
 
@@ -94,7 +127,7 @@ async fn key_exchange_between_peers() {
         max_announcement_age: None,
     });
     bob.start().await.unwrap();
-    let bob_announcement = bob.request_group_key().unwrap().unwrap();
+    let bob_announcement = bob.request_group_key().await.unwrap().unwrap();
 
     let keyex = alice
         .handle_peer_pubkey("bob", &bob_announcement)
@@ -105,8 +138,8 @@ async fn key_exchange_between_peers() {
     bob.handle_key_exchange(&keyex.unwrap()).await.unwrap();
     assert!(bob.encrypted());
 
-    let envelope = alice.encrypt("secret message").unwrap();
-    let decrypted = bob.decrypt(&envelope).await.unwrap();
+    let envelope = alice.encrypt(ADDR, "secret message").unwrap();
+    let decrypted = bob.decrypt(ADDR, &envelope).await.unwrap();
     assert_eq!(decrypted, "secret message");
 }
 
@@ -117,10 +150,10 @@ async fn rotate_key_invalidates_old_messages() {
     session.start().await.unwrap();
     session.enable_encryption().await.unwrap();
 
-    let old_envelope = session.encrypt("before rotation").unwrap();
+    let old_envelope = session.encrypt(ADDR, "before rotation").unwrap();
     session.rotate_key().await.unwrap();
 
-    let result = session.decrypt(&old_envelope).await;
+    let result = session.decrypt(ADDR, &old_envelope).await;
     assert!(result.is_err());
 }
 
@@ -149,20 +182,12 @@ async fn tofu_detects_key_change_and_accepts() {
     session.enable_encryption().await.unwrap();
 
     // First key from Bob — TOFU, trusted
-    let bob_kp1 = primitives::generate_ecdh_key_pair();
-    let ann1 = PublicKeyAnnouncement {
-        public_key: primitives::public_key_to_jwk(&bob_kp1.public_key).unwrap(),
-        timestamp: now_ms(),
-    };
+    let ann1 = ann_for("bob", now_ms());
     session.handle_peer_pubkey("bob", &ann1).await.unwrap();
     assert!(!changed.load(Ordering::SeqCst));
 
     // Different key from Bob — should trigger change, accepted by callback
-    let bob_kp2 = primitives::generate_ecdh_key_pair();
-    let ann2 = PublicKeyAnnouncement {
-        public_key: primitives::public_key_to_jwk(&bob_kp2.public_key).unwrap(),
-        timestamp: now_ms(),
-    };
+    let ann2 = ann_for("bob", now_ms());
     session.handle_peer_pubkey("bob", &ann2).await.unwrap();
     assert!(changed.load(Ordering::SeqCst));
 }
@@ -177,19 +202,11 @@ async fn tofu_rejects_key_change_without_callback() {
     session.enable_encryption().await.unwrap();
 
     // First key from Bob — TOFU, trusted
-    let bob_kp1 = primitives::generate_ecdh_key_pair();
-    let ann1 = PublicKeyAnnouncement {
-        public_key: primitives::public_key_to_jwk(&bob_kp1.public_key).unwrap(),
-        timestamp: now_ms(),
-    };
+    let ann1 = ann_for("bob", now_ms());
     session.handle_peer_pubkey("bob", &ann1).await.unwrap();
 
     // Different key from Bob — should be rejected (no callback)
-    let bob_kp2 = primitives::generate_ecdh_key_pair();
-    let ann2 = PublicKeyAnnouncement {
-        public_key: primitives::public_key_to_jwk(&bob_kp2.public_key).unwrap(),
-        timestamp: now_ms(),
-    };
+    let ann2 = ann_for("bob", now_ms());
     let result = session.handle_peer_pubkey("bob", &ann2).await;
     assert!(matches!(result, Err(CryptoError::TofuViolation(_))));
 }
@@ -211,18 +228,10 @@ async fn tofu_rejects_key_change_when_callback_returns_false() {
     session.start().await.unwrap();
     session.enable_encryption().await.unwrap();
 
-    let bob_kp1 = primitives::generate_ecdh_key_pair();
-    let ann1 = PublicKeyAnnouncement {
-        public_key: primitives::public_key_to_jwk(&bob_kp1.public_key).unwrap(),
-        timestamp: now_ms(),
-    };
+    let ann1 = ann_for("bob", now_ms());
     session.handle_peer_pubkey("bob", &ann1).await.unwrap();
 
-    let bob_kp2 = primitives::generate_ecdh_key_pair();
-    let ann2 = PublicKeyAnnouncement {
-        public_key: primitives::public_key_to_jwk(&bob_kp2.public_key).unwrap(),
-        timestamp: now_ms(),
-    };
+    let ann2 = ann_for("bob", now_ms());
     let result = session.handle_peer_pubkey("bob", &ann2).await;
     assert!(matches!(result, Err(CryptoError::TofuViolation(_))));
 }
@@ -236,15 +245,14 @@ async fn tofu_stores_records_without_callback() {
     session.start().await.unwrap();
     session.enable_encryption().await.unwrap();
 
-    let bob_kp = primitives::generate_ecdh_key_pair();
-    let ann = PublicKeyAnnouncement {
-        public_key: primitives::public_key_to_jwk(&bob_kp.public_key).unwrap(),
-        timestamp: now_ms(),
-    };
+    let ann = ann_for("bob", now_ms());
     session.handle_peer_pubkey("bob", &ann).await.unwrap();
 
     // TOFU record should be stored even without callback
-    let record = store.load_tofu_record("/test/room/1:bob").await.unwrap();
+    let record = store
+        .load_tofu_record("/test/room/1:bob:identity")
+        .await
+        .unwrap();
     assert!(record.is_some());
 }
 
@@ -277,15 +285,10 @@ async fn empty_from_id_rejected() {
     });
     bob.start().await.unwrap();
     bob.enable_encryption().await.unwrap();
-    let bob_announcement = bob.request_group_key().unwrap();
+    let bob_announcement = bob.request_group_key().await.unwrap();
 
     // Craft a message with empty from_id
-    let msg = KeyExchangeMessage {
-        from_id: String::new(),
-        encrypted_key: "AAAA".to_string(),
-        iv: "BBBB".to_string(),
-        sender_public_key: serde_json::json!({}),
-    };
+    let msg = keyex_from("");
     let result = alice.handle_key_exchange(&msg).await;
     assert!(matches!(result, Err(CryptoError::InvalidKey(_))));
 
@@ -301,7 +304,7 @@ async fn encrypt_after_destroy_fails() {
     session.enable_encryption().await.unwrap();
     session.destroy();
 
-    let result = session.encrypt("test");
+    let result = session.encrypt(ADDR, "test");
     assert!(matches!(result, Err(CryptoError::SessionDestroyed)));
 }
 
@@ -311,10 +314,10 @@ async fn decrypt_after_destroy_fails() {
     let mut session = E2ESession::new(test_config(store));
     session.start().await.unwrap();
     session.enable_encryption().await.unwrap();
-    let envelope = session.encrypt("test").unwrap();
+    let envelope = session.encrypt(ADDR, "test").unwrap();
     session.destroy();
 
-    let result = session.decrypt(&envelope).await;
+    let result = session.decrypt(ADDR, &envelope).await;
     assert!(matches!(result, Err(CryptoError::SessionDestroyed)));
 }
 
@@ -326,11 +329,7 @@ async fn handle_peer_pubkey_after_destroy_fails() {
     session.enable_encryption().await.unwrap();
     session.destroy();
 
-    let bob_kp = primitives::generate_ecdh_key_pair();
-    let ann = PublicKeyAnnouncement {
-        public_key: primitives::public_key_to_jwk(&bob_kp.public_key).unwrap(),
-        timestamp: now_ms(),
-    };
+    let ann = ann_for("bob", now_ms());
     let result = session.handle_peer_pubkey("bob", &ann).await;
     assert!(matches!(result, Err(CryptoError::SessionDestroyed)));
 }
@@ -342,12 +341,7 @@ async fn handle_key_exchange_after_destroy_fails() {
     session.start().await.unwrap();
     session.destroy();
 
-    let msg = KeyExchangeMessage {
-        from_id: "bob".to_string(),
-        encrypted_key: "AAAA".to_string(),
-        iv: "BBBB".to_string(),
-        sender_public_key: serde_json::json!({}),
-    };
+    let msg = keyex_from("bob");
     let result = session.handle_key_exchange(&msg).await;
     assert!(matches!(result, Err(CryptoError::SessionDestroyed)));
 }
@@ -361,11 +355,12 @@ async fn decrypt_rejects_unknown_envelope_version() {
 
     let envelope = E2EEnvelope {
         _e2e: 1,
+        v: 3,
+        from: "alice".to_string(),
         ct: "AAAA".to_string(),
         iv: "BBBB".to_string(),
-        v: 2,
     };
-    let result = session.decrypt(&envelope).await;
+    let result = session.decrypt(ADDR, &envelope).await;
     assert!(matches!(result, Err(CryptoError::DecryptionFailed(_))));
 }
 
@@ -446,11 +441,7 @@ async fn timestamp_validation_rejects_old_announcement() {
     session.start().await.unwrap();
     session.enable_encryption().await.unwrap();
 
-    let bob_kp = primitives::generate_ecdh_key_pair();
-    let old_announcement = PublicKeyAnnouncement {
-        public_key: primitives::public_key_to_jwk(&bob_kp.public_key).unwrap(),
-        timestamp: now_ms() - 600_000, // 10 min ago
-    };
+    let old_announcement = ann_for("bob", now_ms() - 600_000);
     let result = session.handle_peer_pubkey("bob", &old_announcement).await;
     assert!(result.is_err());
     assert!(result.unwrap_err().to_string().contains("too old"));
@@ -472,11 +463,7 @@ async fn timestamp_validation_rejects_future_announcement() {
     session.start().await.unwrap();
     session.enable_encryption().await.unwrap();
 
-    let bob_kp = primitives::generate_ecdh_key_pair();
-    let future_announcement = PublicKeyAnnouncement {
-        public_key: primitives::public_key_to_jwk(&bob_kp.public_key).unwrap(),
-        timestamp: now_ms() + 60_000, // 1 min in future
-    };
+    let future_announcement = ann_for("bob", now_ms() + 60_000);
     let result = session
         .handle_peer_pubkey("bob", &future_announcement)
         .await;
@@ -515,7 +502,7 @@ async fn replay_protection_rejects_duplicate_key_exchange() {
         max_announcement_age: None,
     });
     bob.start().await.unwrap();
-    let bob_announcement = bob.request_group_key().unwrap().unwrap();
+    let bob_announcement = bob.request_group_key().await.unwrap().unwrap();
 
     // Alice distributes key to Bob
     let keyex = alice
