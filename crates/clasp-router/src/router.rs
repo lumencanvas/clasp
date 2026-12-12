@@ -1244,6 +1244,7 @@ impl Router {
         let deliverer = self.deliverer();
         let bus_interest = Arc::clone(&self.bus_interest);
         let running = Arc::clone(&self.running);
+        let sessions = Arc::clone(&self.sessions);
         let flush_interval = Duration::from_millis(self.config.gesture_coalesce_interval_ms);
         let alive = BackgroundTaskGuard::new(&self.background);
 
@@ -1268,14 +1269,14 @@ impl Router {
 
                 // Flush any stale buffered moves
                 let to_flush = registry.flush_stale();
-                for pub_msg in to_flush {
+                for (sender, pub_msg) in to_flush {
                     let msg = Message::Publish(pub_msg.clone());
                     let subscribers = deliverer
                         .subscriptions
                         .find_subscribers(&pub_msg.address, Some(SignalType::Gesture));
 
                     if let Ok(bytes) = codec::encode(&msg) {
-                        deliverer.fanout(&msg, &bytes, &subscribers, None);
+                        deliverer.fanout(&msg, &bytes, &subscribers, Some(&sender));
 
                         // Cross-pod: forward the coalesced move to interested
                         // pods, matching the inline Forward path in publish.rs.
@@ -1286,8 +1287,11 @@ impl Router {
                     }
                 }
 
-                // Cleanup very old gestures (> 5 minutes with no end)
-                registry.cleanup_stale(Duration::from_secs(300));
+                // Drop very old gestures (> 5 minutes with no end) and
+                // those of closed sessions
+                registry.retain(Duration::from_secs(300), |session| {
+                    sessions.contains_key(session)
+                });
             }
 
             debug!("Gesture flush task stopped");
@@ -2616,6 +2620,9 @@ mod replay_tests;
 
 #[cfg(test)]
 mod snapshot_chunk_tests;
+
+#[cfg(test)]
+mod gesture_session_tests;
 
 #[cfg(test)]
 mod presence_heartbeat_tests;

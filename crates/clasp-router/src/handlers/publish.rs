@@ -95,7 +95,7 @@ pub(crate) async fn handle(
     // Check for gesture coalescing
     if let Some(registry) = ctx.gesture_registry {
         if signal_type == Some(SignalType::Gesture) {
-            match registry.process(pub_msg) {
+            match registry.process(&session.id, pub_msg) {
                 GestureResult::Forward(messages) => {
                     for forward_msg in messages {
                         let msg_to_send = Message::Publish(forward_msg.clone());

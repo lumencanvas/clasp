@@ -197,6 +197,8 @@ client.gesture('/touch/finger/2', { id: finger2Id, phase: 'end', x: 320, y: 200 
 
 **Coalescing**: When gesture `move` events arrive faster than the network can deliver them (e.g., a 240Hz pen tablet), the router coalesces rapid updates. Only the most recent position is forwarded to subscribers, reducing bandwidth while preserving responsiveness. In testing, 240Hz input is typically reduced to ~24 delivered updates per second -- a 90% bandwidth reduction with no perceptible latency increase.
 
+A gesture belongs to the client that started it: another client sending the same address and gesture `id` has a gesture of its own. A client may have 64 gestures in progress at once, and the router 16,384 in all; past that, new gestures are not coalesced and their moves are forwarded as they arrive. A client does not receive its own coalesced moves back, and its gestures end when it disconnects.
+
 **Receiving gestures**: Subscribe with `onGesture` (or `on` with a gesture address pattern) to receive the full lifecycle:
 
 ```javascript
