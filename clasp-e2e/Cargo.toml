@@ -32,7 +32,7 @@ midir.workspace = true
 artnet_protocol = "0.4"
 mqttbytes = "0.6"
 bytes = "1.0"
-rumqttc = "0.24"
+rumqttc = "0.25"
 uuid.workspace = true
 
 # Async runtime

@@ -229,7 +229,12 @@ fn mqtt_options(config: &MqttBridgeConfig) -> MqttOptions {
 /// The TLS transport for `tls`. Fails, instead of connecting with no trusted
 /// roots, if the platform has no root certificates to offer.
 fn tls_transport(tls: &MqttTls) -> Result<rumqttc::Transport> {
-    use rumqttc::tokio_rustls::rustls::{ClientConfig, RootCertStore};
+    use rumqttc::tokio_rustls::rustls::{self, ClientConfig, RootCertStore};
+    // rumqttc builds its CA config with the process-default provider.
+    // Binaries that also carry the HTTP client link ring next to aws-lc-rs,
+    // and with two linked and none chosen, rustls panics. Choose aws-lc-rs
+    // (rumqttc's own) unless the process already chose one.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     match tls {
         MqttTls::Ca(pem) => Ok(rumqttc::Transport::tls(pem.clone(), None, None)),
         MqttTls::Platform => {
@@ -248,7 +253,14 @@ fn tls_transport(tls: &MqttTls) -> Result<rumqttc::Transport> {
                         .to_string(),
                 ));
             }
-            let config = ClientConfig::builder()
+            let provider = rustls::crypto::CryptoProvider::get_default()
+                .cloned()
+                .unwrap_or_else(|| {
+                    std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+                });
+            let config = ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(|e| BridgeError::Other(format!("MQTT over TLS: {}", e)))?
                 .with_root_certificates(roots)
                 .with_no_client_auth();
             Ok(rumqttc::Transport::tls_with_config(config.into()))
@@ -416,11 +428,11 @@ mod tests {
         let credentials = |c| mqtt_options(&c).credentials();
         assert_eq!(
             credentials(config(Some("u"), None)),
-            Some(("u".to_string(), String::new()))
+            Some(rumqttc::Login::new("u", ""))
         );
         assert_eq!(
             credentials(config(Some("u"), Some("p"))),
-            Some(("u".to_string(), "p".to_string()))
+            Some(rumqttc::Login::new("u", "p"))
         );
         assert_eq!(credentials(config(None, Some("p"))), None);
     }
