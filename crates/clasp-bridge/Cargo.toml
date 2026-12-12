@@ -81,12 +81,15 @@ evalexpr = "11.3"
 jsonpath_lib = "0.3"
 
 [dev-dependencies]
+# CLASP crates by path only: cargo leaves path-only dev-dependencies out of
+# the published crate, which breaks the core/router/client cycle that would
+# otherwise stop `cargo publish --workspace`.
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 # mqtts: a TLS MQTT broker for tests/mqtt_tls_ca_test.rs.
-clasp-router = { workspace = true, features = ["mqtt-server", "mqtts"] }
+clasp-router = { path = "../clasp-router", features = ["mqtt-server", "mqtts"] }
 rcgen = "0.13"
-clasp-client = { workspace = true }
-clasp-test-utils = { workspace = true }
+clasp-client = { path = "../clasp-client" }
+clasp-test-utils = { path = "../clasp-test-utils" }
 rosc = { workspace = true }
 midir = { workspace = true }
 artnet_protocol = { workspace = true }

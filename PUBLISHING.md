@@ -8,7 +8,9 @@
 - [ ] `cargo fmt --all -- --check` passes
 - [ ] Version bumped in root `Cargo.toml` (workspace version)
 - [ ] Version bumped in `deploy/relay/Cargo.toml` + dep pins match workspace
-- [ ] Version bumped in `bindings/js/packages/clasp-sdk/package.json`
+- [ ] Versions bumped in `bindings/js/packages/*/package.json` (and `npm install --package-lock-only` in `bindings/js`), with the SDK's ranges on core and crypto
+- [ ] Version bumped in `bindings/python/pyproject.toml` and `python/clasp/__init__.py` (a test checks they match)
+- [ ] `cargo publish --workspace --dry-run` passes
 - [ ] CHANGELOG updated (if maintained)
 
 ---
@@ -25,42 +27,61 @@ Get token from https://crates.io/settings/tokens
 
 ### Publish Order
 
-Publish in dependency order. Wait ~1 minute between each for crates.io to index.
+With cargo 1.90 or newer, one command publishes every crate in dependency
+order and verifies each against the ones published before it:
 
 ```bash
-# Layer 0: No internal dependencies
-cargo publish -p clasp-core
+cargo publish --workspace --dry-run   # packages and verifies all 26 crates
+cargo publish --workspace
+```
 
-# Layer 1: Depends on clasp-core only
-cargo publish -p clasp-transport
-cargo publish -p clasp-discovery
-cargo publish -p clasp-journal
-cargo publish -p clasp-bridge
-cargo publish -p clasp-crypto
+`clasp-e2e`, `clasp-router-server` (tools/clasp-router) and `clasp-service`
+have `publish = false` and are skipped. CLASP crates appear in each other's
+`[dev-dependencies]` by path only, so cargo leaves them out of the published
+crates; with `workspace = true` there, clasp-core and clasp-router would need
+each other first and the publish stops.
+
+By hand, publish by layer (optional dependencies included), waiting for
+crates.io to index each layer:
+
+```bash
+# Layer 0
+cargo publish -p clasp-core
+cargo publish -p clasp-embedded
 cargo publish -p clasp-identity
+cargo publish -p clasp-lens
+cargo publish -p clasp-presence
+
+# Layer 1
+cargo publish -p clasp-bridge
+cargo publish -p clasp-bus
 cargo publish -p clasp-caps
+cargo publish -p clasp-journal
 cargo publish -p clasp-registry
 cargo publish -p clasp-rules
-cargo publish -p clasp-lens
-cargo publish -p clasp-embedded
+cargo publish -p clasp-transport
+cargo publish -p clasp-wasm
 
-# Layer 2: Depends on Layer 0-1
-cargo publish -p clasp-router
+# Layer 2
 cargo publish -p clasp-client
+cargo publish -p clasp-discovery
 cargo publish -p clasp-federation
-cargo publish -p clasp-test-utils
-
-# Layer 3: DefraDB crates (depend on Layer 1)
 cargo publish -p clasp-journal-defra
-cargo publish -p clasp-state-defra
+
+# Layer 3
+cargo publish -p clasp-config-defra
+cargo publish -p clasp-crypto
 cargo publish -p clasp-defra-bridge
 cargo publish -p clasp-defra-transport
 cargo publish -p clasp-registry-defra
-cargo publish -p clasp-config-defra
+cargo publish -p clasp-state-defra
 
-# Layer 4: Bindings
-cargo publish -p clasp-wasm
+# Layer 4
 cargo publish -p clasp-cli
+cargo publish -p clasp-router
+
+# Layer 5
+cargo publish -p clasp-test-utils
 ```
 
 ### Dry Run
@@ -121,9 +142,9 @@ twine upload dist/*
 
 ```bash
 cd deploy/relay
-docker build --build-arg FEATURES=full -t ghcr.io/lumencanvas/clasp-relay:4.4.0 .
-docker tag ghcr.io/lumencanvas/clasp-relay:4.4.0 ghcr.io/lumencanvas/clasp-relay:latest
-docker push ghcr.io/lumencanvas/clasp-relay:4.4.0
+docker build --build-arg FEATURES=full -t ghcr.io/lumencanvas/clasp-relay:5.0.0 .
+docker tag ghcr.io/lumencanvas/clasp-relay:5.0.0 ghcr.io/lumencanvas/clasp-relay:latest
+docker push ghcr.io/lumencanvas/clasp-relay:5.0.0
 docker push ghcr.io/lumencanvas/clasp-relay:latest
 ```
 

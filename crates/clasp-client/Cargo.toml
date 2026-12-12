@@ -39,6 +39,9 @@ parking_lot = { workspace = true }
 dashmap = { workspace = true }
 
 [dev-dependencies]
+# CLASP crates by path only: cargo leaves path-only dev-dependencies out of
+# the published crate, which breaks the core/router/client cycle that would
+# otherwise stop `cargo publish --workspace`.
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-clasp-router = { workspace = true }
-clasp-test-utils = { workspace = true }
+clasp-router = { path = "../clasp-router" }
+clasp-test-utils = { path = "../clasp-test-utils" }

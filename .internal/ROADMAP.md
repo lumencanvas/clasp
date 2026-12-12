@@ -30,7 +30,7 @@ B. Resource limits (2 to 3 days):
 7. Snapshot chunks sized by bytes, not count (800 ordinary params can exceed a frame and are dropped today).
 8. DONE: Standalone `clasp-router` binary: max sessions is fixed at 100 with no flag (`--max-sessions`, S6), and the cap overshot to 129 under concurrent connects (2026-12-12: counted per connection).
 
-C. Release mechanics (about 1 day): crate pins `4.5` to `5.0` (workspace and relay; DONE), true `rust-version` (DONE, 1.89), SDK range `^4.4.0`, dev-dependency cycles, PUBLISHING.md order (adds clasp-bus, clasp-presence), commit lockfiles or drop `--locked` in the Dockerfile, CHANGELOG, Python `__version__` (DONE), router and caps README text (DONE), `cargo update` for the 97 advisories, the quic clippy warnings (DONE, none left), Arduino `library.properties` (DONE, 1.1.0), commit the fuzz/target deletions (DONE).
+C. Release mechanics (about 1 day): crate pins `4.5` to `5.0` (workspace and relay; DONE), true `rust-version` (DONE, 1.89), SDK range `^4.4.0` (DONE), dev-dependency cycles (DONE: path-only dev-dependencies; `cargo publish --workspace --dry-run` packages and verifies all 26 crates), PUBLISHING.md order (DONE), commit lockfiles or drop `--locked` in the Dockerfile (DONE in S7), CHANGELOG, Python `__version__` (DONE), router and caps README text (DONE), `cargo update` for the 97 advisories (DONE in S7, audit gate in CI), the quic clippy warnings (DONE, none left), Arduino `library.properties` (DONE, 1.1.0), commit the fuzz/target deletions (DONE).
 
 D. Then: CI on the branch (PR with go-ahead), build matrix, DMX hardware check, release, upgrade the demo relay first.
 

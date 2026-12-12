@@ -62,8 +62,11 @@ ctrlc = "3.4"
 dirs = "5.0"
 
 [dev-dependencies]
+# CLASP crates by path only: cargo leaves path-only dev-dependencies out of
+# the published crate, which breaks the core/router/client cycle that would
+# otherwise stop `cargo publish --workspace`.
 async-trait = { workspace = true }
-clasp-test-utils = { workspace = true }
+clasp-test-utils = { path = "../clasp-test-utils" }
 
 [features]
 default = ["caps", "registry"]

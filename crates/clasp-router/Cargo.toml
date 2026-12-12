@@ -96,12 +96,15 @@ rosc = { workspace = true, optional = true }
 metrics = { version = "0.24", optional = true }
 
 [dev-dependencies]
+# CLASP crates by path only: cargo leaves path-only dev-dependencies out of
+# the published crate, which breaks the core/router/client cycle that would
+# otherwise stop `cargo publish --workspace`.
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 serde_json = { workspace = true }
 rmp-serde = { workspace = true }
-clasp-client = { workspace = true }
-clasp-test-utils = { workspace = true }
-clasp-core = { workspace = true }
+clasp-client = { path = "../clasp-client" }
+clasp-test-utils = { path = "../clasp-test-utils" }
+clasp-core = { path = "../clasp-core" }
 criterion = { workspace = true }
 parking_lot = { workspace = true }
 rcgen = "0.13"

@@ -88,8 +88,11 @@ web-sys = { version = "0.3", optional = true, features = [
 ] }
 
 [dev-dependencies]
+# CLASP crates by path only: cargo leaves path-only dev-dependencies out of
+# the published crate, which breaks the core/router/client cycle that would
+# otherwise stop `cargo publish --workspace`.
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-clasp-router = { workspace = true }
-clasp-client = { workspace = true }
-clasp-test-utils = { workspace = true }
+clasp-router = { path = "../clasp-router" }
+clasp-client = { path = "../clasp-client" }
+clasp-test-utils = { path = "../clasp-test-utils" }
 rcgen = "0.13"
