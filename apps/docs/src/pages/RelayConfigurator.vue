@@ -28,9 +28,9 @@ const DEFAULTS = {
   rulesEnabled: false, rulesPath: 'rules.json',
   federationEnabled: false, federationHub: '', federationId: '',
   federationNamespaces: [], federationToken: '',
-  healthEnabled: false, healthPort: 8080,
-  metricsEnabled: false, metricsPort: 9090,
-  drainTimeout: 30, rendezvousPort: 7340, rendezvousTtl: 300,
+  healthEnabled: false, healthPort: 8080, healthHost: '127.0.0.1',
+  metricsEnabled: false, metricsPort: 9090, metricsHost: '127.0.0.1',
+  drainTimeout: 30, rendezvousPort: 0, rendezvousTtl: 300,
   trustAnchors: [], capMaxDepth: 5,
   registryEnabled: false, registryDbPath: '',
 
@@ -139,32 +139,36 @@ const cliOutput = computed(() => {
   f('--max-sessions', config.maxSessions, 1000)
   f('--session-timeout', config.sessionTimeout, 300)
 
+  // A listener is turned on by giving its port; there are no on/off flags.
   if (config.authEnabled) {
-    lines.push('  --auth')
-    f('--auth-port', config.authPort, 7350)
+    lines.push(`  --auth-port ${config.authPort}`)
     f('--auth-db', config.authDb, 'relay-auth.db')
-    if (config.adminTokenPath) f('--admin-token-path', config.adminTokenPath, '')
+    if (config.adminTokenPath) f('--admin-token', config.adminTokenPath, '')
     f('--token-ttl', config.tokenTtl, 86400)
     if (config.corsOrigin) f('--cors-origin', config.corsOrigin, '')
   }
 
+  const tlsFiles = Boolean(config.quicEnabled && config.certPath && config.keyPath)
+
   if (config.quicEnabled) {
-    lines.push('  --quic')
-    f('--quic-port', config.quicPort, 7331)
+    lines.push(`  --quic-port ${config.quicPort}`)
     if (config.certPath) f('--cert', config.certPath, '')
     if (config.keyPath) f('--key', config.keyPath, '')
   }
 
   if (config.mqttEnabled) {
-    lines.push('  --mqtt')
-    f('--mqtt-port', config.mqttPort, 1883)
+    lines.push(`  --mqtt-port ${config.mqttPort}`)
     f('--mqtt-namespace', config.mqttNamespace, '/mqtt')
+    // With --cert and --key MQTT is served over TLS. Without them an
+    // authenticated relay only starts if plaintext tokens are accepted.
+    if (config.authEnabled && !tlsFiles) lines.push('  --allow-plaintext-mqtt')
   }
 
   if (config.oscEnabled) {
-    lines.push('  --osc')
-    f('--osc-port', config.oscPort, 9000)
+    lines.push(`  --osc-port ${config.oscPort}`)
     f('--osc-namespace', config.oscNamespace, '/osc')
+    // OSC has no authentication; an authenticated relay must accept that.
+    if (config.authEnabled) lines.push('  --allow-unauthenticated-osc')
   }
 
   f('--param-ttl', config.paramTtl, 3600)
@@ -172,15 +176,13 @@ const cliOutput = computed(() => {
   b('--no-ttl', config.noTtl)
 
   if (config.persistEnabled) {
-    lines.push('  --persist')
-    if (config.persistPath) f('--persist-path', config.persistPath, '')
+    f('--persist', config.persistPath || 'relay-state.json', '')
     f('--persist-interval', config.persistInterval, 30)
   }
 
   if (config.journalEnabled) {
-    lines.push('  --journal')
-    if (config.journalPath) f('--journal-path', config.journalPath, '')
-    b('--journal-memory', config.journalMemory)
+    if (config.journalMemory) lines.push('  --journal-memory')
+    else f('--journal', config.journalPath || 'relay-journal.db', '')
   }
 
   if (config.appConfigEnabled) {
@@ -196,25 +198,29 @@ const cliOutput = computed(() => {
   }
 
   if (config.federationEnabled) {
-    lines.push('  --federation')
     if (config.federationHub) f('--federation-hub', config.federationHub, '')
     if (config.federationId) f('--federation-id', config.federationId, '')
+    for (const ns of Array.isArray(config.federationNamespaces) ? config.federationNamespaces : []) {
+      if (ns) f('--federation-namespace', ns, '')
+    }
     if (config.federationToken) f('--federation-token', config.federationToken, '')
   }
 
   if (config.healthEnabled) {
-    lines.push('  --health')
-    f('--health-port', config.healthPort, 8080)
+    lines.push(`  --health-port ${config.healthPort}`)
+    f('--health-host', config.healthHost, '127.0.0.1')
   }
 
   if (config.metricsEnabled) {
-    lines.push('  --metrics')
-    f('--metrics-port', config.metricsPort, 9090)
+    lines.push(`  --metrics-port ${config.metricsPort}`)
+    f('--metrics-host', config.metricsHost, '127.0.0.1')
   }
 
   f('--drain-timeout', config.drainTimeout, 30)
-  f('--rendezvous-port', config.rendezvousPort, 7340)
-  f('--rendezvous-ttl', config.rendezvousTtl, 300)
+  if (config.rendezvousPort) {
+    f('--rendezvous-port', config.rendezvousPort, 0)
+    f('--rendezvous-ttl', config.rendezvousTtl, 300)
+  }
 
   if (lines.length === 1) return lines[0]
   return lines.join(' \\\n')
@@ -641,14 +647,14 @@ const portConflicts = computed(() => {
           <ToggleSwitch v-model="config.persistEnabled" />
         </FieldRow>
         <template v-if="config.persistEnabled">
-          <FieldRow label="Persist Path" v-model="config.persistPath" placeholder="./relay-data" />
+          <FieldRow label="Persist Path" v-model="config.persistPath" placeholder="relay-state.json" />
           <FieldRow label="Persist Interval" type="number" v-model="config.persistInterval" hint="seconds, default: 30" />
         </template>
         <FieldRow label="Enable Journal">
           <ToggleSwitch v-model="config.journalEnabled" />
         </FieldRow>
         <template v-if="config.journalEnabled">
-          <FieldRow label="Journal Path" v-model="config.journalPath" placeholder="./journal" />
+          <FieldRow label="Journal Path" v-model="config.journalPath" placeholder="relay-journal.db" />
           <FieldRow label="In-Memory Journal" hint="store journal in memory only">
             <ToggleSwitch v-model="config.journalMemory" />
           </FieldRow>
@@ -721,15 +727,17 @@ const portConflicts = computed(() => {
         </FieldRow>
         <template v-if="config.healthEnabled">
           <FieldRow label="Health Port" type="number" v-model="config.healthPort" hint="default: 8080" />
+          <FieldRow label="Health Host" v-model="config.healthHost" hint="default: 127.0.0.1; 0.0.0.0 for container probes" />
         </template>
         <FieldRow label="Metrics">
           <ToggleSwitch v-model="config.metricsEnabled" />
         </FieldRow>
         <template v-if="config.metricsEnabled">
           <FieldRow label="Metrics Port" type="number" v-model="config.metricsPort" hint="default: 9090" />
+          <FieldRow label="Metrics Host" v-model="config.metricsHost" hint="default: 127.0.0.1" />
         </template>
         <FieldRow label="Drain Timeout" type="number" v-model="config.drainTimeout" hint="seconds, default: 30" />
-        <FieldRow label="Rendezvous Port" type="number" v-model="config.rendezvousPort" hint="default: 7340" />
+        <FieldRow label="Rendezvous Port" type="number" v-model="config.rendezvousPort" hint="default: 0 (off)" />
         <FieldRow label="Rendezvous TTL" type="number" v-model="config.rendezvousTtl" hint="seconds, default: 300" />
       </ConfigSection>
     </div>
