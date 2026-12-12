@@ -20,16 +20,17 @@ use mqttbytes::v4::{
 };
 use mqttbytes::QoS;
 use parking_lot::RwLock;
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+mod config;
 mod conn;
+pub use config::{MqttServerConfig, TlsConfig};
+mod session;
+use session::MqttSession;
 mod payload;
 mod rate;
 #[cfg(feature = "mqtts")]
@@ -54,110 +55,6 @@ use crate::state::RouterState;
 use crate::subscription::{Subscription, SubscriptionManager};
 
 use clasp_core::security::{TokenValidator, ValidationResult};
-
-/// MQTT Server configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MqttServerConfig {
-    /// Bind address (e.g., "0.0.0.0:1883")
-    pub bind_addr: String,
-    /// CLASP namespace prefix for MQTT topics (default: "/mqtt")
-    #[serde(default = "default_namespace")]
-    pub namespace: String,
-    /// Require username/password authentication
-    #[serde(default)]
-    pub require_auth: bool,
-    /// TLS configuration (for MQTTS on port 8883)
-    #[serde(default)]
-    pub tls: Option<TlsConfig>,
-    /// Maximum clients (0 = unlimited)
-    #[serde(default)]
-    pub max_clients: usize,
-    /// Session timeout in seconds
-    #[serde(default = "default_session_timeout")]
-    pub session_timeout_secs: u64,
-}
-
-fn default_namespace() -> String {
-    "/mqtt".to_string()
-}
-
-fn default_session_timeout() -> u64 {
-    300
-}
-
-impl Default for MqttServerConfig {
-    fn default() -> Self {
-        Self {
-            bind_addr: "0.0.0.0:1883".to_string(),
-            namespace: "/mqtt".to_string(),
-            require_auth: false,
-            tls: None,
-            max_clients: 0,
-            session_timeout_secs: 300,
-        }
-    }
-}
-
-/// TLS configuration for MQTTS
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TlsConfig {
-    /// Path to certificate file (PEM format)
-    pub cert_path: String,
-    /// Path to private key file (PEM format)
-    pub key_path: String,
-}
-
-/// Internal MQTT session tracking
-struct MqttSession {
-    /// CLASP session ID
-    clasp_session_id: SessionId,
-    /// MQTT client ID
-    client_id: String,
-    /// Peer address
-    #[allow(dead_code)]
-    peer_addr: SocketAddr,
-    /// Active MQTT subscriptions (topic filter -> subscription ID)
-    mqtt_subscriptions: parking_lot::Mutex<HashMap<String, u32>>,
-    /// Next subscription ID
-    next_sub_id: AtomicU32,
-    /// Last activity
-    last_activity: RwLock<Instant>,
-    /// Sender channel to MQTT client. Held so the channel stays open for
-    /// the session's lifetime.
-    #[allow(dead_code)]
-    sender: mpsc::Sender<Bytes>,
-}
-
-impl MqttSession {
-    fn new(
-        clasp_session_id: SessionId,
-        client_id: String,
-        peer_addr: SocketAddr,
-        sender: mpsc::Sender<Bytes>,
-    ) -> Self {
-        Self {
-            clasp_session_id,
-            client_id,
-            peer_addr,
-            mqtt_subscriptions: parking_lot::Mutex::new(HashMap::new()),
-            next_sub_id: AtomicU32::new(1),
-            last_activity: RwLock::new(Instant::now()),
-            sender,
-        }
-    }
-
-    fn touch(&self) {
-        *self.last_activity.write() = Instant::now();
-    }
-
-    fn idle_duration(&self) -> Duration {
-        self.last_activity.read().elapsed()
-    }
-
-    fn next_subscription_id(&self) -> u32 {
-        self.next_sub_id.fetch_add(1, Ordering::Relaxed)
-    }
-}
 
 /// MQTT Server Adapter
 ///
@@ -185,7 +82,12 @@ pub struct MqttServerAdapter {
     /// Delivery to CLASP sessions, with the router's visibility policy
     /// once the router starts the adapter.
     deliverer: crate::delivery::Deliverer,
+    /// How long a new connection has to finish TLS and send CONNECT.
+    connect_timeout: Duration,
 }
+
+/// How long a new connection has to finish TLS and send CONNECT.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl MqttServerAdapter {
     /// Create a new MQTT server adapter
@@ -212,7 +114,14 @@ impl MqttServerAdapter {
             write_validator: None,
             bus: None,
             deliverer,
+            connect_timeout: CONNECT_TIMEOUT,
         }
+    }
+
+    #[cfg(test)]
+    fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
     }
 
     /// Join the router's cross-pod bus (the router does this when it starts
@@ -270,22 +179,28 @@ impl MqttServerAdapter {
         // Start session cleanup task
         self.start_cleanup_task();
 
+        // One permit per open connection, from accept to close: a client
+        // that has not sent CONNECT yet, or reuses a client id, counts too.
+        let slots = (self.config.max_clients > 0)
+            .then(|| Arc::new(tokio::sync::Semaphore::new(self.config.max_clients)));
+
         while *self.running.read() {
             match listener.accept().await {
                 Ok((stream, peer_addr)) => {
-                    // Check max clients
-                    if self.config.max_clients > 0
-                        && self.mqtt_sessions.len() >= self.config.max_clients
-                    {
-                        warn!(
-                            "Rejecting MQTT connection from {}: max clients reached",
-                            peer_addr
-                        );
-                        continue;
-                    }
+                    let slot = match slots.as_ref().map(|s| Arc::clone(s).try_acquire_owned()) {
+                        Some(Err(_)) => {
+                            warn!(
+                                "Rejecting MQTT connection from {}: max clients reached",
+                                peer_addr
+                            );
+                            continue;
+                        }
+                        Some(Ok(slot)) => Some(slot),
+                        None => None,
+                    };
 
                     info!("MQTT connection from {}", peer_addr);
-                    self.spawn_connection_handler(stream, peer_addr, acceptor.clone());
+                    self.spawn_connection_handler(stream, peer_addr, acceptor.clone(), slot);
                 }
                 Err(e) => {
                     error!("MQTT accept error: {}", e);
@@ -347,6 +262,7 @@ impl MqttServerAdapter {
         stream: TcpStream,
         peer_addr: SocketAddr,
         acceptor: conn::Acceptor,
+        slot: Option<tokio::sync::OwnedSemaphorePermit>,
     ) {
         let config = self.config.clone();
         let sessions = Arc::clone(&self.sessions);
@@ -358,15 +274,23 @@ impl MqttServerAdapter {
         let write_validator = self.write_validator.clone();
         let bus = self.bus.clone();
         let deliverer = self.deliverer.clone();
+        let connect_deadline = tokio::time::Instant::now() + self.connect_timeout;
 
         tokio::spawn(async move {
-            let stream = match conn::open(stream, acceptor).await {
-                Ok(stream) => stream,
-                Err(e) => {
-                    debug!("MQTT connection {} failed TLS: {}", peer_addr, e);
-                    return;
-                }
-            };
+            let _slot = slot;
+            let stream =
+                match tokio::time::timeout_at(connect_deadline, conn::open(stream, acceptor)).await
+                {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(e)) => {
+                        debug!("MQTT connection {} failed TLS: {}", peer_addr, e);
+                        return;
+                    }
+                    Err(_) => {
+                        debug!("MQTT connection {} did not finish TLS in time", peer_addr);
+                        return;
+                    }
+                };
             if let Err(e) = handle_mqtt_connection(
                 stream,
                 peer_addr,
@@ -380,6 +304,7 @@ impl MqttServerAdapter {
                 write_validator,
                 bus,
                 deliverer,
+                connect_deadline,
             )
             .await
             {
@@ -414,6 +339,7 @@ async fn handle_mqtt_connection(
     write_validator: Option<Arc<dyn WriteValidator>>,
     bus: Option<Arc<BusInterest>>,
     deliverer: crate::delivery::Deliverer,
+    connect_deadline: tokio::time::Instant,
 ) -> Result<()> {
     let mut read_buf = BytesMut::with_capacity(4096);
 
@@ -426,8 +352,10 @@ async fn handle_mqtt_connection(
             return Ok(());
         }
 
-        // Read data
-        let n = stream.read_buf(&mut read_buf).await?;
+        // Read data, until the CONNECT deadline
+        let n = tokio::time::timeout_at(connect_deadline, stream.read_buf(&mut read_buf))
+            .await
+            .map_err(|_| RouterError::Protocol("no CONNECT in time".into()))??;
         if n == 0 {
             return Err(RouterError::Protocol("Connection closed".into()));
         }
@@ -553,7 +481,9 @@ async fn handle_mqtt_connection(
         peer_addr,
         tx,
     ));
-    mqtt_sessions.insert(client_id.clone(), Arc::clone(&mqtt_session));
+    // Keyed by the CLASP session, which is this connection's own: two
+    // connections with one client id do not replace each other.
+    mqtt_sessions.insert(clasp_session_id.clone(), Arc::clone(&mqtt_session));
 
     // Send CONNACK
     let connack = ConnAck {
@@ -604,7 +534,10 @@ async fn handle_mqtt_connection(
                         // client with a CLASP PING.
                         session.touch();
 
-                        // Process all complete packets in buffer
+                        // Process all complete packets in buffer. A
+                        // DISCONNECT or a malformed packet ends the
+                        // connection.
+                        let mut close = false;
                         loop {
                             match mqttbytes::v4::read(&mut read_buf, 65535) {
                                 Ok(packet) => {
@@ -626,6 +559,7 @@ async fn handle_mqtt_connection(
                                     // Check for DISCONNECT
                                     if matches!(packet, Packet::Disconnect) {
                                         info!("MQTT client {} sent DISCONNECT", client_id);
+                                        close = true;
                                         break;
                                     }
                                 }
@@ -634,10 +568,14 @@ async fn handle_mqtt_connection(
                                     break;
                                 }
                                 Err(e) => {
-                                    warn!("MQTT parse error: {}", e);
+                                    warn!("MQTT parse error from {}, closing: {}", client_id, e);
+                                    close = true;
                                     break;
                                 }
                             }
+                        }
+                        if close {
+                            break;
                         }
                     }
                     Err(e) => {
@@ -658,7 +596,7 @@ async fn handle_mqtt_connection(
     }
 
     // Cleanup
-    mqtt_sessions.remove(&client_id);
+    mqtt_sessions.remove(&clasp_session_id);
     clasp_sessions.remove(&clasp_session_id);
     subscriptions.remove_session(&clasp_session_id);
     if let Some(ref bus) = bus {

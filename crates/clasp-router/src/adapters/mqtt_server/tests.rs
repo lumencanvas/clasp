@@ -322,6 +322,65 @@ async fn mqtt_clients_are_held_to_the_rate_limit() {
     assert!(!subscribe(&mut stream, &mut read, "r/#").await);
 }
 
+/// A TCP connection to the adapter, without CONNECT.
+async fn raw(addr: &str) -> TcpStream {
+    for _ in 0..100 {
+        if let Ok(stream) = TcpStream::connect(addr).await {
+            return stream;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("adapter not listening");
+}
+
+/// A malformed packet closes the connection. It used to stay in the read
+/// buffer, failing every later parse while the buffer grew.
+#[tokio::test]
+async fn a_malformed_packet_closes_the_connection() {
+    let h = auth_harness("read:/mqtt/**,write:/mqtt/**", None).await;
+    let (mut stream, mut read) = connect(&h.addr).await;
+    // Packet type 0 is reserved and never valid.
+    stream.write_all(&[0x00, 0x00]).await.unwrap();
+    assert!(closed_by_server(&mut stream, &mut read).await);
+}
+
+#[tokio::test]
+async fn disconnect_closes_the_connection() {
+    let h = auth_harness("read:/mqtt/**,write:/mqtt/**", None).await;
+    let (mut stream, mut read) = connect(&h.addr).await;
+    let mut buf = BytesMut::new();
+    mqttbytes::v4::Disconnect.write(&mut buf).unwrap();
+    stream.write_all(&buf).await.unwrap();
+    assert!(closed_by_server(&mut stream, &mut read).await);
+}
+
+#[tokio::test]
+async fn a_connection_that_never_sends_connect_is_closed() {
+    let h = auth_harness_with("read:/**", None, |adapter| {
+        adapter.with_connect_timeout(Duration::from_millis(300))
+    })
+    .await;
+    let mut stream = raw(&h.addr).await;
+    assert!(closed_by_server(&mut stream, &mut BytesMut::new()).await);
+}
+
+/// The client cap counts connections: ones that have not sent CONNECT,
+/// and ones reusing a client id, which used to replace each other in the
+/// count.
+#[tokio::test]
+async fn the_client_cap_counts_connections() {
+    let h = auth_harness_with("read:/**", None, |mut adapter| {
+        adapter.config.max_clients = 2;
+        adapter
+    })
+    .await;
+    // Both use the client id "tester".
+    let _first = connect(&h.addr).await;
+    let _second = connect(&h.addr).await;
+    let mut third = raw(&h.addr).await;
+    assert!(closed_by_server(&mut third, &mut BytesMut::new()).await);
+}
+
 /// The MQTT connection ends when its token expires.
 #[tokio::test]
 async fn mqtt_connection_ends_when_its_token_expires() {
