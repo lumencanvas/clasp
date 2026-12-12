@@ -26,7 +26,7 @@ thiserror = { workspace = true }
 # bytes is non-optional: the SignalBus::publish signature uses Bytes (it is
 # lightweight and WASM-compatible).
 bytes = { workspace = true }
-async-nats = { version = "0.38", optional = true }
+async-nats = { version = "0.53", optional = true }
 tokio = { workspace = true, optional = true, features = ["rt", "sync", "macros", "time"] }
 rmp-serde = { workspace = true, optional = true }
 serde = { workspace = true, optional = true, features = ["derive"] }

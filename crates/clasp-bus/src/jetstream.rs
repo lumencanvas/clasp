@@ -16,7 +16,7 @@ use std::time::Duration;
 use async_nats::jetstream::{
     self,
     consumer::{pull, AckPolicy, DeliverPolicy},
-    context::Publish,
+    message::PublishMessage,
     stream::{self, StorageType},
 };
 use bytes::Bytes;
@@ -166,7 +166,7 @@ impl JetStreamLog {
         msg_id: &str,
         author: &str,
     ) -> BusResult<u64> {
-        let publish = Publish::build()
+        let publish = PublishMessage::build()
             .payload(payload)
             .message_id(msg_id)
             .header(AUTHOR_HEADER, author);
