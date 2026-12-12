@@ -34,9 +34,14 @@ async fn the_journal_keeps_the_newest_entries_and_a_restart_restores_every_param
     }
     assert_eq!(client.get("/kept/n").await.unwrap(), Value::Int(30));
 
-    // The relay checks every 5 seconds.
+    // Appends are queued: wait for all 31, then for the relay's check,
+    // which runs every 5 seconds.
     let reader = SqliteJournal::new(path).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
+    while reader.latest_seq().await.unwrap() < 31 {
+        assert!(Instant::now() < deadline, "the SETs were not all journaled");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     loop {
         let len = reader.len().await.unwrap();
         if len <= 5 {
