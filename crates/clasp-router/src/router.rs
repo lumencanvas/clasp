@@ -2626,3 +2626,6 @@ mod replay_tests;
 
 #[cfg(test)]
 mod presence_heartbeat_tests;
+
+#[cfg(test)]
+mod session_id_exposure_tests;

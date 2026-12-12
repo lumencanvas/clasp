@@ -16,7 +16,7 @@ When a client sends a SET message, the router creates or updates a `ParamState` 
 |-------|------|-------------|
 | `value` | any | Current value (float, int, string, bool, array, map, bytes, null) |
 | `revision` | u64 | Increases on every accepted write (see below) |
-| `writer` | string | Session ID of the last client to write this param |
+| `writer` | string | Session ID of the last client to write this param. The router sends it only to that client; other clients get no `writer`, so no client learns another session's id. |
 | `timestamp` | u64 | Microsecond timestamp of last write |
 | `last_accessed` | u64 | Microsecond timestamp of last read or write (used for TTL eviction) |
 | `strategy` | ConflictStrategy | How concurrent writes are resolved (default: LWW) |
@@ -72,8 +72,8 @@ The snapshot contains a `ParamValue` for each matching address:
 ```
 SNAPSHOT {
   params: [
-    { address: "/lights/room1/brightness", value: 0.75, revision: 12, writer: "session-abc", timestamp: 1708531200000000 },
-    { address: "/lights/room2/brightness", value: 0.50, revision: 3, writer: "session-def", timestamp: 1708531190000000 },
+    { address: "/lights/room1/brightness", value: 0.75, revision: 12, writer: "session-abc", timestamp: 1708531200000000 },  // written by this client
+    { address: "/lights/room2/brightness", value: 0.50, revision: 3, timestamp: 1708531190000000 },  // written by another client
   ]
 }
 ```
@@ -106,7 +106,7 @@ client.set('/lights/room1/brightness', 0.8, { revision: 5 });
 
 ## Locks
 
-Locks provide exclusive write access to a param. When a lock is held, only the lock holder can update the value. Other writers receive a `LockHeld` error.
+Locks provide exclusive write access to a param. When a lock is held, only the lock holder can update the value. Other writers receive a `LockHeld` error (ERROR 401), which does not say which session holds the lock.
 
 ```javascript
 // Acquire lock

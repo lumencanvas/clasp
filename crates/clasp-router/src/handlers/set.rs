@@ -146,9 +146,17 @@ pub(crate) async fn handle(
         Err(e) => {
             #[cfg(feature = "metrics")]
             metrics::counter!("clasp_errors_total", "code" => "400").increment(1);
+            let (code, message) = match e {
+                // The holder is a session id: do not tell other clients.
+                clasp_core::state::UpdateError::LockHeld { .. } => (
+                    clasp_core::error::ErrorCode::LockHeld as u16,
+                    "Parameter is locked by another session".to_string(),
+                ),
+                other => (400, other.to_string()),
+            };
             let error = Message::Error(ErrorMessage {
-                code: 400,
-                message: format!("{:?}", e),
+                code,
+                message,
                 address: Some(set.address.clone()),
                 correlation_id: None,
             });

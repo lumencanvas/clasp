@@ -255,7 +255,7 @@ A value of `0` means "never expires" -- the param is exempt from TTL eviction. W
   [vtype:u8][value_data:...]
   [revision:u64]
   [opt_flags:u8]
-    if bit 0: [writer:string]
+    if bit 0: [writer:string]    (sent only to the session that wrote the value)
     if bit 1: [timestamp:u64]
 ```
 

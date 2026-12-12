@@ -246,6 +246,13 @@ impl Policy {
         mut params: Vec<ParamValue>,
     ) -> Vec<ParamValue> {
         params.retain(|param| may_read(session, &param.address));
+        // A writer is a session id: show it only to that session, so no
+        // client learns the ids of others.
+        for param in &mut params {
+            if param.writer.as_deref() != Some(session.id.as_str()) {
+                param.writer = None;
+            }
+        }
         match &self.filter {
             Some(filter) if !params.is_empty() => {
                 filter.filter_snapshot(params, session, &self.state)
