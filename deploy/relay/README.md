@@ -435,14 +435,14 @@ net.core.wmem_max = 262144
 The relay applies per-connection backpressure so one slow consumer cannot stall
 the others. This is transparent on upgrade.
 
-- **Message size.** WebSocket messages are bounded at 16 MiB. The relay binary
-  has no flag for it; only code that embeds the router and builds its own
-  `WebSocketServer` with `WebSocketConfig` can change it. A single CLASP frame
-  payload is limited to 65535 bytes regardless. An oversized message is
-  rejected with a defined error and the connection is closed, not silently
-  dropped.
+- **Message size.** WebSocket messages are bounded at one CLASP frame, 65,547
+  bytes. The relay binary has no flag for it; only code that embeds the router
+  and builds its own `WebSocketServer` with `WebSocketConfig` can change it. An
+  oversized message is rejected with a defined error and the connection is
+  closed, not silently dropped.
 - **Outbound queue and drop policy.** Each connection has a bounded outbound
-  queue (256 by default). When it fills, behavior depends on signal type:
+  queue (256 messages or 1 MiB by default). When it fills, behavior depends on
+  signal type:
   - Parameters coalesce to their latest value per address. You never lose the
     current value, only superseded intermediates.
   - Streams, gestures, and timelines drop the oldest queued message to keep the
@@ -450,13 +450,17 @@ the others. This is transparent on upgrade.
   - Events are never silently coalesced. A persistently slow event consumer is
     disconnected with a 503 reason so it reconnects and resyncs rather than
     leaking events.
+- **Stalled peers.** Replies and snapshots are never dropped, but once 8 MiB is
+  queued for one connection, or a write makes no progress for 30 s, the
+  connection is closed. A WebSocket upgrade must finish within 10 s.
 - **Low latency.** TCP_NODELAY is set on all connections.
 - **Graceful shutdown.** On stop the relay stops accepting and closes
   connections cleanly, draining queued writes. It exits as soon as every
   session is gone; `--drain-timeout` is the upper bound on that wait.
 
-Two behavior changes to note when upgrading: the effective WebSocket message
-limit is 16 MiB (previously the unbounded tungstenite default), and a consumer
+Behavior changes to note when upgrading: the WebSocket message limit is one
+CLASP frame (16 MiB in 4.x), a connection with 8 MiB queued or a write stalled
+for 30 s is closed (5.0), and a consumer
 dropping a sustained flood of events is now disconnected rather than left to leak
 events indefinitely.
 

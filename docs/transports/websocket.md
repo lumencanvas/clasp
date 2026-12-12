@@ -163,7 +163,7 @@ Caddy handles WebSocket upgrade automatically.
 
 ## Message Size Limits
 
-The relay caps the size of a single WebSocket message to bound the memory one connection can consume: 16 MiB per message and 4 MiB per frame. The `clasp-relay` binary always uses these defaults; it has no flag to change them.
+Every CLASP message travels in one WebSocket message, and a CLASP frame is at most 65,547 bytes (a payload of at most 65,535 bytes, its length field is a u16, and a header of at most 12). The relay caps WebSocket messages and frames at that size (it was 16 MiB before 5.0), which bounds what one inbound message can make the relay buffer. The `clasp-relay` binary always uses these defaults; it has no flag to change them.
 
 Code that embeds the router can set other limits through `WebSocketConfig` in `clasp-transport`:
 
@@ -183,7 +183,16 @@ let server = WebSocketServer::bind("0.0.0.0:7330")
 router.serve_on(server).await?;
 ```
 
-A message larger than the limit is rejected at the protocol layer and the connection is closed with an error, rather than failing silently. Raising the limit does not allow larger CLASP messages: a CLASP frame's payload is at most 65535 bytes (its length field is a u16), so a WebSocket message never needs to be much larger than that. Lowering the limit tightens per-connection memory under high connection counts.
+A message larger than the limit is rejected at the protocol layer and the connection is closed with an error, rather than failing silently. Raising the limit does not allow larger CLASP messages.
+
+## Slow and Stalled Peers
+
+What the server queues for one peer is bounded:
+
+- `max_queued_bytes` (1 MiB) and `channel_buffer_size` (256 messages): past either, parameters, streams and events follow their drop policy (see [Backpressure and limits](../deployment/scaling.md#backpressure-and-limits)).
+- `max_reliable_bytes` (8 MiB): replies, snapshots and errors are never dropped, but a reliable message that would take the queue past this closes the connection. A peer that far behind is not reading.
+- `write_timeout` (30 s): a write to the socket that makes no progress for this long closes the connection.
+- `handshake_timeout` (10 s) and `max_pending_handshakes` (1024): a connection must finish its WebSocket upgrade within the deadline, and at most this many upgrades run at once. A connection that opens and sends nothing holds up no one else.
 
 `TCP_NODELAY` is set on every connection so small messages are sent without Nagle delay.
 
@@ -191,7 +200,7 @@ A message larger than the limit is rejected at the protocol layer and the connec
 
 **Connection refused** -- Relay isn't running, or wrong port. Check `clasp-relay` is listening on the expected port.
 
-**Connection closed with a size error.** The message exceeded `max_message_size`. Send smaller payloads. On `clasp-relay` the limit is fixed at 16 MiB; only an embedded router can change it.
+**Connection closed with a size error.** The message exceeded `max_message_size`, which no CLASP client produces. On `clasp-relay` the limit is fixed at one CLASP frame (65,547 bytes); only an embedded router can change it.
 
 **Connection closed immediately** -- TLS mismatch. If relay has TLS enabled, client must use `wss://`. If not, use `ws://`.
 

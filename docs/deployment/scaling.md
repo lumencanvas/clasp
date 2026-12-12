@@ -48,11 +48,12 @@ net.core.wmem_max = 262144
 
 The relay applies per-connection backpressure so one slow consumer cannot stall the others. This is transparent on upgrade.
 
-- **Message size.** WebSocket messages are bounded at 16 MiB. The relay binary has no flag for this; only code that embeds the router and builds its own `WebSocketServer` with a `WebSocketConfig` can change it. A CLASP frame carries at most 65535 payload bytes in any case. An oversized message is rejected with a defined error and the connection is closed, not silently dropped.
-- **Outbound queue and drop policy.** Each connection has a bounded outbound queue (256 by default). When it fills, behavior depends on signal type:
+- **Message size.** WebSocket messages are bounded at one CLASP frame, 65,547 bytes. The relay binary has no flag for this; only code that embeds the router and builds its own `WebSocketServer` with a `WebSocketConfig` can change it. An oversized message is rejected with a defined error and the connection is closed, not silently dropped.
+- **Outbound queue and drop policy.** Each connection has a bounded outbound queue (256 messages or 1 MiB by default). When it fills, behavior depends on signal type:
   - Parameters coalesce to their latest value per address. You never lose the current value, only superseded intermediates.
   - Streams, gestures, and timelines drop the oldest queued message to keep the real-time tail.
   - Events are never silently coalesced. A persistently slow event consumer is disconnected with a 503 reason so it reconnects and resyncs rather than leaking events.
+- **Stalled peers.** Replies and snapshots are never dropped, but once 8 MiB is queued for one connection, or a write makes no progress for 30 s, the connection is closed. A WebSocket upgrade must finish within 10 s.
 - **Low latency.** `TCP_NODELAY` is set on all connections.
 - **Graceful shutdown.** On stop the relay stops accepting and closes connections cleanly, draining queued writes. See `--drain-timeout` on the [Relay Server](relay.md) page.
 
@@ -60,7 +61,8 @@ The relay applies per-connection backpressure so one slow consumer cannot stall 
 
 Two backpressure defaults changed and are worth noting when upgrading an existing deployment:
 
-- The effective WebSocket message limit is now 16 MiB, where it was previously the unbounded library default. A CLASP frame is at most 65535 payload bytes, so no valid CLASP message comes near it.
+- The WebSocket message limit is one CLASP frame, 65,547 bytes (16 MiB in 4.x, the unbounded library default before that). No valid CLASP message is larger.
+- A connection that has 8 MiB queued, or whose writes make no progress for 30 s, is closed (5.0). Before, replies queued without bound and a stalled write waited forever.
 - A consumer that drops a sustained flood of events is now disconnected with a reason rather than left to leak events indefinitely. A bursty-but-not-sustained consumer reaches the drop policy sooner than it did with the old 1000-slot buffer; the current parameter value and the real-time tail are always preserved.
 
 ## Next Steps

@@ -61,6 +61,8 @@ pub enum PushOutcome {
 
 struct Entry<T> {
     data: T,
+    /// Bytes this message counts against the queue's byte limit.
+    bytes: usize,
     /// Coalesce key (e.g. a parameter address). Only consulted for
     /// [`DropPolicy::Coalesce`].
     key: Option<Arc<str>>,
@@ -69,19 +71,48 @@ struct Entry<T> {
 /// A bounded per-connection outbound queue that applies a [`DropPolicy`] when
 /// full. Messages drain in FIFO order; coalescing replaces a queued message in
 /// place, so it keeps its position rather than jumping to the back.
+///
+/// The queue is full when it holds `capacity` messages or when the next
+/// message would take it past `max_bytes`, as measured by its size function.
 pub struct OutboundQueue<T> {
     items: VecDeque<Entry<T>>,
     capacity: usize,
+    bytes: usize,
+    max_bytes: usize,
+    size_of: fn(&T) -> usize,
 }
 
 impl<T> OutboundQueue<T> {
     /// Create a queue holding at most `capacity` messages. A capacity of zero is
     /// treated as one so the queue can always hold a single message.
     pub fn new(capacity: usize) -> Self {
+        Self::with_byte_limit(capacity, usize::MAX, |_| 0)
+    }
+
+    /// As [`new`](Self::new), and also full when queued messages would
+    /// exceed `max_bytes`, each measured by `size_of`.
+    pub fn with_byte_limit(capacity: usize, max_bytes: usize, size_of: fn(&T) -> usize) -> Self {
         Self {
             items: VecDeque::new(),
             capacity: capacity.max(1),
+            bytes: 0,
+            max_bytes,
+            size_of,
         }
+    }
+
+    /// Bytes currently queued, as measured by the size function.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    fn fits(&self, bytes: usize) -> bool {
+        self.items.len() < self.capacity && self.bytes.saturating_add(bytes) <= self.max_bytes
+    }
+
+    fn append(&mut self, data: T, bytes: usize, key: Option<Arc<str>>) {
+        self.bytes += bytes;
+        self.items.push_back(Entry { data, bytes, key });
     }
 
     /// Number of queued messages.
@@ -94,9 +125,9 @@ impl<T> OutboundQueue<T> {
         self.items.is_empty()
     }
 
-    /// Whether the queue is at capacity.
+    /// Whether the queue is at capacity, by count or by bytes.
     pub fn is_full(&self) -> bool {
-        self.items.len() >= self.capacity
+        self.items.len() >= self.capacity || self.bytes >= self.max_bytes
     }
 
     /// The configured capacity.
@@ -108,6 +139,7 @@ impl<T> OutboundQueue<T> {
     ///
     /// `key` is the coalesce key and is only used for [`DropPolicy::Coalesce`].
     pub fn push(&mut self, data: T, policy: DropPolicy, key: Option<Arc<str>>) -> PushOutcome {
+        let bytes = (self.size_of)(&data);
         // Coalesce first: replace an existing same-key message in place. This
         // applies whether or not the queue is full, so a fast parameter stream to
         // a slow consumer collapses to its latest value without growing the queue.
@@ -118,14 +150,16 @@ impl<T> OutboundQueue<T> {
                     .iter_mut()
                     .find(|e| e.key.as_deref() == Some(k.as_ref()))
                 {
+                    self.bytes = self.bytes - entry.bytes + bytes;
                     entry.data = data;
+                    entry.bytes = bytes;
                     return PushOutcome::Coalesced;
                 }
             }
         }
 
-        if !self.is_full() {
-            self.items.push_back(Entry { data, key });
+        if self.fits(bytes) {
+            self.append(data, bytes, key);
             return PushOutcome::Queued;
         }
 
@@ -136,28 +170,46 @@ impl<T> OutboundQueue<T> {
             // Coalesce with no existing key falls back to dropping the oldest, so
             // the freshest state is what survives.
             DropPolicy::DropOldest | DropPolicy::Coalesce => {
-                self.items.pop_front();
-                self.items.push_back(Entry { data, key });
+                while !self.items.is_empty() && !self.fits(bytes) {
+                    self.pop_front();
+                }
+                self.append(data, bytes, key);
                 PushOutcome::DroppedOldest
             }
         }
     }
 
-    /// Force-append a message ignoring the capacity limit. Used by the owning
-    /// transport for a [`DropPolicy::Reliable`] message once it has decided to
-    /// admit it (the caller bounds reliable volume itself).
+    /// Append a message past the count and byte limits, as long as the
+    /// queue's bytes stay within `hard_max_bytes`. Used by the owning
+    /// transport for [`DropPolicy::Reliable`] messages, which are never
+    /// dropped: `false` means the peer is too far behind to keep.
+    pub fn push_reliable(&mut self, data: T, hard_max_bytes: usize) -> bool {
+        let bytes = (self.size_of)(&data);
+        if !self.items.is_empty() && self.bytes.saturating_add(bytes) > hard_max_bytes {
+            return false;
+        }
+        self.append(data, bytes, None);
+        true
+    }
+
+    /// Force-append a message ignoring every limit. Only for messages that
+    /// cost nothing to speak of, such as a keepalive ping.
     pub fn push_unbounded(&mut self, data: T, key: Option<Arc<str>>) {
-        self.items.push_back(Entry { data, key });
+        let bytes = (self.size_of)(&data);
+        self.append(data, bytes, key);
     }
 
     /// Remove and return the oldest message, or `None` if empty.
     pub fn pop_front(&mut self) -> Option<T> {
-        self.items.pop_front().map(|e| e.data)
+        let entry = self.items.pop_front()?;
+        self.bytes -= entry.bytes;
+        Some(entry.data)
     }
 
     /// Drain every queued message in FIFO order into a `Vec`. Used to pull the
     /// whole backlog out under one lock before writing it to the socket.
     pub fn take_all(&mut self) -> Vec<T> {
+        self.bytes = 0;
         self.items.drain(..).map(|e| e.data).collect()
     }
 }
@@ -329,5 +381,60 @@ mod tests {
             q.push(2, DropPolicy::DropNewest, None),
             PushOutcome::Rejected
         );
+    }
+
+    fn sized(max_bytes: usize) -> OutboundQueue<Vec<u8>> {
+        OutboundQueue::with_byte_limit(100, max_bytes, |v| v.len())
+    }
+
+    #[test]
+    fn the_byte_limit_rejects_or_evicts_by_policy() {
+        let mut q = sized(10);
+        assert_eq!(
+            q.push(vec![0; 4], DropPolicy::DropNewest, None),
+            PushOutcome::Queued
+        );
+        assert_eq!(
+            q.push(vec![1; 4], DropPolicy::DropNewest, None),
+            PushOutcome::Queued
+        );
+        assert_eq!(q.bytes(), 8);
+        assert_eq!(
+            q.push(vec![2; 4], DropPolicy::DropNewest, None),
+            PushOutcome::Rejected
+        );
+        // Making room for 8 bytes drops both older messages.
+        assert_eq!(
+            q.push(vec![3; 8], DropPolicy::DropOldest, None),
+            PushOutcome::DroppedOldest
+        );
+        assert_eq!(q.len(), 1);
+        assert_eq!(q.bytes(), 8);
+    }
+
+    #[test]
+    fn coalescing_and_draining_keep_the_byte_count() {
+        let mut q = sized(100);
+        q.push(vec![0; 10], DropPolicy::Coalesce, key("/a"));
+        q.push(vec![0; 5], DropPolicy::Coalesce, key("/b"));
+        q.push(vec![0; 30], DropPolicy::Coalesce, key("/a"));
+        assert_eq!(q.bytes(), 35);
+        assert_eq!(q.pop_front().map(|v| v.len()), Some(30));
+        assert_eq!(q.bytes(), 5);
+        q.take_all();
+        assert_eq!(q.bytes(), 0);
+    }
+
+    #[test]
+    fn reliable_messages_pass_the_soft_limit_up_to_the_hard_one() {
+        let mut q = sized(10);
+        q.push(vec![0; 10], DropPolicy::DropNewest, None);
+        assert!(q.push_reliable(vec![1; 10], 25));
+        assert!(!q.push_reliable(vec![2; 10], 25));
+        assert_eq!(q.bytes(), 20);
+        // A message larger than the hard limit still goes into an empty
+        // queue, or it could never be sent.
+        let mut empty = sized(10);
+        assert!(empty.push_reliable(vec![0; 50], 25));
     }
 }

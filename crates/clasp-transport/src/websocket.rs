@@ -40,15 +40,15 @@ use clasp_core::WS_SUBPROTOCOL;
 /// [`WebSocketConfig::channel_buffer_size`].
 pub const DEFAULT_CHANNEL_BUFFER_SIZE: usize = 256;
 
-/// Default maximum WebSocket message size (16 MiB).
-///
-/// This bounds the memory a single inbound message can consume so a peer
-/// cannot exhaust the node, while staying far above any realistic CLASP
-/// signal payload. Override via [`WebSocketConfig::max_message_size`].
-pub const DEFAULT_MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
+/// Default maximum WebSocket message size: one CLASP frame, a payload of
+/// at most 65535 bytes and a header of at most 12. Every CLASP message
+/// travels in one WebSocket message, so anything larger is not CLASP, and
+/// this bounds what one inbound message can make a server buffer (it was
+/// 16 MiB). Override via [`WebSocketConfig::max_message_size`].
+pub const DEFAULT_MAX_MESSAGE_SIZE: usize = 65_535 + 12;
 
-/// Default maximum WebSocket frame size (4 MiB).
-pub const DEFAULT_MAX_FRAME_SIZE: usize = 4 * 1024 * 1024;
+/// Default maximum WebSocket frame size, the same as the message size.
+pub const DEFAULT_MAX_FRAME_SIZE: usize = DEFAULT_MAX_MESSAGE_SIZE;
 
 /// WebSocket configuration
 #[derive(Debug, Clone)]
@@ -72,6 +72,16 @@ pub struct WebSocketConfig {
     /// Server: most WebSocket upgrades in progress at once. Connections
     /// beyond it wait in the listen backlog.
     pub max_pending_handshakes: usize,
+    /// Bytes of droppable messages (parameters, events, streams) queued for
+    /// a peer before their drop policy applies.
+    pub max_queued_bytes: usize,
+    /// Bytes queued for a peer, reliable messages included. A reliable
+    /// message that does not fit closes the connection: a peer that reads
+    /// this far behind is not keeping up.
+    pub max_reliable_bytes: usize,
+    /// How long one write to the socket may wait for the peer before the
+    /// connection is closed.
+    pub write_timeout: Duration,
 }
 
 impl Default for WebSocketConfig {
@@ -84,6 +94,9 @@ impl Default for WebSocketConfig {
             channel_buffer_size: DEFAULT_CHANNEL_BUFFER_SIZE,
             handshake_timeout: Duration::from_secs(10),
             max_pending_handshakes: 1024,
+            max_queued_bytes: 1024 * 1024,
+            max_reliable_bytes: 8 * 1024 * 1024,
+            write_timeout: Duration::from_secs(30),
         }
     }
 }
@@ -112,6 +125,8 @@ async fn write_drain_loop<S>(
     notify: Arc<Notify>,
     closed: Arc<AtomicBool>,
     connected: Arc<Mutex<bool>>,
+    shutdown: Arc<Notify>,
+    write_timeout: Duration,
 ) where
     S: futures_util::Sink<WsMessage> + Unpin,
     <S as futures_util::Sink<WsMessage>>::Error: std::fmt::Display,
@@ -134,46 +149,77 @@ async fn write_drain_loop<S>(
 
         let mut write_err = false;
         for msg in batch {
-            if let Err(e) = write.feed(msg).await {
-                error!("WebSocket write error: {}", e);
+            if !bounded(write_timeout, write.feed(msg)).await {
                 write_err = true;
                 break;
             }
         }
         // One flush amortizes the write syscall over the whole drained batch.
-        if !write_err {
-            if let Err(e) = write.flush().await {
-                error!("WebSocket write flush error: {}", e);
-                write_err = true;
-            }
+        if !write_err && !bounded(write_timeout, write.flush()).await {
+            write_err = true;
         }
         if write_err {
-            break;
+            // The peer is gone or not reading: close the connection, which
+            // also stops the reader so the owner sees it end.
+            *connected.lock() = false;
+            shutdown.notify_one();
+            return;
         }
     }
 
     // Best-effort: flush and close the sink so a clean Close reaches the peer.
-    let _ = write.flush().await;
-    let _ = write.close().await;
+    let _ = tokio::time::timeout(write_timeout, async {
+        let _ = write.flush().await;
+        let _ = write.close().await;
+    })
+    .await;
     *connected.lock() = false;
+}
+
+/// Run one write under the write timeout. `false` when it failed or made
+/// no progress in time.
+async fn bounded<E: std::fmt::Display>(
+    limit: Duration,
+    write: impl std::future::Future<Output = std::result::Result<(), E>>,
+) -> bool {
+    match tokio::time::timeout(limit, write).await {
+        Ok(Ok(())) => true,
+        Ok(Err(e)) => {
+            error!("WebSocket write error: {}", e);
+            false
+        }
+        Err(_) => {
+            warn!("WebSocket write made no progress in {limit:?}; closing the connection");
+            false
+        }
+    }
 }
 
 /// Create the outbound policy queue and writer task for one connection, and
 /// return the [`WebSocketSender`] that feeds it. Shared by the client and server
 /// paths so both use the same queue-and-drain machinery.
+///
+/// The returned `Notify` fires when the connection is closed from this side
+/// for a fault (a write timed out or failed, or reliable messages overflowed
+/// the queue); the reader stops on it.
 fn spawn_writer<S>(
     write: S,
-    capacity: usize,
+    config: &WebSocketConfig,
     connected: Arc<Mutex<bool>>,
     received: Arc<Mutex<Instant>>,
-) -> WebSocketSender
+) -> (WebSocketSender, Arc<Notify>)
 where
     S: futures_util::Sink<WsMessage> + Unpin + Send + 'static,
     <S as futures_util::Sink<WsMessage>>::Error: std::fmt::Display,
 {
-    let queue = Arc::new(Mutex::new(OutboundQueue::new(capacity)));
+    let queue = Arc::new(Mutex::new(OutboundQueue::with_byte_limit(
+        config.channel_buffer_size,
+        config.max_queued_bytes,
+        WsMessage::len,
+    )));
     let notify = Arc::new(Notify::new());
     let closed = Arc::new(AtomicBool::new(false));
+    let shutdown = Arc::new(Notify::new());
 
     tokio::spawn(write_drain_loop(
         write,
@@ -181,14 +227,43 @@ where
         Arc::clone(&notify),
         Arc::clone(&closed),
         Arc::clone(&connected),
+        Arc::clone(&shutdown),
+        config.write_timeout,
     ));
 
-    WebSocketSender {
+    let sender = WebSocketSender {
         queue,
         notify,
         closed,
         connected,
         received,
+        max_reliable_bytes: config.max_reliable_bytes,
+        shutdown: Arc::clone(&shutdown),
+    };
+    (sender, shutdown)
+}
+
+/// The next frame from the peer, or `None` once the stream ends or this
+/// side closed the connection for a fault (reported as a disconnect).
+async fn next_or_shutdown<R, T>(
+    read: &mut R,
+    shutdown: &Notify,
+    events: &mpsc::Sender<TransportEvent>,
+) -> Option<T>
+where
+    R: futures_util::Stream<Item = T> + Unpin,
+{
+    tokio::select! {
+        biased;
+        _ = shutdown.notified() => {
+            let _ = events
+                .send(TransportEvent::Disconnected {
+                    reason: Some("closed: the peer is not reading".to_string()),
+                })
+                .await;
+            None
+        }
+        next = read.next() => next,
     }
 }
 
@@ -228,6 +303,22 @@ pub struct WebSocketSender {
     connected: Arc<Mutex<bool>>,
     /// When the reader last saw a frame of any kind, pongs included.
     received: Arc<Mutex<Instant>>,
+    /// Queued bytes past which a reliable message closes the connection.
+    max_reliable_bytes: usize,
+    /// Stops the reader when this side closes the connection for a fault.
+    shutdown: Arc<Notify>,
+}
+
+impl WebSocketSender {
+    /// Close the connection because the peer is too far behind: drop what
+    /// is queued, stop the writer and the reader.
+    fn abort(&self) {
+        self.queue.lock().take_all();
+        self.closed.store(true, Ordering::Release);
+        *self.connected.lock() = false;
+        self.notify.notify_one();
+        self.shutdown.notify_one();
+    }
 }
 
 #[async_trait]
@@ -237,13 +328,22 @@ impl TransportSender for WebSocketSender {
             return Err(TransportError::NotConnected);
         }
 
-        // Control and other reliable messages are never dropped: admit them past
-        // the capacity bound. Reliable traffic is low volume, so the queue stays
-        // bounded in practice, and this avoids blocking the caller (and the
-        // deadlock surface of an async backpressure wait).
-        self.queue
+        // Control and other reliable messages are never dropped: they pass
+        // the droppable limits, up to max_reliable_bytes queued in all. Past
+        // that the peer is not keeping up and the connection is closed,
+        // rather than blocking the caller or buffering without bound.
+        let admitted = self
+            .queue
             .lock()
-            .push_unbounded(WsMessage::Binary(data.to_vec()), None);
+            .push_reliable(WsMessage::Binary(data.to_vec()), self.max_reliable_bytes);
+        if !admitted {
+            warn!(
+                "Closing a WebSocket peer with {} bytes queued: it is not reading",
+                self.max_reliable_bytes
+            );
+            self.abort();
+            return Err(TransportError::BufferFull);
+        }
         self.notify.notify_one();
         Ok(())
     }
@@ -369,7 +469,8 @@ impl Transport for WebSocketTransport {
 
         // Connect, enforcing the same message/frame size limits as the server
         // and disabling Nagle for low-latency small messages.
-        let ws_config = tungstenite_config(&WebSocketConfig::default());
+        let config = WebSocketConfig::default();
+        let ws_config = tungstenite_config(&config);
         let (ws_stream, response) = connect_async_with_config(request, Some(ws_config), true)
             .await
             .map_err(|e| TransportError::ConnectionFailed(e.to_string()))?;
@@ -393,7 +494,7 @@ impl Transport for WebSocketTransport {
         // Outbound: policy queue drained by a writer task (one flush per wake).
         let received = Arc::new(Mutex::new(Instant::now()));
         let received_read = Arc::clone(&received);
-        let sender = spawn_writer(write, DEFAULT_CHANNEL_BUFFER_SIZE, connected, received);
+        let (sender, shutdown) = spawn_writer(write, &config, connected, received);
 
         // Spawn reader task
         let event_tx_clone = event_tx.clone();
@@ -403,7 +504,7 @@ impl Transport for WebSocketTransport {
             // Send connected event
             let _ = event_tx_clone.send(TransportEvent::Connected).await;
 
-            while let Some(result) = read.next().await {
+            while let Some(result) = next_or_shutdown(&mut read, &shutdown, &event_tx_clone).await {
                 match result {
                     Ok(msg) => {
                         *received_read.lock() = Instant::now();
@@ -553,7 +654,7 @@ where
     // Outbound: policy queue drained by a writer task (one flush per wake).
     let received = Arc::new(Mutex::new(Instant::now()));
     let received_read = Arc::clone(&received);
-    let sender = spawn_writer(write, buffer_size, connected, received);
+    let (sender, shutdown) = spawn_writer(write, config, connected, received);
 
     // Spawn reader task
     let event_tx_clone = event_tx.clone();
@@ -562,7 +663,7 @@ where
 
         let _ = event_tx_clone.send(TransportEvent::Connected).await;
 
-        while let Some(result) = read.next().await {
+        while let Some(result) = next_or_shutdown(&mut read, &shutdown, &event_tx_clone).await {
             match result {
                 Ok(msg) => {
                     // Any frame shows the peer is there. A pong never
@@ -625,7 +726,7 @@ mod tests {
         let config = WebSocketConfig::default();
         assert_eq!(config.max_message_size, DEFAULT_MAX_MESSAGE_SIZE);
         assert_eq!(config.max_frame_size, DEFAULT_MAX_FRAME_SIZE);
-        assert_eq!(config.max_message_size, 16 * 1024 * 1024);
+        assert_eq!(config.max_message_size, 65_535 + 12);
         assert!(config.max_frame_size <= config.max_message_size);
     }
 
