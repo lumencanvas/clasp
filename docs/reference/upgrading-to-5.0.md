@@ -114,6 +114,7 @@ What changes for your code:
 - Password-gated sessions take the shared secret as `passwordHash` in the session config. Nothing derived from it is published; each message carries an HMAC proof instead.
 - Rust: `request_group_key` is async; `CryptoClient::try_decrypt` takes the address. The Rust `CryptoClient` now sends maps, as JS does, so Rust and JS peers can read each other.
 - Key files written by `FileSystemKeyStore` are now 0600 (directories 0700).
+- New in JS: `onGroupKey` in the session config is called when a key from a peer arrives.
 
 ## Relay operators
 

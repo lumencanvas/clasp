@@ -71,6 +71,26 @@ describe('E2ESession wire v2', () => {
     expect(await reads(alice, bob, 'hi alice')).toBe(true)
   })
 
+  it('onGroupKey reports each group key received from a peer', async () => {
+    const bus = createBus()
+    const alice = await member(bus, 'alice')
+    await alice.enableEncryption()
+    let received = 0
+    const bob = new E2ESession(bus.client(), {
+      identityId: 'bob',
+      basePath: ROOM,
+      store: new MemoryKeyStore(),
+      onGroupKey: () => { received++ },
+    })
+    await bob.start()
+    await bob.requestGroupKey()
+    await settle()
+    expect(received).toBe(1)
+    await alice.rotateKey()
+    await settle()
+    expect(received).toBe(2)
+  })
+
   it('a rotation from a member reaches the others', async () => {
     const bus = createBus()
     const alice = await member(bus, 'alice')

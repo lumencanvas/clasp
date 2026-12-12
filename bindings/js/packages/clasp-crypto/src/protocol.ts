@@ -374,6 +374,11 @@ export class E2ESession {
           this.seenNonces.add(nonceKey)
           this.peerPublicKeys.set(msg.fromId, msg.senderPublicKey)
           await this.installGroupKey(key, msg.timestamp)
+          try {
+            this.config.onGroupKey?.()
+          } catch {
+            // A throwing callback does not undo the key
+          }
         } catch {
           // Failed to receive group key: non-fatal
         }

@@ -44,6 +44,11 @@ export interface E2EConfig {
   /** Called after automatic key rotation completes. */
   onRotation?: () => void
   /**
+   * Called after a group key from a peer is installed: the first key, or
+   * a rotation. Not called for keys this session makes itself.
+   */
+  onGroupKey?: () => void
+  /**
    * Maximum age of a peer's announcement or key exchange message in
    * milliseconds; older ones are refused. Unset or 0 disables the check.
    */
