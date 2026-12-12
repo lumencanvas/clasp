@@ -602,3 +602,11 @@ fn trusted_proxies_are_parsed() {
     assert!(config.auth.trusted_proxies[1].contains("10.9.9.9".parse().unwrap()));
     assert!(Cli::try_parse_from(["clasp-relay", "--trusted-proxy", "10.0.0.0/40"]).is_err());
 }
+
+#[test]
+fn entity_token_max_age_defaults_to_30_days() {
+    let from_cli = RelayConfig::from(Cli::parse_from(["clasp-relay"]));
+    assert_eq!(from_cli.auth.entity_token_max_age, 30 * 24 * 3600);
+    assert_eq!(RelayConfig::default().auth.entity_token_max_age, 30 * 24 * 3600);
+    assert!(RelayConfig::default().auth.check(None, false, 86400).is_ok());
+}

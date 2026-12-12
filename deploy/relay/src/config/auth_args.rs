@@ -3,7 +3,10 @@
 use crate::auth::Cidr;
 use clap::Args;
 
-#[derive(Args, Debug, Clone, Default)]
+/// Default `--entity-token-max-age`: 30 days.
+pub const DEFAULT_ENTITY_TOKEN_MAX_AGE: u64 = 30 * 24 * 3600;
+
+#[derive(Args, Debug, Clone)]
 pub struct AuthArgs {
     /// Address or CIDR block of a reverse proxy in front of the auth port
     /// (repeatable). Requests from it are counted against the client its
@@ -14,10 +17,16 @@ pub struct AuthArgs {
     pub trusted_proxies: Vec<Cidr>,
 
     /// Name of this relay deployment, written into the signed tokens it
-    /// issues (`--token-signing-key`) and required in the signed tokens it
-    /// accepts, so relays that share a key do not take each other's tokens.
+    /// issues (`--token-signing-key`) and required in the signed and entity
+    /// tokens it accepts, so a token for one deployment is refused by
+    /// another.
     #[arg(long = "token-audience", value_name = "NAME")]
     pub token_audience: Option<String>,
+
+    /// Oldest entity token (`ent_`) accepted, in seconds. Entity tokens are
+    /// minted offline and carry only when they were made.
+    #[arg(long = "entity-token-max-age", value_name = "SECS", default_value_t = DEFAULT_ENTITY_TOKEN_MAX_AGE)]
+    pub entity_token_max_age: u64,
 
     /// Turn off /auth/guest, which gives a token to anyone who asks.
     #[arg(long = "no-guest")]
@@ -26,6 +35,18 @@ pub struct AuthArgs {
     /// Turn off /auth/register. Existing users can still log in.
     #[arg(long = "no-register")]
     pub no_register: bool,
+}
+
+impl Default for AuthArgs {
+    fn default() -> Self {
+        Self {
+            trusted_proxies: Vec::new(),
+            token_audience: None,
+            entity_token_max_age: DEFAULT_ENTITY_TOKEN_MAX_AGE,
+            no_guest: false,
+            no_register: false,
+        }
+    }
 }
 
 impl AuthArgs {
@@ -39,6 +60,9 @@ impl AuthArgs {
     ) -> Result<(), String> {
         if auth_port.is_some() && token_ttl == 0 {
             return Err("--token-ttl must be at least 1 second: every token expires".to_string());
+        }
+        if self.entity_token_max_age == 0 {
+            return Err("--entity-token-max-age must be at least 1 second".to_string());
         }
         if auth_port.is_none() || has_app_config || (self.no_guest && self.no_register) {
             return Ok(());

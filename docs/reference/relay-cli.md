@@ -61,7 +61,8 @@ clasp-relay [OPTIONS]
 | `--trusted-proxy` | none | Address or CIDR block of a reverse proxy in front of the auth port (repeatable). The auth rate limits then count the client named in `X-Forwarded-For` (the rightmost address that is not a trusted proxy) instead of the proxy. Without it the header is ignored. IPv6 clients are counted per /64. |
 | `--admin-token` | none | Admin token file path. If the file exists, reads the token from it. If not, generates a new admin token and writes it to the file. The token is registered with `admin:/**` scope (no expiry). |
 | `--token-ttl` | `86400` | Lifetime in seconds of the tokens the auth endpoints issue, and the default for other CPSK tokens registered without an expiry. Must be at least 1 with `--auth-port`. |
-| `--token-audience` | none | With `--token-signing-key`: the deployment name written into issued signed tokens and required in accepted ones. |
+| `--token-audience` | none | The deployment name written into the signed tokens this relay issues (`--token-signing-key`) and required in the signed and entity tokens it accepts. |
+| `--entity-token-max-age` | `2592000` | Oldest entity token accepted, in seconds since it was minted (30 days). |
 | `--token-recheck` | `15` | How often, in seconds, every connected session's token is validated again (0 = never). A session whose token now grants different scopes is closed; one whose token was revoked is closed after two checks in a row fail. |
 
 ## Persistence

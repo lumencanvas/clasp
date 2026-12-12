@@ -135,7 +135,8 @@ Auth:
                                [default: unset, which allows any origin]
       --admin-token <PATH>     Admin token file (read, or generated if missing)
       --token-ttl <SEC>        Lifetime of issued tokens, at least 1 [default: 86400]
-      --token-audience <NAME>  Deployment name required in signed tokens
+      --token-audience <NAME>  Deployment name required in signed and entity tokens
+      --entity-token-max-age <SECS>  Oldest entity token accepted [default: 30 days]
       --token-recheck <SEC>    Revalidate live sessions' tokens [default: 15]
 
 Persistence:

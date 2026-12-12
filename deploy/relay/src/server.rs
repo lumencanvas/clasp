@@ -542,7 +542,11 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                 )
                 .expect("Failed to open entity registry database"),
             );
-            chain.add(clasp_registry::EntityValidator::new(Arc::clone(&store)));
+            chain.add(
+                clasp_registry::EntityValidator::new(Arc::clone(&store))
+                    .with_max_token_age(config.auth.entity_token_max_age)
+                    .with_audience(config.auth.token_audience.clone()),
+            );
             entity_store = Some(store);
             tracing::info!("Entity registry: {}", db_path.display());
         }

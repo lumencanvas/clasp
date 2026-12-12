@@ -618,6 +618,9 @@ enum EntityAction {
         /// Path to signing key file
         #[arg(short, long)]
         key: PathBuf,
+        /// The relay the token is for (its --token-audience)
+        #[arg(long)]
+        audience: Option<String>,
     },
 
     /// Inspect an entity token (decode without full verification)
@@ -1610,12 +1613,12 @@ fn handle_entity_command(action: EntityAction) -> Result<()> {
             }
         }
 
-        EntityAction::Mint { key } => {
+        EntityAction::Mint { key, audience } => {
             let signing_key = load_signing_key(&key)?;
             let keypair = EntityKeypair::from_signing_key(signing_key)
                 .map_err(|e| anyhow::anyhow!("Failed to create entity keypair: {}", e))?;
 
-            let token = clasp_registry::generate_token(&keypair)
+            let token = clasp_registry::generate_token_for(&keypair, audience.as_deref())
                 .map_err(|e| anyhow::anyhow!("Failed to generate token: {}", e))?;
 
             println!("{}", token);

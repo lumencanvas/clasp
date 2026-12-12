@@ -26,7 +26,7 @@ Additional options:
 | `--cors-origin` | any origin | Comma-separated allowed origins for CORS. When unset, CORS is permissive (any origin), which is for development only. |
 | `--trusted-proxy` | none | Address or CIDR block of a reverse proxy such as Caddy (repeatable). The rate limits then count the client named in `X-Forwarded-For` instead of the proxy; without it, every client behind the proxy shares one limit. IPv6 clients are counted per /64. |
 | `--token-ttl` | `86400` | Token lifetime in seconds (default 1 day). Every token expires: 0 is refused at startup. |
-| `--token-audience` | none | Name of the deployment, written into the signed tokens this relay issues and required in the ones it accepts, so relays that share a signing key do not accept each other's tokens. |
+| `--token-audience` | none | Name of the deployment, written into the signed tokens this relay issues and required in the signed and entity tokens it accepts, so a token for one deployment is refused by another. |
 | `--token-recheck` | `15` | Seconds between revalidations of connected sessions' tokens (0 = never) |
 | `--admin-token` | none | Path to admin token file (auto-generated if missing) |
 

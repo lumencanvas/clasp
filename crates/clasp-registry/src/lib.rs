@@ -46,5 +46,5 @@ pub use error::{RegistryError, Result};
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteEntityStore;
 pub use store::{EntityStore, MemoryEntityStore};
-pub use token::{generate_token, parse_token, ENTITY_TOKEN_PREFIX};
+pub use token::{generate_token, generate_token_for, parse_token, ENTITY_TOKEN_PREFIX};
 pub use validator::EntityValidator;

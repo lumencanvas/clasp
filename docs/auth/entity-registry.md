@@ -129,7 +129,13 @@ clasp token entity mint --key entity.key
 # Output: ent_<base64url...>
 ```
 
-The token contains the entity ID, a timestamp, and an Ed25519 signature. It is encoded as base64url-encoded MessagePack.
+The token contains the entity ID, the time it was minted, optionally an audience, and an Ed25519 signature over them. It is encoded as base64url-encoded MessagePack.
+
+A relay accepts an entity token for 30 days after it was minted (`--entity-token-max-age`, in seconds), so a device mints a new one before then. A relay started with `--token-audience <NAME>` accepts only tokens minted for it:
+
+```bash
+clasp token entity mint --key entity.key --audience site-a
+```
 
 You can also inspect a token:
 
@@ -173,8 +179,9 @@ When a client presents an `ent_` token, the relay performs these checks:
 2. Look up the entity in the registry database.
 3. Verify the entity's status is `Active`.
 4. Verify the Ed25519 signature against the entity's registered public key.
-5. Check the token timestamp is within acceptable age.
-6. Enforce the entity's configured scopes and namespaces for all subsequent operations.
+5. Check the token was minted within `--entity-token-max-age` (30 days by default) and not more than 5 minutes in the future.
+6. With `--token-audience`, check the token names that audience.
+7. Enforce the entity's configured scopes and namespaces for all subsequent operations.
 
 If any check fails, the connection is rejected with an appropriate error.
 
