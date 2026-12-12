@@ -177,7 +177,7 @@ async fn phase4_gates_with_two_relays() {
     let crossed = tokio::time::timeout(DEADLINE, async {
         loop {
             match seen_on_1.recv().await {
-                Some(Value::Float(v)) if v == 99.0 => return true,
+                Some(Value::Float(99.0)) => return true,
                 Some(_) => continue,
                 None => return false,
             }

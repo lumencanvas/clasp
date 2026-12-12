@@ -83,6 +83,46 @@ jobs:
       - name: Run integration tests
         run: cargo test --workspace --test '*'
 
+  # The shipped relay binary: its own workspace (deploy/relay), built with
+  # every feature the Dockerfiles use, and its suite run through the egress
+  # oracle, which fails a test when a session is sent a frame it may not see.
+  relay:
+    name: Relay
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/relay
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Cache cargo
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            deploy/relay/target/
+          key: ubuntu-cargo-relay-${{ hashFiles('deploy/relay/Cargo.lock') }}
+
+      - name: Clippy (shipped features)
+        run: cargo clippy --locked --features full,egress-oracle --all-targets -- -D warnings
+
+      - name: Build with default features
+        run: cargo build --locked
+
+      - name: Test through the egress oracle
+        run: cargo test --locked --features full,egress-oracle
+
   # Optional Feature Tests (lens, secp256k1)
   feature-tests:
     name: Feature Tests

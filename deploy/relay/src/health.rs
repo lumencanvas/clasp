@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// Shared health state, checked by readiness probes and set during shutdown.
+#[derive(Default)]
 pub struct HealthState {
     /// Set to `true` once the router is ready to accept connections.
     /// Set back to `false` during graceful shutdown.
@@ -20,9 +21,7 @@ pub struct HealthState {
 
 impl HealthState {
     pub fn new() -> Self {
-        Self {
-            ready: AtomicBool::new(false),
-        }
+        Self::default()
     }
 }
 

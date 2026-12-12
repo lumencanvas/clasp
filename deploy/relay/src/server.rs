@@ -570,10 +570,10 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             .and_then(|ac| ac.rate_limits.clone())
             .unwrap_or_default();
 
-        if scope_templates.is_some() {
+        if let Some(templates) = &scope_templates {
             tracing::info!(
                 "Auth scopes: {} template(s) from app config",
-                scope_templates.as_ref().unwrap().len()
+                templates.len()
             );
         }
 
