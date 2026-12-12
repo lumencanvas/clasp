@@ -96,6 +96,8 @@ Mount volumes for any data that should survive container restarts.
 | `/config`   | App config JSON files                    |
 | `/certs`    | TLS certificates and keys                |
 
+The relay runs as user and group 999. A host directory mounted at `/data` must be writable by them (`chown -R 999:999 <dir>`); named volumes need nothing.
+
 Example with all volumes:
 
 ```bash

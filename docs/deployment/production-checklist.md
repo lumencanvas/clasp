@@ -21,7 +21,8 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] App config with `scopes` templates passed with `--app-config`, or `--no-guest --no-register` on a relay that only accepts capability, signed or entity tokens
 - [ ] CORS restricted to your domain: `--cors-origin https://yourdomain.com`
 - [ ] Admin token file created and secured: `--admin-token /secure/admin.token`
-- [ ] Admin token file has restricted permissions (`chmod 600`)
+- [ ] Admin token file has restricted permissions (`chmod 600`), owned by the relay's user (999 in the image). A token you write yourself starts with `cpsk_`; the relay ignores any other.
+- [ ] Behind a reverse proxy: `--trusted-proxy <proxy address>`, so the auth rate limits count clients and not the proxy. Give the proxy a fixed address (the shipped compose files put Caddy on 172.29.0.10).
 - [ ] Token TTL configured appropriately: `--token-ttl 86400`
 - [ ] Token recheck interval chosen: `--token-recheck 15` (a revoked token is served for at most two intervals)
 - [ ] Optional: capability tokens enabled: `--trust-anchor anchor.pub`

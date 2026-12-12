@@ -46,8 +46,10 @@ COPY --from=builder /app/target/release/clasp-relay /usr/local/bin/clasp-relay
 # Copy app config files
 COPY config /etc/clasp/
 
-# Create non-root user and data directory
-RUN useradd -r -s /bin/false clasp && \
+# Create non-root user and data directory. The uid and gid are fixed (999):
+# a host directory mounted at /data must be owned by them (clasp-setup
+# and deploy/droplet/setup.sh chown it).
+RUN groupadd -r -g 999 clasp && useradd -r -u 999 -g clasp -s /bin/false clasp && \
     mkdir -p /data && chown clasp:clasp /data
 WORKDIR /data
 USER clasp

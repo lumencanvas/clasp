@@ -11,6 +11,13 @@ CERT_DIR="${DATA_DIR}/certs"
 COMPOSE_FILE="${CLASP_DIR}/docker-compose.yml"
 CADDY_FILE="${CLASP_DIR}/Caddyfile"
 TOKEN_FILE="${DATA_DIR}/admin.token"
+# The relay image runs as this user and group (deploy/relay/Dockerfile).
+RELAY_UID=999
+RELAY_GID=999
+# Caddy's address on the compose network: the relay trusts the client
+# address in X-Forwarded-For only from it.
+NET_SUBNET="172.29.0.0/24"
+CADDY_IP="172.29.0.10"
 
 # ---------------------------------------------------------------
 # Helpers
@@ -61,8 +68,9 @@ ask_choice() {
   echo "${value:-$default}"
 }
 
+# Relay tokens are `cpsk_` and 32 hex digits; the relay ignores others.
 gen_token() {
-  openssl rand -base64 32 | tr -d '/+=' | head -c 32
+  echo "cpsk_$(openssl rand -hex 16)"
 }
 
 add_flag() {
@@ -655,11 +663,14 @@ mkdir -p "$DATA_DIR"
 mkdir -p "$CERT_DIR"
 
 if [ "$ENABLE_AUTH" = true ]; then
-  if [ -f "$TOKEN_FILE" ]; then
+  if [ -f "$TOKEN_FILE" ] && grep -q '^cpsk_' "$TOKEN_FILE"; then
     ADMIN_TOKEN=$(cat "$TOKEN_FILE")
     echo ""
     info "Using existing admin token from ${TOKEN_FILE}"
   else
+    # Setup before 5.0 wrote tokens without the cpsk_ prefix, which the
+    # relay never accepted: replace those.
+    [ -f "$TOKEN_FILE" ] && info "Replacing ${TOKEN_FILE}: it is not a relay token"
     ADMIN_TOKEN=$(gen_token)
     echo "$ADMIN_TOKEN" > "$TOKEN_FILE"
     chmod 600 "$TOKEN_FILE"
@@ -719,6 +730,8 @@ if [ "$ENABLE_AUTH" = true ]; then
   # interfaces; the port is published on the droplet's loopback only.
   add_flag "--admin-port" "$ADMIN_PORT"
   add_flag "--admin-host" "0.0.0.0"
+  # Behind Caddy every request comes from Caddy: count the client it names.
+  [ "$ENABLE_TLS" = true ] && add_flag "--trusted-proxy" "$CADDY_IP"
 fi
 
 [ -n "$CORS_ORIGINS" ] && add_flag "--cors-origin" "$CORS_ORIGINS"
@@ -837,6 +850,9 @@ if [ "$ENABLE_TLS" = true ]; then
       - ${CADDY_FILE}:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    networks:
+      default:
+        ipv4_address: ${CADDY_IP}
     depends_on:
       - relay
     restart: unless-stopped
@@ -870,7 +886,8 @@ else
   echo "    ports:" >> "$COMPOSE_FILE"
   echo "      - \"${WS_PORT}:${WS_PORT}\"" >> "$COMPOSE_FILE"
   [ "$ENABLE_AUTH" = true ] && echo "      - \"${AUTH_PORT}:${AUTH_PORT}\"" >> "$COMPOSE_FILE"
-  [ "$ENABLE_HEALTH" = true ] && echo "      - \"${HEALTH_PORT}:${HEALTH_PORT}\"" >> "$COMPOSE_FILE"
+  # Health: the droplet's loopback only, like metrics and the admin API.
+  [ "$ENABLE_HEALTH" = true ] && echo "      - \"127.0.0.1:${HEALTH_PORT}:${HEALTH_PORT}\"" >> "$COMPOSE_FILE"
   [ -n "$EXTRA_PORTS" ] && echo -e "$EXTRA_PORTS" >> "$COMPOSE_FILE"
 fi
 
@@ -897,6 +914,15 @@ cat >> "$COMPOSE_FILE" <<YAML
     volumes:
       - ${DATA_DIR}:/data
     restart: unless-stopped
+
+YAML
+
+cat >> "$COMPOSE_FILE" <<YAML
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${NET_SUBNET}
 
 YAML
 
@@ -961,6 +987,28 @@ fi
 # ---------------------------------------------------------------
 # Start
 # ---------------------------------------------------------------
+
+# The relay runs as an unprivileged user: it must read the admin token and
+# write its databases and state here.
+chown -R "${RELAY_UID}:${RELAY_GID}" "$DATA_DIR"
+
+# Docker publishes ports past ufw. Open in ufw what is published to the
+# world, so `ufw status` tells the truth; the rest is on loopback.
+if command -v ufw >/dev/null 2>&1; then
+  PUBLIC_PORTS=()
+  if [ "$ENABLE_TLS" = true ]; then
+    PUBLIC_PORTS+=("80/tcp" "443/tcp" "443/udp")
+  else
+    PUBLIC_PORTS+=("${WS_PORT}/tcp")
+    [ "$ENABLE_AUTH" = true ] && PUBLIC_PORTS+=("${AUTH_PORT}/tcp")
+  fi
+  [ "$ENABLE_MQTT" = true ] && PUBLIC_PORTS+=("${MQTT_PORT}/tcp")
+  [ "$ENABLE_OSC" = true ] && PUBLIC_PORTS+=("${OSC_PORT}/udp")
+  [ "$ENABLE_QUIC" = true ] && PUBLIC_PORTS+=("${QUIC_PORT}/udp")
+  for p in "${PUBLIC_PORTS[@]}"; do
+    ufw allow "$p" >/dev/null
+  done
+fi
 
 info "Starting services..."
 echo ""

@@ -57,6 +57,8 @@ fi
 
 echo "==> Creating data directories"
 mkdir -p "${MOUNT_POINT}/relay"
+# The relay image runs as uid and gid 999 (deploy/relay/Dockerfile).
+chown -R 999:999 "${MOUNT_POINT}/relay"
 
 echo "==> Setting up .env"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

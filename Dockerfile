@@ -42,7 +42,7 @@ FROM debian:bookworm-slim AS relay
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl libssl3 \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd -r -s /bin/false clasp \
+    && groupadd -r -g 999 clasp && useradd -r -u 999 -g clasp -s /bin/false clasp \
     && mkdir -p /data && chown clasp:clasp /data
 COPY --from=relay-build /src/deploy/relay/target/release/clasp-relay /usr/local/bin/clasp-relay
 COPY deploy/relay/config /etc/clasp/

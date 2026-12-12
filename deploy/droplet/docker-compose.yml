@@ -11,6 +11,10 @@ services:
       - caddy-config:/config
     environment:
       RELAY_DOMAIN: ${RELAY_DOMAIN}
+    networks:
+      default:
+        # Fixed, so the relay can trust X-Forwarded-For from Caddy only.
+        ipv4_address: 172.29.0.10
     depends_on:
       - relay
     restart: unless-stopped
@@ -31,6 +35,8 @@ services:
       - "7350"
       - "--auth-db"
       - "/data/chat-auth.db"
+      - "--trusted-proxy"
+      - "172.29.0.10"
       - "--health-port"
       - "7360"
       # Caddy probes /healthz from its own container.
@@ -53,6 +59,12 @@ services:
     volumes:
       - ${DATA_DIR:-/mnt/clasp_data}/relay:/data
     restart: unless-stopped
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
 
 volumes:
   caddy-data:
