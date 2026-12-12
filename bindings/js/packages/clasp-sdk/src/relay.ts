@@ -119,7 +119,10 @@ export class RelayBuilder {
     return this
   }
 
-  /** Set log level (error, warn, info, debug, trace). */
+  /**
+   * Set log level (error, warn, info, debug, trace). The relay reads it from
+   * `RUST_LOG` (see `toEnvVars`); it has no flag for it.
+   */
   logLevel(level: 'error' | 'warn' | 'info' | 'debug' | 'trace'): this {
     this.config.logLevel = level
     return this
@@ -132,12 +135,24 @@ export class RelayBuilder {
   }
 
   /** Enable journal (append-only log). Use 'memory' for in-memory ring buffer. */
-  journal(pathOrMemory: string | 'memory', options?: { batchSize?: number; flushMs?: number }): this {
-    if (pathOrMemory === 'memory') {
-      this.config.journal = 'memory'
-    } else {
-      this.config.journal = { path: pathOrMemory, ...options }
-    }
+  journal(pathOrMemory: string | 'memory'): this {
+    this.config.journal = pathOrMemory === 'memory' ? 'memory' : { path: pathOrMemory }
+    return this
+  }
+
+  /**
+   * Turn off `/auth/guest` and `/auth/register`. With an auth port and no
+   * app config, the relay refuses to start unless both are off: their tokens
+   * take their scopes from the app config's scope templates.
+   */
+  noGuest(): this {
+    this.config.noGuest = true
+    return this
+  }
+
+  /** Turn off `/auth/register` (see `noGuest`). */
+  noRegister(): this {
+    this.config.noRegister = true
     return this
   }
 
@@ -173,17 +188,27 @@ export class RelayBuilder {
     return this
   }
 
-  /** Enable MQTT server. */
-  mqtt(port: number, options?: { namespace?: string }): this {
+  /**
+   * MQTT listener. On a relay with auth and no TLS certificate, the relay
+   * refuses plaintext MQTT unless `allowPlaintext` is set.
+   */
+  mqtt(port: number, options?: { namespace?: string; allowPlaintext?: boolean }): this {
     validatePort(port, 'mqtt port')
-    this.config.mqtt = { port, namespace: options?.namespace }
+    this.config.mqtt = { port, namespace: options?.namespace, allowPlaintext: options?.allowPlaintext }
     return this
   }
 
-  /** Enable OSC server. */
-  osc(port: number, options?: { namespace?: string }): this {
+  /**
+   * OSC listener. OSC has no authentication, so a relay with auth refuses it
+   * unless `allowUnauthenticated` is set.
+   */
+  osc(port: number, options?: { namespace?: string; allowUnauthenticated?: boolean }): this {
     validatePort(port, 'osc port')
-    this.config.osc = { port, namespace: options?.namespace }
+    this.config.osc = {
+      port,
+      namespace: options?.namespace,
+      allowUnauthenticated: options?.allowUnauthenticated,
+    }
     return this
   }
 
@@ -223,6 +248,12 @@ export class RelayBuilder {
     return this
   }
 
+  /** Health listener address (relay default 127.0.0.1; 0.0.0.0 for container probes). */
+  healthHost(host: string): this {
+    this.config.healthHost = host
+    return this
+  }
+
   /**
    * Merge another builder's config into this one.
    * Values from `other` override this builder where both are set.
@@ -239,10 +270,12 @@ export class RelayBuilder {
   }
 
   /**
-   * Generate CLI arguments as an array, suitable for `child_process.spawn()`.
-   * Does not include the binary name -- only the flags and values.
+   * The relay's command-line arguments. An app config or rules given inline
+   * are not files yet: `inlinePaths` names the files `toCommand` assumes
+   * (`./app-config.json`, `./rules.json`); without it they are left out, for
+   * a caller that writes them and adds the flags itself.
    */
-  toArgs(): string[] {
+  toArgs(options?: { inlinePaths?: boolean }): string[] {
     const c = this.config
     const args: string[] = []
 
@@ -250,6 +283,8 @@ export class RelayBuilder {
     if (c.host) args.push('--host', c.host)
     if (c.name) args.push('--name', c.name)
     if (c.authPort) args.push('--auth-port', String(c.authPort))
+    if (c.noGuest) args.push('--no-guest')
+    if (c.noRegister) args.push('--no-register')
     if (c.corsOrigin) {
       const origins = Array.isArray(c.corsOrigin) ? c.corsOrigin.join(',') : c.corsOrigin
       args.push('--cors-origin', origins)
@@ -261,25 +296,18 @@ export class RelayBuilder {
     if (c.paramTtl) args.push('--param-ttl', String(c.paramTtl))
     if (c.signalTtl) args.push('--signal-ttl', String(c.signalTtl))
     if (c.noTtl) args.push('--no-ttl')
-    if (c.logLevel) {
-      args.push('--log-level', c.logLevel)
-    } else if (c.verbose) {
-      args.push('--verbose')
-    }
+    // A log level goes in RUST_LOG (toEnvVars), which --verbose would override.
+    if (c.verbose && !c.logLevel) args.push('--verbose')
 
     if (c.persist) {
       args.push('--persist', c.persist.path)
       if (c.persist.interval) args.push('--persist-interval', String(c.persist.interval))
     }
 
-    if (c.journal) {
-      if (c.journal === 'memory') {
-        args.push('--journal-memory')
-      } else {
-        args.push('--journal', c.journal.path)
-        if (c.journal.batchSize) args.push('--journal-batch-size', String(c.journal.batchSize))
-        if (c.journal.flushMs) args.push('--journal-flush-ms', String(c.journal.flushMs))
-      }
+    if (c.journal === 'memory') {
+      args.push('--journal-memory')
+    } else if (c.journal) {
+      args.push('--journal', c.journal.path)
     }
 
     if (c.cert) args.push('--cert', c.cert)
@@ -287,16 +315,18 @@ export class RelayBuilder {
 
     if (typeof c.appConfig === 'string') {
       args.push('--app-config', c.appConfig)
+    } else if (c.appConfig && options?.inlinePaths) {
+      args.push('--app-config', './app-config.json')
     }
 
     if (typeof c.rules === 'string') {
       args.push('--rules', c.rules)
+    } else if (c.rules && options?.inlinePaths) {
+      args.push('--rules', './rules.json')
     }
 
-    if (c.trustAnchors) {
-      for (const anchor of c.trustAnchors) {
-        args.push('--trust-anchor', anchor)
-      }
+    for (const anchor of c.trustAnchors ?? []) {
+      args.push('--trust-anchor', anchor)
     }
     if (c.capMaxDepth) args.push('--cap-max-depth', String(c.capMaxDepth))
     if (c.registryDb) args.push('--registry-db', c.registryDb)
@@ -304,10 +334,12 @@ export class RelayBuilder {
     if (c.mqtt) {
       args.push('--mqtt-port', String(c.mqtt.port))
       if (c.mqtt.namespace) args.push('--mqtt-namespace', c.mqtt.namespace)
+      if (c.mqtt.allowPlaintext) args.push('--allow-plaintext-mqtt')
     }
     if (c.osc) {
       args.push('--osc-port', String(c.osc.port))
       if (c.osc.namespace) args.push('--osc-namespace', c.osc.namespace)
+      if (c.osc.allowUnauthenticated) args.push('--allow-unauthenticated-osc')
     }
     if (c.quic) {
       args.push('--quic-port', String(c.quic.port))
@@ -331,106 +363,38 @@ export class RelayBuilder {
 
     if (c.drainTimeout) args.push('--drain-timeout', String(c.drainTimeout))
     if (c.healthPort) args.push('--health-port', String(c.healthPort))
+    if (c.healthHost) args.push('--health-host', c.healthHost)
 
     return args
   }
 
-  /** Generate the CLI command string. */
+  /** Environment the relay needs besides its arguments: `RUST_LOG` for a log level. */
+  toEnvVars(): Record<string, string> {
+    return this.config.logLevel ? { RUST_LOG: this.config.logLevel } : {}
+  }
+
+  /** Generate the CLI command string, one flag and its value per line. */
   toCommand(): string {
-    const c = this.config
-    const parts = ['clasp-relay']
+    const env = Object.entries(this.toEnvVars()).map(([k, v]) => `${k}=${shellQuote(v)} `)
+    const lines = this.commandLines()
+    lines[0] = env.join('') + lines[0]
+    return lines.join(' \\\n  ')
+  }
 
-    if (c.port) parts.push(`--ws-port ${c.port}`)
-    if (c.host) parts.push(`--host ${c.host}`)
-    if (c.name) parts.push(`--name ${JSON.stringify(c.name)}`)
-    if (c.authPort) parts.push(`--auth-port ${c.authPort}`)
-    if (c.corsOrigin) {
-      const origins = Array.isArray(c.corsOrigin) ? c.corsOrigin.join(',') : c.corsOrigin
-      parts.push(`--cors-origin ${origins}`)
-    }
-    if (c.adminTokenPath) parts.push(`--admin-token ${c.adminTokenPath}`)
-    if (c.tokenTtl) parts.push(`--token-ttl ${c.tokenTtl}`)
-    if (c.maxSessions) parts.push(`--max-sessions ${c.maxSessions}`)
-    if (c.sessionTimeout) parts.push(`--session-timeout ${c.sessionTimeout}`)
-    if (c.paramTtl) parts.push(`--param-ttl ${c.paramTtl}`)
-    if (c.signalTtl) parts.push(`--signal-ttl ${c.signalTtl}`)
-    if (c.noTtl) parts.push('--no-ttl')
-    if (c.logLevel) {
-      parts.push(`--log-level ${c.logLevel}`)
-    } else if (c.verbose) {
-      parts.push('--verbose')
-    }
-
-    if (c.persist) {
-      parts.push(`--persist ${c.persist.path}`)
-      if (c.persist.interval) parts.push(`--persist-interval ${c.persist.interval}`)
-    }
-
-    if (c.journal) {
-      if (c.journal === 'memory') {
-        parts.push('--journal-memory')
+  /** `clasp-relay`, then each flag with its value, shell-quoted. */
+  private commandLines(): string[] {
+    const lines = ['clasp-relay']
+    const args = this.toArgs({ inlinePaths: true })
+    for (let i = 0; i < args.length; i++) {
+      const next = args[i + 1]
+      if (next !== undefined && !next.startsWith('--')) {
+        lines.push(`${args[i]} ${shellQuote(next)}`)
+        i++
       } else {
-        parts.push(`--journal ${c.journal.path}`)
-        if (c.journal.batchSize) parts.push(`--journal-batch-size ${c.journal.batchSize}`)
-        if (c.journal.flushMs) parts.push(`--journal-flush-ms ${c.journal.flushMs}`)
+        lines.push(args[i])
       }
     }
-
-    if (c.cert) parts.push(`--cert ${c.cert}`)
-    if (c.key) parts.push(`--key ${c.key}`)
-
-    if (typeof c.appConfig === 'string') {
-      parts.push(`--app-config ${c.appConfig}`)
-    } else if (c.appConfig) {
-      parts.push('--app-config ./app-config.json')
-    }
-
-    if (typeof c.rules === 'string') {
-      parts.push(`--rules ${c.rules}`)
-    } else if (c.rules) {
-      parts.push('--rules ./rules.json')
-    }
-
-    if (c.trustAnchors) {
-      for (const anchor of c.trustAnchors) {
-        parts.push(`--trust-anchor ${anchor}`)
-      }
-    }
-    if (c.capMaxDepth) parts.push(`--cap-max-depth ${c.capMaxDepth}`)
-    if (c.registryDb) parts.push(`--registry-db ${c.registryDb}`)
-
-    if (c.mqtt) {
-      parts.push(`--mqtt-port ${c.mqtt.port}`)
-      if (c.mqtt.namespace) parts.push(`--mqtt-namespace ${c.mqtt.namespace}`)
-    }
-    if (c.osc) {
-      parts.push(`--osc-port ${c.osc.port}`)
-      if (c.osc.namespace) parts.push(`--osc-namespace ${c.osc.namespace}`)
-    }
-    if (c.quic) {
-      parts.push(`--quic-port ${c.quic.port}`)
-      if (!c.cert) parts.push(`--cert ${c.quic.cert}`)
-      if (!c.key) parts.push(`--key ${c.quic.key}`)
-    }
-
-    if (c.federation) {
-      parts.push(`--federation-hub ${c.federation.hub}`)
-      parts.push(`--federation-id ${c.federation.id}`)
-      for (const ns of c.federation.namespaces) {
-        parts.push(`--federation-namespace ${JSON.stringify(ns)}`)
-      }
-      if (c.federation.token) parts.push(`--federation-token ${c.federation.token}`)
-    }
-
-    if (c.rendezvous) {
-      parts.push(`--rendezvous-port ${c.rendezvous.port ?? 7340}`)
-      if (c.rendezvous.ttl) parts.push(`--rendezvous-ttl ${c.rendezvous.ttl}`)
-    }
-
-    if (c.drainTimeout) parts.push(`--drain-timeout ${c.drainTimeout}`)
-    if (c.healthPort) parts.push(`--health-port ${c.healthPort}`)
-
-    return parts.join(' \\\n  ')
+    return lines
   }
 
   /** Generate Docker Compose YAML. */
@@ -444,7 +408,11 @@ export class RelayBuilder {
       `  ${serviceName}:`,
       `    image: ${image}`,
       `    command: >`,
-      `      ${this.toCommand().replace(/ \\\n  /g, '\n        ')}`,
+      `      ${this.commandLines().join('\n        ')}`,
+      ...Object.entries(this.toEnvVars()).flatMap(([k, v]) => [
+        `    environment:`,
+        `      - ${k}=${v}`,
+      ]),
       `    ports:`,
       `      - "${wsPort}:${wsPort}"`,
     ]
@@ -599,7 +567,8 @@ export class RelayBuilder {
   toSystemd(options?: { user?: string; description?: string }): string {
     const user = options?.user || 'clasp'
     const description = options?.description || 'CLASP Relay Server'
-    const cmd = this.toCommand().replace(/ \\\n  /g, ' ')
+    const cmd = this.commandLines().join(' ')
+    const env = Object.entries(this.toEnvVars()).map(([k, v]) => `Environment=${k}=${v}`)
 
     const lines = [
       `[Unit]`,
@@ -610,6 +579,7 @@ export class RelayBuilder {
       `[Service]`,
       `Type=simple`,
       `User=${user}`,
+      ...env,
       `ExecStart=${cmd}`,
       `Restart=on-failure`,
       `RestartSec=5`,
@@ -621,4 +591,9 @@ export class RelayBuilder {
 
     return lines.join('\n')
   }
+}
+
+/** Quote a value for a POSIX shell when it holds anything but plain characters. */
+function shellQuote(value: string): string {
+  return /^[A-Za-z0-9_./:,=@+-]+$/.test(value) ? value : JSON.stringify(value)
 }

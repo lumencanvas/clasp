@@ -223,7 +223,7 @@ export async function createRelay(
 
   const proc = spawn(binary, args, {
     cwd: options.cwd,
-    env: { ...process.env, ...options.env },
+    env: { ...process.env, ...builder.toEnvVars(), ...options.env },
     stdio: options.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
   })
 

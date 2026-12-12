@@ -66,6 +66,7 @@ async fn main() -> Result<()> {
     } else {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))
     };
+    let filter_text = filter.to_string();
 
     let use_json = std::env::var("LOG_FORMAT")
         .map(|v| v.eq_ignore_ascii_case("json"))
@@ -79,6 +80,7 @@ async fn main() -> Result<()> {
     } else {
         tracing_subscriber::fmt().with_env_filter(filter).init();
     }
+    tracing::debug!("Log filter: {}", filter_text);
 
     // Convert CLI args to RelayConfig (loads --app-config if specified)
     let config = RelayConfig::from(cli);

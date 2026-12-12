@@ -259,6 +259,10 @@ export interface RelayConfig {
   host?: string
   name?: string
   authPort?: number
+  /** Turn off `/auth/guest` (`--no-guest`). */
+  noGuest?: boolean
+  /** Turn off `/auth/register` (`--no-register`). */
+  noRegister?: boolean
   corsOrigin?: string | string[]
   adminTokenPath?: string
   tokenTtl?: number
@@ -270,7 +274,7 @@ export interface RelayConfig {
   verbose?: boolean
   logLevel?: 'error' | 'warn' | 'info' | 'debug' | 'trace'
   persist?: { path: string; interval?: number }
-  journal?: { path: string; batchSize?: number; flushMs?: number } | 'memory'
+  journal?: { path: string } | 'memory'
   cert?: string
   key?: string
   appConfig?: AppConfig | string
@@ -278,13 +282,14 @@ export interface RelayConfig {
   trustAnchors?: string[]
   capMaxDepth?: number
   registryDb?: string
-  mqtt?: { port: number; namespace?: string }
-  osc?: { port: number; namespace?: string }
+  mqtt?: { port: number; namespace?: string; allowPlaintext?: boolean }
+  osc?: { port: number; namespace?: string; allowUnauthenticated?: boolean }
   quic?: { port: number; cert: string; key: string }
   federation?: { hub: string; id: string; namespaces: string[]; token?: string }
   rendezvous?: { port?: number; ttl?: number }
   drainTimeout?: number
   healthPort?: number
+  healthHost?: string
 }
 
 /** Re-export core types for convenience. */

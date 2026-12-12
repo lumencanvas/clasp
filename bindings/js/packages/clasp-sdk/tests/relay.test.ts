@@ -48,9 +48,8 @@ describe('RelayBuilder', () => {
     })
 
     it('generates command with journal', () => {
-      const cmd = new RelayBuilder().journal('./journal.db', { batchSize: 100 }).toCommand()
+      const cmd = new RelayBuilder().journal('./journal.db').toCommand()
       expect(cmd).toContain('--journal ./journal.db')
-      expect(cmd).toContain('--journal-batch-size 100')
     })
 
     it('generates command with memory journal', () => {
@@ -181,16 +180,24 @@ describe('RelayBuilder', () => {
   })
 
   describe('logLevel', () => {
-    it('generates --log-level flag', () => {
+    it('puts the level in RUST_LOG; the relay has no --log-level', () => {
       const cmd = new RelayBuilder().logLevel('info').toCommand()
-      expect(cmd).toContain('--log-level info')
+      expect(cmd.startsWith('RUST_LOG=info clasp-relay')).toBe(true)
+      expect(cmd).not.toContain('--log-level')
       expect(cmd).not.toContain('--verbose')
     })
 
     it('logLevel takes precedence over verbose', () => {
-      const cmd = new RelayBuilder().verbose().logLevel('warn').toCommand()
-      expect(cmd).toContain('--log-level warn')
-      expect(cmd).not.toContain('--verbose')
+      const builder = new RelayBuilder().verbose().logLevel('warn')
+      expect(builder.toEnvVars()).toEqual({ RUST_LOG: 'warn' })
+      expect(builder.toArgs()).not.toContain('--verbose')
+    })
+
+    it('sets RUST_LOG in compose and systemd output', () => {
+      const builder = new RelayBuilder().logLevel('debug')
+      expect(builder.toDockerCompose()).toContain('- RUST_LOG=debug')
+      expect(builder.toSystemd()).toContain('Environment=RUST_LOG=debug')
+      expect(builder.toSystemd()).toContain('ExecStart=clasp-relay')
     })
 
     it('sets RUST_LOG in env output', () => {
@@ -491,14 +498,50 @@ describe('RelayBuilder', () => {
       expect(args).toEqual(['--journal-memory'])
     })
 
-    it('handles journal file mode with options', () => {
-      const args = new RelayBuilder().journal('./journal.db', { batchSize: 100, flushMs: 500 }).toArgs()
-      expect(args).toContain('--journal')
-      expect(args).toContain('./journal.db')
-      expect(args).toContain('--journal-batch-size')
-      expect(args).toContain('100')
-      expect(args).toContain('--journal-flush-ms')
-      expect(args).toContain('500')
+    it('handles journal file mode', () => {
+      const args = new RelayBuilder().journal('./journal.db').toArgs()
+      expect(args).toEqual(['--journal', './journal.db'])
+    })
+
+    it('turns guest and registration off', () => {
+      const args = new RelayBuilder().authPort(7350).noGuest().noRegister().toArgs()
+      expect(args).toEqual(['--auth-port', '7350', '--no-guest', '--no-register'])
+    })
+
+    it('opts into plaintext MQTT and unauthenticated OSC', () => {
+      const args = new RelayBuilder()
+        .mqtt(1883, { allowPlaintext: true })
+        .osc(9000, { allowUnauthenticated: true })
+        .toArgs()
+      expect(args).toContain('--allow-plaintext-mqtt')
+      expect(args).toContain('--allow-unauthenticated-osc')
+      expect(new RelayBuilder().mqtt(1883).toArgs()).not.toContain('--allow-plaintext-mqtt')
+    })
+
+    it('sets the health host', () => {
+      const args = new RelayBuilder().healthPort(8080).healthHost('0.0.0.0').toArgs()
+      expect(args).toEqual(['--health-port', '8080', '--health-host', '0.0.0.0'])
+    })
+
+    it('leaves inline app config and rules out unless asked for paths', () => {
+      const builder = new RelayBuilder().appConfig({ scopes: [] }).rules({ rules: [] })
+      expect(builder.toArgs()).toEqual([])
+      expect(builder.toArgs({ inlinePaths: true })).toEqual([
+        '--app-config', './app-config.json', '--rules', './rules.json',
+      ])
+    })
+
+    it('the command is the arguments, quoted', () => {
+      const builder = new RelayBuilder()
+        .name('My Relay')
+        .federation({ hub: 'ws://hub:7330', id: 'a', namespaces: ['/a/**'] })
+      expect(builder.toCommand().split(' \\\n  ')).toEqual([
+        'clasp-relay',
+        '--name "My Relay"',
+        '--federation-hub ws://hub:7330',
+        '--federation-id a',
+        '--federation-namespace "/a/**"',
+      ])
     })
 
     it('handles CORS array origins', () => {
@@ -507,10 +550,9 @@ describe('RelayBuilder', () => {
       expect(args).toContain('https://a.com,https://b.com')
     })
 
-    it('logLevel takes precedence over verbose', () => {
+    it('a log level is not an argument', () => {
       const args = new RelayBuilder().verbose().logLevel('warn').toArgs()
-      expect(args).toContain('--log-level')
-      expect(args).toContain('warn')
+      expect(args).not.toContain('--log-level')
       expect(args).not.toContain('--verbose')
     })
 
