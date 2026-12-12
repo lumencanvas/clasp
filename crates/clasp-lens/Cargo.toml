@@ -8,7 +8,7 @@ homepage.workspace = true
 description = "LensVM WASM transform host for CLASP signal pipelines"
 
 [dependencies]
-wasmtime = "29"
+wasmtime = "36.0.24"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
