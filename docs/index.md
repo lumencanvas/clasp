@@ -48,6 +48,7 @@ client.on('/lights/*', (value, address) => console.log(address, value));
 | Scaling past one relay? | [Scaling and Tuning](deployment/scaling.md) / [Running a Cluster](deployment/cluster.md) |
 | Adding P2P persistence? | [DefraDB Integration](defra/) |
 | Understanding the protocol? | [Architecture](concepts/architecture.md) |
+| Upgrading from 4.x? | [Upgrading to 5.0](reference/upgrading-to-5.0.md) |
 
 ## Choose Your Path
 

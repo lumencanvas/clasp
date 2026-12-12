@@ -1,0 +1,212 @@
+# Upgrading to 5.0
+
+What changes for an app, device or deployment that already uses CLASP 4.x, and what you have to do about it. Each item says whether you **must change something**, **should check something**, or **need do nothing**.
+
+## Who has to do what
+
+| You run | Upgrade effort |
+|---|---|
+| A browser or Node app on `@clasp-to/core` with plain SET, GET, EMIT, SUBSCRIBE | Usually none. Check [addresses](#addresses-and-patterns), [`**` matching](#a-trailing--no-longer-matches-the-parent) and [callbacks on reconnect](#callbacks-are-not-repeated-for-values-you-already-have). |
+| An app that uses E2E encryption (`@clasp-to/crypto`, `clasp-crypto`) | **Must upgrade every peer at the same time.** See [E2E wire v2](#e2e-encryption-wire-v2). |
+| An app with logins on `clasp-relay` (`--auth-port`) | **Must check** the relay flags and token scopes. See [Relay](#relay-operators). |
+| A Rust program built on the CLASP crates | **Must** move to 5.0 crates and Rust 1.89, and fix compile errors. See [Rust API](#rust-api). |
+| A `clasp-relay` or `clasp-router` deployment | **Must check** flags, ports, Docker volume ownership. See [Relay](#relay-operators) and [Deployment](#deployment). |
+| Protocol bridges (HTTP, WebSocket, sACN, MQTT, DMX) | **Must check** the HTTP bridge and sACN. See [Bridges](#bridges). |
+| A cluster (NATS bus, several pods) | **Should check** NATS permissions. See [Clusters](#clusters). |
+| Arduino or `no_std` devices | Usually none. Check [`**` matching](#a-trailing--no-longer-matches-the-parent). |
+
+## Wire compatibility
+
+The CLASP wire protocol is compatible both ways. A 4.5 client talks to a 5.0 router, and a 5.0 client talks to a 4.5 router. You can upgrade routers and clients in any order, with two exceptions:
+
+- **E2E encryption** (wire v2) is not compatible with 4.x. Every peer in an encrypted group upgrades together.
+- **Cluster pods** of 4.5 and 5.0 can run side by side during a rolling upgrade, but 4.5 pods take no part in late-joiner state sync until they are replaced.
+
+Things a 5.0 router now refuses or answers differently are listed below; most only affect apps that relied on something the spec already said was not allowed.
+
+## Versions
+
+| Package | 4.x | 5.0 release | Kind of change |
+|---|---|---|---|
+| Rust crates (`clasp-*`) | 4.5.0 | 5.0.0 | Breaking API |
+| `clasp-relay` | 4.5.0 | 5.0.0 | Breaking flags and defaults |
+| `@clasp-to/core` | 4.3.2 | 4.4.0 | Additions only |
+| `@clasp-to/crypto` | 4.3.0 | 5.0.0 | Breaking (wire v2) |
+| `@clasp-to/sdk` | 4.5.0 | 5.0.0 | Breaking (crypto v2, `RelayBuilder`) |
+| `@clasp-to/relay` | 0.1.0 | 0.2.0 | Follows the SDK |
+| Python `clasp-to` | 4.2.0 | 4.3.0 | Fixes |
+| Arduino library | 1.0.0 | 1.1.0 | Fixes |
+
+Minimum Rust version is now **1.89** (SQLite and NATS dependencies need it).
+
+## Clients
+
+These apply to every client: JS, Python, Rust, embedded.
+
+### Addresses and patterns
+
+**Must check** if you build addresses from user input or other systems.
+
+- An address or pattern must start with `/`. A 5.0 router refuses `a/b` with ERROR 200 (the session stays open). The 4.x router accepted it but stored and delivered it inconsistently.
+- An address or pattern is at most 1024 bytes, 64 segments and 8 `**`. Over a limit: ERROR 200.
+- MQTT and OSC namespaces set without the slash (`--osc-namespace osc`) are fixed up for you.
+
+### A trailing `**` no longer matches the parent
+
+**Should check.** `/lights/**` matches `/lights/a` and `/lights/a/b` but not `/lights` itself. Live delivery always worked this way; the snapshot, scopes and the JS and Rust clients did not, so a 4.x JS or Rust callback on `/lights/**` could see `/lights`. If you need the parent, subscribe to `/lights` too.
+
+Related fixes that may change what a callback sees:
+
+- A `**` in the middle (`/a/**/b`) matches zero or more segments everywhere, so `/a/b` matches. The JS client missed this before.
+- A partial wildcard (`/zone5*/level`) matches within one segment, in every client and the router.
+- A `**` inside a segment (`/a/b**`) stays in that segment.
+- MQTT keeps its own rule: `a/#` matches `a`.
+- App config rules (`write_rules`, `snapshot_*`) keep theirs: a final `**` matches the parent too.
+
+### Callbacks are not repeated for values you already have
+
+**Should check** if you redraw on reconnect. A subscription callback used to be called again for every value in every snapshot, including after each reconnect. Now a value the client already holds at the same revision is not delivered again. If your app relied on the repeat to redraw after a reconnect, use a connection hook: JS `onReconnect`, Python `on_connect`.
+
+### GET on a missing address fails at once
+
+**Need do nothing** unless you depend on the delay. Against a 5.0 router, a 5.0 client's GET of an address with no value fails right away (JS rejects with "No value at ...", Python raises `NotFoundError`, Rust returns an error) instead of timing out after 5 s. Code that caught the timeout still catches it.
+
+### JS callback exceptions
+
+**Need do nothing.** An exception thrown in a JS subscription callback now goes to `onError` callbacks, and other subscriptions still get the value. Before, it stopped the handling of the whole message.
+
+### Rate limit
+
+**Should check** for very chatty clients. Every session, in open mode too, gets a token bucket: 1000 operations per second with a burst of 2000 by default (`--rate-limit`, `--rate-burst`). A BUNDLE counts once per message inside it. Over the limit a client gets one ERROR 429. In 4.x the limit was 30 per second with auth and none without; a 60 Hz controller now works with auth.
+
+### Other wire-visible changes
+
+**Need do nothing** in most apps.
+
+- A SET refused by a lock gets ERROR 401 (was 400).
+- The `writer` of a param (a session id) is only sent to the session that wrote it.
+- A session idle for `--session-timeout` gets a ping and is closed with ERROR 502 if it does not answer. WebSocket stacks answer on their own, so 4.5 clients stay connected.
+
+## Tokens and scopes
+
+Apply when the router runs with authentication.
+
+**Must check:**
+
+- **GET needs a `read` or `admin` scope.** A `write` scope no longer allows GET, and a write-only token no longer receives values at connect.
+- **A subscription must fit inside a read scope.** A `read:/public/*` token can no longer SUBSCRIBE to `/public/**`; it gets ERROR 301 (MQTT: failed SUBACK). Tokens whose scopes covered their subscriptions see no change.
+- **The snapshot at connect** holds only what the token may read (it held everything before).
+- **ANNOUNCE** needs a scope that may write the announced address; **QUERY** returns only readable definitions.
+- **Capability tokens** delegated with a `**` in the middle of the parent scope (`write:/a/**/b` delegating `write:/a/x/c`) fail verification. Issue them again within the parent scope.
+- **Entity tokens** (`ent_`) now expire after 30 days by default (`--entity-token-max-age`). Devices with older tokens must mint new ones with `clasp token entity mint`.
+- **Signed `rtk_` tokens** without an expiry are invalid. With `--token-audience`, the relay accepts only tokens naming it.
+
+**Need do nothing:** an `admin` scope can now SUBSCRIBE (only `read` could before).
+
+## E2E encryption (wire v2)
+
+**Must upgrade every peer together.** `clasp-crypto` 5.0 and `@clasp-to/crypto` 5.0 refuse v1 envelopes and key exchange messages, and v1 peers cannot read v2.
+
+What changes for your code:
+
+- Each identity has a persisted signing key (kept by your `KeyStore`). Announcements and key exchange messages are signed; TOFU pins the identity key, so pins from 4.x are not reused and every peer is seen as new once.
+- Envelopes are `{_e2e: 1, v: 2, from, ct, iv}` and are bound to the address and sender: `encrypt(address, value)`, `decrypt(address, envelope)`.
+- Password-gated sessions take the shared secret as `passwordHash` in the session config. Nothing derived from it is published; each message carries an HMAC proof instead.
+- Rust: `request_group_key` is async; `CryptoClient::try_decrypt` takes the address. The Rust `CryptoClient` now sends maps, as JS does, so Rust and JS peers can read each other.
+- Key files written by `FileSystemKeyStore` are now 0600 (directories 0700).
+
+## Relay operators
+
+Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refuse to start; the error names the problem.
+
+**Must change:**
+
+| 4.x | 5.0 |
+|---|---|
+| App config picked up from `/etc/clasp` or `./config` | Only from `--app-config <file>`. The Docker image needs `--app-config /etc/clasp/chat.json` if you used its chat config. |
+| `--auth-port` without an app config gave every guest `read:/** write:/**` | Refused at startup unless you pass `--app-config`, or `--no-guest --no-register`. |
+| `--token-ttl 0` (never expire) | Refused with `--auth-port`. |
+| Entity registry, journal API, `/auth/revoke` on the auth port | Only on the new `--admin-port`, bound to `--admin-host` (default 127.0.0.1). `/api/trust-anchors` stays public. |
+| Health and metrics on `--host` (0.0.0.0) | On `--health-host` and `--metrics-host`, default 127.0.0.1. A probe from another container or Kubernetes needs `--health-host 0.0.0.0`. |
+| MQTT on an authenticated relay without TLS | Needs `--cert` and `--key` (MQTT then speaks TLS only) or `--allow-plaintext-mqtt`. |
+| OSC on an authenticated relay | Needs `--allow-unauthenticated-osc`. |
+| Rendezvous on by default on 7340 | Off unless `--rendezvous-port`. Unregister and refresh need the `secret` returned at registration; with auth, register and discover need a token. |
+| Federation leaf token with read scopes | Also needs `federation:<pattern>` scopes for its namespaces (or admin). |
+| `POST /api/entities/{id}/token` | Removed. Mint offline with `clasp token entity mint --key`. |
+| An app config rule path with `**` before the last segment | Refused at startup. It never worked as written. |
+| `--rules` file as a bare array | Still loads; the documented `{"rules": [...]}` format now loads too. A repeated or empty rule id is refused. |
+
+**Should set:**
+
+- `--trusted-proxy <CIDR>` when the relay is behind Caddy, nginx or a load balancer. Without it, auth rate limits count every client as the proxy.
+- `--max-params` and `--max-state-bytes` if you hold more than 100,000 params or 256 MiB of state.
+- `--journal-max-entries` if you want a different journal size than the 1,000,000 default (0 for no limit).
+
+**Guests:** the relay now chooses every guest id and returns a `guest_secret`. A returning guest sends both. A client that made up its own id gets a new one once. The SDK's `guest()` never sent an id and needs no change.
+
+**New and optional:** `POST /auth/logout`, `POST /auth/revoke` (admin port), `--no-guest`, `--no-register`, `--token-audience`, `--entity-token-max-age`.
+
+## Rust API
+
+**Must change:** depend on `5.0` and build with Rust 1.89 or newer. Then fix what the compiler reports. The common cases:
+
+- New enum variants: `Message::Logged`, `MessageType::Logged`, `Action::Federation`. Exhaustive `match`es need an arm.
+- New struct fields: `SubscribeOptions.resume`, `WebSocketConfig` (`max_frame_size`, `handshake_timeout`, `max_pending_handshakes`, `max_queued_bytes`, `max_reliable_bytes`, `write_timeout`), `StateStoreConfig.max_bytes`, `RouterConfig.rate_limit_burst`, `OscServerConfig` session caps, `EntityTokenPayload.aud`, caps token fields. Struct literals need `..Default::default()` or the new fields.
+- `clasp-router`: `Session::send`, `try_send` and `send_message` are gone; send through `Router::deliverer()`. `execute_rule_actions` takes `(actions, &Deliverer)`. `SnapshotFilter` now filters every delivery (new defaulted `classify`). `Session::check_rate_limit` is `take_rate`. `GestureRegistry::process` takes the session. Code that builds routers with `with_pod_id` must keep ids unique per process.
+- `clasp-relay`: `TokenSigner::issue` and `AuthState::with_token_lifetime` take a `Duration`; `start_health_server` is `health_router`.
+- `RendezvousClient`: register and discover return an error on refusal; `with_token` for authenticated relays.
+- `Clasp::close()` now closes the socket (it left the session open before).
+- `SqliteJournal` is `Clone`; SQLite journal and registry work runs on the blocking pool (no API change).
+
+## JavaScript and TypeScript
+
+- `@clasp-to/core` 4.4.0: **need do nothing**, unless you `switch` exhaustively over the `Message` union with a `never` check; it gained `LOGGED`.
+- `@clasp-to/crypto` 5.0.0: **must upgrade all peers together.** See [E2E](#e2e-encryption-wire-v2).
+- `@clasp-to/sdk` 5.0.0: **should check** `RelayBuilder`. `journal()` takes only a path. The log level goes in `RUST_LOG` (use `toEnvVars()`; `toCommand()` and compose output set it for you). New `noGuest()`, `noRegister()`, `healthHost()`, `mqtt(port, { allowPlaintext })`, `osc(port, { allowUnauthenticated })`. `discover()` now works against the relay's rendezvous server and takes `tag` and `token`.
+
+## Python
+
+**Need do nothing.** 4.3.0 carries reconnect and matching fixes. Lists and maps compare by type at every depth (`[1]` and `[1.0]` differ).
+
+## Bridges
+
+**Must check:**
+
+- **HTTP bridge** (`clasp http`, `clasp bridge -b http`, the Bridge app): listens on 127.0.0.1:3000 by default (was 0.0.0.0), takes a bearer token, refuses a non-loopback address without one unless `allow_unauthenticated`, and answers CORS only for listed origins (`--cors-origin`, `*` for any). `clasp http --cors` is gone.
+- **`clasp bridge`** binds the WebSocket and HTTP bridges to 127.0.0.1; pass `-a 0.0.0.0:PORT` for other hosts.
+- **sACN** channels move by one in both directions (the DMX start code is now handled per the standard). If you offset channels to compensate, remove the offset.
+
+**Should check:**
+
+- An option of the wrong type in the bridge factory is an error naming it (4.x used the default silently).
+- MQTT `mqtts://`, `ssl://` and `tls://` connect over TLS; `ws://` and `wss://` are an error.
+- Art-Net and DMX round floats instead of truncating.
+- Bridge app: sACN, Art-Net and MIDI connections now use their saved form values (some were ignored before).
+
+## Clusters
+
+**Should check** if your NATS server has per-subject permissions: allow publish and subscribe on `clasp-state.>`, or late-joiner state sync is off (the cluster still works as in 4.5). The shipped `nats-cluster.conf` allows it. `--nats-url` accepts a comma-separated list, and the relay retries the connection for 60 s at startup.
+
+MQTT and OSC writes and the rules they trigger now reach other pods (they were pod-local).
+
+## Deployment
+
+**Must check:**
+
+- Relay images run as uid and gid **999**. Volumes made by older images may be owned by another uid: `chown -R 999:999` the data directory.
+- Marketplace and droplet files pin `clasp-relay:5.0.0` and fetch setup files from the `v5.0.0` tag.
+- The Bridge app is on Electron 43 and needs macOS 12 or newer.
+
+**Need do nothing:** lockfiles are committed and builds use `--locked`; images, actions and releases are pinned and signed.
+
+## Fixed with no action needed
+
+Performance, limits and robustness fixes that do not change how a correct app behaves: subscription matching is linear (nested `**` no longer stalls the router), WebSocket and QUIC handshakes run with timeouts, outbound queues are bounded in bytes, `max_sessions` holds under concurrent connects, snapshots split by size (large snapshots were silently dropped), journal recovery restores the newest value of each param, the param store evicts per namespace, gestures are keyed per session, the NATS bus never blocks publishers, MQTT and OSC server hardening, and Argon2 and SQLite work moved off the async runtime.
+
+## Deprecations
+
+5.0 removes things instead of deprecating them; the removals are in the tables above. Kept for compatibility:
+
+- `--rules` files in the old bare-array form still load.
+- `Session::record_drop()` keeps its 4.5 signature (the typed form is `record_drop_of`).
+- `SnapshotFilter` keeps its name though it now filters every delivery.

@@ -8,6 +8,10 @@ order: 1
 
 Complete reference documentation for CLASP CLIs, protocol specification, configuration schemas, and SDK APIs.
 
+## Upgrading
+
+- [Upgrading to 5.0](upgrading-to-5.0.md): what changes for apps, devices and deployments on 4.x, and what to do
+
 ## CLIs
 
 - [Relay CLI Reference](relay-cli.md) -- complete `clasp-relay` command-line reference
