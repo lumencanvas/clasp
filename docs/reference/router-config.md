@@ -22,11 +22,12 @@ Reference for the `RouterConfig` struct and `Router` type used when embedding a 
 | `max_subscriptions_per_session` | `usize` | `1000` | Maximum subscriptions per session. `0` means unlimited. A SUBSCRIBE past the limit gets ERROR 429 |
 | `gesture_coalescing` | `bool` | `true` | Coalesce rapid gesture moves |
 | `gesture_coalesce_interval_ms` | `u64` | `16` | Interval between coalesced gesture moves |
-| `max_messages_per_second` | `u32` | `1000` | Per-session message rate, enforced when `rate_limiting_enabled` is set. Past it the message is dropped and the client gets ERROR 429 |
+| `max_messages_per_second` | `u32` | `1000` | Sustained operations per second per session, enforced when `rate_limiting_enabled` is set. A BUNDLE counts each message it carries; MQTT and OSC clients are held to it too. Past it messages are dropped and the client gets one ERROR 429 |
+| `rate_limit_burst` | `u32` | `0` | Operations a session may send at once above the sustained rate. `0` means twice the rate |
 | `rate_limiting_enabled` | `bool` | `true` | Enforce `max_messages_per_second` |
 | `state_config` | `RouterStateConfig` | 10,000 params, 1 hour TTL, LRU eviction; 10,000 signals, 1 hour TTL | Limits of the parameter and signal stores |
 
-The `clasp-relay` binary sets its own values from its flags (for example `--max-sessions` defaults to 1000 there, and rate limiting is on only with auth).
+The `clasp-relay` binary sets its own values from its flags (for example `--max-sessions` defaults to 1000 there, and `--rate-limit` and `--rate-burst` set the rate limit).
 
 ## RouterConfigBuilder
 
@@ -60,6 +61,7 @@ let router = Router::new(config);
 | `gesture_coalesce_interval_ms()` | `u64` | `gesture_coalesce_interval_ms` |
 | `max_messages_per_second()` | `u32` | `max_messages_per_second` |
 | `rate_limiting_enabled()` | `bool` | `rate_limiting_enabled` |
+| `rate_limit_burst()` | `u32` | `rate_limit_burst` |
 | `build()` | | returns the `RouterConfig` |
 
 ## SecurityMode

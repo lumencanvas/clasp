@@ -1262,6 +1262,7 @@ async fn events_held_during_a_catch_up_are_merged_in_order() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_catch_up_under_live_traffic_stays_in_order() {
     let router = Router::new(RouterConfig {
+        rate_limit_burst: 0,
         rate_limiting_enabled: false,
         ..Default::default()
     })

@@ -504,7 +504,8 @@ session.enable_encryption().await?;
 | `max_subscriptions_per_session` | usize | `1000` | Subscriptions per session (0 = unlimited); past it SUBSCRIBE gets ERROR 429 |
 | `gesture_coalescing` | bool | `true` | Coalesce rapid gesture updates |
 | `gesture_coalesce_interval_ms` | u64 | `16` | Min interval between coalesced dispatches |
-| `max_messages_per_second` | u32 | `1000` | Per-session rate limit (0 = unlimited) |
+| `max_messages_per_second` | u32 | `1000` | Per-session rate limit in operations per second, a BUNDLE counting its messages (0 = unlimited) |
+| `rate_limit_burst` | u32 | `0` | Burst above the rate (0 = twice the rate) |
 | `rate_limiting_enabled` | bool | `true` | Enable rate limiting |
 | `state_config` | RouterStateConfig | 1 hour param TTL | State store limits and TTLs |
 

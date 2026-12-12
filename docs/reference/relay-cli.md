@@ -26,6 +26,8 @@ clasp-relay [OPTIONS]
 | `-v`, `--verbose` | off | Enable verbose logging |
 | `--max-sessions` | `1000` | Maximum concurrent clients (0 = unlimited) |
 | `--max-subscriptions` | `1000` | Maximum subscriptions per client (0 = unlimited). Past it, SUBSCRIBE gets ERROR 429 |
+| `--rate-limit` | `1000` | Operations per second a client may send on average (0 = no limit), with or without auth. A BUNDLE counts each message it carries; MQTT and OSC clients are held to it too. Past it, messages are dropped and the client gets one ERROR 429 (an MQTT PUBLISH is acknowledged and dropped, a SUBSCRIBE fails) |
+| `--rate-burst` | `0` | Operations a client may send at once above `--rate-limit`. `0` means twice the rate |
 | `--session-timeout` | `300` | Idle timeout in seconds (0 disables). A session with no traffic in either direction for this long is sent a CLASP PING, and on WebSocket also a WebSocket ping. If nothing comes back by the next sweep, it is closed with ERROR 502. WebSocket stacks answer the WebSocket ping by themselves, so older clients that ignore the CLASP PING stay connected. MQTT and OSC traffic counts as activity for their sessions. |
 | `--no-websocket` | off | Disable WebSocket listener (use other protocols only) |
 

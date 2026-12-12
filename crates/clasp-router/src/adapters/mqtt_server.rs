@@ -31,6 +31,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 mod conn;
 mod payload;
+mod rate;
 #[cfg(feature = "mqtts")]
 mod tls;
 use conn::MqttStream;
@@ -739,6 +740,9 @@ async fn handle_mqtt_packet(
             .as_ref()
             .is_some_and(|s| s.has_write_scope(address, SignalType::Param))
     };
+    if rate::refused(packet, session.as_deref(), &mqtt_session.client_id, stream).await? {
+        return Ok(());
+    }
     match packet {
         Packet::Subscribe(subscribe) => {
             debug!(

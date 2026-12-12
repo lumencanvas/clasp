@@ -302,6 +302,26 @@ async fn mqtt_topics_over_the_address_limits_are_refused() {
     assert!(h.state.get("/mqtt/ok").is_some());
 }
 
+/// The router's rate limit holds MQTT clients too: past the burst,
+/// PUBLISHes are acknowledged and dropped and SUBSCRIBEs fail.
+#[tokio::test]
+async fn mqtt_clients_are_held_to_the_rate_limit() {
+    let h = auth_harness_with("read:/mqtt/**,write:/mqtt/**", None, |adapter| {
+        let deliverer = adapter.deliverer.clone();
+        adapter.with_deliverer(deliverer.with_rate_limit(crate::RateLimit::new(5, 5)))
+    })
+    .await;
+    let (mut stream, mut read) = connect(&h.addr).await;
+    for i in 0..10 {
+        publish(&mut stream, &mut read, &format!("r{i}")).await;
+    }
+    let applied = (0..10)
+        .filter(|i| h.state.get(&format!("/mqtt/r{i}")).is_some())
+        .count();
+    assert!((5..=6).contains(&applied), "{applied} of 10 were applied");
+    assert!(!subscribe(&mut stream, &mut read, "r/#").await);
+}
+
 /// The MQTT connection ends when its token expires.
 #[tokio::test]
 async fn mqtt_connection_ends_when_its_token_expires() {

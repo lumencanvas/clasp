@@ -72,6 +72,7 @@ fn replay_router(patterns: &[&str]) -> (Arc<Router>, Arc<EventLog>) {
         .unwrap(),
     );
     let router = Router::new(RouterConfig {
+        rate_limit_burst: 0,
         rate_limiting_enabled: false,
         ..Default::default()
     })

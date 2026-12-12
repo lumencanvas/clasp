@@ -610,3 +610,13 @@ fn entity_token_max_age_defaults_to_30_days() {
     assert_eq!(RelayConfig::default().auth.entity_token_max_age, 30 * 24 * 3600);
     assert!(RelayConfig::default().auth.check(None, false, 86400).is_ok());
 }
+
+#[test]
+fn rate_limit_is_on_by_default_and_set_by_flags() {
+    let cli = Cli::parse_from(["clasp-relay"]);
+    let config = RelayConfig::from(cli);
+    assert_eq!((config.rate.per_second, config.rate.burst), (1000, 0));
+    let cli = Cli::parse_from(["clasp-relay", "--rate-limit", "120", "--rate-burst", "600"]);
+    let config = RelayConfig::from(cli);
+    assert_eq!((config.rate.per_second, config.rate.burst), (120, 600));
+}

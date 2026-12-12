@@ -97,6 +97,7 @@ pub mod gesture;
 pub mod handlers;
 pub mod p2p;
 mod presence;
+pub mod rate_limit;
 pub mod router;
 pub mod session;
 pub mod state;
@@ -119,6 +120,7 @@ pub use error::{Result, RouterError};
 pub use event_log::{EventLog, ReplayConfig};
 pub use gesture::{GestureRegistry, GestureResult};
 pub use p2p::{analyze_address, P2PAddressType, P2PCapabilities};
+pub use rate_limit::{RateAdmit, RateLimit};
 #[cfg(feature = "quic")]
 pub use router::QuicServerConfig;
 pub use router::{

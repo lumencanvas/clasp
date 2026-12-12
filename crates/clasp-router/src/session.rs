@@ -96,10 +96,8 @@ pub struct Session {
     /// When the session's token stops being valid, if it expires. The
     /// connection closes the session at this moment.
     token_expires_at: Option<SystemTime>,
-    /// Messages received in the current second (for rate limiting)
-    messages_this_second: AtomicU32,
-    /// The second when the message count was last reset (Unix timestamp)
-    last_rate_limit_second: AtomicU64,
+    /// The session's rate limit tokens (see [`crate::rate_limit`]).
+    rate: crate::rate_limit::TokenBucket,
     /// Dropped messages in the current window
     drops_in_window: AtomicU32,
     /// Start of the current drop counting window (Unix timestamp)
@@ -203,8 +201,7 @@ impl Session {
             subject: None,
             scopes: Vec::new(),
             token_expires_at: None,
-            messages_this_second: AtomicU32::new(0),
-            last_rate_limit_second: AtomicU64::new(0),
+            rate: Default::default(),
             drops_in_window: AtomicU32::new(0),
             drop_window_start: AtomicU64::new(0),
             last_drop_notification: AtomicU64::new(0),
@@ -459,35 +456,15 @@ impl Session {
         self.last_seen().elapsed()
     }
 
-    /// Check and increment rate limit counter
-    /// Returns true if within rate limit, false if exceeded
-    pub fn check_rate_limit(&self, max_per_second: u32) -> bool {
-        if max_per_second == 0 {
-            return true; // No rate limiting
-        }
-
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
-        let last_second = self.last_rate_limit_second.load(Ordering::Relaxed);
-
-        if now != last_second {
-            // New second, reset counter
-            self.messages_this_second.store(1, Ordering::Relaxed);
-            self.last_rate_limit_second.store(now, Ordering::Relaxed);
-            true
-        } else {
-            // Same second, increment and check
-            let count = self.messages_this_second.fetch_add(1, Ordering::Relaxed) + 1;
-            count <= max_per_second
-        }
+    /// Take `cost` operations from the session's rate limit: one per
+    /// message, one per message a BUNDLE carries. The limit is the
+    /// router's, set when the session is attached to delivery.
+    pub fn take_rate(&self, cost: u32) -> crate::RateAdmit {
+        self.rate.take(cost)
     }
 
-    /// Get current message count for this second
-    pub fn messages_per_second(&self) -> u32 {
-        self.messages_this_second.load(Ordering::Relaxed)
+    pub(crate) fn set_rate_limit(&self, limit: crate::RateLimit) {
+        self.rate.set_limit(limit);
     }
 
     /// Record a dropped message and say whether the client should be sent a

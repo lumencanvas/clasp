@@ -15,8 +15,10 @@ use std::time::Duration;
 
 mod auth_args;
 mod listener_args;
+mod rate;
 pub use auth_args::AuthArgs;
 pub use listener_args::ListenerArgs;
+pub use rate::RateArgs;
 
 #[cfg(feature = "rendezvous")]
 pub use clasp_discovery::rendezvous::{RendezvousConfig, RendezvousServer};
@@ -140,6 +142,9 @@ pub struct Cli {
 
     #[command(flatten)]
     pub listen: ListenerArgs,
+
+    #[command(flatten)]
+    pub rate: RateArgs,
 
     // -- Journal --
 
@@ -455,6 +460,7 @@ pub struct RelayConfig {
     pub cors_origin: Option<String>,
     pub auth: AuthArgs,
     pub listen: ListenerArgs,
+    pub rate: RateArgs,
     pub token_ttl: u64,
     /// Token recheck interval, seconds. 0 turns it off.
     pub token_recheck: u64,
@@ -576,6 +582,7 @@ impl Default for RelayConfig {
             cors_origin: None,
             auth: AuthArgs::default(),
             listen: ListenerArgs::default(),
+            rate: RateArgs::default(),
             token_ttl: 86400,
             token_recheck: 15,
             admin_token: None,
@@ -661,6 +668,7 @@ impl From<Cli> for RelayConfig {
             cors_origin: cli.cors_origin,
             auth: cli.auth,
             listen: cli.listen,
+            rate: cli.rate,
             token_ttl: cli.token_ttl,
             token_recheck: cli.token_recheck,
             admin_token: cli.admin_token,

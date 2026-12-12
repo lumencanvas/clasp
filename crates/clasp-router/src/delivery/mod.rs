@@ -50,6 +50,9 @@ pub struct Deliverer {
     pub(crate) sessions: Arc<DashMap<SessionId, Arc<Session>>>,
     pub(crate) subscriptions: Arc<SubscriptionManager>,
     policy: policy::Policy,
+    /// Set on every session attached, so the router and the adapters hold
+    /// clients to the same limit.
+    rate_limit: crate::RateLimit,
 }
 
 impl Deliverer {
@@ -63,7 +66,13 @@ impl Deliverer {
             sessions,
             subscriptions,
             policy: policy::Policy::new(filter, state),
+            rate_limit: crate::RateLimit::OFF,
         }
+    }
+
+    pub(crate) fn with_rate_limit(mut self, limit: crate::RateLimit) -> Self {
+        self.rate_limit = limit;
+        self
     }
 
     /// Open a session on a connection's outbox. Only the delivery module
@@ -76,6 +85,7 @@ impl Deliverer {
     /// test builds and with the `egress-oracle` feature, every frame it is
     /// sent from now on is checked by the oracle.
     pub(crate) fn attach(&self, session: &Arc<Session>) {
+        session.set_rate_limit(self.rate_limit);
         session.outbox.bind(session, &self.policy);
     }
 

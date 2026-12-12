@@ -105,6 +105,8 @@ Core:
   -v, --verbose                Enable verbose logging
       --max-sessions <N>       Maximum clients [default: 1000]
       --max-subscriptions <N>  Maximum subscriptions per client [default: 1000]
+      --rate-limit <N>         Operations per second per client, 0 = off [default: 1000]
+      --rate-burst <N>         Burst above --rate-limit, 0 = twice it [default: 0]
       --session-timeout <SEC>  Idle time before a session is probed with PING;
                                closed with ERROR 502 if nothing comes back
                                [default: 300, 0 disables]

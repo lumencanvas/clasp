@@ -121,8 +121,9 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         max_subscriptions_per_session: config.max_subscriptions,
         gesture_coalescing: true,
         gesture_coalesce_interval_ms: 16,
-        max_messages_per_second: if auth_enabled { 30 } else { 0 },
-        rate_limiting_enabled: auth_enabled,
+        max_messages_per_second: config.rate.per_second,
+        rate_limit_burst: config.rate.burst,
+        rate_limiting_enabled: config.rate.per_second > 0,
         state_config,
     };
 

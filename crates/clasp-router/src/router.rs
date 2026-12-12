@@ -208,12 +208,28 @@ pub struct RouterConfig {
     pub gesture_coalescing: bool,
     /// Gesture move coalesce interval in milliseconds (default: 16ms = 60fps)
     pub gesture_coalesce_interval_ms: u64,
-    /// Maximum messages per second per client (0 = unlimited)
+    /// Sustained operations per second per client (0 = unlimited). A
+    /// BUNDLE counts each message it carries; MQTT and OSC clients are held
+    /// to the same limit.
     pub max_messages_per_second: u32,
+    /// Operations a client may send at once above the sustained rate
+    /// (0 = twice the rate).
+    pub rate_limit_burst: u32,
     /// Enable rate limiting
     pub rate_limiting_enabled: bool,
     /// State store configuration (TTL, limits)
     pub state_config: RouterStateConfig,
+}
+
+impl RouterConfig {
+    /// The per-session rate limit this config asks for.
+    pub fn rate_limit(&self) -> crate::RateLimit {
+        if self.rate_limiting_enabled {
+            crate::RateLimit::new(self.max_messages_per_second, self.rate_limit_burst)
+        } else {
+            crate::RateLimit::OFF
+        }
+    }
 }
 
 impl Default for RouterConfig {
@@ -234,6 +250,7 @@ impl Default for RouterConfig {
             gesture_coalescing: true,
             gesture_coalesce_interval_ms: 16,
             max_messages_per_second: 1000, // 1000 msgs/sec default
+            rate_limit_burst: 0,
             rate_limiting_enabled: true,
             state_config: RouterStateConfig::default(), // 1 hour TTL by default
         }
@@ -296,6 +313,13 @@ impl RouterConfigBuilder {
     /// Turn per-session rate limiting on or off.
     pub fn rate_limiting_enabled(mut self, enabled: bool) -> Self {
         self.config.rate_limiting_enabled = enabled;
+        self
+    }
+
+    /// Operations a client may send at once above the sustained rate
+    /// (0 = twice the rate).
+    pub fn rate_limit_burst(mut self, burst: u32) -> Self {
+        self.config.rate_limit_burst = burst;
         self
     }
 
@@ -1721,6 +1745,7 @@ impl Router {
             Arc::clone(&self.state),
             self.snapshot_filter.clone(),
         )
+        .with_rate_limit(self.config.rate_limit())
     }
 
     /// Internal clone for spawning transport tasks.
@@ -1948,35 +1973,29 @@ impl Router {
                             // that publishes but is sent nothing looked idle.
                             conn_session.touch();
 
-                            // Check rate limit before processing
-                            if config.rate_limiting_enabled {
-                                if let Some(ref s) = session {
-                                    if !s.check_rate_limit(config.max_messages_per_second) {
-                                        warn!(
-                                            "Rate limit exceeded for session {} ({} msgs/sec > {})",
-                                            s.id,
-                                            s.messages_per_second(),
-                                            config.max_messages_per_second
-                                        );
-                                        // Send error and continue (don't disconnect for rate limiting)
-                                        let error = Message::Error(ErrorMessage {
-                                            code: 429, // Too Many Requests
-                                            message: format!(
-                                                "Rate limit exceeded: {} messages/second",
-                                                config.max_messages_per_second
-                                            ),
-                                            address: None,
-                                            correlation_id: None,
-                                        });
-                                        let _ = deliverer.reply(s, &error).await;
-                                        continue;
-                                    }
-                                }
-                            }
-
                             // Decode message
                             match codec::decode(&data) {
                                 Ok((msg, frame)) => {
+                                    // Rate limit, a BUNDLE by the messages it
+                                    // carries. A flood gets one ERROR 429.
+                                    if let crate::RateAdmit::Refused { first } = conn_session
+                                        .take_rate(crate::rate_limit::cost_of(&msg))
+                                    {
+                                        if first {
+                                            debug!("Rate limit exceeded for session {}", conn_session.id);
+                                            let error = Message::Error(ErrorMessage {
+                                                code: 429,
+                                                message: format!(
+                                                    "Rate limit exceeded: {} operations per second",
+                                                    config.max_messages_per_second
+                                                ),
+                                                address: None,
+                                                correlation_id: None,
+                                            });
+                                            let _ = deliverer.reply(&conn_session, &error).await;
+                                        }
+                                        continue;
+                                    }
                                     let ctx = handlers::HandlerContext {
                                         session: &session,
                                         outbox: &outbox,
@@ -2621,6 +2640,8 @@ mod egress_paths_tests;
 mod egress_tests;
 #[cfg(test)]
 mod limits_tests;
+#[cfg(test)]
+mod rate_limit_tests;
 
 #[cfg(test)]
 mod transform_tests;

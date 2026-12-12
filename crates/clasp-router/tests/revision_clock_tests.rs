@@ -226,6 +226,7 @@ fn test_config() -> RouterConfig {
         gesture_coalescing: true,
         gesture_coalesce_interval_ms: 16,
         max_messages_per_second: 0,
+        rate_limit_burst: 0,
         rate_limiting_enabled: false,
         state_config: clasp_router::RouterStateConfig::unlimited(),
     }

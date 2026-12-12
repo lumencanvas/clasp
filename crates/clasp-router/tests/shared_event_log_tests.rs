@@ -71,6 +71,7 @@ impl Pod {
         let event_log = Arc::new(EventLog::shared(&[pattern.to_string()], Arc::new(log)).unwrap());
         let router = Arc::new(
             Router::new(RouterConfig {
+                rate_limit_burst: 0,
                 rate_limiting_enabled: false,
                 ..Default::default()
             })

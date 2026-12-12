@@ -32,6 +32,7 @@ async fn test_router_custom_config() {
         gesture_coalescing: true,
         gesture_coalesce_interval_ms: 0,
         max_messages_per_second: 0,
+        rate_limit_burst: 0,
         rate_limiting_enabled: false,
         ..Default::default()
     };
