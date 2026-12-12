@@ -234,8 +234,8 @@ async fn inbound_task_resumes_when_the_router_is_served_again() {
     stop(&router, handle).await;
 }
 
-/// The inbound task is one of the start-once background tasks: several
-/// transports serving one router share a single task.
+/// The inbound task and the reconnect watch are start-once background
+/// tasks: several transports serving one router share a single pair.
 #[tokio::test]
 async fn concurrent_serves_start_one_inbound_task() {
     let (_tx, rx) = mpsc::channel::<clasp_bus::InboundSignal>(8);
@@ -251,8 +251,8 @@ async fn concurrent_serves_start_one_inbound_task() {
     let alive = |r: &Arc<Router>| r.background.alive.load(Ordering::SeqCst);
     assert_eq!(
         alive(&bused),
-        alive(&plain) + 1,
-        "a signal bus adds exactly one background task"
+        alive(&plain) + 2,
+        "a signal bus adds exactly two background tasks"
     );
 
     plain.stop();

@@ -956,6 +956,11 @@ impl Router {
         // Cross-pod inbound fan-out, if a signal bus is configured.
         if let Some(ref inbound) = self.bus_inbound {
             self.start_bus_inbound_task(Arc::clone(inbound));
+            crate::bus_interest::spawn_resync(
+                Arc::clone(&self.bus_interest),
+                self.shutdown.subscribe(),
+                BackgroundTaskGuard::new(&self.background),
+            );
         }
 
         // Delivery from a shared event log.
