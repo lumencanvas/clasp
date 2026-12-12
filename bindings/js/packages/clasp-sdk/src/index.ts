@@ -5,6 +5,7 @@ export { BridgeCommand } from './bridge'
 export { RelayBuilder } from './relay'
 export { buildRuleJSON } from './rules'
 export { discover, discoverLocal, watch } from './discovery'
+export type { RendezvousOptions } from './discovery'
 export { parseDuration, parseDurationToSeconds, parseDurationToWholeSeconds } from './duration'
 export type {
   ClaspOptions,

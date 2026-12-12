@@ -583,24 +583,24 @@ clasp-relay --journal /data/state.db
 Hub-leaf topology for multi-site scaling.
 
 ```bash
-# Hub
-clasp-relay --federation-hub --federation-port 7340
+# Hub: a plain relay
+clasp-relay
 
-# Leaf
-clasp-relay --federation-leaf --federation-hub ws://hub:7340
+# Leaf: connects to the hub and owns its namespaces
+clasp-relay --federation-hub ws://hub:7330 --federation-id site-a --federation-namespace "/site-a/**"
 ```
 
 State synchronization, conflict resolution, and link management between routers.
 
 ### Discovery
 
-- **mDNS**: `_clasp._tcp.local` service, zero-config LAN
-- **UDP Broadcast**: port 7331 fallback
-- **Rendezvous**: central registry for WAN discovery
+- **mDNS**: `_clasp._tcp.local.` service; `clasp-router --announce` or Rust `ServiceAdvertiser` announces, Rust `Discovery` browses. `clasp-relay` does not announce.
+- **UDP Broadcast**: port 7331, Rust `BroadcastResponder` and `Discovery` only
+- **Rendezvous**: HTTP registry hosted by `clasp-relay --rendezvous-port 7340`; devices register through `POST /api/v1/register`
 
 ```javascript
-import { discover } from '@clasp-to/core';
-const devices = await discover({ timeout: 3000 });
+import { discover } from '@clasp-to/sdk';
+const routers = await discover({ rendezvousUrl: 'http://relay.example.com:7340', tag: 'production' });
 ```
 
 ## CLI Commands

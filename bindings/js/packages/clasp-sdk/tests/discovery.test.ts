@@ -13,7 +13,7 @@ describe('discover()', () => {
   })
 
   describe('with rendezvousUrl', () => {
-    it('fetches /discover endpoint', async () => {
+    it('fetches the /api/v1/discover endpoint', async () => {
       globalThis.fetch = vi.fn().mockResolvedValue({
         ok: true,
         json: vi.fn().mockResolvedValue([]),
@@ -22,7 +22,7 @@ describe('discover()', () => {
       await discover({ rendezvousUrl: 'http://rendezvous:7340' })
 
       expect(globalThis.fetch).toHaveBeenCalledWith(
-        'http://rendezvous:7340/discover',
+        'http://rendezvous:7340/api/v1/discover',
         expect.objectContaining({ signal: expect.any(AbortSignal) })
       )
     })
@@ -40,6 +40,37 @@ describe('discover()', () => {
       expect(routers).toHaveLength(2)
       expect(routers[0].name).toBe('Router A')
       expect(routers[1].url).toBe('ws://b:7330')
+    })
+
+    it('reads the ws or wss endpoint the rendezvous server returns', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue([
+          { id: '1', name: 'Plain', endpoints: { ws: 'ws://a:7330', udp: 'a:7331' } },
+          { id: '2', name: 'Secure', endpoints: { ws: 'ws://b:7330', wss: 'wss://b' } },
+          { id: '3', name: 'No WebSocket', endpoints: { udp: 'c:7331' } },
+        ]),
+      }) as any
+
+      const routers = await discover({ rendezvousUrl: 'http://rendezvous:7340' })
+      expect(routers).toEqual([
+        { name: 'Plain', url: 'ws://a:7330' },
+        { name: 'Secure', url: 'wss://b' },
+      ])
+    })
+
+    it('sends the tag and the token', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue([]),
+      }) as any
+
+      await discover({ rendezvousUrl: 'http://rendezvous:7340/', tag: 'live set', token: 'tok' })
+
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        'http://rendezvous:7340/api/v1/discover?tag=live%20set',
+        expect.objectContaining({ headers: { Authorization: 'Bearer tok' } })
+      )
     })
 
     it('parses { devices: [...] } response', async () => {
