@@ -108,7 +108,7 @@ Typical use cases:
 - **Debugging**: replay what happened in the last 5 minutes.
 - **Audit trails**: review all writes to a security-sensitive path.
 
-REPLAY returns journal entries matching the query, ordered by sequence number. Large result sets are paginated.
+REPLAY sends the journal entries matching the query, oldest first, as SET and PUBLISH messages. One REPLAY sends at most 1000 entries: a request with no `limit`, or a larger one, gets 1000. To read further, send another REPLAY with `from` set past the last timestamp received.
 
 ## Compaction
 

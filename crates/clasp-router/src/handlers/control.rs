@@ -29,6 +29,11 @@ pub(crate) async fn handle_query(
     Some(MessageResult::Send(result))
 }
 
+/// Most journal entries one REPLAY sends. A REPLAY with no limit, or a
+/// larger one, gets this many; a client pages on with `from`.
+#[cfg(feature = "journal")]
+pub const MAX_REPLAY_ENTRIES: u32 = 1000;
+
 #[cfg(feature = "journal")]
 pub(crate) async fn handle_replay(
     replay: &clasp_core::ReplayMessage,
@@ -53,12 +58,15 @@ pub(crate) async fn handle_replay(
     }
 
     if let Some(journal) = ctx.state.journal() {
+        let limit = replay
+            .limit
+            .map_or(MAX_REPLAY_ENTRIES, |limit| limit.min(MAX_REPLAY_ENTRIES));
         match journal
             .query(
                 &replay.pattern,
                 replay.from,
                 replay.to,
-                replay.limit,
+                Some(limit),
                 &replay.types,
             )
             .await
@@ -68,9 +76,12 @@ pub(crate) async fn handle_replay(
                 // matches: a journal that matched too much (SQLite LIKE did)
                 // must not widen a REPLAY. The delivery path then keeps only
                 // what the session may read and the policy shows.
-                let entries = entries.into_iter().filter(|entry| {
-                    clasp_core::address::glob_match(&replay.pattern, &entry.address)
-                });
+                let entries = entries
+                    .into_iter()
+                    .filter(|entry| {
+                        clasp_core::address::glob_match(&replay.pattern, &entry.address)
+                    })
+                    .take(limit as usize);
                 for entry in entries {
                     let msg = if entry.msg_type == 0x21 {
                         Message::Set(SetMessage {

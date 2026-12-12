@@ -67,13 +67,18 @@ fn journal() -> Arc<LeakyJournal> {
 
 /// The addresses `peer` is sent for a REPLAY of `/public/*`.
 async fn replay_public(router: &Router, token: Option<&str>) -> Vec<String> {
+    replay(router, token, None).await
+}
+
+/// The addresses `peer` is sent for a REPLAY of `/public/*` with `limit`.
+async fn replay(router: &Router, token: Option<&str>, limit: Option<u32>) -> Vec<String> {
     let peer = Peer::connect_with_token(router, token.map(str::to_string)).await;
 
     peer.send(Message::Replay(clasp_core::ReplayMessage {
         pattern: "/public/*".to_string(),
         from: None,
         to: None,
-        limit: None,
+        limit,
         types: vec![],
     }))
     .await;
@@ -102,4 +107,30 @@ async fn replay_sends_only_what_the_pattern_matches() {
 async fn replay_sends_only_what_the_pattern_matches_and_the_scope_allows() {
     let router = authenticated_router(&[(TOKEN_A, "read:/public/*", None)]).with_journal(journal());
     assert_eq!(replay_public(&router, Some(TOKEN_A)).await, ["/public/a"]);
+}
+
+/// A journal holding more `/public/*` entries than one REPLAY may send.
+fn long_journal() -> Arc<LeakyJournal> {
+    let count = crate::handlers::control::MAX_REPLAY_ENTRIES as usize + 500;
+    let entries = (0..count)
+        .map(|i| {
+            JournalEntry::from_set(
+                format!("/public/{i}"),
+                clasp_core::Value::Int(1),
+                1,
+                "author".to_string(),
+                1,
+            )
+        })
+        .collect();
+    Arc::new(LeakyJournal(entries))
+}
+
+#[tokio::test]
+async fn replay_sends_at_most_the_server_maximum() {
+    let max = crate::handlers::control::MAX_REPLAY_ENTRIES as usize;
+    let router = Router::new(RouterConfig::default()).with_journal(long_journal());
+    assert_eq!(replay(&router, None, None).await.len(), max);
+    assert_eq!(replay(&router, None, Some(u32::MAX)).await.len(), max);
+    assert_eq!(replay(&router, None, Some(3)).await.len(), 3);
 }
