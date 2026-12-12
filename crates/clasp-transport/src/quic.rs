@@ -193,7 +193,9 @@ impl QuicTransport {
             CertVerification::SkipVerification => {
                 // WARNING: Do not use in production - vulnerable to MITM attacks
                 warn!("QUIC using insecure certificate verification - DO NOT USE IN PRODUCTION");
-                let mut cfg = rustls::ClientConfig::builder()
+                let mut cfg = rustls::ClientConfig::builder_with_provider(ring_provider())
+                    .with_safe_default_protocol_versions()
+                    .map_err(tls_error)?
                     .dangerous()
                     .with_custom_certificate_verifier(Arc::new(SkipServerVerification))
                     .with_no_client_auth();
@@ -227,7 +229,9 @@ impl QuicTransport {
                     ));
                 }
 
-                let mut cfg = rustls::ClientConfig::builder()
+                let mut cfg = rustls::ClientConfig::builder_with_provider(ring_provider())
+                    .with_safe_default_protocol_versions()
+                    .map_err(tls_error)?
                     .with_root_certificates(root_store)
                     .with_no_client_auth();
                 cfg.alpn_protocols = vec![CLASP_ALPN.to_vec()];
@@ -251,7 +255,9 @@ impl QuicTransport {
                 }
 
                 info!("Using {} custom root certificates", root_store.len());
-                let mut cfg = rustls::ClientConfig::builder()
+                let mut cfg = rustls::ClientConfig::builder_with_provider(ring_provider())
+                    .with_safe_default_protocol_versions()
+                    .map_err(tls_error)?
                     .with_root_certificates(root_store)
                     .with_no_client_auth();
                 cfg.alpn_protocols = vec![CLASP_ALPN.to_vec()];
@@ -289,7 +295,9 @@ impl QuicTransport {
         let key = rustls::pki_types::PrivateKeyDer::try_from(key_der)
             .map_err(|e| TransportError::ConnectionFailed(format!("Invalid private key: {}", e)))?;
 
-        let mut server_crypto = rustls::ServerConfig::builder()
+        let mut server_crypto = rustls::ServerConfig::builder_with_provider(ring_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(tls_error)?
             .with_no_client_auth()
             .with_single_cert(vec![cert], key)
             .map_err(|e| TransportError::ConnectionFailed(format!("TLS config failed: {}", e)))?;
@@ -683,3 +691,16 @@ pub struct QuicSender;
 
 #[cfg(not(feature = "quic"))]
 pub struct QuicReceiver;
+
+/// The crypto provider QUIC uses: ring, the one this crate enables.
+/// rustls 0.23.49 deprecates it for lacking post-quantum key exchange
+/// (aws-lc-rs has it); ring itself is sound. Moving to aws-lc-rs is
+/// tracked in the plan.
+#[allow(deprecated)]
+fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+fn tls_error(e: rustls::Error) -> TransportError {
+    TransportError::ConnectionFailed(format!("TLS config failed: {}", e))
+}

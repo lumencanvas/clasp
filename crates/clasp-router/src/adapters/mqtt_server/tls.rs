@@ -16,6 +16,9 @@ use crate::error::{Result, RouterError};
 pub(super) fn acceptor(config: &TlsConfig) -> Result<TlsAcceptor> {
     let certs = read_certs(&config.cert_path)?;
     let key = read_key(&config.key_path)?;
+    // ring: deprecated in rustls 0.23.49 for lacking post-quantum key
+    // exchange, still sound; aws-lc-rs is tracked in the plan.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let server = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

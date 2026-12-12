@@ -80,6 +80,7 @@ async fn a_tls_client_gets_connack() {
     let listener = tls_listener().await;
     let mut roots = RootCertStore::empty();
     roots.add(listener.cert.clone()).unwrap();
+    #[allow(deprecated)] // ring, as the server uses (see adapters/mqtt_server/tls.rs)
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let client = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
