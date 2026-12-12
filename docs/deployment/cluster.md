@@ -32,7 +32,7 @@ cargo build --release --features full
 # Every pod runs the same command
 NATS_URL=nats://nats.internal:4222 NATS_USER=relay NATS_PASSWORD=... \
 REDIS_URL=redis://redis.internal:6379 \
-clasp-relay --pod-id "$HOSTNAME" --health-port 8080
+clasp-relay --pod-id "$HOSTNAME" --health-port 8080 --health-host 0.0.0.0
 ```
 
 See the [Relay CLI reference](../reference/relay-cli.md) for every flag.

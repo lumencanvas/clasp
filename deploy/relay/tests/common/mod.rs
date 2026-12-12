@@ -92,6 +92,11 @@ impl RelayProcess {
         format!("ws://127.0.0.1:{}", self.ws_port)
     }
 
+    /// The relay's working directory.
+    pub fn dir(&self) -> &Path {
+        self._dir.path()
+    }
+
     /// Everything the relay has written to stdout and stderr so far.
     pub fn log(&self) -> String {
         std::fs::read_to_string(&self.log_path).unwrap_or_default()

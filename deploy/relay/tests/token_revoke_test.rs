@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tower::ServiceExt;
 
-use clasp_relay::auth::{auth_router, AuthState};
+use clasp_relay::auth::{admin_router, auth_router, AuthState};
 
 const ADMIN: &str = "cpsk_adminadminadminadminadminadmi";
 
@@ -26,7 +26,9 @@ fn setup() -> (axum::Router, Arc<CpskValidator>) {
         Default::default(),
     )
     .unwrap();
-    (auth_router(Arc::new(state), None), validator)
+    let state = Arc::new(state);
+    let app = auth_router(Arc::clone(&state), None).merge(admin_router(state));
+    (app, validator)
 }
 
 async fn post(

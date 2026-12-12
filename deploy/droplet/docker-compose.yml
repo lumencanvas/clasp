@@ -33,6 +33,9 @@ services:
       - "/data/chat-auth.db"
       - "--health-port"
       - "7360"
+      # Caddy probes /healthz from its own container.
+      - "--health-host"
+      - "0.0.0.0"
       - "--mqtt-port"
       - "1883"
       - "--allow-plaintext-mqtt"

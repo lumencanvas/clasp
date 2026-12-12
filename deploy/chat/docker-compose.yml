@@ -7,7 +7,7 @@ services:
       - "7360:7360"
     environment:
       RUST_LOG: info
-    command: ["--ws-port", "7330", "--auth-port", "7350", "--health-port", "7360",
+    command: ["--ws-port", "7330", "--auth-port", "7350", "--health-port", "7360", "--health-host", "0.0.0.0",
               "--persist", "/data/state.json",
               "--app-config", "/etc/clasp/chat.json",
               "--auth-db", "/data/chat-auth.db"]

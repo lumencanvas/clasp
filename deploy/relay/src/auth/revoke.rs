@@ -1,5 +1,6 @@
 //! Ending tokens early: `/auth/logout` revokes the bearer's own token, and
-//! `/auth/revoke` lets an admin revoke every token of a user. Both act on
+//! `/auth/revoke`, on the admin port, lets an admin revoke every token of a
+//! user. Both act on
 //! the CPSK tokens this relay holds; a signed (`rtk_`) token cannot be
 //! revoked and lasts until it expires. A session using a revoked token is
 //! closed at the next token recheck.
@@ -11,6 +12,13 @@ use axum::Json;
 use clasp_core::security::{Action, TokenValidator, ValidationResult};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// The admin listener's token routes (`--admin-port`).
+pub fn admin_router(state: Arc<AuthState>) -> axum::Router {
+    axum::Router::new()
+        .route("/auth/revoke", axum::routing::post(revoke))
+        .with_state(state)
+}
 
 type Failure = (StatusCode, Json<ErrorResponse>);
 

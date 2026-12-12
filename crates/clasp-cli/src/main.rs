@@ -396,7 +396,7 @@ enum IdentityAction {
 enum EntityApiAction {
     /// List all entities from the relay registry
     List {
-        /// Relay URL (e.g., http://localhost:3000)
+        /// Relay admin API URL (its --admin-port, e.g. http://127.0.0.1:7351)
         #[arg(long, env = "CLASP_RELAY_URL")]
         relay: String,
     },
@@ -406,7 +406,7 @@ enum EntityApiAction {
         /// Entity ID
         id: String,
 
-        /// Relay URL (e.g., http://localhost:3000)
+        /// Relay admin API URL (its --admin-port, e.g. http://127.0.0.1:7351)
         #[arg(long, env = "CLASP_RELAY_URL")]
         relay: String,
     },
@@ -421,7 +421,7 @@ enum EntityApiAction {
         #[arg(long, default_value = "device")]
         r#type: String,
 
-        /// Relay URL (e.g., http://localhost:3000)
+        /// Relay admin API URL (its --admin-port, e.g. http://127.0.0.1:7351)
         #[arg(long, env = "CLASP_RELAY_URL")]
         relay: String,
     },

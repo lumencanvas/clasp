@@ -36,7 +36,7 @@ Every token carries scopes in the format `action:pattern`.
 
 A `write` scope does not allow reading (SUBSCRIBE or GET): a client that should both write and read a path needs a `read` scope for it too. This keeps write-only paths, such as another user's inbox, write-only. An `admin` scope covers both reading and writing, subscriptions included.
 
-The registry (`/api/entities`) and journal (`/api/journal/*`) REST APIs check the bearer token against the CPSK store only, so they need a CPSK token with `admin:/**`, such as the one `--admin-token` creates. A narrower admin scope, even `admin:/*`, is refused.
+The registry (`/api/entities`) and journal (`/api/journal/*`) REST APIs, and `/auth/revoke`, are served on the admin port (`--admin-port`, 127.0.0.1 by default), not on the auth port. They check the bearer token against the CPSK store only, so they need a CPSK token with `admin:/**`, such as the one `--admin-token` creates. A narrower admin scope, even `admin:/*`, is refused.
 
 A subscription pattern must fall entirely inside one `read` or `admin` scope: `read:/lighting/*` allows `/lighting/*` but not `/lighting/**`.
 

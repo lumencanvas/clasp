@@ -25,9 +25,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     // Start Prometheus metrics exporter if configured
     #[cfg(feature = "metrics")]
     if let Some(metrics_port) = config.metrics_port {
-        let metrics_addr: SocketAddr = format!("{}:{}", config.host, metrics_port)
-            .parse()
-            .context("Invalid metrics address")?;
+        let metrics_addr = SocketAddr::new(config.listen.metrics_host, metrics_port);
         let builder = metrics_exporter_prometheus::PrometheusBuilder::new();
         builder
             .with_http_listener(metrics_addr)
@@ -594,7 +592,12 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         }
         let auth_state = Arc::new(auth_state);
         #[allow(unused_mut)]
-        let mut auth_app = crate::auth::auth_router(auth_state, config.cors_origin.as_deref());
+        let mut auth_app =
+            crate::auth::auth_router(Arc::clone(&auth_state), config.cors_origin.as_deref());
+        // Admin routes take the admin token. They listen on --admin-port
+        // (127.0.0.1 by default), never on the public auth port.
+        #[allow(unused_mut)]
+        let mut admin_app = crate::auth::admin_router(auth_state);
 
         // Mount entity registry REST routes if configured
         #[cfg(feature = "registry")]
@@ -617,8 +620,9 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                 )
                 .with_trust_anchors(trust_anchor_hexes, config.cap_max_depth)
             );
-            auth_app = auth_app.merge(crate::registry::registry_router(reg_state));
-            tracing::info!("Entity REST API mounted at /api/entities (admin auth required)");
+            auth_app = auth_app.merge(crate::registry::trust_anchors_router(Arc::clone(&reg_state)));
+            admin_app = admin_app.merge(crate::registry::registry_router(reg_state));
+            tracing::info!("Entity REST API: /api/entities on the admin port");
             tracing::info!("Trust anchors API mounted at /api/trust-anchors (public)");
         }
 
@@ -629,24 +633,19 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                 journal: Arc::clone(journal),
                 validator: Arc::clone(&cpsk_validator),
             });
-            auth_app = auth_app.merge(crate::journal_api::journal_router(journal_state));
-            tracing::info!("Journal REST API mounted at /api/journal/* (admin auth required)");
+            admin_app = admin_app.merge(crate::journal_api::journal_router(journal_state));
+            tracing::info!("Journal REST API: /api/journal/* on the admin port");
         }
 
         let auth_addr: SocketAddr = format!("{}:{}", config.host, auth_port).parse()?;
-        tracing::info!("Auth HTTP: http://{}", auth_addr);
-
-        let listener = tokio::net::TcpListener::bind(auth_addr).await?;
-        tokio::spawn(async move {
-            if let Err(e) = axum::serve(
-                listener,
-                auth_app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await
-            {
-                tracing::error!("Auth server error: {}", e);
+        crate::http_serve::spawn("Auth HTTP", auth_addr, auth_app).await?;
+        match config.listen.admin_port {
+            Some(port) => {
+                let addr = SocketAddr::new(config.listen.admin_host, port);
+                crate::http_serve::spawn("Admin API", addr, admin_app).await?;
             }
-        });
+            None => tracing::info!("Admin API off (no --admin-port)"),
+        }
     }
 
     // Build multi-protocol configuration
@@ -962,9 +961,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     // Start health check server if configured
     let health_state = Arc::new(crate::health::HealthState::new());
     if let Some(health_port) = config.health_port {
-        let health_addr: SocketAddr = format!("{}:{}", config.host, health_port)
-            .parse()
-            .context("Invalid health check address")?;
+        let health_addr = SocketAddr::new(config.listen.health_host, health_port);
         let hs = Arc::clone(&health_state);
         tokio::spawn(async move {
             crate::health::start_health_server(health_addr, hs).await;

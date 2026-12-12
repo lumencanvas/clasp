@@ -373,6 +373,12 @@ pub fn registry_router(state: Arc<RegistryState>) -> Router {
             get(get_entity).delete(delete_entity),
         )
         .route("/api/entities/{id}/status", put(update_entity_status))
+        .with_state(state)
+}
+
+/// The public trust anchor list, served on the auth port.
+pub fn trust_anchors_router(state: Arc<RegistryState>) -> Router {
+    Router::new()
         .route("/api/trust-anchors", get(get_trust_anchors))
         .with_state(state)
 }
@@ -423,7 +429,7 @@ mod tests {
     }
 
     fn make_app(state: Arc<RegistryState>) -> axum::Router {
-        registry_router(state)
+        registry_router(Arc::clone(&state)).merge(trust_anchors_router(state))
     }
 
     #[tokio::test]

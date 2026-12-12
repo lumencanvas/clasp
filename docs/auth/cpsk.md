@@ -126,10 +126,10 @@ curl -X POST http://localhost:7350/auth/logout -H 'Authorization: Bearer cpsk_..
 # {"revoked": 1}
 ```
 
-An admin token (`admin:/**`, such as the `--admin-token` one) revokes every token of a user:
+An admin token (`admin:/**`, such as the `--admin-token` one) revokes every token of a user. This route is on the admin port (`--admin-port`, 127.0.0.1 by default), not the auth port:
 
 ```bash
-curl -X POST http://localhost:7350/auth/revoke \
+curl -X POST http://localhost:7351/auth/revoke \
   -H 'Authorization: Bearer <admin token>' \
   -H 'Content-Type: application/json' \
   -d '{"subject": "u-1733400000000-a1b2c3d4"}'

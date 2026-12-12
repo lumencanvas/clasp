@@ -23,6 +23,7 @@ mod guests;
 mod password;
 mod rate_limit;
 mod revoke;
+pub use revoke::admin_router;
 
 use password::{HashError, Passwords};
 use rate_limit::{user_delay, RateLimiter};
@@ -571,8 +572,7 @@ pub fn auth_router(state: Arc<AuthState>, cors_origins: Option<&str>) -> Router 
 
     let mut router = Router::new()
         .route("/auth/login", post(login))
-        .route("/auth/logout", post(revoke::logout))
-        .route("/auth/revoke", post(revoke::revoke));
+        .route("/auth/logout", post(revoke::logout));
     if state.register_enabled {
         router = router.route("/auth/register", post(register));
     }

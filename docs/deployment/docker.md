@@ -124,7 +124,7 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD curl -sf http://localhost:7360/healthz || exit 1
 ```
 
-The auth HTTP server has no health endpoint.
+The health server listens on 127.0.0.1 unless `--health-host` says otherwise. That is enough for a `HEALTHCHECK` inside the container; a probe from another container (a reverse proxy) or a published health port needs `--health-host 0.0.0.0`. The auth HTTP server has no health endpoint.
 
 ## Docker Compose
 

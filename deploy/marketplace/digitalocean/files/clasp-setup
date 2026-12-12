@@ -218,6 +218,7 @@ METRICS_PORT="9090"
 
 ENABLE_HEALTH=true
 HEALTH_PORT="7360"
+ADMIN_PORT="7351"
 DRAIN_TIMEOUT="30"
 
 RENDEZVOUS_PORT="7340"
@@ -704,6 +705,8 @@ add_flag "--name" "$RELAY_NAME"
 
 if [ "$ENABLE_HEALTH" = true ]; then
   add_flag "--health-port" "$HEALTH_PORT"
+  # Caddy probes it from its own container.
+  add_flag "--health-host" "0.0.0.0"
   add_flag "--drain-timeout" "$DRAIN_TIMEOUT"
 fi
 
@@ -712,6 +715,10 @@ if [ "$ENABLE_AUTH" = true ]; then
   add_flag "--auth-db" "$AUTH_DB"
   add_flag "--admin-token" "/data/admin.token"
   add_flag "--token-ttl" "$TOKEN_TTL"
+  # Admin API (revocation, entities, journal). The container listens on all
+  # interfaces; the port is published on the droplet's loopback only.
+  add_flag "--admin-port" "$ADMIN_PORT"
+  add_flag "--admin-host" "0.0.0.0"
 fi
 
 [ -n "$CORS_ORIGINS" ] && add_flag "--cors-origin" "$CORS_ORIGINS"
@@ -784,7 +791,10 @@ if [ "$ENABLE_FEDERATION" = true ]; then
   [ -n "$FEDERATION_TOKEN" ] && add_flag "--federation-token" "$FEDERATION_TOKEN"
 fi
 
-[ "$ENABLE_METRICS" = true ] && add_flag "--metrics-port" "$METRICS_PORT"
+if [ "$ENABLE_METRICS" = true ]; then
+  add_flag "--metrics-port" "$METRICS_PORT"
+  add_flag "--metrics-host" "0.0.0.0"
+fi
 
 add_flag "--rendezvous-port" "$RENDEZVOUS_PORT"
 add_flag "--rendezvous-ttl" "$RENDEZVOUS_TTL"
@@ -799,7 +809,9 @@ EXTRA_PORTS=""
 [ "$ENABLE_MQTT" = true ] && EXTRA_PORTS+="      - \"${MQTT_PORT}:${MQTT_PORT}\"\n"
 [ "$ENABLE_OSC" = true ] && EXTRA_PORTS+="      - \"${OSC_PORT}:${OSC_PORT}/udp\"\n"
 [ "$ENABLE_QUIC" = true ] && EXTRA_PORTS+="      - \"${QUIC_PORT}:${QUIC_PORT}/udp\"\n"
-[ "$ENABLE_METRICS" = true ] && EXTRA_PORTS+="      - \"${METRICS_PORT}:${METRICS_PORT}\"\n"
+# Metrics and the admin API: the droplet's loopback only.
+[ "$ENABLE_METRICS" = true ] && EXTRA_PORTS+="      - \"127.0.0.1:${METRICS_PORT}:${METRICS_PORT}\"\n"
+[ "$ENABLE_AUTH" = true ] && EXTRA_PORTS+="      - \"127.0.0.1:${ADMIN_PORT}:${ADMIN_PORT}\"\n"
 
 # ---------------------------------------------------------------
 # Generate docker-compose.yml
@@ -925,15 +937,6 @@ CADDY
 CADDY
   fi
 
-  if [ "$ENABLE_METRICS" = true ]; then
-    cat >> "$CADDY_FILE" <<CADDY
-	handle /metrics {
-		reverse_proxy relay:${METRICS_PORT}
-	}
-
-CADDY
-  fi
-
   if [ "$ENABLE_HEALTH" = true ]; then
     cat >> "$CADDY_FILE" <<CADDY
 	handle {
@@ -992,12 +995,9 @@ fi
 [ "$ENABLE_RULES" = true ] && echo "  Rules:        ${RULES_PATH}"
 [ "$ENABLE_LENSES" = true ] && echo "  Lenses:       ${LENSES_PATH}"
 
+[ "$ENABLE_AUTH" = true ] && echo "  Admin API:    http://127.0.0.1:${ADMIN_PORT} (on the droplet only)"
 if [ "$ENABLE_METRICS" = true ]; then
-  if [ "$ENABLE_TLS" = true ]; then
-    echo "  Metrics:      https://${DOMAIN}/metrics"
-  else
-    echo "  Metrics:      http://${DOMAIN}:${METRICS_PORT}/metrics"
-  fi
+  echo "  Metrics:      http://127.0.0.1:${METRICS_PORT}/metrics (on the droplet only)"
 fi
 
 echo ""

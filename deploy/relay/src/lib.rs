@@ -42,6 +42,7 @@ pub mod cpsk;
 #[cfg(feature = "federation")]
 pub mod federation;
 pub mod health;
+pub mod http_serve;
 #[cfg(feature = "lens")]
 pub mod lens;
 #[cfg(feature = "journal")]

@@ -30,6 +30,8 @@ services:
       - "7330"
       - "--health-port"
       - "7360"
+      - "--health-host"
+      - "0.0.0.0"
       - "--host"
       - "0.0.0.0"
       - "--name"

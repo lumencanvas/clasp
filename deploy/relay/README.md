@@ -217,7 +217,11 @@ Federation (requires --features federation):
 
 Operations:
       --metrics-port <PORT>    Prometheus /metrics port (requires --features metrics)
+      --metrics-host <ADDR>    Address of /metrics [default: 127.0.0.1]
       --health-port <PORT>     /healthz and /readyz port
+      --health-host <ADDR>     Address of /healthz, /readyz [default: 127.0.0.1]
+      --admin-port <PORT>      Admin API port: revoke, entities, journal
+      --admin-host <ADDR>      Address of the admin API [default: 127.0.0.1]
       --drain-timeout <SEC>    Upper bound on the shutdown drain [default: 30]
 ```
 
@@ -299,7 +303,7 @@ cargo build --release --features nats
 # Every pod runs the same command
 NATS_URL=nats://nats.internal:4222 \
 NATS_USER=relay NATS_PASSWORD=... \
-clasp-relay --pod-id "$HOSTNAME" --health-port 8080
+clasp-relay --pod-id "$HOSTNAME" --health-port 8080 --health-host 0.0.0.0
 ```
 
 **NATS is required.** There is no cluster mode without it, and a relay given
@@ -507,7 +511,7 @@ With `--features registry` and `--registry-db`, entities (devices, users, servic
 
 ### Registry REST API
 
-The registry REST API is mounted on the auth HTTP server port. All endpoints require an admin CPSK token via `Authorization: Bearer <token>` header.
+The registry REST API is served on the admin port (`--admin-port`, on 127.0.0.1 unless `--admin-host` says otherwise), never on the public auth port. All endpoints require an admin CPSK token via `Authorization: Bearer <token>` header. `GET /api/trust-anchors` is public and stays on the auth port.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -534,10 +538,10 @@ The registry REST API is mounted on the auth HTTP server port. All endpoints req
 **Auth example:**
 ```bash
 # Without token: 401 Unauthorized
-curl -X GET http://localhost:7350/api/entities
+curl -X GET http://localhost:7351/api/entities
 
 # With admin token: 200 OK
-curl -X GET http://localhost:7350/api/entities \
+curl -X GET http://localhost:7351/api/entities \
   -H "Authorization: Bearer cpsk_..."
 ```
 

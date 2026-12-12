@@ -34,6 +34,7 @@ mod cpsk;
 #[cfg(feature = "federation")]
 mod federation;
 mod health;
+mod http_serve;
 #[cfg(feature = "lens")]
 mod lens;
 #[cfg(feature = "journal")]

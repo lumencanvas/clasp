@@ -19,10 +19,11 @@ cargo build --release --features registry
 At runtime, specify the registry database and enable the auth port:
 
 ```bash
-clasp-relay --auth-port 7350 --registry-db ./registry.db --no-guest --no-register
+clasp-relay --auth-port 7350 --registry-db ./registry.db --no-guest --no-register \
+  --admin-token ./admin.token --admin-port 7351
 ```
 
-The registry REST API is served on the same auth port alongside the CPSK auth endpoints.
+The registry REST API is served on the admin port (`--admin-port`), which listens on 127.0.0.1 unless `--admin-host` says otherwise. It is not served on the public auth port. Without `--admin-port` it is not served at all.
 
 ## Entity Types
 
@@ -55,7 +56,7 @@ clasp token entity keygen
 Then create the entity via the REST API. This requires an admin CPSK token:
 
 ```bash
-curl -X POST http://localhost:7350/api/entities \
+curl -X POST http://localhost:7351/api/entities \
   -H 'Authorization: Bearer cpsk_admin...' \
   -H 'Content-Type: application/json' \
   -d '{
@@ -93,21 +94,21 @@ All management endpoints require an admin CPSK token.
 **List entities:**
 
 ```bash
-curl http://localhost:7350/api/entities?offset=0&limit=100 \
+curl http://localhost:7351/api/entities?offset=0&limit=100 \
   -H 'Authorization: Bearer cpsk_admin...'
 ```
 
 **Get by ID:**
 
 ```bash
-curl http://localhost:7350/api/entities/clasp:abc123 \
+curl http://localhost:7351/api/entities/clasp:abc123 \
   -H 'Authorization: Bearer cpsk_admin...'
 ```
 
 **Update status:**
 
 ```bash
-curl -X PUT http://localhost:7350/api/entities/clasp:abc123/status \
+curl -X PUT http://localhost:7351/api/entities/clasp:abc123/status \
   -H 'Authorization: Bearer cpsk_admin...' \
   -H 'Content-Type: application/json' \
   -d '{"status": "Revoked"}'
@@ -116,7 +117,7 @@ curl -X PUT http://localhost:7350/api/entities/clasp:abc123/status \
 **Delete:**
 
 ```bash
-curl -X DELETE http://localhost:7350/api/entities/clasp:abc123 \
+curl -X DELETE http://localhost:7351/api/entities/clasp:abc123 \
   -H 'Authorization: Bearer cpsk_admin...'
 ```
 
