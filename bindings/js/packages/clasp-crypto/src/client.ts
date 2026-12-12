@@ -64,7 +64,7 @@ export class CryptoClient {
     const s = this.findSession(address)
     if (s?.encrypted && value !== undefined) {
       const text = typeof value === 'string' ? value : JSON.stringify(value)
-      const envelope = await s.encrypt(text)
+      const envelope = await s.encrypt(address, text)
       if (envelope) {
         this.inner.set(address, envelope)
         return
@@ -81,7 +81,7 @@ export class CryptoClient {
     const s = this.findSession(address)
     if (s?.encrypted && payload !== undefined) {
       const text = typeof payload === 'string' ? payload : JSON.stringify(payload)
-      const envelope = await s.encrypt(text)
+      const envelope = await s.encrypt(address, text)
       if (envelope) {
         this.inner.emit(address, envelope)
         return
@@ -104,7 +104,7 @@ export class CryptoClient {
         if (isE2EEnvelope(data)) {
           const s = this.findSession(address)
           if (s) {
-            const decrypted = await s.decrypt(data)
+            const decrypted = await s.decrypt(address, data)
             if (decrypted !== null) {
               // Try parsing as JSON, fall back to string
               try {

@@ -10,8 +10,10 @@ E2E encryption add-on for the [CLASP](https://clasp.to) protocol. Provides clien
 - **AES-256-GCM** symmetric encryption for signal values
 - **ECDH P-256** key agreement for secure key exchange
 - **HKDF-SHA256** key derivation
-- **ECDSA P-256** digital signatures
-- **TOFU** (Trust On First Use) peer key verification
+- **ECDSA P-256** identity keys: announcements and key exchange messages are signed and addressed (wire v2)
+- **TOFU** (Trust On First Use) pinning of peer identity keys; a group key is replaced only by a newer one from a pinned peer
+- **Envelopes bound to address and sender** (AES-GCM additional data)
+- **Password-gated rooms** with an HMAC proof per message (the password is never published)
 - **Automatic key rotation** with configurable interval (minimum 60s)
 - **Replay protection** via nonce tracking
 - **Timestamp validation** for stale announcement rejection
@@ -40,10 +42,10 @@ session.start().await?;
 session.enable_encryption().await?;
 
 // Encrypt
-let envelope = session.encrypt(r#"{"fader": 0.75}"#)?;
+let envelope = session.encrypt("/myapp/signals/fader", r#"{"fader": 0.75}"#)?;
 
 // Decrypt
-let plaintext = session.decrypt(&envelope).await?;
+let plaintext = session.decrypt("/myapp/signals/fader", &envelope).await?;
 ```
 
 ## Feature Flags

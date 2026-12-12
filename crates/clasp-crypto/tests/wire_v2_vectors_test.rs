@@ -49,6 +49,9 @@ fn computed() -> Value {
     let ct = wire::encrypt_aad_with_iv(&f.aes_key, b"hello", &aad, &f.iv).unwrap();
     serde_json::json!({
         "identityJwk": wire::signing_key_to_jwk(&f.identity).unwrap(),
+        "identityFingerprint": primitives::fingerprint_jwk(&wire::public_jwk(
+            &wire::signing_key_to_jwk(&f.identity).unwrap()
+        )),
         "announceInput": String::from_utf8(announce).unwrap(),
         "passwordHash": "hunter2",
         "proof": proof,

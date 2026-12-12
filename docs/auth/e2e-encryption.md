@@ -54,26 +54,28 @@ session.enable_encryption().await?;
 ```
 Alice (has group key)                   Router                    Bob (joining)
        |                                  |                           |
-       | 1. publish ECDH pubkey           |                           |
+       | 1. publish signed announcement   |                           |
        |  SET /_e2e/pubkey/alice          |                           |
        |--------------------------------->|                           |
        |                                  |                           |
-       |                                  |  2. Bob announces pubkey  |
+       |                                  |  2. Bob announces (signed)|
        |                                  |  SET /_e2e/pubkey/bob     |
        |                                  |<--------------------------|
        |                                  |                           |
-       | 3. Alice receives Bob's pubkey   |                           |
+       | 3. Alice checks Bob's signature, |                           |
+       |    proof (if gated), TOFU pin    |                           |
        |<---------------------------------|                           |
        |                                  |                           |
        | 4. ECDH shared secret            |                           |
-       | 5. Encrypt group key with shared |                           |
+       | 5. Seal group key for Bob, sign  |                           |
        | 6. EMIT /_e2e/keyex/bob          |                           |
        |--------------------------------->|                           |
        |                                  | 7. Deliver to Bob         |
        |                                  |-------------------------->|
        |                                  |                           |
-       |                                  |  8. ECDH shared secret    |
-       |                                  |  9. Decrypt group key     |
+       |                                  |  8. Check signature, that |
+       |                                  |     it is for Bob, TOFU   |
+       |                                  |  9. ECDH, open group key  |
        |                                  |                           |
        |          10. Both encrypt/decrypt with shared group key      |
 ```
@@ -85,8 +87,20 @@ Alice (has group key)                   Router                    Bob (joining)
 | Symmetric encryption | AES-256-GCM | Encrypt/decrypt signal values |
 | Key agreement | ECDH P-256 | Derive shared secrets for key exchange |
 | Key derivation | HKDF-SHA256 | Derive AES keys from ECDH shared secrets |
-| Digital signatures | ECDSA P-256 | Sign/verify (available, not used in key exchange) |
-| Fingerprinting | SHA-256 | TOFU key verification |
+| Digital signatures | ECDSA P-256 | Identity key: signs announcements and key exchange messages |
+| Password proof | HMAC-SHA256 | Proves the room password per message without sending it |
+| Fingerprinting | SHA-256 | TOFU pinning of identity keys |
+
+### Identity Keys and Signed Messages (wire v2)
+
+Each identity has a long-lived ECDSA P-256 identity key, created on first `start()` and kept in the key store. Everything a peer publishes for key exchange is signed by it:
+
+- The announcement at `{base}/_e2e/pubkey/{id}`: `{v: 2, publicKey, identityKey, timestamp, proof?, sig}`. The signature covers the room, the id in the address, the time, and the ECDH key.
+- The key exchange message at `{base}/_e2e/keyex/{toId}`: `{v: 2, fromId, toId, timestamp, senderPublicKey, identityKey, encryptedKey, iv, sig, proof?}`. The signature covers the room, both ids, the time, the sender's ECDH key and the sealed key. The sealed group key is also bound to room, sender and recipient as AES-GCM additional data.
+
+A peer refuses a key exchange message that is not for it, not signed by the key in it, or (in a password-gated room) without a valid proof. It takes the first group key from any peer whose message checks out. After that it takes a replacement only from a peer whose identity key it pinned before that message, and only if the key is newer than the one it holds. A message it refuses pins nothing.
+
+The ECDH key pair stays per session; the identity key is what peers pin, so a restart is not a key change.
 
 ### Envelope Format
 
@@ -95,13 +109,16 @@ Encrypted values flow through the router as normal CLASP values with the followi
 ```json
 {
   "_e2e": 1,
+  "v": 2,
+  "from": "<sender identity id>",
   "ct": "<base64 ciphertext>",
-  "iv": "<base64 IV, 12 bytes>",
-  "v": 1
+  "iv": "<base64 IV, 12 bytes>"
 }
 ```
 
-The router treats this as an opaque map value and delivers it to subscribers unchanged.
+The router treats this as an opaque map value and delivers it to subscribers unchanged. The ciphertext is bound to the address it is written to and to `from` (AES-GCM additional data), so `encrypt` and `decrypt` take the address: an envelope copied to another address, or with another `from`, does not decrypt. All members share the group key, so this stops outsiders from moving or reattributing messages; it does not stop one member from writing as another.
+
+Wire v2 replaces v1 (CLASP 5.0). A v2 peer refuses v1 envelopes and messages, so upgrade every peer of a room together.
 
 ## Key Rotation
 
@@ -123,13 +140,14 @@ Call `rotateKey()` (JS) or `rotate_key()` (Rust) at any time. The new key is dis
 1. A new AES-256-GCM group key is generated.
 2. The old key is securely zeroed.
 3. The new key is persisted to the key store.
-4. A fresh ECDH public key announcement is published.
-5. The new group key is encrypted and sent to each cached peer via ECDH.
-6. Messages encrypted with the old key can no longer be decrypted.
+4. A fresh signed announcement is published.
+5. The new group key is sealed, signed and sent to each cached peer.
+6. Each peer takes it, because the sender is pinned and the key is newer.
+7. Messages encrypted with the old key can no longer be decrypted.
 
 ## TOFU Verification
 
-Trust On First Use: the first public key seen from a peer is stored. If the key changes, the `onKeyChange` callback is invoked:
+Trust On First Use: the first identity key seen from a peer is pinned, per room and peer id. If it changes, the `onKeyChange` callback is invoked:
 
 - If the callback returns `true`, the new key is accepted and the TOFU record is updated.
 - If it returns `false` or is absent, the key change is rejected with a `TofuViolation` error.
@@ -153,14 +171,16 @@ Show a warning when `onKeyChange` fires. Display the old and new fingerprints (h
   group-keys/
     <sha256(session_id)>.json
   tofu/
-    <sha256(peer_id)>.json
+    <sha256(record_id)>.json
 ```
+
+The identity key is stored with the group keys under the reserved id `"\0identity:" + identity_id`. Files are created 0600 in 0700 directories.
 
 Uses atomic writes (temp file + rename) for crash safety.
 
 ## Password-Gated Groups
 
-Set `passwordHash` in the session config to require peers to prove knowledge of a password before receiving the group key. The peer must publish a proof hash to `/_e2e/proof/<peer_id>` within 2 seconds.
+Set `passwordHash` (JS) or `password_hash` (Rust) to the same secret on every member, for example a hash of the room password. In a gated room each announcement and key exchange message carries a proof: an HMAC-SHA256 over that message's signed fields, keyed from the secret with HKDF. The key holder sends the group key only to an announcement with a valid proof, and a joining peer takes a group key only from a message with one. The secret is never published, and a proof copied from one message does not pass for another (new time, new ECDH key).
 
 ## Timestamp Validation and Replay Protection
 
@@ -184,7 +204,8 @@ Key exchange messages include a unique IV (nonce). The session tracks seen `{fro
 
 **What E2E encryption does NOT provide:**
 - Metadata privacy: the router sees addresses, timing, and message sizes.
-- Authentication of the sender: any participant with the group key can encrypt. Use ECDSA signing for sender authentication.
+- Authentication of the sender of a message: any participant with the group key can encrypt, and the envelope's `from` is bound against outsiders only. Key exchange is signed; messages are not.
+- Membership control in an open room: anyone who can write to `{base}/_e2e/pubkey/` gets the key and becomes a pinned member. Gate with a password, or with relay write scopes on the `_e2e` paths.
 - Protection against a compromised participant: a peer with the group key can share it.
 - Deniability: messages can be attributed to the group key holder.
 
@@ -243,7 +264,9 @@ Rust and JS implementations use the same algorithms and wire formats, enabling i
 - Keys are exchanged as JWK JSON (Web Crypto API format).
 - Ciphertext and IVs are base64-encoded.
 - TOFU fingerprints use canonical JSON + SHA-256 over JWK fields (`{crv, kty, x, y}`).
-- HKDF info string: `clasp-e2e-keyex-v1`.
+- HKDF info strings: `clasp-e2e-keyex-v1` (sealing key), `clasp-e2e-v2-proof` (password proof key).
+- Signed and authenticated inputs are the UTF-8 of a JSON array starting with `"clasp-e2e-v2"` and the message kind. Signatures are ECDSA P-256 over SHA-256, 64 bytes r||s, base64.
+- Shared test vectors (`crates/clasp-crypto/tests/vectors/e2e-v2.json`) are checked by both test suites.
 - AES-GCM with 12-byte random IV.
 
 ## Troubleshooting
@@ -251,7 +274,9 @@ Rust and JS implementations use the same algorithms and wire formats, enabling i
 | Symptom | Cause | Fix |
 |---|---|---|
 | Decryption returns null/error | Wrong group key (rotation happened) | Request the latest key via `requestGroupKey()` |
-| TOFU violation | Peer regenerated their ECDH key pair | Verify out-of-band, then accept via `onKeyChange` callback |
+| TOFU violation | Peer's identity key changed (new device, lost key store) | Verify out-of-band, then accept via `onKeyChange` callback |
+| Rotation not taken by a peer | Sender not pinned by that peer, or its clock is behind the held key's time | Check the sender announced to the peer; sync clocks |
+| Messages from a 4.x peer do not decrypt | Wire v1 | Upgrade every peer of the room |
 | Key exchange never completes | Peer not connected or wrong base path | Check both peers use the same `basePath` |
 | Old messages fail after rotation | Expected behavior | Rotation invalidates old keys by design |
 | `maxAnnouncementAge` rejections | Clock skew between peers | Increase the age tolerance or sync clocks |

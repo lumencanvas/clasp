@@ -1,12 +1,20 @@
-/** E2E encrypted envelope that flows through CLASP as a normal map value. */
+/**
+ * E2E encrypted envelope that flows through CLASP as a normal map value.
+ * The ciphertext is bound to the address it is written to and to `from`
+ * (AES-GCM additional data), so it does not decrypt when moved to another
+ * address or attributed to another sender. Members share the group key, so
+ * this binds `from` against outsiders only; it is not a signature.
+ */
 export interface E2EEnvelope {
   _e2e: 1
+  /** Envelope version (2) */
+  v: number
+  /** Identity id of the sender */
+  from: string
   /** Base64-encoded ciphertext */
   ct: string
   /** Base64-encoded IV (12 bytes for AES-GCM) */
   iv: string
-  /** Envelope version */
-  v: number
 }
 
 /** Configuration for an E2ESession. */
@@ -17,13 +25,14 @@ export interface E2EConfig {
   basePath: string
   /** Persistent key storage */
   store: KeyStore
-  /** Called when a peer's public key changes (TOFU violation).
+  /** Called when a peer's identity key changes (TOFU violation).
    *  Must return true to accept the new key, or false to reject.
    *  If absent, key changes are rejected by default. */
   onKeyChange?: (peerId: string, oldFingerprint: string, newFingerprint: string) => boolean | Promise<boolean>
   /**
-   * If set, gate key exchange on a password proof.
-   * The value is the expected hash that peers must present.
+   * If set, the session is password-gated: peers get or give the group key
+   * only with a proof of this secret, an HMAC bound to each signed message.
+   * The secret itself is never sent.
    */
   passwordHash?: string
   /**
@@ -35,9 +44,8 @@ export interface E2EConfig {
   /** Called after automatic key rotation completes. */
   onRotation?: () => void
   /**
-   * Maximum age of a peer's public key announcement in milliseconds.
-   * Announcements older than this are rejected. Default: 300000 (5 min).
-   * Set to 0 to disable timestamp validation.
+   * Maximum age of a peer's announcement or key exchange message in
+   * milliseconds; older ones are refused. Unset or 0 disables the check.
    */
   maxAnnouncementAge?: number
 }
@@ -63,13 +71,17 @@ export interface KeyData {
 
 /** Stored TOFU fingerprint record. */
 export interface TofuRecord {
-  /** Hex fingerprint of the peer's ECDH public key */
+  /** Fingerprint of the peer's identity public key JWK */
   fingerprint: string
   /** When this key was first seen */
   firstSeen: number
 }
 
-/** Pluggable persistence interface for crypto keys and TOFU records. */
+/**
+ * Pluggable persistence interface for crypto keys and TOFU records.
+ * The identity signing key is kept with the group keys under the reserved
+ * id `"\0identity:" + identityId`.
+ */
 export interface KeyStore {
   /** Save a group key for a session/group. */
   saveGroupKey(sessionId: string, data: KeyData): Promise<void>

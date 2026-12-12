@@ -29,6 +29,19 @@ export type {
   TofuRecord,
 } from './types'
 
+// Wire format v2 (shared with the Rust crate)
+export {
+  WIRE_VERSION,
+  announceInput,
+  keyexInput,
+  envelopeAad,
+  keyexAad,
+  encryptAad,
+  decryptAad,
+  passwordProof,
+} from './wire'
+export type { PublicKeyAnnouncement, KeyExchangeMessage } from './signed'
+
 // Storage
 export { MemoryKeyStore, IndexedDBKeyStore } from './storage'
 

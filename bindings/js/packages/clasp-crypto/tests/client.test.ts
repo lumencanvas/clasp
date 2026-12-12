@@ -173,7 +173,7 @@ describe('CryptoClient', () => {
     await session.enableEncryption()
 
     // Encrypt a value
-    const envelope = await session.encrypt('secret message')
+    const envelope = await session.encrypt('/room/1/messages', 'secret message')
     expect(envelope).not.toBeNull()
 
     // Subscribe and deliver the encrypted envelope

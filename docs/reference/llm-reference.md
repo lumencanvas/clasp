@@ -465,20 +465,21 @@ session.enable_encryption().await?;
 - **Key agreement**: ECDH P-256
 - **Key derivation**: HKDF-SHA256
 - **Symmetric**: AES-256-GCM
-- **Fingerprinting**: SHA-256 (TOFU model)
+- **Identity**: ECDSA P-256 key per identity, signs announcements and key exchange (wire v2)
+- **Fingerprinting**: SHA-256 (TOFU pins identity keys)
 
 ### Key Exchange Protocol
 
-1. Alice publishes ECDH pubkey to `/_e2e/pubkey/alice`
-2. Bob publishes pubkey to `/_e2e/pubkey/bob`
-3. Both derive shared secret via ECDH
-4. Alice encrypts group key with shared secret, EMITs to `/_e2e/keyex/bob`
-5. Bob decrypts group key
+1. Alice publishes a signed announcement (ECDH pubkey, identity key) to `/_e2e/pubkey/alice`
+2. Bob publishes his to `/_e2e/pubkey/bob`
+3. Alice checks Bob's signature (and password proof in gated rooms), pins his identity key, derives a shared secret via ECDH
+4. Alice seals the group key for Bob, signs it, EMITs to `/_e2e/keyex/bob`
+5. Bob checks the signature and that it is for him, then opens the group key. A later replacement is taken only from a pinned peer and only if newer.
 
 ### Envelope Format
 
 ```json
-{ "_e2e": 1, "ct": "<base64 ciphertext>", "iv": "<base64 12-byte IV>", "v": 1 }
+{ "_e2e": 1, "v": 2, "from": "<sender id>", "ct": "<base64 ciphertext>", "iv": "<base64 12-byte IV>" }
 ```
 
 ### Key Storage Backends
@@ -786,7 +787,7 @@ const crypto = new CryptoClient(clasp, {
 
 const room = crypto.session('/rooms/private', {
   rotationInterval: 3600000,
-  passwordHash: 'sha256-of-shared-password',
+  passwordHash: 'sha256-of-shared-password', // never sent; peers prove it per message
 });
 await room.start();
 await room.enableEncryption();

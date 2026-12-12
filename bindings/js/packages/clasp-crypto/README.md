@@ -12,6 +12,8 @@ npm install @clasp-to/crypto
 
 Peer dependency: `@clasp-to/core ^4.0.0`
 
+Key exchange is signed by a per-identity ECDSA P-256 key and addressed to one peer; envelopes are bound to their address and sender. This is wire v2, shared with the Rust crate `clasp-crypto`; v1 peers (4.x) are refused.
+
 ## Quick Start
 
 ```ts
@@ -57,12 +59,13 @@ Wraps a `Clasp` instance for transparent encrypt/decrypt.
 
 Manages key exchange and encryption for one group/room/channel.
 
-- `start()` -- subscribe to key exchange paths, load persisted key
+- `start()` -- load or create the identity key, subscribe to key exchange paths, load persisted key
 - `enableEncryption()` -- generate a new group key
 - `requestGroupKey()` -- request the group key from peers
-- `encrypt(value)` -- encrypt a string into an `E2EEnvelope`
-- `decrypt(envelope)` -- decrypt an `E2EEnvelope` back to a string
-- `rotateKey()` -- generate a new key and distribute to peers
+- `encrypt(address, value)` -- encrypt a string for `address` into an `E2EEnvelope`
+- `decrypt(address, envelope)` -- decrypt an `E2EEnvelope` received at `address` back to a string
+- `rotateKey()` -- generate a new key and distribute to peers (they take it because the sender is pinned and the key is newer)
+- `identityFingerprint()` -- fingerprint of this identity's key, for out-of-band checks
 - `destroy()` -- clean up subscriptions and zero key material
 
 ### Storage Backends

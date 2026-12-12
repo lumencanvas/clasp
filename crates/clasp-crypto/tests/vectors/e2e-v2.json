@@ -22,5 +22,6 @@
   "rustSignature": "yrWRw+zvj0WrSBX5u8jk2Yz2bIDXmPSXsn8BZPSueIaZRWBLut8qRfMl/ATvU9vw/lVrRURu/N/9u/b67f2ytw==",
   "sealedKeyAad": "[\"clasp-e2e-v2\",\"sealed-key\",\"/rooms/r1\",\"alice\",\"bob\"]",
   "signedAnnounceInput": "[\"clasp-e2e-v2\",\"announce\",\"/rooms/r1\",\"alice\",1765400000000,\"ab12 cd34\",\"eiz8wpZQUjf3zPybTR+hoFW1wCQ3a3Kt29gIhpdL6uQ=\"]",
-  "jsSignature": "zZuqf7gmA8/FAzFrGiLe7LyDDfNcS0FL3L45KYrzTTnqVUw5Tsyij4Kehy/bdTvKLuQ1uq8hGZpPYPTKmw2Y6g=="
+  "jsSignature": "zZuqf7gmA8/FAzFrGiLe7LyDDfNcS0FL3L45KYrzTTnqVUw5Tsyij4Kehy/bdTvKLuQ1uq8hGZpPYPTKmw2Y6g==",
+  "identityFingerprint": "384b ab9d bcce 19b4 5a77 8a8e 0fd9 4d2b c558 3101 af83 9726 2e75 4a7b 2740 a8be"
 }

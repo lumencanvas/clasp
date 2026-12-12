@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { E2ESession, type ClaspLike } from '../src/protocol'
 import { MemoryKeyStore } from '../src/storage'
+import { signedAnn } from './signed-helpers'
+
+const ADDR = '/test/interop/msg'
 import type { E2EConfig, E2EEnvelope } from '../src/types'
 
 function createMockClient(): ClaspLike & {
@@ -122,9 +125,9 @@ describe('E2ESession Integration', () => {
     expect(bob.encrypted).toBe(true)
 
     // Alice encrypts, Bob decrypts
-    const envelope = await alice.encrypt('JS interop message')
+    const envelope = await alice.encrypt(ADDR, 'JS interop message')
     expect(envelope).not.toBeNull()
-    const decrypted = await bob.decrypt(envelope!)
+    const decrypted = await bob.decrypt(ADDR, envelope!)
     expect(decrypted).toBe('JS interop message')
 
     alice.destroy()
@@ -149,16 +152,15 @@ describe('E2ESession Integration', () => {
     expect(alice.lastRotation).toBeGreaterThan(0)
 
     // Encrypt should still work after rotation
-    const envelope = await alice.encrypt('after rotation')
+    const envelope = await alice.encrypt(ADDR, 'after rotation')
     expect(envelope).not.toBeNull()
-    const decrypted = await alice.decrypt(envelope!)
+    const decrypted = await alice.decrypt(ADDR, envelope!)
     expect(decrypted).toBe('after rotation')
 
     alice.destroy()
   })
 
   it('multi-peer join and leave', async () => {
-    const { generateECDHKeyPair, exportKey } = await import('../src/primitives')
 
     // Alice has the key
     const aliceStore = new MemoryKeyStore()
@@ -169,18 +171,8 @@ describe('E2ESession Integration', () => {
     await alice.start()
     await alice.enableEncryption()
 
-    // Add Bob and Carol as peers
-    const bobKp = await generateECDHKeyPair()
-    const carolKp = await generateECDHKeyPair()
-
-    aliceClient._deliver('/test/interop/_e2e/pubkey/bob', {
-      publicKey: await exportKey(bobKp.publicKey),
-      timestamp: Date.now(),
-    })
-    aliceClient._deliver('/test/interop/_e2e/pubkey/carol', {
-      publicKey: await exportKey(carolKp.publicKey),
-      timestamp: Date.now(),
-    })
+    aliceClient._deliver('/test/interop/_e2e/pubkey/bob', await signedAnn('/test/interop', 'bob', Date.now()))
+    aliceClient._deliver('/test/interop/_e2e/pubkey/carol', await signedAnn('/test/interop', 'carol', Date.now()))
     await new Promise(r => setTimeout(r, 100))
 
     // Both should have received keyex messages
@@ -223,14 +215,8 @@ describe('E2ESession Integration', () => {
     await alice.start()
     await alice.enableEncryption()
 
-    const { generateECDHKeyPair, exportKey } = await import('../src/primitives')
-    const bobKp = await generateECDHKeyPair()
-
     // Old announcement (10 min ago)
-    aliceClient._deliver('/test/interop/_e2e/pubkey/bob', {
-      publicKey: await exportKey(bobKp.publicKey),
-      timestamp: Date.now() - 600_000,
-    })
+    aliceClient._deliver('/test/interop/_e2e/pubkey/bob', await signedAnn('/test/interop', 'bob', Date.now() - 600_000))
     await new Promise(r => setTimeout(r, 50))
 
     // Should NOT have emitted keyex (timestamp too old)
@@ -246,7 +232,7 @@ describe('E2ESession Integration', () => {
     // Uses real crypto to generate a valid-looking keyex message, then
     // delivers it twice. The second delivery should be dropped by the
     // nonce dedup set, not by crypto failure.
-    const { generateECDHKeyPair, exportKey, deriveSharedKey, encrypt: e2eEncrypt, importECDHPublicKey, toBase64 } = await import('../src/primitives')
+    const { generateECDHKeyPair, exportKey, toBase64 } = await import('../src/primitives')
 
     const aliceStore = new MemoryKeyStore()
     const aliceClient = createMockClient()
@@ -257,7 +243,6 @@ describe('E2ESession Integration', () => {
 
     // Generate real ECDH keys for Bob (sender) and Alice (receiver)
     const bobKp = await generateECDHKeyPair()
-    const aliceKp = await generateECDHKeyPair()
     const bobPubJwk = await exportKey(bobKp.publicKey)
 
     // We can't easily get Alice's private key to derive a shared secret,

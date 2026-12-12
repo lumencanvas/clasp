@@ -1,18 +1,27 @@
-import type { E2EConfig, E2EEnvelope, KeyStore, TofuRecord } from './types'
+import type { E2EConfig, E2EEnvelope, KeyStore } from './types'
 import {
   generateGroupKey,
   generateECDHKeyPair,
-  deriveSharedKey,
-  encrypt,
-  decrypt,
   exportKey,
   importGroupKey,
-  importECDHPublicKey,
   fingerprint,
   constantTimeEqual,
   toBase64,
   fromBase64,
 } from './primitives'
+import { WIRE_VERSION, envelopeAad, encryptAad, decryptAad } from './wire'
+import {
+  type Identity,
+  type KeyExchangeMessage,
+  asAnnouncement,
+  asKeyExchange,
+  announcement,
+  checkAnnouncement,
+  checkKeyExchange,
+  loadOrCreateIdentity,
+  open,
+  seal,
+} from './signed'
 
 /**
  * Minimal interface for the CLASP client operations E2ESession needs.
@@ -27,10 +36,18 @@ export interface ClaspLike {
 
 /**
  * E2E encryption session for a single group/room/channel.
- * Manages ECDH key exchange, group key distribution, TOFU verification,
- * and encrypt/decrypt operations over CLASP paths.
+ * Manages signed key exchange, group key distribution, TOFU pinning of
+ * peer identity keys, and encrypt/decrypt operations over CLASP paths.
  *
- * Generalized from apps/chat/src/composables/useCrypto.js — framework-agnostic.
+ * Trust rules (wire v2, the same as the Rust crate):
+ * - Every announcement and key exchange message is signed by the sender's
+ *   identity key; the identity key is pinned per peer on first use and a
+ *   change goes through `onKeyChange`.
+ * - The first group key is taken from any peer whose message verifies. A
+ *   replacement (rotation) is taken only from a peer pinned before that
+ *   message, and only if it is newer than the key held.
+ * - In a password-gated session every announcement and key exchange
+ *   message carries a proof of the password bound to that message.
  */
 export class E2ESession {
   private client: ClaspLike
@@ -38,6 +55,9 @@ export class E2ESession {
   private store: KeyStore
 
   private groupKey: CryptoKey | null = null
+  /** When the held group key was made (Unix ms). */
+  private keyTimestamp = 0
+  private identity: Identity | null = null
   private ecdhKeyPairPromise: Promise<{ publicKey: CryptoKey; privateKey: CryptoKey }> | null = null
   private peerPublicKeys = new Map<string, JsonWebKey>()
   private unsubscribes: (() => void)[] = []
@@ -74,14 +94,20 @@ export class E2ESession {
     return this._rotationCount
   }
 
+  /** Fingerprint of this identity's signing key, for out-of-band checks. Null before start. */
+  async identityFingerprint(): Promise<string | null> {
+    return this.identity ? fingerprint(this.identity.publicJwk) : null
+  }
+
   /**
-   * Start the session: subscribe to key exchange paths and attempt
-   * to load a persisted group key from the store.
+   * Start the session: load or create the identity key, subscribe to key
+   * exchange paths and attempt to load a persisted group key.
    */
   async start(): Promise<void> {
     if (this.destroyed) throw new Error('E2ESession has been destroyed')
     if (this.started) return
     this.started = true
+    this.identity = await loadOrCreateIdentity(this.store, this.config.identityId)
 
     // Try loading persisted key
     const sessionId = this.sessionId()
@@ -89,6 +115,7 @@ export class E2ESession {
     if (stored) {
       try {
         this.groupKey = await importGroupKey(stored.key)
+        this.keyTimestamp = stored.storedAt
         // Restore rotation timestamp from persisted key
         this._lastRotation = stored.storedAt
       } catch {
@@ -118,68 +145,65 @@ export class E2ESession {
 
   /**
    * Enable encryption: generate a new group key and start distributing it.
-   * Publishes the ECDH public key so peers can request the key.
+   * Publishes the signed public key so peers can request the key.
    */
   async enableEncryption(): Promise<void> {
     if (this.destroyed) throw new Error('E2ESession has been destroyed')
     if (!this.started) await this.start()
 
-    this.groupKey = await generateGroupKey()
-
     const now = Date.now()
+    await this.installGroupKey(await generateGroupKey(), now)
     this._lastRotation = now
-
-    // Persist
-    const exported = await exportKey(this.groupKey)
-    await this.store.saveGroupKey(this.sessionId(), {
-      key: exported,
-      storedAt: now,
-    })
 
     // Publish our ECDH public key to let peers know we're available
     await this.publishPublicKey()
   }
 
   /**
-   * Request the group key from peers by publishing our ECDH public key.
+   * Request the group key from peers by publishing our signed public key.
    * Called when joining an encrypted group without a key.
    */
   async requestGroupKey(): Promise<void> {
     if (this.destroyed) throw new Error('E2ESession has been destroyed')
+    if (!this.started) await this.start()
     if (this.groupKey) return
     await this.publishPublicKey()
   }
 
   /**
-   * Encrypt a string value into an E2EEnvelope.
+   * Encrypt a string value for `address` into an E2EEnvelope, bound to
+   * the address and to this identity as sender.
    * Returns null if no group key is available.
    */
-  async encrypt(value: string): Promise<E2EEnvelope | null> {
+  async encrypt(address: string, value: string): Promise<E2EEnvelope | null> {
     if (this.destroyed) throw new Error('E2ESession has been destroyed')
     if (!this.groupKey) return null
+    const from = this.config.identityId
     const plaintext = new TextEncoder().encode(value)
-    const { ciphertext, iv } = await encrypt(this.groupKey, plaintext)
+    const { ciphertext, iv } = await encryptAad(this.groupKey, plaintext, envelopeAad(address, from))
     return {
       _e2e: 1,
+      v: WIRE_VERSION,
+      from,
       ct: toBase64(ciphertext),
       iv: toBase64(iv),
-      v: 1,
     }
   }
 
   /**
-   * Decrypt an E2EEnvelope back to a string.
-   * Returns null if decryption fails (wrong key, tampering, no key).
+   * Decrypt an E2EEnvelope received at `address` back to a string.
+   * Returns null if decryption fails (wrong key, wrong address or sender,
+   * tampering, no key, other version).
    */
-  async decrypt(envelope: E2EEnvelope): Promise<string | null> {
+  async decrypt(address: string, envelope: E2EEnvelope): Promise<string | null> {
     if (this.destroyed) throw new Error('E2ESession has been destroyed')
-    if (envelope.v !== 1) return null // Unknown envelope version
+    if (envelope.v !== WIRE_VERSION || typeof envelope.from !== 'string') return null
     const key = this.groupKey ?? await this.tryLoadKey()
     if (!key) return null
     try {
       const ciphertext = fromBase64(envelope.ct)
       const iv = fromBase64(envelope.iv)
-      const plaintext = await decrypt(key, ciphertext, iv)
+      const plaintext = await decryptAad(key, ciphertext, iv, envelopeAad(address, envelope.from))
       return new TextDecoder().decode(plaintext)
     } catch {
       return null
@@ -194,18 +218,12 @@ export class E2ESession {
     if (this.destroyed) throw new Error('E2ESession has been destroyed')
     if (!this.groupKey) return
 
-    this.groupKey = await generateGroupKey()
-
-    const now = Date.now()
+    // A rotation in the same millisecond as the key it replaces would not
+    // be newer to the peers that hold that key.
+    const now = Math.max(Date.now(), this.keyTimestamp + 1)
+    await this.installGroupKey(await generateGroupKey(), now)
     this._lastRotation = now
     this._rotationCount++
-
-    // Persist
-    const exported = await exportKey(this.groupKey)
-    await this.store.saveGroupKey(this.sessionId(), {
-      key: exported,
-      storedAt: now,
-    })
 
     // Re-publish our public key
     await this.publishPublicKey()
@@ -231,6 +249,7 @@ export class E2ESession {
     }
     this.unsubscribes = []
     this.groupKey = null
+    this.identity = null
     this.ecdhKeyPairPromise = null
     this.peerPublicKeys.clear()
     this.seenNonces.clear()
@@ -242,6 +261,15 @@ export class E2ESession {
     return this.config.basePath
   }
 
+  private async installGroupKey(key: CryptoKey, timestamp: number): Promise<void> {
+    this.groupKey = key
+    this.keyTimestamp = timestamp
+    await this.store.saveGroupKey(this.sessionId(), {
+      key: await exportKey(key),
+      storedAt: timestamp,
+    })
+  }
+
   private getECDHKeyPair(): Promise<{ publicKey: CryptoKey; privateKey: CryptoKey }> {
     if (!this.ecdhKeyPairPromise) {
       this.ecdhKeyPairPromise = generateECDHKeyPair()
@@ -249,20 +277,45 @@ export class E2ESession {
     return this.ecdhKeyPairPromise
   }
 
+  private fresh(timestamp: number): boolean {
+    const maxAge = this.config.maxAnnouncementAge
+    if (maxAge === undefined || maxAge <= 0) return true
+    const now = Date.now()
+    return timestamp + maxAge >= now && timestamp <= now + 30_000
+  }
+
   private async publishPublicKey(): Promise<void> {
-    if (!this.client.connected) return
+    if (!this.client.connected || !this.identity) return
     const kp = await this.getECDHKeyPair()
-    const pubJwk = await exportKey(kp.publicKey)
-    this.client.set(
-      `${this.config.basePath}/_e2e/pubkey/${this.config.identityId}`,
-      { publicKey: pubJwk, timestamp: Date.now() }
+    const ann = await announcement(
+      this.config.basePath,
+      this.config.identityId,
+      this.identity,
+      await exportKey(kp.publicKey),
+      Date.now(),
+      this.config.passwordHash
     )
+    this.client.set(`${this.config.basePath}/_e2e/pubkey/${this.config.identityId}`, ann)
+  }
+
+  private async sealFor(peerId: string, peerEcdhPublic: JsonWebKey): Promise<KeyExchangeMessage> {
+    return seal({
+      basePath: this.config.basePath,
+      fromId: this.config.identityId,
+      toId: peerId,
+      identity: this.identity!,
+      ecdh: await this.getECDHKeyPair(),
+      peerEcdhPublic,
+      groupKey: this.groupKey!,
+      timestamp: this.keyTimestamp,
+      passwordHash: this.config.passwordHash,
+    })
   }
 
   private subscribeKeyExchange(): void {
     const { basePath, identityId } = this.config
 
-    // Watch for peer ECDH public keys
+    // Watch for peer announcements
     const unsubPubkey = this.client.subscribe(
       `${basePath}/_e2e/pubkey/*`,
       async (data: unknown, address: string) => {
@@ -270,127 +323,85 @@ export class E2ESession {
           if (!data || !this.client.connected || this.destroyed) return
           const peerId = address.split('/').pop()!
           if (peerId === identityId) return
+          const ann = asAnnouncement(data)
+          if (!ann || !this.fresh(ann.timestamp)) return
+          if (!(await checkAnnouncement(basePath, peerId, ann, this.config.passwordHash))) return
 
-          const msg = data as { publicKey?: JsonWebKey; timestamp?: number }
-          if (!msg.publicKey) return
-
-          // Timestamp validation
-          const maxAge = this.config.maxAnnouncementAge
-          if (maxAge !== undefined && maxAge > 0 && msg.timestamp) {
-            const now = Date.now()
-            if (msg.timestamp + maxAge < now) return // too old
-            if (msg.timestamp > now + 30_000) return // too far in the future
-          }
-
-          // TOFU verification — may reject if key changed
-          await this.verifyPeerKey(peerId, msg.publicKey)
+          // TOFU on the identity key; throws if it changed and was not accepted
+          await this.verifyPeerIdentity(peerId, ann.identityKey)
           if (this.destroyed) return
-
-          // Cache peer's public key for future rotation
-          this.peerPublicKeys.set(peerId, msg.publicKey)
+          this.peerPublicKeys.set(peerId, ann.publicKey)
 
           // Only distribute if we have the group key
           if (!this.groupKey) return
-
-          // Password gate check
-          if (this.config.passwordHash) {
-            const proof = await this.waitForPasswordProof(peerId)
-            if (this.destroyed) return
-            if (!proof || !constantTimeEqual(proof, this.config.passwordHash)) return
-          }
-
-          // Derive shared secret and send encrypted group key
-          const peerPubKey = await importECDHPublicKey(msg.publicKey)
-          const kp = await this.getECDHKeyPair()
-          const sharedKey = await deriveSharedKey(kp.privateKey, peerPubKey)
+          const msg = await this.sealFor(peerId, ann.publicKey)
           if (this.destroyed) return
-
-          const groupKeyJwk = JSON.stringify(await exportKey(this.groupKey!))
-          const plaintext = new TextEncoder().encode(groupKeyJwk)
-          const { ciphertext, iv } = await encrypt(sharedKey, plaintext)
-          // Zeroize plaintext key material
-          plaintext.fill(0)
-
-          this.client.emit(`${basePath}/_e2e/keyex/${peerId}`, {
-            fromId: identityId,
-            encryptedKey: toBase64(ciphertext),
-            iv: toBase64(iv),
-            senderPublicKey: await exportKey(kp.publicKey),
-          })
+          this.client.emit(`${basePath}/_e2e/keyex/${peerId}`, msg)
         } catch {
-          // TOFU rejection or key exchange failure — non-fatal
+          // TOFU rejection or key exchange failure: non-fatal
         }
       }
     )
     this.unsubscribes.push(unsubPubkey)
 
-    // Watch for encrypted group keys sent to us
+    // Watch for group keys sealed for us
     const unsubKeyex = this.client.subscribe(
       `${basePath}/_e2e/keyex/${identityId}`,
       async (data: unknown) => {
-        if (!data || this.destroyed) return
-        // Only accept a group key if we don't already have one —
-        // prevents rogue peers from replacing the active key.
-        if (this.groupKey) return
-        const msg = data as {
-          fromId?: string
-          encryptedKey?: string
-          iv?: string
-          senderPublicKey?: JsonWebKey
-        }
-        if (!msg.encryptedKey || !msg.iv || !msg.senderPublicKey) return
-
         try {
-          // Reject empty sender ID — prevents TOFU bypass
-          if (!msg.fromId) return
-
-          // Replay protection
+          if (!data || this.destroyed) return
+          const msg = asKeyExchange(data)
+          if (!msg) return
+          if (!(await checkKeyExchange(basePath, identityId, msg, this.config.passwordHash))) return
+          if (!this.fresh(msg.timestamp)) return
           const nonceKey = `${msg.fromId}:${msg.iv}`
           if (this.seenNonces.has(nonceKey)) return
-          this.seenNonces.add(nonceKey)
-          // Cap nonce set size to prevent unbounded growth
-          if (this.seenNonces.size > 10_000) this.seenNonces.clear()
 
-          await this.verifyPeerKey(msg.fromId, msg.senderPublicKey)
-          if (this.destroyed) return
-
-          // Derive shared secret
-          const senderPubKey = await importECDHPublicKey(msg.senderPublicKey)
+          if (this.groupKey) {
+            // Checked before pinning: a refused message pins nothing, so
+            // a second one from the same sender is refused too.
+            if (!(await this.isPinned(msg.fromId, msg.identityKey))) return
+            if (msg.timestamp <= this.keyTimestamp) return
+          }
+          await this.verifyPeerIdentity(msg.fromId, msg.identityKey)
           const kp = await this.getECDHKeyPair()
-          const sharedKey = await deriveSharedKey(kp.privateKey, senderPubKey)
+          const key = await open(basePath, identityId, msg, kp.privateKey)
           if (this.destroyed) return
+          // Re-check after the awaits: another message may have installed a newer key.
+          if (this.groupKey && msg.timestamp <= this.keyTimestamp) return
 
-          // Decrypt the group key
-          const ciphertext = fromBase64(msg.encryptedKey)
-          const iv = fromBase64(msg.iv)
-          const decrypted = await decrypt(sharedKey, ciphertext, iv)
-          const groupKeyJwk = JSON.parse(new TextDecoder().decode(decrypted))
-          // Zeroize decrypted key material
-          decrypted.fill(0)
-          if (this.destroyed) return
-          this.groupKey = await importGroupKey(groupKeyJwk)
-
-          // Persist
-          const exported = await exportKey(this.groupKey)
-          await this.store.saveGroupKey(this.sessionId(), {
-            key: exported,
-            storedAt: Date.now(),
-          })
+          if (this.seenNonces.size >= 10_000) this.seenNonces.clear()
+          this.seenNonces.add(nonceKey)
+          this.peerPublicKeys.set(msg.fromId, msg.senderPublicKey)
+          await this.installGroupKey(key, msg.timestamp)
         } catch {
-          // Failed to receive group key — non-fatal
+          // Failed to receive group key: non-fatal
         }
       }
     )
     this.unsubscribes.push(unsubKeyex)
   }
 
-  private async verifyPeerKey(peerId: string, publicKeyJwk: JsonWebKey): Promise<void> {
-    const fp = await fingerprint(publicKeyJwk)
-    const recordId = `${this.config.basePath}:${peerId}`
+  private tofuId(peerId: string): string {
+    return `${this.config.basePath}:${peerId}:identity`
+  }
+
+  /** Whether `identityJwk` is the key already pinned for `peerId`. */
+  private async isPinned(peerId: string, identityJwk: JsonWebKey): Promise<boolean> {
+    const stored = await this.store.loadTofuRecord(this.tofuId(peerId))
+    return !!stored && constantTimeEqual(stored.fingerprint, await fingerprint(identityJwk))
+  }
+
+  /**
+   * TOFU on the peer's identity key: pin it on first use. On a change,
+   * `onKeyChange` must return true to accept; without it, changes throw.
+   */
+  private async verifyPeerIdentity(peerId: string, identityJwk: JsonWebKey): Promise<void> {
+    const fp = await fingerprint(identityJwk)
+    const recordId = this.tofuId(peerId)
     const stored = await this.store.loadTofuRecord(recordId)
 
     if (!stored) {
-      // First time — trust on first use, always store
       await this.store.saveTofuRecord(recordId, {
         fingerprint: fp,
         firstSeen: Date.now(),
@@ -399,7 +410,6 @@ export class E2ESession {
     }
 
     if (!constantTimeEqual(stored.fingerprint, fp)) {
-      // Key changed — check if caller accepts
       let accepted = false
       if (this.config.onKeyChange) {
         const result = this.config.onKeyChange(peerId, stored.fingerprint, fp)
@@ -416,57 +426,18 @@ export class E2ESession {
     }
   }
 
-  private waitForPasswordProof(peerId: string): Promise<string | null> {
-    const { basePath } = this.config
-    return new Promise((resolve) => {
-      let settled = false
-      const unsub = this.client.subscribe(
-        `${basePath}/_e2e/proof/${peerId}`,
-        (data: unknown) => {
-          if (settled) return
-          settled = true
-          clearTimeout(timerId)
-          unsub()
-          const msg = data as { hash?: string } | null
-          resolve(msg?.hash ?? null)
-        }
-      )
-      const timerId = setTimeout(() => {
-        if (settled) return
-        settled = true
-        unsub()
-        resolve(null)
-      }, 2000)
-    })
-  }
-
   private async distributeKeyToPeers(): Promise<void> {
-    if (!this.groupKey || !this.client.connected) return
-
-    const kp = await this.getECDHKeyPair()
-    const groupKeyJwk = JSON.stringify(await exportKey(this.groupKey))
-    const plaintext = new TextEncoder().encode(groupKeyJwk)
-    const senderPubJwk = await exportKey(kp.publicKey)
-
+    if (!this.groupKey || !this.client.connected || !this.identity) return
     for (const [peerId, peerPubKeyJwk] of this.peerPublicKeys) {
       if (this.destroyed) break
       if (peerId === this.config.identityId) continue
       try {
-        const peerPubKey = await importECDHPublicKey(peerPubKeyJwk)
-        const sharedKey = await deriveSharedKey(kp.privateKey, peerPubKey)
-        const { ciphertext, iv } = await encrypt(sharedKey, plaintext)
-        this.client.emit(`${this.config.basePath}/_e2e/keyex/${peerId}`, {
-          fromId: this.config.identityId,
-          encryptedKey: toBase64(ciphertext),
-          iv: toBase64(iv),
-          senderPublicKey: senderPubJwk,
-        })
+        const msg = await this.sealFor(peerId, peerPubKeyJwk)
+        this.client.emit(`${this.config.basePath}/_e2e/keyex/${peerId}`, msg)
       } catch {
         // Non-fatal: failed to distribute to one peer
       }
     }
-    // Zeroize plaintext key material
-    plaintext.fill(0)
   }
 
   private async tryLoadKey(): Promise<CryptoKey | null> {
@@ -474,6 +445,7 @@ export class E2ESession {
     if (!stored) return null
     try {
       this.groupKey = await importGroupKey(stored.key)
+      this.keyTimestamp = stored.storedAt
       return this.groupKey
     } catch {
       return null

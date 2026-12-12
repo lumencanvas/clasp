@@ -407,8 +407,8 @@ let mut session = E2ESession::new(E2ESessionConfig {
 session.start().await?;
 session.enable_encryption().await?;
 
-let envelope = session.encrypt(r#"{"fader": 0.75}"#)?;
-let plaintext = session.decrypt(&envelope).await?;
+let envelope = session.encrypt("/myapp/signals/fader", r#"{"fader": 0.75}"#)?;
+let plaintext = session.decrypt("/myapp/signals/fader", &envelope).await?;
 ```
 
 Enable the `client` feature for the `CryptoClient` wrapper that handles encryption transparently over a `Clasp` instance. See [E2E Encryption](../auth/e2e-encryption.md) for the full protocol description.

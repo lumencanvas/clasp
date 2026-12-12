@@ -13,7 +13,7 @@ import {
   signB64,
   verifyB64,
 } from '../src/wire'
-import { toBase64, fromBase64 } from '../src/primitives'
+import { toBase64, fromBase64, fingerprint } from '../src/primitives'
 
 // Shared with the Rust suite (crates/clasp-crypto/tests/wire_v2_vectors_test.rs).
 const vectorsPath = fileURLToPath(
@@ -37,6 +37,10 @@ describe('wire v2 shared vectors', () => {
     )
     expect(text(envelopeAad('/rooms/r1/msg', 'alice'))).toBe(v.envelopeAad)
     expect(text(keyexAad('/rooms/r1', 'alice', 'bob'))).toBe(v.sealedKeyAad)
+  })
+
+  it('pins the same identity key fingerprint', async () => {
+    expect(await fingerprint(v.identityJwk)).toBe(v.identityFingerprint)
   })
 
   it('computes the same password proof', async () => {

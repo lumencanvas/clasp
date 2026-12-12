@@ -286,15 +286,17 @@ CLASP supports optional E2E encryption via the `clasp-crypto` (Rust) and `@clasp
 
 **Key principle**: the router stays transparent. It never holds keys, never decrypts signal values. Encryption is client-side only.
 
-E2E encryption uses AES-256-GCM for symmetric encryption, ECDH P-256 for key exchange, and HKDF-SHA256 for key derivation. Encrypted values flow through the router as opaque envelope objects. Peers exchange group keys over dedicated `/_e2e/` subpaths using ECDH-derived shared secrets.
+E2E encryption uses AES-256-GCM for symmetric encryption, ECDH P-256 for key exchange, and HKDF-SHA256 for key derivation. Encrypted values flow through the router as opaque envelope objects. Peers exchange group keys over dedicated `/_e2e/` subpaths using ECDH-derived shared secrets, in messages signed by each peer's ECDSA P-256 identity key.
 
 Features:
 - Automatic key rotation (configurable interval, minimum 60s)
-- TOFU (Trust On First Use) peer key verification with callback
+- Signed, addressed key exchange; TOFU (Trust On First Use) pinning of peer identity keys with callback
+- A held group key is replaced only by a newer one from an already pinned peer
+- Envelopes bound to address and sender (AES-GCM additional data)
 - Replay protection via nonce tracking
 - Timestamp validation on key announcements
 - Multiple storage backends (Memory, IndexedDB, FileSystem)
-- Password-gated group key distribution
+- Password-gated group key distribution (an HMAC proof per message; the password is never published)
 - Full Rust/JS cross-platform interop (JWK format)
 
 See [E2E Encryption](../auth/e2e-encryption.md) for the full guide.
