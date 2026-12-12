@@ -129,15 +129,49 @@ impl FileSystemKeyStore {
         path: &std::path::Path,
         data: &[u8],
     ) -> std::result::Result<(), CryptoError> {
+        // Keys are for the owner only: directories 0700, files 0600 from
+        // the moment they exist.
         if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent)
+            let mut dirs = tokio::fs::DirBuilder::new();
+            dirs.recursive(true);
+            #[cfg(unix)]
+            dirs.mode(0o700);
+            dirs.create(parent)
                 .await
                 .map_err(|e| CryptoError::Storage(format!("create dir: {e}")))?;
+            // A directory an older version created keeps its mode otherwise.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                tokio::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+                    .await
+                    .map_err(|e| CryptoError::Storage(format!("chmod dir: {e}")))?;
+            }
         }
         let tmp = path.with_extension("tmp");
-        tokio::fs::write(&tmp, data)
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options
+            .open(&tmp)
             .await
             .map_err(|e| CryptoError::Storage(format!("write tmp: {e}")))?;
+        // A leftover temp file keeps its mode on open: set it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .await
+                .map_err(|e| CryptoError::Storage(format!("chmod tmp: {e}")))?;
+        }
+        tokio::io::AsyncWriteExt::write_all(&mut file, data)
+            .await
+            .map_err(|e| CryptoError::Storage(format!("write tmp: {e}")))?;
+        tokio::io::AsyncWriteExt::flush(&mut file)
+            .await
+            .map_err(|e| CryptoError::Storage(format!("write tmp: {e}")))?;
+        drop(file);
         tokio::fs::rename(&tmp, path)
             .await
             .map_err(|e| CryptoError::Storage(format!("rename: {e}")))?;

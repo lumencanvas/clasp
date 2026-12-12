@@ -1316,6 +1316,8 @@ pub(crate) fn write_secret_file(path: &std::path::Path, data: &[u8]) -> std::io:
             .truncate(true)
             .mode(0o600)
             .open(path)?;
+        // A file that already existed keeps its mode on open: set it.
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         file.write_all(data)?;
     }
     #[cfg(not(unix))]
