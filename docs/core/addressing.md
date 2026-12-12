@@ -101,6 +101,10 @@ async def on_lights(value, meta):
 
 When subscribing to a pattern that includes params, the router sends a SNAPSHOT of all currently matching param values before delivering live updates.
 
+## Limits
+
+An address or pattern may be at most 1024 bytes long and have at most 64 segments, and a pattern may contain `**` at most 8 times. A router answers a message over a limit with ERROR 200 and does not apply it. See [Address Limits](../reference/protocol-spec.md#address-limits).
+
 ## Namespace Conventions
 
 There are no enforced namespacing rules, but the following conventions help avoid collisions:

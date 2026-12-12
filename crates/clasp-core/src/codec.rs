@@ -115,7 +115,10 @@ fn estimate_message_size(msg: &Message) -> usize {
     }
 }
 
-/// Decode a message - auto-detects MessagePack (legacy) vs binary encoding
+/// Decode a message - auto-detects MessagePack (legacy) vs binary encoding.
+///
+/// A message bound for a router whose addresses or patterns exceed the
+/// limits in [`crate::limits`] is refused with [`Error::InvalidAddress`].
 #[inline]
 pub fn decode_message(bytes: &[u8]) -> Result<Message> {
     if bytes.is_empty() {
@@ -126,13 +129,15 @@ pub fn decode_message(bytes: &[u8]) -> Result<Message> {
 
     // Binary encoded messages start with known message type codes (0x01-0x61)
     // v2 MessagePack maps start with 0x80-0x8F (fixmap) or 0xDE-0xDF (map16/map32)
-    if is_msgpack_map(first) {
+    let message = if is_msgpack_map(first) {
         // Legacy v2 format - use rmp-serde
         decode_v2_msgpack(bytes)
     } else {
         // Binary encoding format
         decode_v3_binary(bytes)
-    }
+    }?;
+    crate::limits::check_inbound(&message)?;
+    Ok(message)
 }
 
 /// Encode a message into a complete frame (binary encoding)

@@ -755,6 +755,16 @@ async fn handle_mqtt_packet(
                 // Convert MQTT topic filter to CLASP pattern
                 let clasp_pattern = mqtt_topic_to_clasp_pattern(&config.namespace, topic_filter);
 
+                // The address limits a CLASP SUBSCRIBE is held to at decode.
+                if let Err(e) = clasp_core::limits::check_address(&clasp_pattern) {
+                    warn!(
+                        "MQTT client {} refused SUBSCRIBE: {}",
+                        mqtt_session.client_id, e
+                    );
+                    return_codes.push(SubscribeReasonCode::Failure);
+                    continue;
+                }
+
                 // Same rule as a CLASP SUBSCRIBE: an explicit read scope.
                 if !may_read(&clasp_pattern) {
                     warn!(
@@ -895,7 +905,9 @@ async fn handle_mqtt_packet(
             // validator. MQTT 3.1.1 has no way to refuse a PUBLISH, so it is
             // dropped (and still acknowledged at QoS 1, so the client does
             // not resend it forever).
-            let refusal = if !may_write(&clasp_address) {
+            let refusal = if let Err(e) = clasp_core::limits::check_address(&clasp_address) {
+                Some(e.to_string())
+            } else if !may_write(&clasp_address) {
                 Some("insufficient scope".to_string())
             } else {
                 match (write_validator, session.as_deref()) {

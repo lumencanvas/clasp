@@ -25,6 +25,7 @@ pub mod address;
 pub mod codec;
 pub mod error;
 pub mod frame;
+pub mod limits;
 #[cfg(feature = "std")]
 pub mod p2p;
 #[cfg(feature = "std")]

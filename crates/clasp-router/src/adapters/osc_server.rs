@@ -319,6 +319,10 @@ impl OscServerAdapter {
 
         // Convert OSC address to CLASP address
         let clasp_address = format!("{}{}", self.config.namespace, msg.addr);
+        if let Err(e) = clasp_core::limits::check_address(&clasp_address) {
+            debug!("OSC message from {} refused: {}", osc_session.peer_addr, e);
+            return;
+        }
 
         // Convert OSC args to CLASP value
         let value = osc_args_to_value(&msg.args);
@@ -708,6 +712,30 @@ mod tests {
         );
         let second = sessions.iter().next().unwrap().key().clone();
         assert_ne!(first, second);
+    }
+
+    /// OSC addresses are held to the CLASP address limits.
+    #[tokio::test]
+    async fn an_osc_address_over_the_limit_is_not_applied() {
+        let (adapter, sessions, peer, addr) = osc_adapter().await;
+        assert!(first_session(&peer, &addr, &sessions).await);
+        let long = format!("/{}", "x".repeat(clasp_core::limits::MAX_ADDRESS_BYTES));
+        let packet = rosc::encoder::encode(&OscPacket::Message(OscMessage {
+            addr: long.clone(),
+            args: vec![OscType::Int(1)],
+        }))
+        .unwrap();
+        peer.send_to(&packet, &addr).await.unwrap();
+        // A packet sent after it lands after it.
+        let ok = rosc::encoder::encode(&OscPacket::Message(OscMessage {
+            addr: "/after".to_string(),
+            args: vec![OscType::Int(2)],
+        }))
+        .unwrap();
+        peer.send_to(&ok, &addr).await.unwrap();
+        let ns = adapter.config.namespace.clone();
+        assert!(wait_for(|| adapter.state.get(&format!("{ns}/after")).is_some()).await);
+        assert!(adapter.state.get(&format!("{ns}{long}")).is_none());
     }
 
     #[test]

@@ -2034,6 +2034,18 @@ impl Router {
                                         }
                                     }
                                 }
+                                // Over the address limits (clasp_core::limits):
+                                // tell the client why, and keep the session.
+                                Err(clasp_core::Error::InvalidAddress(reason)) => {
+                                    debug!("Refused a message from {}: {}", addr, reason);
+                                    let error = Message::Error(ErrorMessage {
+                                        code: clasp_core::error::ErrorCode::InvalidAddress as u16,
+                                        message: reason,
+                                        address: None,
+                                        correlation_id: None,
+                                    });
+                                    let _ = deliverer.reply(&conn_session, &error).await;
+                                }
                                 Err(e) => {
                                     warn!("Decode error from {}: {}", addr, e);
                                 }
@@ -2607,6 +2619,8 @@ mod egress_fuzz_tests;
 mod egress_paths_tests;
 #[cfg(test)]
 mod egress_tests;
+#[cfg(test)]
+mod limits_tests;
 
 #[cfg(test)]
 mod transform_tests;

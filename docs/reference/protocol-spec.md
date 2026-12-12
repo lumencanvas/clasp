@@ -315,6 +315,10 @@ All strings in the binary protocol use a 2-byte big-endian length prefix followe
 
 Maximum string length: 65535 bytes.
 
+### Address Limits
+
+An address or pattern in a message sent to a router may be at most 1024 bytes long, have at most 64 segments and, for a pattern, contain `**` at most 8 times (counting `**` inside a segment). The router refuses a message over a limit with ERROR 200 and keeps the connection; inside a BUNDLE, one address over a limit refuses the whole bundle. MQTT topics and OSC addresses are held to the same limits after the namespace is added. Messages a router sends are not checked, so a client still receives a SNAPSHOT holding an address stored before the limits existed.
+
 ## Error Codes
 
 The server sends ERROR messages (type `0x51`) with a numeric error code, a human-readable message, and optionally the address that caused the error. Error codes are organized into five ranges:
@@ -331,7 +335,7 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 
 | Code | Name | Description |
 |------|------|-------------|
-| 200 | `InvalidAddress` | Address string does not conform to CLASP path rules (must start with `/`, no empty segments) |
+| 200 | `InvalidAddress` | Address string does not conform to CLASP path rules (must start with `/`, no empty segments), or exceeds the [address limits](#address-limits) |
 | 201 | `AddressNotFound` | Reply to a GET of an address with no value, sent only to a client whose Hello carried `notfound`. The error's address is the GET's. |
 | 202 | `PatternError` | Subscription pattern contains invalid wildcard syntax |
 

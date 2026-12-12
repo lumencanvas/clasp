@@ -282,6 +282,26 @@ async fn mqtt_publish_needs_a_scope_that_writes_params() {
     assert!(h.state.get("/mqtt/e/x").is_none());
 }
 
+/// Topics and filters are held to the CLASP address limits, as CLASP
+/// messages are when they are decoded.
+#[tokio::test]
+async fn mqtt_topics_over_the_address_limits_are_refused() {
+    use clasp_core::limits::{MAX_ADDRESS_BYTES, MAX_SEGMENTS};
+    let h = auth_harness("read:/mqtt/**,write:/mqtt/**", None).await;
+    let (mut stream, mut read) = connect(&h.addr).await;
+
+    let long = "x".repeat(MAX_ADDRESS_BYTES);
+    publish(&mut stream, &mut read, &long).await;
+    assert!(h.state.get(&format!("/mqtt/{long}")).is_none());
+
+    // With the `/mqtt` namespace this is one segment over the limit.
+    let deep = vec!["s"; MAX_SEGMENTS].join("/");
+    assert!(!subscribe(&mut stream, &mut read, &deep).await);
+
+    publish(&mut stream, &mut read, "ok").await;
+    assert!(h.state.get("/mqtt/ok").is_some());
+}
+
 /// The MQTT connection ends when its token expires.
 #[tokio::test]
 async fn mqtt_connection_ends_when_its_token_expires() {
