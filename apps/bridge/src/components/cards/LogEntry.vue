@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { LogEntry as LogEntryType } from '../../lib/types'
+import { highlightSegments } from '../../lib/highlight'
 
 const props = defineProps<{
   entry: LogEntryType
@@ -11,11 +13,8 @@ function formatTime(ts: number | string): string {
   return d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-function highlightText(text: string): string {
-  if (!props.highlight || !text) return text
-  const escaped = props.highlight.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return text.replace(new RegExp(`(${escaped})`, 'gi'), '<mark>$1</mark>')
-}
+// Log text is shown as text: it can carry markup from network peers.
+const segments = computed(() => highlightSegments(props.entry.message, props.highlight))
 </script>
 
 <template>
@@ -25,6 +24,6 @@ function highlightText(text: string): string {
       {{ (entry.level || 'info').toUpperCase() }}
     </span>
     <span v-if="entry.source" class="log-source">{{ entry.source }}</span>
-    <span class="log-message" v-html="highlightText(entry.message)"></span>
+    <span class="log-message"><template v-for="(seg, i) in segments" :key="i"><mark v-if="seg.mark">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></span>
   </div>
 </template>

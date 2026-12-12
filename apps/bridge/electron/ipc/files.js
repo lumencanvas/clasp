@@ -12,16 +12,10 @@ function gqlEscape(str) {
   return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 }
 
-function isPathAllowed(filePath) {
-  const resolvedPath = path.resolve(filePath);
-  const allowedDirs = [
-    app.getPath('userData'),
-    app.getPath('documents'),
-    app.getPath('downloads'),
-    app.getPath('home'),
-  ];
-  return allowedDirs.some(dir => resolvedPath.startsWith(dir));
-}
+const { createFileGrants } = require('./file-grants');
+
+// Files the user picked in this session's dialogs; nothing else.
+const fileGrants = createFileGrants();
 
 function registerFileHandlers() {
   ipcMain.handle('get-devices', async () => state.devices);
@@ -178,7 +172,7 @@ function registerFileHandlers() {
   // File dialogs
   ipcMain.handle('show-save-dialog', async (event, options) => {
     const mainWindow = getMainWindow();
-    return dialog.showSaveDialog(mainWindow, {
+    const result = await dialog.showSaveDialog(mainWindow, {
       title: options.title || 'Save Configuration',
       defaultPath: options.defaultPath || 'clasp-config.json',
       filters: options.filters || [
@@ -186,11 +180,13 @@ function registerFileHandlers() {
         { name: 'All Files', extensions: ['*'] },
       ],
     });
+    if (!result.canceled) fileGrants.grantWrite(result.filePath);
+    return result;
   });
 
   ipcMain.handle('show-open-dialog', async (event, options) => {
     const mainWindow = getMainWindow();
-    return dialog.showOpenDialog(mainWindow, {
+    const result = await dialog.showOpenDialog(mainWindow, {
       title: options.title || 'Load Configuration',
       filters: options.filters || [
         { name: 'JSON Files', extensions: ['json'] },
@@ -198,12 +194,14 @@ function registerFileHandlers() {
       ],
       properties: ['openFile'],
     });
+    if (!result.canceled) fileGrants.grantRead(result.filePaths);
+    return result;
   });
 
   ipcMain.handle('write-file', async (event, { path: filePath, content }) => {
     try {
-      if (!isPathAllowed(filePath)) {
-        return { success: false, error: 'Access denied: path not in allowed directories' };
+      if (!fileGrants.canWrite(filePath)) {
+        return { success: false, error: 'Access denied: choose the file in a save dialog first' };
       }
       fs.writeFileSync(filePath, content, 'utf8');
       return { success: true };
@@ -214,8 +212,8 @@ function registerFileHandlers() {
 
   ipcMain.handle('read-file', async (event, filePath) => {
     try {
-      if (!isPathAllowed(filePath)) {
-        return { success: false, error: 'Access denied: path not in allowed directories' };
+      if (!fileGrants.canRead(filePath)) {
+        return { success: false, error: 'Access denied: choose the file in an open dialog first' };
       }
       const content = fs.readFileSync(filePath, 'utf8');
       return { success: true, content };

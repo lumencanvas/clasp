@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, shell } = require('electron');
 const path = require('path');
 const { setMainWindow, claspMonitors } = require('./ipc/state');
 const { initPersistentLogging } = require('./ipc/logging');
@@ -8,6 +8,7 @@ const { registerFileHandlers } = require('./ipc/files');
 const { registerHardwareHandlers } = require('./ipc/hardware');
 const { registerDiagnosticsHandlers, startStatsBroadcast, stopStatsBroadcast } = require('./ipc/diagnostics');
 const { registerAcpHandlers } = require('./ipc/acp');
+const { guardWebContents } = require('./navigation');
 
 let mainWindow;
 
@@ -20,6 +21,8 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
+      webviewTag: false,
       preload: path.join(__dirname, 'preload.js'),
     },
     titleBarStyle: 'hiddenInset',
@@ -53,6 +56,11 @@ function createWindow() {
     stopStatsBroadcast();
   });
 }
+
+// Every window and frame stays on the app's own page.
+app.on('web-contents-created', (_event, contents) => {
+  guardWebContents(contents, (url) => shell.openExternal(url));
+});
 
 // Register all IPC handlers
 registerFileHandlers();
