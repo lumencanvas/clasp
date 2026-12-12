@@ -6,6 +6,9 @@
 Cargo.lock
 !/Cargo.lock
 !/deploy/relay/Cargo.lock
+# cargo fuzz output: crashes and the corpus a run grows
+/crates/clasp-core/fuzz/artifacts/
+/crates/clasp-core/fuzz/new-corpus/
 
 # WASM build output
 /pkg/

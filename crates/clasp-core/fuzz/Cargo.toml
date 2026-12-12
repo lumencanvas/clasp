@@ -11,6 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 bytes = "1.5"
+serde_json = "1.0"
 
 [dependencies.clasp-core]
 path = ".."
@@ -32,6 +33,13 @@ bench = false
 [[bin]]
 name = "fuzz_decode_message"
 path = "fuzz_targets/fuzz_decode_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_roundtrip"
+path = "fuzz_targets/fuzz_roundtrip.rs"
 test = false
 doc = false
 bench = false
