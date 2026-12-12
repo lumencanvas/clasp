@@ -115,6 +115,10 @@ pub struct Clasp {
     /// Sender for outgoing messages
     sender: RwLock<Option<mpsc::Sender<Bytes>>>,
 
+    /// The connection's transport, so `close` can close it: the receive
+    /// task holds a clone of `sender`, so dropping ours does not.
+    transport: RwLock<Option<Arc<dyn TransportSender>>>,
+
     /// Local param cache
     params: Arc<DashMap<String, Value>>,
 
@@ -177,6 +181,7 @@ impl Clasp {
             session_id: RwLock::new(None),
             connected: Arc::new(RwLock::new(false)),
             sender: RwLock::new(None),
+            transport: RwLock::new(None),
             params: Arc::new(DashMap::new()),
             subscriptions: Arc::new(Subscriptions::default()),
             next_sub_id: AtomicU32::new(1),
@@ -230,6 +235,7 @@ impl Clasp {
 
         // Spawn sender task
         let sender = Arc::new(sender);
+        *self.transport.write() = Some(sender.clone());
         let sender_clone = sender.clone();
         tokio::spawn(async move {
             while let Some(data) = rx.recv().await {
@@ -476,6 +482,7 @@ impl Clasp {
 
         // Spawn sender task
         let sender = Arc::new(sender);
+        *self.transport.write() = Some(sender.clone());
         let sender_clone = sender.clone();
         tokio::spawn(async move {
             while let Some(data) = rx.recv().await {
@@ -1038,6 +1045,10 @@ impl Clasp {
         self.intentionally_closed.store(true, Ordering::SeqCst);
         *self.connected.write() = false;
         *self.sender.write() = None;
+        let transport = self.transport.write().take();
+        if let Some(transport) = transport {
+            let _ = transport.close().await;
+        }
     }
 
     /// Get all announced signals
