@@ -153,8 +153,11 @@ Rendezvous:
 
 Journal (requires --features journal):
       --journal <PATH>         SQLite journal path
-      --journal-memory         Use in-memory journal (ring buffer)
+      --journal-memory         Use in-memory journal (lost on restart)
       --journal-backend <B>    sqlite or defra [default: sqlite]
+      --journal-max-entries <N>
+                               Most entries kept, 0 = no limit
+                               [default: 1000000, or 100000 in memory]
       --defra-url <URL>        DefraDB endpoint [default: http://localhost:9181]
 
 State (defra requires --features defra-state):

@@ -39,6 +39,8 @@ mod http_serve;
 mod lens;
 #[cfg(feature = "journal")]
 mod journal_api;
+#[cfg(feature = "journal")]
+mod journal_retention;
 #[cfg(feature = "registry")]
 mod registry;
 #[cfg(feature = "rendezvous")]

@@ -385,6 +385,12 @@ impl Store {
             params![now, seq, data_json],
         )
         .map_err(|e| JournalError::StorageError(e.to_string()))?;
+        // Only the newest snapshot is ever loaded.
+        conn.execute(
+            "DELETE FROM snapshots WHERE id < ?1",
+            params![conn.last_insert_rowid()],
+        )
+        .map_err(|e| JournalError::StorageError(e.to_string()))?;
 
         Ok(seq as u64)
     }

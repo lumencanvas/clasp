@@ -94,9 +94,10 @@ Requires: `--features journal`
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--journal` | none | SQLite journal path for state persistence and replay |
-| `--journal-memory` | off | Use in-memory journal (ring buffer, no on-disk persistence) |
+| `--journal-memory` | off | Keep the journal in memory (an in-memory SQLite database), lost on restart |
 | `--journal-backend` | `sqlite` | `sqlite` or `defra`. `defra` requires `--features defra` and still needs `--journal <PATH>` to turn the journal on (the path is not used). |
 | `--defra-url` | `http://localhost:9181` | DefraDB endpoint for `--journal-backend defra` and `--state-backend defra`. |
+| `--journal-max-entries` | `1000000` with `--journal`, `100000` with `--journal-memory` | Most entries the journal keeps; `0` for no limit. Checked every 5 seconds: past it, the current params are saved as the journal's snapshot (so a restart still restores them) and the oldest entries are removed. REPLAY and `/api/journal/*` no longer return those. Not applied to the `defra` backend. |
 
 ## State
 

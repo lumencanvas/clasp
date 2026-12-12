@@ -41,7 +41,7 @@ Snapshots do not provide historical queries. Only the latest value of each param
 
 ## Journal
 
-The journal is an append-only event log. Every state change is recorded as a journal entry with a monotonic sequence number, timestamp, operation type, and data. The journal enables REPLAY queries and provides a complete audit trail.
+The journal is an append-only event log. Every state change is recorded as a journal entry with a monotonic sequence number, timestamp, operation type, and data. The journal enables REPLAY queries and keeps a history of recent writes, up to `--journal-max-entries`.
 
 ### SQLite Journal
 
@@ -51,39 +51,38 @@ For durable persistence:
 clasp-relay --journal ./journal.db
 ```
 
-Every state change is appended to a SQLite database. The journal survives restarts and can grow to any size (subject to disk space).
+Every SET and PUBLISH is appended to a SQLite database, which survives restarts. On startup the relay restores params from it: the journal's snapshot, then every SET journaled since.
 
-For high-throughput deployments, use the batching variant which groups writes for better performance:
-
-```bash
-clasp-relay --journal ./journal.db --journal-batch-size 100 --journal-flush-ms 50
-```
+The journal keeps the newest 1,000,000 entries by default (`--journal-max-entries`, `0` for no limit). The relay checks every 5 seconds; past the limit it saves the current params as the journal's snapshot, so a restart still restores every param, then removes the oldest entries.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--journal` | none | Path to SQLite journal database |
-| `--journal-batch-size` | `100` | Max entries per batch write |
-| `--journal-flush-ms` | `50` | Max milliseconds before flushing a partial batch |
+| `--journal` | none | Path to the SQLite journal database |
+| `--journal-memory` | off | Keep the journal in memory instead |
+| `--journal-max-entries` | `1000000`, or `100000` with `--journal-memory` | Most entries kept; `0` for no limit |
+
+Writes reach the journal through a queue that holds at most 16 MiB. If the journal falls further behind than that, new entries are dropped and the relay logs a warning; the params themselves are not affected until a restart.
 
 ### Memory Journal
 
-For development and testing, an in-memory ring buffer journal is available:
+For development and testing:
 
 ```bash
 clasp-relay --journal-memory
 ```
 
-The memory journal does not survive restarts. It stores the most recent entries up to the ring buffer capacity. Use it when you want REPLAY queries during development without disk I/O.
+The memory journal is an in-memory SQLite database. It does not survive restarts and keeps the newest 100,000 entries by default. Use it when you want REPLAY queries during development without disk I/O.
 
 ## Memory vs SQLite
 
-| | MemoryJournal | SqliteJournal | BatchingSqliteJournal |
-|---|---|---|---|
-| Durability | Lost on restart | Survives restart | Survives restart |
-| Capacity | Limited by RAM | Limited by disk | Limited by disk |
-| Write speed | Fastest | Moderate | Fast (batched) |
-| REPLAY queries | Yes | Yes | Yes |
-| Use case | Development | Production | High-throughput production |
+| | `--journal-memory` | `--journal` |
+|---|---|---|
+| Durability | Lost on restart | Survives restart |
+| Default retention | 100,000 entries | 1,000,000 entries |
+| REPLAY queries | Yes | Yes |
+| Use case | Development | Production |
+
+Code that embeds the router can also use `MemoryJournal` (a fixed-size ring buffer) or `BatchingSqliteJournal` (groups inserts into one transaction) from `clasp-journal`.
 
 ## Journal Entries
 
@@ -91,12 +90,14 @@ Each journal entry contains:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `sequence` | `u64` | Monotonically increasing sequence number |
+| `seq` | `u64` | Increasing sequence number |
 | `timestamp` | `u64` | Microsecond Unix timestamp |
-| `op` | `JournalOp` | Operation type (Set, Delete, Event, etc.) |
-| `data` | bytes | Serialized operation data (address, value, metadata) |
-
-Sequence numbers are gap-free within a single relay instance. After a restart, sequencing continues from the last stored value.
+| `author` | string | Session that wrote it |
+| `address` | string | Address written |
+| `signal_type` | string | `param`, `event`, `stream`, `gesture` or `timeline` |
+| `value` | value | The value written |
+| `revision` | `u64` or null | The param's revision after a SET |
+| `msg_type` | `u8` | `0x21` for SET, `0x20` for PUBLISH |
 
 ## REPLAY Queries
 
@@ -112,19 +113,7 @@ REPLAY sends the journal entries matching the query, oldest first, as SET and PU
 
 ## Compaction
 
-The SQLite journal supports compaction to prevent unbounded growth. Compaction removes entries before a given sequence number:
-
-```bash
-clasp-relay --journal ./journal.db --journal-compact-before 100000
-```
-
-You can also compact by age, removing entries older than a specified duration:
-
-```bash
-clasp-relay --journal ./journal.db --journal-compact-age 7d
-```
-
-After compaction, REPLAY queries can only return entries that remain. Run compaction during low-traffic periods to minimize impact.
+The relay compacts the journal itself to `--journal-max-entries`, as described above. After compaction, REPLAY queries can only return entries that remain.
 
 ## Combining Snapshots and Journal
 
@@ -134,7 +123,7 @@ You can use both persistence levels together:
 clasp-relay --persist ./state.db --persist-interval 60 --journal ./journal.db
 ```
 
-In this configuration, snapshots provide fast state restoration on startup (loading the latest values), while the journal provides historical queries and a complete audit trail. The relay restores from the snapshot first, then replays any journal entries written after the snapshot to bring state fully up to date.
+In this configuration, snapshots provide fast state restoration on startup (loading the latest values), while the journal provides historical queries over recent writes. The relay restores from the snapshot first, then replays any journal entries written after the snapshot to bring state fully up to date.
 
 ## Next Steps
 

@@ -72,6 +72,29 @@ impl RouterState {
         Ok(recovered)
     }
 
+    /// Keep at most about `keep` entries in the journal.
+    ///
+    /// When it holds more, the current params are saved as its snapshot
+    /// first, so recovery loses nothing, then every entry but the newest
+    /// `keep` is removed. REPLAY can no longer return the removed entries.
+    /// Returns the number removed.
+    pub async fn compact_journal(&self, keep: u64) -> std::result::Result<u64, String> {
+        let journal = self
+            .journal()
+            .ok_or_else(|| "No journal configured".to_string())?;
+        if journal.len().await.map_err(|e| e.to_string())? as u64 <= keep {
+            return Ok(0);
+        }
+        // Every entry up to `latest` was applied to the params before it was
+        // queued, so the snapshot taken after reading it covers them all.
+        let latest = journal.latest_seq().await.map_err(|e| e.to_string())?;
+        self.save_snapshot().await?;
+        journal
+            .compact(latest.saturating_sub(keep) + 1)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     /// Journal entries dropped because the journal fell more than
     /// [`JOURNAL_QUEUE_BYTES`](super::JOURNAL_QUEUE_BYTES) behind.
     pub fn journal_dropped(&self) -> u64 {

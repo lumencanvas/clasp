@@ -598,4 +598,27 @@ mod tests {
         holder.join().unwrap();
         assert!(ticks.load(Ordering::SeqCst) >= 5, "the runtime stalled");
     }
+
+    #[tokio::test]
+    async fn only_the_newest_snapshot_is_kept() {
+        let journal = SqliteJournal::in_memory().unwrap();
+        let snap = |value| ParamSnapshot {
+            address: "/a".to_string(),
+            value: Value::Int(value),
+            revision: 1,
+            writer: "w".to_string(),
+            timestamp: 0,
+        };
+        journal.snapshot(&[snap(1)]).await.unwrap();
+        journal.snapshot(&[snap(2)]).await.unwrap();
+        let rows: i64 = journal
+            .store
+            .conn
+            .lock()
+            .query_row("SELECT COUNT(*) FROM snapshots", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+        let loaded = journal.load_snapshot().await.unwrap().unwrap();
+        assert_eq!(loaded[0].value, Value::Int(2));
+    }
 }

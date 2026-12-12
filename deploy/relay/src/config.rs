@@ -14,9 +14,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod auth_args;
+mod journal_args;
 mod listener_args;
 mod rate;
 pub use auth_args::AuthArgs;
+pub use journal_args::JournalRetentionArgs;
 pub use listener_args::ListenerArgs;
 pub use rate::RateArgs;
 
@@ -153,13 +155,16 @@ pub struct Cli {
     #[arg(long)]
     pub journal: Option<PathBuf>,
 
-    /// Use in-memory journal (ring buffer, no persistence)
+    /// Keep the journal in memory (an in-memory SQLite database), lost on restart
     #[arg(long)]
     pub journal_memory: bool,
 
     /// Journal backend: sqlite (default) or defra
     #[arg(long = "journal-backend", default_value = "sqlite")]
     pub journal_backend: String,
+
+    #[command(flatten)]
+    pub journal_retention: JournalRetentionArgs,
 
     /// DefraDB GraphQL endpoint URL (required when --journal-backend=defra)
     #[arg(long = "defra-url")]
@@ -471,6 +476,7 @@ pub struct RelayConfig {
     pub journal: Option<PathBuf>,
     pub journal_memory: bool,
     pub journal_backend: String,
+    pub journal_retention: JournalRetentionArgs,
     pub defra_url: Option<String>,
     /// Parameter state backend: `memory` or `defra`.
     pub state_backend: String,
@@ -590,6 +596,7 @@ impl Default for RelayConfig {
             journal: None,
             journal_memory: false,
             journal_backend: "sqlite".into(),
+            journal_retention: JournalRetentionArgs::default(),
             defra_url: None,
             state_backend: "memory".into(),
             pod_id: None,
@@ -676,6 +683,7 @@ impl From<Cli> for RelayConfig {
             journal: cli.journal,
             journal_memory: cli.journal_memory,
             journal_backend: cli.journal_backend,
+            journal_retention: cli.journal_retention,
             defra_url: cli.defra_url,
             state_backend: cli.state_backend,
             pod_id: cli.pod_id,

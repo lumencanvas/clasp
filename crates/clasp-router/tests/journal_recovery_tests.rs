@@ -88,3 +88,27 @@ async fn recovery_reads_past_one_page_of_entries() {
     restarted.recover_from_journal().await.unwrap();
     assert_eq!(restarted.get("/n"), Some(Value::Int(2500)));
 }
+
+#[tokio::test]
+async fn compaction_keeps_the_newest_entries_and_recovery_still_restores_all() {
+    let journal = Arc::new(MemoryJournal::new(4096));
+    let writer = "writer".to_string();
+    {
+        let state = journaled(&journal).await;
+        state.apply_set(&set("/old", 1), &writer).unwrap();
+        for value in 1..=100 {
+            state.apply_set(&set("/n", value), &writer).unwrap();
+        }
+        appended(&journal, 101).await;
+
+        assert_eq!(state.compact_journal(500).await.unwrap(), 0);
+        let removed = state.compact_journal(10).await.unwrap();
+        assert_eq!(removed, 91);
+        assert_eq!(journal.len().await.unwrap(), 10);
+    }
+
+    let restarted = journaled(&journal).await;
+    restarted.recover_from_journal().await.unwrap();
+    assert_eq!(restarted.get("/old"), Some(Value::Int(1)));
+    assert_eq!(restarted.get("/n"), Some(Value::Int(100)));
+}

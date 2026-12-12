@@ -325,6 +325,12 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             }
             Err(e) => tracing::warn!("Journal recovery failed: {}", e),
         }
+        // Retention for the SQLite and in-memory journals.
+        let in_memory = config.journal.is_none();
+        let defra = config.journal_backend == "defra" && !in_memory;
+        if let Some(keep) = config.journal_retention.keep(in_memory).filter(|_| !defra) {
+            crate::journal_retention::spawn(router.shared_state().2, keep);
+        }
     }
 
     // Wire rules engine if configured

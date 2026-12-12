@@ -47,6 +47,8 @@ pub mod http_serve;
 pub mod lens;
 #[cfg(feature = "journal")]
 pub mod journal_api;
+#[cfg(feature = "journal")]
+pub mod journal_retention;
 #[cfg(feature = "registry")]
 pub mod registry;
 #[cfg(feature = "rendezvous")]
