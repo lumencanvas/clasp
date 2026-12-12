@@ -9,6 +9,7 @@ const {
 const { sendToBridge, createBridgeOnService } = require('./bridge-service');
 const { connectBridgeToRouter, createClaspMonitor } = require('./router-connection');
 const { getBinaryPath } = require('./paths');
+const { routerArgs, listenAddress } = require('./router-args');
 const {
   assertProtocolBuilt,
   dmxBridgeConfig,
@@ -39,109 +40,18 @@ async function startClaspServer(config) {
   }
 
   const routerPath = getBinaryPath('clasp-router');
-  const [host, port] = (config.address || 'localhost:7330').split(':');
+  const { port } = listenAddress(config.address);
 
-  const args = [
-    '--listen', `${host === 'localhost' ? '0.0.0.0' : host}:${port}`,
-    '--name', config.name || 'CLASP Bridge Server',
-  ];
-
-  if (config.announce !== false) {
-    args.push('--announce');
-  }
-
-  // Core
-  if (config.maxSessions) args.push('--max-sessions', String(config.maxSessions));
-  if (config.sessionTimeout) args.push('--session-timeout', String(config.sessionTimeout));
-
-  // Auth
+  // Auth: the token file is written only when the options are all supported.
   let tokenFilePath = null;
   if (config.authEnabled && config.tokenFileContent) {
-    const tokensDir = path.join(app.getPath('userData'), 'tokens');
-    if (!fs.existsSync(tokensDir)) {
-      fs.mkdirSync(tokensDir, { recursive: true });
-    }
-    tokenFilePath = path.join(tokensDir, `tokens-${config.id}.txt`);
-    fs.writeFileSync(tokenFilePath, config.tokenFileContent, 'utf8');
-    args.push('--auth-mode', 'authenticated');
-    args.push('--token-file', tokenFilePath);
-  } else if (config.token) {
-    args.push('--auth-mode', 'authenticated');
-    args.push('--token', config.token);
+    tokenFilePath = path.join(app.getPath('userData'), 'tokens', `tokens-${config.id}.txt`);
   }
-  if (config.authEnabled) {
-    if (config.authPort) args.push('--auth-port', String(config.authPort));
-    if (config.authDb) args.push('--auth-db', config.authDb);
-    if (config.adminTokenPath) args.push('--admin-token-path', config.adminTokenPath);
-    if (config.tokenTtl) args.push('--token-ttl', String(config.tokenTtl));
-    if (config.corsOrigin) args.push('--cors-origin', config.corsOrigin);
+  const args = routerArgs(config, tokenFilePath);
+  if (tokenFilePath) {
+    fs.mkdirSync(path.dirname(tokenFilePath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(tokenFilePath, config.tokenFileContent, { encoding: 'utf8', mode: 0o600 });
   }
-
-  // Transports
-  if (config.quicEnabled) {
-    args.push('--quic');
-    if (config.quicPort) args.push('--quic-port', String(config.quicPort));
-    if (config.certPath) args.push('--cert', config.certPath);
-    if (config.keyPath) args.push('--key', config.keyPath);
-  }
-  if (config.mqttBridgeEnabled) {
-    args.push('--mqtt');
-    if (config.mqttBridgePort) args.push('--mqtt-port', String(config.mqttBridgePort));
-    if (config.mqttBridgeNamespace) args.push('--mqtt-namespace', config.mqttBridgeNamespace);
-  }
-  if (config.oscBridgeEnabled) {
-    args.push('--osc');
-    if (config.oscBridgePort) args.push('--osc-port', String(config.oscBridgePort));
-    if (config.oscBridgeNamespace) args.push('--osc-namespace', config.oscBridgeNamespace);
-  }
-
-  // TTL
-  if (config.noTtl) {
-    args.push('--no-ttl');
-  } else {
-    if (config.paramTtl) args.push('--param-ttl', String(config.paramTtl));
-    if (config.signalTtl) args.push('--signal-ttl', String(config.signalTtl));
-  }
-
-  // Persistence
-  if (config.persistEnabled) {
-    args.push('--persist');
-    if (config.persistPath) args.push('--persist-path', config.persistPath);
-    if (config.persistInterval) args.push('--persist-interval', String(config.persistInterval));
-  }
-  if (config.journalEnabled) {
-    args.push('--journal');
-    if (config.journalBackend) {
-      args.push('--journal-backend', config.journalBackend);
-    }
-    if (config.journalPath) args.push('--journal-path', config.journalPath);
-    if (config.journalDefraUrl) args.push('--journal-defra-url', config.journalDefraUrl);
-    if (config.journalMemory) args.push('--journal-memory');
-  }
-
-  // Federation
-  if (config.federationEnabled) {
-    args.push('--federation');
-    if (config.federationHub) args.push('--federation-hub', config.federationHub);
-    if (config.federationId) args.push('--federation-id', config.federationId);
-    if (config.federationToken) args.push('--federation-token', config.federationToken);
-  }
-
-  // Operations
-  if (config.healthEnabled) {
-    args.push('--health');
-    if (config.healthPort) args.push('--health-port', String(config.healthPort));
-  }
-  if (config.metricsEnabled) {
-    args.push('--metrics');
-    if (config.metricsPort) args.push('--metrics-port', String(config.metricsPort));
-  }
-  if (config.drainTimeout) args.push('--drain-timeout', String(config.drainTimeout));
-  if (config.rendezvousPort) args.push('--rendezvous-port', String(config.rendezvousPort));
-  if (config.rendezvousTtl) args.push('--rendezvous-ttl', String(config.rendezvousTtl));
-
-  // Rules
-  if (config.rulesPath) args.push('--rules', config.rulesPath);
 
   return new Promise((resolve, reject) => {
     try {
