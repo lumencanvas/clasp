@@ -82,8 +82,10 @@ clasp-relay [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--rendezvous-port` | `7340` | Rendezvous server port for WAN discovery (serves `/api/v1/*`). Set to 0 to disable. |
+| `--rendezvous-port` | `0` | Rendezvous server port for WAN discovery (serves `/api/v1/*`). Off (0) unless set; 7340 by convention. |
 | `--rendezvous-ttl` | `300` | Rendezvous TTL in seconds (how long device registrations last) |
+
+Only a device's registrant can unregister or refresh it: registering returns a `secret`, sent back as `Authorization: Bearer <secret>` (the Rust `RendezvousClient` does this for the devices it registered). With `--auth-port`, registering and discovering also need a token the relay accepts, in the same header. A registration body is at most 4 KB; one source address (an IPv6 /64) can hold 10 registrations (429 past that) and the server 10,000 (503 when full; nothing is evicted).
 
 ## Journal
 
@@ -276,7 +278,7 @@ Features are chosen when the binary is built, not on the `clasp-relay` command l
 clasp-relay
 ```
 
-Starts WebSocket on `0.0.0.0:7330` and the rendezvous API on port 7340, with default TTLs and no auth.
+Starts WebSocket on `0.0.0.0:7330` with default TTLs and no auth.
 
 **Production with auth and persistence:**
 
@@ -326,7 +328,7 @@ clasp-relay \
   --federation-token "$FED_TOKEN"
 ```
 
-Port 7340 is the default `--rendezvous-port`. Do not give it to `--ws-port` unless you also move rendezvous or turn it off with `--rendezvous-port 0`.
+Rendezvous is off unless `--rendezvous-port` is set; 7340 is its usual port, so do not give that to `--ws-port` as well.
 
 **Full production deployment** (feature `full`):
 

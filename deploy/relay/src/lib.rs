@@ -49,6 +49,8 @@ pub mod lens;
 pub mod journal_api;
 #[cfg(feature = "registry")]
 pub mod registry;
+#[cfg(feature = "rendezvous")]
+pub mod rendezvous;
 pub mod server;
 #[cfg(feature = "caps")]
 pub mod signed_token;

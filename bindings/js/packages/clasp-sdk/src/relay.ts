@@ -200,7 +200,11 @@ export class RelayBuilder {
     return this
   }
 
-  /** Enable rendezvous/discovery. */
+  /**
+   * Enable rendezvous/discovery (off on the relay unless asked for), on
+   * port 7340 unless another is given. With auth on, registering and
+   * discovering need a token.
+   */
   rendezvous(options?: { port?: number; ttl?: number }): this {
     this.config.rendezvous = options || {}
     return this
@@ -321,7 +325,7 @@ export class RelayBuilder {
     }
 
     if (c.rendezvous) {
-      if (c.rendezvous.port) args.push('--rendezvous-port', String(c.rendezvous.port))
+      args.push('--rendezvous-port', String(c.rendezvous.port ?? 7340))
       if (c.rendezvous.ttl) args.push('--rendezvous-ttl', String(c.rendezvous.ttl))
     }
 
@@ -419,7 +423,7 @@ export class RelayBuilder {
     }
 
     if (c.rendezvous) {
-      if (c.rendezvous.port) parts.push(`--rendezvous-port ${c.rendezvous.port}`)
+      parts.push(`--rendezvous-port ${c.rendezvous.port ?? 7340}`)
       if (c.rendezvous.ttl) parts.push(`--rendezvous-ttl ${c.rendezvous.ttl}`)
     }
 

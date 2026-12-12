@@ -148,7 +148,7 @@ Persistence:
       --persist-interval <SEC> Snapshot interval [default: 30]
 
 Rendezvous:
-      --rendezvous-port <PORT> WAN discovery port [default: 7340]
+      --rendezvous-port <PORT> WAN discovery port, 0 = off [default: 0]
       --rendezvous-ttl <SEC>   Device registration TTL [default: 300]
 
 Journal (requires --features journal):

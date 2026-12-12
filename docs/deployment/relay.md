@@ -160,10 +160,10 @@ The relay includes a built-in rendezvous server for WAN discovery: an HTTP API u
 
 | Flag                | Default | Description                              |
 | ------------------- | ------- | ---------------------------------------- |
-| `--rendezvous-port` | `7340`  | HTTP rendezvous port (0 disables it)     |
+| `--rendezvous-port` | `0`     | HTTP rendezvous port; 0 (off) unless set, 7340 by convention |
 | `--rendezvous-ttl`  | `300`   | Registration TTL in seconds              |
 
-Rendezvous is enabled by default in builds with the `rendezvous` feature (a default feature).
+Rendezvous is off unless `--rendezvous-port` is set (before 5.0 it listened on 7340 by default). Only a device's registrant can unregister or refresh it: registering returns a `secret`, sent back as `Authorization: Bearer <secret>` (the Rust `RendezvousClient` does this for the devices it registered). With `--auth-port`, registering and discovering also need a token the relay accepts, in the same header. A registration body is at most 4 KB; one source address (an IPv6 /64) can hold 10 registrations (429 past that) and the server 10,000 (503 when full; nothing is evicted).
 
 ## Graceful Shutdown
 

@@ -115,9 +115,10 @@ pub struct Cli {
     #[arg(long)]
     pub no_ttl: bool,
 
-    /// Rendezvous server port for WAN discovery (default: same as ws-port, serves /api/v1/*)
-    /// Set to 0 to disable rendezvous server.
-    #[arg(long, default_value = "7340")]
+    /// Rendezvous server port for WAN discovery (serves /api/v1/*). Off
+    /// (0) unless set; 7340 is the usual port. With --auth-port, registering
+    /// and discovering need a token.
+    #[arg(long, default_value = "0")]
     pub rendezvous_port: u16,
 
     /// Rendezvous TTL in seconds (how long device registrations last)
@@ -575,7 +576,7 @@ impl Default for RelayConfig {
             no_ttl: false,
             param_ttl: 3600,
             signal_ttl: 3600,
-            rendezvous_port: 7340,
+            rendezvous_port: 0,
             rendezvous_ttl: 300,
             persist: None,
             persist_interval: 30,

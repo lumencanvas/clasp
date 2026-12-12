@@ -75,7 +75,7 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] Rules engine loaded: `--rules ./rules.json`
 - [ ] MQTT bridge enabled: `--mqtt-port 8883` with `--cert` and `--key` (built with `mqtt-server`; on an authenticated relay, MQTT clients send a token as the password, so the relay refuses plaintext MQTT unless given `--allow-plaintext-mqtt`)
 - [ ] OSC bridge enabled: `--osc-port 8000` (built with `osc-server`; OSC has no authentication, so an authenticated relay needs `--allow-unauthenticated-osc`, and the port stays off untrusted networks)
-- [ ] Rendezvous server configured: `--rendezvous-port 7340 --rendezvous-ttl 300`
+- [ ] Rendezvous only if you need WAN discovery: `--rendezvous-port 7340 --rendezvous-ttl 300`, with `--auth-port` so registering and discovering need a token
 
 ## Cluster
 

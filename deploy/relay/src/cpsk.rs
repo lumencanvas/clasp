@@ -37,11 +37,12 @@ pub fn write_secret_file(path: &std::path::Path, data: &[u8]) -> std::io::Result
     Ok(())
 }
 
-/// Wrapper to share a CpskValidator between the router and auth module.
-/// Both hold Arc<CpskValidator> pointing to the same instance.
-pub struct SharedValidator(pub Arc<CpskValidator>);
+/// Wrapper to share a validator (by default the CpskValidator) between the
+/// router and other parts of the relay, such as the auth module. All hold
+/// an Arc to the same instance.
+pub struct SharedValidator<V: ?Sized = CpskValidator>(pub Arc<V>);
 
-impl TokenValidator for SharedValidator {
+impl<V: TokenValidator + ?Sized + 'static> TokenValidator for SharedValidator<V> {
     fn validate(&self, token: &str) -> ValidationResult {
         self.0.validate(token)
     }

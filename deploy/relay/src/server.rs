@@ -446,6 +446,11 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         }
     }
 
+    // The relay's token validator once auth is on, for other servers that
+    // check tokens (rendezvous).
+    #[cfg_attr(not(feature = "rendezvous"), allow(unused_mut, unused_variables, unused_assignments))]
+    let mut auth_validator: Option<Arc<dyn clasp_core::security::TokenValidator>> = None;
+
     // Create shared validator and start auth HTTP server if enabled
     #[cfg(feature = "registry")]
     let mut entity_store: Option<Arc<dyn clasp_registry::EntityStore>> = None;
@@ -561,7 +566,12 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             tracing::info!("Entity registry: {}", db_path.display());
         }
 
-        router.set_validator(chain);
+        let chain = Arc::new(chain);
+        router.set_validator(SharedValidator(Arc::clone(&chain)));
+        #[cfg_attr(not(feature = "rendezvous"), allow(unused_assignments))]
+        {
+            auth_validator = Some(chain);
+        }
 
         // Extract scope templates and rate limits from app config
         let scope_templates = config.app_config.as_ref().map(|ac| ac.scopes.clone());
@@ -830,29 +840,14 @@ pub async fn run(config: RelayConfig) -> Result<()> {
 
     tracing::info!("Router initialized, accepting connections...");
 
-    // Start rendezvous server if enabled
     #[cfg(feature = "rendezvous")]
-    if config.rendezvous_port > 0 {
-        use crate::config::{RendezvousConfig, RendezvousServer};
-
-        let rendezvous_addr = format!("{}:{}", config.host, config.rendezvous_port);
-        tracing::info!("Rendezvous TTL: {}s", config.rendezvous_ttl);
-
-        let rendezvous_config = RendezvousConfig {
-            ttl: config.rendezvous_ttl,
-            ..Default::default()
-        };
-        let rendezvous = RendezvousServer::new(rendezvous_config);
-
-        let rendezvous_addr: SocketAddr = rendezvous_addr.parse()?;
-        crate::http_serve::serve(
-            "Rendezvous",
-            rendezvous_addr,
-            rendezvous.router(),
-            crate::http_serve::Timeouts::default(),
-        )
-        .await?;
-    }
+    crate::rendezvous::start(
+        &config.host,
+        config.rendezvous_port,
+        config.rendezvous_ttl,
+        auth_validator.clone(),
+    )
+    .await?;
 
     // Get shared state refs for persistence, rules, and federation tasks
     let (_, _, state_arc) = router.shared_state();

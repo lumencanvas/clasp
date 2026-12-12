@@ -287,15 +287,20 @@ mod tests {
 
         let client = RendezvousClient::new(&format!("http://{}", addr));
 
-        // Register 10 devices (exceeds limit of 5)
+        // Register 10 devices (exceeds limit of 5): the first 5 are kept
+        // and the rest refused, so a flood cannot push registered devices
+        // out.
+        let mut accepted = Vec::new();
         for i in 0..10 {
-            client
+            let result = client
                 .register(make_test_device(&format!("Device{}", i), "test"))
-                .await
-                .unwrap();
+                .await;
+            match result {
+                Ok(_) => accepted.push(i),
+                Err(e) => assert_eq!(e.status(), Some(reqwest::StatusCode::SERVICE_UNAVAILABLE)),
+            }
         }
-
-        // Should only have 5 devices (oldest removed)
+        assert_eq!(accepted, vec![0, 1, 2, 3, 4]);
         let devices = client.discover(None).await.unwrap();
         assert_eq!(devices.len(), 5);
 

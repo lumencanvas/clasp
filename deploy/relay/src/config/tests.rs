@@ -116,7 +116,7 @@ fn config_defaults_caps() {
 #[test]
 fn config_defaults_rendezvous() {
     let config = RelayConfig::default();
-    assert_eq!(config.rendezvous_port, 7340);
+    assert_eq!(config.rendezvous_port, 0, "off unless asked for");
     assert_eq!(config.rendezvous_ttl, 300);
 }
 

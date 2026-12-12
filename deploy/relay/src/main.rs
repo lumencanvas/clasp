@@ -41,6 +41,8 @@ mod lens;
 mod journal_api;
 #[cfg(feature = "registry")]
 mod registry;
+#[cfg(feature = "rendezvous")]
+mod rendezvous;
 mod server;
 #[cfg(feature = "caps")]
 mod signed_token;

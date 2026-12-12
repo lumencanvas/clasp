@@ -63,7 +63,6 @@ impl RelayProcess {
             .current_dir(dir.path())
             .args(["--host", "127.0.0.1"])
             .args(["--ws-port", &ws_port.to_string()])
-            .args(["--rendezvous-port", "0"])
             .args(extra_args)
             // Cluster settings come from the arguments of each test only.
             .env_remove("POD_ID")

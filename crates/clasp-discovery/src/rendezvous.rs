@@ -10,6 +10,14 @@
 //! - `POST /api/v1/register` - Register a device with its endpoints
 //! - `GET /api/v1/discover` - Discover registered devices (optionally filtered by tag)
 //! - `DELETE /api/v1/unregister/{id}` - Unregister a device
+//! - `POST /api/v1/refresh/{id}` - Extend a registration
+//!
+//! Only the registrant can unregister or refresh a device: registering
+//! returns a `secret`, sent back as `Authorization: Bearer <secret>`.
+//! With a token validator ([`RendezvousServer::with_validator`]),
+//! registering and discovering need a valid token in the same header.
+//! Registrations are capped in size, per source address and in total; a
+//! full server refuses new ones rather than dropping old ones.
 //!
 //! ## Usage
 //!
@@ -48,11 +56,12 @@
 //! ```
 
 use axum::{
-    extract::{Path, Query, State},
-    http::StatusCode,
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State},
+    http::{HeaderMap, StatusCode},
     routing::{delete, get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
+use clasp_core::security::{TokenValidator, ValidationResult};
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -66,6 +75,9 @@ use tower_http::trace::TraceLayer;
 use tracing::{debug, info};
 
 use crate::error::Result;
+
+mod guard;
+pub use guard::Source;
 
 /// Default rendezvous port
 pub const DEFAULT_RENDEZVOUS_PORT: u16 = 7340;
@@ -109,8 +121,12 @@ impl Default for DeviceRegistration {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistrationResponse {
-    /// Assigned device ID (for unregistration)
+    /// Assigned device ID, public: discovery shows it
     pub id: String,
+    /// Proof of registration: send it as `Authorization: Bearer <secret>`
+    /// to unregister or refresh the device. Only the registrant has it.
+    #[serde(default)]
+    pub secret: String,
     /// Server timestamp
     pub timestamp: u64,
     /// TTL in seconds (device should re-register before expiry)
@@ -159,6 +175,8 @@ pub struct DiscoverQuery {
 struct DeviceState {
     registration: DeviceRegistration,
     id: String,
+    secret: String,
+    source: Source,
     registered_at: Instant,
     last_seen: Instant,
 }
@@ -188,12 +206,15 @@ impl DeviceState {
 pub struct RendezvousConfig {
     /// Time-to-live for registrations (seconds)
     pub ttl: u64,
-    /// Maximum devices per registration source
+    /// Maximum devices registered from one source address (an IPv6 /64);
+    /// 0 = unlimited. Past it, registering gets 429.
     pub max_devices_per_source: usize,
-    /// Maximum total devices
+    /// Maximum total devices. A full server answers registering with 503.
     pub max_total_devices: usize,
     /// Cleanup interval (seconds)
     pub cleanup_interval: u64,
+    /// Largest registration body accepted, in bytes (413 past it).
+    pub max_body_bytes: usize,
 }
 
 impl Default for RendezvousConfig {
@@ -203,14 +224,20 @@ impl Default for RendezvousConfig {
             max_devices_per_source: 10, // 10 devices per IP
             max_total_devices: 10000,   // 10k total devices
             cleanup_interval: 60,       // Clean up every minute
+            max_body_bytes: 4096,
         }
     }
 }
 
 /// Shared server state
+type Refusal = (StatusCode, String);
+
 struct ServerState {
     config: RendezvousConfig,
     devices: DashMap<String, DeviceState>,
+    /// Live registrations per source.
+    per_source: DashMap<Source, usize>,
+    validator: Option<Arc<dyn TokenValidator>>,
 }
 
 impl ServerState {
@@ -218,29 +245,51 @@ impl ServerState {
         Self {
             config,
             devices: DashMap::new(),
+            per_source: DashMap::new(),
+            validator: None,
         }
     }
 
-    fn register(&self, registration: DeviceRegistration) -> Result<RegistrationResponse> {
-        // Check capacity
+    /// With a validator, the request must carry a valid token.
+    fn authorize(&self, headers: &HeaderMap) -> std::result::Result<(), Refusal> {
+        let Some(validator) = &self.validator else {
+            return Ok(());
+        };
+        match guard::bearer(headers).map(|token| validator.validate(token)) {
+            Some(ValidationResult::Valid(_)) => Ok(()),
+            _ => Err((StatusCode::UNAUTHORIZED, "a valid token is required".into())),
+        }
+    }
+
+    fn register(
+        &self,
+        registration: DeviceRegistration,
+        source: Source,
+    ) -> std::result::Result<RegistrationResponse, Refusal> {
         if self.devices.len() >= self.config.max_total_devices {
-            // Remove oldest device to make room
-            let oldest = self
-                .devices
-                .iter()
-                .min_by_key(|entry| entry.last_seen)
-                .map(|entry| entry.key().clone());
-            if let Some(id) = oldest {
-                self.devices.remove(&id);
+            return Err((StatusCode::SERVICE_UNAVAILABLE, "registry full".into()));
+        }
+        {
+            let mut count = self.per_source.entry(source).or_insert(0);
+            let max = self.config.max_devices_per_source;
+            if max > 0 && *count >= max {
+                return Err((
+                    StatusCode::TOO_MANY_REQUESTS,
+                    format!("at most {max} devices per source"),
+                ));
             }
+            *count += 1;
         }
 
         let id = uuid::Uuid::new_v4().to_string();
+        let secret = guard::new_secret();
         let now = Instant::now();
 
         let state = DeviceState {
             registration,
             id: id.clone(),
+            secret: secret.clone(),
+            source,
             registered_at: now,
             last_seen: now,
         };
@@ -249,13 +298,32 @@ impl ServerState {
 
         Ok(RegistrationResponse {
             id,
+            secret,
             timestamp: clasp_core::time::now(),
             ttl: self.config.ttl,
         })
     }
 
-    fn unregister(&self, id: &str) -> bool {
-        self.devices.remove(id).is_some()
+    /// A registration from `source` is gone.
+    fn release(&self, source: Source) {
+        if let Some(mut count) = self.per_source.get_mut(&source) {
+            *count = count.saturating_sub(1);
+        }
+        self.per_source.remove_if(&source, |_, count| *count == 0);
+    }
+
+    /// Remove the device if `secret` is its registration secret.
+    fn unregister(&self, id: &str, secret: &str) -> bool {
+        match self
+            .devices
+            .remove_if(id, |_, device| guard::same_secret(&device.secret, secret))
+        {
+            Some((_, device)) => {
+                self.release(device.source);
+                true
+            }
+            None => false,
+        }
     }
 
     fn discover(&self, query: &DiscoverQuery) -> Vec<RegisteredDevice> {
@@ -287,16 +355,27 @@ impl ServerState {
         let ttl = Duration::from_secs(self.config.ttl);
         let now = Instant::now();
 
-        self.devices
-            .retain(|_, state| now.duration_since(state.last_seen) < ttl);
+        let mut expired = Vec::new();
+        self.devices.retain(|_, state| {
+            let live = now.duration_since(state.last_seen) < ttl;
+            if !live {
+                expired.push(state.source);
+            }
+            live
+        });
+        for source in expired {
+            self.release(source);
+        }
     }
 
-    fn refresh(&self, id: &str) -> bool {
-        if let Some(mut entry) = self.devices.get_mut(id) {
-            entry.last_seen = Instant::now();
-            true
-        } else {
-            false
+    /// Extend the registration if `secret` is its registration secret.
+    fn refresh(&self, id: &str, secret: &str) -> bool {
+        match self.devices.get_mut(id) {
+            Some(mut entry) if guard::same_secret(&entry.secret, secret) => {
+                entry.last_seen = Instant::now();
+                true
+            }
+            _ => false,
         }
     }
 }
@@ -304,16 +383,31 @@ impl ServerState {
 /// Rendezvous HTTP server
 pub struct RendezvousServer {
     config: RendezvousConfig,
+    validator: Option<Arc<dyn TokenValidator>>,
 }
 
 impl RendezvousServer {
     pub fn new(config: RendezvousConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            validator: None,
+        }
     }
 
-    /// Create the Axum router
+    /// Require a token this validator accepts to register or discover.
+    pub fn with_validator(mut self, validator: Arc<dyn TokenValidator>) -> Self {
+        self.validator = Some(validator);
+        self
+    }
+
+    /// Create the Axum router. A server that wants per-source limits puts
+    /// the peer address on each request, as `ConnectInfo<SocketAddr>` or a
+    /// bare `SocketAddr` extension; without one, all requests share one
+    /// source.
     pub fn router(&self) -> Router {
-        let state = Arc::new(ServerState::new(self.config.clone()));
+        let mut state = ServerState::new(self.config.clone());
+        state.validator = self.validator.clone();
+        let state = Arc::new(state);
 
         // Start cleanup task
         let cleanup_state = Arc::clone(&state);
@@ -342,6 +436,7 @@ impl RendezvousServer {
                     .allow_methods(Any)
                     .allow_headers(Any),
             )
+            .layer(DefaultBodyLimit::max(self.config.max_body_bytes))
             .layer(TraceLayer::new_for_http())
             .with_state(state)
     }
@@ -359,9 +454,12 @@ impl RendezvousServer {
             .await
             .map_err(crate::error::DiscoveryError::Io)?;
 
-        axum::serve(listener, router)
-            .await
-            .map_err(|e| crate::error::DiscoveryError::Other(format!("Server error: {}", e)))
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .map_err(|e| crate::error::DiscoveryError::Other(format!("Server error: {}", e)))
     }
 }
 
@@ -375,32 +473,39 @@ impl Default for RendezvousServer {
 
 async fn handle_register(
     State(state): State<Arc<ServerState>>,
+    connect: Option<ConnectInfo<SocketAddr>>,
+    peer: Option<Extension<SocketAddr>>,
+    headers: HeaderMap,
     Json(registration): Json<DeviceRegistration>,
-) -> std::result::Result<(StatusCode, Json<RegistrationResponse>), (StatusCode, String)> {
+) -> std::result::Result<(StatusCode, Json<RegistrationResponse>), Refusal> {
+    state.authorize(&headers)?;
     debug!("Registering device: {}", registration.name);
-
-    match state.register(registration) {
-        Ok(response) => Ok((StatusCode::CREATED, Json(response))),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
-    }
+    let source = Source::of(connect.map(|c| c.0).or(peer.map(|p| p.0)));
+    let response = state.register(registration, source)?;
+    Ok((StatusCode::CREATED, Json(response)))
 }
 
 async fn handle_discover(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Query(query): Query<DiscoverQuery>,
-) -> Json<Vec<RegisteredDevice>> {
+) -> std::result::Result<Json<Vec<RegisteredDevice>>, Refusal> {
+    state.authorize(&headers)?;
     debug!(
         "Discovery query: tag={:?}, feature={:?}",
         query.tag, query.feature
     );
-    Json(state.discover(&query))
+    Ok(Json(state.discover(&query)))
 }
 
+/// Without the device's secret this is 404, as for a device that does not
+/// exist, so it does not say which ids are live.
 async fn handle_unregister(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> StatusCode {
-    if state.unregister(&id) {
+    if state.unregister(&id, guard::bearer(&headers).unwrap_or_default()) {
         debug!("Unregistered device: {}", id);
         StatusCode::NO_CONTENT
     } else {
@@ -410,9 +515,10 @@ async fn handle_unregister(
 
 async fn handle_refresh(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> StatusCode {
-    if state.refresh(&id) {
+    if state.refresh(&id, guard::bearer(&headers).unwrap_or_default()) {
         debug!("Refreshed device: {}", id);
         StatusCode::OK
     } else {
@@ -426,10 +532,15 @@ async fn handle_health() -> &'static str {
 
 // === Client ===
 
-/// Rendezvous client for device registration and discovery
+/// Rendezvous client for device registration and discovery.
+///
+/// It keeps the secret of each device it registers, so it can unregister
+/// and refresh them; another client cannot.
 pub struct RendezvousClient {
     base_url: String,
     client: reqwest::Client,
+    token: Option<String>,
+    secrets: parking_lot::Mutex<HashMap<String, String>>,
 }
 
 impl RendezvousClient {
@@ -438,22 +549,44 @@ impl RendezvousClient {
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
             client: reqwest::Client::new(),
+            token: None,
+            secrets: parking_lot::Mutex::new(HashMap::new()),
         }
     }
 
-    /// Register this device with the rendezvous server
+    /// Send this token to register and discover, for a server that
+    /// requires one.
+    pub fn with_token(mut self, token: impl Into<String>) -> Self {
+        self.token = Some(token.into());
+        self
+    }
+
+    fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.token {
+            Some(token) => request.bearer_auth(token),
+            None => request,
+        }
+    }
+
+    /// Register this device with the rendezvous server. A refusal (no
+    /// valid token, too many devices, too large) is an error.
     pub async fn register(
         &self,
         registration: DeviceRegistration,
     ) -> std::result::Result<RegistrationResponse, reqwest::Error> {
         let url = format!("{}/api/v1/register", self.base_url);
-        self.client
-            .post(&url)
+        let response: RegistrationResponse = self
+            .authorized(self.client.post(&url))
             .json(&registration)
             .send()
             .await?
+            .error_for_status()?
             .json()
-            .await
+            .await?;
+        self.secrets
+            .lock()
+            .insert(response.id.clone(), response.secret.clone());
+        Ok(response)
     }
 
     /// Discover devices from the rendezvous server
@@ -461,24 +594,40 @@ impl RendezvousClient {
         &self,
         tag: Option<&str>,
     ) -> std::result::Result<Vec<RegisteredDevice>, reqwest::Error> {
-        let mut url = format!("{}/api/v1/discover", self.base_url);
-        if let Some(t) = tag {
-            url = format!("{}?tag={}", url, t);
+        let url = format!("{}/api/v1/discover", self.base_url);
+        let mut request = self.authorized(self.client.get(&url));
+        if let Some(tag) = tag {
+            request = request.query(&[("tag", tag)]);
         }
-        self.client.get(&url).send().await?.json().await
+        request.send().await?.error_for_status()?.json().await
     }
 
-    /// Unregister a device
+    /// The request for a device this client registered, with its secret.
+    fn with_secret(&self, request: reqwest::RequestBuilder, id: &str) -> reqwest::RequestBuilder {
+        match self.secrets.lock().get(id) {
+            Some(secret) => request.bearer_auth(secret),
+            None => request,
+        }
+    }
+
+    /// Unregister a device this client registered. `false` for any other.
     pub async fn unregister(&self, id: &str) -> std::result::Result<bool, reqwest::Error> {
         let url = format!("{}/api/v1/unregister/{}", self.base_url, id);
-        let response = self.client.delete(&url).send().await?;
-        Ok(response.status().is_success())
+        let response = self
+            .with_secret(self.client.delete(&url), id)
+            .send()
+            .await?;
+        let removed = response.status().is_success();
+        if removed {
+            self.secrets.lock().remove(id);
+        }
+        Ok(removed)
     }
 
-    /// Refresh registration (extend TTL)
+    /// Refresh a registration this client made (extend its TTL).
     pub async fn refresh(&self, id: &str) -> std::result::Result<bool, reqwest::Error> {
         let url = format!("{}/api/v1/refresh/{}", self.base_url, id);
-        let response = self.client.post(&url).send().await?;
+        let response = self.with_secret(self.client.post(&url), id).send().await?;
         Ok(response.status().is_success())
     }
 }
@@ -486,6 +635,51 @@ impl RendezvousClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl ServerState {
+        fn register_from(
+            &self,
+            registration: DeviceRegistration,
+        ) -> std::result::Result<RegistrationResponse, Refusal> {
+            self.register(registration, Source::default())
+        }
+    }
+
+    #[test]
+    fn sources_are_capped_and_released() {
+        let state = ServerState::new(RendezvousConfig {
+            max_devices_per_source: 2,
+            max_total_devices: 3,
+            ..Default::default()
+        });
+        let a = Source::of(Some("10.0.0.1:1".parse().unwrap()));
+        let b = Source::of(Some("10.0.0.2:1".parse().unwrap()));
+        let first = state.register(DeviceRegistration::default(), a).unwrap();
+        state.register(DeviceRegistration::default(), a).unwrap();
+        let refused = state.register(DeviceRegistration::default(), a);
+        assert_eq!(refused.unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
+        state.register(DeviceRegistration::default(), b).unwrap();
+        // Full: refused, nothing evicted.
+        let full = state.register(DeviceRegistration::default(), b);
+        assert_eq!(full.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(state.devices.len(), 3);
+        // Unregistering frees the source's slot.
+        assert!(state.unregister(&first.id, &first.secret));
+        state.register(DeviceRegistration::default(), a).unwrap();
+    }
+
+    #[test]
+    fn expiry_releases_the_source() {
+        let state = ServerState::new(RendezvousConfig {
+            ttl: 0,
+            max_devices_per_source: 1,
+            ..Default::default()
+        });
+        state.register_from(DeviceRegistration::default()).unwrap();
+        state.cleanup_expired();
+        assert!(state.per_source.is_empty());
+        state.register_from(DeviceRegistration::default()).unwrap();
+    }
 
     #[test]
     fn test_device_registration_default() {
@@ -503,7 +697,7 @@ mod tests {
             ..Default::default()
         };
 
-        let response = state.register(registration).unwrap();
+        let response = state.register(registration, Source::default()).unwrap();
         assert!(!response.id.is_empty());
         assert!(response.ttl > 0);
     }
@@ -514,7 +708,7 @@ mod tests {
 
         // Register two devices with different tags
         state
-            .register(DeviceRegistration {
+            .register_from(DeviceRegistration {
                 name: "Studio Device".to_string(),
                 tags: vec!["studio".to_string()],
                 endpoints: [("ws".to_string(), "ws://studio:7330".to_string())].into(),
@@ -523,7 +717,7 @@ mod tests {
             .unwrap();
 
         state
-            .register(DeviceRegistration {
+            .register_from(DeviceRegistration {
                 name: "Live Device".to_string(),
                 tags: vec!["live".to_string()],
                 endpoints: [("ws".to_string(), "ws://live:7330".to_string())].into(),
@@ -552,18 +746,24 @@ mod tests {
     #[test]
     fn test_server_state_unregister() {
         let state = ServerState::new(RendezvousConfig::default());
-        let response = state.register(DeviceRegistration::default()).unwrap();
+        let response = state
+            .register(DeviceRegistration::default(), Source::default())
+            .unwrap();
 
-        assert!(state.unregister(&response.id));
-        assert!(!state.unregister(&response.id)); // Already removed
+        assert!(!state.unregister(&response.id, "not the secret"));
+        assert!(state.unregister(&response.id, &response.secret));
+        assert!(!state.unregister(&response.id, &response.secret)); // Already removed
     }
 
     #[test]
     fn test_server_state_refresh() {
         let state = ServerState::new(RendezvousConfig::default());
-        let response = state.register(DeviceRegistration::default()).unwrap();
+        let response = state
+            .register(DeviceRegistration::default(), Source::default())
+            .unwrap();
 
-        assert!(state.refresh(&response.id));
-        assert!(!state.refresh("nonexistent"));
+        assert!(state.refresh(&response.id, &response.secret));
+        assert!(!state.refresh(&response.id, ""));
+        assert!(!state.refresh("nonexistent", &response.secret));
     }
 }

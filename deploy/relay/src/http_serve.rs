@@ -100,6 +100,9 @@ where
                 }
                 let service = hyper::service::service_fn(move |mut req: Request<Incoming>| {
                     req.extensions_mut().insert(ConnectInfo(peer));
+                    // Also bare, for services on another axum version
+                    // (rendezvous), whose ConnectInfo is another type.
+                    req.extensions_mut().insert(peer);
                     service.clone().oneshot(req)
                 });
                 let mut builder = Builder::new(TokioExecutor::new()).http1_only();

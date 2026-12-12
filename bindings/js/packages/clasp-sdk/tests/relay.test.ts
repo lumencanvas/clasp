@@ -564,6 +564,11 @@ describe('RelayBuilder', () => {
       expect(args).toEqual(['--mqtt-port', '1883', '--mqtt-namespace', '/mqtt'])
     })
 
+    it('enables rendezvous on 7340 when no port is given', () => {
+      const args = new RelayBuilder().rendezvous().toArgs()
+      expect(args).toEqual(['--rendezvous-port', '7340'])
+    })
+
     it('handles rendezvous args', () => {
       const args = new RelayBuilder().rendezvous({ port: 7340, ttl: 300 }).toArgs()
       expect(args).toEqual(['--rendezvous-port', '7340', '--rendezvous-ttl', '300'])
