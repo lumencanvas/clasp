@@ -193,7 +193,7 @@ async fn change_membership(rng: &mut Rng, router: &Router, writer: &OraclePeer) 
     }
 }
 
-async fn run(seed: u64, steps: u64) {
+pub(super) async fn run(seed: u64, steps: u64) {
     let router = oracle_router(RouterConfig::default());
     router.ensure_background_tasks();
     let violations: Violations = Default::default();

@@ -2602,6 +2602,8 @@ mod federation_scope_tests;
 mod egress_harness;
 
 #[cfg(test)]
+mod egress_fuzz_tests;
+#[cfg(test)]
 mod egress_paths_tests;
 #[cfg(test)]
 mod egress_tests;
