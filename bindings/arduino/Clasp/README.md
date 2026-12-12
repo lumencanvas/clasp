@@ -57,6 +57,8 @@ void loop() {
 | EthernetExample | Ethernet shield usage |
 | DiscoveryExample | mDNS router discovery |
 
+mDNS discovery finds routers that announce `_clasp._tcp`, such as `clasp-router --transport tcp --announce` (a `clasp-router` built with the `tcp` feature). `clasp-relay` does not announce itself; give the board its address.
+
 ## Configuration
 
 Define before `#include <Clasp.h>`:
