@@ -23,6 +23,17 @@ async fn osc_adapter() -> (
     UdpSocket,
     String,
 ) {
+    osc_adapter_with(|_| {}).await
+}
+
+async fn osc_adapter_with(
+    configure: impl FnOnce(&mut OscServerConfig),
+) -> (
+    Arc<OscServerAdapter>,
+    Arc<DashMap<SessionId, Arc<Session>>>,
+    UdpSocket,
+    String,
+) {
     let port = std::net::UdpSocket::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -30,11 +41,13 @@ async fn osc_adapter() -> (
         .port();
     let addr = format!("127.0.0.1:{port}");
     let sessions = Arc::new(DashMap::new());
+    let mut config = OscServerConfig {
+        bind_addr: addr.clone(),
+        ..OscServerConfig::default()
+    };
+    configure(&mut config);
     let adapter = Arc::new(OscServerAdapter::new(
-        OscServerConfig {
-            bind_addr: addr.clone(),
-            ..OscServerConfig::default()
-        },
+        config,
         Arc::clone(&sessions),
         Arc::new(SubscriptionManager::new()),
         Arc::new(RouterState::new()),
@@ -179,4 +192,64 @@ fn test_value_to_osc_args() {
     let args = value_to_osc_args(&value);
     assert_eq!(args.len(), 1);
     assert!(matches!(args[0], OscType::Float(f) if (f - 42.5).abs() < 0.001));
+}
+
+/// `message` wrapped in `depth` bundles.
+fn nested(depth: usize, message: &OscMessage) -> Vec<u8> {
+    let mut packet = rosc::encoder::encode(&OscPacket::Message(message.clone())).unwrap();
+    for _ in 0..depth {
+        let mut bundle = b"#bundle\0".to_vec();
+        bundle.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+        bundle.extend_from_slice(&(packet.len() as u32).to_be_bytes());
+        bundle.extend_from_slice(&packet);
+        packet = bundle;
+    }
+    packet
+}
+
+fn int_message(addr: &str) -> OscMessage {
+    OscMessage {
+        addr: addr.to_string(),
+        args: vec![OscType::Int(1)],
+    }
+}
+
+/// Bundles nested thousands deep in one datagram used to recurse in the
+/// decoder until the stack overflowed, which aborts the process.
+#[tokio::test]
+async fn deeply_nested_bundles_are_dropped() {
+    let (adapter, sessions, peer, addr) = osc_adapter().await;
+    assert!(first_session(&peer, &addr, &sessions).await);
+    // 400 deep fits the 9216-byte datagrams macOS allows; Linux takes
+    // 3000 in one datagram.
+    let deep = nested(400, &int_message("/deep"));
+    assert!(deep.len() < 9216);
+    peer.send_to(&deep, &addr).await.unwrap();
+    let shallow = nested(2, &int_message("/shallow"));
+    peer.send_to(&shallow, &addr).await.unwrap();
+    let ns = adapter.config.namespace.clone();
+    assert!(wait_for(|| adapter.state.get(&format!("{ns}/shallow")).is_some()).await);
+    assert!(adapter.state.get(&format!("{ns}/deep")).is_none());
+}
+
+/// Every UDP source address used to become a session, without limit.
+#[tokio::test]
+async fn sessions_are_capped_per_source_ip_and_in_total() {
+    let (adapter, sessions, first, addr) = osc_adapter_with(|c| c.max_sessions_per_ip = 2).await;
+    assert!(first_session(&first, &addr, &sessions).await);
+    let mut peers = vec![first];
+    for _ in 0..3 {
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        send_fader(&peer, &addr).await;
+        peers.push(peer);
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(adapter.session_count(), 2, "sessions past the per-IP cap");
+
+    let (adapter, sessions, first, addr) = osc_adapter_with(|c| c.max_sessions = 1).await;
+    assert!(first_session(&first, &addr, &sessions).await);
+    let second = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    send_fader(&second, &addr).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(adapter.session_count(), 1, "sessions past the total cap");
 }

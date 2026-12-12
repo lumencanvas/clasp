@@ -767,6 +767,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             namespace: config.osc_namespace.clone(),
             session_timeout_secs: 30,
             auto_subscribe: false,
+            ..Default::default()
         })
     } else {
         None

@@ -88,6 +88,8 @@ In embedded mode, the bridge shares the relay's state store directly. There is n
 
 Embedded mode supports the same address and value mappings as standalone mode.
 
+Each UDP source address (IP and port) is one session. The embedded server keeps at most 1024 sessions, and at most 16 from one IP; packets from a new source past either are dropped. Bundles may nest at most 8 deep; a deeper packet is dropped whole. Code that embeds the router sets the caps with `max_sessions` and `max_sessions_per_ip` in `OscServerConfig`.
+
 ## Troubleshooting
 
 **No messages received**

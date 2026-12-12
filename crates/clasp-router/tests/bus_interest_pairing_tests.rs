@@ -373,6 +373,7 @@ mod osc {
                     namespace: "/osc".to_string(),
                     session_timeout_secs: 300,
                     auto_subscribe: true,
+                    ..Default::default()
                 }),
                 ..Default::default()
             };

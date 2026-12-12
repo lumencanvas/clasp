@@ -144,6 +144,7 @@ mod osc_adapter_tests {
             namespace: "/custom".to_string(),
             session_timeout_secs: 60,
             auto_subscribe: true,
+            ..Default::default()
         };
         assert_eq!(config.bind_addr, "127.0.0.1:9000");
         assert_eq!(config.namespace, "/custom");

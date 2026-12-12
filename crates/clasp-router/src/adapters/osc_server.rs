@@ -53,6 +53,21 @@ pub struct OscServerConfig {
     /// Auto-subscribe new sessions to all OSC addresses
     #[serde(default)]
     pub auto_subscribe: bool,
+    /// Most sessions at once; each UDP source address is one. Packets from
+    /// a new source past it are dropped. 0 = unlimited.
+    #[serde(default = "default_max_sessions")]
+    pub max_sessions: usize,
+    /// Most sessions from one IP address (its ports). 0 = unlimited.
+    #[serde(default = "default_max_sessions_per_ip")]
+    pub max_sessions_per_ip: usize,
+}
+
+fn default_max_sessions() -> usize {
+    1024
+}
+
+fn default_max_sessions_per_ip() -> usize {
+    16
 }
 
 fn default_namespace() -> String {
@@ -70,6 +85,8 @@ impl Default for OscServerConfig {
             namespace: "/osc".to_string(),
             session_timeout_secs: 30,
             auto_subscribe: false,
+            max_sessions: default_max_sessions(),
+            max_sessions_per_ip: default_max_sessions_per_ip(),
         }
     }
 }
@@ -205,8 +222,15 @@ impl OscServerAdapter {
                 Ok((len, peer_addr)) => {
                     let data = &buf[..len];
 
+                    if !packet::nesting_within(data, packet::MAX_BUNDLE_DEPTH) {
+                        debug!("OSC packet from {} nests bundles too deep", peer_addr);
+                        continue;
+                    }
+
                     // Get or create session for this peer
-                    let osc_session = self.get_or_create_session(peer_addr).await;
+                    let Some(osc_session) = self.get_or_create_session(peer_addr).await else {
+                        continue;
+                    };
                     osc_session.touch();
                     // A packet is activity for the router's idle sweep too.
                     if let Some(session) = self.sessions.get(&osc_session.clasp_session_id) {
@@ -232,14 +256,15 @@ impl OscServerAdapter {
         Ok(())
     }
 
-    /// Get or create an OSC session for a peer address
-    async fn get_or_create_session(&self, peer_addr: SocketAddr) -> Arc<OscSession> {
+    /// Get or create an OSC session for a peer address; `None` when a new
+    /// one would pass the session caps.
+    async fn get_or_create_session(&self, peer_addr: SocketAddr) -> Option<Arc<OscSession>> {
         if let Some(session) = self.osc_sessions.get(&peer_addr) {
             // The router's idle sweep may have evicted the CLASP session. Then
             // this peer starts over with a new one rather than keep a session
             // the router no longer routes to.
             if self.sessions.contains_key(&session.clasp_session_id) {
-                return Arc::clone(session.value());
+                return Some(Arc::clone(session.value()));
             }
         }
         if let Some((_, stale)) = self.osc_sessions.remove(&peer_addr) {
@@ -247,6 +272,9 @@ impl OscServerAdapter {
             if let Some(ref bus) = self.bus {
                 bus.remove_session(&stale.clasp_session_id).await;
             }
+        }
+        if self.at_session_cap(peer_addr) {
+            return None;
         }
 
         // Create new OSC session
@@ -295,7 +323,33 @@ impl OscServerAdapter {
             .insert(peer_addr, Arc::clone(&osc_session));
         info!("New OSC session from {} -> {}", peer_addr, clasp_session_id);
 
-        osc_session
+        Some(osc_session)
+    }
+
+    /// Whether a session for a new source would pass the total cap or the
+    /// cap for its IP.
+    fn at_session_cap(&self, peer_addr: SocketAddr) -> bool {
+        let (max, per_ip) = (self.config.max_sessions, self.config.max_sessions_per_ip);
+        if max > 0 && self.osc_sessions.len() >= max {
+            debug!("OSC packet from {} dropped: at {} sessions", peer_addr, max);
+            return true;
+        }
+        if per_ip > 0 {
+            let ip = peer_addr.ip();
+            let from_ip = self
+                .osc_sessions
+                .iter()
+                .filter(|entry| entry.key().ip() == ip)
+                .count();
+            if from_ip >= per_ip {
+                debug!(
+                    "OSC packet from {} dropped: {} sessions from its IP",
+                    peer_addr, per_ip
+                );
+                return true;
+            }
+        }
+        false
     }
 
     /// Handle an OSC packet
@@ -615,6 +669,8 @@ fn clasp_to_osc(msg: &Message) -> Option<Vec<u8>> {
 
     rosc::encoder::encode(&OscPacket::Message(msg)).ok()
 }
+
+mod packet;
 
 #[cfg(test)]
 mod tests;
