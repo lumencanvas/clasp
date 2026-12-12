@@ -1,5 +1,6 @@
 //! Frames for one session: replies to its requests, snapshots, notices.
 
+use bytes::Bytes;
 use clasp_core::{codec, BundleMessage, ErrorMessage, Message, ParamValue, SnapshotMessage};
 use clasp_transport::TransportError;
 use std::borrow::Cow;
@@ -10,8 +11,11 @@ use super::policy::Admit;
 use super::{raw, Deliverer, Outbox};
 use crate::session::Session;
 
-/// Most params in one SNAPSHOT frame, to stay under the frame size limit.
-const MAX_SNAPSHOT_CHUNK_SIZE: usize = 800;
+/// Bytes of params, as [`param_bytes`] estimates them, gathered into one
+/// SNAPSHOT frame. Well under the frame payload limit (65,535 bytes), so
+/// the estimate's error rarely matters; a frame that still comes out too
+/// large is split.
+const SNAPSHOT_FRAME_BYTES: usize = 32 * 1024;
 
 impl Deliverer {
     /// As much of `message` as `session` may see: `None` if nothing of it.
@@ -91,9 +95,9 @@ impl Deliverer {
         self.policy.admit_params(session, params)
     }
 
-    /// Send `session` the part of `params` it may see as SNAPSHOT frames of
-    /// at most [`MAX_SNAPSHOT_CHUNK_SIZE`] params each. With nothing left,
-    /// one empty SNAPSHOT is sent if `send_empty`, else nothing.
+    /// Send `session` the part of `params` it may see as SNAPSHOT frames,
+    /// each within the frame payload limit. With nothing left, one empty
+    /// SNAPSHOT is sent if `send_empty`, else nothing.
     pub(crate) async fn send_snapshot(
         &self,
         session: &Session,
@@ -104,44 +108,15 @@ impl Deliverer {
         if params.is_empty() && !send_empty {
             return;
         }
-        if params.len() <= MAX_SNAPSHOT_CHUNK_SIZE {
-            let count = params.len();
-            match codec::encode(&Message::Snapshot(SnapshotMessage { params })) {
-                Ok(bytes) => {
-                    let _ = raw::send(session, bytes).await;
-                }
-                Err(e) => warn!("Failed to encode snapshot ({} params): {}", count, e),
-            }
-            return;
+        let frames = snapshot_frames(params);
+        if frames.len() > 1 {
+            debug!("Sending snapshot as {} frames", frames.len());
         }
-        let chunk_count = params.len().div_ceil(MAX_SNAPSHOT_CHUNK_SIZE);
-        debug!(
-            "Chunking snapshot of {} params into {} chunks",
-            params.len(),
-            chunk_count
-        );
-        for (i, chunk) in params.chunks(MAX_SNAPSHOT_CHUNK_SIZE).enumerate() {
-            let msg = Message::Snapshot(SnapshotMessage {
-                params: chunk.to_vec(),
-            });
-            match codec::encode(&msg) {
-                Ok(bytes) => {
-                    if let Err(e) = raw::send(session, bytes).await {
-                        warn!(
-                            "Failed to send snapshot chunk {}/{}: {}",
-                            i + 1,
-                            chunk_count,
-                            e
-                        );
-                        break;
-                    }
-                }
-                Err(e) => warn!(
-                    "Failed to encode snapshot chunk {}/{}: {}",
-                    i + 1,
-                    chunk_count,
-                    e
-                ),
+        let count = frames.len();
+        for (i, bytes) in frames.into_iter().enumerate() {
+            if let Err(e) = raw::send(session, bytes).await {
+                warn!("Failed to send snapshot frame {}/{}: {}", i + 1, count, e);
+                break;
             }
         }
     }
@@ -182,4 +157,63 @@ pub(crate) fn error_now(session: &Session, error: ErrorMessage) {
     if let Ok(bytes) = codec::encode(&Message::Error(error)) {
         let _ = raw::try_send(session, bytes);
     }
+}
+
+/// `params` as encoded SNAPSHOT frames, each within the frame payload
+/// limit. An empty list is one empty SNAPSHOT. A param too large for a
+/// frame of its own is left out, with a warning.
+fn snapshot_frames(params: Vec<ParamValue>) -> Vec<Bytes> {
+    let mut frames = Vec::new();
+    if params.is_empty() {
+        encode_split(params, &mut frames);
+        return frames;
+    }
+    let mut chunk = Vec::new();
+    let mut size = 0;
+    for param in params {
+        let bytes = param_bytes(&param);
+        if !chunk.is_empty() && size + bytes > SNAPSHOT_FRAME_BYTES {
+            encode_split(std::mem::take(&mut chunk), &mut frames);
+            size = 0;
+        }
+        size += bytes;
+        chunk.push(param);
+    }
+    encode_split(chunk, &mut frames);
+    frames
+}
+
+/// Encode `params` as one SNAPSHOT, or, if that is too large for a frame,
+/// as two halves, and so on.
+fn encode_split(params: Vec<ParamValue>, frames: &mut Vec<Bytes>) {
+    let message = Message::Snapshot(SnapshotMessage { params });
+    match codec::encode(&message) {
+        Ok(bytes) => frames.push(bytes),
+        Err(e) => {
+            let Message::Snapshot(SnapshotMessage { mut params }) = message else {
+                unreachable!("built as a SNAPSHOT above");
+            };
+            match (e, params.len()) {
+                (clasp_core::Error::PayloadTooLarge(_), 2..) => {
+                    let tail = params.split_off(params.len() / 2);
+                    encode_split(params, frames);
+                    encode_split(tail, frames);
+                }
+                (e, _) => {
+                    let first = params.first().map_or("", |p| p.address.as_str());
+                    warn!(
+                        "Snapshot param(s) from {} left out, cannot be encoded: {}",
+                        first, e
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Roughly the encoded size of `param`.
+fn param_bytes(param: &ParamValue) -> usize {
+    32 + param.address.len()
+        + param.writer.as_ref().map_or(0, String::len)
+        + crate::value_size::value_bytes(&param.value)
 }

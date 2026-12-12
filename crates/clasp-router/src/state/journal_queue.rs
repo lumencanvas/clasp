@@ -5,7 +5,7 @@
 //! journal falls that far behind, new entries are dropped and counted rather
 //! than held in memory without limit or made to slow the write path.
 
-use clasp_core::Value;
+use crate::value_size::value_bytes;
 use clasp_journal::{Journal, JournalEntry};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -98,19 +98,4 @@ impl JournalHandle {
 /// strings and bytes, and a fixed amount for the rest.
 pub(crate) fn entry_bytes(entry: &JournalEntry) -> usize {
     64 + entry.address.len() + entry.author.len() + value_bytes(&entry.value)
-}
-
-fn value_bytes(value: &Value) -> usize {
-    match value {
-        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => 8,
-        Value::String(s) => 24 + s.len(),
-        Value::Bytes(b) => 24 + b.len(),
-        Value::Array(items) => 24 + items.iter().map(value_bytes).sum::<usize>(),
-        Value::Map(map) => {
-            48 + map
-                .iter()
-                .map(|(key, value)| 24 + key.len() + value_bytes(value))
-                .sum::<usize>()
-        }
-    }
 }

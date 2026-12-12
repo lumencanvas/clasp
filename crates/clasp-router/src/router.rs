@@ -2615,6 +2615,9 @@ mod session_lifecycle_tests;
 mod replay_tests;
 
 #[cfg(test)]
+mod snapshot_chunk_tests;
+
+#[cfg(test)]
 mod presence_heartbeat_tests;
 
 #[cfg(test)]
