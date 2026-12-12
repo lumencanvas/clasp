@@ -11,8 +11,9 @@
 #   docker run -p 7330:7330 clasp-relay
 #   docker run --rm clasp-cli bridge -b osc -a 0.0.0.0:9000 -r ws://relay:7330
 
-# 1.88: redis 1.8, used by the relay's presence-redis feature, needs it.
-FROM rust:1.88-slim-bookworm AS base
+# 1.89: rusqlite 0.44 (journal, registry, relay auth) needs it; redis 1.8
+# (presence-redis) needs 1.88.
+FROM rust:1.89-slim-bookworm AS base
 RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config libssl-dev libasound2-dev \
     && rm -rf /var/lib/apt/lists/*

@@ -35,7 +35,7 @@ cd deploy/relay
 cargo run --release --features full
 ```
 
-Both start a relay with default settings: WebSocket on port 7330, no auth, no persistence. The Docker image is built from the crates published on crates.io (see [Docker Deployment](docker.md)); build from source to run features that are not published yet. A build with `full` needs Rust 1.88 or later.
+Both start a relay with default settings: WebSocket on port 7330, no auth, no persistence. The Docker image is built from the crates published on crates.io (see [Docker Deployment](docker.md)); build from source to run features that are not published yet. The relay needs Rust 1.89 or later.
 
 ## Core Configuration
 

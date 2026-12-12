@@ -44,7 +44,7 @@ Or everything:
 cargo build --release --features full
 ```
 
-The default build includes `websocket` and `rendezvous` support. A build with `full` or `presence-redis` needs Rust 1.88 or later.
+The default build includes `websocket` and `rendezvous` support. The relay needs Rust 1.89 or later (its SQLite library, rusqlite 0.44).
 
 ## Guides
 

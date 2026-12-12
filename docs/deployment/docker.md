@@ -17,7 +17,7 @@ cd deploy/relay
 docker build -t clasp-relay .
 ```
 
-The Dockerfile always builds with `--features full`; there is no build argument to choose features. It needs a Rust 1.88 or later builder image, because `full` includes `presence-redis` and the `redis` crate requires Rust 1.88.
+The Dockerfile always builds with `--features full`; there is no build argument to choose features. It needs a Rust 1.89 or later builder image: the relay's SQLite library (rusqlite 0.44) requires it.
 
 **Building from the repository source.** The `deploy/relay` Dockerfile removes the `[patch.crates-io]` section that points the relay at the repository's crates, so it can only build a relay whose crates are already published. To build an image from this checkout instead, including features whose crates are not on crates.io yet (the cluster backends and event replay), use the `Dockerfile` at the repository root:
 

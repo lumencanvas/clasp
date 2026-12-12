@@ -24,7 +24,7 @@ rmp-serde = { workspace = true }
 tokio = { workspace = true }
 
 # Optional SQLite backend
-rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"], optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }

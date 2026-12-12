@@ -81,7 +81,7 @@ Before going to production, verify each item on this checklist. Not everything i
 
 Only for several relays acting as one; see [Running a Cluster](cluster.md).
 
-- [ ] Every pod built with the same features (`full`, or `nats` plus what you use) and Rust 1.88 or later
+- [ ] Every pod built with the same features (`full`, or `nats` plus what you use) and Rust 1.89 or later
 - [ ] NATS reachable by relay pods only, never by clients
 - [ ] NATS authentication on: `NATS_USER` and `NATS_PASSWORD`, `NATS_TOKEN`, or `NATS_CREDS`, passed through the environment rather than flags
 - [ ] NATS TLS on: `--nats-require-tls`, with `--nats-tls-ca` for a private CA

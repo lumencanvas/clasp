@@ -18,7 +18,7 @@ A cluster is not federation. Federation links separate sites, each with its own 
 | Redis 6.2+ or Valkey | no | Session presence, for P2P signals to a session on another pod |
 | DefraDB | no | One durable parameter store shared by all pods |
 
-Build the relay with the backends you use. `full` includes all of them; each stays dormant until selected at runtime. A build with `full` or `presence-redis` needs Rust 1.88 or later.
+Build the relay with the backends you use. `full` includes all of them; each stays dormant until selected at runtime. The relay needs Rust 1.89 or later.
 
 | Cargo feature | Enables |
 |---|---|

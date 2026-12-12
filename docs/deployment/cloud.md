@@ -47,7 +47,7 @@ cargo build --release --features full
 cp target/release/clasp-relay /usr/local/bin/
 ```
 
-`full` needs Rust 1.88 or later (rustup installs the current stable release).
+The relay needs Rust 1.89 or later (rustup installs the current stable release).
 
 Alternatively, install the published release from crates.io. It does not include features that are in the repository but not yet published:
 
@@ -191,7 +191,7 @@ The relay runs on any host with Docker or a Rust toolchain. Key requirements for
 
 **Fly.io:** Deploy via Dockerfile. Fly supports persistent volumes and automatic TLS.
 
-**Bare metal:** Build with `cargo build --release --features full` (Rust 1.88 or later), run behind Caddy or nginx, use systemd for process management.
+**Bare metal:** Build with `cargo build --release --features full` (Rust 1.89 or later), run behind Caddy or nginx, use systemd for process management.
 
 ## Next Steps
 
