@@ -17,6 +17,7 @@ pub mod primitives;
 pub mod protocol;
 pub mod storage;
 pub mod types;
+pub mod wire;
 
 #[cfg(feature = "client")]
 pub mod client;

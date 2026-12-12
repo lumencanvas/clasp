@@ -1,0 +1,26 @@
+{
+  "aesKey": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=",
+  "announceInput": "[\"clasp-e2e-v2\",\"announce\",\"/rooms/r1\",\"alice\",1765400000000,\"ab12 cd34\"]",
+  "ciphertext": "HqaqhhosH9E76FTCF1wbFVMzV5E1",
+  "envelopeAad": "[\"clasp-e2e-v2\",\"envelope\",\"/rooms/r1/msg\",\"alice\"]",
+  "identityJwk": {
+    "crv": "P-256",
+    "d": "ERERERERERERERERERERERERERERERERERERERERERE",
+    "ext": true,
+    "key_ops": [
+      "sign"
+    ],
+    "kty": "EC",
+    "x": "AhfmF_C2RDkoJ4-WmZ5pojpPLBUr321s32bluAKC1O0",
+    "y": "GUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q"
+  },
+  "iv": "MzMzMzMzMzMzMzMz",
+  "keyexInput": "[\"clasp-e2e-v2\",\"keyex\",\"/rooms/r1\",\"alice\",\"bob\",1765400000000,\"ab12 cd34\",\"AAAA\",\"BBBB\"]",
+  "passwordHash": "hunter2",
+  "plaintext": "hello",
+  "proof": "eiz8wpZQUjf3zPybTR+hoFW1wCQ3a3Kt29gIhpdL6uQ=",
+  "rustSignature": "yrWRw+zvj0WrSBX5u8jk2Yz2bIDXmPSXsn8BZPSueIaZRWBLut8qRfMl/ATvU9vw/lVrRURu/N/9u/b67f2ytw==",
+  "sealedKeyAad": "[\"clasp-e2e-v2\",\"sealed-key\",\"/rooms/r1\",\"alice\",\"bob\"]",
+  "signedAnnounceInput": "[\"clasp-e2e-v2\",\"announce\",\"/rooms/r1\",\"alice\",1765400000000,\"ab12 cd34\",\"eiz8wpZQUjf3zPybTR+hoFW1wCQ3a3Kt29gIhpdL6uQ=\"]",
+  "jsSignature": "zZuqf7gmA8/FAzFrGiLe7LyDDfNcS0FL3L45KYrzTTnqVUw5Tsyij4Kehy/bdTvKLuQ1uq8hGZpPYPTKmw2Y6g=="
+}
