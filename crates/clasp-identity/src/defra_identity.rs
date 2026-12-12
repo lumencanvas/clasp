@@ -7,7 +7,7 @@
 //! Requires the `secp256k1` feature flag.
 
 use k256::ecdsa::SigningKey;
-use rand::rngs::OsRng;
+use k256::elliptic_curve::Generate;
 
 use crate::error::Result;
 use crate::Identity;
@@ -24,7 +24,7 @@ pub struct DefraIdentity {
 impl DefraIdentity {
     /// Generate a new random secp256k1 identity.
     pub fn generate() -> Self {
-        let signing_key = SigningKey::random(&mut OsRng);
+        let signing_key = SigningKey::generate();
         Self { signing_key }
     }
 
@@ -67,7 +67,7 @@ impl DefraIdentity {
     pub fn public_key_compressed(&self) -> Vec<u8> {
         use k256::ecdsa::VerifyingKey;
         let vk = VerifyingKey::from(&self.signing_key);
-        vk.to_sec1_bytes().to_vec()
+        vk.to_sec1_point(true).as_bytes().to_vec()
     }
 }
 
@@ -94,6 +94,17 @@ mod hex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_key_one_gives_the_generator_point() {
+        let mut one = [0u8; 32];
+        one[31] = 1;
+        let id = DefraIdentity::from_bytes(&one).unwrap();
+        assert_eq!(
+            hex::encode(id.public_key_compressed()),
+            "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        );
+    }
 
     #[test]
     fn generate_produces_valid_key() {
