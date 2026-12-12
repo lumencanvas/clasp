@@ -37,6 +37,6 @@ pub mod mqtt_server;
 pub mod osc_server;
 
 #[cfg(feature = "mqtt-server")]
-pub use mqtt_server::{MqttServerAdapter, MqttServerConfig};
+pub use mqtt_server::{MqttServerAdapter, MqttServerConfig, TlsConfig};
 #[cfg(feature = "osc-server")]
 pub use osc_server::{OscServerAdapter, OscServerConfig};

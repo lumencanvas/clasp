@@ -42,6 +42,15 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         .auth
         .check(config.auth_port, config.app_config.is_some(), config.token_ttl)
         .map_err(anyhow::Error::msg)?;
+    config
+        .listen
+        .check(
+            config.auth_port.is_some(),
+            config.mqtt_port,
+            config.cert.is_some() && config.key.is_some(),
+            config.osc_port,
+        )
+        .map_err(anyhow::Error::msg)?;
     if let Some(app_config) = &config.app_config {
         app_config.validate().map_err(anyhow::Error::msg)?;
     }
@@ -706,14 +715,24 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     #[cfg(feature = "mqtt-server")]
     let mqtt_config = if let Some(mqtt_port) = config.mqtt_port {
         let addr = format!("{}:{}", config.host, mqtt_port);
-        tracing::info!("MQTT: mqtt://{} (namespace: {})", addr, config.mqtt_namespace);
+        let scheme = if config.cert.is_some() && config.key.is_some() {
+            "mqtts"
+        } else {
+            "mqtt"
+        };
+        tracing::info!("MQTT: {}://{} (namespace: {})", scheme, addr, config.mqtt_namespace);
         protocols.push("MQTT");
 
         Some(clasp_router::MqttServerConfig {
             bind_addr: addr,
             namespace: config.mqtt_namespace.clone(),
             require_auth: false,
-            tls: None,
+            tls: config.cert.as_ref().zip(config.key.as_ref()).map(|(cert, key)| {
+                clasp_router::adapters::TlsConfig {
+                    cert_path: cert.to_string_lossy().into_owned(),
+                    key_path: key.to_string_lossy().into_owned(),
+                }
+            }),
             max_clients: config.max_sessions,
             session_timeout_secs: config.session_timeout,
         })

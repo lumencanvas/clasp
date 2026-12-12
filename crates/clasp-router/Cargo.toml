@@ -85,7 +85,7 @@ serde_json = { workspace = true, optional = true }
 serde = { workspace = true }
 
 # MQTTS TLS support (optional)
-tokio-rustls = { version = "0.26", optional = true }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["ring", "logging", "tls12"] }
 rustls-pemfile = { version = "2.0", optional = true }
 
 # OSC server adapter (optional)
@@ -103,6 +103,7 @@ clasp-test-utils = { workspace = true }
 clasp-core = { workspace = true }
 criterion = { workspace = true }
 parking_lot = { workspace = true }
+rcgen = "0.13"
 
 [[bench]]
 name = "router_scaling"

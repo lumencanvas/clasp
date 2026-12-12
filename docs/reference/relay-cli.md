@@ -34,12 +34,14 @@ clasp-relay [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--quic-port` | none | QUIC listen port (enables QUIC transport; requires `--cert`, `--key` and `--features quic`) |
-| `--mqtt-port` | none | MQTT listen port (enables MQTT server adapter; requires `--features mqtt-server`). When the relay requires tokens, MQTT clients send a token as the password and are held to its scopes. |
+| `--mqtt-port` | none | MQTT listen port (enables MQTT server adapter; requires `--features mqtt-server`). When the relay requires tokens, MQTT clients send a token as the password and are held to its scopes. With `--cert` and `--key` MQTT is served over TLS only; an authenticated relay without them refuses to start unless given `--allow-plaintext-mqtt`. |
 | `--mqtt-namespace` | `/mqtt` | MQTT namespace prefix for CLASP address mapping |
-| `--osc-port` | none | OSC listen port (enables OSC server adapter; requires `--features osc-server`). OSC has no authentication: anyone who can reach the port can read and write the OSC namespace, even when the relay requires tokens. |
+| `--osc-port` | none | OSC listen port (enables OSC server adapter; requires `--features osc-server`). OSC has no authentication: anyone who can reach the port can read and write the OSC namespace, so an authenticated relay refuses to start with it unless given `--allow-unauthenticated-osc`. |
 | `--osc-namespace` | `/osc` | OSC namespace prefix for CLASP address mapping |
-| `--cert` | none | TLS certificate file (PEM format, for QUIC and MQTTS) |
+| `--cert` | none | TLS certificate file (PEM format, for QUIC and MQTTS). With `--mqtt-port`, MQTT is served over TLS only. |
 | `--key` | none | TLS private key file (PEM format, for QUIC and MQTTS) |
+| `--allow-plaintext-mqtt` | off | Let an authenticated relay serve MQTT without TLS. Clients send their token as the password, so it crosses the network in the clear. |
+| `--allow-unauthenticated-osc` | off | Let an authenticated relay serve OSC, which has no authentication. |
 
 ## TTL
 

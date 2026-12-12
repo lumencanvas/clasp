@@ -35,7 +35,7 @@ quic = ["clasp-router/quic", "rustls-pemfile"]
 # --redis-url, so one artifact serves both a single node and a cluster.
 full = ["websocket", "quic", "mqtt-server", "osc-server", "rendezvous", "journal", "caps", "registry", "rules", "federation", "metrics", "lens", "defra", "nats", "defra-state", "presence-redis"]
 # MQTT server adapter (accept MQTT clients)
-mqtt-server = ["clasp-router/mqtt-server"]
+mqtt-server = ["clasp-router/mqtt-server", "clasp-router/mqtts"]
 # OSC server adapter (accept OSC clients)
 osc-server = ["clasp-router/osc-server"]
 # Rendezvous server for WAN discovery (enabled by default)
@@ -129,6 +129,8 @@ tempfile = "3"
 # Drives the relay binary end to end in tests/shutdown_test.rs and
 # tests/cluster_nats_test.rs
 clasp-client = "4.5"
+# Self-signed certificates for tests/listener_policy_test.rs
+rcgen = "0.13"
 
 # Use local crate paths for development (WriteValidator/SnapshotFilter traits)
 [patch.crates-io]

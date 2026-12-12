@@ -332,6 +332,28 @@ if [ "$ENABLE_OSC" = false ]; then
   ask_yn "Enable OSC bridge? (y/n)" "n" && ENABLE_OSC=true
 fi
 
+if [ "$ENABLE_MQTT" = true ] && [ "$ENABLE_AUTH" = true ]; then
+  echo ""
+  info "MQTT clients send their token as the password. The relay serves MQTT"
+  info "over TLS only with a certificate (--cert, --key, set up with QUIC);"
+  info "without one, tokens cross the network in the clear."
+  if ask_yn "Serve MQTT, in the clear unless QUIC TLS is set up? (y/n)" "n"; then
+    MQTT_ALLOW_PLAINTEXT=true
+  else
+    ENABLE_MQTT=false
+  fi
+fi
+if [ "$ENABLE_OSC" = true ] && [ "$ENABLE_AUTH" = true ]; then
+  echo ""
+  info "OSC has no authentication: anyone who can reach the OSC port reads"
+  info "and writes the OSC namespace without a token."
+  if ask_yn "Serve OSC without authentication anyway? (y/n)" "n"; then
+    OSC_ALLOW_UNAUTHENTICATED=true
+  else
+    ENABLE_OSC=false
+  fi
+fi
+
 if [ "$ENABLE_MQTT" = true ]; then
   echo ""
   MQTT_PORT=$(ask "MQTT listen port" "$MQTT_PORT")
@@ -703,11 +725,15 @@ fi
 if [ "$ENABLE_MQTT" = true ]; then
   add_flag "--mqtt-port" "$MQTT_PORT"
   add_flag "--mqtt-namespace" "$MQTT_NAMESPACE"
+  if [ "${MQTT_ALLOW_PLAINTEXT:-false}" = true ] && [ "$ENABLE_QUIC" != true ]; then
+    add_bare_flag "--allow-plaintext-mqtt"
+  fi
 fi
 
 if [ "$ENABLE_OSC" = true ]; then
   add_flag "--osc-port" "$OSC_PORT"
   add_flag "--osc-namespace" "$OSC_NAMESPACE"
+  [ "${OSC_ALLOW_UNAUTHENTICATED:-false}" = true ] && add_bare_flag "--allow-unauthenticated-osc"
 fi
 
 add_flag "--max-sessions" "$MAX_SESSIONS"

@@ -17,11 +17,10 @@ The relay exposes these ports:
 - **7330** — WebSocket (CLASP protocol, proxied through Caddy with TLS)
 - **7350** — HTTP auth API (`/auth/register`, `/auth/login`, proxied through Caddy)
 - **1883** — MQTT (exposed directly, raw TCP)
-- **8000** — OSC (exposed directly, UDP)
 
 Caddy routes both through a single HTTPS domain.
 
-Auth is on, so MQTT clients on port 1883 must send a CLASP token as their MQTT password and are held to its scopes; anonymous MQTT clients are refused. The OSC port has no authentication: anyone who can reach UDP 8000 can read and write the OSC namespace.
+Auth is on, so MQTT clients on port 1883 must send a CLASP token as their MQTT password and are held to its scopes; anonymous MQTT clients are refused. Port 1883 has no TLS, so the token crosses the network in the clear; the compose file says so with `--allow-plaintext-mqtt`. To serve MQTT over TLS instead, give the relay `--cert` and `--key` and drop that flag. OSC is not served: it has no authentication, and an authenticated relay starts with `--osc-port` only when also given `--allow-unauthenticated-osc`.
 
 ## Prerequisites
 
@@ -150,5 +149,4 @@ If using the DO cloud firewall, allow:
 - **443/tcp** — HTTPS (WebSocket + auth API)
 - **443/udp** — HTTP/3 (optional)
 - **1883/tcp** — MQTT (bridge protocol)
-- **8000/udp** — OSC (bridge protocol, unicast only over WAN)
 - **22/tcp** — SSH

@@ -10,7 +10,7 @@ Before going to production, verify each item on this checklist. Not everything i
 
 ## TLS
 
-- [ ] TLS for WebSocket terminated at a reverse proxy or load balancer (Caddy, nginx). The relay's `--cert` and `--key` apply to QUIC and MQTTS only
+- [ ] TLS for WebSocket terminated at a reverse proxy or load balancer (Caddy, nginx). The relay's `--cert` and `--key` apply to QUIC and MQTT only (with them, MQTT is TLS only)
 - [ ] Clients connect via `wss://` not `ws://`
 - [ ] Certificate auto-renewal configured (Let's Encrypt via Caddy, certbot, or cloud provider)
 - [ ] QUIC port uses the same certificate: `--quic-port 7331 --cert cert.pem --key key.pem`
@@ -72,8 +72,8 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] Federation configured: `--federation-hub`, `--federation-id`, `--federation-namespace`
 - [ ] Federation token secured: `--federation-token`
 - [ ] Rules engine loaded: `--rules ./rules.json`
-- [ ] MQTT bridge enabled: `--mqtt-port 1883` (built with `mqtt-server`; on an authenticated relay, MQTT clients send a token as the password)
-- [ ] OSC bridge enabled: `--osc-port 8000` (built with `osc-server`; OSC has no authentication, so keep the port off untrusted networks)
+- [ ] MQTT bridge enabled: `--mqtt-port 8883` with `--cert` and `--key` (built with `mqtt-server`; on an authenticated relay, MQTT clients send a token as the password, so the relay refuses plaintext MQTT unless given `--allow-plaintext-mqtt`)
+- [ ] OSC bridge enabled: `--osc-port 8000` (built with `osc-server`; OSC has no authentication, so an authenticated relay needs `--allow-unauthenticated-osc`, and the port stays off untrusted networks)
 - [ ] Rendezvous server configured: `--rendezvous-port 7340 --rendezvous-ttl 300`
 
 ## Cluster

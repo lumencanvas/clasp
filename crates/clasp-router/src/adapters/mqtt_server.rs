@@ -29,7 +29,11 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+mod conn;
 mod payload;
+#[cfg(feature = "mqtts")]
+mod tls;
+use conn::MqttStream;
 mod sender;
 mod topics;
 use payload::{mqtt_payload_to_value, value_to_mqtt_payload};
@@ -49,9 +53,6 @@ use crate::state::RouterState;
 use crate::subscription::{Subscription, SubscriptionManager};
 
 use clasp_core::security::{TokenValidator, ValidationResult};
-
-#[cfg(feature = "mqtts")]
-use tokio_rustls::TlsAcceptor;
 
 /// MQTT Server configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,9 +184,6 @@ pub struct MqttServerAdapter {
     /// Delivery to CLASP sessions, with the router's visibility policy
     /// once the router starts the adapter.
     deliverer: crate::delivery::Deliverer,
-    /// TLS acceptor (if configured)
-    #[cfg(feature = "mqtts")]
-    tls_acceptor: Option<TlsAcceptor>,
 }
 
 impl MqttServerAdapter {
@@ -213,8 +211,6 @@ impl MqttServerAdapter {
             write_validator: None,
             bus: None,
             deliverer,
-            #[cfg(feature = "mqtts")]
-            tls_acceptor: None,
         }
     }
 
@@ -252,6 +248,17 @@ impl MqttServerAdapter {
 
     /// Start the MQTT server
     pub async fn serve(&self) -> Result<()> {
+        let acceptor: conn::Acceptor = match &self.config.tls {
+            None => None,
+            #[cfg(feature = "mqtts")]
+            Some(tls) => Some(tls::acceptor(tls)?),
+            #[cfg(not(feature = "mqtts"))]
+            Some(_) => {
+                return Err(RouterError::Config(
+                    "MQTT TLS needs clasp-router built with the mqtts feature".into(),
+                ))
+            }
+        };
         let listener = TcpListener::bind(&self.config.bind_addr)
             .await
             .map_err(|e| RouterError::Transport(e.into()))?;
@@ -277,7 +284,7 @@ impl MqttServerAdapter {
                     }
 
                     info!("MQTT connection from {}", peer_addr);
-                    self.spawn_connection_handler(stream, peer_addr);
+                    self.spawn_connection_handler(stream, peer_addr, acceptor.clone());
                 }
                 Err(e) => {
                     error!("MQTT accept error: {}", e);
@@ -334,7 +341,12 @@ impl MqttServerAdapter {
     }
 
     /// Spawn a connection handler for an MQTT client
-    fn spawn_connection_handler(&self, stream: TcpStream, peer_addr: SocketAddr) {
+    fn spawn_connection_handler(
+        &self,
+        stream: TcpStream,
+        peer_addr: SocketAddr,
+        acceptor: conn::Acceptor,
+    ) {
         let config = self.config.clone();
         let sessions = Arc::clone(&self.sessions);
         let subscriptions = Arc::clone(&self.subscriptions);
@@ -347,6 +359,13 @@ impl MqttServerAdapter {
         let deliverer = self.deliverer.clone();
 
         tokio::spawn(async move {
+            let stream = match conn::open(stream, acceptor).await {
+                Ok(stream) => stream,
+                Err(e) => {
+                    debug!("MQTT connection {} failed TLS: {}", peer_addr, e);
+                    return;
+                }
+            };
             if let Err(e) = handle_mqtt_connection(
                 stream,
                 peer_addr,
@@ -382,7 +401,7 @@ impl MqttServerAdapter {
 /// Handle an individual MQTT connection
 #[allow(clippy::too_many_arguments)]
 async fn handle_mqtt_connection(
-    mut stream: TcpStream,
+    mut stream: MqttStream,
     peer_addr: SocketAddr,
     config: MqttServerConfig,
     clasp_sessions: Arc<DashMap<SessionId, Arc<Session>>>,
@@ -703,7 +722,7 @@ async fn handle_mqtt_packet(
     write_validator: Option<&dyn WriteValidator>,
     bus: Option<&BusInterest>,
     deliverer: &crate::delivery::Deliverer,
-    stream: &mut TcpStream,
+    stream: &mut MqttStream,
 ) -> Result<()> {
     // The scopes live on the CLASP session. One the router has already
     // removed (evicted, its token revoked) is allowed nothing.

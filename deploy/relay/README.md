@@ -116,8 +116,10 @@ Protocols:
       --mqtt-namespace <NS>    MQTT namespace prefix [default: /mqtt]
       --osc-port <PORT>        Enable OSC server (requires --features osc-server)
       --osc-namespace <NS>     OSC namespace prefix [default: /osc]
-      --cert <PATH>            TLS certificate file (PEM)
-      --key <PATH>             TLS private key file (PEM)
+      --cert <PATH>            TLS certificate file (PEM), for QUIC and MQTT
+      --key <PATH>             TLS private key file (PEM), for QUIC and MQTT
+      --allow-plaintext-mqtt   Serve MQTT without TLS on an authenticated relay
+      --allow-unauthenticated-osc  Serve OSC on an authenticated relay
 
 TTL:
       --param-ttl <SEC>        Parameter TTL [default: 3600]
@@ -488,8 +490,12 @@ when its scopes changed (ERROR 301), and at the second pass in a row that finds
 it revoked or unknown (ERROR 300).
 
 When authentication is on, MQTT clients on `--mqtt-port` must send a token as
-the MQTT password and are held to its scopes. The OSC adapter has no
-authentication.
+the MQTT password and are held to its scopes. With `--cert` and `--key` the
+MQTT port speaks only TLS (MQTTS). Without them an authenticated relay refuses
+to start with `--mqtt-port` unless given `--allow-plaintext-mqtt`, since the
+tokens would cross the network in the clear. The OSC adapter has no
+authentication, so an authenticated relay refuses `--osc-port` unless given
+`--allow-unauthenticated-osc`.
 
 ### Capability Tokens
 

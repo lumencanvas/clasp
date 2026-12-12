@@ -18,10 +18,10 @@ services:
   relay:
     image: ghcr.io/lumencanvas/clasp-relay:latest
     ports:
-      # MQTT: exposed directly (Caddy doesn't proxy raw TCP)
+      # MQTT: exposed directly (Caddy doesn't proxy raw TCP). Clients send
+      # their token as the password, in the clear: see --allow-plaintext-mqtt
+      # below. OSC is not served: it has no authentication.
       - "1883:1883"
-      # OSC: exposed directly (UDP, no proxy possible)
-      - "8000:8000/udp"
     environment:
       RUST_LOG: info
     command:
@@ -35,8 +35,7 @@ services:
       - "7360"
       - "--mqtt-port"
       - "1883"
-      - "--osc-port"
-      - "8000"
+      - "--allow-plaintext-mqtt"
       - "--persist"
       - "/data/state.json"
       - "--app-config"
