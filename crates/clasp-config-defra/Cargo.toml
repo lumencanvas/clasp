@@ -2,6 +2,7 @@
 name = "clasp-config-defra"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "DefraDB-backed CLASP configuration storage with P2P sync and version history"

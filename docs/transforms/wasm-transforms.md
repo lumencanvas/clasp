@@ -49,7 +49,7 @@ Enable the `lens` feature on `clasp-bridge`:
 
 ```toml
 [dependencies]
-clasp-bridge = { version = "4.3", features = ["lens"] }
+clasp-bridge = { version = "5.0", features = ["lens"] }
 ```
 
 Then use the `Transform::Wasm` variant:
@@ -134,7 +134,7 @@ WASM transform support is behind the `lens` Cargo feature flag. It is not includ
 
 ```toml
 # Enable WASM transforms
-clasp-bridge = { version = "4.3", features = ["lens"] }
+clasp-bridge = { version = "5.0", features = ["lens"] }
 ```
 
 The bridge app (Electron) uses the browser's built-in WebAssembly API for client-side preview, which has no additional dependencies.

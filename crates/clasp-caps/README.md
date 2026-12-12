@@ -16,17 +16,10 @@ Delegatable capability tokens with Ed25519 signatures for CLASP.
 
 ```toml
 [dependencies]
-clasp-caps = "4.5"
+clasp-caps = "5.0"
 ```
 
-Grants, subjects and signal-type scopes, as described below, are newer than
-clasp-caps 4.5.0 on crates.io. Until the next release, take the crate from the
-repository:
-
-```toml
-[dependencies]
-clasp-caps = { git = "https://github.com/lumencanvas/clasp" }
-```
+Requires Rust 1.89 or newer.
 
 ## Usage
 

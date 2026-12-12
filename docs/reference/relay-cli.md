@@ -269,7 +269,7 @@ Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`
 | `presence-redis` | Redis session presence for cross-pod P2P signals (`--redis-url`); includes `nats` |
 | `full` | All of the above |
 
-A build with `full` or `presence-redis` needs Rust 1.88 or later, because the `redis` crate requires it.
+Building the relay needs Rust 1.89 or later.
 
 ## Examples
 

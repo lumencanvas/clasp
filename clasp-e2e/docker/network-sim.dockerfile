@@ -10,7 +10,7 @@
 #   docker run --cap-add=NET_ADMIN clasp-network-sim \
 #     /usr/local/bin/simulate-network.sh 100 20 5
 
-FROM rust:1.75-slim as builder
+FROM rust:1.89-slim as builder
 
 WORKDIR /app
 

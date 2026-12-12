@@ -48,7 +48,7 @@ In the bridge UI, select a transform type when creating or editing a signal rout
 The `clasp-bridge` crate provides the `Transform` enum with all built-in types. Enable the `lens` feature for WASM support:
 
 ```toml
-clasp-bridge = { version = "4.3", features = ["lens"] }
+clasp-bridge = { version = "5.0", features = ["lens"] }
 ```
 
 The `clasp-lens` crate provides the `LensHost` for direct WASM module interaction.

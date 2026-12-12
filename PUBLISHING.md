@@ -138,7 +138,7 @@ cd deploy/relay
 cargo publish
 ```
 
-Note: The relay's `[patch.crates-io]` section must be removed before publishing. The `Cargo.toml` dep pins (e.g., `clasp-core = "4.4"`) must match published versions.
+Note: The relay's `[patch.crates-io]` section must be removed before publishing. The `Cargo.toml` dep pins (e.g., `clasp-core = "5.0"`) must match published versions.
 
 ---
 

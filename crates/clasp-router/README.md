@@ -17,20 +17,13 @@ Message router and server for CLASP (Creative Low-Latency Application Streaming 
 
 ```toml
 [dependencies]
-clasp-router = "4.5"
+clasp-router = "5.0"
 
 # Optional: Enable protocol adapters
-clasp-router = { version = "4.5", features = ["mqtt-server", "osc-server"] }
+clasp-router = { version = "5.0", features = ["mqtt-server", "osc-server"] }
 ```
 
-The cluster features (`nats`, `defra-state`), event replay, token recheck and
-the idle-session behavior described below are newer than clasp-router 4.5.0 on
-crates.io. Until the next release, take the crate from the repository:
-
-```toml
-[dependencies]
-clasp-router = { git = "https://github.com/lumencanvas/clasp" }
-```
+Requires Rust 1.89 or newer.
 
 ## Feature Flags
 

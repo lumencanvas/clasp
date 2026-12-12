@@ -9,7 +9,7 @@
 # Run:
 #   docker run -e ROUTER_URL=ws://router:7330 clasp-load-generator
 
-FROM rust:1.75-slim as builder
+FROM rust:1.89-slim as builder
 
 WORKDIR /app
 

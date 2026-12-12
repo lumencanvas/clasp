@@ -735,12 +735,12 @@ Typical `Cargo.toml` for a full application:
 
 ```toml
 [dependencies]
-clasp-router = "4.1"
-clasp-bridge = { version = "4.1", features = ["osc", "midi", "artnet"] }
-clasp-journal = { version = "4.1", features = ["sqlite"] }
-clasp-rules = "4.1"
-clasp-caps = "4.1"
-clasp-crypto = { version = "4.1", features = ["client"] }
+clasp-router = "5.0"
+clasp-bridge = { version = "5.0", features = ["osc", "midi", "artnet"] }
+clasp-journal = { version = "5.0", features = ["sqlite"] }
+clasp-rules = "5.0"
+clasp-caps = "5.0"
+clasp-crypto = { version = "5.0", features = ["client"] }
 ```
 
 ## Common Patterns

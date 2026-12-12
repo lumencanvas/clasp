@@ -9,7 +9,7 @@
 # Run:
 #   docker run -p 7330:7330 clasp-router
 
-FROM rust:1.75-slim as builder
+FROM rust:1.89-slim as builder
 
 WORKDIR /app
 

@@ -32,7 +32,7 @@
 ### Prerequisites
 
 - Node.js 20+ (for the frontend)
-- Rust 1.75+ (for the relay)
+- Rust 1.89+ (for the relay)
 
 ### Frontend
 
@@ -171,7 +171,7 @@ Caddy provides:
 `deploy/relay/Dockerfile`:
 
 ```dockerfile
-FROM rust:1.75 AS builder
+FROM rust:1.89 AS builder
 WORKDIR /build
 COPY . .
 RUN cargo build --release

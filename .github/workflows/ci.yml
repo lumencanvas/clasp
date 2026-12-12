@@ -31,6 +31,29 @@ jobs:
         working-directory: deploy/relay
         run: cargo audit
 
+  msrv:
+    name: Minimum Rust (1.89)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
+
+      # rust-version in Cargo.toml and deploy/relay/Cargo.toml says 1.89;
+      # this keeps that true.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.89"
+
+      - name: Check the workspace
+        run: cargo check --workspace --locked
+
+      - name: Check the relay
+        working-directory: deploy/relay
+        run: cargo check --features full --locked
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

@@ -2,6 +2,7 @@
 name = "clasp-registry-defra"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "DefraDB backend for CLASP entity registry - P2P identity sync via Merkle CRDTs"

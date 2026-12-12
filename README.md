@@ -622,7 +622,7 @@ Visit **[clasp.to](https://clasp.to)** for full documentation.
 
 ### Prerequisites
 
-- Rust 1.75+ (Rust 1.88+ to build the relay with the `full` or `presence-redis` feature)
+- Rust 1.89+
 - Node.js 20+ (for desktop app)
 - Platform-specific dependencies:
   - **Linux**: `libasound2-dev`, `libudev-dev`

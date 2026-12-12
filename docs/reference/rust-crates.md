@@ -82,7 +82,7 @@ The foundation crate. Defines the binary wire format, value encoding/decoding, a
 
 ```toml
 [dependencies]
-clasp-core = "4.1"
+clasp-core = "5.0"
 ```
 
 Use this crate directly when building custom tooling that operates at the protocol level or when implementing a new transport.
@@ -93,7 +93,7 @@ Provides transport implementations that carry CLASP frames over the network. Ena
 
 ```toml
 [dependencies]
-clasp-transport = { version = "4.1", features = ["websocket", "quic"] }
+clasp-transport = { version = "5.0", features = ["websocket", "quic"] }
 ```
 
 ### clasp-client
@@ -102,14 +102,14 @@ The async client library for connecting to a CLASP router. This is the primary c
 
 ```toml
 [dependencies]
-clasp-client = "4.1"
+clasp-client = "5.0"
 ```
 
 Enable `p2p` for direct peer-to-peer connections via WebRTC:
 
 ```toml
 [dependencies]
-clasp-client = { version = "4.1", features = ["p2p"] }
+clasp-client = { version = "5.0", features = ["p2p"] }
 ```
 
 ### clasp-router
@@ -118,7 +118,7 @@ Embed a CLASP router in your application. See [Router Config](router-config.md) 
 
 ```toml
 [dependencies]
-clasp-router = "4.1"
+clasp-router = "5.0"
 ```
 
 ### clasp-bridge
@@ -127,7 +127,7 @@ Protocol bridges translate between CLASP and external protocols (OSC, MIDI, Art-
 
 ```toml
 [dependencies]
-clasp-bridge = { version = "4.1", features = ["osc", "midi"] }
+clasp-bridge = { version = "5.0", features = ["osc", "midi"] }
 ```
 
 ### clasp-discovery
@@ -136,7 +136,7 @@ Automatic service discovery using mDNS, UDP broadcast, and rendezvous servers.
 
 ```toml
 [dependencies]
-clasp-discovery = "4.1"
+clasp-discovery = "5.0"
 ```
 
 ### clasp-embedded
@@ -145,7 +145,7 @@ A `no_std`, zero-dependency client for microcontrollers. Implements a minimal CL
 
 ```toml
 [dependencies]
-clasp-embedded = "4.1"
+clasp-embedded = "5.0"
 ```
 
 ### clasp-caps
@@ -154,7 +154,7 @@ Ed25519-based capability tokens for authentication and authorization. Tokens enc
 
 ```toml
 [dependencies]
-clasp-caps = "4.1"
+clasp-caps = "5.0"
 ```
 
 ### clasp-registry
@@ -163,7 +163,7 @@ An entity registry backed by SQLite for tracking devices, users, or other domain
 
 ```toml
 [dependencies]
-clasp-registry = { version = "4.1", features = ["sqlite"] }
+clasp-registry = { version = "5.0", features = ["sqlite"] }
 ```
 
 ### clasp-rules
@@ -172,7 +172,7 @@ A reactive rules engine that evaluates triggers, conditions, and actions against
 
 ```toml
 [dependencies]
-clasp-rules = "4.1"
+clasp-rules = "5.0"
 ```
 
 ### clasp-journal
@@ -181,7 +181,7 @@ State persistence with pluggable backends. `MemoryJournal` for testing, `SqliteJ
 
 ```toml
 [dependencies]
-clasp-journal = { version = "4.1", features = ["sqlite"] }
+clasp-journal = { version = "5.0", features = ["sqlite"] }
 ```
 
 ### clasp-federation
@@ -190,7 +190,7 @@ Multi-router federation for scaling CLASP across multiple nodes. Handles state s
 
 ```toml
 [dependencies]
-clasp-federation = "4.1"
+clasp-federation = "5.0"
 ```
 
 ### clasp-crypto
@@ -199,7 +199,7 @@ Client-side E2E encryption using ECDH P-256 key exchange and AES-256-GCM. The ro
 
 ```toml
 [dependencies]
-clasp-crypto = { version = "4.1", features = ["client"] }
+clasp-crypto = { version = "5.0", features = ["client"] }
 ```
 
 ### clasp-wasm
@@ -208,14 +208,14 @@ WebAssembly bindings for using CLASP in the browser or any WASM runtime. Wraps `
 
 ```toml
 [dependencies]
-clasp-wasm = "4.1"
+clasp-wasm = "5.0"
 ```
 
 Enable `p2p` for WebRTC peer-to-peer connections in the browser:
 
 ```toml
 [dependencies]
-clasp-wasm = { version = "4.1", features = ["p2p"] }
+clasp-wasm = { version = "5.0", features = ["p2p"] }
 ```
 
 ## Using Crates
@@ -236,12 +236,12 @@ For a full application with an embedded router, bridges, and persistence:
 
 ```toml
 [dependencies]
-clasp-router = "4.1"
-clasp-bridge = { version = "4.1", features = ["osc", "midi", "artnet"] }
-clasp-journal = { version = "4.1", features = ["sqlite"] }
-clasp-rules = "4.1"
-clasp-caps = "4.1"
-clasp-crypto = { version = "4.1", features = ["client"] }
+clasp-router = "5.0"
+clasp-bridge = { version = "5.0", features = ["osc", "midi", "artnet"] }
+clasp-journal = { version = "5.0", features = ["sqlite"] }
+clasp-rules = "5.0"
+clasp-caps = "5.0"
+clasp-crypto = { version = "5.0", features = ["client"] }
 ```
 
 ## Next Steps

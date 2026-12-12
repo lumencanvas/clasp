@@ -20,7 +20,7 @@ Or manually:
 
 ```toml
 [dependencies]
-clasp-client = "4.1"
+clasp-client = "5.0"
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -283,7 +283,7 @@ The `clasp-client` crate supports optional features via Cargo feature flags:
 
 ```toml
 [dependencies]
-clasp-client = { version = "4.1", features = ["p2p"] }
+clasp-client = { version = "5.0", features = ["p2p"] }
 ```
 
 | Feature | Description |

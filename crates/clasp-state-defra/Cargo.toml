@@ -2,6 +2,7 @@
 name = "clasp-state-defra"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "DefraDB-backed state store for CLASP with write-through cache and P2P sync"
