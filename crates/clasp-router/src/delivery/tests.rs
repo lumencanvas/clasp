@@ -98,6 +98,7 @@ fn recording_session(recorded: std::sync::Arc<std::sync::Mutex<Vec<Bytes>>>) -> 
 
 /// A cross-pod signal whose address starts with a multibyte character must
 /// not panic the bus inbound task (it would stop all cross-pod delivery).
+/// Since addresses must start with '/', the decoder refuses it outright.
 #[test]
 fn deliver_inbound_survives_multibyte_leading_address() {
     use crate::subscription::{Subscription, SubscriptionManager};
@@ -155,7 +156,20 @@ fn deliver_inbound_survives_multibyte_leading_address() {
     )
     .deliver_inbound(&inbound(&codec::encode(&set).unwrap()));
 
-    assert_eq!(rec.lock().unwrap().len(), 2);
+    // Neither starts with '/', so the decoder refuses both: no panic and
+    // nothing delivered. A multibyte segment after the '/' is delivered.
+    assert_eq!(rec.lock().unwrap().len(), 0);
+    let set = Message::Set(SetMessage {
+        address: "/\u{1F600}".to_string(),
+        value: Value::Int(3),
+        revision: Some(2),
+        lock: false,
+        unlock: false,
+        ttl: None,
+    });
+    Deliverer::new(sessions, subscriptions, state, None)
+        .deliver_inbound(&inbound(&codec::encode(&set).unwrap()));
+    assert_eq!(rec.lock().unwrap().len(), 1);
 }
 
 #[test]

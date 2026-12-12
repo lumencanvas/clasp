@@ -108,3 +108,15 @@ fn legacy_messagepack_is_checked_too() {
         Err(Error::InvalidAddress(_))
     ));
 }
+
+#[test]
+fn an_address_without_a_leading_slash_is_refused() {
+    // The trie looks up "a/b" as "/a/b" while the state store keeps them
+    // apart, so a value written to one was delivered under the other.
+    assert!(refused(&set("a/b")));
+    assert!(refused(&subscribe("a/**")));
+    assert!(refused(&set("")));
+    assert!(round_trip(&set("/a/b")).is_ok());
+    assert!(round_trip(&subscribe("/**")).is_ok());
+    assert!(round_trip(&subscribe("/")).is_ok());
+}

@@ -169,8 +169,12 @@ impl OscServerAdapter {
             Arc::clone(&state),
             None,
         );
+        let namespace = super::namespace::prefix(&config.namespace);
         Self {
-            config,
+            config: OscServerConfig {
+                namespace,
+                ..config
+            },
             sessions,
             subscriptions,
             state,
@@ -281,7 +285,11 @@ impl OscServerAdapter {
         }
 
         // Create new OSC session
-        let osc_sender = OscTransportSender::new(peer_addr, Arc::clone(&self.socket));
+        let osc_sender = OscTransportSender::new(
+            peer_addr,
+            Arc::clone(&self.socket),
+            self.config.namespace.clone(),
+        );
         let clasp_session = Arc::new(Session::new(
             Arc::new(osc_sender),
             format!("osc:{}", peer_addr),
@@ -596,11 +604,21 @@ fn value_to_osc_args(value: &Value) -> Vec<OscType> {
 struct OscTransportSender {
     peer_addr: SocketAddr,
     socket: Arc<RwLock<Option<Arc<UdpSocket>>>>,
+    /// The adapter's namespace prefix, taken off outgoing addresses.
+    namespace: String,
 }
 
 impl OscTransportSender {
-    fn new(peer_addr: SocketAddr, socket: Arc<RwLock<Option<Arc<UdpSocket>>>>) -> Self {
-        Self { peer_addr, socket }
+    fn new(
+        peer_addr: SocketAddr,
+        socket: Arc<RwLock<Option<Arc<UdpSocket>>>>,
+        namespace: String,
+    ) -> Self {
+        Self {
+            peer_addr,
+            socket,
+            namespace,
+        }
     }
 }
 
@@ -612,7 +630,7 @@ impl clasp_transport::TransportSender for OscTransportSender {
 
         // Decode CLASP message and convert to OSC
         if let Ok((msg, _)) = codec::decode(&data) {
-            if let Some(osc_data) = clasp_to_osc(&msg) {
+            if let Some(osc_data) = clasp_to_osc(&msg, &self.namespace) {
                 socket
                     .send_to(&osc_data, self.peer_addr)
                     .await
@@ -628,7 +646,7 @@ impl clasp_transport::TransportSender for OscTransportSender {
         let socket = self.socket.read().clone();
         if let Some(socket) = socket {
             if let Ok((msg, _)) = codec::decode(&data) {
-                if let Some(osc_data) = clasp_to_osc(&msg) {
+                if let Some(osc_data) = clasp_to_osc(&msg, &self.namespace) {
                     // Use try_send equivalent - for UDP this is effectively instant
                     let _ = socket.try_send_to(&osc_data, self.peer_addr);
                 }
@@ -647,8 +665,9 @@ impl clasp_transport::TransportSender for OscTransportSender {
     }
 }
 
-/// Convert CLASP message to OSC packet bytes
-fn clasp_to_osc(msg: &Message) -> Option<Vec<u8>> {
+/// Convert CLASP message to OSC packet bytes, taking the adapter's
+/// namespace prefix off the address
+fn clasp_to_osc(msg: &Message, namespace: &str) -> Option<Vec<u8>> {
     let (address, value) = match msg {
         Message::Set(set) => (&set.address, &set.value),
         Message::Publish(pub_msg) => {
@@ -661,8 +680,13 @@ fn clasp_to_osc(msg: &Message) -> Option<Vec<u8>> {
         _ => return None,
     };
 
-    // Strip /osc prefix to get OSC address
-    let osc_addr = address.strip_prefix("/osc").unwrap_or(address).to_string();
+    // Strip the namespace (it used to be a fixed "/osc", whatever the
+    // namespace was) to get the OSC address
+    let osc_addr = address
+        .strip_prefix(namespace)
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(address)
+        .to_string();
 
     let args = value_to_osc_args(value);
     let msg = OscMessage {

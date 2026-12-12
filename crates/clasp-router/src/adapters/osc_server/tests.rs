@@ -253,3 +253,36 @@ async fn sessions_are_capped_per_source_ip_and_in_total() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(adapter.session_count(), 1, "sessions past the total cap");
 }
+
+/// A namespace written without its leading slash still makes addresses the
+/// router accepts, and outgoing messages lose that namespace, not "/osc".
+#[tokio::test]
+async fn the_namespace_is_added_on_the_way_in_and_taken_off_on_the_way_out() {
+    let (adapter, sessions, peer, addr) =
+        osc_adapter_with(|c| c.namespace = "lights".to_string()).await;
+    assert_eq!(adapter.config.namespace, "/lights");
+    assert!(first_session(&peer, &addr, &sessions).await);
+    assert!(wait_for(|| adapter.state.get("/lights/fader/1").is_some()).await);
+
+    let set = |address: &str| {
+        Message::Set(SetMessage {
+            address: address.to_string(),
+            value: Value::Int(1),
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        })
+    };
+    let osc_addr = |bytes: Vec<u8>| match rosc::decoder::decode_udp(&bytes).unwrap().1 {
+        OscPacket::Message(m) => m.addr,
+        OscPacket::Bundle(_) => panic!("a message, not a bundle"),
+    };
+    let out = clasp_to_osc(&set("/lights/dimmer/2"), "/lights").unwrap();
+    assert_eq!(osc_addr(out), "/dimmer/2");
+    // Only a whole leading segment is the namespace.
+    let out = clasp_to_osc(&set("/lightsout/x"), "/lights").unwrap();
+    assert_eq!(osc_addr(out), "/lightsout/x");
+    let out = clasp_to_osc(&set("/a"), "").unwrap();
+    assert_eq!(osc_addr(out), "/a");
+}

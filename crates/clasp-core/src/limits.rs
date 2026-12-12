@@ -1,4 +1,4 @@
-//! Limits on addresses and patterns.
+//! Limits on addresses and patterns, and the leading `/` they all need.
 //!
 //! Matching, scope checks, the state store and the subscription trie all
 //! cost time and memory in proportion to an address's length, its segments
@@ -27,8 +27,15 @@ pub const MAX_SEGMENTS: usize = 64;
 /// Most `**` wildcards in a pattern, counting `**` inside a segment.
 pub const MAX_DOUBLE_WILDCARDS: usize = 8;
 
-/// Check one address or pattern against the limits.
+/// Check one address or pattern against the limits. It must also start
+/// with `/`: the subscription trie looks up `a/b` as `/a/b` while the state
+/// store and scopes keep them apart.
 pub fn check_address(address: &str) -> Result<()> {
+    if !address.starts_with('/') {
+        return Err(Error::InvalidAddress(
+            "address must start with '/'".to_string(),
+        ));
+    }
     if address.len() > MAX_ADDRESS_BYTES {
         return Err(Error::InvalidAddress(format!(
             "address is {} bytes, the limit is {MAX_ADDRESS_BYTES}",

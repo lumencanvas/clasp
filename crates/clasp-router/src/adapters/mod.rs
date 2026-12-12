@@ -33,6 +33,8 @@
 
 #[cfg(feature = "mqtt-server")]
 pub mod mqtt_server;
+#[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
+mod namespace;
 #[cfg(feature = "osc-server")]
 pub mod osc_server;
 
