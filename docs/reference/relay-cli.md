@@ -63,7 +63,7 @@ clasp-relay [OPTIONS]
 | `--no-guest` | off | Turn off `/auth/guest`. |
 | `--no-register` | off | Turn off `/auth/register`; existing users can still log in. |
 | `--trusted-proxy` | none | Address or CIDR block of a reverse proxy in front of the auth port (repeatable). The auth rate limits then count the client named in `X-Forwarded-For` (the rightmost address that is not a trusted proxy) instead of the proxy. Without it the header is ignored. IPv6 clients are counted per /64. |
-| `--admin-port` | none | Port of the admin API: `/auth/revoke`, the entity registry (`/api/entities`) and journal queries (`/api/journal/*`). Needs `--auth-port`. Without it these APIs are not served; they are never served on the auth port. |
+| `--admin-port` | none | Port of the admin API: `/auth/revoke`, the entity registry (`/api/entities`) and journal queries (`/api/journal/*`, at most 1000 entries a request). Needs `--auth-port`. Without it these APIs are not served; they are never served on the auth port. |
 | `--admin-host` | `127.0.0.1` | Address the admin API listens on. |
 | `--admin-token` | none | Admin token file path. If the file exists, reads the token from it. If not, generates a new admin token and writes it to the file. The token is registered with `admin:/**` scope (no expiry). |
 | `--token-ttl` | `86400` | Lifetime in seconds of the tokens the auth endpoints issue, and the default for other CPSK tokens registered without an expiry. Must be at least 1 with `--auth-port`. |

@@ -35,6 +35,14 @@ pub struct JournalQueryParams {
     pub types: Option<String>,
 }
 
+/// Most entries one request returns. No `limit`, or a larger one, means this
+/// many; page on with `from` or `seq`.
+pub const MAX_ENTRIES: u32 = 1000;
+
+fn capped(limit: Option<u32>) -> Option<u32> {
+    Some(limit.map_or(MAX_ENTRIES, |limit| limit.min(MAX_ENTRIES)))
+}
+
 /// Query parameters for the `/api/journal/since` endpoint.
 #[derive(Deserialize)]
 pub struct SinceParams {
@@ -114,7 +122,7 @@ async fn query_journal(
 
     let entries = state
         .journal
-        .query(pattern, params.from, params.to, params.limit, &types)
+        .query(pattern, params.from, params.to, capped(params.limit), &types)
         .await
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, format!("journal query failed: {}", e)))?;
 
@@ -130,7 +138,7 @@ async fn since_journal(
 
     let entries = state
         .journal
-        .since(params.seq, params.limit)
+        .since(params.seq, capped(params.limit))
         .await
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, format!("journal since failed: {}", e)))?;
 
