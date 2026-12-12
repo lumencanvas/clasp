@@ -26,24 +26,12 @@ impl HealthState {
     }
 }
 
-/// Start the health check HTTP server. Runs until the listener is dropped.
-pub async fn start_health_server(addr: std::net::SocketAddr, state: Arc<HealthState>) {
-    let app = Router::new()
+/// The health check routes, served on `--health-port`.
+pub fn health_router(state: Arc<HealthState>) -> Router {
+    Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .with_state(state);
-
-    match tokio::net::TcpListener::bind(addr).await {
-        Ok(listener) => {
-            tracing::info!("Health: http://{}/healthz", addr);
-            if let Err(e) = axum::serve(listener, app).await {
-                tracing::error!("Health server error: {}", e);
-            }
-        }
-        Err(e) => {
-            tracing::error!("Failed to bind health server on {}: {}", addr, e);
-        }
-    }
+        .with_state(state)
 }
 
 async fn healthz() -> (StatusCode, &'static str) {

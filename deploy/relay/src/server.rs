@@ -26,12 +26,14 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     #[cfg(feature = "metrics")]
     if let Some(metrics_port) = config.metrics_port {
         let metrics_addr = SocketAddr::new(config.listen.metrics_host, metrics_port);
-        let builder = metrics_exporter_prometheus::PrometheusBuilder::new();
-        builder
-            .with_http_listener(metrics_addr)
-            .install()
-            .context("Failed to install Prometheus metrics exporter")?;
-        tracing::info!("Metrics: http://{}/metrics", metrics_addr);
+        let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
+            .install_recorder()
+            .context("Failed to install Prometheus metrics recorder")?;
+        let app = axum::Router::new().route(
+            "/metrics",
+            axum::routing::get(move || std::future::ready(handle.render())),
+        );
+        crate::http_serve::spawn("Metrics", metrics_addr, app).await?;
     }
 
     // Reject cluster flag combinations that cannot work before anything connects.
@@ -833,11 +835,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         use crate::config::{RendezvousConfig, RendezvousServer};
 
         let rendezvous_addr = format!("{}:{}", config.host, config.rendezvous_port);
-        tracing::info!(
-            "Rendezvous: http://{} (TTL: {}s)",
-            rendezvous_addr,
-            config.rendezvous_ttl
-        );
+        tracing::info!("Rendezvous TTL: {}s", config.rendezvous_ttl);
 
         let rendezvous_config = RendezvousConfig {
             ttl: config.rendezvous_ttl,
@@ -845,13 +843,14 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         };
         let rendezvous = RendezvousServer::new(rendezvous_config);
 
-        // Spawn rendezvous server in background
-        let rendezvous_addr_clone = rendezvous_addr.clone();
-        tokio::spawn(async move {
-            if let Err(e) = rendezvous.serve(&rendezvous_addr_clone).await {
-                tracing::error!("Rendezvous server error: {}", e);
-            }
-        });
+        let rendezvous_addr: SocketAddr = rendezvous_addr.parse()?;
+        crate::http_serve::serve(
+            "Rendezvous",
+            rendezvous_addr,
+            rendezvous.router(),
+            crate::http_serve::Timeouts::default(),
+        )
+        .await?;
     }
 
     // Get shared state refs for persistence, rules, and federation tasks
@@ -962,10 +961,8 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     let health_state = Arc::new(crate::health::HealthState::new());
     if let Some(health_port) = config.health_port {
         let health_addr = SocketAddr::new(config.listen.health_host, health_port);
-        let hs = Arc::clone(&health_state);
-        tokio::spawn(async move {
-            crate::health::start_health_server(health_addr, hs).await;
-        });
+        let app = crate::health::health_router(Arc::clone(&health_state));
+        crate::http_serve::spawn("Health", health_addr, app).await?;
     }
 
     // Mark as ready

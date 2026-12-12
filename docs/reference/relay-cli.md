@@ -219,6 +219,8 @@ Requires: `--features metrics`
 | `--health-port` | none | Health check HTTP port (enables `/healthz` and `/readyz` endpoints) |
 | `--health-host` | `127.0.0.1` | Address `/healthz` and `/readyz` listen on. A probe from outside the relay's host or container (a reverse proxy in another container, a Kubernetes kubelet) needs `0.0.0.0`. |
 
+Every HTTP listener of the relay (auth, admin, health, metrics, rendezvous) serves one HTTP/1 request per connection, closes a connection whose request headers have not arrived 10 seconds after it opened, and answers 408 to a request still running after 30 seconds.
+
 ## Shutdown
 
 | Flag | Default | Description |
