@@ -11,6 +11,13 @@ CERT_DIR="${DATA_DIR}/certs"
 COMPOSE_FILE="${CLASP_DIR}/docker-compose.yml"
 CADDY_FILE="${CLASP_DIR}/Caddyfile"
 TOKEN_FILE="${DATA_DIR}/admin.token"
+# Images, pinned. The release that ships this script publishes the relay
+# image with its version; Caddy and DefraDB are pinned by digest.
+RELAY_IMAGE="${CLASP_RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.0.0}"
+CADDY_IMAGE="caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+DEFRA_IMAGE="sourcenetwork/defradb:1.2.0@sha256:41a4a7ceeb025f346480e71f0687c3a1289031e3a8c7a97e06d8b120e03fd3f5"
+# The release tag this script comes from, for the reinstall hint.
+CLASP_REF="v5.0.0"
 # The relay image runs as this user and group (deploy/relay/Dockerfile).
 RELAY_UID=999
 RELAY_GID=999
@@ -93,7 +100,7 @@ fi
 if ! command -v docker &>/dev/null; then
   echo "Error: docker not found."
   echo "Run the bootstrap script first:"
-  echo "  curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/main/deploy/marketplace/digitalocean/bootstrap.sh | bash"
+  echo "  curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/${CLASP_REF}/deploy/marketplace/digitalocean/bootstrap.sh | bash"
   exit 1
 fi
 
@@ -841,7 +848,7 @@ YAML
 if [ "$ENABLE_TLS" = true ]; then
   cat >> "$COMPOSE_FILE" <<YAML
   caddy:
-    image: caddy:2-alpine
+    image: ${CADDY_IMAGE}
     ports:
       - "80:80"
       - "443:443"
@@ -863,7 +870,7 @@ fi
 if [ "$ENABLE_JOURNAL" = true ] && [ "$JOURNAL_BACKEND" = "defra" ]; then
   cat >> "$COMPOSE_FILE" <<YAML
   defra:
-    image: sourcenetwork/defradb:latest
+    image: ${DEFRA_IMAGE}
     command: ["start", "--no-keyring", "--url", "0.0.0.0:9181"]
     volumes:
       - defra-data:/data
@@ -874,7 +881,7 @@ fi
 
 cat >> "$COMPOSE_FILE" <<YAML
   relay:
-    image: ghcr.io/lumencanvas/clasp-relay:latest
+    image: ${RELAY_IMAGE}
 YAML
 
 if [ "$ENABLE_TLS" = true ]; then

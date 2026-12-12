@@ -66,7 +66,7 @@ Override defaults:
 
 ```bash
 packer build \
-  -var "relay_version=4.3.0" \
+  -var "relay_version=5.0.0" \
   -var "region=fra1" \
   template.pkr.hcl
 ```

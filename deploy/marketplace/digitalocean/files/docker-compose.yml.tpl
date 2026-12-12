@@ -4,7 +4,7 @@
 
 services:
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     ports:
       - "80:80"
       - "443:443"
@@ -18,7 +18,7 @@ services:
     restart: unless-stopped
 
   relay:
-    image: ghcr.io/lumencanvas/clasp-relay:latest
+    image: ghcr.io/lumencanvas/clasp-relay:5.0.0
     ports:
       {{MQTT_PORT}}
       {{OSC_PORT}}

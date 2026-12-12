@@ -1,6 +1,6 @@
 services:
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     ports:
       - "80:80"
       - "443:443"
@@ -20,7 +20,9 @@ services:
     restart: unless-stopped
 
   relay:
-    image: ghcr.io/lumencanvas/clasp-relay:latest
+    # Set by the deploy workflow to the digest it built; the default is the
+    # release this file ships with.
+    image: ${RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.0.0}
     ports:
       # MQTT: exposed directly (Caddy doesn't proxy raw TCP). Clients send
       # their token as the password, in the clear: see --allow-plaintext-mqtt

@@ -175,6 +175,40 @@ jobs:
           name: clasp-bridge-windows-installer
           path: apps/bridge/release/*.exe
 
+  relay-image:
+    name: Relay image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from the tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # From this checkout, --locked (root Dockerfile). The marketplace
+      # setup and the droplet compose run this tag.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: relay
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/clasp-relay:${{ steps.version.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/clasp-relay:latest
+
   create-release:
     name: Create Release
     needs: [build-rust, build-electron]

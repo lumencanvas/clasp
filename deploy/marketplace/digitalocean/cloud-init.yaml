@@ -47,26 +47,26 @@ runcmd:
   - systemctl enable docker
 
   # Pull CLASP images
-  - docker pull ghcr.io/lumencanvas/clasp-relay:latest
-  - docker pull caddy:2-alpine
+  - docker pull ghcr.io/lumencanvas/clasp-relay:5.0.0
+  - docker pull caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 
   # Create directories
   - mkdir -p /opt/clasp /var/lib/clasp
 
   # Download clasp-setup script from the repo
-  - curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/main/deploy/marketplace/digitalocean/files/clasp-setup -o /usr/local/bin/clasp-setup
+  - curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/v5.0.0/deploy/marketplace/digitalocean/files/clasp-setup -o /usr/local/bin/clasp-setup
   - chmod +x /usr/local/bin/clasp-setup
 
   # Download templates
-  - curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/main/deploy/marketplace/digitalocean/files/docker-compose.yml.tpl -o /opt/clasp/docker-compose.yml.tpl
-  - curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/main/deploy/marketplace/digitalocean/files/Caddyfile.tpl -o /opt/clasp/Caddyfile.tpl
+  - curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/v5.0.0/deploy/marketplace/digitalocean/files/docker-compose.yml.tpl -o /opt/clasp/docker-compose.yml.tpl
+  - curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/v5.0.0/deploy/marketplace/digitalocean/files/Caddyfile.tpl -o /opt/clasp/Caddyfile.tpl
 
   # Install marketplace metadata
   - mkdir -p /var/lib/digitalocean
-  - curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/main/deploy/marketplace/digitalocean/files/application.info -o /var/lib/digitalocean/application.info
+  - curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/v5.0.0/deploy/marketplace/digitalocean/files/application.info -o /var/lib/digitalocean/application.info
 
   # Install MOTD
-  - curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/main/deploy/marketplace/digitalocean/files/99-one-click -o /etc/update-motd.d/99-one-click
+  - curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/v5.0.0/deploy/marketplace/digitalocean/files/99-one-click -o /etc/update-motd.d/99-one-click
   - chmod +x /etc/update-motd.d/99-one-click
   - chmod -x /etc/update-motd.d/10-help-text 2>/dev/null || true
   - chmod -x /etc/update-motd.d/50-motd-news 2>/dev/null || true

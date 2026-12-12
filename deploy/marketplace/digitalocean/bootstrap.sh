@@ -2,9 +2,12 @@
 set -euo pipefail
 
 # CLASP Relay bootstrap -- run on a fresh Ubuntu 22.04 droplet
-# Usage: curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/main/deploy/marketplace/digitalocean/bootstrap.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/v5.0.0/deploy/marketplace/digitalocean/bootstrap.sh | bash
+#
+# Files come from the same release tag (CLASP_REF), never from a branch.
 
-REPO="https://raw.githubusercontent.com/lumencanvas/clasp/main/deploy/marketplace/digitalocean"
+CLASP_REF="${CLASP_REF:-v5.0.0}"
+REPO="https://raw.githubusercontent.com/lumencanvas/clasp/${CLASP_REF}/deploy/marketplace/digitalocean"
 
 echo "==> Installing Docker"
 apt-get update -qq
@@ -18,8 +21,8 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker-ce docker-ce-cli co
 systemctl enable docker
 
 echo "==> Pulling CLASP images"
-docker pull ghcr.io/lumencanvas/clasp-relay:latest
-docker pull caddy:2-alpine
+docker pull ghcr.io/lumencanvas/clasp-relay:5.0.0
+docker pull caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 
 echo "==> Installing clasp-setup"
 mkdir -p /opt/clasp /var/lib/clasp

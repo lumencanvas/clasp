@@ -26,12 +26,15 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push relay image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: ./deploy/relay
           file: deploy/relay/Dockerfile
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/clasp-relay:latest
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/clasp-relay:latest
+            ghcr.io/${{ github.repository_owner }}/clasp-relay:sha-${{ github.sha }}
 
       - name: Deploy to Droplet
         uses: appleboy/ssh-action@v1
@@ -39,15 +42,19 @@ jobs:
           host: ${{ secrets.DROPLET_IP }}
           username: root
           key: ${{ secrets.DROPLET_SSH_KEY }}
-          envs: GHCR_TOKEN
+          envs: GHCR_TOKEN,RELAY_IMAGE
           script: |
             echo "$GHCR_TOKEN" | docker login ghcr.io -u github-actions --password-stdin
             cd /opt/clasp
             git pull origin main
             cd deploy/droplet
+            # Run the image just built, by digest, not whatever :latest is.
+            sed -i '/^RELAY_IMAGE=/d' .env
+            echo "RELAY_IMAGE=$RELAY_IMAGE" >> .env
             docker compose pull relay
             docker compose up -d
             docker logout ghcr.io
             docker image prune -f
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELAY_IMAGE: ghcr.io/${{ github.repository_owner }}/clasp-relay@${{ steps.build.outputs.digest }}

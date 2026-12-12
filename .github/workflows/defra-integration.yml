@@ -49,8 +49,8 @@ jobs:
       - name: Start DefraDB instances
         run: |
           docker network create defra-net
-          docker run -d --name defra1 --network defra-net -p 9181:9181 sourcenetwork/defradb:latest start --no-keyring --url 0.0.0.0:9181
-          docker run -d --name defra2 --network defra-net -p 9182:9181 sourcenetwork/defradb:latest start --no-keyring --url 0.0.0.0:9181
+          docker run -d --name defra1 --network defra-net -p 9181:9181 sourcenetwork/defradb:1.2.0@sha256:41a4a7ceeb025f346480e71f0687c3a1289031e3a8c7a97e06d8b120e03fd3f5 start --no-keyring --url 0.0.0.0:9181
+          docker run -d --name defra2 --network defra-net -p 9182:9181 sourcenetwork/defradb:1.2.0@sha256:41a4a7ceeb025f346480e71f0687c3a1289031e3a8c7a97e06d8b120e03fd3f5 start --no-keyring --url 0.0.0.0:9181
       - name: Wait for DefraDB to be ready
         run: |
           for i in $(seq 1 30); do
