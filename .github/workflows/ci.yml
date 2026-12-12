@@ -11,6 +11,26 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@eaa34fc5f75c79d98059fe0ff7f05daa4b8d9b3c # cargo-llvm-cov
+        with:
+          tool: cargo-audit
+
+      # Fails on RustSec vulnerabilities in either lockfile; the accepted
+      # ones, each with its reason, are in .cargo/audit.toml.
+      - name: Audit the workspace
+        run: cargo audit
+
+      - name: Audit the relay
+        working-directory: deploy/relay
+        run: cargo audit
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

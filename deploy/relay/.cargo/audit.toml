@@ -1,0 +1,11 @@
+# cargo audit settings. Every ignored advisory says why it does not apply;
+# remove the entry when the dependency moves past it.
+[advisories]
+ignore = [
+    # curve25519-dalek 4 (via ed25519-dalek): the bug is in the AVX-512
+    # backend, which is built only with the nightly `simd` backend. CLASP
+    # builds the default (serial and AVX2) backends.
+    "RUSTSEC-2026-0620",
+]
+# Unmaintained and unsound notices stay warnings; CI fails on
+# vulnerabilities only.
