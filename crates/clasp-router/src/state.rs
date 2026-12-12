@@ -18,6 +18,10 @@ use crate::SessionId;
 
 #[cfg(feature = "journal")]
 mod journal;
+#[cfg(feature = "journal")]
+mod journal_queue;
+#[cfg(feature = "journal")]
+pub use journal_queue::JOURNAL_QUEUE_BYTES;
 
 /// Signal entry with registration time for cleanup
 #[derive(Debug, Clone)]
@@ -83,7 +87,7 @@ pub struct RouterState {
     cluster_origin: parking_lot::RwLock<Option<String>>,
     /// Optional journal for state persistence and replay
     #[cfg(feature = "journal")]
-    journal: Option<Arc<dyn Journal>>,
+    journal: Option<journal_queue::JournalHandle>,
 }
 
 impl RouterState {
@@ -156,13 +160,13 @@ impl RouterState {
     /// Set the journal for state persistence and replay
     #[cfg(feature = "journal")]
     pub fn set_journal(&mut self, journal: Arc<dyn Journal>) {
-        self.journal = Some(journal);
+        self.journal = Some(journal_queue::JournalHandle::new(journal));
     }
 
     /// Get a reference to the journal (if configured)
     #[cfg(feature = "journal")]
     pub fn journal(&self) -> Option<&Arc<dyn Journal>> {
-        self.journal.as_ref()
+        self.journal.as_ref().map(|handle| &handle.journal)
     }
 
     /// Register signals from an ANNOUNCE message, all or none. Returns
@@ -308,7 +312,7 @@ impl RouterState {
             msg.ttl,
         )?;
 
-        // Fire-and-forget journal append
+        // Queue the journal append
         #[cfg(feature = "journal")]
         if let Some(ref journal) = self.journal {
             let entry = JournalEntry::from_set(
@@ -318,10 +322,7 @@ impl RouterState {
                 writer.clone(),
                 clasp_core::time::now(),
             );
-            let journal = Arc::clone(journal);
-            tokio::spawn(async move {
-                let _ = journal.append(entry).await;
-            });
+            journal.push(entry);
         }
 
         Ok(result)
@@ -365,7 +366,7 @@ impl RouterState {
             .apply_remote(address, value, revision, origin, writer, ttl)
     }
 
-    /// Record a PUBLISH event in the journal (fire-and-forget)
+    /// Queue a PUBLISH event for the journal
     #[cfg(feature = "journal")]
     pub fn journal_publish(
         &self,
@@ -382,10 +383,7 @@ impl RouterState {
                 author.to_string(),
                 clasp_core::time::now(),
             );
-            let journal = Arc::clone(journal);
-            tokio::spawn(async move {
-                let _ = journal.append(entry).await;
-            });
+            journal.push(entry);
         }
     }
 

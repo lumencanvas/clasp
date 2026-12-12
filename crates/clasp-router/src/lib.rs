@@ -128,6 +128,8 @@ pub use router::{
     SnapshotFilter, TransportConfig, Visibility, WriteValidator, DEFAULT_TOKEN_RECHECK_INTERVAL,
 };
 pub use session::{Session, SessionId};
+#[cfg(feature = "journal")]
+pub use state::JOURNAL_QUEUE_BYTES;
 pub use state::{RouterState, RouterStateConfig};
 pub use state_backend::{InMemoryStateBackend, StateBackend};
 #[cfg(feature = "defra-state")]

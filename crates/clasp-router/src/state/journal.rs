@@ -16,8 +16,7 @@ impl RouterState {
     /// snapshot params and SET entries applied.
     pub async fn recover_from_journal(&self) -> std::result::Result<usize, String> {
         let journal = self
-            .journal
-            .as_ref()
+            .journal()
             .ok_or_else(|| "No journal configured".to_string())?;
 
         let mut recovered = 0;
@@ -73,11 +72,16 @@ impl RouterState {
         Ok(recovered)
     }
 
+    /// Journal entries dropped because the journal fell more than
+    /// [`JOURNAL_QUEUE_BYTES`](super::JOURNAL_QUEUE_BYTES) behind.
+    pub fn journal_dropped(&self) -> u64 {
+        self.journal.as_ref().map_or(0, |handle| handle.dropped())
+    }
+
     /// Save the current params as the journal's snapshot.
     pub async fn save_snapshot(&self) -> std::result::Result<u64, String> {
         let journal = self
-            .journal
-            .as_ref()
+            .journal()
             .ok_or_else(|| "No journal configured".to_string())?;
 
         let snapshots: Vec<clasp_journal::ParamSnapshot> = self
