@@ -191,11 +191,7 @@ fn test_dm_rejects_non_friends() {
     let state = RouterState::new();
     let val = make_dm_notification("alice");
     let err = validate("/chat/user/bob/dms/dm-room1", &val, "alice", &state).unwrap_err();
-    assert!(
-        err.contains("exists in state"),
-        "expected friendship error, got: {}",
-        err
-    );
+    assert_eq!(err, clasp_relay::app_config::RULE_DENIED);
 }
 
 #[test]
@@ -278,11 +274,7 @@ fn test_dm_to_self_rejected() {
     let state = RouterState::new();
     let val = make_dm_notification("alice");
     let err = validate("/chat/user/alice/dms/dm-room1", &val, "alice", &state).unwrap_err();
-    assert!(
-        err.contains("exists in state"),
-        "DM to self should fail: {}",
-        err
-    );
+    assert_eq!(err, clasp_relay::app_config::RULE_DENIED);
 }
 
 // ===========================================================
@@ -395,7 +387,7 @@ fn test_room_admin_non_creator_rejected() {
     state_set(&state, "/chat/room/r1/meta", make_room_meta("alice"));
     let val = Value::String("admin".to_string());
     let err = validate("/chat/room/r1/admin/bob", &val, "eve", &state).unwrap_err();
-    assert!(err.contains("does not match session identity"));
+    assert_eq!(err, clasp_relay::app_config::RULE_DENIED);
 }
 
 #[test]

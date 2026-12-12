@@ -285,6 +285,18 @@ impl RuleWriteValidator {
     }
 }
 
+/// The error of a write refused because of state the writer may not see.
+/// It is the same whether that state exists or not, and names no address,
+/// so a refused write tells nothing about hidden state.
+pub const RULE_DENIED: &str = "Not allowed by the app's write rules";
+
+/// Refuse on state: log the detail for the operator, tell the client only
+/// [`RULE_DENIED`].
+fn state_denied(detail: std::fmt::Arguments) -> Result<(), String> {
+    tracing::debug!("write rule refused: {}", detail);
+    Err(RULE_DENIED.to_string())
+}
+
 impl WriteValidator for RuleWriteValidator {
     fn validate_write(
         &self,
@@ -414,8 +426,8 @@ fn evaluate_single_check(
                     if field_val == Some(session_id) {
                         Ok(())
                     } else {
-                        Err(format!(
-                            "Field '{}' at '{}' does not match session identity",
+                        state_denied(format_args!(
+                            "field '{}' at '{}' does not match session identity",
                             field, addr
                         ))
                     }
@@ -424,7 +436,7 @@ fn evaluate_single_check(
                     if *allow_if_missing {
                         Ok(()) // initial creation
                     } else {
-                        Err(format!("State not found at '{}'", addr))
+                        state_denied(format_args!("state not found at '{}'", addr))
                     }
                 }
             }
@@ -434,7 +446,7 @@ fn evaluate_single_check(
             let addr = substitute(lookup, captures, session_id);
             match state.get(&addr) {
                 Some(Value::Null) | None => {
-                    Err(format!("State is null or missing at '{}'", addr))
+                    state_denied(format_args!("state is null or missing at '{}'", addr))
                 }
                 Some(_) => Ok(()),
             }
@@ -474,8 +486,8 @@ fn evaluate_single_check(
             if a_ok || b_ok {
                 Ok(())
             } else {
-                Err(format!(
-                    "Neither '{}' nor '{}' exists in state",
+                state_denied(format_args!(
+                    "neither '{}' nor '{}' exists in state",
                     addr_a, addr_b
                 ))
             }

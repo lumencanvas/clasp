@@ -93,6 +93,8 @@ Rules cover SET, PUBLISH, BUNDLE and MQTT publishes. On an authenticated relay, 
 
 Each check is a JSON object with a `type` field that determines the check kind. Below is the complete reference for all 7 check types.
 
+A write refused by a check that looks at state (`state_field_equals_session`, `state_not_null`, `either_state_not_null`) gets the error `Not allowed by the app's write rules`, the same whether the looked-up state exists or not and without the looked-up address, so a refused write does not reveal state the writer cannot read. The relay logs the detail at debug level. Checks on the written value or path report what failed.
+
 ### state_field_equals_session
 
 Look up a value in state by address, extract a named field from the map, and compare it to the session's authenticated subject (user ID).
