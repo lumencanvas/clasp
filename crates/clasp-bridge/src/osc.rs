@@ -159,6 +159,16 @@ impl Bridge for OscBridge {
                     Ok((len, from)) => {
                         debug!("OSC received {} bytes from {}", len, from);
 
+                        // Bundles nested past the limit would overflow
+                        // the decoder's stack.
+                        if !clasp_core::limits::osc_nesting_within(
+                            &buf[..len],
+                            clasp_core::limits::MAX_OSC_BUNDLE_DEPTH,
+                        ) {
+                            debug!("OSC packet from {} nests bundles too deep", from);
+                            continue;
+                        }
+
                         // Parse OSC packet
                         match rosc::decoder::decode_udp(&buf[..len]) {
                             Ok((_, packet)) => {

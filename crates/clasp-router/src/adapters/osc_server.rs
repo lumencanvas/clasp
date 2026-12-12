@@ -222,7 +222,10 @@ impl OscServerAdapter {
                 Ok((len, peer_addr)) => {
                     let data = &buf[..len];
 
-                    if !packet::nesting_within(data, packet::MAX_BUNDLE_DEPTH) {
+                    if !clasp_core::limits::osc_nesting_within(
+                        data,
+                        clasp_core::limits::MAX_OSC_BUNDLE_DEPTH,
+                    ) {
                         debug!("OSC packet from {} nests bundles too deep", peer_addr);
                         continue;
                     }
@@ -669,8 +672,6 @@ fn clasp_to_osc(msg: &Message) -> Option<Vec<u8>> {
 
     rosc::encoder::encode(&OscPacket::Message(msg)).ok()
 }
-
-mod packet;
 
 #[cfg(test)]
 mod tests;

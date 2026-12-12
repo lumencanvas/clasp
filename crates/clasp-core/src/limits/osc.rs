@@ -1,12 +1,13 @@
-//! Checks on a raw OSC datagram before it is decoded.
+//! A check on a raw OSC datagram before it is decoded.
 //!
-//! The decoder recurses once per nested bundle with no limit: a 64 KB
+//! rosc's decoder recurses once per nested bundle with no limit: a 64 KB
 //! datagram holds about 3000 levels, which overflows a worker thread's
-//! stack and aborts the process. The nesting is counted here first, on
-//! the bytes, to a small fixed depth.
+//! stack and aborts the process. Anything that decodes OSC from the
+//! network (the router's OSC server, the OSC bridge) counts the nesting
+//! first, on the bytes, with [`osc_nesting_within`].
 
 /// Deepest bundle nesting accepted. Real OSC senders nest a level or two.
-pub(super) const MAX_BUNDLE_DEPTH: usize = 8;
+pub const MAX_OSC_BUNDLE_DEPTH: usize = 8;
 
 const BUNDLE_TAG: &[u8] = b"#bundle\0";
 /// The tag and its 8-byte time tag.
@@ -14,7 +15,7 @@ const BUNDLE_HEADER: usize = 16;
 
 /// Whether the bundles in `data` nest at most `max` deep. Malformed sizes
 /// are left for the decoder to reject.
-pub(super) fn nesting_within(data: &[u8], max: usize) -> bool {
+pub fn osc_nesting_within(data: &[u8], max: usize) -> bool {
     if !data.starts_with(BUNDLE_TAG) {
         return true;
     }
@@ -28,7 +29,7 @@ pub(super) fn nesting_within(data: &[u8], max: usize) -> bool {
         let Some(element) = rest.get(..size) else {
             return true;
         };
-        if !nesting_within(element, max - 1) {
+        if !osc_nesting_within(element, max - 1) {
             return false;
         }
         rest = &rest[size..];
@@ -54,25 +55,28 @@ mod tests {
 
     #[test]
     fn nesting_is_counted_to_the_limit() {
-        assert!(nesting_within(&nested(0), MAX_BUNDLE_DEPTH));
-        assert!(nesting_within(&nested(MAX_BUNDLE_DEPTH), MAX_BUNDLE_DEPTH));
-        assert!(!nesting_within(
-            &nested(MAX_BUNDLE_DEPTH + 1),
-            MAX_BUNDLE_DEPTH
+        assert!(osc_nesting_within(&nested(0), MAX_OSC_BUNDLE_DEPTH));
+        assert!(osc_nesting_within(
+            &nested(MAX_OSC_BUNDLE_DEPTH),
+            MAX_OSC_BUNDLE_DEPTH
+        ));
+        assert!(!osc_nesting_within(
+            &nested(MAX_OSC_BUNDLE_DEPTH + 1),
+            MAX_OSC_BUNDLE_DEPTH
         ));
         // What one Linux datagram holds, without deep recursion here.
-        assert!(!nesting_within(&nested(3000), MAX_BUNDLE_DEPTH));
+        assert!(!osc_nesting_within(&nested(3000), MAX_OSC_BUNDLE_DEPTH));
     }
 
     #[test]
     fn a_deep_element_after_shallow_ones_is_found() {
         let mut bundle = BUNDLE_TAG.to_vec();
         bundle.extend_from_slice(&[0; 8]);
-        for element in [nested(0), nested(1), nested(MAX_BUNDLE_DEPTH)] {
+        for element in [nested(0), nested(1), nested(MAX_OSC_BUNDLE_DEPTH)] {
             bundle.extend_from_slice(&(element.len() as u32).to_be_bytes());
             bundle.extend_from_slice(&element);
         }
-        assert!(!nesting_within(&bundle, MAX_BUNDLE_DEPTH));
+        assert!(!osc_nesting_within(&bundle, MAX_OSC_BUNDLE_DEPTH));
     }
 
     #[test]
@@ -80,7 +84,7 @@ mod tests {
         let mut bundle = BUNDLE_TAG.to_vec();
         bundle.extend_from_slice(&[0; 8]);
         bundle.extend_from_slice(&u32::MAX.to_be_bytes());
-        assert!(nesting_within(&bundle, MAX_BUNDLE_DEPTH));
-        assert!(nesting_within(b"#bundle\0", MAX_BUNDLE_DEPTH));
+        assert!(osc_nesting_within(&bundle, MAX_OSC_BUNDLE_DEPTH));
+        assert!(osc_nesting_within(b"#bundle\0", MAX_OSC_BUNDLE_DEPTH));
     }
 }

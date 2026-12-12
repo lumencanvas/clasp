@@ -15,6 +15,9 @@
 
 use crate::{Error, Message, Result};
 
+mod osc;
+pub use osc::{osc_nesting_within, MAX_OSC_BUNDLE_DEPTH};
+
 /// Longest address or pattern, in bytes.
 pub const MAX_ADDRESS_BYTES: usize = 1024;
 
