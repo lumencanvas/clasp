@@ -52,3 +52,29 @@ impl TokenValidator for SharedValidator {
         self
     }
 }
+
+/// Drop the tokens that have expired, so an auth port that issues a token
+/// per login does not grow without bound. Returns how many went.
+pub fn prune_expired(validator: &CpskValidator) -> usize {
+    validator
+        .list_tokens()
+        .into_iter()
+        .filter(|token| matches!(validator.validate(token), ValidationResult::Expired))
+        .filter(|token| validator.revoke(token))
+        .count()
+}
+
+/// Run [`prune_expired`] every `every` until the runtime stops.
+pub fn spawn_pruner(validator: Arc<CpskValidator>, every: std::time::Duration) {
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(every);
+        ticks.tick().await;
+        loop {
+            ticks.tick().await;
+            let pruned = prune_expired(&validator);
+            if pruned > 0 {
+                tracing::debug!("Pruned {} expired CPSK token(s)", pruned);
+            }
+        }
+    });
+}

@@ -483,6 +483,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
 
         let mut chain = ValidatorChain::new();
         chain.add(SharedValidator(Arc::clone(&cpsk_validator)));
+        crate::cpsk::spawn_pruner(Arc::clone(&cpsk_validator), Duration::from_secs(60));
 
         // Signed tokens: issued by this pod's auth endpoints and accepted by
         // every pod that has the key.

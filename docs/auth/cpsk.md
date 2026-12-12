@@ -116,6 +116,27 @@ The relay chooses every guest id. To come back as the same guest, send `user_id`
 
 A guest token gets the same scope templates as a registered user, with `{userId}` set to the guest's id. There is no separate guest scope set; `--no-guest` turns the endpoint off (and `--no-register` the register endpoint). To limit what guests can reach, write the scope templates around `{userId}` so each identity only reaches its own paths.
 
+## Logout and Revoke
+
+A client ends its own token early:
+
+```bash
+curl -X POST http://localhost:7350/auth/logout -H 'Authorization: Bearer cpsk_...'
+# {"revoked": 1}
+```
+
+An admin token (`admin:/**`, such as the `--admin-token` one) revokes every token of a user:
+
+```bash
+curl -X POST http://localhost:7350/auth/revoke \
+  -H 'Authorization: Bearer <admin token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"subject": "u-1733400000000-a1b2c3d4"}'
+# {"revoked": 2}
+```
+
+Both act on the CPSK tokens this relay holds. A session connected with a revoked token is closed at the next token recheck (`--token-recheck`). A signed `rtk_` token cannot be revoked; it lasts until it expires, so keep `--token-ttl` short with `--token-signing-key`. Expired CPSK tokens are dropped from memory every minute.
+
 ## Connecting with a Token
 
 Pass the token when building a CLASP client connection.
