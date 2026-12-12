@@ -13,7 +13,7 @@ default = ["websocket", "tcp", "udp", "quic"]
 full = ["websocket", "tcp", "udp", "quic", "serial", "ble", "webrtc"]
 
 # WebSocket - native uses tokio-tungstenite, WASM uses web-sys
-websocket = ["tokio-tungstenite", "futures-util", "url"]
+websocket = ["tokio-tungstenite", "futures-util", "url", "socket2"]
 wasm-websocket = ["wasm-bindgen", "wasm-bindgen-futures", "web-sys", "js-sys"]
 
 # Native-only transports (not available in WASM)

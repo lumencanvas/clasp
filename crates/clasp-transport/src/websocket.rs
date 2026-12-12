@@ -1,5 +1,7 @@
 //! WebSocket transport implementation
 
+mod accept;
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
@@ -7,19 +9,11 @@ use parking_lot::Mutex;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
-use tokio::io::AsyncWriteExt;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::{
     connect_async_with_config,
-    tungstenite::{
-        handshake::{
-            client::generate_key,
-            server::{Request as HsRequest, Response as HsResponse},
-        },
-        http::Request,
-        protocol::Message as WsMessage,
-    },
+    tungstenite::{handshake::client::generate_key, http::Request, protocol::Message as WsMessage},
 };
 use tracing::{debug, error, info, warn};
 
@@ -71,6 +65,13 @@ pub struct WebSocketConfig {
     pub ping_interval: u64,
     /// Channel buffer size for send/receive queues
     pub channel_buffer_size: usize,
+    /// Server: how long a connection has to complete its WebSocket upgrade
+    /// (including the time it takes to send the request) before it is
+    /// closed.
+    pub handshake_timeout: Duration,
+    /// Server: most WebSocket upgrades in progress at once. Connections
+    /// beyond it wait in the listen backlog.
+    pub max_pending_handshakes: usize,
 }
 
 impl Default for WebSocketConfig {
@@ -81,6 +82,8 @@ impl Default for WebSocketConfig {
             max_frame_size: DEFAULT_MAX_FRAME_SIZE,
             ping_interval: 30,
             channel_buffer_size: DEFAULT_CHANNEL_BUFFER_SIZE,
+            handshake_timeout: Duration::from_secs(10),
+            max_pending_handshakes: 1024,
         }
     }
 }
@@ -470,23 +473,28 @@ impl Transport for WebSocketTransport {
     }
 }
 
-/// WebSocket server
+/// WebSocket server. Accepting and the WebSocket handshakes run in their
+/// own tasks (see `accept`), started by the first call to
+/// [`TransportServer::accept`], with the config set by then.
 pub struct WebSocketServer {
-    listener: tokio::net::TcpListener,
+    listener: Option<tokio::net::TcpListener>,
+    local: SocketAddr,
     config: WebSocketConfig,
+    acceptor: Option<accept::Acceptor>,
 }
 
 impl WebSocketServer {
     pub async fn bind(addr: &str) -> Result<Self> {
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .map_err(|e| TransportError::ConnectionFailed(e.to_string()))?;
+        let listener = accept::bind(addr).await?;
+        let local = listener.local_addr().map_err(TransportError::Io)?;
 
         info!("WebSocket server listening on {}", addr);
 
         Ok(Self {
-            listener,
+            listener: Some(listener),
+            local,
             config: WebSocketConfig::default(),
+            acceptor: None,
         })
     }
 
@@ -501,194 +509,103 @@ impl TransportServer for WebSocketServer {
     type Sender = WebSocketSender;
     type Receiver = WebSocketReceiver;
 
-    // The tungstenite handshake callback returns a Result whose Err variant
-    // (an HTTP error response) is large; this is tungstenite's API shape, not
-    // ours.
-    #[allow(clippy::result_large_err)]
     async fn accept(&mut self) -> Result<(Self::Sender, Self::Receiver, SocketAddr)> {
-        let (stream, addr) = loop {
-            let (mut stream, addr) = self
-                .listener
-                .accept()
-                .await
-                .map_err(|e| TransportError::ConnectionFailed(e.to_string()))?;
-
-            // Peek at incoming bytes to detect plain HTTP requests.
-            // Load balancers, health checkers, and platform routers may probe
-            // the WS port with plain HTTP — not a WebSocket upgrade. Without
-            // this intercept, tungstenite rejects them as bad handshakes.
-            //
-            // Use a 4 KiB buffer so that the Upgrade header is visible even
-            // when reverse proxies (e.g. Caddy) forward many browser headers.
-            let mut peek_buf = [0u8; 4096];
-            match stream.peek(&mut peek_buf).await {
-                Ok(n) if n > 0 => {
-                    if let Ok(text) = std::str::from_utf8(&peek_buf[..n]) {
-                        let lower = text.to_ascii_lowercase();
-                        // Only non-GET methods are definitely not WebSocket.
-                        // GET requests without "upgrade: websocket" are plain
-                        // HTTP only if the header block is complete (contains
-                        // the blank line terminator "\r\n\r\n").  If the peek
-                        // didn't capture the full headers we must assume it
-                        // could still be a WebSocket upgrade and let
-                        // tungstenite handle it.
-                        let is_definitely_not_ws = if text.starts_with("HEAD ")
-                            || text.starts_with("POST ")
-                            || text.starts_with("OPTIONS ")
-                        {
-                            true
-                        } else if text.starts_with("GET ") {
-                            let has_upgrade = lower.contains("upgrade: websocket");
-                            let headers_complete = lower.contains("\r\n\r\n");
-                            !has_upgrade && headers_complete
-                        } else {
-                            false
-                        };
-
-                        if is_definitely_not_ws {
-                            info!("Plain HTTP probe from {}, responding 200", addr);
-                            let resp = "HTTP/1.1 200 OK\r\n\
-                                        Content-Type: text/plain\r\n\
-                                        Content-Length: 3\r\n\
-                                        Connection: close\r\n\r\nok\n";
-                            let _ = stream.try_write(resp.as_bytes());
-                            let _ = stream.shutdown().await;
-                            continue;
-                        }
-                    }
-                }
-                Ok(_) => {
-                    // Empty peek — TCP probe, just close
-                    info!("Empty TCP probe from {}", addr);
-                    let _ = stream.shutdown().await;
-                    continue;
-                }
-                Err(e) => {
-                    warn!("Peek error from {}: {}", addr, e);
-                    let _ = stream.shutdown().await;
-                    continue;
-                }
-            }
-
-            break (stream, addr);
-        };
-
-        debug!("Accepted TCP connection from {}", addr);
-
-        // Disable Nagle so small signal messages are not delayed waiting to
-        // coalesce. CLASP is latency-sensitive and does its own batching.
-        if let Err(e) = stream.set_nodelay(true) {
-            warn!("Failed to set TCP_NODELAY on {}: {}", addr, e);
+        if self.acceptor.is_none() {
+            let listener = self.listener.take().ok_or_else(|| {
+                TransportError::ConnectionFailed("WebSocket listener is gone".to_string())
+            })?;
+            self.acceptor = Some(accept::Acceptor::start(listener, self.config.clone()));
         }
-
-        // Upgrade to WebSocket with subprotocol negotiation, enforcing the
-        // configured message and frame size limits.
-        let subprotocol = self.config.subprotocol.clone();
-        let ws_config = tungstenite_config(&self.config);
-        let ws_stream = tokio_tungstenite::accept_hdr_async_with_config(
-            stream,
-            |req: &HsRequest, mut response: HsResponse| {
-                // Check if client requested our subprotocol
-                if let Some(protocols) = req.headers().get("Sec-WebSocket-Protocol") {
-                    if let Ok(protocols_str) = protocols.to_str() {
-                        // Client may request multiple protocols, comma-separated
-                        let requested: Vec<&str> =
-                            protocols_str.split(',').map(|s| s.trim()).collect();
-                        if requested.contains(&subprotocol.as_str()) {
-                            // Add our subprotocol to the response
-                            response
-                                .headers_mut()
-                                .insert("Sec-WebSocket-Protocol", subprotocol.parse().unwrap());
-                        }
-                    }
-                }
-                Ok(response)
-            },
-            Some(ws_config),
-        )
-        .await
-        .map_err(|e| TransportError::ConnectionFailed(e.to_string()))?;
-
-        info!("WebSocket client connected from {}", addr);
-
-        // Split the stream
-        let (write, read) = ws_stream.split();
-
-        // Inbound event channel; the outbound side uses the policy queue below.
-        let buffer_size = self.config.channel_buffer_size;
-        let (event_tx, event_rx) = mpsc::channel::<TransportEvent>(buffer_size);
-
-        let connected = Arc::new(Mutex::new(true));
-        let connected_read = connected.clone();
-
-        // Outbound: policy queue drained by a writer task (one flush per wake).
-        let received = Arc::new(Mutex::new(Instant::now()));
-        let received_read = Arc::clone(&received);
-        let sender = spawn_writer(write, buffer_size, connected, received);
-
-        // Spawn reader task
-        let event_tx_clone = event_tx.clone();
-        tokio::spawn(async move {
-            let mut read = read;
-
-            let _ = event_tx_clone.send(TransportEvent::Connected).await;
-
-            while let Some(result) = read.next().await {
-                match result {
-                    Ok(msg) => {
-                        // Any frame shows the peer is there. A pong never
-                        // reaches the receiver, so this is how a reply to
-                        // send_keepalive is seen.
-                        *received_read.lock() = Instant::now();
-                        match msg {
-                            WsMessage::Binary(data) => {
-                                let _ = event_tx_clone
-                                    .send(TransportEvent::Data(Bytes::from(data)))
-                                    .await;
-                            }
-                            WsMessage::Close(frame) => {
-                                let reason = frame.map(|f| f.reason.to_string());
-                                let _ = event_tx_clone
-                                    .send(TransportEvent::Disconnected { reason })
-                                    .await;
-                                break;
-                            }
-                            WsMessage::Ping(_) | WsMessage::Pong(_) => {
-                                // tungstenite auto-responds to Ping with Pong
-                            }
-                            WsMessage::Text(_) => {
-                                debug!("Ignoring unexpected text WebSocket frame");
-                            }
-                            _ => {}
-                        }
-                    }
-                    Err(e) => {
-                        let _ = event_tx_clone
-                            .send(TransportEvent::Disconnected {
-                                reason: Some(e.to_string()),
-                            })
-                            .await;
-                        break;
-                    }
-                }
-            }
-
-            *connected_read.lock() = false;
-        });
-
-        let receiver = WebSocketReceiver { rx: event_rx };
-
-        Ok((sender, receiver, addr))
+        let acceptor = self.acceptor.as_mut().expect("started above");
+        acceptor.ready.recv().await.ok_or_else(|| {
+            TransportError::ConnectionFailed("WebSocket accept task ended".to_string())
+        })
     }
 
     fn local_addr(&self) -> Result<SocketAddr> {
-        self.listener.local_addr().map_err(TransportError::Io)
+        Ok(self.local)
     }
 
     async fn close(&self) -> Result<()> {
-        // TCP listener doesn't need explicit close
+        // The listener closes when the server is dropped.
         Ok(())
     }
+}
+
+/// Sender and receiver for a connection the server has upgraded.
+fn server_connection<S>(
+    ws_stream: tokio_tungstenite::WebSocketStream<S>,
+    config: &WebSocketConfig,
+) -> (WebSocketSender, WebSocketReceiver)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    // Split the stream
+    let (write, read) = ws_stream.split();
+
+    // Inbound event channel; the outbound side uses the policy queue below.
+    let buffer_size = config.channel_buffer_size;
+    let (event_tx, event_rx) = mpsc::channel::<TransportEvent>(buffer_size);
+
+    let connected = Arc::new(Mutex::new(true));
+    let connected_read = connected.clone();
+
+    // Outbound: policy queue drained by a writer task (one flush per wake).
+    let received = Arc::new(Mutex::new(Instant::now()));
+    let received_read = Arc::clone(&received);
+    let sender = spawn_writer(write, buffer_size, connected, received);
+
+    // Spawn reader task
+    let event_tx_clone = event_tx.clone();
+    tokio::spawn(async move {
+        let mut read = read;
+
+        let _ = event_tx_clone.send(TransportEvent::Connected).await;
+
+        while let Some(result) = read.next().await {
+            match result {
+                Ok(msg) => {
+                    // Any frame shows the peer is there. A pong never
+                    // reaches the receiver, so this is how a reply to
+                    // send_keepalive is seen.
+                    *received_read.lock() = Instant::now();
+                    match msg {
+                        WsMessage::Binary(data) => {
+                            let _ = event_tx_clone
+                                .send(TransportEvent::Data(Bytes::from(data)))
+                                .await;
+                        }
+                        WsMessage::Close(frame) => {
+                            let reason = frame.map(|f| f.reason.to_string());
+                            let _ = event_tx_clone
+                                .send(TransportEvent::Disconnected { reason })
+                                .await;
+                            break;
+                        }
+                        WsMessage::Ping(_) | WsMessage::Pong(_) => {
+                            // tungstenite auto-responds to Ping with Pong
+                        }
+                        WsMessage::Text(_) => {
+                            debug!("Ignoring unexpected text WebSocket frame");
+                        }
+                        _ => {}
+                    }
+                }
+                Err(e) => {
+                    let _ = event_tx_clone
+                        .send(TransportEvent::Disconnected {
+                            reason: Some(e.to_string()),
+                        })
+                        .await;
+                    break;
+                }
+            }
+        }
+
+        *connected_read.lock() = false;
+    });
+
+    (sender, WebSocketReceiver { rx: event_rx })
 }
 
 #[cfg(test)]
