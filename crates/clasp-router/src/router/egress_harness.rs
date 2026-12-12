@@ -234,11 +234,9 @@ impl OraclePeer {
             violations: Arc::clone(violations),
         };
         *router.running.write() = true;
-        router.handle_connection(
-            Arc::new(sender),
-            ScriptedReceiver(rx),
-            "127.0.0.1:1".parse().unwrap(),
-        );
+        let addr = "127.0.0.1:1".parse().unwrap();
+        let slot = router.connection_slot(addr).expect("under max_sessions");
+        router.handle_connection(Arc::new(sender), ScriptedReceiver(rx), addr, slot);
         let mut peer = Self {
             inbound,
             sent,

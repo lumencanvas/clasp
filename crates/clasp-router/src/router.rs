@@ -451,6 +451,8 @@ pub struct Router {
     /// Start-once guard and live count for the background maintenance tasks,
     /// shared across `clone_internal`.
     background: Arc<BackgroundTasks>,
+    /// Connections under the `max_sessions` cap, shared across clones.
+    connection_slots: Arc<connection_slots::ConnectionSlots>,
     /// Rules engine for server-side automation
     #[cfg(feature = "rules")]
     rules_engine: Option<Arc<parking_lot::Mutex<RulesEngine>>>,
@@ -496,6 +498,7 @@ impl Router {
             event_log: None,
             token_recheck: DEFAULT_TOKEN_RECHECK_INTERVAL,
             background: Arc::new(BackgroundTasks::default()),
+            connection_slots: Arc::default(),
             #[cfg(feature = "rules")]
             rules_engine: None,
         }
@@ -891,21 +894,15 @@ impl Router {
                 },
             };
 
-            // Enforce max_sessions limit
-            let current_sessions = self.sessions.len();
-            if self.config.max_sessions > 0 && current_sessions >= self.config.max_sessions {
-                warn!(
-                    "Rejecting connection from {}: max sessions reached ({}/{})",
-                    addr, current_sessions, self.config.max_sessions
-                );
-                // Connection will be closed when sender/receiver are dropped
+            // Enforce max_sessions; dropping sender and receiver closes it.
+            let Some(slot) = self.connection_slot(addr) else {
                 continue;
-            }
+            };
 
             info!("New connection from {}", addr);
             #[cfg(feature = "metrics")]
             metrics::gauge!("clasp_sessions_active").increment(1.0);
-            self.handle_connection(Arc::new(sender), receiver, addr);
+            self.handle_connection(Arc::new(sender), receiver, addr, slot);
         }
 
         Ok(())
@@ -1730,6 +1727,7 @@ impl Router {
             event_log: self.event_log.clone(),
             token_recheck: self.token_recheck,
             background: Arc::clone(&self.background),
+            connection_slots: Arc::clone(&self.connection_slots),
             #[cfg(feature = "rules")]
             rules_engine: self.rules_engine.clone(),
         }
@@ -1749,6 +1747,7 @@ impl Router {
         sender: Arc<dyn TransportSender>,
         mut receiver: impl TransportReceiver + 'static,
         addr: SocketAddr,
+        slot: connection_slots::ConnectionSlot,
     ) {
         let sessions = Arc::clone(&self.sessions);
         let subscriptions = Arc::clone(&self.subscriptions);
@@ -1775,6 +1774,7 @@ impl Router {
 
         tokio::spawn(
             async move {
+                let _slot = slot;
                 let mut session: Option<Arc<Session>> = None;
                 let mut handshake_complete = false;
 
@@ -2580,6 +2580,8 @@ pub(crate) fn federation_pattern_covered_by(request: &str, declared: &str) -> bo
     request == declared
         || clasp_core::address::Pattern::compile(declared).is_ok_and(|ns| ns.covers(request))
 }
+
+mod connection_slots;
 
 #[cfg(all(test, feature = "federation"))]
 mod federation_tests;

@@ -24,7 +24,7 @@ clasp-relay [OPTIONS]
 | `--host` | `0.0.0.0` | Listen host address |
 | `-n`, `--name` | `CLASP Relay` | Server name (shown in WELCOME message) |
 | `-v`, `--verbose` | off | Enable verbose logging |
-| `--max-sessions` | `1000` | Maximum concurrent clients (0 = unlimited) |
+| `--max-sessions` | `1000` | Maximum concurrent clients (0 = unlimited). A WebSocket or QUIC connection counts from accept to close, its handshake included; MQTT and OSC sessions count too |
 | `--max-subscriptions` | `1000` | Maximum subscriptions per client (0 = unlimited). Past it, SUBSCRIBE gets ERROR 429 |
 | `--rate-limit` | `1000` | Operations per second a client may send on average (0 = no limit), with or without auth. A BUNDLE counts each message it carries; MQTT and OSC clients are held to it too. Past it, messages are dropped and the client gets one ERROR 429 (an MQTT PUBLISH is acknowledged and dropped, a SUBSCRIBE fails) |
 | `--rate-burst` | `0` | Operations a client may send at once above `--rate-limit`. `0` means twice the rate |

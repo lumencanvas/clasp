@@ -2,7 +2,8 @@
 //! for the client to open the CLASP stream, runs in its own task under a
 //! deadline, at most `max_pending_handshakes` at once, so a client that
 //! stalls holds up no one else. `max_sessions` is enforced as on other
-//! transports.
+//! transports: a connection takes its slot before the handshake and holds
+//! it until it closes.
 
 use super::*;
 use clasp_transport::quic::QuicIncoming;
@@ -12,7 +13,12 @@ use tokio::sync::{mpsc, Semaphore};
 /// Established connections waiting for the accept loop.
 const READY_QUEUE: usize = 64;
 
-type Ready = (QuicSender, clasp_transport::QuicReceiver, SocketAddr);
+type Ready = (
+    QuicSender,
+    clasp_transport::QuicReceiver,
+    SocketAddr,
+    super::connection_slots::ConnectionSlot,
+);
 
 impl Router {
     /// Serve using a QuicTransport server.
@@ -40,13 +46,9 @@ impl Router {
                     info!("Router shutting down, no longer accepting QUIC connections");
                     break;
                 }
-                Some((sender, receiver, addr)) = ready_rx.recv() => {
-                    if self.at_session_limit(addr) {
-                        // Dropping the sender and receiver closes the stream.
-                        continue;
-                    }
+                Some((sender, receiver, addr, slot)) = ready_rx.recv() => {
                     info!("QUIC connection from {}", addr);
-                    self.handle_connection(Arc::new(sender), receiver, addr);
+                    self.handle_connection(Arc::new(sender), receiver, addr, slot);
                 }
                 incoming = server.incoming() => match incoming {
                     Ok(incoming) => {
@@ -62,18 +64,6 @@ impl Router {
         Ok(())
     }
 
-    fn at_session_limit(&self, addr: SocketAddr) -> bool {
-        let current = self.sessions.len();
-        let full = self.config.max_sessions > 0 && current >= self.config.max_sessions;
-        if full {
-            warn!(
-                "Rejecting QUIC connection from {}: max sessions reached ({}/{})",
-                addr, current, self.config.max_sessions
-            );
-        }
-        full
-    }
-
     /// Run the handshake and wait for the CLASP stream in a task of its own.
     fn start_handshake(
         &self,
@@ -83,10 +73,10 @@ impl Router {
         deadline: Duration,
     ) {
         let addr = incoming.remote_address();
-        if self.at_session_limit(addr) {
+        let Some(session_slot) = self.connection_slot(addr) else {
             incoming.refuse();
             return;
-        }
+        };
         let Ok(slot) = Arc::clone(slots).try_acquire_owned() else {
             warn!(
                 "Refusing QUIC connection from {}: too many handshakes",
@@ -106,7 +96,7 @@ impl Router {
             .await;
             match established {
                 Ok(Ok((sender, receiver))) => {
-                    let _ = ready.send((sender, receiver, addr)).await;
+                    let _ = ready.send((sender, receiver, addr, session_slot)).await;
                 }
                 Ok(Err(e)) => debug!("QUIC connection from {} failed: {}", addr, e),
                 Err(_) => debug!(
