@@ -107,6 +107,14 @@ What it does not cover:
 - A fetched value's TTL starts again on the pod that fetched it.
 - A pod that is down or unreachable when the request goes out contributes nothing. A value only it held arrives with the next write.
 
+## NATS outages
+
+A pod never makes its clients wait for NATS. Publishes queue for the NATS connection; while NATS is slow or away, up to 8 MiB of them wait, and past that they are dropped (counted by the bus) rather than holding up the client. Bus subscribe and unsubscribe calls also run on their own task, so SUBSCRIBE, UNSUBSCRIBE and disconnects complete at once.
+
+When the connection comes back, the pod subscribes every subject it holds again and fetches their values from the other pods, as it does for a new subject, since writes published during the outage never reached it. Events published during the outage are lost unless their addresses are logged with `--replay-pattern`.
+
+At startup the relay waits up to 60 seconds for NATS. `--nats-url` takes several servers separated by commas; the client connects to one and fails over to the others.
+
 ## Presence and direct messages
 
 With `--redis-url`, each pod records which of its sessions are connected to it, refreshes them every `--presence-heartbeat` seconds in one batch, and leaves them to expire after `--presence-ttl` seconds. Writes are fenced: a pod only refreshes or removes entries it still owns, so a stale pod cannot erase a newer owner. If the store reports that another pod owns one of this pod's sessions, the local session is closed.

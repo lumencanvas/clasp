@@ -114,7 +114,7 @@ Requires: `--features nats` for the `--nats-*` flags. `--pod-id` works in every 
 | Flag | Env | Default | Description |
 |------|-----|---------|-------------|
 | `--pod-id` | `POD_ID` | generated | Name of this relay process in a cluster. A random 8 character boot suffix is always appended (`relay-0` runs as `relay-0-3fa9c1d2`), so a restarted pod never reuses the id of its previous incarnation. Peers key signal-bus loop prevention and duplicate suppression on the pod id, and presence fencing keys session ownership on it; a reused id would make them mistake the new process for the old one and drop its signals. Without the flag the id is `relay-<16 random hex characters>`. |
-| `--nats-url` | `NATS_URL` | none | NATS server URL, for example `nats://nats:4222`. Enables the cross-pod signal bus. The relay exits at startup if it cannot connect. |
+| `--nats-url` | `NATS_URL` | none | NATS server URL, for example `nats://nats:4222`, or several separated by commas (`nats://n1:4222,nats://n2:4222`). Enables the cross-pod signal bus. At startup the relay keeps trying for 60 seconds, then exits if it cannot connect. |
 | `--nats-user` | `NATS_USER` | none | NATS username. Requires `--nats-password`. |
 | `--nats-password` | `NATS_PASSWORD` | none | NATS password. Requires `--nats-user`. |
 | `--nats-token` | `NATS_TOKEN` | none | NATS auth token. |

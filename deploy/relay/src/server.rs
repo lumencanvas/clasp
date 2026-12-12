@@ -1,6 +1,6 @@
 //! Server orchestration: router setup, transport configuration, and main run loop.
 
-use crate::config::{boot_pod_id, RelayConfig};
+use crate::config::{boot_pod_id, redact_url, RelayConfig};
 use crate::cpsk::{write_secret_file, SharedValidator};
 
 use anyhow::{Context, Result};
@@ -165,15 +165,13 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     if let Some(ref nats_url) = config.nats_url {
         #[cfg(feature = "nats")]
         {
-            let options = nats_connect_options(&config, &pod_id).await?;
-            let (bus, inbound) = clasp_bus::NatsSignalBus::connect_with_options(
+            let (bus, inbound) = crate::nats_connect::connect(
+                &config,
                 nats_url,
-                pod_id.clone(),
-                options,
-                clasp_bus::NatsSignalBus::DEFAULT_INBOUND_CAPACITY,
+                &pod_id,
+                crate::nats_connect::FIRST_CONNECT_WAIT,
             )
-            .await
-            .with_context(|| format!("Failed to connect to NATS at {}", redact_url(nats_url)))?;
+            .await?;
             let bus = Arc::new(bus);
             router = router.with_signal_bus(Arc::clone(&bus) as Arc<dyn clasp_router::SignalBus>, inbound);
             nats_bus = Some(bus);
@@ -1070,23 +1068,6 @@ async fn wait_for_drain(open_sessions: impl Fn() -> usize, timeout: Duration) ->
     }
 }
 
-/// Remove the userinfo part (`user:password@`) of a URL so it can be logged.
-fn redact_url(url: &str) -> String {
-    let (scheme, rest) = match url.split_once("://") {
-        Some((scheme, rest)) => (Some(scheme), rest),
-        None => (None, url),
-    };
-    let authority_end = rest.find('/').unwrap_or(rest.len());
-    let rest = match rest[..authority_end].rfind('@') {
-        Some(at) => format!("***@{}", &rest[at + 1..]),
-        None => rest.to_string(),
-    };
-    match scheme {
-        Some(scheme) => format!("{}://{}", scheme, rest),
-        None => rest,
-    }
-}
-
 /// Name of the NATS auth method in use, for the startup banner.
 fn nats_auth_label(config: &RelayConfig) -> &'static str {
     let url_auth = config
@@ -1116,51 +1097,6 @@ fn nats_auth_label(config: &RelayConfig) -> &'static str {
         (_, true) => "none, TLS required",
         (auth, false) => auth,
     }
-}
-
-/// Build the NATS client options from the `--nats-*` flags. The connection is
-/// named after the pod id so it can be told apart in NATS monitoring.
-#[cfg(feature = "nats")]
-async fn nats_connect_options(
-    config: &RelayConfig,
-    pod_id: &str,
-) -> Result<clasp_bus::async_nats::ConnectOptions> {
-    let mut options = clasp_bus::async_nats::ConnectOptions::new().name(pod_id);
-
-    // The NATS client ignores credentials written into the URL, so they are
-    // passed on here. Validation has already refused them next to a flag.
-    let url_credentials = config
-        .nats_url
-        .as_deref()
-        .and_then(crate::config::nats_url_credentials);
-
-    if let Some((user, password)) = url_credentials {
-        options = match password {
-            Some(password) => options.user_and_password(user, password),
-            None => options.token(user),
-        };
-    } else if let (Some(user), Some(password)) = (&config.nats_user, &config.nats_password) {
-        options = options.user_and_password(user.clone(), password.clone());
-    } else if let Some(ref token) = config.nats_token {
-        options = options.token(token.clone());
-    } else if let Some(ref creds) = config.nats_creds {
-        options = options
-            .credentials_file(creds)
-            .await
-            .with_context(|| format!("Failed to read NATS credentials file {}", creds.display()))?;
-    }
-
-    if let Some(ref ca) = config.nats_tls_ca {
-        if !ca.is_file() {
-            anyhow::bail!("NATS CA certificate file {} not found", ca.display());
-        }
-        options = options.add_root_certificates(ca.clone());
-    }
-    if config.nats_require_tls {
-        options = options.require_tls(true);
-    }
-
-    Ok(options)
 }
 
 /// Write a state snapshot atomically (write to .tmp then rename).
@@ -1243,14 +1179,6 @@ mod tests {
         assert_eq!(started.elapsed(), Duration::from_secs(5));
     }
 
-    #[test]
-    fn redact_url_hides_credentials() {
-        assert_eq!(redact_url("nats://nats:4222"), "nats://nats:4222");
-        assert_eq!(redact_url("nats://user:pw@nats:4222"), "nats://***@nats:4222");
-        assert_eq!(redact_url("tls://tok@nats:4222/x@y"), "tls://***@nats:4222/x@y");
-        assert_eq!(redact_url("user:pw@nats:4222"), "***@nats:4222");
-        assert_eq!(redact_url("nats:4222"), "nats:4222");
-    }
 
     #[test]
     fn nats_auth_label_names_the_method() {

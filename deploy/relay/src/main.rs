@@ -41,6 +41,8 @@ mod lens;
 mod journal_api;
 #[cfg(feature = "journal")]
 mod journal_retention;
+#[cfg(feature = "nats")]
+mod nats_connect;
 #[cfg(feature = "registry")]
 mod registry;
 #[cfg(feature = "rendezvous")]

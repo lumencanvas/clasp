@@ -311,9 +311,11 @@ NATS_USER=relay NATS_PASSWORD=... \
 clasp-relay --pod-id "$HOSTNAME" --health-port 8080 --health-host 0.0.0.0
 ```
 
-**NATS is required.** There is no cluster mode without it, and a relay given
-`--nats-url` refuses to start when NATS is unreachable or rejects its
-credentials. Plain core NATS is enough for the signal bus. JetStream is needed
+**NATS is required.** There is no cluster mode without it. A relay given
+`--nats-url` waits up to 60 seconds for NATS at startup and then refuses to
+start if it is still unreachable or rejects its credentials. List several
+servers of a NATS cluster separated by commas and the relay fails over
+between them. Plain core NATS is enough for the signal bus. JetStream is needed
 only when the relays log events for replay (`--replay-pattern`); see
 [Event replay](../../docs/core/replay.md) and the shipped NATS config,
 [`config/nats-cluster.conf`](config/nats-cluster.conf).
