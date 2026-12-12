@@ -1,6 +1,6 @@
 {
   "name": "@clasp-to/relay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Programmatic CLASP relay server for Node.js",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
@@ -21,7 +21,7 @@
     "lint": "eslint src"
   },
   "dependencies": {
-    "@clasp-to/sdk": "^4.1.0"
+    "@clasp-to/sdk": "^5.0.0"
   },
   "devDependencies": {
     "@types/node": "^25.3.5",

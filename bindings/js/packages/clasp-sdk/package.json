@@ -1,6 +1,6 @@
 {
   "name": "@clasp-to/sdk",
-  "version": "4.5.0",
+  "version": "5.0.0",
   "description": "Human-level SDK for CLASP - devices, rooms, rules, bridges in 1-5 lines",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
@@ -21,8 +21,8 @@
     "lint": "eslint src"
   },
   "dependencies": {
-    "@clasp-to/core": "^4.1.0",
-    "@clasp-to/crypto": "^4.1.0"
+    "@clasp-to/core": "^4.4.0",
+    "@clasp-to/crypto": "^5.0.0"
   },
   "devDependencies": {
     "tsup": "^8.0.0",
