@@ -13,6 +13,12 @@ pub struct AuthArgs {
     #[arg(long = "trusted-proxy", value_name = "CIDR")]
     pub trusted_proxies: Vec<Cidr>,
 
+    /// Name of this relay deployment, written into the signed tokens it
+    /// issues (`--token-signing-key`) and required in the signed tokens it
+    /// accepts, so relays that share a key do not take each other's tokens.
+    #[arg(long = "token-audience", value_name = "NAME")]
+    pub token_audience: Option<String>,
+
     /// Turn off /auth/guest, which gives a token to anyone who asks.
     #[arg(long = "no-guest")]
     pub no_guest: bool,
@@ -25,7 +31,15 @@ pub struct AuthArgs {
 impl AuthArgs {
     /// Refuse an auth server that would hand out tokens with no app config
     /// to scope them: /auth/guest and /auth/register give a token to anyone.
-    pub fn check(&self, auth_port: Option<u16>, has_app_config: bool) -> Result<(), String> {
+    pub fn check(
+        &self,
+        auth_port: Option<u16>,
+        has_app_config: bool,
+        token_ttl: u64,
+    ) -> Result<(), String> {
+        if auth_port.is_some() && token_ttl == 0 {
+            return Err("--token-ttl must be at least 1 second: every token expires".to_string());
+        }
         if auth_port.is_none() || has_app_config || (self.no_guest && self.no_register) {
             return Ok(());
         }

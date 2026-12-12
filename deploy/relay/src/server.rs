@@ -40,7 +40,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     config.validate_cluster().map_err(anyhow::Error::msg)?;
     config
         .auth
-        .check(config.auth_port, config.app_config.is_some())
+        .check(config.auth_port, config.app_config.is_some(), config.token_ttl)
         .map_err(anyhow::Error::msg)?;
     if let Some(app_config) = &config.app_config {
         app_config.validate().map_err(anyhow::Error::msg)?;
@@ -493,7 +493,10 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                 use crate::signed_token::{
                     read_signing_key, read_verifying_key, SignedTokenValidator, TokenSigner,
                 };
-                let signer = Arc::new(TokenSigner::new(read_signing_key(path)?));
+                let signer = Arc::new(
+                    TokenSigner::new(read_signing_key(path)?)
+                        .with_audience(config.auth.token_audience.clone()),
+                );
                 let mut keys = vec![signer.verifying_key()];
                 for p in &config.token_verify_key {
                     keys.push(read_verifying_key(p)?);
@@ -502,7 +505,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                     "Auth endpoints issue signed tokens ({} verifying key(s))",
                     keys.len()
                 );
-                chain.add(SignedTokenValidator::new(keys));
+                chain.add(SignedTokenValidator::new(keys).with_audience(config.auth.token_audience.clone()));
                 Some(signer)
             }
             None => None,
@@ -569,7 +572,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             rate_config,
         )
         .expect("Failed to initialize auth database")
-        .with_token_lifetime((config.token_ttl > 0).then(|| Duration::from_secs(config.token_ttl)))
+        .with_token_lifetime(Duration::from_secs(config.token_ttl))
         .with_trusted_proxies(config.auth.trusted_proxies.clone())
         .with_endpoints(!config.auth.no_guest, !config.auth.no_register);
         #[cfg(feature = "caps")]

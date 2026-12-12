@@ -47,8 +47,8 @@ pub struct AuthState {
     register_enabled: bool,
     /// Rate limit configuration (from app config or defaults).
     rate_config: crate::app_config::RateLimitConfig,
-    /// Lifetime of issued tokens (None = no expiry).
-    token_lifetime: Option<Duration>,
+    /// Lifetime of issued tokens.
+    token_lifetime: Duration,
     /// Proxies whose X-Forwarded-For names the client (--trusted-proxy).
     trusted_proxies: Vec<Cidr>,
     /// When set, issue signed tokens that every pod with the key accepts,
@@ -89,15 +89,16 @@ impl AuthState {
             guest_enabled: true,
             register_enabled: true,
             rate_config,
-            token_lifetime: Some(DEFAULT_TOKEN_LIFETIME),
+            token_lifetime: DEFAULT_TOKEN_LIFETIME,
             trusted_proxies: Vec::new(),
             #[cfg(feature = "caps")]
             signer: None,
         })
     }
 
-    /// Set the lifetime of issued tokens (None = no expiry). Default: 1 day.
-    pub fn with_token_lifetime(mut self, lifetime: Option<Duration>) -> Self {
+    /// Set the lifetime of issued tokens. Default: 1 day. Every token
+    /// expires.
+    pub fn with_token_lifetime(mut self, lifetime: Duration) -> Self {
         self.token_lifetime = lifetime;
         self
     }
@@ -144,11 +145,11 @@ impl AuthState {
 
         let token = CpskValidator::generate_token();
         let mut info = TokenInfo::new(user_id.to_string(), scopes).with_subject(user_id);
-        info.expires_at = self
-            .token_lifetime
-            .and_then(|ttl| SystemTime::now().checked_add(ttl));
-        // The lifetime is explicit, so the validator's default TTL must not
-        // replace a "no expiry".
+        info.expires_at = Some(
+            SystemTime::now()
+                .checked_add(self.token_lifetime)
+                .unwrap_or(SystemTime::now() + DEFAULT_TOKEN_LIFETIME),
+        );
         self.validator.register_without_default_ttl(token.clone(), info);
         token
     }

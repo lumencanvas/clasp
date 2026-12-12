@@ -134,7 +134,8 @@ Auth:
                                for the auth rate limits (repeatable)
                                [default: unset, which allows any origin]
       --admin-token <PATH>     Admin token file (read, or generated if missing)
-      --token-ttl <SEC>        Lifetime of issued tokens [default: 86400]
+      --token-ttl <SEC>        Lifetime of issued tokens, at least 1 [default: 86400]
+      --token-audience <NAME>  Deployment name required in signed tokens
       --token-recheck <SEC>    Revalidate live sessions' tokens [default: 15]
 
 Persistence:

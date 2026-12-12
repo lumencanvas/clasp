@@ -105,3 +105,24 @@ async fn tokens_without_scope_templates_grant_nothing() {
         _ => panic!("token not valid"),
     }
 }
+
+#[test]
+fn a_token_ttl_of_zero_does_not_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth_db = dir.path().join("auth.db");
+    let mut relay = RelayProcess::spawn(&[
+        "--auth-port",
+        &free_port().to_string(),
+        "--auth-db",
+        auth_db.to_str().unwrap(),
+        "--no-guest",
+        "--no-register",
+        "--token-ttl",
+        "0",
+    ]);
+    let (status, _) = relay
+        .wait_for_exit(Duration::from_secs(20))
+        .unwrap_or_else(|| panic!("relay kept running:\n{}", relay.log()));
+    assert!(!status.success());
+    assert!(relay.log().contains("--token-ttl"), "{}", relay.log());
+}
