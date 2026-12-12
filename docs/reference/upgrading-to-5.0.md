@@ -1,6 +1,6 @@
 # Upgrading to 5.0
 
-What changes for an app, device or deployment that already uses CLASP 4.x, and what you have to do about it. Each item says whether you **must change something**, **should check something**, or **need do nothing**.
+What changes for an app, device or deployment that already uses CLASP 4.x, and what you have to do about it. The full list of changes is in [CHANGELOG.md](../../CHANGELOG.md). Each item says whether you **must change something**, **should check something**, or **need do nothing**.
 
 ## Who has to do what
 
