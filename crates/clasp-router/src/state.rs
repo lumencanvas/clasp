@@ -16,6 +16,9 @@ use std::sync::Arc;
 
 use crate::SessionId;
 
+#[cfg(feature = "journal")]
+mod journal;
+
 /// Signal entry with registration time for cleanup
 #[derive(Debug, Clone)]
 pub struct SignalEntry {
@@ -411,92 +414,6 @@ impl RouterState {
     /// Create a full snapshot
     pub fn full_snapshot(&self) -> SnapshotMessage {
         self.snapshot("**")
-    }
-
-    /// Recover state from journal snapshot and replay entries.
-    ///
-    /// Loads the most recent snapshot, then replays any entries appended after
-    /// the snapshot was taken. This enables crash recovery.
-    #[cfg(feature = "journal")]
-    pub async fn recover_from_journal(&self) -> std::result::Result<usize, String> {
-        let journal = self
-            .journal
-            .as_ref()
-            .ok_or_else(|| "No journal configured".to_string())?;
-
-        let mut recovered = 0;
-
-        // Load snapshot if available
-        if let Ok(Some(snapshots)) = journal.load_snapshot().await {
-            for snap in &snapshots {
-                let _ = self.set(
-                    &snap.address,
-                    snap.value.clone(),
-                    &snap.writer,
-                    Some(snap.revision),
-                    false,
-                    false,
-                    None,
-                );
-                recovered += 1;
-            }
-            tracing::info!("Recovered {} params from journal snapshot", recovered);
-        }
-
-        // Replay entries since the snapshot
-        // For simplicity, replay all SET entries (they're idempotent with LWW)
-        if let Ok(entries) = journal.since(0, None).await {
-            for entry in &entries {
-                if entry.msg_type == 0x21 {
-                    // SET
-                    if let Some(revision) = entry.revision {
-                        let _ = self.set(
-                            &entry.address,
-                            entry.value.clone(),
-                            &entry.author,
-                            Some(revision),
-                            false,
-                            false,
-                            None,
-                        );
-                        recovered += 1;
-                    }
-                }
-            }
-            tracing::info!(
-                "Replayed {} journal entries ({} were SET operations)",
-                entries.len(),
-                entries.iter().filter(|e| e.msg_type == 0x21).count()
-            );
-        }
-
-        Ok(recovered)
-    }
-
-    /// Save current state as a journal snapshot.
-    #[cfg(feature = "journal")]
-    pub async fn save_snapshot(&self) -> std::result::Result<u64, String> {
-        let journal = self
-            .journal
-            .as_ref()
-            .ok_or_else(|| "No journal configured".to_string())?;
-
-        let all_params = self.get_matching("**");
-        let snapshots: Vec<clasp_journal::ParamSnapshot> = all_params
-            .into_iter()
-            .map(|(address, state)| clasp_journal::ParamSnapshot {
-                address,
-                value: state.value,
-                revision: state.revision,
-                writer: state.writer,
-                timestamp: state.timestamp,
-            })
-            .collect();
-
-        journal
-            .snapshot(&snapshots)
-            .await
-            .map_err(|e| e.to_string())
     }
 
     /// Number of parameters
