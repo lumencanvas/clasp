@@ -663,3 +663,149 @@ async fn shipped_cluster_config_allows_the_bus_and_nothing_else() {
         "publish and subscribe outside clasp must be refused"
     );
 }
+
+/// With the server unreachable, the NATS client's publish would wait
+/// forever once its buffer filled. The bus's never does: past the queue
+/// limit a publish is dropped and counted.
+#[tokio::test]
+async fn publish_never_waits_on_an_unreachable_server() {
+    let options = async_nats::ConnectOptions::new()
+        .retry_on_initial_connect()
+        .client_capacity(1);
+    let (bus, _rx) = NatsSignalBus::connect_with_options(
+        "nats://127.0.0.1:1",
+        "offline",
+        options,
+        NatsSignalBus::DEFAULT_INBOUND_CAPACITY,
+    )
+    .await
+    .expect("connect returns at once with retry_on_initial_connect");
+
+    let payload = Bytes::from(vec![0u8; 64 * 1024]);
+    let count = 2 * PUBLISH_QUEUE_BYTES / payload.len();
+    let all = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut refused = 0;
+        for _ in 0..count {
+            if bus.publish("clasp.x", payload.clone()).await.is_err() {
+                refused += 1;
+            }
+        }
+        refused
+    })
+    .await
+    .expect("publish waited on the server");
+    assert!(all >= count / 2 - 1, "only {all} of {count} refused");
+    assert_eq!(bus.dropped_publishes(), all as u64);
+}
+
+#[test]
+fn a_reconnect_is_a_connect_after_a_disconnect() {
+    let events = ConnectionEvents::new();
+    events.on_event("pod", async_nats::Event::Connected);
+    assert_eq!(events.reconnects.load(Ordering::Acquire), 0);
+    events.on_event("pod", async_nats::Event::Disconnected);
+    events.on_event("pod", async_nats::Event::Connected);
+    events.on_event("pod", async_nats::Event::Connected);
+    assert_eq!(events.reconnects.load(Ordering::Acquire), 1);
+}
+
+/// A nats-server this test starts and stops, from `NATS_SERVER_BIN`.
+struct Server {
+    bin: String,
+    port: u16,
+    child: std::process::Child,
+}
+
+impl Server {
+    fn start(bin: &str, port: u16) -> Self {
+        let child = std::process::Command::new(bin)
+            .args(["-a", "127.0.0.1", "-p", &port.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start nats-server");
+        for _ in 0..100 {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Self {
+            bin: bin.to_string(),
+            port,
+            child,
+        }
+    }
+
+    fn restart(&mut self) {
+        self.stop();
+        *self = Self::start(&self.bin.clone(), self.port);
+    }
+
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires NATS_SERVER_BIN pointing at a nats-server binary"]
+async fn seeds_fail_over_no_echo_holds_and_reconnects_are_counted() {
+    use std::time::Duration;
+    let bin = std::env::var("NATS_SERVER_BIN").expect("NATS_SERVER_BIN");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut server = Server::start(&bin, port);
+    let direct = format!("nats://127.0.0.1:{port}");
+
+    // The first seed refuses connections; the bus uses the second.
+    let options =
+        async_nats::ConnectOptions::new().reconnect_delay_callback(|_| Duration::from_millis(100));
+    let (bus, _rx) = NatsSignalBus::connect_with_options(
+        &format!("nats://127.0.0.1:1, {direct}"),
+        "seeded",
+        options,
+        NatsSignalBus::DEFAULT_INBOUND_CAPACITY,
+    )
+    .await
+    .expect("connect through the second seed");
+
+    // no_echo: the bus's own connection does not get its publish back,
+    // another connection does.
+    let mut own = bus.client().subscribe("clasp.echo").await.unwrap();
+    let other = async_nats::connect(&direct).await.unwrap();
+    let mut theirs = other.subscribe("clasp.echo").await.unwrap();
+    bus.client().flush().await.unwrap();
+    other.flush().await.unwrap();
+    bus.publish("clasp.echo", Bytes::from_static(b"x"))
+        .await
+        .unwrap();
+    let seen = tokio::time::timeout(Duration::from_secs(2), theirs.next()).await;
+    assert!(
+        matches!(seen, Ok(Some(_))),
+        "the other connection got nothing"
+    );
+    let echoed = tokio::time::timeout(Duration::from_millis(300), own.next()).await;
+    assert!(echoed.is_err(), "the bus got its own publish back");
+
+    assert_eq!(bus.reconnects(), 0);
+    server.restart();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while bus.reconnects() == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no reconnect counted"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(bus.reconnects(), 1);
+}

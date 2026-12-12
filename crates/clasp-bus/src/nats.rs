@@ -176,6 +176,10 @@ struct ConnectionEvents {
     /// each warning stands for.
     slow_at_last_log: AtomicU64,
     started: Instant,
+    /// Set by a disconnect, cleared by the connect that follows it.
+    disconnected: std::sync::atomic::AtomicBool,
+    /// Connects that followed a disconnect.
+    reconnects: AtomicU64,
 }
 
 impl ConnectionEvents {
@@ -185,6 +189,8 @@ impl ConnectionEvents {
             last_slow_log_ms: AtomicU64::new(0),
             slow_at_last_log: AtomicU64::new(0),
             started: Instant::now(),
+            disconnected: std::sync::atomic::AtomicBool::new(false),
+            reconnects: AtomicU64::new(0),
         }
     }
 
@@ -225,12 +231,18 @@ impl ConnectionEvents {
                 }
             }
             Event::Disconnected => {
+                self.disconnected.store(true, Ordering::Release);
                 tracing::warn!(
                     pod = %origin,
                     "NATS disconnected; cross-pod signals are not delivered until it reconnects"
                 );
             }
-            Event::Connected => tracing::info!(pod = %origin, "NATS connected"),
+            Event::Connected => {
+                if self.disconnected.swap(false, Ordering::AcqRel) {
+                    self.reconnects.fetch_add(1, Ordering::AcqRel);
+                }
+                tracing::info!(pod = %origin, "NATS connected")
+            }
             Event::LameDuckMode => {
                 tracing::warn!(pod = %origin, "NATS server entered lame duck mode")
             }
@@ -263,6 +275,9 @@ pub struct NatsSignalBus {
     /// Per-subject reader task handles, aborted on `unsubscribe`/drop to release
     /// the underlying NATS subscription.
     subs: Mutex<HashMap<String, JoinHandle<()>>>,
+    /// The queue publishes wait in for the client, so a slow server never
+    /// holds up the caller.
+    publisher: Publisher,
 }
 
 impl NatsSignalBus {
@@ -310,6 +325,11 @@ impl NatsSignalBus {
     /// [`DEFAULT_INBOUND_CAPACITY`](Self::DEFAULT_INBOUND_CAPACITY) is the
     /// capacity `connect` uses.
     ///
+    /// `url` may list several servers separated by commas; the client
+    /// connects to one of them and fails over to the others. The bus turns
+    /// on `no_echo`: a pod never needs its own publishes back, and it drops
+    /// them by origin anyway.
+    ///
     /// The bus installs its own `event_callback` on the options, to count
     /// slow-consumer events (see
     /// [`slow_consumer_events`](Self::slow_consumer_events)) and to log
@@ -327,19 +347,22 @@ impl NatsSignalBus {
         let options = {
             let events = Arc::clone(&events);
             let origin = origin.clone();
-            options.event_callback(move |event| {
+            options.no_echo().event_callback(move |event| {
                 // Counting and logging are synchronous, so do them before the
                 // returned future rather than inside it.
                 events.on_event(&origin, event);
                 async {}
             })
         };
+        let servers: Vec<&str> = url.split(',').map(str::trim).collect();
         let client = options
-            .connect(url)
+            .connect(servers)
             .await
             .map_err(|e| BusError::Connection(e.to_string()))?;
         let (inbound_tx, inbound_rx) = mpsc::channel(inbound_capacity.max(1));
+        let publisher = Publisher::spawn(client.clone(), origin.clone(), PUBLISH_QUEUE_BYTES);
         let bus = Self {
+            publisher,
             client,
             origin,
             inbound_tx,
@@ -372,6 +395,13 @@ impl NatsSignalBus {
     pub fn slow_consumer_events(&self) -> u64 {
         self.events.slow_consumer.load(Ordering::Relaxed)
     }
+
+    /// Publishes dropped since connect because more than 8 MiB of them were
+    /// waiting for the NATS client (a slow or unreachable server). A
+    /// publish never waits; past that it is dropped.
+    pub fn dropped_publishes(&self) -> u64 {
+        self.publisher.dropped()
+    }
 }
 
 #[async_trait]
@@ -385,11 +415,14 @@ impl SignalBus for NatsSignalBus {
             seq: self.next_seq.fetch_add(1, Ordering::Relaxed),
         };
         let bytes = rmp_serde::to_vec(&envelope).map_err(|e| BusError::Publish(e.to_string()))?;
-        self.client
-            .publish(subject.to_string(), Bytes::from(bytes))
-            .await
-            .map_err(|e| BusError::Publish(e.to_string()))?;
-        Ok(())
+        if self
+            .publisher
+            .push(&self.origin, subject.to_string(), Bytes::from(bytes))
+        {
+            Ok(())
+        } else {
+            Err(BusError::Publish("publish queue full".to_string()))
+        }
     }
 
     async fn subscribe(&self, subject: &str) -> BusResult<()> {
@@ -445,6 +478,10 @@ impl SignalBus for NatsSignalBus {
     fn is_local(&self) -> bool {
         false
     }
+
+    fn reconnects(&self) -> u64 {
+        self.events.reconnects.load(Ordering::Acquire)
+    }
 }
 
 impl Drop for NatsSignalBus {
@@ -455,6 +492,9 @@ impl Drop for NatsSignalBus {
         }
     }
 }
+
+mod publisher;
+use publisher::{Publisher, PUBLISH_QUEUE_BYTES};
 
 #[cfg(test)]
 mod tests;

@@ -81,6 +81,14 @@ pub trait SignalBus: Send + Sync {
     /// Whether this bus performs no cross-pod work. When true, the router skips
     /// all bus interaction (the single-process default).
     fn is_local(&self) -> bool;
+
+    /// How many times the bus has reconnected after losing its connection.
+    /// Signals published while it was away were not delivered, so when this
+    /// changes the router fetches the values of every subject it holds
+    /// again. A bus that never reconnects returns 0.
+    fn reconnects(&self) -> u64 {
+        0
+    }
 }
 
 /// The default in-process bus: a no-op null object.
