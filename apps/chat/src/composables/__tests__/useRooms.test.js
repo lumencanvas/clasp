@@ -86,19 +86,18 @@ describe('useRooms', () => {
       name: 'Secret',
       type: 'text',
       isPublic: true,
-      passwordHash: 'hash123',
       passwordSalt: 'salt123',
+      passwordCheck: 'check123',
     })
     // Registry should have hasPassword flag
     expect(mockSet).toHaveBeenCalledWith(
       expect.stringContaining('/chat/registry/rooms/'),
       expect.objectContaining({ hasPassword: true })
     )
-    // Meta should have hash and salt
-    expect(mockSet).toHaveBeenCalledWith(
-      expect.stringContaining('/meta'),
-      expect.objectContaining({ passwordHash: 'hash123', passwordSalt: 'salt123' })
-    )
+    // Meta has the salt and the check, never the room secret
+    const meta = mockSet.mock.calls.find(c => c[0].endsWith('/meta'))[1]
+    expect(meta).toMatchObject({ passwordSalt: 'salt123', passwordCheck: 'check123' })
+    expect(meta).not.toHaveProperty('passwordHash')
   })
 
   it('joinRoom adds to joined set', () => {

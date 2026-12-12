@@ -1,394 +1,248 @@
+// Room E2E on @clasp-to/crypto v2, end to end: this client (useCrypto) and
+// a peer (a plain E2ESession) on one in-memory bus, with real WebCrypto.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
+import { E2ESession, MemoryKeyStore } from '@clasp-to/crypto'
 
-// Mock dependencies
-const mockSet = vi.fn()
-const mockEmit = vi.fn()
-const mockSubscribe = vi.fn(() => vi.fn())
-const mockConnected = ref(true)
-const mockUserId = ref('user-1')
+const h = vi.hoisted(() => ({ subs: [], log: [], userId: null, store: null, saved: new Map() }))
 
-vi.mock('../useClasp.js', () => ({
-  useClasp: () => ({
-    connected: mockConnected,
-    set: mockSet,
-    emit: mockEmit,
-    subscribe: mockSubscribe,
-  }),
-}))
-
-vi.mock('../useIdentity.js', () => ({
-  useIdentity: () => ({
-    userId: mockUserId,
-  }),
-}))
-
-// Mock storage — track persisted keys
-const storedKeys = new Map()
-vi.mock('../../lib/storage.js', () => ({
-  saveCryptoKey: vi.fn((roomId, key) => {
-    storedKeys.set(roomId, key)
-    return Promise.resolve()
-  }),
-  loadCryptoKey: vi.fn((roomId) => {
-    return Promise.resolve(storedKeys.get(roomId) ?? null)
-  }),
-}))
-
-// Use REAL crypto.js — no mocking
-import { useCrypto } from '../useCrypto.js'
-import { saveCryptoKey, loadCryptoKey } from '../../lib/storage.js'
-import {
-  generateECDHKeyPair,
-  exportKey,
-  importKey,
-  deriveSharedSecret,
-  encryptMessage,
-  decryptMessage,
-} from '../../lib/crypto.js'
-
-// Helper: reset module-level state in useCrypto between tests
-// useCrypto uses module-level Maps/Sets, so we need to clear them
-function resetCryptoState() {
-  const { encryptedRooms } = useCrypto()
-  encryptedRooms.value = new Set()
+function matches(pattern, address) {
+  if (pattern === address) return true
+  if (!pattern.endsWith('/*')) return false
+  const prefix = pattern.slice(0, -1)
+  return address.startsWith(prefix) && !address.slice(prefix.length).includes('/')
 }
 
-describe('useCrypto', () => {
+function publish(address, value) {
+  h.log.push({ address, value })
+  for (const s of [...h.subs]) if (matches(s.pattern, address)) s.cb(value, address)
+}
+
+function subscribe(pattern, cb) {
+  const entry = { pattern, cb }
+  h.subs.push(entry)
+  return () => {
+    const i = h.subs.indexOf(entry)
+    if (i >= 0) h.subs.splice(i, 1)
+  }
+}
+
+const connected = ref(true)
+
+vi.mock('../useClasp.js', () => ({
+  useClasp: () => ({ connected, set: publish, emit: publish, subscribe }),
+}))
+vi.mock('../useIdentity.js', () => ({
+  useIdentity: () => ({ userId: h.userId }),
+}))
+vi.mock('../../lib/keyStore.js', () => ({
+  keyStore: () => h.store,
+}))
+vi.mock('../../lib/storage.js', () => ({
+  saveCryptoKey: vi.fn(async (id, key) => { h.saved.set(id, key) }),
+  loadCryptoKey: vi.fn(async (id) => h.saved.get(id) ?? null),
+}))
+
+import { useCrypto } from '../useCrypto.js'
+import { useKeyVerification } from '../useKeyVerification.js'
+import { newRoomPassword, roomSecret, isPasswordProtected } from '../../lib/roomPassword.js'
+
+const ROOM = 'r1'
+const BASE = `/chat/room/${ROOM}`
+const MESSAGES = `${BASE}/messages`
+
+const settle = () => new Promise((r) => setTimeout(r, 80))
+
+function peerClient() {
+  return { connected: true, set: publish, emit: publish, subscribe }
+}
+
+async function peer(id, { secret, store = new MemoryKeyStore() } = {}) {
+  const s = new E2ESession(peerClient(), {
+    identityId: id,
+    basePath: BASE,
+    store,
+    passwordHash: secret,
+  })
+  await s.start()
+  return s
+}
+
+describe('useCrypto (wire v2)', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
-    storedKeys.clear()
-    mockConnected.value = true
-    mockUserId.value = 'user-1'
-    resetCryptoState()
+    useCrypto().closeAll()
+    h.subs.length = 0
+    h.log.length = 0
+    h.saved.clear()
+    h.store = new MemoryKeyStore()
+    h.userId = ref('me')
   })
 
-  describe('enableEncryption', () => {
-    it('generates AES key and adds roomId to encryptedRooms', async () => {
-      const { enableEncryption, encryptedRooms } = useCrypto()
-      expect(encryptedRooms.value.has('room-1')).toBe(false)
+  it('a member who turns encryption on gives the key to a peer who asks', async () => {
+    const { enableEncryption, encrypt, isEncrypted, hasKey } = useCrypto()
+    await enableEncryption(ROOM)
+    expect(isEncrypted(ROOM)).toBe(true)
+    expect(hasKey(ROOM)).toBe(true)
 
-      const key = await enableEncryption('room-1')
-      expect(key).toBeTruthy()
-      expect(key.type).toBe('secret')
-      expect(encryptedRooms.value.has('room-1')).toBe(true)
+    const bob = await peer('bob')
+    await bob.requestGroupKey()
+    await settle()
+    expect(bob.encrypted).toBe(true)
+
+    const envelope = await encrypt(ROOM, MESSAGES, { text: 'hi bob', fromId: 's1' })
+    expect(envelope).toMatchObject({ _e2e: 1, v: 2, from: 'me' })
+    expect(JSON.parse(await bob.decrypt(MESSAGES, envelope))).toEqual({ text: 'hi bob', fromId: 's1' })
+  })
+
+  it('a joiner gets the key from a member and reads the room', async () => {
+    const alice = await peer('alice')
+    await alice.enableEncryption()
+
+    const { loadRoomKey, requestRoomKey, hasKey, decrypt, keyedRooms } = useCrypto()
+    expect(await loadRoomKey(ROOM)).toBe(false)
+    await requestRoomKey(ROOM)
+    await settle()
+    expect(hasKey(ROOM)).toBe(true)
+    expect(keyedRooms.value.has(ROOM)).toBe(true)
+
+    const envelope = await alice.encrypt(MESSAGES, JSON.stringify({ text: 'welcome' }))
+    expect(await decrypt(ROOM, MESSAGES, envelope)).toEqual({ text: 'welcome' })
+  })
+
+  it('without the key, a message cannot be encrypted and an envelope does not open', async () => {
+    const alice = await peer('alice')
+    await alice.enableEncryption()
+    const { encrypt, decrypt } = useCrypto()
+    expect(await encrypt(ROOM, MESSAGES, { text: 'x' })).toBeNull()
+    const envelope = await alice.encrypt(MESSAGES, '"secret"')
+    expect(await decrypt(ROOM, MESSAGES, envelope)).toBeNull()
+  })
+
+  it('an envelope moved to another address does not open', async () => {
+    const { enableEncryption, encrypt, decrypt } = useCrypto()
+    await enableEncryption(ROOM)
+    const envelope = await encrypt(ROOM, MESSAGES, { text: 'here' })
+    expect(await decrypt(ROOM, `${BASE}/other`, envelope)).toBeNull()
+    expect(await decrypt(ROOM, MESSAGES, envelope)).toEqual({ text: 'here' })
+  })
+
+  it('isEnvelope tells envelopes from plain messages', () => {
+    const { isEnvelope } = useCrypto()
+    expect(isEnvelope({ _e2e: 1, v: 2, from: 'a', ct: 'x', iv: 'y' })).toBe(true)
+    expect(isEnvelope({ text: 'hello', encrypted: true, iv: 'y' })).toBe(false)
+    expect(isEnvelope(null)).toBe(false)
+  })
+
+  it('the key is kept across sessions in the key store', async () => {
+    const { enableEncryption, encrypt, closeRoom, loadRoomKey } = useCrypto()
+    await enableEncryption(ROOM)
+    const envelope = await encrypt(ROOM, MESSAGES, { text: 'saved' })
+    closeRoom(ROOM)
+    await settle()
+    expect(await loadRoomKey(ROOM)).toBe(true)
+    expect(await useCrypto().decrypt(ROOM, MESSAGES, envelope)).toEqual({ text: 'saved' })
+  })
+
+  describe('password rooms', () => {
+    it('the published fields check a password without giving out the secret', async () => {
+      const { passwordSalt, passwordCheck, secret } = await newRoomPassword('correct horse')
+      const meta = { name: 'ops', passwordSalt, passwordCheck }
+      expect(isPasswordProtected(meta)).toBe(true)
+      expect(await roomSecret(meta, 'correct horse')).toBe(secret)
+      expect(await roomSecret(meta, 'wrong')).toBeNull()
+      expect(passwordCheck).not.toBe(secret)
+      expect(isPasswordProtected({ name: 'open' })).toBe(false)
     })
 
-    it('persists key via saveCryptoKey', async () => {
+    it('a joiner with the secret gets the key; one without does not', async () => {
+      const { secret } = await newRoomPassword('pw')
+      const alice = await peer('alice', { secret })
+      await alice.enableEncryption()
+
+      // Without the secret: no key
+      const { requestRoomKey, hasKey, setRoomSecret } = useCrypto()
+      await requestRoomKey(ROOM)
+      await settle()
+      expect(hasKey(ROOM)).toBe(false)
+
+      // With it: the key arrives
+      await setRoomSecret(ROOM, secret)
+      await requestRoomKey(ROOM)
+      await settle()
+      expect(hasKey(ROOM)).toBe(true)
+    })
+
+    it('a member with the secret gives the key only to peers who prove it', async () => {
+      const { secret } = await newRoomPassword('pw')
+      const { setRoomSecret, enableEncryption } = useCrypto()
+      await setRoomSecret(ROOM, secret)
+      await enableEncryption(ROOM)
+
+      const eve = await peer('eve')
+      await eve.requestGroupKey()
+      const bob = await peer('bob', { secret })
+      await bob.requestGroupKey()
+      await settle()
+      expect(eve.encrypted).toBe(false)
+      expect(bob.encrypted).toBe(true)
+    })
+
+    it('nothing derived from the password is published by the key exchange', async () => {
+      const { secret, passwordCheck } = await newRoomPassword('pw')
+      const { setRoomSecret, enableEncryption } = useCrypto()
+      await setRoomSecret(ROOM, secret)
+      await enableEncryption(ROOM)
+      const bob = await peer('bob', { secret })
+      await bob.requestGroupKey()
+      await settle()
+      const wire = JSON.stringify(h.log)
+      expect(wire).not.toContain(secret)
+      expect(wire).not.toContain(passwordCheck)
+      expect(h.log.some((e) => e.address.includes('/crypto/'))).toBe(false)
+    })
+  })
+
+  describe('key changes', () => {
+    it('a member who comes back with another identity key is refused and reported', async () => {
       const { enableEncryption } = useCrypto()
-      await enableEncryption('room-persist')
+      const { getRoomWarnings, getStoredFingerprint, dismissWarning } = useKeyVerification()
+      await enableEncryption(ROOM)
 
-      expect(saveCryptoKey).toHaveBeenCalledWith('room-persist', expect.any(Object))
-      expect(storedKeys.has('room-persist')).toBe(true)
+      const bob = await peer('bob')
+      await bob.requestGroupKey()
+      await settle()
+      const pinned = await getStoredFingerprint(ROOM, 'bob')
+      expect(pinned).toMatch(/^[0-9a-f]{4}( [0-9a-f]{4})+$/)
+
+      // Same id, new identity key (another store)
+      const impostor = await peer('bob')
+      await impostor.requestGroupKey()
+      await settle()
+      expect(impostor.encrypted).toBe(false)
+      const warnings = getRoomWarnings(ROOM)
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toMatchObject({ userId: 'bob', oldFingerprint: pinned })
+      dismissWarning(ROOM, 'bob')
     })
 
-    it('publishes ECDH public key via set()', async () => {
+    it('an accepted key change is taken the next time the member announces itself', async () => {
       const { enableEncryption } = useCrypto()
-      await enableEncryption('room-pub')
+      const { getRoomWarnings, acceptKeyChange } = useKeyVerification()
+      await enableEncryption(ROOM)
+      const bob = await peer('bob')
+      await bob.requestGroupKey()
+      await settle()
 
-      expect(mockSet).toHaveBeenCalledWith(
-        expect.stringContaining('/chat/room/room-pub/crypto/pubkey/user-1'),
-        expect.objectContaining({
-          publicKey: expect.any(Object),
-          timestamp: expect.any(Number),
-        })
-      )
-    })
-  })
+      const newBob = await peer('bob')
+      await newBob.requestGroupKey()
+      await settle()
+      expect(newBob.encrypted).toBe(false)
+      acceptKeyChange(ROOM, 'bob')
+      expect(getRoomWarnings(ROOM)).toHaveLength(0)
 
-  describe('loadRoomKey', () => {
-    it('returns null for unknown room', async () => {
-      const { loadRoomKey } = useCrypto()
-      const key = await loadRoomKey('nonexistent')
-      expect(key).toBeNull()
-    })
-
-    it('imports persisted key and adds to encryptedRooms', async () => {
-      const { loadRoomKey, encryptedRooms } = useCrypto()
-
-      // Manually persist a valid AES key JWK into storage (simulating a previous session)
-      const { generateRoomKey, exportKey: exportAesKey } = await import('../../lib/crypto.js')
-      const testKey = await generateRoomKey()
-      const jwk = await exportAesKey(testKey)
-      // Use a room ID never used with enableEncryption so roomKeys Map is empty for it
-      storedKeys.set('room-load-fresh', jwk)
-
-      expect(encryptedRooms.value.has('room-load-fresh')).toBe(false)
-
-      const loaded = await loadRoomKey('room-load-fresh')
-      expect(loaded).toBeTruthy()
-      expect(loaded.type).toBe('secret')
-      expect(encryptedRooms.value.has('room-load-fresh')).toBe(true)
-    })
-  })
-
-  describe('encrypt / decrypt', () => {
-    it('encrypt returns { ciphertext, iv } for encrypted room', async () => {
-      const { enableEncryption, encrypt } = useCrypto()
-      await enableEncryption('room-enc')
-
-      const result = await encrypt('room-enc', 'hello world')
-      expect(result).toBeTruthy()
-      expect(result.ciphertext).toBeTruthy()
-      expect(result.iv).toBeTruthy()
-    })
-
-    it('encrypt returns null for non-encrypted room', async () => {
-      const { encrypt } = useCrypto()
-      const result = await encrypt('no-key-room', 'hello')
-      expect(result).toBeNull()
-    })
-
-    it('decrypt roundtrips with encrypt for same room', async () => {
-      const { enableEncryption, encrypt, decrypt } = useCrypto()
-      await enableEncryption('room-rt')
-
-      const encrypted = await encrypt('room-rt', 'secret message')
-      const plaintext = await decrypt('room-rt', encrypted.ciphertext, encrypted.iv)
-      expect(plaintext).toBe('secret message')
-    })
-
-    it('decrypt returns null for room without key', async () => {
-      const { decrypt } = useCrypto()
-      const result = await decrypt('unknown-room', 'abc', 'def')
-      expect(result).toBeNull()
-    })
-  })
-
-  describe('isEncrypted', () => {
-    it('returns false initially, true after enableEncryption', async () => {
-      const { isEncrypted, enableEncryption } = useCrypto()
-      expect(isEncrypted('room-check')).toBe(false)
-
-      await enableEncryption('room-check')
-      expect(isEncrypted('room-check')).toBe(true)
-    })
-  })
-
-  describe('markPasswordProtected', () => {
-    it('adds room to password-protected set', async () => {
-      // We can't directly inspect passwordRooms (module-private),
-      // but we can verify via subscribeKeyExchange behavior later.
-      // For now, just ensure it doesn't throw.
-      const { markPasswordProtected } = useCrypto()
-      expect(() => markPasswordProtected('room-pw', 'expected-hash')).not.toThrow()
-    })
-  })
-
-  describe('rotateRoomKey', () => {
-    it('generates NEW key different from old', async () => {
-      const { enableEncryption, encrypt, rotateRoomKey } = useCrypto()
-      await enableEncryption('room-rotate')
-
-      const encrypted1 = await encrypt('room-rotate', 'before rotation')
-      await rotateRoomKey('room-rotate')
-
-      // Encrypting again should use a different key, so decrypting with old params should differ
-      const encrypted2 = await encrypt('room-rotate', 'before rotation')
-      // Different ciphertexts (different keys + different IVs)
-      expect(encrypted2.ciphertext).not.toBe(encrypted1.ciphertext)
-    })
-
-    it('persists new key', async () => {
-      const { enableEncryption, rotateRoomKey } = useCrypto()
-      await enableEncryption('room-rotate2')
-
-      vi.clearAllMocks()
-      await rotateRoomKey('room-rotate2')
-
-      expect(saveCryptoKey).toHaveBeenCalledWith('room-rotate2', expect.any(Object))
-    })
-
-    it('re-publishes public key', async () => {
-      const { enableEncryption, rotateRoomKey } = useCrypto()
-      await enableEncryption('room-rotate3')
-
-      vi.clearAllMocks()
-      await rotateRoomKey('room-rotate3')
-
-      expect(mockSet).toHaveBeenCalledWith(
-        expect.stringContaining('/chat/room/room-rotate3/crypto/pubkey/user-1'),
-        expect.objectContaining({ publicKey: expect.any(Object) })
-      )
-    })
-  })
-
-  describe('subscribeKeyExchange', () => {
-    it('registers subscriptions for pubkey and keyex paths', () => {
-      const { subscribeKeyExchange } = useCrypto()
-      subscribeKeyExchange('room-sub')
-
-      expect(mockSubscribe).toHaveBeenCalledWith(
-        expect.stringContaining('/chat/room/room-sub/crypto/pubkey/*'),
-        expect.any(Function)
-      )
-      expect(mockSubscribe).toHaveBeenCalledWith(
-        expect.stringContaining('/chat/room/room-sub/crypto/keyex/user-1'),
-        expect.any(Function)
-      )
-    })
-
-    it('returns unsubscribe function that cleans up both subs', () => {
-      const unsubA = vi.fn()
-      const unsubB = vi.fn()
-      mockSubscribe.mockReturnValueOnce(unsubA).mockReturnValueOnce(unsubB)
-
-      const { subscribeKeyExchange } = useCrypto()
-      const unsub = subscribeKeyExchange('room-unsub')
-
-      unsub()
-      expect(unsubA).toHaveBeenCalled()
-      expect(unsubB).toHaveBeenCalled()
-    })
-  })
-
-  describe('integration: full ECDH key exchange', () => {
-    it('peer A sends encrypted room key to peer B who can then decrypt messages', async () => {
-      const { enableEncryption, encrypt, subscribeKeyExchange } = useCrypto()
-
-      // Peer A enables encryption and subscribes to key exchange
-      await enableEncryption('room-kex')
-      subscribeKeyExchange('room-kex')
-
-      // Capture the pubkey subscription callback
-      const pubkeySubCall = mockSubscribe.mock.calls.find(
-        c => typeof c[0] === 'string' && c[0].includes('/crypto/pubkey/*')
-      )
-      expect(pubkeySubCall).toBeTruthy()
-      const onPubkey = pubkeySubCall[1]
-
-      // Capture the keyex subscription callback
-      const keyexSubCall = mockSubscribe.mock.calls.find(
-        c => typeof c[0] === 'string' && c[0].includes('/crypto/keyex/user-1')
-      )
-      expect(keyexSubCall).toBeTruthy()
-
-      // Generate Peer B's ECDH key pair
-      const peerBKeyPair = await generateECDHKeyPair()
-      const peerBPubJwk = await exportKey(peerBKeyPair.publicKey)
-
-      // Simulate Peer B publishing their public key
-      await onPubkey(
-        { publicKey: peerBPubJwk, timestamp: Date.now() },
-        '/chat/room/room-kex/crypto/pubkey/user-B'
-      )
-
-      // Peer A should have emitted an encrypted room key to Peer B
-      expect(mockEmit).toHaveBeenCalledWith(
-        expect.stringContaining('/crypto/keyex/user-B'),
-        expect.objectContaining({
-          fromId: 'user-1',
-          encryptedKey: expect.any(String),
-          iv: expect.any(String),
-          senderPublicKey: expect.any(Object),
-        })
-      )
-
-      // Now simulate Peer B receiving the encrypted key and decrypting it
-      const keyexPayload = mockEmit.mock.calls.find(
-        c => typeof c[0] === 'string' && c[0].includes('/crypto/keyex/user-B')
-      )[1]
-
-      // Peer B derives the shared secret
-      const senderPubKey = await importKey(keyexPayload.senderPublicKey, 'ecdh-public')
-      const sharedKey = await deriveSharedSecret(peerBKeyPair.privateKey, senderPubKey)
-
-      // Peer B decrypts the room key
-      const roomKeyJwk = await decryptMessage(sharedKey, keyexPayload.encryptedKey, keyexPayload.iv)
-      const roomKey = await importKey(JSON.parse(roomKeyJwk), 'aes')
-
-      // Verify Peer B can decrypt a message from Peer A
-      const encrypted = await encrypt('room-kex', 'hello from A')
-      const plaintext = await decryptMessage(roomKey, encrypted.ciphertext, encrypted.iv)
-      expect(plaintext).toBe('hello from A')
-    })
-  })
-
-  describe('password proof gating', () => {
-    it('does not send key when peer has no proof for password-protected room', async () => {
-      const { enableEncryption, markPasswordProtected, subscribeKeyExchange } = useCrypto()
-
-      await enableEncryption('room-pw-gate')
-      markPasswordProtected('room-pw-gate', 'expected-room-hash')
-      subscribeKeyExchange('room-pw-gate')
-
-      // Capture the pubkey subscription callback
-      const pubkeySubCall = mockSubscribe.mock.calls.find(
-        c => typeof c[0] === 'string' && c[0].includes('room-pw-gate/crypto/pubkey/*')
-      )
-      const onPubkey = pubkeySubCall[1]
-
-      // The password proof subscribe will be called inside onPubkey;
-      // we need the next mockSubscribe call to simulate "no proof" (callback resolves null after timeout)
-      const proofUnsub = vi.fn()
-      mockSubscribe.mockReturnValueOnce(proofUnsub)
-
-      const peerKeyPair = await generateECDHKeyPair()
-      const peerPubJwk = await exportKey(peerKeyPair.publicKey)
-
-      mockEmit.mockClear()
-
-      // Trigger peer pubkey — the proof subscription will timeout with null
-      await onPubkey(
-        { publicKey: peerPubJwk, timestamp: Date.now() },
-        '/chat/room/room-pw-gate/crypto/pubkey/peer-no-proof'
-      )
-
-      // Wait for the 2000ms timeout in the password proof check
-      await new Promise(r => setTimeout(r, 2100))
-
-      // Should NOT have emitted the key
-      const keyexEmit = mockEmit.mock.calls.find(
-        c => typeof c[0] === 'string' && c[0].includes('/crypto/keyex/peer-no-proof')
-      )
-      expect(keyexEmit).toBeUndefined()
-    }, 5000)
-
-    it('sends key when peer has valid proof for password-protected room', async () => {
-      const { enableEncryption, markPasswordProtected, subscribeKeyExchange } = useCrypto()
-
-      await enableEncryption('room-pw-ok')
-      markPasswordProtected('room-pw-ok', 'valid-proof-hash')
-      subscribeKeyExchange('room-pw-ok')
-
-      // Capture the pubkey subscription callback
-      const pubkeySubCall = mockSubscribe.mock.calls.find(
-        c => typeof c[0] === 'string' && c[0].includes('room-pw-ok/crypto/pubkey/*')
-      )
-      const onPubkey = pubkeySubCall[1]
-
-      // Mock the proof subscription to immediately call back with a valid proof
-      mockSubscribe.mockImplementationOnce((path, cb) => {
-        // Immediately provide proof
-        setTimeout(() => cb({ hash: 'valid-proof-hash' }), 10)
-        return vi.fn()
-      })
-
-      const peerKeyPair = await generateECDHKeyPair()
-      const peerPubJwk = await exportKey(peerKeyPair.publicKey)
-
-      mockEmit.mockClear()
-
-      await onPubkey(
-        { publicKey: peerPubJwk, timestamp: Date.now() },
-        '/chat/room/room-pw-ok/crypto/pubkey/peer-with-proof'
-      )
-
-      // Wait for the proof callback to fire
-      await new Promise(r => setTimeout(r, 100))
-
-      // Should have emitted the encrypted key
-      const keyexEmit = mockEmit.mock.calls.find(
-        c => typeof c[0] === 'string' && c[0].includes('/crypto/keyex/peer-with-proof')
-      )
-      expect(keyexEmit).toBeTruthy()
-      expect(keyexEmit[1]).toEqual(
-        expect.objectContaining({
-          fromId: 'user-1',
-          encryptedKey: expect.any(String),
-          iv: expect.any(String),
-        })
-      )
+      await newBob.requestGroupKey()
+      await settle()
+      expect(newBob.encrypted).toBe(true)
     })
   })
 })

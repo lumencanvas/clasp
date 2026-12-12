@@ -9,7 +9,8 @@ import { useFriends } from '../composables/useFriends.js'
 import { ROOM_TYPES } from '../lib/constants.js'
 import { useStorage } from '../composables/useStorage.js'
 import { useCrypto } from '../composables/useCrypto.js'
-import { hashPassword, generateSalt } from '../lib/crypto.js'
+import { newRoomPassword, isPasswordProtected, roomSecret } from '../lib/roomPassword.js'
+import { deleteKeyStore } from '../lib/keyStore.js'
 import { useNamespaces } from '../composables/useNamespaces.js'
 import { clearAllData } from '../lib/storage.js'
 import AppLayout from '../components/AppLayout.vue'
@@ -62,7 +63,7 @@ const {
 } = useFriends()
 
 const { exportData, importData } = useStorage()
-const { enableEncryption } = useCrypto()
+const { enableEncryption, setRoomSecret, closeAll: closeCryptoRooms } = useCrypto()
 const { createNamespace: createNs, registerRoomInNamespace } = useNamespaces()
 const importFileRef = ref(null)
 
@@ -96,8 +97,8 @@ async function handleInviteJoin(roomId) {
     return
   }
 
-  if (meta.passwordHash) {
-    // Password required — show prompt
+  if (isPasswordProtected(meta)) {
+    // Password required: show prompt
     inviteJoinRoom.value = { id: roomId, ...meta }
     return
   }
@@ -114,19 +115,14 @@ async function handleInvitePassword() {
   inviteError.value = null
   const room = inviteJoinRoom.value
 
-  const hash = await hashPassword(invitePasswordInput.value, room.passwordSalt)
-  if (hash !== room.passwordHash) {
+  const secret = await roomSecret(room, invitePasswordInput.value)
+  if (!secret) {
     inviteError.value = 'Incorrect password'
     return
   }
 
-  // Publish password proof
-  const { userId: uid } = useIdentity()
-  const { set } = useClasp()
-  set(`/chat/room/${room.id}/crypto/proof/${uid.value}`, {
-    hash,
-    timestamp: Date.now(),
-  })
+  // The secret gates the room's key exchange; it is never sent
+  await setRoomSecret(room.id, secret)
 
   updateRoomData(room.id, { name: room.name, type: room.type, isPublic: room.isPublic })
   joinRoom(room.id)
@@ -182,13 +178,8 @@ function handleSelectRoom(roomId) {
 }
 
 async function handleCreateRoom(opts) {
-  // Hash password if provided
-  let passwordHash = null
-  let passwordSalt = null
-  if (opts.password) {
-    passwordSalt = generateSalt()
-    passwordHash = await hashPassword(opts.password, passwordSalt)
-  }
+  // Derive the room secret if a password is set
+  const password = opts.password ? await newRoomPassword(opts.password) : null
 
   // Create namespace if new (must await to ensure meta is written before room registration)
   if (opts.namespace && opts.newNamespace) {
@@ -203,11 +194,12 @@ async function handleCreateRoom(opts) {
     type: opts.type,
     isPublic: opts.isPublic,
     encrypted: opts.encrypted,
-    passwordHash,
-    passwordSalt,
+    passwordSalt: password?.passwordSalt,
+    passwordCheck: password?.passwordCheck,
     namespace: opts.namespace || null,
   })
   if (roomId) {
+    if (password) await setRoomSecret(roomId, password.secret)
     // Enable E2E encryption if requested
     if (opts.encrypted) {
       await enableEncryption(roomId)
@@ -231,19 +223,11 @@ async function handleBrowseJoin(roomId, password) {
       setTimeout(() => resolve(null), 3000)
     })
 
-    if (meta && meta.passwordHash && meta.passwordSalt) {
-      const hash = await hashPassword(password, meta.passwordSalt)
-      if (hash !== meta.passwordHash) {
-        // Wrong password — don't join
-        return
-      }
-      // Correct password — publish password proof for crypto gating
-      const { userId: uid } = useIdentity()
-      const { set } = useClasp()
-      set(`/chat/room/${roomId}/crypto/proof/${uid.value}`, {
-        hash,
-        timestamp: Date.now(),
-      })
+    if (isPasswordProtected(meta)) {
+      const secret = await roomSecret(meta, password)
+      // Wrong password: don't join
+      if (!secret) return
+      await setRoomSecret(roomId, secret)
     }
   }
 
@@ -303,8 +287,10 @@ async function handleLogout() {
   keysToRemove.push('recent-emojis')
   for (const key of keysToRemove) localStorage.removeItem(key)
 
-  // Delete IndexedDB (messages, crypto keys, signing keys, TOFU keys)
+  // Delete IndexedDB (messages, crypto keys, signing keys, E2E keys and pins)
+  closeCryptoRooms()
   try { await clearAllData() } catch { /* best effort */ }
+  try { await deleteKeyStore() } catch { /* best effort */ }
 
   router.push('/')
 }

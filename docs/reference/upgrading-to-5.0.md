@@ -200,6 +200,15 @@ MQTT and OSC writes and the rules they trigger now reach other pods (they were p
 
 **Need do nothing:** lockfiles are committed and builds use `--locked`; images, actions and releases are pinned and signed.
 
+## Chat reference app
+
+If you run the chat app (`apps/chat` with `deploy/relay/config/chat.json`):
+
+- **Must deploy the app and `chat.json` together.** Room encryption moved to `@clasp-to/crypto` wire v2 on `/chat/room/{id}/_e2e/...`; the old `/crypto/` scopes are gone from `chat.json`. 4.x and 5.0 chat clients cannot share an encrypted room.
+- **Encrypted history from 4.x does not open** in the 5.0 app (the old room keys are not migrated).
+- **Password rooms:** room meta now carries `passwordSalt` and `passwordCheck` instead of `passwordHash`. Rooms created on 4.x open without a password until their creator sets one again in the admin panel.
+- In an encrypted room, a message is never sent in the clear; without the room key the app says so and sends nothing.
+
 ## Fixed with no action needed
 
 Performance, limits and robustness fixes that do not change how a correct app behaves: subscription matching is linear (nested `**` no longer stalls the router), WebSocket and QUIC handshakes run with timeouts, outbound queues are bounded in bytes, `max_sessions` holds under concurrent connects, snapshots split by size (large snapshots were silently dropped), journal recovery restores the newest value of each param, the param store evicts per namespace, gestures are keyed per session, the NATS bus never blocks publishers, MQTT and OSC server hardening, and Argon2 and SQLite work moved off the async runtime.

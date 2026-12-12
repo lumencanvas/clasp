@@ -76,8 +76,7 @@ Client sends SET/PUBLISH/SUBSCRIBE
 
 | Path | Scope | Rationale |
 |------|-------|-----------|
-| `crypto/pubkey/{userId}` | Write restricted to own userId | Prevents MITM: users can only publish their own ECDH public key |
-| `crypto/proof/{userId}` | Write restricted to own userId | Prevents proof forgery: users can only publish their own password proof |
+| `_e2e/pubkey/{userId}` | Write restricted to own userId | Users can only announce their own E2E identity (announcements are also signed) |
 | `presence/{userId}` | Write restricted to own userId | Prevents presence spoofing |
 | `typing/{userId}` | Write restricted to own userId | Prevents typing indicator spoofing |
 | `user/{userId}/**` | Write restricted to own userId | Prevents profile impersonation |
@@ -102,147 +101,62 @@ The DM message content itself flows through `/chat/room/*/messages` (a separate 
 
 ## E2E Encryption
 
+Rooms are encrypted with `@clasp-to/crypto` (wire v2), the same protocol as the Rust `clasp-crypto` crate. `useCrypto` opens one `E2ESession` per open room, with base path `/chat/room/{roomId}` and the user's `userId` as identity.
+
 ### Cryptographic Primitives
 
-| Primitive | Algorithm | Key Size | Purpose |
-|-----------|-----------|----------|---------|
-| Message encryption | AES-256-GCM | 256-bit | Encrypt/decrypt chat messages |
-| Key exchange | ECDH P-256 | 256-bit | Establish shared secret between peers |
-| Key derivation | HKDF-SHA256 | 256-bit | Derive AES key from ECDH shared secret |
-| Message signing | ECDSA P-256-SHA256 | 256-bit | Sign/verify chat messages |
-| Key fingerprint | SHA-256 | 256-bit | TOFU fingerprint for peer signing keys |
-| Password hashing | PBKDF2-SHA256 | 256-bit | Hash room/namespace passwords (client-side) |
-| IV generation | `crypto.getRandomValues` | 96-bit | Random IV per encryption operation |
+| Primitive | Algorithm | Purpose |
+|-----------|-----------|---------|
+| Message encryption | AES-256-GCM, additional data over address and sender | Encrypt chat messages and edits |
+| Identity | ECDSA P-256, persisted per browser | Sign announcements and key exchange messages |
+| Key exchange | ECDH P-256 + HKDF-SHA256 | Seal the room key for one member |
+| Password proof | HMAC-SHA256 keyed by the room secret | Gate key exchange in password rooms |
+| Room secret | PBKDF2-SHA256, 600k iterations | Derived from the room password and salt |
+| Message signing | ECDSA P-256-SHA256 (`useSigning`) | Sign chat messages (separate from E2E) |
 
-All cryptographic operations use the Web Crypto API (`crypto.subtle`), which provides:
-- Hardware-accelerated implementations where available
-- Non-extractable private keys (ECDH private keys cannot be exported from Web Crypto)
-- Constant-time comparison for authentication tags (AES-GCM)
+### Paths
+
+| Path | Kind | Content |
+|------|------|---------|
+| `/chat/room/{roomId}/_e2e/pubkey/{userId}` | SET | Signed announcement: identity key, ECDH key, time, password proof |
+| `/chat/room/{roomId}/_e2e/keyex/{userId}` | EMIT | Room key sealed for one member, signed by the sender |
+| `/chat/room/{roomId}/messages` | EMIT | One envelope per message or edit: `{_e2e: 1, v: 2, from, ct, iv}` |
 
 ### Key Lifecycle
 
-```
-1. Room Created with encryption=true
-   │
-   v
-2. Creator generates AES-256-GCM room key
-   ├── Stored in useCrypto's in-memory Map (roomKeys)
-   └── Exported to JWK, persisted to IndexedDB
-   │
-   v
-3. Creator publishes ECDH public key to CLASP state
-   └── /chat/room/{roomId}/crypto/pubkey/{creatorId}
-   │
-   v
-4. New member joins, doesn't have room key
-   ├── Subscribes to key exchange: /chat/room/{roomId}/crypto/keyex/{userId}
-   └── Publishes own ECDH public key: /chat/room/{roomId}/crypto/pubkey/{userId}
-   │
-   v
-5. Existing key holder sees new public key (subscription fires)
-   ├── Derives shared secret: ECDH + HKDF-SHA256
-   ├── Encrypts room key with shared secret (AES-GCM)
-   └── Emits encrypted key to: /chat/room/{roomId}/crypto/keyex/{newMemberId}
-   │
-   v
-6. New member receives encrypted key
-   ├── Derives same shared secret: ECDH + HKDF-SHA256
-   ├── Decrypts room key
-   ├── Stores in-memory and IndexedDB
-   └── Can now encrypt/decrypt messages
-```
+1. A room created encrypted (or switched to encrypted) gets a new group key from `enableEncryption()`. The key is kept in the key store (IndexedDB database `clasp-crypto-chat`).
+2. A member without the key announces itself on `_e2e/pubkey/{userId}` and repeats every 5 s while it waits.
+3. A member with the key checks the announcement (signature, time, password proof) and pins the sender's identity key on first sight (TOFU). It seals the key for that member and emits it on `_e2e/keyex/{userId}`.
+4. The joiner checks the key exchange message (signature, recipient, time, proof), pins the sender, opens the key and stores it. `onGroupKey` marks the room as keyed and the chat stops waiting.
 
-### HKDF Key Derivation
+The first key a member gets may come from any verified peer. A replacement (rotation) is taken only from a peer pinned before that message, and only if it is newer.
 
-The ECDH shared secret is not used directly as an AES key. Instead, it passes through HKDF-SHA256 for proper key derivation:
+### Messages
 
-```
-ECDH deriveBits (256-bit raw shared secret)
-        │
-        v
-  Import as HKDF key material
-        │
-        v
-  HKDF-SHA256(
-    key:  raw ECDH bits,
-    salt: 32 zero bytes,
-    info: "clasp-chat-keyex-v1"    // domain separation
-  )
-        │
-        v
-  AES-256-GCM key (for encrypting the room key transfer)
-```
+Each message or edit is serialized to JSON and encrypted whole, so names, reply quotes and images are inside the envelope. The envelope is bound to its address and sender: moved to another address, or claimed by another sender, it does not decrypt. Deletes are sent in the clear (they carry only the target message id).
+
+In an encrypted room nothing is sent in the clear: without a key, a message or edit is not sent and the user is told so. A message that cannot be opened shows as `[encrypted message - key unavailable]` and is not cached.
 
 ### Key Rotation
 
-When a user is banned from an encrypted room:
+When a user is banned from an encrypted room, `useAdmin` calls `removePeerKey(roomId, userId)` and `rotateRoomKey(roomId)`: a new key is made and sent to every other member the session knows. The banned user keeps the old key and can read what was sent before the rotation.
 
-1. Admin calls `banUser()` in `useAdmin`
-2. `removePeerKey(roomId, bannedUserId)` removes the banned user's cached ECDH public key
-3. `rotateRoomKey(roomId)` generates a new AES-256-GCM room key
-4. New key is persisted to IndexedDB
-5. New ECDH public key is published (triggers re-exchange)
-6. New key is proactively distributed to all cached peers (excluding the banned user)
+### Password Rooms
 
-The banned user retains the old key and can decrypt messages sent before the rotation, but cannot decrypt messages encrypted with the new key.
+Room meta publishes `passwordSalt` and `passwordCheck`, a SHA-256 of the room secret, so a joiner can tell a wrong password at once (`lib/roomPassword.js`). The secret itself (PBKDF2 of password and salt) never leaves the browser: it is kept per room (`crypto-keys` store, `{roomId}:secret`) and given to the session, which adds an HMAC proof of it to each announcement and key exchange message. A member with the secret gives the key only to peers whose proof checks, and takes it only from them.
 
-### Password-Protected Room Key Gating
+Limits:
 
-For rooms with a password, the key exchange adds a proof verification step:
-
-```
-Joining user                                Key holder
-     │                                           │
-     │  1. Hash(password, room salt)              │
-     │  2. Publish proof:                         │
-     │     /chat/room/{rid}/crypto/proof/{uid}    │
-     │     { hash, timestamp }                    │
-     │                                            │
-     │  3. Publish ECDH pubkey                    │
-     │     (triggers key exchange)                │
-     │                                            │
-     │                                  4. See new pubkey
-     │                                  5. Check passwordRooms map
-     │                                  6. Subscribe to proof path
-     │                                  7. Compare proof.hash === expectedHash
-     │                                     ├── Match: proceed with key exchange
-     │                                     └── No match / timeout (2s): skip
-     │                                            │
-     │<──────── Encrypted room key ───────────────│
-```
-
-### Message Encryption Format
-
-Encrypted messages are emitted with this structure:
-
-```json
-{
-  "from": "Alice",
-  "fromId": "session-abc",
-  "msgId": "1708123456789-a1b2c3",
-  "text": "<base64 AES-GCM ciphertext>",
-  "iv": "<base64 12-byte IV>",
-  "encrypted": true,
-  "timestamp": 1708123456789,
-  "avatarColor": "#457b9d",
-  "type": "text"
-}
-```
-
-The `encrypted: true` flag tells receiving clients to decrypt before display. If an image is attached, it is separately encrypted in `encryptedImage`/`imageIv` fields.
-
-### Decryption Error Handling
-
-AES-GCM provides authenticated encryption. If the authentication tag fails (indicating tampering or wrong key):
-- `OperationError` is caught and logged with a tampering warning
-- The message displays as `[encrypted message - key unavailable]`
-- Distinct from "no key" (returns null immediately) -- both cases show the placeholder
+- Anyone who can read the meta can try passwords offline against `passwordCheck`, at the cost of PBKDF2 for each guess. A room password should not be a short word.
+- For a room that is not encrypted, the password is a client-side gate only: the relay serves the room's messages to anyone who writes presence there.
+- Changing the password affects joiners from then on. Members who joined with the old password keep the key, but only members with the new secret can give it to new joiners.
+- Rooms created before 5.0 published `passwordHash` in their meta. The relay hides that field, so such rooms open without a password until their creator sets one again.
 
 ### Local Key Storage
 
-Room keys are persisted in IndexedDB (`clasp-chat` database, `crypto-keys` object store) as JWK objects. Keys are stored unencrypted.
+The E2E identity key, group keys and TOFU pins are in IndexedDB (`clasp-crypto-chat`), room secrets in `clasp-chat`. They are stored unencrypted; "Delete all data" removes both databases.
 
-**Known limitation**: Device seizure exposes all room keys. Local key encryption (derived from user password) is a Phase 3 remediation item.
+**Known limitation**: device seizure exposes all room keys. Local key encryption (derived from user password) is a Phase 3 remediation item.
 
 ## Message Signing
 
@@ -269,31 +183,18 @@ The `useSigning` composable provides ECDSA P-256-SHA256 message signatures to au
 
 ## TOFU Key Verification
 
-The `useKeyVerification` composable implements Trust On First Use (TOFU) verification for peer signing keys.
+The E2E session pins each member's identity key the first time it sees it, per room (`{room}:{userId}:identity` in the key store). When a member shows up with another identity key, the session refuses its messages and `useKeyVerification` records a warning.
 
-### How It Works
-
-1. When a peer's signing key is first seen, its SHA-256 fingerprint is computed and stored in IndexedDB (`tofu-keys` store via `saveTofuKey()`)
-2. On subsequent encounters, the stored fingerprint is compared against the current key
-3. If the fingerprint matches, the key is trusted silently
-4. If the fingerprint has changed, a warning is surfaced via the `keyWarnings` reactive Map
-
-### Key Change Warnings
-
-- Key changes are displayed by `KeyChangeWarning.vue` in the chat view
-- Users can **accept** the new key (updates the stored fingerprint) or **dismiss** the warning (hides it without updating)
-- `getRoomWarnings(roomId)` returns active warnings for a specific room
-- Warnings are scoped per `roomId:userId` pair
-
-### Verification API
+- `KeyChangeWarning.vue` shows the warning. **Accept** lets the session pin the new key the next time that member announces itself; **Dismiss** hides the warning and keeps refusing the new key.
+- `MemberItem.vue` shows the pinned fingerprint (`getStoredFingerprint`) for comparison out of band.
 
 | Function | Description |
 |----------|-------------|
-| `verifyKey(roomId, userId, publicKeyJwk, displayName)` | Returns `{trusted, firstSeen, changed, fingerprint}` |
-| `acceptKeyChange(roomId, userId)` | Updates stored fingerprint to current key |
-| `dismissWarning(roomId, userId)` | Hides warning without updating fingerprint |
-| `getStoredFingerprint(roomId, userId)` | Retrieves stored fingerprint for display |
-| `getRoomWarnings(roomId)` | Returns active key change warnings for a room |
+| `reportKeyChange(roomId, userId, oldFp, newFp)` | Called by the session's `onKeyChange` |
+| `acceptKeyChange(roomId, userId)` | Accept the new key |
+| `dismissWarning(roomId, userId)` | Hide the warning without accepting |
+| `getStoredFingerprint(roomId, userId)` | Pinned fingerprint for display |
+| `getRoomWarnings(roomId)` | Active warnings for a room |
 
 ## CORS Configuration
 
@@ -312,9 +213,9 @@ Production deployments should always set `--cors-origin` to the chat frontend's 
 |--------|-----------|
 | Passive network eavesdropper | TLS (Caddy) + E2E encryption |
 | Password brute force | Argon2id server-side, rate limiting on login |
-| Identity impersonation via scopes | userId-restricted write paths for presence, typing, crypto |
-| MITM key injection | Crypto pubkey paths restricted to own userId |
-| Password proof bypass | Hash comparison against room's expected hash |
+| Identity impersonation via scopes | userId-restricted write paths for presence, typing, E2E announcements |
+| Key injection by other members or the relay | Signed, addressed key exchange; TOFU on identity keys; replacements only from pinned members |
+| Key exchange without the room password | HMAC proof of the room secret on every announcement and key exchange message |
 | Mass account creation | Registration rate limiting per IP |
 | Path traversal in namespaces | `sanitizeNsPath()` rejects `..`, `*`, `**`, non-alphanumeric |
 | User ID format injection | `is_valid_user_id()` validates alphanumeric + hyphens/underscores |
@@ -326,7 +227,8 @@ Production deployments should always set `--cors-origin` to the chat frontend's 
 |------------|-------------|-------------------|
 | Per-room read scoping | Granular read scopes in place, but per-room access requires membership tracking | Phase 2 |
 | Namespace admin enforcement | Room admin/ban/meta enforced server-side by WriteValidator; namespace admin still client-side | Phase 2 |
-| No forward secrecy | Single ECDH key pair per session, static room keys | Phase 3 |
+| No forward secrecy | Room keys change only on rotation (bans) | Phase 3 |
+| Offline password guessing | `passwordCheck` in room meta lets readers test guesses at PBKDF2 cost | Use strong room passwords |
 | Unencrypted local keys | IndexedDB stores room key JWKs in plaintext | Phase 3 |
 | Plaintext state snapshot | Relay writes all state to disk as JSON | Phase 3 |
 
@@ -353,3 +255,4 @@ A comprehensive security audit was performed on 2026-02-18 covering crypto, auth
 | S3 | Missing fromId allows unattributed DMs | High | fromId now required on DM notifications and friend requests |
 | S4 | No server-side friendship check on DMs | Critical | WriteValidator checks friendship state before allowing DM writes |
 | S5 | fromId spoofing on DMs and friend requests | High | WriteValidator validates fromId matches session subject |
+| X (2026-12) | Unsigned key exchange; password proof was the published hash; text-only encryption | Critical | Moved to `@clasp-to/crypto` wire v2: signed and addressed key exchange, identity TOFU, HMAC password proofs, whole-message envelopes bound to address and sender |

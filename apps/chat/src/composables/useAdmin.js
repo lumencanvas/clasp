@@ -84,7 +84,7 @@ export function useAdmin(roomId) {
         creatorId: room.creatorId,
         creatorName: room.creatorName,
         createdAt: room.createdAt,
-        hasPassword: !!updatedMeta.passwordHash,
+        hasPassword: !!updatedMeta.passwordCheck,
       })
     } else {
       // Remove from registry
@@ -96,19 +96,22 @@ export function useAdmin(roomId) {
   }
 
   /**
-   * Update or remove room password (creator-only).
+   * Update or remove room password (creator-only). `password` holds the
+   * meta fields from newRoomPassword(), or is null to remove it.
    */
-  function updatePassword(hash, salt) {
+  function updatePassword(password) {
     if (!connected.value || !roomId.value || !isRoomCreator.value) return
     const rid = roomId.value
     const meta = roomMeta.value || {}
     const updatedMeta = { ...meta }
-    if (hash && salt) {
-      updatedMeta.passwordHash = hash
-      updatedMeta.passwordSalt = salt
+    // Rooms from before 5.0 published the hash itself
+    delete updatedMeta.passwordHash
+    if (password) {
+      updatedMeta.passwordSalt = password.passwordSalt
+      updatedMeta.passwordCheck = password.passwordCheck
     } else {
-      delete updatedMeta.passwordHash
       delete updatedMeta.passwordSalt
+      delete updatedMeta.passwordCheck
     }
     set(`${ADDR.ROOM}/${rid}/meta`, updatedMeta)
 
@@ -117,7 +120,7 @@ export function useAdmin(roomId) {
       const room = currentRoom.value || {}
       set(`${ADDR.ROOM_REGISTRY}/${rid}`, {
         ...room,
-        hasPassword: !!(hash && salt),
+        hasPassword: !!password,
       })
     }
   }

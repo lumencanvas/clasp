@@ -14,9 +14,8 @@
     "write:/chat/room/*/typing/{userId}",
     "write:/chat/room/*/reactions/**",
     "write:/chat/room/*/video/**",
-    "write:/chat/room/*/crypto/pubkey/{userId}",
-    "write:/chat/room/*/crypto/proof/{userId}",
-    "write:/chat/room/*/crypto/keyex/*",
+    "write:/chat/room/*/_e2e/pubkey/{userId}",
+    "write:/chat/room/*/_e2e/keyex/*",
     "write:/chat/room/*/admin/*",
     "write:/chat/room/*/bans/*",
     "write:/chat/room/*/meta",
@@ -131,7 +130,7 @@
   "snapshot_transforms": [
     {
       "path": "/chat/room/{roomId}/meta",
-      "redact_fields": ["passwordHash", "passwordSalt"]
+      "redact_fields": ["passwordHash"]
     }
   ],
 

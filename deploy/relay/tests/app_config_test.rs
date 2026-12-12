@@ -79,7 +79,11 @@ fn make_room_meta_with_password(creator_id: &str) -> Value {
     );
     map.insert(
         "passwordSalt".to_string(),
-        Value::String("secret_salt".to_string()),
+        Value::String("salt".to_string()),
+    );
+    map.insert(
+        "passwordCheck".to_string(),
+        Value::String("check".to_string()),
     );
     Value::Map(map)
 }
@@ -153,7 +157,7 @@ fn filter(params: Vec<clasp_core::ParamValue>, subject: &str, state: &RouterStat
 #[test]
 fn test_chat_config_parses() {
     let config = load_chat_config();
-    assert_eq!(config.scopes.len(), 22);
+    assert_eq!(config.scopes.len(), 21);
     assert!(!config.write_rules.is_empty());
     assert!(!config.snapshot_transforms.is_empty());
     assert!(!config.snapshot_visibility.is_empty());
@@ -558,7 +562,7 @@ fn test_passthrough_paths_allowed() {
 // ===========================================================
 
 #[test]
-fn test_snapshot_redacts_room_meta_passwords() {
+fn test_snapshot_redacts_the_legacy_room_password_hash() {
     let state = RouterState::new();
     let params = vec![make_pv(
         "/chat/room/r1/meta",
@@ -572,7 +576,10 @@ fn test_snapshot_redacts_room_meta_passwords() {
             assert!(map.contains_key("creatorId"));
             assert!(map.contains_key("name"));
             assert!(!map.contains_key("passwordHash"), "passwordHash leaked");
-            assert!(!map.contains_key("passwordSalt"), "passwordSalt leaked");
+            // Joiners check a password against these; the room secret is
+            // never published.
+            assert!(map.contains_key("passwordSalt"));
+            assert!(map.contains_key("passwordCheck"));
         }
         _ => panic!("Expected Map"),
     }
@@ -741,7 +748,7 @@ fn test_snapshot_allows_room_internal_for_members() {
     let params = vec![
         make_pv("/chat/room/r1/messages", Value::String("hello".into())),
         make_pv(
-            "/chat/room/r1/crypto/pubkey/alice",
+            "/chat/room/r1/_e2e/pubkey/alice",
             Value::String("key".into()),
         ),
         make_pv(
@@ -759,7 +766,7 @@ fn test_snapshot_strips_room_internal_for_non_members() {
     let params = vec![
         make_pv("/chat/room/r1/messages", Value::String("hello".into())),
         make_pv(
-            "/chat/room/r1/crypto/pubkey/bob",
+            "/chat/room/r1/_e2e/pubkey/bob",
             Value::String("key".into()),
         ),
         make_pv(
@@ -861,7 +868,7 @@ fn test_snapshot_anonymous_session_room_internal_filtered() {
     let params = vec![
         make_pv("/chat/room/r1/messages", Value::String("hello".into())),
         make_pv(
-            "/chat/room/r1/crypto/pubkey/bob",
+            "/chat/room/r1/_e2e/pubkey/bob",
             Value::String("key".into()),
         ),
     ];
@@ -1080,10 +1087,7 @@ fn test_snapshot_full_scenario() {
                 !map.contains_key("passwordHash"),
                 "passwordHash leaked in snapshot"
             );
-            assert!(
-                !map.contains_key("passwordSalt"),
-                "passwordSalt leaked in snapshot"
-            );
+            assert!(map.contains_key("passwordSalt"));
         }
         _ => panic!("Expected Map for room meta"),
     }

@@ -3,7 +3,8 @@ import { ref, computed, toRef, onMounted, watch } from 'vue'
 import { useAdmin } from '../composables/useAdmin.js'
 import { useIdentity } from '../composables/useIdentity.js'
 import { useNamespaces } from '../composables/useNamespaces.js'
-import { hashPassword, generateSalt } from '../lib/crypto.js'
+import { newRoomPassword } from '../lib/roomPassword.js'
+import { useCrypto } from '../composables/useCrypto.js'
 
 const props = defineProps({
   roomId: { type: String, required: true },
@@ -78,7 +79,7 @@ function handleChangeNamespace(newNs) {
     type: room.type,
     creatorId: room.creatorId || '',
     creatorName: room.creatorName || '',
-    hasPassword: !!room.passwordHash,
+    hasPassword: !!room.passwordCheck,
     createdAt: room.createdAt || Date.now(),
   }
 
@@ -138,15 +139,15 @@ function handleTogglePublic() {
 
 async function handleSetPassword() {
   if (!newPassword.value) return
-  const salt = generateSalt()
-  const hash = await hashPassword(newPassword.value, salt)
-  updatePassword(hash, salt)
+  const password = await newRoomPassword(newPassword.value)
+  updatePassword(password)
+  await useCrypto().setRoomSecret(props.roomId, password.secret)
   newPassword.value = ''
   showPasswordInput.value = false
 }
 
 function handleRemovePassword() {
-  updatePassword(null, null)
+  updatePassword(null)
 }
 </script>
 
@@ -219,7 +220,7 @@ function handleRemovePassword() {
         <!-- Password (creator only) -->
         <div v-if="isRoomCreator" class="setting-row">
           <label class="setting-label">Password</label>
-          <div v-if="roomMeta?.passwordHash" class="password-status">
+          <div v-if="roomMeta?.passwordCheck" class="password-status">
             <span class="status-indicator set">Password set</span>
             <button class="admin-action" @click="showPasswordInput = !showPasswordInput">Change</button>
             <button class="admin-action ban" @click="handleRemovePassword">Remove</button>

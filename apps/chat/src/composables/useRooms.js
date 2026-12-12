@@ -34,7 +34,7 @@ const currentRoom = computed(() => {
   return rooms.value.get(currentRoomId.value) || null
 })
 
-function createRoom({ name, type, isPublic, encrypted = false, passwordHash, passwordSalt, namespace = null }) {
+function createRoom({ name, type, isPublic, encrypted = false, passwordSalt, passwordCheck, namespace = null }) {
   const { set, connected } = useClasp()
   const { userId, displayName } = useIdentity()
   if (!connected.value) return null
@@ -50,7 +50,7 @@ function createRoom({ name, type, isPublic, encrypted = false, passwordHash, pas
   }
 
   // Add password flag to registry if password-protected
-  if (passwordHash) {
+  if (passwordCheck) {
     roomData.hasPassword = true
   }
 
@@ -71,9 +71,9 @@ function createRoom({ name, type, isPublic, encrypted = false, passwordHash, pas
 
   // Set room meta
   const meta = { name, type, description: '', isPublic, encrypted }
-  if (passwordHash) {
-    meta.passwordHash = passwordHash
+  if (passwordCheck) {
     meta.passwordSalt = passwordSalt
+    meta.passwordCheck = passwordCheck
   }
   if (namespace) {
     meta.namespace = namespace

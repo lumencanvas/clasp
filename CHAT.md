@@ -23,9 +23,9 @@ Messages are `EMIT` (fire-and-forget events), while presence and metadata are `S
 
 Encryption is layered on top of the same relay paths. When a room is encrypted:
 
-1. Each member publishes an ECDH public key to `/chat/room/{roomId}/crypto/pubkey/{userId}`
-2. Existing members derive a shared secret and send the AES-256-GCM room key via `/chat/room/{roomId}/crypto/keyex/{peerId}`
-3. All messages are encrypted client-side before emit. The relay only sees ciphertext.
+1. Each member announces itself on `/chat/room/{roomId}/_e2e/pubkey/{userId}`, signed by its identity key (`@clasp-to/crypto` wire v2)
+2. A member holding the room key checks the announcement, pins the sender's identity key (TOFU) and sends the key sealed for that member on `/chat/room/{roomId}/_e2e/keyex/{peerId}`
+3. Every message is encrypted whole on the client before emit, bound to its address and sender. The relay only sees ciphertext. In a password room, keys go only to members who prove the room secret, which is never published
 4. Messages are signed with ECDSA (P-256) for authenticity verification
 5. Banning a user triggers key rotation. The banned peer's cached key is pruned and a new room key is distributed to remaining members.
 

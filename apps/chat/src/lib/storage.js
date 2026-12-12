@@ -132,28 +132,6 @@ export async function loadCryptoKey(roomId) {
 }
 
 /**
- * Save a TOFU key fingerprint.
- */
-export async function saveTofuKey(id, data) {
-  const db = await openDB()
-  const tx = db.transaction('tofu-keys', 'readwrite')
-  tx.objectStore('tofu-keys').put({ id, ...data })
-}
-
-/**
- * Load a TOFU key fingerprint.
- */
-export async function loadTofuKey(id) {
-  const db = await openDB()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('tofu-keys', 'readonly')
-    const request = tx.objectStore('tofu-keys').get(id)
-    request.onsuccess = () => resolve(request.result ?? null)
-    request.onerror = () => reject(request.error)
-  })
-}
-
-/**
  * Save a signing key pair reference.
  */
 export async function saveSigningKey(userId, data) {

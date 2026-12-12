@@ -110,7 +110,7 @@ All state management uses Vue 3 composables (the Composition API). Each composab
 | `useAuth` | HTTP auth API calls (register, login, logout), token/credential storage |
 | `useRooms` | Room CRUD, join/leave, room registry discovery, DM creation |
 | `useChat` | Per-room messaging: send/receive/edit/delete, presence, typing, message signing and verification |
-| `useCrypto` | E2E encryption: AES-256-GCM room keys, ECDH key exchange, key rotation, password proof gating |
+| `useCrypto` | Room E2E on `@clasp-to/crypto` wire v2: one `E2ESession` per open room, signed key exchange, key rotation, password-gated key exchange |
 | `useSigning` | ECDSA P-256 message signing: non-extractable keypair generation, sign/verify, peer key cache |
 | `useKeyVerification` | TOFU key verification: peer signing key fingerprints, key change warnings, per-room warning state |
 | `useAdmin` | Room administration: kick/ban/unban, promote/demote admins, room meta updates |
@@ -121,7 +121,7 @@ All state management uses Vue 3 composables (the Composition API). Each composab
 | `useAudioLevel` | Audio level detection via Web Audio API AnalyserNode; returns reactive `isSpeaking` and `audioLevel` |
 | `useReactions` | Message reactions: add/remove, per-message reaction aggregation |
 | `useNotifications` | Browser notifications, per-room unread counts |
-| `useStorage` | IndexedDB persistence for messages, crypto keys, and TOFU fingerprints |
+| `useStorage` | IndexedDB persistence for messages and room secrets |
 
 ### Dependency Graph
 
@@ -148,8 +148,10 @@ useAuth ──────> (standalone HTTP, no CLASP dependency)
 
 | Module | Location | Purpose |
 |--------|----------|---------|
-| `crypto.js` | `src/lib/` | Web Crypto API wrappers: AES-GCM, ECDH P-256, ECDSA P-256, HKDF-SHA256, PBKDF2, key import/export |
-| `storage.js` | `src/lib/` | IndexedDB operations: message cache, crypto key persistence, TOFU fingerprint storage |
+| `crypto.js` | `src/lib/` | Web Crypto API wrappers: ECDSA P-256 message signing, PBKDF2 |
+| `roomPassword.js` | `src/lib/` | Room secret, `passwordCheck` and password verification |
+| `keyStore.js` | `src/lib/` | The `@clasp-to/crypto` key store (IndexedDB `clasp-crypto-chat`) |
+| `storage.js` | `src/lib/` | IndexedDB operations: message cache, room secrets, signing keys |
 | `constants.js` | `src/lib/` | CLASP address prefixes, TTL values, room types, avatar colors |
 | `plugins.js` | `src/lib/` | Slash command system for chat (extensible plugin architecture) |
 | `markdown.js` | `src/lib/` | Lightweight markdown renderer (bold, italic, code, links, strikethrough) with XSS protection |
@@ -183,7 +185,7 @@ main.rs
 │   ├── Connection handler
 │   │   ├── HELLO/WELCOME handshake
 │   │   ├── Token validation
-│   │   ├── Rate limiting (30 msg/sec per session)
+│   │   ├── Rate limiting (token bucket per session, --rate-limit)
 │   │   └── Binary frame codec
 │   └── State persistence
 │       ├── Periodic snapshot (60s interval)
@@ -226,23 +228,21 @@ User types message
         ├── Slash command routing (if starts with /)
         │
         v
-  useCrypto.encrypt(roomId, text)
+  useCrypto.encrypt(roomId, address, message)   [encrypted rooms]
         │
-        ├── Lookup AES-256-GCM room key from in-memory Map
-        ├── Generate random 12-byte IV
-        └── AES-GCM encrypt -> { ciphertext, iv } (base64)
+        ├── The room's E2ESession encrypts the whole message as JSON
+        └── Envelope { _e2e: 1, v: 2, from, ct, iv }, bound to address and sender
         │
         v
-  useClasp.emit(address, payload)
+  useClasp.emit(address, envelope or plain message)
         │
-        ├── Payload: { from, fromId, msgId, text: ciphertext, iv, encrypted: true, ... }
         └── CLASP PUBLISH message -> binary frame -> WebSocket
         │
         v
   CLASP Relay
         │
         ├── Scope check: write:/chat/room/*/messages (allowed)
-        ├── Rate limit: 30 msg/sec per session
+        ├── Rate limit: token bucket per session (--rate-limit)
         └── Fan out to all subscribers of /chat/room/{roomId}/messages
         │
         v
@@ -251,10 +251,9 @@ User types message
         v
   useChat.handleIncomingMessage()
         │
-        ├── Detect encrypted: true
-        ├── useCrypto.decrypt(roomId, ciphertext, iv)
-        │   └── AES-GCM decrypt with room key
-        └── Display plaintext in MessageList
+        ├── Detect an E2E envelope
+        ├── useCrypto.decrypt(roomId, address, envelope) -> message
+        └── Display in MessageList (placeholder if it cannot be opened)
 ```
 
 ### Room Creation
@@ -278,9 +277,8 @@ User fills RoomCreateDialog
         v
   useCrypto.enableEncryption(roomId)
         │
-        ├── generateRoomKey() -> AES-256-GCM CryptoKey
-        ├── Export to JWK, persist to IndexedDB
-        └── publishPublicKey() -> set ECDH pubkey to CLASP state
+        ├── The room's E2ESession makes a new group key (kept in the key store)
+        └── Publishes a signed announcement on /chat/room/{roomId}/_e2e/pubkey/{userId}
 ```
 
 ## Client-Side Storage
@@ -288,8 +286,9 @@ User fills RoomCreateDialog
 | Store | Technology | Contents |
 |-------|-----------|----------|
 | localStorage | Web Storage | Auth token, userId, display name, avatar color, status, joined rooms, pinned namespaces, relay URL |
-| IndexedDB `clasp-chat` | IndexedDB | `messages` store (roomId-indexed message cache), `crypto-keys` store (roomId -> AES JWK) |
-| In-memory Maps | JavaScript | Active room keys (`roomKeys`), peer ECDH public keys (`peerPublicKeys`), encrypted room set, password rooms, participant lists, typing indicators |
+| IndexedDB `clasp-chat` | IndexedDB | `messages` store (roomId-indexed message cache), `crypto-keys` store (room secrets of password rooms) |
+| IndexedDB `clasp-crypto-chat` | IndexedDB | E2E identity key, group keys, TOFU pins (`@clasp-to/crypto`) |
+| In-memory | JavaScript | Open `E2ESession`s, encrypted and keyed room sets, participant lists, typing indicators |
 
 ## Room Types
 

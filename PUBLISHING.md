@@ -125,6 +125,15 @@ npm run build
 npm publish --access public
 ```
 
+Then refresh the chat app's lockfile, which cannot name the new packages
+before they are on npm (its Docker build runs `npm ci`):
+
+```bash
+cd apps/chat
+npm install
+git add package-lock.json
+```
+
 ---
 
 ## PyPI (clasp-to)

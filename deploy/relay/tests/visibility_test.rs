@@ -135,9 +135,11 @@ fn assert_redacted(value: &Value, how: &str) {
         panic!("{how}: room meta is not a map: {value:?}");
     };
     assert_eq!(map.get("name"), Some(&Value::String("ops".into())), "{how}");
+    // The salt stays visible so joiners can check a password; the hash
+    // rooms published before 5.0 must not reach anyone.
     assert!(
-        !map.contains_key("passwordHash") && !map.contains_key("passwordSalt"),
-        "{how}: room password fields leaked: {value:?}"
+        !map.contains_key("passwordHash"),
+        "{how}: room password hash leaked: {value:?}"
     );
 }
 

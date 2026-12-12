@@ -50,19 +50,21 @@ const mockDecrypt = vi.fn(() => Promise.resolve(null))
 const mockIsEncrypted = vi.fn(() => false)
 const mockLoadRoomKey = vi.fn(() => Promise.resolve(null))
 const mockSubscribeKeyExchange = vi.fn(() => vi.fn())
-const mockEncryptedRooms = ref(new Set())
-const mockMarkPasswordProtected = vi.fn()
+const mockKeyedRooms = ref(new Set())
+const ENVELOPE = { _e2e: 1, v: 2, from: 'user-2', ct: 'Y3Q=', iv: 'aXY=' }
 
 vi.mock('../useCrypto.js', () => ({
   useCrypto: () => ({
     encrypt: mockEncrypt,
     decrypt: mockDecrypt,
+    isEnvelope: (v) => !!v && v._e2e === 1,
     isEncrypted: mockIsEncrypted,
+    hasKey: vi.fn(() => false),
+    markEncrypted: vi.fn(),
     loadRoomKey: mockLoadRoomKey,
     requestRoomKey: vi.fn(),
     subscribeKeyExchange: mockSubscribeKeyExchange,
-    encryptedRooms: mockEncryptedRooms,
-    markPasswordProtected: mockMarkPasswordProtected,
+    keyedRooms: mockKeyedRooms,
   }),
 }))
 
@@ -116,7 +118,7 @@ describe('useChat', () => {
     mockDecrypt.mockImplementation(() => Promise.resolve(null))
     mockIsEncrypted.mockImplementation(() => false)
     mockLoadRoomKey.mockImplementation(() => Promise.resolve(null))
-    mockEncryptedRooms.value = new Set()
+    mockKeyedRooms.value = new Set()
     roomId = ref(null)
   })
 
@@ -176,43 +178,35 @@ describe('useChat', () => {
 
       // Now set isEncrypted to true for the sendMessage call
       mockIsEncrypted.mockReturnValue(true)
-      mockEncrypt.mockResolvedValue({ ciphertext: 'encrypted-text', iv: 'test-iv' })
+      mockEncrypt.mockResolvedValue(ENVELOPE)
+      mockEmit.mockClear()
+
+      await sendMessage('secret message', { image: 'data:image/png;base64,abc' })
+
+      // The whole message, image included, goes in one envelope
+      expect(mockEncrypt).toHaveBeenCalledTimes(1)
+      expect(mockEncrypt).toHaveBeenCalledWith(
+        'room-1',
+        '/chat/room/room-1/messages',
+        expect.objectContaining({ text: 'secret message', image: 'data:image/png;base64,abc' })
+      )
+      expect(mockEmit).toHaveBeenCalledWith('/chat/room/room-1/messages', ENVELOPE)
+    })
+
+    it('in encrypted room without a key sends nothing in the clear', async () => {
+      const { sendMessage, messages } = await createChat()
+      mockIsEncrypted.mockReturnValue(true)
+      mockEncrypt.mockResolvedValue(null)
       mockEmit.mockClear()
 
       await sendMessage('secret message')
 
-      expect(mockEncrypt).toHaveBeenCalledWith('room-1', 'secret message')
-      expect(mockEmit).toHaveBeenCalledWith(
-        '/chat/room/room-1/messages',
-        expect.objectContaining({
-          text: 'encrypted-text',
-          iv: 'test-iv',
-          encrypted: true,
-        })
+      const messageEmits = mockEmit.mock.calls.filter(
+        c => typeof c[0] === 'string' && c[0].includes('/messages')
       )
-    })
-
-    it('in encrypted room encrypts image data separately', async () => {
-      const { sendMessage } = await createChat()
-
-      // Set encryption mocks AFTER createChat to avoid waitingForKey
-      mockIsEncrypted.mockReturnValue(true)
-      mockEncrypt
-        .mockResolvedValueOnce({ ciphertext: 'enc-text', iv: 'iv-text' })
-        .mockResolvedValueOnce({ ciphertext: 'enc-img', iv: 'iv-img' })
-      mockEmit.mockClear()
-
-      await sendMessage('with image', { image: 'data:image/png;base64,abc' })
-
-      expect(mockEncrypt).toHaveBeenCalledTimes(2)
-      expect(mockEmit).toHaveBeenCalledWith(
-        '/chat/room/room-1/messages',
-        expect.objectContaining({
-          encrypted: true,
-          encryptedImage: 'enc-img',
-          imageIv: 'iv-img',
-        })
-      )
+      expect(messageEmits).toHaveLength(0)
+      expect(messages.value.some(m => m.text === 'secret message')).toBe(false)
+      expect(messages.value.some(m => m.type === 'system' && m.text.includes('No room key'))).toBe(true)
     })
 
     it('rate limiting — 6th message within 1s is throttled', async () => {
@@ -265,20 +259,17 @@ describe('useChat', () => {
 
       // Set encryption AFTER createChat and after sending first message
       mockIsEncrypted.mockReturnValue(true)
-      mockEncrypt.mockResolvedValue({ ciphertext: 'enc-edit', iv: 'edit-iv' })
+      mockEncrypt.mockResolvedValue(ENVELOPE)
       mockEmit.mockClear()
 
       await editMessage(msg.msgId, 'new text')
 
-      expect(mockEmit).toHaveBeenCalledWith(
+      expect(mockEncrypt).toHaveBeenCalledWith(
+        'room-1',
         '/chat/room/room-1/messages',
-        expect.objectContaining({
-          type: 'edit',
-          text: 'enc-edit',
-          iv: 'edit-iv',
-          encrypted: true,
-        })
+        expect.objectContaining({ type: 'edit', targetId: msg.msgId, text: 'new text' })
       )
+      expect(mockEmit).toHaveBeenCalledWith('/chat/room/room-1/messages', ENVELOPE)
     })
   })
 
@@ -313,52 +304,40 @@ describe('useChat', () => {
       return call ? call[1] : null
     }
 
-    it('decrypts encrypted messages', async () => {
-      mockDecrypt.mockResolvedValue('decrypted text')
+    it('decrypts an envelope into the message it carries', async () => {
+      mockDecrypt.mockResolvedValue({
+        from: 'PeerUser',
+        fromId: 'session-2',
+        msgId: 'msg-enc-1',
+        text: 'decrypted text',
+        image: 'data:image/png;base64,decrypted',
+        timestamp: Date.now(),
+      })
       const { messages } = await createChat()
 
       const onMessage = getMessagesCallback()
       expect(onMessage).toBeTruthy()
 
-      await onMessage({
-        from: 'PeerUser',
-        fromId: 'session-2',
-        msgId: 'msg-enc-1',
-        text: 'ciphertext',
-        iv: 'iv-data',
-        encrypted: true,
-        timestamp: Date.now(),
-      })
+      await onMessage(ENVELOPE, '/chat/room/room-1/messages')
 
-      expect(mockDecrypt).toHaveBeenCalledWith('room-1', 'ciphertext', 'iv-data')
+      expect(mockDecrypt).toHaveBeenCalledWith('room-1', '/chat/room/room-1/messages', ENVELOPE)
       const incoming = messages.value.find(m => m.msgId === 'msg-enc-1')
       expect(incoming).toBeTruthy()
       expect(incoming.text).toBe('decrypted text')
+      expect(incoming.image).toBe('data:image/png;base64,decrypted')
     })
 
-    it('decrypts encrypted images', async () => {
-      mockDecrypt
-        .mockResolvedValueOnce('decrypted text')
-        .mockResolvedValueOnce('data:image/png;base64,decrypted')
-
+    it('applies an encrypted edit', async () => {
       const { messages } = await createChat()
       const onMessage = getMessagesCallback()
+      await onMessage({ from: 'PeerUser', fromId: 'session-2', msgId: 'm1', text: 'original', timestamp: 1 })
+      mockDecrypt.mockResolvedValue({ type: 'edit', fromId: 'session-2', targetId: 'm1', text: 'edited' })
 
-      await onMessage({
-        from: 'PeerUser',
-        fromId: 'session-2',
-        msgId: 'msg-img-1',
-        text: 'enc-text',
-        iv: 'iv-text',
-        encrypted: true,
-        encryptedImage: 'enc-img',
-        imageIv: 'iv-img',
-        timestamp: Date.now(),
-      })
+      await onMessage(ENVELOPE, '/chat/room/room-1/messages')
 
-      expect(mockDecrypt).toHaveBeenCalledWith('room-1', 'enc-img', 'iv-img')
-      const incoming = messages.value.find(m => m.msgId === 'msg-img-1')
-      expect(incoming.image).toBe('data:image/png;base64,decrypted')
+      const edited = messages.value.find(m => m.msgId === 'm1')
+      expect(edited.text).toBe('edited')
+      expect(edited.edited).toBe(true)
     })
 
     it('shows placeholder for undecryptable messages in encrypted room', async () => {
@@ -368,19 +347,12 @@ describe('useChat', () => {
       const { messages } = await createChat()
       const onMessage = getMessagesCallback()
 
-      await onMessage({
-        from: 'PeerUser',
-        fromId: 'session-2',
-        msgId: 'msg-fail-1',
-        text: 'garbled',
-        iv: 'bad-iv',
-        encrypted: true,
-        timestamp: Date.now(),
-      })
+      await onMessage(ENVELOPE, '/chat/room/room-1/messages')
 
-      const incoming = messages.value.find(m => m.msgId === 'msg-fail-1')
+      const incoming = messages.value.find(m => m.undecryptable)
       expect(incoming).toBeTruthy()
       expect(incoming.text).toContain('encrypted message')
+      expect(incoming.userId).toBe('user-2')
     })
 
     it('handles edit type — updates existing message text', async () => {

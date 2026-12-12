@@ -66,9 +66,9 @@ stateDiagram-v2
 
     Active --> Encrypted: enableEncryption(roomId)
     note right of Encrypted
-        1. Generate AES-256-GCM key
-        2. Persist to IndexedDB
-        3. Publish ECDH pubkey
+        1. Session makes a new group key
+        2. Key kept in the key store (IndexedDB)
+        3. Publish signed announcement
     end note
 
     Active --> Active: Members join/leave
@@ -76,9 +76,9 @@ stateDiagram-v2
 
     Encrypted --> KeyRotation: Admin bans user
     note right of KeyRotation
-        1. Remove banned peer's cached key
-        2. Generate new AES room key
-        3. Distribute to remaining peers
+        1. Forget the banned member's announcement
+        2. Session makes a new group key
+        3. Seal it for each remaining member
     end note
     KeyRotation --> Encrypted: New key active
 
@@ -95,38 +95,40 @@ stateDiagram-v2
 
 ## E2E Key Exchange Sequence
 
+`@clasp-to/crypto` wire v2. Every announcement and key exchange message is signed by the sender's identity key and carries the room, the sender, the recipient and the time.
+
 ```mermaid
 sequenceDiagram
     participant A as Alice (key holder)
     participant R as CLASP Relay
     participant B as Bob (new member)
 
-    Note over A: Has room key + ECDH key pair
+    Note over A: Has room key + identity key
     Note over B: Joins encrypted room, no key
 
-    B->>R: subscribe(/room/R1/crypto/keyex/bob)
-    B->>R: set(/room/R1/crypto/pubkey/bob, {publicKey})
+    B->>R: subscribe(/room/R1/_e2e/keyex/bob)
+    B->>R: set(/room/R1/_e2e/pubkey/bob, signed announcement)
 
-    R->>A: UPDATE: /room/R1/crypto/pubkey/bob
+    R->>A: UPDATE: /room/R1/_e2e/pubkey/bob
 
-    Note over A: Derive shared secret
-    A->>A: ECDH(alice.private, bob.public)
-    A->>A: HKDF-SHA256(shared, info="clasp-chat-keyex-v1")
-    A->>A: AES-GCM encrypt room key with shared secret
+    A->>A: Check signature, time, password proof
+    A->>A: Pin Bob's identity key (TOFU)
+    A->>A: ECDH + HKDF, seal room key for Bob
 
-    A->>R: emit(/room/R1/crypto/keyex/bob, {encryptedKey, iv, senderPublicKey})
+    A->>R: emit(/room/R1/_e2e/keyex/bob, signed key exchange)
 
-    R->>B: EVENT: /room/R1/crypto/keyex/bob
+    R->>B: EVENT: /room/R1/_e2e/keyex/bob
 
-    Note over B: Derive same shared secret
-    B->>B: ECDH(bob.private, alice.public)
-    B->>B: HKDF-SHA256(shared, info="clasp-chat-keyex-v1")
-    B->>B: AES-GCM decrypt room key
+    B->>B: Check signature, recipient, time, proof
+    B->>B: Pin Alice's identity key, open room key
+    B->>B: onGroupKey: stop waiting
 
     Note over B: Can now encrypt/decrypt messages
 ```
 
 ## Password-Gated Key Exchange
+
+The room secret is PBKDF2(password, salt). Room meta has the salt and `passwordCheck` (a hash of the secret); the secret is never sent.
 
 ```mermaid
 sequenceDiagram
@@ -134,22 +136,17 @@ sequenceDiagram
     participant R as CLASP Relay
     participant H as Key Holder
 
-    J->>J: PBKDF2(password, room salt) -> hash
-    J->>R: set(/room/R1/crypto/proof/joiner, {hash, timestamp})
-    J->>R: set(/room/R1/crypto/pubkey/joiner, {publicKey})
+    J->>J: secret = PBKDF2(password, meta.passwordSalt)
+    J->>J: Check hash(secret) == meta.passwordCheck
+    J->>R: set(/room/R1/_e2e/pubkey/joiner, announcement + HMAC(secret) proof)
 
-    R->>H: UPDATE: /room/R1/crypto/pubkey/joiner
+    R->>H: UPDATE: /room/R1/_e2e/pubkey/joiner
 
-    Note over H: Password room detected
-    H->>R: subscribe(/room/R1/crypto/proof/joiner)
-    R->>H: UPDATE: proof data
-
-    alt proof.hash === expectedHash
-        H->>H: Derive shared secret + encrypt room key
-        H->>R: emit(/room/R1/crypto/keyex/joiner, {encryptedKey, ...})
-        R->>J: EVENT: encrypted room key
-        J->>J: Decrypt room key
-    else proof.hash !== expectedHash OR timeout (2s)
+    alt proof checks with H's secret
+        H->>R: emit(/room/R1/_e2e/keyex/joiner, sealed key + proof)
+        R->>J: EVENT: sealed room key
+        J->>J: Check proof, open room key
+    else no proof or wrong secret
         Note over H: Skip key exchange
         Note over J: Remains without key
     end
@@ -206,23 +203,23 @@ flowchart TD
 
     H --> I{Room encrypted?}
     I -->|No| J[Emit plaintext payload]
-    I -->|Yes| K[AES-GCM encrypt text]
-    K --> L{Has image?}
-    L -->|Yes| M[AES-GCM encrypt image separately]
-    L -->|No| N[Emit encrypted payload]
-    M --> N
+    I -->|Yes| K[Encrypt whole message into one envelope]
+    K --> L{Have a key?}
+    L -->|No| Y[Show no-key warning, send nothing]
+    L -->|Yes| N[Emit envelope]
 
-    H --> O[Add optimistic local message]
-    H --> P[Persist to IndexedDB]
+    J --> O[Add optimistic local message]
+    N --> O
+    O --> P[Persist to IndexedDB]
 
     J --> Q[CLASP emit to /room/rid/messages]
     N --> Q
 
     Q --> R[Relay fans out to subscribers]
     R --> S[Other clients receive]
-    S --> T{encrypted: true?}
+    S --> T{E2E envelope?}
     T -->|No| U[Display plaintext]
-    T -->|Yes| V[AES-GCM decrypt]
+    T -->|Yes| V[Decrypt, bound to address and sender]
     V --> W{Decrypt success?}
     W -->|Yes| U
     W -->|No| X[Show key-unavailable placeholder]
@@ -264,7 +261,7 @@ flowchart TD
     J -->|Yes| K[Subscribe key exchange]
     J -->|No| L[Set waitingForKey = true]
     L --> M[Subscribe key exchange]
-    M --> N[Request room key - publish ECDH pubkey]
+    M --> N[Request room key - publish signed announcement]
     N --> O[Start retry interval every 5s]
 
     K --> I

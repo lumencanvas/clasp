@@ -20,7 +20,7 @@ export function useChat(roomId, isActive) {
   const { incrementUnread, notifyMessage } = useNotifications()
   const { loadCachedMessages, persistMessage } = useStorage()
   const { updateRoomData } = useRooms()
-  const { encrypt, decrypt, isEncrypted, loadRoomKey, requestRoomKey, subscribeKeyExchange, encryptedRooms, markPasswordProtected } = useCrypto()
+  const { encrypt, decrypt, isEnvelope, isEncrypted, hasKey, markEncrypted, loadRoomKey, requestRoomKey, subscribeKeyExchange, keyedRooms } = useCrypto()
   const { initSigning, signMessage, verifyMessage } = useSigning()
 
   const messages = ref([])
@@ -61,39 +61,34 @@ export function useChat(roomId, isActive) {
 
   const onlineCount = computed(() => participants.value.size)
 
-  async function handleIncomingMessage(payload) {
+  /** What an envelope this client cannot open shows as. */
+  function undecryptable(envelope) {
+    return {
+      type: 'text',
+      msgId: `undecryptable-${envelope.iv}`,
+      from: 'Encrypted message',
+      userId: envelope.from,
+      text: '[encrypted message - key unavailable]',
+      timestamp: Date.now(),
+      undecryptable: true,
+    }
+  }
+
+  async function handleIncomingMessage(payload, address) {
     if (!payload || typeof payload !== 'object') return
 
-    // Decrypt if encrypted
-    if (payload.encrypted && payload.iv) {
-      const plaintext = await decrypt(roomId.value, payload.text, payload.iv)
-      if (plaintext !== null) {
-        payload = { ...payload, text: plaintext }
-      } else if (isEncrypted(roomId.value)) {
-        // Can't decrypt in encrypted room — show placeholder
-        payload = { ...payload, text: '[encrypted message - key unavailable]' }
-      }
-      // Decrypt image if present
-      if (payload.encryptedImage && payload.imageIv) {
-        const imgPlain = await decrypt(roomId.value, payload.encryptedImage, payload.imageIv)
-        if (imgPlain !== null) {
-          payload = { ...payload, image: imgPlain, encryptedImage: undefined, imageIv: undefined }
-        }
-      }
+    // An encrypted room sends each message and edit as one E2E envelope
+    if (isEnvelope(payload)) {
+      const opened = await decrypt(roomId.value, address, payload)
+      payload = opened && typeof opened === 'object' ? opened : undecryptable(payload)
     }
 
     // Handle edit messages
     if (payload.type === 'edit') {
       if (payload.fromId === sessionId.value) return
-      // Decrypt edit text if encrypted
-      let editText = payload.text
-      if (payload.encrypted && payload.iv) {
-        const plain = await decrypt(roomId.value, payload.text, payload.iv)
-        if (plain !== null) editText = plain
-      }
       const idx = messages.value.findIndex(m => m.msgId === payload.targetId)
       if (idx !== -1) {
-        messages.value[idx] = { ...messages.value[idx], text: editText, edited: true }
+        messages.value[idx] = { ...messages.value[idx], text: payload.text, edited: true }
       }
       return
     }
@@ -125,8 +120,8 @@ export function useChat(roomId, isActive) {
     }
     messages.value.push(msgObj)
 
-    // Persist to IndexedDB
-    persistMessage(roomId.value, payload)
+    // Persist to IndexedDB (not placeholders: the key may come later)
+    if (!payload.undecryptable) persistMessage(roomId.value, payload)
 
     // Fire unread notification if this room is not active
     if (isActive && !isActive.value) {
@@ -207,15 +202,12 @@ export function useChat(roomId, isActive) {
     // Subscribe to room meta for encrypted flag (3E: populate encryptedRooms on join)
     subscribe(`${ADDR.ROOM}/${rid}/meta`, (meta) => {
       if (meta && meta.encrypted) {
-        encryptedRooms.value = new Set(encryptedRooms.value).add(rid)
+        markEncrypted(rid)
         // If we don't have the key yet, mark as waiting and request it
-        if (!isEncrypted(rid) && !existingKey) {
+        if (!hasKey(rid) && !existingKey) {
           waitingForKey.value = true
           requestRoomKey(rid)
         }
-      }
-      if (meta && meta.passwordHash) {
-        markPasswordProtected(rid, meta.passwordHash)
       }
       // Sync meta changes (name, isPublic) to rooms Map so sidebar stays current
       if (meta) {
@@ -233,7 +225,7 @@ export function useChat(roomId, isActive) {
     unsubCrypto = subscribeKeyExchange(rid)
 
     // If room is already known as encrypted and we don't have the key, request it
-    if (isEncrypted(rid) && !existingKey) {
+    if (isEncrypted(rid) && !existingKey && !hasKey(rid)) {
       waitingForKey.value = true
       requestRoomKey(rid)
     }
@@ -369,6 +361,17 @@ export function useChat(roomId, isActive) {
       msgData.type = 'image'
     }
 
+    // Encrypt before showing it: in an encrypted room nothing goes out in the clear
+    const address = `${ADDR.ROOM}/${roomId.value}/messages`
+    let emitData = msgData
+    if (isEncrypted(roomId.value)) {
+      emitData = await encrypt(roomId.value, address, msgData)
+      if (!emitData) {
+        addSystemMessage('No room key yet. Message not sent.')
+        return
+      }
+    }
+
     // Add optimistically
     messages.value.push({
       id: Date.now() + Math.random(),
@@ -379,26 +382,8 @@ export function useChat(roomId, isActive) {
     // Persist own message to IndexedDB
     persistMessage(roomId.value, msgData)
 
-    // Encrypt if room is encrypted
-    let emitData = msgData
-    if (isEncrypted(roomId.value)) {
-      const encryptedText = await encrypt(roomId.value, msgData.text)
-      if (encryptedText) {
-        emitData = { ...msgData, text: encryptedText.ciphertext, iv: encryptedText.iv, encrypted: true }
-        // Encrypt image if present
-        if (msgData.image) {
-          const encryptedImg = await encrypt(roomId.value, msgData.image)
-          if (encryptedImg) {
-            emitData.encryptedImage = encryptedImg.ciphertext
-            emitData.imageIv = encryptedImg.iv
-            delete emitData.image
-          }
-        }
-      }
-    }
-
     // Emit to server
-    emit(`${ADDR.ROOM}/${roomId.value}/messages`, emitData)
+    emit(address, emitData)
 
     // Clear typing
     stopTyping()
@@ -406,12 +391,6 @@ export function useChat(roomId, isActive) {
 
   async function editMessage(msgId, newText) {
     if (!connected.value || !roomId.value || !newText.trim()) return
-
-    // Update locally
-    const idx = messages.value.findIndex(m => m.msgId === msgId)
-    if (idx !== -1) {
-      messages.value[idx] = { ...messages.value[idx], text: newText.trim(), edited: true }
-    }
 
     // Build edit payload
     const editPayload = {
@@ -423,17 +402,24 @@ export function useChat(roomId, isActive) {
     }
 
     // Encrypt if room is encrypted
+    const address = `${ADDR.ROOM}/${roomId.value}/messages`
+    let emitData = editPayload
     if (isEncrypted(roomId.value)) {
-      const encrypted = await encrypt(roomId.value, editPayload.text)
-      if (encrypted) {
-        editPayload.text = encrypted.ciphertext
-        editPayload.iv = encrypted.iv
-        editPayload.encrypted = true
+      emitData = await encrypt(roomId.value, address, editPayload)
+      if (!emitData) {
+        addSystemMessage('No room key yet. Edit not sent.')
+        return
       }
     }
 
+    // Update locally
+    const idx = messages.value.findIndex(m => m.msgId === msgId)
+    if (idx !== -1) {
+      messages.value[idx] = { ...messages.value[idx], text: newText.trim(), edited: true }
+    }
+
     // Emit edit to peers
-    emit(`${ADDR.ROOM}/${roomId.value}/messages`, editPayload)
+    emit(address, emitData)
 
     editingMessage.value = null
   }
@@ -536,16 +522,13 @@ export function useChat(roomId, isActive) {
   }, { immediate: true })
 
   // When key arrives for this room, clear waitingForKey
-  watch(encryptedRooms, (rooms) => {
+  watch(keyedRooms, (rooms) => {
     if (roomId.value && rooms.has(roomId.value) && waitingForKey.value) {
-      // Check if we actually have the key now (isEncrypted checks the roomKeys map)
-      if (isEncrypted(roomId.value)) {
-        waitingForKey.value = false
-        if (keyRetryInterval) { clearInterval(keyRetryInterval); keyRetryInterval = null }
-        addSystemMessage('Room key received. E2E encryption active.')
-      }
+      waitingForKey.value = false
+      if (keyRetryInterval) { clearInterval(keyRetryInterval); keyRetryInterval = null }
+      addSystemMessage('Room key received. E2E encryption active.')
     }
-  }, { deep: true })
+  })
 
   // Cleanup
   onUnmounted(() => {

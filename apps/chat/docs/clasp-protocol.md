@@ -144,12 +144,13 @@ The chat app uses a structured address space under `/chat/`:
 /chat/room/{roomId}/video/signal/{sessionId}         WebRTC signaling (offer/answer/ICE)
 ```
 
-### Crypto Addresses
+### E2E Addresses
+
+Written by `@clasp-to/crypto` (wire v2); see [security.md](security.md#e2e-encryption).
 
 ```
-/chat/room/{roomId}/crypto/pubkey/{userId}   ECDH public key for key exchange
-/chat/room/{roomId}/crypto/proof/{userId}    Password proof hash (for gated rooms)
-/chat/room/{roomId}/crypto/keyex/{peerId}    Encrypted room key delivery (emit)
+/chat/room/{roomId}/_e2e/pubkey/{userId}     Signed announcement: identity and ECDH keys, password proof
+/chat/room/{roomId}/_e2e/keyex/{peerId}      Room key sealed for one member (emit)
 ```
 
 ### Registry Addresses
@@ -178,28 +179,34 @@ A `set()` or `emit()` requires a `write` scope matching the target address. A `s
 
 ### Current Scope Set (per user)
 
+From `deploy/relay/config/chat.json` (`{userId}` is the token's user):
+
 ```
-read:/chat/**                                    Read all chat state
-write:/chat/user/{userId}/**                     Own profile
-write:/chat/requests/*                           Friend requests
-write:/chat/room/*/messages                      Send messages (any room)
-write:/chat/room/*/presence/{userId}             Own presence only
-write:/chat/room/*/typing/{userId}               Own typing only
-write:/chat/room/*/reactions/**                  Reactions
-write:/chat/room/*/video/**                      Video signaling
-write:/chat/room/*/crypto/pubkey/{userId}        Own ECDH public key only
-write:/chat/room/*/crypto/proof/{userId}         Own password proof only
-write:/chat/room/*/crypto/keyex/*                Key exchange delivery
-write:/chat/room/*/admin/*                       Admin operations
-write:/chat/room/*/bans/*                        Ban operations
-write:/chat/room/*/meta                          Room metadata
-write:/chat/registry/rooms/*                     Room registry
-write:/chat/registry/ns/**                       Namespace registry
-write:/chat/registry/ns-meta/**                  Namespace metadata
+read:/chat/user/{userId}/**
+read:/chat/user/*/profile
+read:/chat/room/**
+read:/chat/registry/**
+read:/chat/requests/{userId}/**
+write:/chat/user/{userId}/**
+write:/chat/requests/**
+write:/chat/user/*/dms/*
+write:/chat/room/*/messages
+write:/chat/room/*/presence/{userId}
+write:/chat/room/*/typing/{userId}
+write:/chat/room/*/reactions/**
+write:/chat/room/*/video/**
+write:/chat/room/*/_e2e/pubkey/{userId}
+write:/chat/room/*/_e2e/keyex/*
+write:/chat/room/*/admin/*
+write:/chat/room/*/bans/*
+write:/chat/room/*/meta
+write:/chat/registry/rooms/*
+write:/chat/registry/ns/**
+write:/chat/registry/ns-meta/**
 ```
 
 Key security restrictions:
-- Crypto pubkey and proof paths are restricted to the user's own userId, preventing MITM key injection
+- E2E announcements are restricted to the user's own userId (and signed by the user's identity key)
 - Presence and typing paths are userId-scoped, preventing impersonation
 - All profile paths are userId-scoped
 
