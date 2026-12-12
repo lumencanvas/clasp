@@ -46,7 +46,7 @@ use tracing::{debug, error, info, warn, Instrument};
 use clasp_transport::WebSocketServer;
 
 #[cfg(feature = "quic")]
-use clasp_transport::{QuicConfig, QuicTransport};
+use clasp_transport::QuicTransport;
 
 use crate::{
     error::{Result, RouterError},
@@ -1442,61 +1442,10 @@ impl Router {
         cert_der: Vec<u8>,
         key_der: Vec<u8>,
     ) -> Result<()> {
-        let server = QuicTransport::new_server(addr, cert_der, key_der)
-            .map_err(|e| RouterError::Transport(e))?;
+        let server =
+            QuicTransport::new_server(addr, cert_der, key_der).map_err(RouterError::Transport)?;
         info!("QUIC server listening on {}", addr);
         self.serve_quic_transport(server).await
-    }
-
-    /// Internal: Serve using a QuicTransport server.
-    ///
-    /// QUIC has a different accept pattern (connection then stream),
-    /// so we need special handling.
-    #[cfg(feature = "quic")]
-    async fn serve_quic_transport(&self, server: QuicTransport) -> Result<()> {
-        self.prepare_event_log().await?;
-        // Mailbox and state subjects before the first connection, as in
-        // `serve_on`.
-        self.presence.ensure_mailbox(&self.bus_interest).await;
-        self.bus_interest.ensure_state_sync(&self.pod_id).await;
-
-        *self.running.write() = true;
-
-        // A QUIC-only server needs the gesture flush and cleanup tasks too.
-        // Subscribe to shutdown first, for the reason given in `serve_on`.
-        let mut shutdown_rx = self.shutdown.subscribe();
-        self.ensure_background_tasks();
-
-        while *self.running.read() {
-            let connection = tokio::select! {
-                _ = shutdown_rx.changed() => {
-                    info!("Router shutting down, no longer accepting QUIC connections");
-                    break;
-                }
-                accepted = server.accept() => match accepted {
-                    Ok(conn) => conn,
-                    Err(e) => {
-                        error!("QUIC accept error: {}", e);
-                        continue;
-                    }
-                },
-            };
-
-            let addr = connection.remote_address();
-            info!("QUIC connection from {}", addr);
-
-            // Accept bidirectional stream for CLASP protocol
-            match connection.accept_bi().await {
-                Ok((sender, receiver)) => {
-                    self.handle_connection(Arc::new(sender), receiver, addr);
-                }
-                Err(e) => {
-                    error!("QUIC stream accept error: {}", e);
-                }
-            }
-        }
-
-        Ok(())
     }
 
     // =========================================================================
@@ -2640,6 +2589,10 @@ mod egress_paths_tests;
 mod egress_tests;
 #[cfg(test)]
 mod limits_tests;
+#[cfg(feature = "quic")]
+mod quic_serve;
+#[cfg(all(test, feature = "quic"))]
+mod quic_serve_tests;
 #[cfg(test)]
 mod rate_limit_tests;
 

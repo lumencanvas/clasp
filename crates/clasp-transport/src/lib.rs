@@ -69,7 +69,7 @@ pub use ble::{BleConfig, BleTransport};
 pub use webrtc::{WebRtcConfig, WebRtcTransport};
 
 #[cfg(all(feature = "quic", not(target_arch = "wasm32")))]
-pub use quic::{QuicConfig, QuicConnection, QuicTransport};
+pub use quic::{QuicConfig, QuicConnection, QuicReceiver, QuicSender, QuicTransport};
 
 #[cfg(all(feature = "serial", not(target_arch = "wasm32")))]
 pub use serial::{SerialConfig, SerialTransport};

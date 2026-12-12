@@ -104,6 +104,17 @@ let config = QuicConfig {
 };
 ```
 
+## Limits
+
+A server holds each QUIC peer to the same bounds as a WebSocket peer. They are set with `QuicTransport::with_limits(QuicLimits { .. })`:
+
+- `max_queued_bytes` (1 MiB): past it, parameters, streams and events follow their drop policy.
+- `max_reliable_bytes` (8 MiB): replies and snapshots are never dropped, but one that would take the queue past this closes the connection.
+- `write_timeout` (30 s): a write that makes no progress this long closes the connection.
+- `handshake_timeout` (10 s) and `max_pending_handshakes` (1024): a new connection must finish its handshake and open its CLASP stream within the deadline, and at most this many do so at once. A client that connects and stalls holds up no one else.
+
+The router's `max_sessions` applies to QUIC as to WebSocket: past it, new connections are refused at the handshake.
+
 ## Performance
 
 | Metric | Typical Value |
