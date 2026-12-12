@@ -353,10 +353,12 @@ Namespace metadata is stored at `/chat/registry/ns-meta/{path}`:
 }
 ```
 
-Password protection is stored separately at `/chat/registry/ns-meta/{path}/__auth`:
+A password-protected namespace adds two fields to the same meta (see `lib/roomPassword.js`):
 ```json
 {
-  "passwordHash": "<PBKDF2 hash>",
-  "passwordSalt": "<random salt>"
+  "passwordSalt": "<random salt>",
+  "passwordCheck": "<SHA-256 of PBKDF2(password, salt)>"
 }
 ```
+
+The namespace password is a client-side gate: it decides whether the app lists the namespace's rooms, and the relay does not enforce it. Namespaces from before 5.0 kept a hash at `.../__auth`, which the relay hides from every client, so they open without a password until their creator sets one again.

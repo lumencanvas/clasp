@@ -379,7 +379,6 @@ Namespaces provide hierarchical room organization (like Discord servers or Slack
 /chat/registry/ns/{namespace}/{roomId}         Room listing within namespace
 /chat/registry/ns/{namespace}/{child}/{roomId} Nested namespace
 /chat/registry/ns-meta/{namespace}             Namespace metadata
-/chat/registry/ns-meta/{namespace}/__auth      Namespace password protection
 ```
 
 Features:

@@ -159,7 +159,6 @@ Written by `@clasp-to/crypto` (wire v2); see [security.md](security.md#e2e-encry
 /chat/registry/rooms/{roomId}                Public room listing
 /chat/registry/ns/{namespace}/{roomId}       Room in namespace
 /chat/registry/ns-meta/{namespace}           Namespace metadata
-/chat/registry/ns-meta/{namespace}/__auth    Namespace password data
 ```
 
 ### Friend Addresses

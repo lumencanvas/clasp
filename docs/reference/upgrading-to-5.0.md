@@ -206,7 +206,7 @@ If you run the chat app (`apps/chat` with `deploy/relay/config/chat.json`):
 
 - **Must deploy the app and `chat.json` together.** Room encryption moved to `@clasp-to/crypto` wire v2 on `/chat/room/{id}/_e2e/...`; the old `/crypto/` scopes are gone from `chat.json`. 4.x and 5.0 chat clients cannot share an encrypted room.
 - **Encrypted history from 4.x does not open** in the 5.0 app (the old room keys are not migrated).
-- **Password rooms:** room meta now carries `passwordSalt` and `passwordCheck` instead of `passwordHash`. Rooms created on 4.x open without a password until their creator sets one again in the admin panel.
+- **Password rooms and namespaces:** their meta now carries `passwordSalt` and `passwordCheck` instead of `passwordHash` (namespaces kept theirs at `__auth`). Rooms and namespaces created on 4.x open without a password until their creator sets one again.
 - In an encrypted room, a message is never sent in the clear; without the room key the app says so and sends nothing.
 
 ## Fixed with no action needed

@@ -46,8 +46,7 @@ Rooms are organized into hierarchical namespaces (similar to Discord servers), s
 
 ```
 /chat/registry/ns/gaming/minecraft/{roomId}     -> room in gaming/minecraft
-/chat/registry/ns-meta/gaming/minecraft         -> namespace metadata
-/chat/registry/ns-meta/gaming/minecraft/__auth   -> password gate (hidden from wildcards)
+/chat/registry/ns-meta/gaming/minecraft         -> namespace metadata (with password salt and check)
 ```
 
 Wildcard subscriptions (`/chat/registry/ns/gaming/**`) let clients discover all rooms in a namespace tree with a single subscribe.
