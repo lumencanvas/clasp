@@ -29,7 +29,9 @@ pub const MAX_DOUBLE_WILDCARDS: usize = 8;
 
 /// Check one address or pattern against the limits. It must also start
 /// with `/`: the subscription trie looks up `a/b` as `/a/b` while the state
-/// store and scopes keep them apart.
+/// store and scopes keep them apart. And it may have no empty segment but
+/// a trailing one, as [`Address::parse`](crate::Address::parse) requires:
+/// the cluster bus cannot carry `/a//b`.
 pub fn check_address(address: &str) -> Result<()> {
     if !address.starts_with('/') {
         return Err(Error::InvalidAddress(
@@ -41,6 +43,12 @@ pub fn check_address(address: &str) -> Result<()> {
             "address is {} bytes, the limit is {MAX_ADDRESS_BYTES}",
             address.len()
         )));
+    }
+    // As `Address::parse`: no empty segment, except a trailing one (`/a/`).
+    if address[1..].split('/').rev().skip(1).any(str::is_empty) {
+        return Err(Error::InvalidAddress(
+            "address has an empty segment".to_string(),
+        ));
     }
     let segments = address.trim_start_matches('/').split('/').count();
     if segments > MAX_SEGMENTS {

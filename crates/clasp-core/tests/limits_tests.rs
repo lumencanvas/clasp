@@ -120,3 +120,17 @@ fn an_address_without_a_leading_slash_is_refused() {
     assert!(round_trip(&subscribe("/**")).is_ok());
     assert!(round_trip(&subscribe("/")).is_ok());
 }
+
+/// An empty segment in the middle is refused, as `Address::parse` and the
+/// spec refuse it. The decoder let `/a//b` through; the router stored it,
+/// but the cluster bus could not carry it, so it stayed on one pod. A
+/// trailing empty segment (`/a/`) and the root `/` stay valid.
+#[test]
+fn an_empty_segment_in_the_middle_is_refused() {
+    assert!(refused(&set("/a//b")));
+    assert!(refused(&set("//a")));
+    assert!(refused(&subscribe("/a//**")));
+    assert!(round_trip(&set("/a/")).is_ok());
+    assert!(round_trip(&set("/")).is_ok());
+    assert!(round_trip(&subscribe("/a/**")).is_ok());
+}

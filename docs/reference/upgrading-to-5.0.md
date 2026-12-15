@@ -49,6 +49,7 @@ These apply to every client: JS, Python, Rust, embedded.
 
 - An address or pattern must start with `/`. A 5.0 router refuses `a/b` with ERROR 200 (the session stays open). The 4.x router accepted it but stored and delivered it inconsistently.
 - An address or pattern is at most 1024 bytes, 64 segments and 8 `**`. Over a limit: ERROR 200.
+- An address with an empty segment in the middle (`/a//b`, or an MQTT topic `a//b`) is refused with ERROR 200 (MQTT: the PUBLISH is dropped, the filter fails). The spec never allowed it; 4.x stored it but could not carry it between cluster pods. A trailing empty segment (`/a/`) is still allowed.
 - MQTT and OSC namespaces set without the slash (`--osc-namespace osc`) are fixed up for you.
 
 ### A trailing `**` no longer matches the parent

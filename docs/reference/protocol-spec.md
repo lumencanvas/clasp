@@ -317,7 +317,7 @@ Maximum string length: 65535 bytes.
 
 ### Address Limits
 
-An address or pattern in a message sent to a router must start with `/`, and may be at most 1024 bytes long, have at most 64 segments and, for a pattern, contain `**` at most 8 times (counting `**` inside a segment). The router refuses a message over a limit with ERROR 200 and keeps the connection; inside a BUNDLE, one address over a limit refuses the whole bundle. MQTT topics and OSC addresses are held to the same limits after the namespace is added; a namespace configured without its leading `/` (`osc`) gets one. Messages a router sends are not checked, so a client still receives a SNAPSHOT holding an address stored before the limits existed.
+An address or pattern in a message sent to a router must start with `/` and have no empty segment except a trailing one (`/a//b` is refused, `/a/` is not), and may be at most 1024 bytes long, have at most 64 segments and, for a pattern, contain `**` at most 8 times (counting `**` inside a segment). The router refuses a message over a limit with ERROR 200 and keeps the connection; inside a BUNDLE, one address over a limit refuses the whole bundle. MQTT topics and OSC addresses are held to the same limits after the namespace is added; a namespace configured without its leading `/` (`osc`) gets one. Messages a router sends are not checked, so a client still receives a SNAPSHOT holding an address stored before the limits existed.
 
 ## Error Codes
 
