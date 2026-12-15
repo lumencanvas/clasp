@@ -37,6 +37,9 @@ pub async fn run(config: RelayConfig) -> Result<()> {
 
     // Reject cluster flag combinations that cannot work before anything connects.
     config.validate_cluster().map_err(anyhow::Error::msg)?;
+    for warning in config.cluster_warnings() {
+        tracing::warn!("{}", warning);
+    }
     config
         .auth
         .check(config.auth_port, config.app_config.is_some(), config.token_ttl)
@@ -397,17 +400,6 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                 ac.snapshot_visibility.len()
             );
         }
-    }
-
-    // A local snapshot is per pod. In a cluster each pod would restore its own
-    // copy and the pods would start out disagreeing.
-    if config.persist.is_some() && config.nats_url.is_some() {
-        tracing::warn!(
-            "--persist is combined with --nats-url: every pod restores its own local snapshot, \
-             so pods can start with different values and revisions for the same address and \
-             stay diverged until each address is written again. For a cluster, drop --persist \
-             and use shared state (--state-backend defra) instead."
-        );
     }
 
     // Restore state from disk if --persist is set and file exists

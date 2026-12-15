@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod auth_args;
+mod cluster_warnings;
 mod journal_args;
 mod listener_args;
 mod nats_url;
