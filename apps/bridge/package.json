@@ -57,7 +57,7 @@
       "enableNodeCliInspectArguments": false,
       "enableEmbeddedAsarIntegrityValidation": true,
       "onlyLoadAppFromAsar": true,
-      "grantFileProtocolExtraPrivileges": true,
+      "grantFileProtocolExtraPrivileges": false,
       "resetAdHocDarwinSignature": true
     },
     "mac": {

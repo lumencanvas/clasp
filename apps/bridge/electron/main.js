@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, shell, protocol, net } = require('electron');
 const path = require('path');
 const { setMainWindow, claspMonitors } = require('./ipc/state');
 const { initPersistentLogging } = require('./ipc/logging');
@@ -9,6 +9,10 @@ const { registerHardwareHandlers } = require('./ipc/hardware');
 const { registerDiagnosticsHandlers, startStatsBroadcast, stopStatsBroadcast } = require('./ipc/diagnostics');
 const { registerAcpHandlers } = require('./ipc/acp');
 const { guardWebContents } = require('./navigation');
+const { START_URL, registerAppScheme, serveApp } = require('./app-protocol');
+
+// Before ready: the packaged page loads from app:// (see app-protocol.js).
+registerAppScheme(protocol);
 
 let mainWindow;
 
@@ -42,7 +46,7 @@ function createWindow() {
     });
     mainWindow.webContents.openDevTools();
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+    mainWindow.loadURL(START_URL);
   }
 
   mainWindow.once('ready-to-show', () => {
@@ -73,6 +77,7 @@ app.whenReady().then(() => {
   initPersistentLogging();
   console.log('Starting bridge service...');
   startBridgeService();
+  serveApp(protocol, net, path.join(__dirname, '../dist'));
   console.log('Creating window...');
   createWindow();
 });
