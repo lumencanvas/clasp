@@ -228,6 +228,7 @@ Behavior changes to put in the release notes:
 - Relay auth: a username that differs from a registered one only in case (`Alice` next to `alice`) is refused with 409 (audit 2026-12-15, A10). Accounts that already exist are kept; login stays exact.
 - Federation RequestSync answers with one snapshot holding each matching param once (audit 2026-12-15, A11). Before, each requested pattern got its own snapshot, so overlapping patterns resent the same params, up to once per pattern (1000).
 - Bridge app for macOS: the x64 DMG and ZIP bundled the arm64 `clasp-service` and `clasp-router` built on the arm64 runner, so the bridge and router did not start on Intel Macs (audit 2026-12-15, A6). The release job now builds both targets and merges them with `lipo`. Not run yet: needs the release workflow (build matrix item).
+- Logging under load: a dropped message is logged at debug, not warn, and a session that keeps dropping gets one warning per notification window ("Session ... is not keeping up: N messages dropped in the last 10 seconds"), where before every dropped message wrote a warning line (thousands a second for a slow client). A WebSocket write that fails because the peer has gone is logged at debug, and any other write error at warn, instead of every one at error. The drop counters are unchanged.
 
 Also:
 

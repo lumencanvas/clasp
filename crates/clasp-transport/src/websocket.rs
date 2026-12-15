@@ -129,7 +129,7 @@ async fn write_drain_loop<S>(
     write_timeout: Duration,
 ) where
     S: futures_util::Sink<WsMessage> + Unpin,
-    <S as futures_util::Sink<WsMessage>>::Error: std::fmt::Display,
+    <S as futures_util::Sink<WsMessage>>::Error: std::fmt::Display + 'static,
 {
     loop {
         // Pull the whole backlog out under one lock, then write it without the
@@ -176,16 +176,40 @@ async fn write_drain_loop<S>(
     *connected.lock() = false;
 }
 
+/// Whether a write failed only because the connection is already gone,
+/// which happens whenever a client disconnects and is not worth a warning.
+fn peer_gone<E: 'static>(e: &E) -> bool {
+    use tokio_tungstenite::tungstenite::Error as WsError;
+    let Some(e) = (e as &dyn std::any::Any).downcast_ref::<WsError>() else {
+        return false;
+    };
+    match e {
+        WsError::ConnectionClosed | WsError::AlreadyClosed => true,
+        WsError::Io(io) => matches!(
+            io.kind(),
+            std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::NotConnected
+        ),
+        _ => false,
+    }
+}
+
 /// Run one write under the write timeout. `false` when it failed or made
 /// no progress in time.
-async fn bounded<E: std::fmt::Display>(
+async fn bounded<E: std::fmt::Display + 'static>(
     limit: Duration,
     write: impl std::future::Future<Output = std::result::Result<(), E>>,
 ) -> bool {
     match tokio::time::timeout(limit, write).await {
         Ok(Ok(())) => true,
         Ok(Err(e)) => {
-            error!("WebSocket write error: {}", e);
+            if peer_gone(&e) {
+                debug!("WebSocket write to a closed connection: {}", e);
+            } else {
+                warn!("WebSocket write error: {}", e);
+            }
             false
         }
         Err(_) => {
@@ -210,7 +234,7 @@ fn spawn_writer<S>(
 ) -> (WebSocketSender, Arc<Notify>)
 where
     S: futures_util::Sink<WsMessage> + Unpin + Send + 'static,
-    <S as futures_util::Sink<WsMessage>>::Error: std::fmt::Display,
+    <S as futures_util::Sink<WsMessage>>::Error: std::fmt::Display + 'static,
 {
     let queue = Arc::new(Mutex::new(OutboundQueue::with_byte_limit(
         config.channel_buffer_size,
@@ -717,6 +741,20 @@ mod tests {
     async fn test_websocket_config() {
         let config = WebSocketConfig::default();
         assert_eq!(config.subprotocol, "clasp");
+    }
+
+    #[test]
+    fn a_write_to_a_closed_connection_is_not_a_fault() {
+        use tokio_tungstenite::tungstenite::Error as WsError;
+        assert!(super::peer_gone(&WsError::AlreadyClosed));
+        assert!(super::peer_gone(&WsError::Io(std::io::Error::from(
+            std::io::ErrorKind::BrokenPipe
+        ))));
+        // Running out of buffer space is a fault on this side.
+        assert!(!super::peer_gone(&WsError::Io(std::io::Error::from_raw_os_error(
+            55
+        ))));
+        assert!(!super::peer_gone(&"some other sink error"));
     }
 
     #[test]

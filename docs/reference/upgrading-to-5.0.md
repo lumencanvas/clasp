@@ -159,6 +159,8 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 **New and optional:** `POST /auth/logout`, `POST /auth/revoke` (admin port), `--no-guest`, `--no-register`, `--token-audience`, `--entity-token-max-age`.
 
+**Logs:** a slow client no longer writes one warning per dropped message. It gets one warning per notification window (`Session ... is not keeping up: N messages dropped in the last 10 seconds`), and the single drops are at debug. If you alerted on the old `Dropping ... message` warning, alert on the `clasp_signal_drops_total` metric instead. A write to a client that has already disconnected is logged at debug, not error.
+
 ## Rust API
 
 **Must change:** depend on `5.0` and build with Rust 1.89 or newer. Then fix what the compiler reports. The common cases:

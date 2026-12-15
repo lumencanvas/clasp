@@ -10,7 +10,7 @@ use bytes::Bytes;
 use clasp_core::{codec, ErrorMessage, Message, SignalType};
 use clasp_transport::{DropPolicy, PushOutcome, TransportError};
 use std::sync::Arc;
-use tracing::{info, warn};
+use tracing::{debug, warn};
 
 use super::Outbox;
 use crate::session::{DropOutcome, Session};
@@ -92,7 +92,9 @@ pub(super) fn queue_tracked(
 }
 
 fn record_drop(session: &Arc<Session>, signal: SignalType) {
-    warn!(
+    // One line per drop only at debug: a slow client drops thousands. The
+    // warning below comes at most once per notification window.
+    debug!(
         "Dropping {:?} message to {} (outbound queue full)",
         signal, session.id
     );
@@ -122,8 +124,8 @@ fn record_drop(session: &Arc<Session>, signal: SignalType) {
                     if let Err(e) = send(&session, error_bytes).await {
                         warn!("Failed to send drop notification to {}: {}", session.id, e);
                     } else {
-                        info!(
-                            "Sent buffer overflow notification to session {} ({} drops)",
+                        warn!(
+                            "Session {} is not keeping up: {} messages dropped in the last 10 seconds",
                             session.id, drops
                         );
                     }
