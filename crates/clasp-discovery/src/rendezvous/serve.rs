@@ -2,7 +2,9 @@
 //! `header_read_timeout` from connecting to send its request's headers,
 //! and a request gets `request_timeout` to be answered (408 after that).
 //! Each connection carries one HTTP/1 request, so an idle keep-alive
-//! connection cannot be held open either.
+//! connection cannot be held open either, and a connection is closed
+//! `header_read_timeout` plus twice `request_timeout` after it was
+//! accepted, so a client that does not read its answer cannot hold it.
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -40,6 +42,7 @@ pub(super) async fn run(
             }
         };
         let service = service.clone();
+        let deadline = tokio::time::Instant::now() + header_read + request * 2;
         tokio::spawn(async move {
             // Hyper's header timeout starts at the first byte, so a client
             // that sends nothing is bounded here.
@@ -58,11 +61,11 @@ pub(super) async fn run(
                 .timer(TokioTimer::new())
                 .header_read_timeout(header_read)
                 .keep_alive(false);
-            if let Err(e) = builder
-                .serve_connection(TokioIo::new(stream), service)
-                .await
-            {
-                debug!("Rendezvous connection from {} ended: {}", peer, e);
+            let serving = builder.serve_connection(TokioIo::new(stream), service);
+            match tokio::time::timeout_at(deadline, serving).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => debug!("Rendezvous connection from {} ended: {}", peer, e),
+                Err(_) => debug!("Rendezvous connection from {} timed out; closed", peer),
             }
         });
     }

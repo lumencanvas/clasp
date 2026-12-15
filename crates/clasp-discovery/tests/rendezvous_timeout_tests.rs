@@ -10,6 +10,14 @@ use tokio::net::TcpStream;
 const HEADER_READ: Duration = Duration::from_millis(300);
 
 async fn start() -> (String, tokio::task::JoinHandle<()>) {
+    start_with(RendezvousConfig {
+        header_read_timeout: HEADER_READ,
+        ..Default::default()
+    })
+    .await
+}
+
+async fn start_with(config: RendezvousConfig) -> (String, tokio::task::JoinHandle<()>) {
     let port = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap()
@@ -17,10 +25,7 @@ async fn start() -> (String, tokio::task::JoinHandle<()>) {
         .unwrap()
         .port();
     let addr = format!("127.0.0.1:{port}");
-    let server = RendezvousServer::new(RendezvousConfig {
-        header_read_timeout: HEADER_READ,
-        ..Default::default()
-    });
+    let server = RendezvousServer::new(config);
     let serving = addr.clone();
     let handle = tokio::spawn(async move {
         let _ = server.serve(&serving).await;
@@ -73,5 +78,62 @@ async fn a_connection_carries_one_request() {
     let reply = closed_within(&mut stream, Duration::from_secs(2)).await;
     let reply = String::from_utf8_lossy(&reply);
     assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    server.abort();
+}
+
+/// A client that asks for a large answer and never reads it cannot hold
+/// the connection: the server gives up on the write.
+#[tokio::test]
+async fn a_client_that_never_reads_its_answer_is_dropped() {
+    use clasp_discovery::rendezvous::{DeviceRegistration, RendezvousClient};
+    let request = Duration::from_millis(400);
+    let (addr, server) = start_with(RendezvousConfig {
+        header_read_timeout: HEADER_READ,
+        request_timeout: request,
+        max_devices_per_source: 0,
+        max_body_bytes: 8192,
+        ..Default::default()
+    })
+    .await;
+    let client = RendezvousClient::new(&format!("http://{addr}"));
+    for i in 0..300 {
+        let mut registration = DeviceRegistration {
+            name: format!("device {i}"),
+            ..Default::default()
+        };
+        registration
+            .metadata
+            .insert("pad".to_string(), "x".repeat(3000));
+        client.register(registration).await.unwrap();
+    }
+    let ask = b"GET /api/v1/discover?limit=1000 HTTP/1.1\r\nHost: x\r\n\r\n";
+
+    // The whole answer, read at once.
+    let mut reader = TcpStream::connect(&addr).await.unwrap();
+    reader.write_all(ask).await.unwrap();
+    let full = closed_within(&mut reader, Duration::from_secs(5))
+        .await
+        .len();
+    assert!(full > 800_000, "answer of {full} bytes");
+
+    // Not read until long after every timeout.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let mut stalled = socket.connect(addr.parse().unwrap()).await.unwrap();
+    stalled.write_all(ask).await.unwrap();
+    tokio::time::sleep(HEADER_READ + request * 2 + Duration::from_secs(1)).await;
+    let mut got = 0;
+    let mut chunk = vec![0u8; 65536];
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), stalled.read(&mut chunk)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => break,
+            Ok(Ok(n)) => got += n,
+            Err(_) => panic!("the server kept the connection open"),
+        }
+    }
+    assert!(
+        got < full,
+        "the server finished writing ({got} of {full} bytes)"
+    );
     server.abort();
 }

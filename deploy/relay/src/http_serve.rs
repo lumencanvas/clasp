@@ -4,7 +4,9 @@
 //! `REQUEST_TIMEOUT` to be answered (408 after that), so slow or idle
 //! clients cannot hold connections and tasks open. These listeners see
 //! little traffic, so each connection carries one HTTP/1 request; an idle
-//! keep-alive connection would otherwise have no bound.
+//! keep-alive connection would otherwise have no bound. A connection is
+//! closed the header timeout plus twice the request timeout after it was
+//! accepted, so a client that does not read its answer cannot hold it.
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -90,6 +92,8 @@ where
                 }
             };
             let service = service.clone();
+            let deadline =
+                tokio::time::Instant::now() + timeouts.header_read + timeouts.request * 2;
             tokio::spawn(async move {
                 // Hyper's header timeout starts at the first byte, so a
                 // client that sends nothing is bounded here.
@@ -111,11 +115,13 @@ where
                     .timer(TokioTimer::new())
                     .header_read_timeout(timeouts.header_read)
                     .keep_alive(false);
-                if let Err(e) = builder
-                    .serve_connection(TokioIo::new(stream), service)
-                    .await
-                {
-                    tracing::debug!("{} connection from {} ended: {}", name, peer, e);
+                let serving = builder.serve_connection(TokioIo::new(stream), service);
+                match tokio::time::timeout_at(deadline, serving).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::debug!("{} connection from {} ended: {}", name, peer, e),
+                    Err(_) => {
+                        tracing::debug!("{} connection from {} timed out; closed", name, peer)
+                    }
                 }
             });
         }

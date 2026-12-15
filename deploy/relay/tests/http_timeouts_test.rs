@@ -29,7 +29,8 @@ async fn start() -> SocketAddr {
         .route(
             "/peer",
             get(|ConnectInfo(peer): ConnectInfo<SocketAddr>| async move { peer.to_string() }),
-        );
+        )
+        .route("/big", get(|| async { "x".repeat(4 << 20) }));
     serve("test", "127.0.0.1:0".parse().unwrap(), app, SHORT)
         .await
         .unwrap()
@@ -103,4 +104,29 @@ async fn handlers_see_the_client_address() {
     let reply = read_until_closed(&mut stream, Duration::from_secs(3)).await;
     assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
     assert!(reply.ends_with(&local.to_string()), "{reply}");
+}
+
+/// A client that asks for a large answer and never reads it cannot hold
+/// the connection: the server gives up on the write.
+#[tokio::test]
+async fn a_client_that_never_reads_its_answer_is_dropped() {
+    let addr = start().await;
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let mut stream = socket.connect(addr).await.unwrap();
+    stream
+        .write_all(b"GET /big HTTP/1.1\r\nHost: x\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::sleep(SHORT.header_read + SHORT.request * 2 + Duration::from_secs(1)).await;
+    let mut got = 0;
+    let mut chunk = vec![0u8; 65536];
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => break,
+            Ok(Ok(n)) => got += n,
+            Err(_) => panic!("the server kept the connection open"),
+        }
+    }
+    assert!(got < 4 << 20, "the server finished writing ({got} bytes)");
 }
