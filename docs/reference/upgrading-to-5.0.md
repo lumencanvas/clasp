@@ -80,6 +80,10 @@ Related fixes that may change what a callback sees:
 
 **Check** subscriptions that pass `maxRate` (JS, Python), `SubscribeLimits` (Rust) or `max_rate` and `epsilon` (protocol): routers before 5.0 ignored them and sent every update, a 5.0 router honors them. With `maxRate: 30` a subscriber gets at most 30 updates a second for each address, and always the latest value last; with `epsilon` it skips numeric changes smaller than that (a param's value or a stream sample's). Only params and streams are thinned, and limits apply per connection: when several of a client's subscriptions match an address, the least restrictive one applies to all of them. If you passed them without meaning it, remove them. See the Subscribe section of the protocol spec.
 
+### GET returns the current value
+
+**Need do nothing.** A client's `get` (JS, Python, Rust) answered from its cache whenever it held a value, but the router sends changes only to subscribers, so a value cached without a subscription (every visible param arrives in the snapshot after WELCOME) could be returned long after it changed. Now `get` uses the cache only while a subscription matching the address keeps it current (one without `epsilon`), and otherwise asks the router. A `get` of an unsubscribed address now costs a round trip; subscribe to addresses you read often. `cached` still returns the last value received.
+
 ### JS callback exceptions
 
 **Need do nothing.** An exception thrown in a JS subscription callback now goes to `onError` callbacks, and other subscriptions still get the value. Before, it stopped the handling of the whole message.

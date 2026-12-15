@@ -61,6 +61,7 @@ import {
 } from './types';
 import { ClaspBuilder } from './builder';
 import { matchPattern } from './pattern';
+import { keptCurrent } from './fresh';
 
 /** ERROR codes that refuse the connection's token: Unauthorized, TokenExpired. */
 const TOKEN_REFUSED = new Set([300, 302]);
@@ -421,7 +422,7 @@ export class Clasp {
   }
 
   /**
-   * Get current value (from cache or server).
+   * Get current value (from the cache while a subscription keeps it current).
    *
    * An address with no value rejects at once with "No value at ..." on a
    * router that supports it (5.0 and later); an older router does not
@@ -435,14 +436,14 @@ export class Clasp {
   }
 
   /**
-   * Get current value (from cache or server), or undefined if the router
-   * says the address has no value (or none this client may see). Routers
+   * Get current value (as {@link get}), or undefined if the router says
+   * the address has no value (or none this client may see). Routers
    * older than 5.0 do not answer for such an address, so against them this
    * rejects with "Timeout" after 5 s instead.
    */
   async getOptional(address: string): Promise<Value | undefined> {
-    // Check cache first
-    if (this.params.has(address)) {
+    // The cache only while a subscription keeps it current.
+    if (this.params.has(address) && keptCurrent(this.subscriptions.values(), address)) {
       return this.params.get(address)!;
     }
 
@@ -663,7 +664,7 @@ export class Clasp {
   }
 
   /**
-   * Get cached value
+   * The last value received for `address`; current only while a subscription matches it
    */
   cached(address: string): Value | undefined {
     return this.params.get(address);

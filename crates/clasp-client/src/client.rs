@@ -31,6 +31,7 @@ use crate::p2p;
 #[cfg(feature = "p2p")]
 use clasp_core::{P2PConfig, P2P_SIGNAL_PREFIX};
 
+mod fresh;
 mod subscribe;
 pub use subscribe::SubscribeLimits;
 
@@ -791,7 +792,7 @@ impl Clasp {
         features
     }
 
-    /// Get current value (cached or request).
+    /// Get current value (cached while a subscription keeps it current, else asked for).
     ///
     /// An address with no value fails at once with
     /// `ClientError::Other("no value at ...")` on a router that supports it
@@ -804,14 +805,13 @@ impl Clasp {
             .ok_or_else(|| ClientError::Other(format!("no value at {}", address)))
     }
 
-    /// Get current value (cached or request), or `None` if the router says
+    /// Get current value (as [`get`](Self::get)), or `None` if the router says
     /// the address has no value (or none this client may see). Routers older
     /// than 5.0 do not answer for such an address, so against them this
     /// fails with [`ClientError::Timeout`] after 5 s instead.
     pub async fn get_optional(&self, address: &str) -> Result<Option<Value>> {
-        // Check cache first
-        if let Some(value) = self.params.get(address) {
-            return Ok(Some(value.clone()));
+        if let Some(value) = self.current(address) {
+            return Ok(Some(value));
         }
 
         // Request from server
@@ -976,7 +976,7 @@ impl Clasp {
         self.send_message(&msg).await
     }
 
-    /// Get cached param value
+    /// The last value received for `address`; current only while a subscription matches it
     pub fn cached(&self, address: &str) -> Option<Value> {
         self.params.get(address).map(|v| v.clone())
     }

@@ -24,6 +24,7 @@ try:
 except ImportError:
     HAS_MSGPACK = False
 
+from .fresh import kept_current
 from .pattern import match_pattern
 from .types import (
     Value,
@@ -501,14 +502,15 @@ class Clasp:
         await self._send(msg)
 
     async def get(self, address: str, timeout: float = 5.0) -> Value:
-        """Get current value.
+        """Get current value: from the cache while a subscription keeps it
+        current, else from the router.
 
         Raises NotFoundError at once for an address with no value on a router
         that supports it (5.0 and later); an older router does not answer,
         and this raises ClaspError("Get timeout") after `timeout` seconds.
         """
-        # Check cache first
-        if address in self._params:
+        # The cache only while a subscription keeps it current.
+        if address in self._params and kept_current(self._subscriptions, self._sub_options, address):
             return self._params[address]
 
         # Request from server
