@@ -4,7 +4,7 @@
 //! commit). If any message fails scope or write validation, the entire
 //! bundle is rejected.
 
-use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode, SetMessage, SignalType};
+use clasp_core::{AckMessage, ErrorMessage, Message, SecurityMode, SetMessage, SignalType};
 use tracing::{debug, warn};
 
 use super::{HandlerContext, MessageResult};
@@ -125,13 +125,8 @@ pub(crate) async fn handle(
         match ctx.deliverer.write_param(set, &session.id, None) {
             Ok((revision, frame)) => {
                 applied_revisions.push((set.address.clone(), revision));
-
-                // Cross-pod: forward the bundled Param change (with its
-                // assigned revision) to interested pods, as set.rs does for a
-                // standalone SET. Skipped on the default in-process bus.
-                if let Some(bytes) = frame.filter(|_| ctx.bus_interest.is_active()) {
-                    ctx.bus_interest.publish(&set.address, bytes).await;
-                }
+                // Other pods and rules, as for a SET on its own.
+                super::set::applied(set, frame, session, ctx).await;
             }
             Err(e) => {
                 // As for a SET on its own: the client hears of it, with or
@@ -159,16 +154,9 @@ pub(crate) async fn handle(
             continue;
         }
 
-        if let Ok(bytes) = codec::encode(&inner_msg) {
-            let local = super::publish_event(pub_msg, &inner_msg, &bytes, session, ctx).await;
-
-            // Cross-pod: forward the bundled event to interested pods, as
-            // publish.rs does for a standalone PUBLISH. Skipped on the default
-            // in-process bus.
-            if local && ctx.bus_interest.is_active() {
-                ctx.bus_interest.publish(&pub_msg.address, bytes).await;
-            }
-        }
+        // Subscribers, other pods, the journal and rules, as for a PUBLISH
+        // on its own.
+        super::publish::deliver(pub_msg, &inner_msg, session, ctx).await;
     }
 
     if !session.wants_acks() {

@@ -102,6 +102,7 @@ Related fixes that may change what a callback sees:
 
 - A SET refused by a lock gets ERROR 401 (was 400).
 - A SET inside a BUNDLE that the store refuses (a lock, a revision mismatch, a full store) gets the same ERROR as a SET on its own, with its address; before, nothing was sent. The rest of the bundle still applies, and a client that wants ACKs still gets the bundle's ACK after it.
+- Rules (`--rules`, OnChange and OnEvent) now fire for the SETs and PUBLISHes inside a BUNDLE, and a bundled PUBLISH is journaled, as when they are sent on their own; before, a bundle triggered no rule.
 - The `writer` of a param (a session id) is only sent to the session that wrote it.
 - A session idle for `--session-timeout` gets a ping and is closed with ERROR 502 if it does not answer. WebSocket stacks answer on their own, so 4.5 clients stay connected.
 

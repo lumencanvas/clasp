@@ -79,34 +79,7 @@ pub(crate) async fn handle(
     // The writer gets its own update through its subscription, if any.
     match ctx.deliverer.write_param(set, &session.id, None) {
         Ok((revision, frame)) => {
-            // Cross-pod propagation: forward the Param change (with its
-            // assigned revision) to other pods with interest. Skipped on the
-            // in-process default bus (is_active is false), so a single node
-            // is unaffected. The receiving pod applies it revision-aware and
-            // re-matches against its own local trie.
-            if let Some(bytes) = frame.filter(|_| ctx.bus_interest.is_active()) {
-                ctx.bus_interest.publish(&set.address, bytes).await;
-            }
-
-            #[cfg(feature = "rules")]
-            if let Some(ref engine) = ctx.rules_engine {
-                let actions = engine.lock().evaluate(
-                    &set.address,
-                    &set.value,
-                    SignalType::Param,
-                    Some(session.id.as_str()),
-                    |addr| ctx.state.get(addr),
-                );
-                if !actions.is_empty() {
-                    crate::router::execute_rule_actions_across_pods(
-                        actions,
-                        ctx.deliverer,
-                        ctx.bus_interest,
-                    )
-                    .await;
-                }
-            }
-
+            applied(set, frame, session, ctx).await;
             if !session.wants_acks() {
                 return None;
             }
@@ -121,6 +94,45 @@ pub(crate) async fn handle(
         }
         Err(e) => Some(MessageResult::Send(refused(&set.address, e))),
     }
+}
+
+/// What follows an applied SET, on its own or in a BUNDLE: other pods hear
+/// of it, and rules run.
+pub(super) async fn applied(
+    set: &clasp_core::SetMessage,
+    frame: Option<bytes::Bytes>,
+    session: &crate::session::Session,
+    ctx: &HandlerContext<'_>,
+) {
+    // Cross-pod propagation: forward the Param change (with its assigned
+    // revision) to other pods with interest. Skipped on the in-process
+    // default bus (is_active is false), so a single node is unaffected. The
+    // receiving pod applies it revision-aware and re-matches against its own
+    // local trie.
+    if let Some(bytes) = frame.filter(|_| ctx.bus_interest.is_active()) {
+        ctx.bus_interest.publish(&set.address, bytes).await;
+    }
+
+    #[cfg(feature = "rules")]
+    if let Some(ref engine) = ctx.rules_engine {
+        let actions = engine.lock().evaluate(
+            &set.address,
+            &set.value,
+            SignalType::Param,
+            Some(session.id.as_str()),
+            |addr| ctx.state.get(addr),
+        );
+        if !actions.is_empty() {
+            crate::router::execute_rule_actions_across_pods(
+                actions,
+                ctx.deliverer,
+                ctx.bus_interest,
+            )
+            .await;
+        }
+    }
+    #[cfg(not(feature = "rules"))]
+    let _ = session;
 }
 
 /// The ERROR for a SET to `address` the store refused.

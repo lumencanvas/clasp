@@ -129,8 +129,21 @@ pub(crate) async fn handle(
         }
     }
 
-    if let Ok(bytes) = codec::encode(original_msg) {
-        let local = super::publish_event(pub_msg, original_msg, &bytes, session, ctx).await;
+    deliver(pub_msg, original_msg, session, ctx).await;
+    Some(MessageResult::None)
+}
+
+/// Deliver a PUBLISH that passed its checks, on its own or in a BUNDLE:
+/// local subscribers, other pods, the journal, and rules.
+pub(super) async fn deliver(
+    pub_msg: &clasp_core::PublishMessage,
+    message: &Message,
+    session: &crate::session::Session,
+    ctx: &HandlerContext<'_>,
+) {
+    let signal_type = pub_msg.signal;
+    if let Ok(bytes) = codec::encode(message) {
+        let local = super::publish_event(pub_msg, message, &bytes, session, ctx).await;
 
         // Cross-pod fan-out: forward to other pods with interest. Skipped
         // entirely for the in-process default bus (is_active is false), so a
@@ -172,8 +185,8 @@ pub(crate) async fn handle(
             .await;
         }
     }
-
-    Some(MessageResult::None)
+    #[cfg(not(any(feature = "journal", feature = "rules")))]
+    let _ = signal_type;
 }
 
 /// What became of a P2P signal whose target is not on this pod.
