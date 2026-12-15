@@ -138,11 +138,18 @@ export class ClaspBuilder {
   }
 
   /**
-   * Build and connect
+   * Build and connect. If the first connect fails, the client is closed
+   * before the error is thrown: the caller never gets it, so nothing else
+   * could stop it reconnecting.
    */
   async connect(): Promise<Clasp> {
     const client = new Clasp(this._url, this._options);
-    await client.connect();
+    try {
+      await client.connect();
+    } catch (e) {
+      client.close();
+      throw e;
+    }
     return client;
   }
 }
