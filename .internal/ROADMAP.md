@@ -243,6 +243,7 @@ Behavior changes to put in the release notes:
 - The relay uses mimalloc (plan E5, the allocator part): fan-in at 25k SETs/s 20.1 s to 19.6 s relay CPU per run (about 3%), idle memory per connection unchanged (12.2 KB). Adds a C build of mimalloc through `cc`; the Docker builder already has a C compiler. The lockfile picks socket2 0.6 and windows-sys 0.61 for a few crates whose ranges allow it.
 - Rust client subscription limits (plan P4, the options part): `Clasp::subscribe_with(pattern, SubscribeLimits, callback)` sends `max_rate` and `epsilon`, and resubscribes with them after a reconnect. The subscribe methods moved to `client/subscribe.rs`; the test proxy that cuts a connection moved to `clasp_test_utils::Proxy`.
 - `clasp-discovery`'s standalone `RendezvousServer::serve` has timeouts (S4 leftover): 10 s from connecting to the end of the request headers (a client that sends nothing is dropped too), 30 s per request (408), one HTTP/1 request per connection, as the relay's own listeners already did. Configurable through the new `RendezvousConfig::header_read_timeout` and `request_timeout`. The relay serves the rendezvous router through its own `http_serve` and was not affected.
+- The relay binary uses the `clasp_relay` library instead of declaring every module again, so the relay compiles once and builds without warnings under its default features (they came from code only the library uses). The 81 unit tests no longer run twice.
 
 Also:
 

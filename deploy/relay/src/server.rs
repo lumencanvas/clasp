@@ -107,18 +107,11 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         security_mode,
         max_sessions: config.max_sessions,
         session_timeout: config.session_timeout,
-        features: {
-            let mut f = vec![
-                "param".to_string(),
-                "event".to_string(),
-                "stream".to_string(),
-                "timeline".to_string(),
-                "gesture".to_string(),
-            ];
-            #[cfg(feature = "federation")]
-            f.push("federation".to_string());
-            f
-        },
+        features: ["param", "event", "stream", "timeline", "gesture"]
+            .into_iter()
+            .chain(cfg!(feature = "federation").then_some("federation"))
+            .map(str::to_string)
+            .collect(),
         max_subscriptions_per_session: config.max_subscriptions,
         gesture_coalescing: true,
         gesture_coalesce_interval_ms: 16,

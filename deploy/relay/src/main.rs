@@ -27,35 +27,10 @@
 //! clasp-relay --mqtt-port 1883 --osc-port 8000 --quic-port 7331 --cert cert.pem --key key.pem
 //! ```
 
-mod app_config;
-mod auth;
-mod config;
-mod cpsk;
-#[cfg(feature = "federation")]
-mod federation;
-mod health;
-mod http_serve;
-#[cfg(feature = "metrics")]
-mod metrics_export;
-#[cfg(feature = "lens")]
-mod lens;
-#[cfg(feature = "journal")]
-mod journal_api;
-#[cfg(feature = "journal")]
-mod journal_retention;
-#[cfg(feature = "nats")]
-mod nats_connect;
-#[cfg(feature = "registry")]
-mod registry;
-#[cfg(feature = "rendezvous")]
-mod rendezvous;
-mod server;
-#[cfg(feature = "caps")]
-mod signed_token;
-
 use anyhow::Result;
 use clap::Parser;
-use config::RelayConfig;
+use clasp_relay::config::{self, RelayConfig};
+use clasp_relay::server;
 use tracing_subscriber::EnvFilter;
 
 #[global_allocator]
