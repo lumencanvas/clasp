@@ -110,41 +110,19 @@ impl TryFrom<String> for Address {
     }
 }
 
-/// A compiled pattern for efficient matching
+/// A pattern, matched as [`glob_match`] matches.
 #[derive(Debug, Clone)]
 pub struct Pattern {
     address: Address,
-    _regex: Option<regex_lite::Regex>,
 }
 
 impl Pattern {
-    /// Compile a pattern from an address string
+    /// Compile a pattern from an address string. Any valid address is a
+    /// valid pattern; characters that are special in a regular expression
+    /// are ordinary here.
     pub fn compile(s: &str) -> Result<Self> {
-        let address = Address::parse(s)?;
-
-        // Build regex for efficient matching (only used for complex patterns)
-        // Note: We prefer glob_match for actual matching as it handles all cases correctly
-        let regex = if address.is_pattern() {
-            // Build regex for potential use, but matches() uses glob_match directly
-            // ** matches zero or more path segments (including slashes)
-            // * matches zero or more characters within a segment
-            let regex_str = s
-                .replace("/**", "§§") // Temp placeholder for /**/
-                .replace("/**/", "§§/") // Handle mid-pattern /**/
-                .replace('*', "[^/]*") // * = zero or more non-slash chars
-                .replace("§§", "(/[^/]+)*"); // ** = zero or more /segment
-            let regex_str = format!("^{}$", regex_str);
-            Some(
-                regex_lite::Regex::new(&regex_str)
-                    .map_err(|e| Error::InvalidPattern(e.to_string()))?,
-            )
-        } else {
-            None
-        };
-
         Ok(Self {
-            address,
-            _regex: regex,
+            address: Address::parse(s)?,
         })
     }
 

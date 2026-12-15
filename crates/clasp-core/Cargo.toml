@@ -23,7 +23,6 @@ rmp-serde = { workspace = true }
 thiserror = { workspace = true }
 bytes = { workspace = true }
 glob-match = { workspace = true }
-regex-lite = "0.1"
 uuid = { workspace = true }
 
 [dev-dependencies]
