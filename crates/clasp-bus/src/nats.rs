@@ -182,10 +182,6 @@ struct ConnectionEvents {
     /// each warning stands for.
     slow_at_last_log: AtomicU64,
     started: Instant,
-    /// Set by a disconnect, cleared by the connect that follows it.
-    disconnected: std::sync::atomic::AtomicBool,
-    /// Connects that followed a disconnect.
-    reconnects: AtomicU64,
 }
 
 impl ConnectionEvents {
@@ -195,8 +191,6 @@ impl ConnectionEvents {
             last_slow_log_ms: AtomicU64::new(0),
             slow_at_last_log: AtomicU64::new(0),
             started: Instant::now(),
-            disconnected: std::sync::atomic::AtomicBool::new(false),
-            reconnects: AtomicU64::new(0),
         }
     }
 
@@ -237,18 +231,12 @@ impl ConnectionEvents {
                 }
             }
             Event::Disconnected => {
-                self.disconnected.store(true, Ordering::Release);
                 tracing::warn!(
                     pod = %origin,
                     "NATS disconnected; cross-pod signals are not delivered until it reconnects"
                 );
             }
-            Event::Connected => {
-                if self.disconnected.swap(false, Ordering::AcqRel) {
-                    self.reconnects.fetch_add(1, Ordering::AcqRel);
-                }
-                tracing::info!(pod = %origin, "NATS connected")
-            }
+            Event::Connected => tracing::info!(pod = %origin, "NATS connected"),
             Event::LameDuckMode => {
                 tracing::warn!(pod = %origin, "NATS server entered lame duck mode")
             }
@@ -493,7 +481,15 @@ impl SignalBus for NatsSignalBus {
     }
 
     fn reconnects(&self) -> u64 {
-        self.events.reconnects.load(Ordering::Acquire)
+        // Every connect after the first is a reconnect. Counted from the
+        // client's own statistics, not from its events: those pass through
+        // a bounded queue that sheds them under pressure (a slow-consumer
+        // flood), and a lost Connected would mean no resync.
+        self.client
+            .statistics()
+            .connects
+            .load(Ordering::Relaxed)
+            .saturating_sub(1)
     }
 
     fn health(&self) -> BusHealth {

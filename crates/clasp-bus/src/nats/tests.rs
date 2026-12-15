@@ -652,17 +652,6 @@ async fn publish_never_waits_on_an_unreachable_server() {
     assert_eq!(bus.dropped_publishes(), all as u64);
 }
 
-#[test]
-fn a_reconnect_is_a_connect_after_a_disconnect() {
-    let events = ConnectionEvents::new();
-    events.on_event("pod", async_nats::Event::Connected);
-    assert_eq!(events.reconnects.load(Ordering::Acquire), 0);
-    events.on_event("pod", async_nats::Event::Disconnected);
-    events.on_event("pod", async_nats::Event::Connected);
-    events.on_event("pod", async_nats::Event::Connected);
-    assert_eq!(events.reconnects.load(Ordering::Acquire), 1);
-}
-
 /// A nats-server this test starts and stops, from `NATS_SERVER_BIN`.
 struct Server {
     bin: String,
