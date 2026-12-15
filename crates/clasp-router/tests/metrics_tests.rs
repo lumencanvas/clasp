@@ -1,5 +1,6 @@
 //! The router's metrics: a short session records frames in and out,
-//! deliveries by path, coalescing, handshakes and queue depths.
+//! deliveries by path, handshakes and queue depths. Coalescing needs a
+//! full queue, which this session does not reach, so it is not checked.
 #![cfg(feature = "metrics")]
 
 use std::time::Duration;

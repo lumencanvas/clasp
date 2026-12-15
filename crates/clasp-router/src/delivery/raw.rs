@@ -73,9 +73,9 @@ pub(super) fn policy_for(signal: SignalType) -> DropPolicy {
 ///
 /// A coalesced message is not counted as a drop: superseding an older
 /// queued parameter value with a newer one is the intended behavior, not a
-/// loss. An evicted (drop-oldest), rejected (drop-newest), or undeliverable
-/// message is counted, and for events that drives the slow-consumer
-/// disconnect. Whether the frame was queued.
+/// loss. An eviction (drop-oldest: the frame was queued, an older one went),
+/// a rejection, or an undeliverable message is counted, and for events that
+/// drives the slow-consumer disconnect. Whether the frame was queued.
 pub(super) fn queue_tracked(
     session: &Arc<Session>,
     data: Bytes,
@@ -86,6 +86,10 @@ pub(super) fn queue_tracked(
         Ok(PushOutcome::Queued) => true,
         Ok(PushOutcome::Coalesced) => {
             crate::telemetry::coalesced(signal);
+            true
+        }
+        Ok(PushOutcome::DroppedOldest) => {
+            record_drop(session, signal);
             true
         }
         _ => {

@@ -464,13 +464,24 @@ fn delivered_and_coalesced_are_not_drops() {
 
 #[test]
 fn evicted_and_rejected_are_drops() {
-    // Drop-oldest eviction of a stream sample is counted (never disconnects).
+    // Drop-oldest eviction of a stream sample is counted (never
+    // disconnects), and the new frame was queued: it counts as delivered.
     let session = session_with(PushOutcome::DroppedOldest);
-    raw::queue_tracked(&session, Bytes::new(), SignalType::Stream, None);
+    assert!(raw::queue_tracked(
+        &session,
+        Bytes::new(),
+        SignalType::Stream,
+        None
+    ));
     assert_eq!(session.drops_by_type(SignalType::Stream), 1);
 
     // A rejected event is counted and feeds the slow-consumer disconnect.
     let session = session_with(PushOutcome::Rejected);
-    raw::queue_tracked(&session, Bytes::new(), SignalType::Event, None);
+    assert!(!raw::queue_tracked(
+        &session,
+        Bytes::new(),
+        SignalType::Event,
+        None
+    ));
     assert_eq!(session.drops_by_type(SignalType::Event), 1);
 }

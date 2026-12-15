@@ -40,7 +40,7 @@ Every client has a bounded outbound queue. When it is full, a param replaces its
 
 | Name | Type | Labels | Meaning |
 |---|---|---|---|
-| `clasp_signal_drops_total` | counter | `type` | Messages not delivered because a queue was full, by signal type. |
+| `clasp_signal_drops_total` | counter | `type` | Messages lost to a full outbound queue: a new message rejected, or an older param or stream dropped to make room for a new one. Labeled with the new message's signal type. Replies and events are never dropped to make room. |
 | `clasp_signal_coalesced_total` | counter | `type` | Queued params replaced by a newer value for the same address (not a loss). |
 | `clasp_outbound_queued_messages`, `clasp_outbound_queued_bytes` | gauge | | What waits in all queues, sampled every 5 seconds. |
 | `clasp_outbound_queue_max_messages`, `clasp_outbound_queue_max_bytes` | gauge | | The fullest queue at the last sample. |
