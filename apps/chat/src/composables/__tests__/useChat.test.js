@@ -436,5 +436,14 @@ describe('useChat', () => {
       expect(subPaths.some(p => p.includes('/meta'))).toBe(true)
       expect(mockSubscribeKeyExchange).toHaveBeenCalledWith('room-1')
     })
+
+    it('names the room in the join line', async () => {
+      const { useRooms } = await import('../useRooms.js')
+      useRooms().updateRoomData('room-9', { name: 'general' })
+      const { messages } = await createChat('room-9')
+      await vi.waitFor(() => {
+        expect(messages.value.some(m => m.type === 'system' && m.text === 'Joined #general')).toBe(true)
+      })
+    })
   })
 })

@@ -19,7 +19,7 @@ export function useChat(roomId, isActive) {
   const { userId, displayName, avatarColor } = useIdentity()
   const { incrementUnread, notifyMessage } = useNotifications()
   const { loadCachedMessages, persistMessage } = useStorage()
-  const { updateRoomData } = useRooms()
+  const { rooms, updateRoomData } = useRooms()
   const { encrypt, decrypt, isEnvelope, isEncrypted, hasKey, markEncrypted, loadRoomKey, requestRoomKey, subscribeKeyExchange, keyedRooms } = useCrypto()
   const { initSigning, signMessage, verifyMessage } = useSigning()
 
@@ -249,7 +249,7 @@ export function useChat(roomId, isActive) {
       pruneStale()
     }, TTL.PRESENCE_HEARTBEAT)
 
-    addSystemMessage(`Joined #${rid}`)
+    addSystemMessage(`Joined #${rooms.value.get(rid)?.name || rid}`)
   }
 
   function leaveChat() {
