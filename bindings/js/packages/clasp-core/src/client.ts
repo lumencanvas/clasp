@@ -117,7 +117,13 @@ export class Clasp {
    */
   private subscriptions = new Map<
     number,
-    { pattern: string; callback: SubscriptionCallback; cursor?: number | null; since: number }
+    {
+      pattern: string;
+      callback: SubscriptionCallback;
+      cursor?: number | null;
+      since: number;
+      limits?: { maxRate?: number; epsilon?: number };
+    }
   >();
   /**
    * For each cached param, its revision and when it arrived, on the
@@ -317,14 +323,10 @@ export class Clasp {
   subscribe(pattern: string, callback: SubscriptionCallback, options?: { maxRate?: number; epsilon?: number }): Unsubscribe {
     const id = this.nextSubId++;
 
-    this.subscriptions.set(id, { pattern, callback, since: this.arrivals });
+    const limits = options ? { maxRate: options.maxRate, epsilon: options.epsilon } : undefined;
+    this.subscriptions.set(id, { pattern, callback, since: this.arrivals, limits });
 
-    const msg: SubscribeMessage = {
-      type: 'SUBSCRIBE',
-      id,
-      pattern,
-      options: options ? { maxRate: options.maxRate, epsilon: options.epsilon } : undefined,
-    };
+    const msg: SubscribeMessage = { type: 'SUBSCRIBE', id, pattern, options: limits };
 
     this.send(msg);
 
@@ -785,11 +787,7 @@ export class Clasp {
   private async resubscribeAll(): Promise<void> {
     // Send subscribe messages for all existing subscriptions
     for (const [id, sub] of this.subscriptions) {
-      const msg: SubscribeMessage = {
-        type: 'SUBSCRIBE',
-        id,
-        pattern: sub.pattern,
-      };
+      const msg: SubscribeMessage = { type: 'SUBSCRIBE', id, pattern: sub.pattern, options: sub.limits };
       // A resumable subscription asks for what it missed while disconnected.
       if (sub.cursor !== undefined) {
         msg.options = { resume: sub.cursor ?? RESUME_FROM_PRESENT };
