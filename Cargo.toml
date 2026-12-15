@@ -132,7 +132,10 @@ chrono = { version = "0.4", features = ["serde"] }
 [profile.release]
 lto = true
 codegen-units = 1
-panic = "abort"
+# Panics unwind (the default): a panic in one connection's task ends that
+# task, and tokio keeps the server running. With "abort" any panic ended the
+# whole clasp-router or clasp-service process. Targets without unwinding,
+# such as wasm32, keep their own default.
 
 [profile.release-wasm]
 inherits = "release"

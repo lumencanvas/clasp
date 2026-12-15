@@ -220,6 +220,7 @@ Behavior changes to put in the release notes:
 - MQTT and OSC adapter writes, and the actions of rules a write triggered, now reach other pods; MQTT subscribers and OSC peers receive writes from other pods. On 4.5 all of it was pod-local. `on_interval` rule actions stay pod-local.
 - Pod ids must be unique per live process, as before, but now every pod hears every other pod's state requests, so two live pods sharing an id drop each other's signals as duplicates at once. The relay guarantees unique ids (random boot suffix); code that builds routers with `with_pod_id` must too.
 - MQTT subscription limit (audit 2026-12-15, A3): an MQTT connection holds at most the router's per-session subscription limit (`--max-subscriptions`, default 1000) of topic filters; past it a filter gets SUBACK failure. Replacing a filter it holds does not count. Before, MQTT had no limit.
+- Release builds of the root workspace (`clasp-router`, `clasp-service` in the Bridge app, `clasp`) unwind on panic instead of aborting (audit 2026-12-15, A5): a panic ends the task it happens in, not the whole server. The relay already unwound.
 
 Also:
 
