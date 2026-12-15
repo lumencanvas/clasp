@@ -244,6 +244,7 @@ Behavior changes to put in the release notes:
 - Rust client subscription limits (plan P4, the options part): `Clasp::subscribe_with(pattern, SubscribeLimits, callback)` sends `max_rate` and `epsilon`, and resubscribes with them after a reconnect. The subscribe methods moved to `client/subscribe.rs`; the test proxy that cuts a connection moved to `clasp_test_utils::Proxy`.
 - `clasp-discovery`'s standalone `RendezvousServer::serve` has timeouts (S4 leftover): 10 s from connecting to the end of the request headers (a client that sends nothing is dropped too), 30 s per request (408), one HTTP/1 request per connection, as the relay's own listeners already did. Configurable through the new `RendezvousConfig::header_read_timeout` and `request_timeout`. The relay serves the rendezvous router through its own `http_serve` and was not affected.
 - The relay binary uses the `clasp_relay` library instead of declaring every module again, so the relay compiles once and builds without warnings under its default features (they came from code only the library uses). The 81 unit tests no longer run twice.
+- QUIC and MQTT over TLS use the aws-lc-rs crypto provider instead of ring, so their TLS 1.3 handshakes prefer the post-quantum hybrid X25519MLKEM768 (the MQTT TLS test checks the negotiated group). quinn is built without its default features, which drops rustls-platform-verifier and its JNI crates; QUIC clients verify against native roots or given certificates as before. aws-lc-rs was already linked through the MQTT bridge.
 
 Also:
 

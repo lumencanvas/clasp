@@ -80,8 +80,7 @@ async fn a_tls_client_gets_connack() {
     let listener = tls_listener().await;
     let mut roots = RootCertStore::empty();
     roots.add(listener.cert.clone()).unwrap();
-    #[allow(deprecated)] // ring, as the server uses (see adapters/mqtt_server/tls.rs)
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let client = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()
@@ -101,6 +100,9 @@ async fn a_tls_client_gets_connack() {
         .unwrap()
         .unwrap();
     assert_eq!(connack, CONNACK_OK);
+    // Post-quantum key exchange, which the ring provider did not have.
+    let group = tls.get_ref().1.negotiated_key_exchange_group().unwrap();
+    assert_eq!(group.name(), rustls::NamedGroup::X25519MLKEM768);
 }
 
 #[tokio::test]

@@ -59,7 +59,7 @@ rmp-serde = "1.1"
 
 # Networking
 tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
-quinn = "0.11"
+quinn = { version = "0.11", default-features = false, features = ["log", "runtime-tokio", "rustls-aws-lc-rs", "bloom"] }
 socket2 = "0.5"
 
 # Protocols
