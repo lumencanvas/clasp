@@ -102,6 +102,8 @@ Every pod publishes a beat on `clasp-state.alive` every 3 s, and a last one when
 
 Requests for one subject go out at most once a second. A pod that subscribes again inside that second asks once more when the second ends, so a value written while it had no interest still arrives. `--no-bus-state-sync` turns the fetch off. With `--state-backend defra` it is off, since every pod reads the same store.
 
+In a cluster a new session gets an empty SNAPSHOT after WELCOME (`--welcome-snapshot empty`, the default with `--nats-url`), not every parameter the pod holds: that held only what the pod had seen, and building it for every client of a reconnect storm costs time in proportion to the state. Clients get parameters through their subscriptions, each answered with its own snapshot, and 5.0 clients send a GET to the router for an address no subscription covers. Pass `--welcome-snapshot full` to send the pod's parameters as a single relay does.
+
 What it does not cover:
 
 - A GET without a subscription triggers no fetch (see above).

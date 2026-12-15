@@ -1,9 +1,10 @@
-//! Limits on the parameter store.
+//! Limits on the parameter store, and how much of it a new session is sent.
 
 use clap::Args;
 use clasp_core::state::StateStoreConfig;
+use clasp_router::WelcomeSnapshot;
 
-/// How much parameter state the relay holds.
+/// How much parameter state the relay holds, and sends after WELCOME.
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
 pub struct StateLimitArgs {
     /// Most params held (0 = no limit). Past it, a param is evicted from the
@@ -18,6 +19,14 @@ pub struct StateLimitArgs {
     /// this is refused.
     #[arg(long = "max-state-bytes", default_value = "256M", value_parser = super::parse_size)]
     pub max_bytes: u64,
+
+    /// What a new session is sent after WELCOME: `full` (every param it may
+    /// read) or `empty` (params come through its subscriptions; connecting
+    /// then costs nothing in proportion to the state). Default: `empty` with
+    /// --nats-url, where each pod's snapshot held only what that pod had
+    /// seen, else `full`.
+    #[arg(long = "welcome-snapshot", value_parser = ["full", "empty"])]
+    pub welcome_snapshot: Option<String>,
 }
 
 impl Default for StateLimitArgs {
@@ -25,6 +34,7 @@ impl Default for StateLimitArgs {
         Self {
             max_params: 100_000,
             max_bytes: 256 * 1024 * 1024,
+            welcome_snapshot: None,
         }
     }
 }
@@ -34,6 +44,17 @@ impl StateLimitArgs {
     pub fn apply(&self, config: &mut StateStoreConfig) {
         config.max_params = (self.max_params > 0).then_some(self.max_params);
         config.max_bytes = (self.max_bytes > 0).then_some(self.max_bytes as usize);
+    }
+
+    /// The snapshot after WELCOME: as --welcome-snapshot says, else empty in
+    /// a cluster and full on a single relay.
+    pub fn welcome_snapshot(&self, cluster: bool) -> WelcomeSnapshot {
+        match self.welcome_snapshot.as_deref() {
+            Some("full") => WelcomeSnapshot::Full,
+            Some(_) => WelcomeSnapshot::Empty,
+            None if cluster => WelcomeSnapshot::Empty,
+            None => WelcomeSnapshot::Full,
+        }
     }
 }
 
@@ -50,9 +71,28 @@ mod tests {
         StateLimitArgs {
             max_params: 0,
             max_bytes: 0,
+            welcome_snapshot: None,
         }
         .apply(&mut config);
         assert_eq!(config.max_params, None);
         assert_eq!(config.max_bytes, None);
+    }
+
+    #[test]
+    fn the_welcome_snapshot_is_empty_in_a_cluster_unless_asked_for() {
+        let args = |flag: Option<&str>| StateLimitArgs {
+            welcome_snapshot: flag.map(str::to_string),
+            ..StateLimitArgs::default()
+        };
+        assert_eq!(args(None).welcome_snapshot(false), WelcomeSnapshot::Full);
+        assert_eq!(args(None).welcome_snapshot(true), WelcomeSnapshot::Empty);
+        assert_eq!(
+            args(Some("full")).welcome_snapshot(true),
+            WelcomeSnapshot::Full
+        );
+        assert_eq!(
+            args(Some("empty")).welcome_snapshot(false),
+            WelcomeSnapshot::Empty
+        );
     }
 }

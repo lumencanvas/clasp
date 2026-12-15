@@ -130,7 +130,8 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         .with_bus_subject_limit(config.max_bus_subjects)
         // Late-joiner values from other pods. With DefraDB every pod reads
         // the same store, so there is nothing to fetch.
-        .with_bus_state_sync(!config.no_bus_state_sync && config.state_backend != "defra");
+        .with_bus_state_sync(!config.no_bus_state_sync && config.state_backend != "defra")
+        .with_welcome_snapshot(config.state_limits.welcome_snapshot(config.nats_url.is_some()));
 
     // Durable parameter state in DefraDB if selected. Every pod pointed at the
     // same DefraDB then shares one parameter store.

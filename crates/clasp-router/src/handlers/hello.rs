@@ -189,13 +189,10 @@ pub(crate) async fn handle(
     let welcome = new_session.welcome_message(&ctx.config.name, &features);
     let _ = ctx.deliverer.reply(&new_session, &welcome).await;
 
-    // What the session may see of the whole state: the delivery path keeps
-    // only what a read or admin scope covers and the policy shows. Sent
-    // even when empty, so the client knows its initial state is complete.
-    let full_snapshot = ctx.state.full_snapshot();
-    ctx.deliverer
-        .send_snapshot(&new_session, full_snapshot.params, true)
-        .await;
+    // What the session may see of the whole state, or nothing (see
+    // `WelcomeSnapshot`): the delivery path keeps only what a read or admin
+    // scope covers and the policy shows.
+    ctx.deliverer.send_welcome_snapshot(&new_session).await;
 
     Some(MessageResult::NewSession(new_session))
 }

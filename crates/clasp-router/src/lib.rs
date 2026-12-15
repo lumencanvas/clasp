@@ -118,7 +118,7 @@ pub use clasp_bus::{InboundSignal, LocalSignalBus, SignalBus};
 pub use clasp_presence::{InMemoryPresence, NoopPresence, PresenceStore};
 #[cfg(feature = "defra-state")]
 pub use clasp_state_defra::DefraStateConfig;
-pub use delivery::Deliverer;
+pub use delivery::{Deliverer, WelcomeSnapshot};
 pub use error::{Result, RouterError};
 pub use event_log::{EventLog, ReplayConfig};
 pub use gesture::{GestureRegistry, GestureResult};

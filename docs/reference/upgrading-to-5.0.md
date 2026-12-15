@@ -238,6 +238,8 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 MQTT and OSC writes now reach other pods (they were pod-local), and so do the actions of the rules they trigger.
 
+**Should check** if a client of a cluster reads values it never subscribed to with `cached` (JS, Rust) right after connecting: with `--nats-url` the relay now sends an empty snapshot after WELCOME (`--welcome-snapshot empty`), so those values arrive only through a subscription or a `get`. Pass `--welcome-snapshot full` for the old behavior. A single relay is unchanged. In Rust, `Router::with_welcome_snapshot(WelcomeSnapshot::Empty)`.
+
 **Should check** if a cluster runs `--auth-port` without `--token-signing-key`: the relay now logs a warning at startup. Tokens from the auth endpoints are known only to the pod that issued them, so a client that reconnects to another pod is refused with ERROR 300, and the 5.0 JS client stops reconnecting on that. Give every pod the same `--token-signing-key` (see [CPSK tokens are per pod](../deployment/cluster.md)).
 
 Pods publish a liveness beat on `clasp-state.alive` every 3 s (inside `clasp-state.>`, so no permission change), and a late-joiner request is answered by the pod that minted each value. See [Late joiners](../deployment/cluster.md#late-joiners).

@@ -452,6 +452,8 @@ pub struct Router {
     /// Start-once guard and live count for the background maintenance tasks,
     /// shared across `clone_internal`.
     background: Arc<BackgroundTasks>,
+    /// What a new session gets after WELCOME.
+    welcome_snapshot: crate::WelcomeSnapshot,
     /// Connections under the `max_sessions` cap, shared across clones.
     connection_slots: Arc<connection_slots::ConnectionSlots>,
     /// Rules engine for server-side automation
@@ -499,6 +501,7 @@ impl Router {
             event_log: None,
             token_recheck: DEFAULT_TOKEN_RECHECK_INTERVAL,
             background: Arc::new(BackgroundTasks::default()),
+            welcome_snapshot: crate::WelcomeSnapshot::Full,
             connection_slots: Arc::default(),
             #[cfg(feature = "rules")]
             rules_engine: None,
@@ -620,6 +623,12 @@ impl Router {
     /// there is nothing to fetch.
     pub fn with_bus_state_sync(self, enabled: bool) -> Self {
         self.bus_interest.set_state_sync(enabled);
+        self
+    }
+
+    /// What a new session is sent after WELCOME (see [`WelcomeSnapshot`]).
+    pub fn with_welcome_snapshot(mut self, policy: crate::WelcomeSnapshot) -> Self {
+        self.welcome_snapshot = policy;
         self
     }
 
@@ -1712,7 +1721,8 @@ impl Router {
             self.snapshot_filter.clone(),
         )
         .with_rate_limit(self.config.rate_limit())
-        .with_max_subscriptions(self.config.max_subscriptions_per_session);
+        .with_max_subscriptions(self.config.max_subscriptions_per_session)
+        .with_welcome_snapshot(self.welcome_snapshot);
         #[cfg(feature = "rules")]
         let deliverer = deliverer.with_rules(self.rules_engine.clone());
         deliverer
@@ -1742,6 +1752,7 @@ impl Router {
             event_log: self.event_log.clone(),
             token_recheck: self.token_recheck,
             background: Arc::clone(&self.background),
+            welcome_snapshot: self.welcome_snapshot,
             connection_slots: Arc::clone(&self.connection_slots),
             #[cfg(feature = "rules")]
             rules_engine: self.rules_engine.clone(),

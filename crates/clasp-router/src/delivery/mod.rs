@@ -25,7 +25,9 @@ mod reply;
 #[cfg(feature = "rules")]
 mod rules;
 mod settle;
+mod welcome;
 mod write;
+pub use welcome::WelcomeSnapshot;
 
 use dashmap::DashMap;
 use std::sync::Arc;
@@ -65,6 +67,8 @@ pub struct Deliverer {
     /// The router's rules, run for a write from any protocol.
     #[cfg(feature = "rules")]
     rules: Option<Arc<parking_lot::Mutex<clasp_rules::RulesEngine>>>,
+    /// What a new session gets after WELCOME.
+    welcome: WelcomeSnapshot,
 }
 
 impl Deliverer {
@@ -82,6 +86,7 @@ impl Deliverer {
             max_subscriptions: DEFAULT_MAX_SUBSCRIPTIONS,
             #[cfg(feature = "rules")]
             rules: None,
+            welcome: WelcomeSnapshot::Full,
         }
     }
 
