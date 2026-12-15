@@ -8,14 +8,17 @@
 //! or large values to its own namespace so evicts its own params before
 //! anyone else's, as long as it holds the most.
 
+use super::index::Index;
 use super::{EvictionStrategy, ParamState, StateStore, UpdateError};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-/// Params and bytes, in all and per namespace.
+/// Params and bytes, in all and per namespace, and the indexes over them.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Usage {
     pub(super) bytes: usize,
     namespaces: HashMap<String, Held>,
+    pub(super) index: Index,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -43,14 +46,22 @@ pub(super) fn param_bytes(address: &str, param: &ParamState) -> usize {
 }
 
 impl Usage {
-    pub(super) fn add(&mut self, address: &str, bytes: usize) {
+    /// `evicts`: whether the store can evict, so needs the eviction order.
+    pub(super) fn new(evicts: bool) -> Self {
+        Self {
+            index: Index::new(evicts),
+            ..Self::default()
+        }
+    }
+
+    /// A new param at `address`, holding `bytes`, with eviction key `key`.
+    pub(super) fn add(&mut self, address: &Arc<str>, bytes: usize, key: u64) {
         self.bytes += bytes;
-        let held = self
-            .namespaces
-            .entry(namespace(address).to_string())
-            .or_default();
+        let ns = namespace(address);
+        let held = self.namespaces.entry(ns.to_string()).or_default();
         held.params += 1;
         held.bytes += bytes;
+        self.index.insert(ns, address, key);
     }
 
     pub(super) fn remove(&mut self, address: &str, bytes: usize) {
@@ -61,8 +72,10 @@ impl Usage {
             held.bytes = held.bytes.saturating_sub(bytes);
             if held.params == 0 {
                 self.namespaces.remove(ns);
+                self.index.forget(ns);
             }
         }
+        self.index.remove(address);
     }
 
     pub(super) fn resize(&mut self, address: &str, before: usize, after: usize) {
@@ -73,7 +86,18 @@ impl Usage {
     }
 
     pub(super) fn clear(&mut self) {
-        *self = Self::default();
+        self.bytes = 0;
+        self.namespaces.clear();
+        self.index.clear();
+    }
+
+    /// The namespace holding the most bytes (the first of
+    /// [`largest_first`](Self::largest_first)).
+    fn largest(&self) -> Option<String> {
+        self.namespaces
+            .iter()
+            .max_by(|a, b| a.1.bytes.cmp(&b.1.bytes).then_with(|| b.0.cmp(a.0)))
+            .map(|(ns, _)| ns.clone())
     }
 
     /// Namespaces, the most bytes first.
@@ -114,15 +138,31 @@ impl StateStore {
         {
             return Err(UpdateError::AtCapacity);
         }
+        // Usually the largest namespace has room to give; only when it runs
+        // out are the others ordered.
+        let largest = self.usage.largest();
+        if let Some(ns) = &largest {
+            if self.evict_from(ns, address, held, size) {
+                return Ok(());
+            }
+        }
         for ns in self.usage.largest_first() {
-            while let Some(victim) = self.next_victim(&ns, address) {
-                self.evict(&victim);
-                if !self.over_limits(held, size) {
-                    return Ok(());
-                }
+            if Some(&ns) != largest.as_ref() && self.evict_from(&ns, address, held, size) {
+                return Ok(());
             }
         }
         Err(UpdateError::AtCapacity)
+    }
+
+    /// Evict from `ns`, never `keep`, until there is room; whether there is.
+    fn evict_from(&mut self, ns: &str, keep: &str, held: Option<usize>, size: usize) -> bool {
+        while let Some(victim) = self.next_victim(ns, keep) {
+            self.evict(&victim);
+            if !self.over_limits(held, size) {
+                return true;
+            }
+        }
+        false
     }
 
     fn over_limits(&self, held: Option<usize>, size: usize) -> bool {
@@ -132,20 +172,72 @@ impl StateStore {
             || self.config.max_bytes.is_some_and(|max| bytes > max)
     }
 
+    /// What orders `param` for eviction: the least goes first.
+    pub(super) fn eviction_key(&self, param: &ParamState) -> u64 {
+        if self.config.eviction == EvictionStrategy::Lru {
+            param.last_accessed
+        } else {
+            param.timestamp
+        }
+    }
+
+    /// Note a param just inserted at `address`.
+    pub(super) fn track(&mut self, address: Arc<str>, bytes: usize, key: u64) {
+        self.usage.add(&address, bytes, key);
+        let ns = namespace(&address);
+        let live = self.usage.namespaces.get(ns).map_or(0, |held| held.params);
+        if self.usage.index.queued(ns) > 2 * live + 64 {
+            self.rebuild_order(ns);
+        }
+    }
+
     /// The param in `ns` to evict next, other than `keep`.
-    fn next_victim(&self, ns: &str, keep: &str) -> Option<String> {
-        let lru = self.config.eviction == EvictionStrategy::Lru;
-        self.params
-            .iter()
-            .filter(|(address, _)| address.as_str() != keep && namespace(address) == ns)
-            .min_by_key(|(_, param)| {
-                if lru {
-                    param.last_accessed
-                } else {
-                    param.timestamp
-                }
-            })
-            .map(|(address, _)| address.clone())
+    ///
+    /// Takes entries off the front of the namespace's queue. One for a
+    /// param that is gone is dropped; one whose key is behind its param's
+    /// goes back with the current key. The first that is current is the
+    /// least of the namespace: every param has an entry at or below its
+    /// key, and that entry's key is at least this one's.
+    fn next_victim(&mut self, ns: &str, keep: &str) -> Option<Arc<str>> {
+        if !self.usage.index.orders() {
+            return None;
+        }
+        let mut kept = None;
+        let victim = loop {
+            let Some((key, address)) = self.usage.index.pop(ns) else {
+                break None;
+            };
+            let Some(param) = self.params.get(&*address) else {
+                continue;
+            };
+            let current = self.eviction_key(param);
+            if current != key {
+                self.usage.index.push(ns, current, address);
+            } else if &*address == keep {
+                kept = Some((key, address));
+            } else {
+                break Some(address);
+            }
+        };
+        if let Some((key, address)) = kept {
+            self.usage.index.push(ns, key, address);
+        }
+        victim
+    }
+
+    /// Rebuild `ns`'s queue: one entry per param, at its current key.
+    fn rebuild_order(&mut self, ns: &str) {
+        let queue = self.usage.index.take(ns);
+        let mut seen = HashSet::new();
+        for std::cmp::Reverse((_, address)) in queue {
+            if !seen.insert(Arc::clone(&address)) {
+                continue;
+            }
+            if let Some(param) = self.params.get(&*address) {
+                let key = self.eviction_key(param);
+                self.usage.index.push(ns, key, address);
+            }
+        }
     }
 
     fn evict(&mut self, address: &str) {
@@ -158,3 +250,7 @@ impl StateStore {
 #[cfg(test)]
 #[path = "usage_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "index_tests.rs"]
+mod index_tests;

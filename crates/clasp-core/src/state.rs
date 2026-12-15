@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod index;
 mod usage;
 use usage::{param_bytes, Usage};
 
@@ -515,7 +516,7 @@ impl std::error::Error for CapacityError {}
 /// State store for multiple params
 #[derive(Debug)]
 pub struct StateStore {
-    params: HashMap<String, ParamState>,
+    params: HashMap<Arc<str>, ParamState>,
     config: StateStoreConfig,
     /// Cluster revision mode. `None` (the default) mints 1, 2, 3 ...
     cluster: Option<ClusterRevisions>,
@@ -541,11 +542,13 @@ impl StateStore {
 
     /// Create a new state store with the specified config
     pub fn with_config(config: StateStoreConfig) -> Self {
+        let evicts = (config.max_params.is_some() || config.max_bytes.is_some())
+            && config.eviction != EvictionStrategy::RejectNew;
         Self {
             params: HashMap::new(),
             config,
             cluster: None,
-            usage: Usage::default(),
+            usage: Usage::new(evicts),
         }
     }
 
@@ -634,8 +637,10 @@ impl StateStore {
             let size = param_bytes(address, &param);
             self.make_room(address, None, size)?;
             let rev = param.revision;
-            self.params.insert(address.to_string(), param);
-            self.usage.add(address, size);
+            let key = self.eviction_key(&param);
+            let address: Arc<str> = Arc::from(address);
+            self.params.insert(Arc::clone(&address), param);
+            self.track(address, size, key);
             Ok(rev)
         }
     }
@@ -683,8 +688,10 @@ impl StateStore {
             if self.make_room(address, None, size).is_err() {
                 return false;
             }
-            self.params.insert(address.to_string(), param);
-            self.usage.add(address, size);
+            let key = self.eviction_key(&param);
+            let address: Arc<str> = Arc::from(address);
+            self.params.insert(Arc::clone(&address), param);
+            self.track(address, size, key);
             true
         }
     }
@@ -731,20 +738,33 @@ impl StateStore {
         }
     }
 
-    /// Get all params matching a pattern
+    /// Get all params matching a pattern. Reads only the addresses under
+    /// the pattern's literal prefix (`/a/b/` of `/a/b/*/c`), so a pattern
+    /// that starts with one costs its matches, not the whole store.
     pub fn get_matching(&self, pattern: &str) -> Vec<(&str, &ParamState)> {
         use crate::address::glob_match;
 
-        self.params
-            .iter()
-            .filter(|(addr, _)| glob_match(pattern, addr))
-            .map(|(addr, state)| (addr.as_str(), state))
+        let prefix = index::literal_prefix(pattern);
+        if prefix.is_empty() {
+            return self
+                .params
+                .iter()
+                .filter(|(addr, _)| glob_match(pattern, addr))
+                .map(|(addr, state)| (&**addr, state))
+                .collect();
+        }
+        self.usage
+            .index
+            .under(prefix)
+            .filter(|addr| glob_match(pattern, addr))
+            .filter_map(|addr| self.params.get_key_value(&**addr))
+            .map(|(addr, state)| (&**addr, state))
             .collect()
     }
 
     /// Get all params as a snapshot
     pub fn snapshot(&self) -> Vec<(&str, &ParamState)> {
-        self.params.iter().map(|(k, v)| (k.as_str(), v)).collect()
+        self.params.iter().map(|(k, v)| (&**k, v)).collect()
     }
 
     /// Number of params
