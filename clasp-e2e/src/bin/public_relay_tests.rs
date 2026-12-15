@@ -72,6 +72,7 @@ impl TestResult {
         }
     }
 
+    #[cfg(not(feature = "p2p"))]
     fn skip(name: &'static str, reason: impl Into<String>) -> Self {
         Self {
             name,
@@ -819,10 +820,8 @@ async fn test_p2p_connection() -> TestResult {
 
         // Set up P2P event handler for client B
         client_b.on_p2p_event(move |event| match event {
-            P2PEvent::Connected { peer_session_id } => {
-                if peer_session_id == session_a_clone {
-                    connected_clone.store(true, Ordering::SeqCst);
-                }
+            P2PEvent::Connected { peer_session_id } if peer_session_id == session_a_clone => {
+                connected_clone.store(true, Ordering::SeqCst);
             }
             P2PEvent::ConnectionFailed {
                 peer_session_id,

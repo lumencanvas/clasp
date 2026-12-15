@@ -494,7 +494,7 @@ mod tests {
 
         let entry = JournalEntry::from_set(
             "/test/hmac".to_string(),
-            Value::Float(3.14),
+            Value::Float(2.5),
             1,
             "author1".to_string(),
             1000000,
