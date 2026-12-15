@@ -35,7 +35,7 @@ rules = ["clasp-rules"]
 # Federation hub: accept inbound federation peers
 federation = []
 # Metrics instrumentation (Prometheus-compatible via metrics crate)
-metrics = ["dep:metrics"]
+metrics = ["dep:metrics", "clasp-transport/metrics"]
 # DefraDB-backed durable, distributed parameter state (scaling plan Phase 2).
 # Optional and native-only: the default build links no DefraDB code and stays
 # WASM-compatible.
@@ -108,6 +108,7 @@ clasp-core = { path = "../clasp-core" }
 criterion = { workspace = true }
 parking_lot = { workspace = true }
 rcgen = "0.13"
+metrics-util = { version = "0.19", default-features = false, features = ["debugging"] }
 
 [[bench]]
 name = "router_scaling"

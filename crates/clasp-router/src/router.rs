@@ -1312,6 +1312,8 @@ impl Router {
         let alive = BackgroundTaskGuard::new(&self.background);
 
         let mut shutdown_rx = self.shutdown.subscribe();
+        #[cfg(feature = "metrics")]
+        crate::telemetry::watch_queues(&sessions, self.shutdown.subscribe());
 
         tokio::spawn(async move {
             let _alive = alive;

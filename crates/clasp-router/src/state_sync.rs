@@ -136,6 +136,7 @@ impl StateRequests {
 
     async fn send(&self, subject: &str, pattern: String) {
         let request = StateRequest { pattern };
+        crate::telemetry::state_sync_request("sent");
         if let Err(e) = self
             .bus
             .publish(STATE_REQUEST_SUBJECT, request.encode())
@@ -161,6 +162,7 @@ pub(crate) fn respond(signal: &InboundSignal, state: &Arc<RouterState>, bus: &Ar
             return;
         }
     };
+    crate::telemetry::state_sync_request("answered");
     let reply_subject = state_reply_subject(&signal.origin);
     let requester = signal.origin.clone();
     let state = Arc::clone(state);
@@ -192,6 +194,7 @@ pub(crate) fn reply_chunks(state: &RouterState, pattern: &str, chunk_bytes: usiz
     let mut chunks = Vec::new();
     let mut reply = StateReply::default();
     let mut size = 1;
+    let mut params = 0;
     for (address, param) in state.get_matching(pattern) {
         let Some(origin) = param.origin else {
             continue;
@@ -214,11 +217,13 @@ pub(crate) fn reply_chunks(state: &RouterState, pattern: &str, chunk_bytes: usiz
             size = 1;
         }
         size += len;
+        params += 1;
         reply.entries.push(entry);
     }
     if !reply.entries.is_empty() {
         chunks.push(reply.encode());
     }
+    crate::telemetry::state_sync_params("sent", params);
     chunks
 }
 
@@ -232,12 +237,15 @@ pub(crate) fn apply(signal: &InboundSignal, deliverer: &crate::delivery::Deliver
             return;
         }
     };
+    let mut params = 0;
     for entry in &reply.entries {
         let Ok((message @ Message::Set(_), _)) = codec::decode(&entry.frame) else {
             continue;
         };
+        params += 1;
         deliverer.deliver_remote_set(&message, &entry.frame, &entry.origin);
     }
+    crate::telemetry::state_sync_params("received", params);
 }
 
 #[cfg(test)]

@@ -218,7 +218,7 @@ Requires: `--features metrics`
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--metrics-port` | none | Prometheus metrics HTTP port (enables `/metrics` endpoint) |
+| `--metrics-port` | none | Prometheus metrics HTTP port (enables `/metrics` endpoint). The names are in [Metrics](metrics.md). |
 | `--metrics-host` | `127.0.0.1` | Address `/metrics` listens on. |
 
 ## Health

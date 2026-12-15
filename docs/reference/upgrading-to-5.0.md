@@ -161,6 +161,8 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 **Logs:** a slow client no longer writes one warning per dropped message. It gets one warning per notification window (`Session ... is not keeping up: N messages dropped in the last 10 seconds`), and the single drops are at debug. If you alerted on the old `Dropping ... message` warning, alert on the `clasp_signal_drops_total` metric instead. A write to a client that has already disconnected is logged at debug, not error.
 
+**Metrics:** `/metrics` exports histograms with buckets instead of as summaries. A query on `clasp_message_latency_seconds{quantile="0.99"}` (or on `clasp_broadcast_fanout`) finds nothing now; use `histogram_quantile(0.99, sum by (le) (rate(clasp_message_latency_seconds_bucket[5m])))`, which also works across pods. New: handshakes, bytes and frames in and out, deliveries by path, coalescing, queue depths, and bus and state-sync counters. All names are in [Metrics](metrics.md).
+
 ## Rust API
 
 **Must change:** depend on `5.0` and build with Rust 1.89 or newer. Then fix what the compiler reports. The common cases:
@@ -172,6 +174,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `RendezvousClient`: register and discover return an error on refusal; `with_token` for authenticated relays.
 - `Clasp::close()` now closes the socket (it left the session open before).
 - `SqliteJournal` is `Clone`; SQLite journal and registry work runs on the blocking pool (no API change).
+- `TransportSender` has a new method `queued()` with a default (`None`), so implementors need no change; the WebSocket and QUIC senders report their queue. `clasp-transport` has a `metrics` feature (handshake metrics), which `clasp-router`'s `metrics` feature turns on.
 - Code that brings param writes into a router from elsewhere (as the relay's federation leaf does) should call the new `Deliverer::write(address, value, writer, revision)`, which applies and delivers in order with every other write to the address. Applying with `RouterState::set` and then calling `Deliverer::deliver` still works, but a subscriber can then end on an older value when a local client writes the same param at the same moment.
 
 ## JavaScript and TypeScript

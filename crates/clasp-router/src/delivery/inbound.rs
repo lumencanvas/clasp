@@ -27,6 +27,7 @@ impl Deliverer {
         signal: &clasp_bus::InboundSignal,
         presence: &crate::presence::SessionPresence,
     ) {
+        crate::telemetry::bus_received("direct");
         if !presence.is_enabled() || signal.subject != presence.mailbox_subject() {
             debug!(
                 subject = %signal.subject,
@@ -72,7 +73,8 @@ impl Deliverer {
         // today is a signalling Event, and Event has the right overflow
         // policy for one: reject the new frame and count it.
         if let Some(frame) = Frames::new(Some(&message), envelope.frame).get(admit) {
-            raw::queue_tracked(&target, frame, SignalType::Event, None);
+            let queued = raw::queue_tracked(&target, frame, SignalType::Event, None);
+            crate::telemetry::delivered("direct", usize::from(queued));
         }
     }
 
@@ -90,6 +92,7 @@ impl Deliverer {
         };
         match &msg {
             Message::Publish(pub_msg) => {
+                crate::telemetry::bus_received("publish");
                 let subscribers = self
                     .subscriptions
                     .find_subscribers(&pub_msg.address, pub_msg.signal);
@@ -98,7 +101,10 @@ impl Deliverer {
                 }
                 self.fanout(&msg, &Bytes::copy_from_slice(payload), &subscribers, None);
             }
-            Message::Set(_) => self.deliver_remote_set(&msg, payload, &signal.origin),
+            Message::Set(_) => {
+                crate::telemetry::bus_received("set");
+                self.deliver_remote_set(&msg, payload, &signal.origin)
+            }
             _ => {}
         }
     }

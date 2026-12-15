@@ -75,19 +75,23 @@ pub(super) fn policy_for(signal: SignalType) -> DropPolicy {
 /// queued parameter value with a newer one is the intended behavior, not a
 /// loss. An evicted (drop-oldest), rejected (drop-newest), or undeliverable
 /// message is counted, and for events that drives the slow-consumer
-/// disconnect.
+/// disconnect. Whether the frame was queued.
 pub(super) fn queue_tracked(
     session: &Arc<Session>,
     data: Bytes,
     signal: SignalType,
     key: Option<Arc<str>>,
-) {
-    let delivered = matches!(
-        try_send_classified(session, data, policy_for(signal), key),
-        Ok(PushOutcome::Queued) | Ok(PushOutcome::Coalesced)
-    );
-    if !delivered {
-        record_drop(session, signal);
+) -> bool {
+    match try_send_classified(session, data, policy_for(signal), key) {
+        Ok(PushOutcome::Queued) => true,
+        Ok(PushOutcome::Coalesced) => {
+            crate::telemetry::coalesced(signal);
+            true
+        }
+        _ => {
+            record_drop(session, signal);
+            false
+        }
     }
 }
 

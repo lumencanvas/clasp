@@ -111,20 +111,25 @@ async fn run(listener: TcpListener, config: Arc<WebSocketConfig>, ready: mpsc::S
         tune(&stream, addr);
         let config = Arc::clone(&config);
         let ready = ready.clone();
+        let accepted = stats::started();
         tokio::spawn(async move {
             let upgraded =
                 tokio::time::timeout(config.handshake_timeout, handshake(stream, addr, &config))
                     .await;
             drop(slot);
             match upgraded {
-                Ok(Some(conn)) => {
+                Ok(Ok(conn)) => {
+                    stats::finished(accepted, "upgraded");
                     let _ = ready.send(conn).await;
                 }
-                Ok(None) => {}
-                Err(_) => debug!(
-                    "WebSocket handshake from {addr} did not finish in {:?}",
-                    config.handshake_timeout
-                ),
+                Ok(Err(outcome)) => stats::finished(accepted, outcome),
+                Err(_) => {
+                    stats::finished(accepted, "timeout");
+                    debug!(
+                        "WebSocket handshake from {addr} did not finish in {:?}",
+                        config.handshake_timeout
+                    )
+                }
             }
         });
     }
@@ -143,6 +148,7 @@ fn tune(stream: &TcpStream, addr: SocketAddr) {
 }
 
 /// Read the request, answer a plain HTTP probe, or upgrade to WebSocket.
+/// Without a connection, the outcome for the metrics.
 // The tungstenite handshake callback returns a Result whose Err variant (an
 // HTTP error response) is large; this is tungstenite's API shape, not ours.
 #[allow(clippy::result_large_err)]
@@ -150,7 +156,7 @@ async fn handshake(
     mut stream: TcpStream,
     addr: SocketAddr,
     config: &WebSocketConfig,
-) -> Option<Accepted> {
+) -> std::result::Result<Accepted, &'static str> {
     // Peek at incoming bytes to detect plain HTTP requests. Load balancers,
     // health checkers, and platform routers may probe the WS port with
     // plain HTTP, not a WebSocket upgrade. Without this intercept,
@@ -163,7 +169,7 @@ async fn handshake(
         Ok(0) => {
             debug!("Empty TCP probe from {addr}");
             let _ = stream.shutdown().await;
-            return None;
+            return Err("empty");
         }
         Ok(n) => {
             if is_plain_http(&peek_buf[..n]) {
@@ -174,12 +180,12 @@ async fn handshake(
                             Connection: close\r\n\r\nok\n";
                 let _ = stream.write_all(resp.as_bytes()).await;
                 let _ = stream.shutdown().await;
-                return None;
+                return Err("http_probe");
             }
         }
         Err(e) => {
             warn!("Peek error from {addr}: {e}");
-            return None;
+            return Err("failed");
         }
     }
 
@@ -212,12 +218,39 @@ async fn handshake(
         Ok(ws) => {
             info!("WebSocket client connected from {addr}");
             let (sender, receiver) = server_connection(ws, config);
-            Some((sender, receiver, addr))
+            Ok((sender, receiver, addr))
         }
         Err(e) => {
             debug!("WebSocket upgrade from {addr} failed: {e}");
-            None
+            Err("failed")
         }
+    }
+}
+
+/// Handshake metrics (feature `metrics`): handshakes in flight, how each
+/// ended (`upgraded`, `timeout`, `failed`, `http_probe`, `empty`), and the
+/// time from TCP accept to a finished upgrade.
+mod stats {
+    use std::time::Instant;
+
+    pub(super) fn started() -> Instant {
+        #[cfg(feature = "metrics")]
+        metrics::gauge!("clasp_ws_handshakes_pending").increment(1.0);
+        Instant::now()
+    }
+
+    pub(super) fn finished(accepted: Instant, outcome: &'static str) {
+        #[cfg(feature = "metrics")]
+        {
+            metrics::gauge!("clasp_ws_handshakes_pending").decrement(1.0);
+            metrics::counter!("clasp_ws_handshakes_total", "outcome" => outcome).increment(1);
+            if outcome == "upgraded" {
+                metrics::histogram!("clasp_ws_handshake_seconds")
+                    .record(accepted.elapsed().as_secs_f64());
+            }
+        }
+        #[cfg(not(feature = "metrics"))]
+        let _ = (accepted, outcome);
     }
 }
 

@@ -7,7 +7,7 @@
 //! and nothing more; a direct send elsewhere does not compile.
 
 use bytes::Bytes;
-use clasp_transport::{DropPolicy, PushOutcome, TransportError, TransportSender};
+use clasp_transport::{DropPolicy, PushOutcome, Queued, TransportError, TransportSender};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -50,16 +50,28 @@ impl Outbox {
         self.transport.last_received()
     }
 
+    /// What waits in the transport's outbound queue, if it has one.
+    #[cfg_attr(not(feature = "metrics"), allow(dead_code))]
+    pub(crate) fn queued(&self) -> Option<Queued> {
+        self.transport.queued()
+    }
+
     pub(in crate::delivery) async fn send(&self, data: Bytes) -> Result<(), TransportError> {
         #[cfg(any(test, feature = "egress-oracle"))]
         self.audit(&data);
-        self.transport.send(data).await
+        let bytes = data.len();
+        self.transport.send(data).await?;
+        crate::telemetry::sent(bytes);
+        Ok(())
     }
 
     pub(in crate::delivery) fn try_send(&self, data: Bytes) -> Result<(), TransportError> {
         #[cfg(any(test, feature = "egress-oracle"))]
         self.audit(&data);
-        self.transport.try_send(data)
+        let bytes = data.len();
+        self.transport.try_send(data)?;
+        crate::telemetry::sent(bytes);
+        Ok(())
     }
 
     pub(in crate::delivery) fn try_send_classified(
@@ -70,7 +82,15 @@ impl Outbox {
     ) -> Result<PushOutcome, TransportError> {
         #[cfg(any(test, feature = "egress-oracle"))]
         self.audit(&data);
-        self.transport.try_send_classified(data, policy, key)
+        let bytes = data.len();
+        let outcome = self.transport.try_send_classified(data, policy, key)?;
+        if matches!(
+            outcome,
+            PushOutcome::Queued | PushOutcome::Coalesced | PushOutcome::DroppedOldest
+        ) {
+            crate::telemetry::sent(bytes);
+        }
+        Ok(outcome)
     }
 }
 

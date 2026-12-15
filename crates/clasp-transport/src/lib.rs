@@ -45,7 +45,7 @@ pub mod ble;
 pub mod webrtc;
 
 pub use error::{Result, TransportError};
-pub use outbound::{DropPolicy, OutboundQueue, PushOutcome};
+pub use outbound::{DropPolicy, OutboundQueue, PushOutcome, Queued};
 pub use traits::{Transport, TransportEvent, TransportReceiver, TransportSender, TransportServer};
 
 // Native WebSocket exports

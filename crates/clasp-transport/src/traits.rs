@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use crate::error::Result;
-use crate::outbound::{DropPolicy, PushOutcome};
+use crate::outbound::{DropPolicy, PushOutcome, Queued};
 
 /// Events that can occur on a transport
 #[derive(Debug, Clone)]
@@ -78,6 +78,14 @@ pub trait TransportSender: Send + Sync {
     ///
     /// The default does not track it.
     fn last_received(&self) -> Option<std::time::Instant> {
+        None
+    }
+
+    /// Messages and bytes waiting in the outbound queue, for metrics.
+    /// `None` if the transport has no queue of its own.
+    ///
+    /// The default has none.
+    fn queued(&self) -> Option<Queued> {
         None
     }
 }

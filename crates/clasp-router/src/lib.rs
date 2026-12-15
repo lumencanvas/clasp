@@ -106,6 +106,7 @@ pub mod state_backend;
 pub mod state_defra;
 mod state_sync;
 pub mod subscription;
+mod telemetry;
 mod write_path;
 
 // Protocol adapters (feature-gated)

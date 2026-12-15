@@ -77,7 +77,11 @@ impl Deliverer {
             return Ok(());
         };
         match codec::encode(&message) {
-            Ok(bytes) => raw::send(session, bytes).await,
+            Ok(bytes) => {
+                raw::send(session, bytes).await?;
+                crate::telemetry::delivered("reply", 1);
+                Ok(())
+            }
             Err(e) => {
                 warn!("Failed to encode a reply to {}: {}", session.id, e);
                 Ok(())
@@ -118,6 +122,7 @@ impl Deliverer {
                 warn!("Failed to send snapshot frame {}/{}: {}", i + 1, count, e);
                 break;
             }
+            crate::telemetry::delivered("snapshot", 1);
         }
     }
 

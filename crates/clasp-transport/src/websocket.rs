@@ -420,6 +420,10 @@ impl TransportSender for WebSocketSender {
         Some(*self.received.lock())
     }
 
+    fn queued(&self) -> Option<crate::Queued> {
+        Some(self.queue.lock().queued())
+    }
+
     async fn close(&self) -> Result<()> {
         // Queue a Close frame so the peer sees a clean shutdown, then signal the
         // writer to drain and exit.

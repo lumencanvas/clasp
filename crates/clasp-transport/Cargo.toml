@@ -28,6 +28,9 @@ webrtc = ["webrtc-rs", "serde_json"]
 # WASM build - only includes wasm-compatible transports
 wasm = ["wasm-websocket"]
 
+# Handshake metrics on the WebSocket server (the metrics crate)
+metrics = ["dep:metrics"]
+
 [dependencies]
 clasp-core = { workspace = true }
 
@@ -46,6 +49,9 @@ tracing = { workspace = true }
 # Utils
 bytes = { workspace = true }
 parking_lot = { workspace = true }
+
+# Metrics (optional)
+metrics = { version = "0.24", optional = true }
 
 # WebSocket (optional)
 tokio-tungstenite = { workspace = true, optional = true }

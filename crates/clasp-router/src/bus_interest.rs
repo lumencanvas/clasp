@@ -184,7 +184,10 @@ impl BusInterest {
             return;
         };
         let subject = publish_subject(&self.root, &addr);
-        if let Err(e) = self.bus.publish(&subject, encoded).await {
+        let bytes = encoded.len();
+        let published = self.bus.publish(&subject, encoded).await;
+        crate::telemetry::bus_published(published.is_ok(), bytes);
+        if let Err(e) = published {
             debug!("Signal bus publish to {} failed: {}", address, e);
         }
     }
@@ -205,7 +208,10 @@ impl BusInterest {
     /// subject, no address mapping is applied, and the error is returned so
     /// the caller can tell its client the frame was not handed over.
     pub(crate) async fn publish_subject(&self, subject: &str, payload: Bytes) -> BusResult<()> {
-        self.bus.publish(subject, payload).await
+        let bytes = payload.len();
+        let published = self.bus.publish(subject, payload).await;
+        crate::telemetry::bus_published(published.is_ok(), bytes);
+        published
     }
 
     /// Register cross-pod interest for the local subscription `(session,

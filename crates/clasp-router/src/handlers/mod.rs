@@ -125,9 +125,10 @@ fn metrics_type_str(msg: &Message) -> &'static str {
 /// Dispatch an incoming message to the appropriate handler.
 pub(crate) async fn handle_message(
     msg: &Message,
-    _frame: &Frame,
+    frame: &Frame,
     ctx: &HandlerContext<'_>,
 ) -> Option<MessageResult> {
+    crate::telemetry::received(frame.size());
     let msg_type = message_type_str(msg);
     let span = tracing::debug_span!("handle_message", msg_type);
 

@@ -26,8 +26,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     #[cfg(feature = "metrics")]
     if let Some(metrics_port) = config.metrics_port {
         let metrics_addr = SocketAddr::new(config.listen.metrics_host, metrics_port);
-        let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
-            .install_recorder()
+        let handle = crate::metrics_export::install()
             .context("Failed to install Prometheus metrics recorder")?;
         let app = axum::Router::new().route(
             "/metrics",

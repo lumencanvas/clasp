@@ -35,6 +35,8 @@ mod cpsk;
 mod federation;
 mod health;
 mod http_serve;
+#[cfg(feature = "metrics")]
+mod metrics_export;
 #[cfg(feature = "lens")]
 mod lens;
 #[cfg(feature = "journal")]

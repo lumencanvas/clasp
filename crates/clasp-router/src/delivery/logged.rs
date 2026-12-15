@@ -190,7 +190,8 @@ impl Deliverer {
             if !state.wants(event) {
                 drop(state);
                 if let Some(frame) = plain_frames.get(admit) {
-                    raw::queue_tracked(session, frame, event.signal, None);
+                    let queued = raw::queue_tracked(session, frame, event.signal, None);
+                    crate::telemetry::delivered("logged", usize::from(queued));
                 }
                 continue;
             }
@@ -204,7 +205,9 @@ impl Deliverer {
             }
             drop(state);
             if let Some(frame) = logged_frames.get(admit) {
-                if !raw::queue_logged(session, frame) {
+                if raw::queue_logged(session, frame) {
+                    crate::telemetry::delivered("logged", 1);
+                } else {
                     raw::disconnect_lagging(session);
                 }
             }
@@ -237,6 +240,8 @@ impl Deliverer {
                 None => return Ok(()),
             }
         };
-        raw::send(session, frame).await.map_err(|_| ())
+        raw::send(session, frame).await.map_err(|_| ())?;
+        crate::telemetry::delivered("logged", 1);
+        Ok(())
     }
 }

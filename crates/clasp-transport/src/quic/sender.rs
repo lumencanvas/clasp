@@ -172,6 +172,10 @@ impl TransportSender for QuicSender {
         *self.connected.lock()
     }
 
+    fn queued(&self) -> Option<crate::Queued> {
+        Some(self.queue.lock().queued())
+    }
+
     /// Finish the stream once what is queued is written.
     async fn close(&self) -> Result<()> {
         self.closed.store(true, Ordering::Release);

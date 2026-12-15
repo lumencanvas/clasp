@@ -17,6 +17,10 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [Relay CLI Reference](relay-cli.md) -- complete `clasp-relay` command-line reference
 - [CLASP CLI Reference](clasp-cli.md) -- complete `clasp` command-line reference
 
+## Operations
+
+- [Metrics](metrics.md): the Prometheus metrics of the relay and router
+
 ## Protocol
 
 - [Wire Protocol Specification](protocol-spec.md) -- binary frame format, message types, value encoding

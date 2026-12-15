@@ -137,6 +137,8 @@ tempfile = "3"
 clasp-client = "5.0"
 # Self-signed certificates for tests/listener_policy_test.rs
 rcgen = "0.13"
+# Records into the Prometheus recorder in src/metrics_export.rs tests
+metrics = "0.24"
 
 # Use local crate paths for development (WriteValidator/SnapshotFilter traits)
 [patch.crates-io]

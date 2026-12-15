@@ -74,6 +74,13 @@ struct Entry<T> {
 ///
 /// The queue is full when it holds `capacity` messages or when the next
 /// message would take it past `max_bytes`, as measured by its size function.
+/// What waits in an outbound queue.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Queued {
+    pub messages: usize,
+    pub bytes: usize,
+}
+
 pub struct OutboundQueue<T> {
     items: VecDeque<Entry<T>>,
     capacity: usize,
@@ -118,6 +125,14 @@ impl<T> OutboundQueue<T> {
     /// Number of queued messages.
     pub fn len(&self) -> usize {
         self.items.len()
+    }
+
+    /// Messages and bytes queued.
+    pub fn queued(&self) -> Queued {
+        Queued {
+            messages: self.items.len(),
+            bytes: self.bytes,
+        }
     }
 
     /// Whether the queue is empty.
@@ -220,6 +235,23 @@ mod tests {
 
     fn key(s: &str) -> Option<Arc<str>> {
         Some(Arc::from(s))
+    }
+
+    #[test]
+    fn queued_counts_messages_and_bytes() {
+        let mut q: OutboundQueue<Vec<u8>> = OutboundQueue::with_byte_limit(10, 1000, Vec::len);
+        q.push(vec![0; 30], DropPolicy::DropNewest, None);
+        q.push(vec![0; 12], DropPolicy::Coalesce, key("/a"));
+        q.push(vec![0; 5], DropPolicy::Coalesce, key("/a"));
+        assert_eq!(
+            q.queued(),
+            Queued {
+                messages: 2,
+                bytes: 35
+            }
+        );
+        q.pop_front();
+        assert_eq!(q.queued().bytes, 5);
     }
 
     #[test]
