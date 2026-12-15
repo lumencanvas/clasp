@@ -157,7 +157,7 @@ fn filter(params: Vec<clasp_core::ParamValue>, subject: &str, state: &RouterStat
 #[test]
 fn test_chat_config_parses() {
     let config = load_chat_config();
-    assert_eq!(config.scopes.len(), 21);
+    assert_eq!(config.scopes.len(), 22);
     assert!(!config.write_rules.is_empty());
     assert!(!config.snapshot_transforms.is_empty());
     assert!(!config.snapshot_visibility.is_empty());
