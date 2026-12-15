@@ -99,6 +99,8 @@ pub(crate) struct BusInterest {
     /// subjects, so it can answer requests and receive replies.
     state_sync_ready: Arc<AtomicBool>,
     state_requests: Arc<crate::state_sync::StateRequests>,
+    /// Permits for answering other pods' state requests.
+    answer_permits: Arc<tokio::sync::Semaphore>,
 }
 
 impl BusInterest {
@@ -119,6 +121,9 @@ impl BusInterest {
             state_sync: AtomicBool::new(true),
             state_sync_setup: Mutex::new(()),
             state_sync_ready: Arc::new(AtomicBool::new(false)),
+            answer_permits: Arc::new(tokio::sync::Semaphore::new(
+                crate::state_sync::MAX_CONCURRENT_ANSWERS,
+            )),
         }
     }
 
@@ -170,6 +175,12 @@ impl BusInterest {
     /// default), all interest and publish operations are skipped.
     pub(crate) fn is_active(&self) -> bool {
         !self.bus.is_local()
+    }
+
+    /// Permits for answering other pods' state requests (see
+    /// [`crate::state_sync::MAX_CONCURRENT_ANSWERS`]).
+    pub(crate) fn answer_permits(&self) -> &Arc<tokio::sync::Semaphore> {
+        &self.answer_permits
     }
 
     /// The bus connection's health and how many bus subjects this pod

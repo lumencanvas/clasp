@@ -147,6 +147,12 @@ impl StateRequests {
     }
 }
 
+/// Most state requests this pod answers at once. Each answer scans and
+/// encodes the matching state on a runtime worker; more requests wait, so a
+/// burst of them (a pod restarting with many subscriptions) leaves the other
+/// workers to client traffic.
+pub(crate) const MAX_CONCURRENT_ANSWERS: usize = 2;
+
 /// Most bytes in one reply chunk. A large answer goes out as several
 /// chunks, each well under the NATS default payload limit (1 MB).
 pub(crate) const REPLY_CHUNK_BYTES: usize = 256 * 1024;
@@ -167,7 +173,11 @@ pub(crate) fn respond(signal: &InboundSignal, state: &Arc<RouterState>, bus: &Ar
     let requester = signal.origin.clone();
     let state = Arc::clone(state);
     let bus = Arc::clone(bus);
+    let permits = Arc::clone(bus.answer_permits());
     tokio::spawn(async move {
+        let Ok(_permit) = permits.acquire_owned().await else {
+            return;
+        };
         let chunks = reply_chunks(&state, &request.pattern, REPLY_CHUNK_BYTES);
         debug!(
             "Answering {}'s state request for {} with {} chunk(s)",
@@ -247,6 +257,9 @@ pub(crate) fn apply(signal: &InboundSignal, deliverer: &crate::delivery::Deliver
     }
     crate::telemetry::state_sync_params("received", params);
 }
+
+#[cfg(test)]
+mod answer_tests;
 
 #[cfg(test)]
 mod tests {
