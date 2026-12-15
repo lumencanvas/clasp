@@ -65,8 +65,16 @@ pub type DataCallback = Box<dyn Fn(Bytes, bool) + Send + Sync>;
 
 /// A callback slot shared with the channel handlers: connected.
 type SharedCallback = Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
-/// A callback slot shared with the channel handlers: an ICE candidate as JSON.
-type SharedCandidateCallback = Arc<Mutex<Option<Box<dyn Fn(String) + Send + Sync>>>>;
+/// The caller's ICE candidate callback, and the candidates (as JSON)
+/// gathered before it was set. Gathering starts when the local description
+/// is set, inside the constructors, before a caller can set a callback.
+#[derive(Default)]
+struct CandidateSlot {
+    callback: Option<Box<dyn Fn(String) + Send + Sync>>,
+    pending: Vec<String>,
+}
+/// A candidate slot shared with the peer connection's handler.
+type SharedCandidateCallback = Arc<Mutex<CandidateSlot>>;
 /// A callback slot shared with the channel handlers: data received.
 type SharedDataCallback = Arc<Mutex<Option<DataCallback>>>;
 
@@ -91,6 +99,8 @@ impl WebRtcTransport {
     /// Create offerer with custom config, returns (transport, SDP offer)
     pub async fn new_offerer_with_config(config: WebRtcConfig) -> Result<(Self, String)> {
         let peer_connection = Self::create_peer_connection(&config).await?;
+        let ice_candidate_callback: SharedCandidateCallback = Arc::default();
+        Self::setup_ice_candidate_handler(&peer_connection, ice_candidate_callback.clone());
 
         // Create data channels (offerer creates them)
         let unreliable_channel = if config.unreliable_channel {
@@ -122,7 +132,6 @@ impl WebRtcTransport {
 
         // Set up connection callback for offerer channels
         let connection_callback: SharedCallback = Arc::new(Mutex::new(None));
-        let ice_candidate_callback: SharedCandidateCallback = Arc::new(Mutex::new(None));
         let data_callback: SharedDataCallback = Arc::new(Mutex::new(None));
 
         // Set up on_open handlers for created channels
@@ -181,7 +190,6 @@ impl WebRtcTransport {
         };
 
         // Set up ICE candidate handler
-        Self::setup_ice_candidate_handler(&peer_connection, ice_candidate_callback);
 
         Ok((transport, sdp))
     }
@@ -197,6 +205,8 @@ impl WebRtcTransport {
         config: WebRtcConfig,
     ) -> Result<(Self, String)> {
         let peer_connection = Self::create_peer_connection(&config).await?;
+        let ice_candidate_callback: SharedCandidateCallback = Arc::default();
+        Self::setup_ice_candidate_handler(&peer_connection, ice_candidate_callback.clone());
 
         // Set remote offer
         let offer = RTCSessionDescription::offer(remote_offer.to_string())
@@ -227,7 +237,6 @@ impl WebRtcTransport {
         let unreliable_channel_ref = Arc::new(Mutex::new(None::<Arc<RTCDataChannel>>));
         let reliable_channel_ref = Arc::new(Mutex::new(None::<Arc<RTCDataChannel>>));
         let connection_callback: SharedCallback = Arc::new(Mutex::new(None));
-        let ice_candidate_callback: SharedCandidateCallback = Arc::new(Mutex::new(None));
         let data_callback: SharedDataCallback = Arc::new(Mutex::new(None));
 
         let unreliable_clone = unreliable_channel_ref.clone();
@@ -317,7 +326,6 @@ impl WebRtcTransport {
         };
 
         // Set up ICE candidate handler
-        Self::setup_ice_candidate_handler(&peer_connection, ice_candidate_callback);
 
         Ok((transport, sdp))
     }
@@ -372,12 +380,17 @@ impl WebRtcTransport {
         }
     }
 
-    /// Set callback to be called when ICE candidates are generated
+    /// Set callback to be called when ICE candidates are generated.
+    /// Candidates gathered before it is set are passed to it at once.
     pub fn on_ice_candidate<F>(&self, callback: F)
     where
         F: Fn(String) + Send + Sync + 'static,
     {
-        *self.ice_candidate_callback.lock() = Some(Box::new(callback));
+        let mut slot = self.ice_candidate_callback.lock();
+        for candidate in slot.pending.drain(..) {
+            callback(candidate);
+        }
+        slot.callback = Some(Box::new(callback));
     }
 
     /// Set callback to be called when data is received
@@ -447,6 +460,9 @@ impl WebRtcTransport {
     }
 
     async fn create_peer_connection(config: &WebRtcConfig) -> Result<Arc<RTCPeerConnection>> {
+        // The DTLS handshake builds a rustls verifier from the process
+        // default provider.
+        crate::install_crypto_provider();
         let mut m = MediaEngine::default();
         m.register_default_codecs().map_err(|e| {
             TransportError::ConnectionFailed(format!("Codec registration failed: {}", e))
@@ -500,8 +516,10 @@ impl WebRtcTransport {
                     Ok(candidate_init) => {
                         // Serialize RTCIceCandidateInit to JSON string
                         if let Ok(candidate_json) = serde_json::to_string(&candidate_init) {
-                            if let Some(ref cb) = *callback.lock() {
-                                cb(candidate_json);
+                            let mut slot = callback.lock();
+                            match slot.callback {
+                                Some(ref cb) => cb(candidate_json),
+                                None => slot.pending.push(candidate_json),
                             }
                         } else {
                             warn!("Failed to serialize ICE candidate to JSON");

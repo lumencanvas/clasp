@@ -23,7 +23,7 @@ udp = []
 quic = ["quinn", "rustls", "rustls-native-certs"]
 serial = ["tokio-serial"]
 ble = ["btleplug", "uuid"]
-webrtc = ["webrtc-rs", "serde_json"]
+webrtc = ["webrtc-rs", "serde_json", "rustls"]
 
 # WASM build - only includes wasm-compatible transports
 wasm = ["wasm-websocket"]

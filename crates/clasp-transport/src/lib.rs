@@ -13,6 +13,8 @@
 //! - BLE (Bluetooth Low Energy, wireless controllers) - native only
 //! - WebRTC (P2P, NAT traversal, low-latency)
 
+#[cfg(feature = "rustls")]
+mod crypto;
 pub mod error;
 pub mod outbound;
 pub mod traits;
@@ -44,6 +46,8 @@ pub mod ble;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
 
+#[cfg(feature = "rustls")]
+pub use crypto::install_crypto_provider;
 pub use error::{Result, TransportError};
 pub use outbound::{DropPolicy, OutboundQueue, PushOutcome, Queued};
 pub use traits::{Transport, TransportEvent, TransportReceiver, TransportSender, TransportServer};
