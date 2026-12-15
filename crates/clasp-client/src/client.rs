@@ -295,14 +295,11 @@ impl Clasp {
 
                                     // Spawn task to forward P2P signals through client
                                     let sender = self.sender.read().clone();
-                                    let p2p_manager_for_task = Arc::clone(&p2p_manager);
                                     if let Some(sender_tx) = sender {
                                         tokio::spawn(async move {
                                             while let Some(msg) = signal_rx.recv().await {
-                                                if let Some(encoded) = codec::encode(&msg).ok() {
-                                                    if let Err(e) =
-                                                        sender_tx.send(encoded.into()).await
-                                                    {
+                                                if let Ok(encoded) = codec::encode(&msg) {
+                                                    if let Err(e) = sender_tx.send(encoded).await {
                                                         tracing::warn!(
                                                             "Failed to send P2P signal: {}",
                                                             e
@@ -368,19 +365,12 @@ impl Clasp {
         let intentionally_closed = Arc::clone(&self.intentionally_closed);
         let reconnect_enabled = self.reconnect;
         let outbound = self.sender.read().clone();
-        #[cfg(feature = "p2p")]
-        let p2p_manager = self.p2p_manager.clone();
 
         tokio::spawn(async move {
             while let Some(event) = receiver.recv().await {
                 match event {
                     TransportEvent::Data(data) => {
                         if let Ok((msg, _)) = codec::decode(&data) {
-                            #[cfg(feature = "p2p")]
-                            {
-                                // Forward P2P signals to P2P manager (handled in subscription callback)
-                                // P2P announce is also handled in subscription
-                            }
                             answer_ping(&msg, outbound.as_ref());
                             handle_message(
                                 &msg,

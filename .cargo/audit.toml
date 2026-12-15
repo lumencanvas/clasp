@@ -9,17 +9,14 @@ ignore = [
     "RUSTSEC-2026-0620",
 
     # Optional WebRTC transport only (clasp-transport `webrtc`, reached by
-    # clasp-client `p2p`): webrtc 0.10 carries rustls 0.21, ring 0.16,
-    # rustls-webpki 0.101 and p256 0.13 (crypto-bigint 0.5). No default
-    # build and no shipped binary enables it. Upgrading webrtc is planned.
-    "RUSTSEC-2025-0009", # ring 0.16
-    "RUSTSEC-2026-0346", # rustls 0.21
-    "RUSTSEC-2026-0349", # rustls 0.21
+    # clasp-client `p2p`): webrtc 0.14 still carries p256 0.13
+    # (crypto-bigint 0.5). No default build and no shipped binary enables
+    # it. webrtc 0.20 and later are a rewrite.
     "RUSTSEC-2026-0387", # crypto-bigint 0.5
 
-    # rustls-webpki 0.101 (webrtc, above) and 0.102. rumqttc 0.25 links
-    # 0.102 only for an error type; certificates are verified by rustls
-    # 0.23 with rustls-webpki 0.103, which has these fixes.
+    # rustls-webpki 0.102. rumqttc 0.25 links it only for an error type;
+    # certificates are verified by rustls 0.23 with rustls-webpki 0.103,
+    # which has these fixes.
     "RUSTSEC-2026-0049",
     "RUSTSEC-2026-0098",
     "RUSTSEC-2026-0099",

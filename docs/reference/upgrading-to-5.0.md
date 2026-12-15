@@ -184,6 +184,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `Clasp::close()` now closes the socket (it left the session open before).
 - `clasp-client` adds `Clasp::subscribe_with(pattern, SubscribeLimits, callback)` for the `max_rate` and `epsilon` options (no change needed).
 - `clasp-transport`'s `quic` feature and `clasp-router`'s `mqtts` feature build rustls with aws-lc-rs instead of ring, for post-quantum key exchange. Code that used `rustls::crypto::ring` only because these features turned it on must enable rustls's `ring` feature itself.
+- The `webrtc` feature of `clasp-transport` (and `p2p` of `clasp-client`) uses webrtc 0.14 (was 0.10); the CLASP API is the same. `WebRtcTransport::send_reliable` and `send_unreliable` futures are now `Send`.
 - `SqliteJournal` is `Clone`; SQLite journal and registry work runs on the blocking pool (no API change).
 - `clasp-transport` and `clasp-bridge` use tokio-tungstenite 0.30 (was 0.21). `TransportError` converts from tungstenite 0.30's `Error`, so code that turned its own tungstenite 0.21 errors into a `TransportError` with `?` must move to 0.30 too.
 - A connection accepted by `WebSocketServer` has no reader task: its receiver reads the socket when you call `recv()`. Nothing changes for code that keeps calling `recv()`, which it already had to, since a full channel stopped the reader too.
