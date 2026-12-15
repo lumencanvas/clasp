@@ -119,24 +119,26 @@ pub(crate) async fn handle(
             });
             Some(MessageResult::Send(ack))
         }
-        Err(e) => {
-            #[cfg(feature = "metrics")]
-            metrics::counter!("clasp_errors_total", "code" => "400").increment(1);
-            let (code, message) = match e {
-                // The holder is a session id: do not tell other clients.
-                clasp_core::state::UpdateError::LockHeld { .. } => (
-                    clasp_core::error::ErrorCode::LockHeld as u16,
-                    "Parameter is locked by another session".to_string(),
-                ),
-                other => (400, other.to_string()),
-            };
-            let error = Message::Error(ErrorMessage {
-                code,
-                message,
-                address: Some(set.address.clone()),
-                correlation_id: None,
-            });
-            Some(MessageResult::Send(error))
-        }
+        Err(e) => Some(MessageResult::Send(refused(&set.address, e))),
     }
+}
+
+/// The ERROR for a SET to `address` the store refused.
+pub(super) fn refused(address: &str, e: clasp_core::state::UpdateError) -> Message {
+    #[cfg(feature = "metrics")]
+    metrics::counter!("clasp_errors_total", "code" => "400").increment(1);
+    let (code, message) = match e {
+        // The holder is a session id: do not tell other clients.
+        clasp_core::state::UpdateError::LockHeld { .. } => (
+            clasp_core::error::ErrorCode::LockHeld as u16,
+            "Parameter is locked by another session".to_string(),
+        ),
+        other => (400, other.to_string()),
+    };
+    Message::Error(ErrorMessage {
+        code,
+        message,
+        address: Some(address.to_string()),
+        correlation_id: None,
+    })
 }

@@ -140,3 +140,28 @@ async fn a_refused_set_still_gets_its_error() {
         other => panic!("expected one ERROR, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn a_refused_set_in_a_bundle_gets_its_error() {
+    let router = TestRouter::start().await;
+    let stale = Message::Bundle(BundleMessage {
+        timestamp: None,
+        messages: vec![set("/bundle/ok", None), set("/bundle/a", Some(7))],
+    });
+    let replies = replies_to(
+        &router,
+        &["param", "notfound", "noack"],
+        &[set("/bundle/a", None), stale.clone()],
+    )
+    .await;
+    match replies.as_slice() {
+        [Message::Error(e)] => assert_eq!(e.address.as_deref(), Some("/bundle/a")),
+        other => panic!("expected one ERROR, got {other:?}"),
+    }
+    // A client that wants ACKs gets the ERROR and then the bundle's ACK.
+    let replies = replies_to(&router, &["param", "notfound"], &[stale]).await;
+    assert!(
+        matches!(replies.as_slice(), [Message::Error(_), Message::Ack(_)]),
+        "got {replies:?}"
+    );
+}

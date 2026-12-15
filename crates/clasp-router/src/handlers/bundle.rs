@@ -5,7 +5,7 @@
 //! bundle is rejected.
 
 use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode, SetMessage, SignalType};
-use tracing::{debug, error, warn};
+use tracing::{debug, warn};
 
 use super::{HandlerContext, MessageResult};
 
@@ -134,7 +134,11 @@ pub(crate) async fn handle(
                 }
             }
             Err(e) => {
-                error!("Bundle SET apply failed after validation: {}", e);
+                // As for a SET on its own: the client hears of it, with or
+                // without ACKs.
+                debug!("Bundled SET to {} not applied: {}", set.address, e);
+                let error = super::set::refused(&set.address, e);
+                let _ = ctx.deliverer.reply(session, &error).await;
             }
         }
     }
