@@ -39,6 +39,7 @@ pub mod app_config;
 pub mod auth;
 pub mod config;
 pub mod cpsk;
+pub mod crypto;
 #[cfg(feature = "federation")]
 pub mod federation;
 pub mod health;

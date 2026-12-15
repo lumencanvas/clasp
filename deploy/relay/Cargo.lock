@@ -698,6 +698,7 @@ dependencies = [
  "password-hash",
  "rcgen",
  "rusqlite",
+ "rustls",
  "rustls-pemfile",
  "serde",
  "serde_json",

@@ -38,6 +38,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    clasp_relay::crypto::install_crypto_provider();
     let cli = config::Cli::parse();
 
     // Setup logging (uses cli.verbose before conversion)
