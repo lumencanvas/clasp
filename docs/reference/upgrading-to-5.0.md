@@ -180,6 +180,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `clasp-router`: `Session::send`, `try_send` and `send_message` are gone; send through `Router::deliverer()`. `execute_rule_actions` takes `(actions, &Deliverer)`. `SnapshotFilter` now filters every delivery (new defaulted `classify`). `Session::check_rate_limit` is `take_rate`. `GestureRegistry::process` takes the session. Code that builds routers with `with_pod_id` must keep ids unique per process.
 - `clasp-relay`: `TokenSigner::issue` and `AuthState::with_token_lifetime` take a `Duration`; `start_health_server` is `health_router`.
 - `RendezvousClient`: register and discover return an error on refusal; `with_token` for authenticated relays.
+- `RendezvousServer::serve` now bounds each connection: `RendezvousConfig` has `header_read_timeout` (10 s from connecting to the end of the headers) and `request_timeout` (30 s, then 408), and each connection carries one request. Struct literals need `..Default::default()`. Code that serves `RendezvousServer::router()` itself is unchanged and must bound connections itself, as the relay does.
 - `Clasp::close()` now closes the socket (it left the session open before).
 - `clasp-client` adds `Clasp::subscribe_with(pattern, SubscribeLimits, callback)` for the `max_rate` and `epsilon` options (no change needed).
 - `SqliteJournal` is `Clone`; SQLite journal and registry work runs on the blocking pool (no API change).

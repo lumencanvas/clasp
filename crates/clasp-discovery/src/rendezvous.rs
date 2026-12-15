@@ -77,6 +77,7 @@ use tracing::{debug, info};
 use crate::error::Result;
 
 mod guard;
+mod serve;
 pub use guard::Source;
 
 /// Default rendezvous port
@@ -215,6 +216,11 @@ pub struct RendezvousConfig {
     pub cleanup_interval: u64,
     /// Largest registration body accepted, in bytes (413 past it).
     pub max_body_bytes: usize,
+    /// How long [`RendezvousServer::serve`] gives a client, from
+    /// connecting, to send a request's headers.
+    pub header_read_timeout: Duration,
+    /// How long a request gets to be answered (408 after that).
+    pub request_timeout: Duration,
 }
 
 impl Default for RendezvousConfig {
@@ -225,6 +231,8 @@ impl Default for RendezvousConfig {
             max_total_devices: 10000,   // 10k total devices
             cleanup_interval: 60,       // Clean up every minute
             max_body_bytes: 4096,
+            header_read_timeout: Duration::from_secs(10),
+            request_timeout: Duration::from_secs(30),
         }
     }
 }
@@ -441,7 +449,8 @@ impl RendezvousServer {
             .with_state(state)
     }
 
-    /// Start the server
+    /// Serve on `addr` until the listener fails, with the config's header
+    /// and request timeouts and one request per connection.
     pub async fn serve(&self, addr: &str) -> Result<()> {
         let addr: SocketAddr = addr
             .parse()
@@ -454,12 +463,13 @@ impl RendezvousServer {
             .await
             .map_err(crate::error::DiscoveryError::Io)?;
 
-        axum::serve(
+        match serve::run(
             listener,
-            router.into_make_service_with_connect_info::<SocketAddr>(),
+            router,
+            self.config.header_read_timeout,
+            self.config.request_timeout,
         )
-        .await
-        .map_err(|e| crate::error::DiscoveryError::Other(format!("Server error: {}", e)))
+        .await {}
     }
 }
 
