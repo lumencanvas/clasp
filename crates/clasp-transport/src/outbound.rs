@@ -16,7 +16,7 @@
 //! coalesce key (the router maps a CLASP signal type and address onto these), so
 //! this type carries no dependency on the CLASP signal model.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// What an [`OutboundQueue`] does with a message when the queue is full.
@@ -68,12 +68,6 @@ struct Entry<T> {
     key: Option<Arc<str>>,
 }
 
-/// A bounded per-connection outbound queue that applies a [`DropPolicy`] when
-/// full. Messages drain in FIFO order; coalescing replaces a queued message in
-/// place, so it keeps its position rather than jumping to the back.
-///
-/// The queue is full when it holds `capacity` messages or when the next
-/// message would take it past `max_bytes`, as measured by its size function.
 /// What waits in an outbound queue.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Queued {
@@ -81,8 +75,27 @@ pub struct Queued {
     pub bytes: usize,
 }
 
+/// Above this many queued messages a coalesce key is found through an index
+/// instead of a scan. A queue that keeps up stays below it and pays nothing
+/// for the index; a full one (a slow client, 1000 messages) would otherwise
+/// scan every entry on every push.
+const INDEX_FROM: usize = 32;
+
+/// A bounded per-connection outbound queue that applies a [`DropPolicy`] when
+/// full. Messages drain in FIFO order; coalescing replaces a queued message in
+/// place, so it keeps its position rather than jumping to the back.
+///
+/// The queue is full when it holds `capacity` messages or when the next
+/// message would take it past `max_bytes`, as measured by its size function.
 pub struct OutboundQueue<T> {
     items: VecDeque<Entry<T>>,
+    /// Sequence number of `items[0]`. An entry's sequence number,
+    /// `head + its position`, stays the same while it is queued.
+    head: u64,
+    /// Coalesce key to the sequence number of the oldest queued entry with
+    /// that key, and how many queued entries have it. Built when the queue
+    /// grows past [`INDEX_FROM`], dropped when it empties.
+    index: Option<HashMap<Arc<str>, (u64, usize)>>,
     capacity: usize,
     bytes: usize,
     max_bytes: usize,
@@ -101,6 +114,8 @@ impl<T> OutboundQueue<T> {
     pub fn with_byte_limit(capacity: usize, max_bytes: usize, size_of: fn(&T) -> usize) -> Self {
         Self {
             items: VecDeque::new(),
+            head: 0,
+            index: None,
             capacity: capacity.max(1),
             bytes: 0,
             max_bytes,
@@ -119,7 +134,75 @@ impl<T> OutboundQueue<T> {
 
     fn append(&mut self, data: T, bytes: usize, key: Option<Arc<str>>) {
         self.bytes += bytes;
+        match (self.index.as_mut(), key.as_ref()) {
+            (Some(index), Some(k)) => {
+                let seq = self.head + self.items.len() as u64;
+                index.entry(Arc::clone(k)).or_insert((seq, 0)).1 += 1;
+            }
+            (None, _) if self.items.len() >= INDEX_FROM => {
+                self.items.push_back(Entry { data, bytes, key });
+                self.build_index();
+                return;
+            }
+            _ => {}
+        }
         self.items.push_back(Entry { data, bytes, key });
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn build_index(&mut self) {
+        let mut index = HashMap::with_capacity(self.items.len());
+        for (position, entry) in self.items.iter().enumerate() {
+            if let Some(key) = &entry.key {
+                index
+                    .entry(Arc::clone(key))
+                    .or_insert((self.head + position as u64, 0))
+                    .1 += 1;
+            }
+        }
+        self.index = Some(index);
+    }
+
+    /// Take the entry with `key` and sequence number `seq`, just popped,
+    /// out of the index.
+    #[inline(never)]
+    fn unindex(&mut self, key: &Arc<str>, seq: u64) {
+        let Some(index) = self.index.as_mut() else {
+            return;
+        };
+        let Some(slot) = index.get_mut(key) else {
+            return;
+        };
+        slot.1 -= 1;
+        if slot.1 == 0 {
+            index.remove(key);
+        } else if slot.0 == seq {
+            // Another entry has the key (pushed without coalescing): find
+            // the next oldest. Rare, so a scan.
+            if let Some(position) = self
+                .items
+                .iter()
+                .position(|e| e.key.as_deref() == Some(key.as_ref()))
+            {
+                slot.0 = self.head + position as u64;
+            }
+        }
+    }
+
+    /// The position of the oldest queued entry with `key`.
+    fn position_of(&self, key: &str) -> Option<usize> {
+        match &self.index {
+            Some(index) => {
+                let position = (index.get(key)?.0 - self.head) as usize;
+                debug_assert_eq!(self.items[position].key.as_deref(), Some(key));
+                Some(position)
+            }
+            None => self
+                .items
+                .iter()
+                .position(|e| e.key.as_deref() == Some(key)),
+        }
     }
 
     /// Number of queued messages.
@@ -159,17 +242,12 @@ impl<T> OutboundQueue<T> {
         // applies whether or not the queue is full, so a fast parameter stream to
         // a slow consumer collapses to its latest value without growing the queue.
         if policy == DropPolicy::Coalesce {
-            if let Some(ref k) = key {
-                if let Some(entry) = self
-                    .items
-                    .iter_mut()
-                    .find(|e| e.key.as_deref() == Some(k.as_ref()))
-                {
-                    self.bytes = self.bytes - entry.bytes + bytes;
-                    entry.data = data;
-                    entry.bytes = bytes;
-                    return PushOutcome::Coalesced;
-                }
+            if let Some(position) = key.as_deref().and_then(|k| self.position_of(k)) {
+                let entry = &mut self.items[position];
+                self.bytes = self.bytes - entry.bytes + bytes;
+                entry.data = data;
+                entry.bytes = bytes;
+                return PushOutcome::Coalesced;
             }
         }
 
@@ -217,7 +295,16 @@ impl<T> OutboundQueue<T> {
     /// Remove and return the oldest message, or `None` if empty.
     pub fn pop_front(&mut self) -> Option<T> {
         let entry = self.items.pop_front()?;
+        let seq = self.head;
+        self.head += 1;
         self.bytes -= entry.bytes;
+        if self.index.is_some() {
+            if self.items.is_empty() {
+                self.index = None;
+            } else if let Some(key) = entry.key.as_ref() {
+                self.unindex(key, seq);
+            }
+        }
         Some(entry.data)
     }
 
@@ -225,6 +312,8 @@ impl<T> OutboundQueue<T> {
     /// whole backlog out under one lock before writing it to the socket.
     pub fn take_all(&mut self) -> Vec<T> {
         self.bytes = 0;
+        self.head += self.items.len() as u64;
+        self.index = None;
         self.items.drain(..).map(|e| e.data).collect()
     }
 }
@@ -235,6 +324,83 @@ mod tests {
 
     fn key(s: &str) -> Option<Arc<str>> {
         Some(Arc::from(s))
+    }
+
+    /// The queue as it was before the index: every lookup a scan.
+    struct Model {
+        items: VecDeque<(u32, Option<Arc<str>>)>,
+        capacity: usize,
+    }
+
+    impl Model {
+        fn push(&mut self, data: u32, policy: DropPolicy, key: Option<Arc<str>>) -> PushOutcome {
+            if policy == DropPolicy::Coalesce {
+                if let Some(k) = &key {
+                    if let Some(e) = self.items.iter_mut().find(|e| e.1.as_ref() == Some(k)) {
+                        e.0 = data;
+                        return PushOutcome::Coalesced;
+                    }
+                }
+            }
+            if self.items.len() < self.capacity {
+                self.items.push_back((data, key));
+                return PushOutcome::Queued;
+            }
+            match policy {
+                DropPolicy::DropNewest => PushOutcome::Rejected,
+                DropPolicy::Reliable => PushOutcome::WouldBlock,
+                _ => {
+                    self.items.pop_front();
+                    self.items.push_back((data, key));
+                    PushOutcome::DroppedOldest
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_index_behaves_exactly_like_a_scan() {
+        // A small linear congruential generator: the same run every time.
+        let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = move |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let keys: Vec<Arc<str>> = (0..60).map(|i| Arc::from(format!("/k/{i}"))).collect();
+        for capacity in [8, 40, 200] {
+            let mut q: OutboundQueue<u32> = OutboundQueue::new(capacity);
+            let mut model = Model {
+                items: VecDeque::new(),
+                capacity,
+            };
+            for step in 0..50_000u32 {
+                match next(20) {
+                    0..=1 => assert_eq!(q.pop_front(), model.items.pop_front().map(|e| e.0)),
+                    2 if next(50) == 0 => {
+                        let all: Vec<u32> = model.items.drain(..).map(|e| e.0).collect();
+                        assert_eq!(q.take_all(), all);
+                    }
+                    _ => {
+                        let policy = match next(10) {
+                            0 => DropPolicy::DropOldest,
+                            1 => DropPolicy::DropNewest,
+                            _ => DropPolicy::Coalesce,
+                        };
+                        let key = (next(8) != 0).then(|| Arc::clone(&keys[next(60) as usize]));
+                        assert_eq!(
+                            q.push(step, policy, key.clone()),
+                            model.push(step, policy, key),
+                            "capacity {capacity}, step {step}"
+                        );
+                    }
+                }
+                assert_eq!(q.len(), model.items.len());
+            }
+            let all: Vec<u32> = model.items.drain(..).map(|e| e.0).collect();
+            assert_eq!(q.take_all(), all);
+        }
     }
 
     #[test]

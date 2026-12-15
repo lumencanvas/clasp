@@ -1366,6 +1366,7 @@ dependencies = [
  "clasp-core",
  "clasp-router",
  "clasp-test-utils",
+ "criterion",
  "futures",
  "futures-util",
  "js-sys",
