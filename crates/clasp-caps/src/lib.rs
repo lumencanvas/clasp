@@ -41,5 +41,5 @@ pub mod token;
 pub mod validator;
 
 pub use error::{CapError, Result};
-pub use token::{CapabilityToken, ProofLink};
+pub use token::{check_scope, CapabilityToken, ProofLink};
 pub use validator::CapabilityValidator;

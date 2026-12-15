@@ -224,6 +224,7 @@ Behavior changes to put in the release notes:
 - Every write path applies the same write rules and signal transforms (audit 2026-12-15, A1 and A12): SETs inside a BUNDLE, MQTT PUBLISH and OSC messages now pass the LensVM transforms (before, only a plain SET did, so a BUNDLE bypassed a clamping lens), and OSC messages are held to the app-config write rules (MQTT already was). New `crates/clasp-router/src/write_path.rs`; `OscServerAdapter::with_write_validator` is public like the MQTT one.
 - Patterns compile without a regular expression (audit 2026-12-15, A2): `Pattern::compile` built a regex it never used, on every SUBSCRIBE and scope, and refused valid patterns with an unbalanced `(` (such as `/a/b(/*`). The regex and the `regex-lite` dependency are gone.
 - An address or pattern with an empty segment in the middle (`/a//b`) is refused at decode with ERROR 200 (audit 2026-12-15, A9), as `Address::parse` and the spec already required. Before, the router stored it but the bus publish and bus interest skipped it, so in a cluster it stayed on one pod. MQTT topics with an empty level are refused the same way.
+- Capability tokens (audit 2026-12-15, A7 and A8): a parent scope with the pattern `**` (no leading `/`, so it grants nothing on a router) no longer covers every child pattern; `clasp cap create` and `delegate` refuse scopes with a CLASP action and a pattern a router refuses (new `clasp_caps::check_scope`, `CapError::InvalidScope`); custom actions still pass.
 
 Also:
 

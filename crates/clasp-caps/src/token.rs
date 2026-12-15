@@ -379,6 +379,29 @@ pub fn scope_within(scope: &str, parent_scopes: &[String]) -> bool {
     false
 }
 
+/// Whether a capability token may carry `scope`: a CLASP scope a router
+/// parses (`read:/a/**`, `write[param]:/x`), or a custom action
+/// (`deploy:prod`), which grants nothing on a router. A CLASP action with a
+/// scope a router refuses, such as `write:**` or `read:lights`, is an
+/// error: the token would grant nothing and say nothing about it.
+pub fn check_scope(scope: &str) -> Result<()> {
+    let refused = match Scope::parse(scope) {
+        Ok(_) => return Ok(()),
+        Err(e) => e,
+    };
+    let Some((action, _)) = scope.split_once(':') else {
+        return Err(CapError::InvalidScope(format!(
+            "'{scope}' is not in the form action:pattern"
+        )));
+    };
+    let action = action.split_once('[').map_or(action, |(action, _)| action);
+    if action.parse::<Action>().is_ok() {
+        Err(CapError::InvalidScope(format!("'{scope}': {refused}")))
+    } else {
+        Ok(())
+    }
+}
+
 /// `None` is every signal type.
 fn signal_types_within(child: Option<SignalTypes>, parent: Option<SignalTypes>) -> bool {
     match (child, parent) {
@@ -397,7 +420,6 @@ fn signal_types_within(child: Option<SignalTypes>, parent: Option<SignalTypes>) 
 pub fn pattern_is_subset(child: &str, parent: &str) -> bool {
     child == parent
         || parent == "/**"
-        || parent == "**"
         || clasp_core::address::Pattern::compile(parent).is_ok_and(|p| p.covers(child))
 }
 
@@ -573,6 +595,29 @@ mod tests {
         // A `**` inside a segment crosses segments, so `*` does not hold it.
         assert!(!pattern_is_subset("/a/x**", "/a/*"));
         assert!(pattern_is_subset("/a/x**", "/a/x**"));
+    }
+
+    #[test]
+    fn scopes_a_router_refuses_are_caught_before_signing() {
+        for good in ["read:/a/**", "write[param|event]:/x", "admin:/**", "deploy:prod"] {
+            assert!(check_scope(good).is_ok(), "{good}");
+        }
+        for bad in ["write:**", "read:lights", "write[nope]:/x", "admin", "federation:a/b"] {
+            assert!(
+                matches!(check_scope(bad), Err(CapError::InvalidScope(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    /// `**` without a leading `/` is not a pattern a router accepts: the
+    /// scope `write:**` grants nothing there, so it delegates nothing.
+    /// It used to cover every child pattern.
+    #[test]
+    fn a_parent_scope_the_router_refuses_delegates_nothing() {
+        assert!(!pattern_is_subset("/lights/**", "**"));
+        assert!(!scope_within("write:/lights/1", &["write:**".to_string()]));
+        assert!(scope_within("write:/lights/1", &["write:/**".to_string()]));
     }
 
     // --- Negative tests ---

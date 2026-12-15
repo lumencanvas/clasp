@@ -107,6 +107,7 @@ Apply when the router runs with authentication.
 - **The snapshot at connect** holds only what the token may read (it held everything before).
 - **ANNOUNCE** needs a scope that may write the announced address; **QUERY** returns only readable definitions.
 - **Capability tokens** delegated with a `**` in the middle of the parent scope (`write:/a/**/b` delegating `write:/a/x/c`) fail verification. Issue them again within the parent scope.
+- **Capability tokens** whose parent scope has the pattern `**` without a leading `/` (`write:**`, which grants nothing on a router) no longer delegate anything; use `write:/**`. `clasp cap create` and `clasp cap delegate` refuse a scope with a CLASP action that a router would refuse (`read:lights`); custom actions (`deploy:prod`) are still accepted.
 - **Entity tokens** (`ent_`) now expire after 30 days by default (`--entity-token-max-age`). Devices with older tokens must mint new ones with `clasp token entity mint`.
 - **Signed `rtk_` tokens** without an expiry are invalid. With `--token-audience`, the relay accepts only tokens naming it.
 
@@ -160,7 +161,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 **Must change:** depend on `5.0` and build with Rust 1.89 or newer. Then fix what the compiler reports. The common cases:
 
-- New enum variants: `Message::Logged`, `MessageType::Logged`, `Action::Federation`. Exhaustive `match`es need an arm.
+- New enum variants: `Message::Logged`, `MessageType::Logged`, `Action::Federation`, `CapError::InvalidScope`. Exhaustive `match`es need an arm.
 - New struct fields: `SubscribeOptions.resume`, `WebSocketConfig` (`max_frame_size`, `handshake_timeout`, `max_pending_handshakes`, `max_queued_bytes`, `max_reliable_bytes`, `write_timeout`), `StateStoreConfig.max_bytes`, `RouterConfig.rate_limit_burst`, `OscServerConfig` session caps, `EntityTokenPayload.aud`, caps token fields. Struct literals need `..Default::default()` or the new fields.
 - `clasp-router`: `Session::send`, `try_send` and `send_message` are gone; send through `Router::deliverer()`. `execute_rule_actions` takes `(actions, &Deliverer)`. `SnapshotFilter` now filters every delivery (new defaulted `classify`). `Session::check_rate_limit` is `take_rate`. `GestureRegistry::process` takes the session. Code that builds routers with `with_pod_id` must keep ids unique per process.
 - `clasp-relay`: `TokenSigner::issue` and `AuthState::with_token_lifetime` take a `Duration`; `start_health_server` is `health_router`.

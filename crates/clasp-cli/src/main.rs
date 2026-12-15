@@ -1370,7 +1370,7 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
             subject,
         } => {
             let signing_key = load_signing_key(&key)?;
-            let scope_list: Vec<String> = scopes.split(',').map(|s| s.trim().to_string()).collect();
+            let scope_list = tokens::checked_cap_scopes(&scopes)?;
             let expires_at = parse_expiry_to_timestamp(&expires)?;
 
             let audience_bytes = if let Some(ref aud) = audience {
@@ -1413,7 +1413,7 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
                 CapabilityToken::decode(&parent).context("Failed to decode parent token")?;
 
             let delegator_key = load_signing_key(&key)?;
-            let scope_list: Vec<String> = scopes.split(',').map(|s| s.trim().to_string()).collect();
+            let scope_list = tokens::checked_cap_scopes(&scopes)?;
             let expires_at = parse_expiry_to_timestamp(&expires)?;
 
             let audience_bytes = if let Some(ref aud) = audience {

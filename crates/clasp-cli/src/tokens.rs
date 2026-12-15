@@ -281,6 +281,23 @@ pub fn default_token_file() -> std::path::PathBuf {
         .join("tokens.json")
 }
 
+/// The comma-separated scopes of a capability token, each one a router
+/// accepts or a custom action ([`clasp_caps::check_scope`]).
+pub fn checked_cap_scopes(scopes: &str) -> Result<Vec<String>> {
+    let list: Vec<String> = scopes
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if list.is_empty() {
+        anyhow::bail!("no scopes given");
+    }
+    for scope in &list {
+        clasp_caps::check_scope(scope)?;
+    }
+    Ok(list)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
