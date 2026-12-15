@@ -29,6 +29,7 @@ members = [
     "crates/clasp-lens",
     "tools/clasp-service",
     "tools/clasp-router",
+    "tools/clasp-bench",
     "clasp-e2e",
 ]
 

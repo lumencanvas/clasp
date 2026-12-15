@@ -1,0 +1,11 @@
+{
+  "name": "slow-consumers",
+  "kind": "fanout",
+  "connections": 1000,
+  "slow_fraction": 0.1,
+  "rate": 100,
+  "payload_bytes": 256,
+  "signal": "event",
+  "duration_secs": 60,
+  "warmup_secs": 10
+}

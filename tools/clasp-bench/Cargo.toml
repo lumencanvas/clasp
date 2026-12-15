@@ -1,0 +1,28 @@
+[package]
+name = "clasp-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Load generator for CLASP routers and relays: scenarios as config, HDR histograms, sequence-gap checks, JSON results"
+
+[[bin]]
+name = "clasp-bench"
+path = "src/main.rs"
+
+[dependencies]
+clasp-core = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+clap = { version = "4.4", features = ["derive"] }
+hdrhistogram = "7.5"
+libc = "0.2"
+native-tls = "0.2"
+
+[dev-dependencies]
+clasp-router = { workspace = true, features = ["websocket"] }

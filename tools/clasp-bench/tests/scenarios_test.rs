@@ -1,0 +1,130 @@
+//! Every scenario kind against an in-process router: everything sent is
+//! delivered, nothing is lost or out of order, and the counts add up.
+
+use clasp_bench::report::Report;
+use clasp_bench::run;
+use clasp_bench::scenario::{Kind, Scenario, Signal};
+use clasp_router::{Router, RouterConfig};
+use std::time::Duration;
+
+async fn router() -> String {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let addr = format!("127.0.0.1:{port}");
+    let serving = addr.clone();
+    tokio::spawn(async move {
+        let _ = Router::new(RouterConfig::default())
+            .serve_websocket(&serving)
+            .await;
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    format!("ws://{addr}")
+}
+
+fn scenario(url: &str, kind: Kind, connections: usize) -> Scenario {
+    let mut s = Scenario::example(kind);
+    s.url = url.to_string();
+    s.connections = connections;
+    s.rate = 50.0;
+    s.duration_secs = 1.0;
+    s.warmup_secs = 0.2;
+    s.drain_secs = 0.5;
+    s.connect_rate = 2000.0;
+    s.relay_pid = None;
+    s
+}
+
+fn assert_all_delivered(r: &Report) {
+    let t = r.traffic.as_ref().expect("traffic");
+    assert_eq!(r.connects.failed, 0, "{:?}", r.connects.failures);
+    assert!(t.sent > 0);
+    assert_eq!(t.delivered, t.expected, "{t:?}");
+    assert_eq!(t.gaps, 0);
+    assert_eq!(t.reordered, 0);
+    assert_eq!(t.dropped_publishers + t.dropped_subscribers, 0);
+    assert!(t.latency_us.count == t.delivered);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fanout_fanin_and_rooms_deliver_everything() {
+    let url = router().await;
+
+    let r = run::run(scenario(&url, Kind::Fanout, 20)).await.unwrap();
+    assert_all_delivered(&r);
+    let t = r.traffic.as_ref().unwrap();
+    assert_eq!(t.expected, t.sent * 20);
+
+    let r = run::run(scenario(&url, Kind::Fanin, 20)).await.unwrap();
+    assert_all_delivered(&r);
+    assert_eq!(r.traffic.as_ref().unwrap().publishers, 20);
+
+    for signal in [Signal::Event, Signal::Param] {
+        let mut rooms = scenario(&url, Kind::Rooms, 20);
+        rooms.room_size = 5;
+        rooms.signal = signal;
+        let r = run::run(rooms).await.unwrap();
+        assert_all_delivered(&r);
+        let t = r.traffic.as_ref().unwrap();
+        // Each member hears the four others, not itself.
+        assert_eq!(t.expected, t.sent * 4);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn params_and_slow_subscribers_are_counted_apart() {
+    let url = router().await;
+    let mut s = scenario(&url, Kind::Fanout, 10);
+    s.signal = Signal::Param;
+    s.slow_fraction = 0.5;
+    s.payload_bytes = 64;
+    let r = run::run(s).await.unwrap();
+    let t = r.traffic.as_ref().unwrap();
+    assert_eq!(t.slow_subscribers, 5);
+    assert_eq!(t.reading_subscribers, 5);
+    assert_eq!(t.expected, t.sent * 5);
+    assert_eq!(t.delivered, t.expected, "{t:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn idle_clients_stay_in_and_a_storm_brings_them_back() {
+    let url = router().await;
+    let mut idle = scenario(&url, Kind::Idle, 30);
+    idle.duration_secs = 0.3;
+    let r = run::run(idle).await.unwrap();
+    let i = r.idle.as_ref().unwrap();
+    assert_eq!((i.open, i.alive_at_end), (30, 30));
+    assert_eq!(i.ping_rtt_us.count, 30);
+
+    let r = run::run(scenario(&url, Kind::ReconnectStorm, 30))
+        .await
+        .unwrap();
+    let s = r.storm.as_ref().unwrap();
+    assert_eq!(s.reconnected, 30, "{:?}", s.failures);
+    assert!(s.all_back_secs > 0.0);
+    assert_eq!(s.reconnect_us.count, 30);
+    // Only the first connect of each client counts as a connect.
+    assert_eq!(r.connects.attempted, 30);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreachable_router_is_counted_as_failures() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut s = scenario(&format!("ws://127.0.0.1:{port}"), Kind::Idle, 5);
+    s.duration_secs = 0.1;
+    s.connect_timeout_secs = 1.0;
+    let r = run::run(s).await.unwrap();
+    assert_eq!(r.connects.ok, 0);
+    assert_eq!(r.connects.failed, 5);
+    assert!(
+        r.connects.failures.contains_key("refused"),
+        "{:?}",
+        r.connects.failures
+    );
+}

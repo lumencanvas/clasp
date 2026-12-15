@@ -811,6 +811,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3e64b0cc0439b12df2fa678eae89a1c56a529fd067a9115f7827f1fffd22b32"
 
 [[package]]
+name = "clasp-bench"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clasp-core",
+ "clasp-router",
+ "futures",
+ "hdrhistogram",
+ "libc",
+ "native-tls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "clasp-bridge"
 version = "5.0.0"
 dependencies = [
