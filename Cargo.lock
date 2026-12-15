@@ -1113,6 +1113,9 @@ dependencies = [
 [[package]]
 name = "clasp-embedded"
 version = "5.0.0"
+dependencies = [
+ "clasp-core",
+]
 
 [[package]]
 name = "clasp-federation"

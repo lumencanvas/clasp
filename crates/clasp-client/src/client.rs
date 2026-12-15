@@ -19,6 +19,9 @@ use tokio::sync::{mpsc, oneshot, Notify};
 
 /// The HELLO feature that asks the router for ERROR 201 on a GET miss.
 const NOT_FOUND_FEATURE: &str = "notfound";
+/// The HELLO feature that asks the router for no ACK to a SET or BUNDLE
+/// that succeeds; this client never reads them.
+const NO_ACK_FEATURE: &str = "noack";
 use tracing::{debug, error, info, warn};
 
 use crate::builder::ClaspBuilder;
@@ -839,12 +842,15 @@ impl Clasp {
 
     /// The features this client's HELLO lists: the configured ones plus
     /// `notfound`, which asks the router to answer a GET for an address with
-    /// no value instead of leaving it to time out. A router that does not
-    /// know the feature ignores it.
+    /// no value instead of leaving it to time out, and `noack`, which spares
+    /// the router an ACK per SET that nothing here reads. A router that does
+    /// not know a feature ignores it.
     fn hello_features(&self) -> Vec<String> {
         let mut features = self.features.clone();
-        if !features.iter().any(|f| f == NOT_FOUND_FEATURE) {
-            features.push(NOT_FOUND_FEATURE.to_string());
+        for wanted in [NOT_FOUND_FEATURE, NO_ACK_FEATURE] {
+            if !features.iter().any(|f| f == wanted) {
+                features.push(wanted.to_string());
+            }
         }
         features
     }

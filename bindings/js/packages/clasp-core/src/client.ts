@@ -64,6 +64,9 @@ import { matchPattern } from './pattern';
 
 /** The HELLO feature that asks the router for ERROR 201 on a GET miss. */
 const NOT_FOUND_FEATURE = 'notfound';
+/** The HELLO feature that asks the router for no ACK to a SET or BUNDLE
+ * that succeeds; this client never reads them. */
+const NO_ACK_FEATURE = 'noack';
 /** ERROR code for an address with no value. */
 const ADDRESS_NOT_FOUND = 201;
 
@@ -781,11 +784,12 @@ export class Clasp {
 
   private sendHello(): void {
     // `notfound` asks the router to answer a GET for an address with no value
-    // instead of leaving it to time out; a router that does not know the
-    // feature ignores it.
-    const features = this.options.features!.includes(NOT_FOUND_FEATURE)
-      ? this.options.features!
-      : [...this.options.features!, NOT_FOUND_FEATURE];
+    // instead of leaving it to time out; `noack` spares it an ACK per SET that
+    // nothing here reads. A router that does not know a feature ignores it.
+    const features = [...this.options.features!];
+    for (const wanted of [NOT_FOUND_FEATURE, NO_ACK_FEATURE]) {
+      if (!features.includes(wanted)) features.push(wanted);
+    }
     const hello: HelloMessage = {
       type: 'HELLO',
       version: PROTOCOL_VERSION,

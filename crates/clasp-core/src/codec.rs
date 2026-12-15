@@ -353,6 +353,7 @@ fn encode_hello(buf: &mut BytesMut, msg: &HelloMessage) -> Result<()> {
             "gesture" => features |= 0x10,
             "timeline" => features |= 0x08,
             "federation" => features |= 0x04,
+            "noack" => features |= 0x02,
             "notfound" => features |= 0x01,
             _ => {}
         }
@@ -1088,6 +1089,9 @@ fn decode_hello(buf: &mut &[u8]) -> Result<Message> {
     }
     if feature_flags & 0x04 != 0 {
         features.push("federation".to_string());
+    }
+    if feature_flags & 0x02 != 0 {
+        features.push("noack".to_string());
     }
     if feature_flags & 0x01 != 0 {
         features.push("notfound".to_string());
@@ -1955,6 +1959,24 @@ mod tests {
         assert_eq!(encoded[6], 0x80 | 0x01);
         match decode(&encoded).unwrap().0 {
             Message::Hello(hello) => assert_eq!(hello.features, vec!["param", "notfound"]),
+            other => panic!("expected HELLO, got {other:?}"),
+        }
+    }
+
+    /// `noack` takes the last spare bit, 0x02.
+    #[test]
+    fn hello_carries_the_noack_feature_in_bit_0x02() {
+        let msg = Message::Hello(HelloMessage {
+            version: 1,
+            name: "c".to_string(),
+            features: vec!["param".to_string(), "noack".to_string()],
+            capabilities: None,
+            token: None,
+        });
+        let encoded = encode(&msg).unwrap();
+        assert_eq!(encoded[6], 0x80 | 0x02);
+        match decode(&encoded).unwrap().0 {
+            Message::Hello(hello) => assert_eq!(hello.features, vec!["param", "noack"]),
             other => panic!("expected HELLO, got {other:?}"),
         }
     }

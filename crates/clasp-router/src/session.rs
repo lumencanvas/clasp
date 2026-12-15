@@ -13,6 +13,10 @@ use uuid::Uuid;
 /// Session identifier
 pub type SessionId = String;
 
+/// The HELLO feature by which a client asks for no ACK to a SET or BUNDLE
+/// that succeeds.
+pub const NO_ACK_FEATURE: &str = "noack";
+
 /// Drop tracking configuration
 const DROP_NOTIFICATION_THRESHOLD: u32 = 100; // Drops before notification
 const DROP_WINDOW_SECONDS: u64 = 10; // Time window for counting drops
@@ -130,6 +134,9 @@ pub struct Session {
     idle_probe: parking_lot::Mutex<Option<Instant>>,
     /// Resumable subscriptions and their catch-up buffer.
     resume: parking_lot::Mutex<crate::event_log::ResumeState>,
+    /// Whether a SET or BUNDLE that succeeds is answered with an ACK: true
+    /// unless the HELLO listed [`NO_ACK_FEATURE`].
+    acks: bool,
     /// Whether this session is a federation peer: it asked with the HELLO
     /// feature "federation" and, when authenticated, holds a `federation:`
     /// or `admin:` scope
@@ -188,6 +195,7 @@ impl Session {
         let now = Instant::now();
         #[cfg(feature = "federation")]
         let is_federation_peer = features.iter().any(|f| f == "federation");
+        let acks = !features.iter().any(|f| f == NO_ACK_FEATURE);
         Self {
             id: Uuid::new_v4().to_string(),
             name,
@@ -213,6 +221,7 @@ impl Session {
             presence_tracked: AtomicBool::new(false),
             idle_probe: parking_lot::Mutex::new(None),
             resume: parking_lot::Mutex::new(Default::default()),
+            acks,
             #[cfg(feature = "federation")]
             federation_peer: is_federation_peer,
             #[cfg(feature = "federation")]
@@ -544,6 +553,12 @@ impl Session {
     /// Get the total number of dropped messages of the given signal type.
     pub fn drops_by_type(&self, signal: SignalType) -> u64 {
         self.drops_by_type[signal_index(signal)].load(Ordering::Relaxed)
+    }
+
+    /// Whether a SET or BUNDLE that succeeds gets an ACK. A refused one
+    /// gets its ERROR either way.
+    pub fn wants_acks(&self) -> bool {
+        self.acks
     }
 
     /// Check if this session is a federation peer

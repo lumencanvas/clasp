@@ -72,6 +72,10 @@ Related fixes that may change what a callback sees:
 
 **Need do nothing** unless you depend on the delay. Against a 5.0 router, a 5.0 client's GET of an address with no value fails right away (JS rejects with "No value at ...", Python raises `NotFoundError`, Rust returns an error) instead of timing out after 5 s. Code that caught the timeout still catches it.
 
+### No ACK for each SET
+
+**Need do nothing** unless your code reads the ACK of a SET. A 5.0 client's HELLO lists the `noack` feature, so a 5.0 router no longer answers each SET or BUNDLE that succeeds with an ACK; a refused one still gets its ERROR. None of the 5.0 clients (Rust, JS, Python, `clasp-embedded`, Arduino) read those ACKs. Your own client gets ACKs as before unless its HELLO lists `noack`; set it if you ignore them, since the ACKs cost the router about a third of its CPU under a heavy write load.
+
 ### JS callback exceptions
 
 **Need do nothing.** An exception thrown in a JS subscription callback now goes to `onError` callbacks, and other subscriptions still get the value. Before, it stopped the handling of the whole message.

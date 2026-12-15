@@ -95,7 +95,7 @@ In the Rust SDK, `Value::Int(i64)` maps to type code `0x05` (i64) on encode. Dec
 | Level | Code | Behavior |
 |-------|------|----------|
 | Fire | `0` | Best-effort delivery. No ACK. Suitable for high-rate streams. |
-| Confirm | `1` | At-least-once delivery. Used for Set, Subscribe, and Events. The router acknowledges a SET with an ACK; it does not acknowledge a SUBSCRIBE (see [Connection Handshake](#connection-handshake)). |
+| Confirm | `1` | At-least-once delivery. Used for Set, Subscribe, and Events. The router acknowledges a SET with an ACK, unless the client's Hello carried `noack`; it does not acknowledge a SUBSCRIBE (see [Connection Handshake](#connection-handshake)). |
 | Commit | `2` | Exactly-once, ordered delivery. Server sends ACK with ordering guarantees. Used for Bundles and Timelines. |
 
 Default QoS by signal type:
@@ -144,6 +144,8 @@ Client                          Server
 
 A **Get** is answered with a **Snapshot** holding the one value. An address with no value (or one the client may not see) gets no reply, so the client's GET times out, unless the client's Hello carried `notfound`: then the server sends **Error** 201 with the address, and the client fails that GET at once. The 5.0 Rust, JavaScript and Python clients set `notfound`; older clients and routers never see the bit or the reply.
 
+A SET or Bundle that succeeds is answered with an **Ack** holding the new revision, unless the client's Hello carried `noack`; a refused one gets an **Error** either way. The 5.0 Rust, JavaScript, Python, embedded and Arduino clients set `noack`, since none of them reads those ACKs.
+
 The server does not acknowledge a plain SUBSCRIBE. A rejected subscription gets an **Error** (301 for missing read scope, 202 for an invalid pattern, 429 at the subscription limit). The only ACK for a subscription is the one that ends a resumable subscription's catch-up (see [Event Replay](#event-replay)).
 
 If the Hello includes a token that fails validation, the server sends an **Error** message and closes the connection.
@@ -160,7 +162,7 @@ If the Hello includes a token that fails validation, the server sends an **Error
 [token:string]        (empty string = no token)
 ```
 
-Feature flags bitmask: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x10)`, `timeline(0x08)`, `federation(0x04)`, `notfound(0x01)`: the client wants an Error 201 in reply to a GET of an address with no value (see [Connection Handshake](#connection-handshake)). A router that does not know a bit ignores it.
+Feature flags bitmask: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x10)`, `timeline(0x08)`, `federation(0x04)`, `noack(0x02)`: the client wants no ACK for a SET or Bundle that succeeds, `notfound(0x01)`: the client wants an Error 201 in reply to a GET of an address with no value (see [Connection Handshake](#connection-handshake)). A router that does not know a bit ignores it.
 
 ### Welcome (0x02)
 

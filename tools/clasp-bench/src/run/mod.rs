@@ -100,6 +100,7 @@ impl Ctx {
             local,
             self.scenario.token.as_deref(),
             format!("bench-{index}"),
+            self.scenario.acks,
             self.connect_timeout(),
         )
         .await?;

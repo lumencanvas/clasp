@@ -76,6 +76,8 @@
 #define CLASP_FEAT_GESTURE   0x10
 #define CLASP_FEAT_TIMELINE  0x08
 #define CLASP_FEAT_FEDERATION 0x04
+// No ACK for a SET that succeeds (a 5.0 router honours it, older ones ignore it)
+#define CLASP_FEAT_NOACK     0x02
 
 // Protocol version
 #define CLASP_PROTOCOL_VERSION 1
@@ -315,8 +317,8 @@ namespace ClaspCodec {
     buf[pos++] = CLASP_MSG_HELLO;
     // Protocol version
     buf[pos++] = CLASP_PROTOCOL_VERSION;
-    // Feature flags: param + event + stream
-    buf[pos++] = CLASP_FEAT_PARAM | CLASP_FEAT_EVENT | CLASP_FEAT_STREAM;
+    // Feature flags: param + event + stream, and no ACK per SET (never read)
+    buf[pos++] = CLASP_FEAT_PARAM | CLASP_FEAT_EVENT | CLASP_FEAT_STREAM | CLASP_FEAT_NOACK;
     // Name
     pos += writeString(buf + pos, name);
     // Token (empty)

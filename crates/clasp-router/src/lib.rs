@@ -129,7 +129,7 @@ pub use router::{
     MultiProtocolConfig, Router, RouterConfig, RouterConfigBuilder, SignalTransform,
     SnapshotFilter, TransportConfig, Visibility, WriteValidator, DEFAULT_TOKEN_RECHECK_INTERVAL,
 };
-pub use session::{Session, SessionId};
+pub use session::{Session, SessionId, NO_ACK_FEATURE};
 #[cfg(feature = "journal")]
 pub use state::JOURNAL_QUEUE_BYTES;
 pub use state::{RouterState, RouterStateConfig};

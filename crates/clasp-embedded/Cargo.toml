@@ -14,3 +14,7 @@ server = []
 
 [dependencies]
 # Minimal dependencies for no_std
+
+[dev-dependencies]
+# By path only, so it stays out of the published crate.
+clasp-core = { path = "../clasp-core" }

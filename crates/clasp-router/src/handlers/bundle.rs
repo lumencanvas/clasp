@@ -167,6 +167,9 @@ pub(crate) async fn handle(
         }
     }
 
+    if !session.wants_acks() {
+        return None;
+    }
     let ack = Message::Ack(AckMessage {
         address: None,
         revision: applied_revisions.last().map(|(_, r)| *r),

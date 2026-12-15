@@ -39,6 +39,8 @@ Scenario fields (defaults in brackets):
   coalesce updates for a slow subscriber and a gap is a coalesced update.
 - `rate` [10]: messages per second per publisher. `payload_bytes` [0]: padding
   added to each value.
+- `acks` [false]: ask for an ACK to every SET, as clients older than 5.0 do.
+  Off, the HELLO lists `noack`, as 5.0 clients do.
 - `room_size` [50], `slow_fraction` [0]: the share of subscribers that stop
   reading once connected (spread evenly).
 - `duration_secs` [30], `warmup_secs` [5], `drain_secs` [2]: traffic before

@@ -107,6 +107,9 @@ pub(crate) async fn handle(
                 }
             }
 
+            if !session.wants_acks() {
+                return None;
+            }
             let ack = Message::Ack(AckMessage {
                 address: Some(set.address.clone()),
                 revision: Some(revision),

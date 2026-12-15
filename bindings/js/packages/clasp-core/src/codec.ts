@@ -553,6 +553,7 @@ function encodeHello(view: DataView, offset: number, msg: HelloMessage): number 
     if (f === 'stream') features |= 0x20;
     if (f === 'gesture') features |= 0x10;
     if (f === 'timeline') features |= 0x08;
+    if (f === 'noack') features |= 0x02;
     if (f === 'notfound') features |= 0x01;
   }
   view.setUint8(offset++, features);
@@ -1041,6 +1042,7 @@ function decodeHello(view: DataView, offset: number): HelloMessage {
   if (featureFlags & 0x20) features.push('stream');
   if (featureFlags & 0x10) features.push('gesture');
   if (featureFlags & 0x08) features.push('timeline');
+  if (featureFlags & 0x02) features.push('noack');
   if (featureFlags & 0x01) features.push('notfound');
 
   const [name, o1] = decodeString(view, offset);

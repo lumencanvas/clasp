@@ -114,6 +114,9 @@ class NotFoundError(ClaspError):
 
 # The HELLO feature that asks the router for ERROR 201 on a GET miss.
 NOT_FOUND_FEATURE = "notfound"
+# The HELLO feature that asks the router for no ACK to a SET or BUNDLE that
+# succeeds; this client never reads them.
+NO_ACK_FEATURE = "noack"
 # ERROR code for an address with no value.
 ADDRESS_NOT_FOUND = 201
 
@@ -262,6 +265,18 @@ class Clasp:
         """Get current server time (microseconds)"""
         return int(time.time() * 1_000_000) + self._server_time_offset
 
+    def _hello_features(self) -> List[str]:
+        """The features HELLO lists: the configured ones plus `notfound`,
+        which asks the router to answer a GET for an address with no value
+        instead of leaving it to time out, and `noack`, which spares it an
+        ACK per SET that nothing here reads. A router that does not know a
+        feature ignores it."""
+        features = list(self.features)
+        for wanted in (NOT_FOUND_FEATURE, NO_ACK_FEATURE):
+            if wanted not in features:
+                features.append(wanted)
+        return features
+
     async def connect(self) -> None:
         """Connect to server"""
         if self._connected:
@@ -273,17 +288,11 @@ class Clasp:
                 subprotocols=[WS_SUBPROTOCOL],
             )
 
-            # Send HELLO. `notfound` asks the router to answer a GET for an
-            # address with no value instead of leaving it to time out; a
-            # router that does not know the feature ignores it.
-            features = list(self.features)
-            if NOT_FOUND_FEATURE not in features:
-                features.append(NOT_FOUND_FEATURE)
             await self._send({
                 "type": "HELLO",
                 "version": PROTOCOL_VERSION,
                 "name": self.name,
-                "features": features,
+                "features": self._hello_features(),
                 "token": self.token,
             })
 
@@ -788,6 +797,7 @@ class Clasp:
                 if f == "stream": features |= 0x20
                 if f == "gesture": features |= 0x10
                 if f == "timeline": features |= 0x08
+                if f == "noack": features |= 0x02
                 if f == "notfound": features |= 0x01
             parts.append(struct.pack('B', features))
             parts.append(self._encode_string(msg.get("name", "")))

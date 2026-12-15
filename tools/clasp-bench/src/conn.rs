@@ -87,11 +87,14 @@ pub fn failure_kind(error: &anyhow::Error) -> String {
 }
 
 /// Connect, upgrade and complete HELLO / WELCOME within `timeout`.
+/// Connect and complete the handshake. `acks`: ask for an ACK to every
+/// SET, as clients older than 5.0 do.
 pub async fn connect(
     target: &Target,
     local: Option<IpAddr>,
     token: Option<&str>,
     name: String,
+    acks: bool,
     timeout: Duration,
 ) -> Result<Ws> {
     tokio::time::timeout(timeout, async {
@@ -116,10 +119,14 @@ pub async fn connect(
             target.tls.clone(),
         )
         .await?;
+        let mut features = vec!["param".to_string(), "event".to_string()];
+        if !acks {
+            features.push("noack".to_string());
+        }
         let hello = Message::Hello(HelloMessage {
             version: PROTOCOL_VERSION,
             name,
-            features: vec!["param".to_string(), "event".to_string()],
+            features,
             capabilities: None,
             token: token.map(str::to_string),
         });

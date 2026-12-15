@@ -632,8 +632,9 @@ pub fn encode_hello(buf: &mut [u8], name: &str) -> usize {
     // Protocol version
     buf[1] = VERSION;
 
-    // Feature flags (all features supported)
-    buf[2] = 0xF8; // param|event|stream|gesture|timeline
+    // Feature flags: param|event|stream|gesture|timeline, and noack (0x02):
+    // no ACK for a SET, which this client never reads.
+    buf[2] = 0xFA;
 
     let mut offset = 3;
 

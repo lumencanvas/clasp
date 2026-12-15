@@ -100,6 +100,10 @@ pub struct Scenario {
     /// exponential backoff from 100 ms.
     #[serde(default = "default_reconnect_retries")]
     pub reconnect_retries: u32,
+    /// Ask for an ACK to every SET, as clients older than 5.0 do. Off: the
+    /// HELLO lists `noack`, as 5.0 clients do.
+    #[serde(default)]
+    pub acks: bool,
 }
 
 fn default_url() -> String {
@@ -220,6 +224,7 @@ impl Scenario {
                 0.0
             },
             reconnect_retries: default_reconnect_retries(),
+            acks: false,
         }
     }
 }

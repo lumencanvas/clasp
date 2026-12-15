@@ -63,6 +63,8 @@ impl Default for FederationConfig {
                 "event".to_string(),
                 "stream".to_string(),
                 "federation".to_string(),
+                // The link never reads the ACK of a SET it forwards.
+                "noack".to_string(),
             ],
         }
     }
