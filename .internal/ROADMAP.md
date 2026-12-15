@@ -221,6 +221,7 @@ Behavior changes to put in the release notes:
 - Pod ids must be unique per live process, as before, but now every pod hears every other pod's state requests, so two live pods sharing an id drop each other's signals as duplicates at once. The relay guarantees unique ids (random boot suffix); code that builds routers with `with_pod_id` must too.
 - MQTT subscription limit (audit 2026-12-15, A3): an MQTT connection holds at most the router's per-session subscription limit (`--max-subscriptions`, default 1000) of topic filters; past it a filter gets SUBACK failure. Replacing a filter it holds does not count. Before, MQTT had no limit.
 - Release builds of the root workspace (`clasp-router`, `clasp-service` in the Bridge app, `clasp`) unwind on panic instead of aborting (audit 2026-12-15, A5): a panic ends the task it happens in, not the whole server. The relay already unwound.
+- Every write path applies the same write rules and signal transforms (audit 2026-12-15, A1 and A12): SETs inside a BUNDLE, MQTT PUBLISH and OSC messages now pass the LensVM transforms (before, only a plain SET did, so a BUNDLE bypassed a clamping lens), and OSC messages are held to the app-config write rules (MQTT already was). New `crates/clasp-router/src/write_path.rs`; `OscServerAdapter::with_write_validator` is public like the MQTT one.
 
 Also:
 

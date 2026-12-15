@@ -1,0 +1,74 @@
+//! What a write passes before it is stored, whichever way it comes in.
+//!
+//! A CLASP SET, a SET inside a BUNDLE, an MQTT PUBLISH and an OSC message
+//! are held to the same application write rules ([`WriteValidator`](crate::WriteValidator))
+//! and pass the same signal transforms ([`SignalTransform`], LensVM). Before,
+//! the transforms ran only for a plain SET, and OSC skipped the write
+//! rules.
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use clasp_core::SetMessage;
+
+use crate::router::SignalTransform;
+#[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
+pub(crate) use hooks::WriteHooks;
+
+#[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
+mod hooks {
+    use std::borrow::Cow;
+    use std::sync::Arc;
+
+    use clasp_core::{SetMessage, Value};
+
+    use crate::router::{SignalTransform, WriteValidator};
+    use crate::session::Session;
+    use crate::state::RouterState;
+
+    /// The router's write rules and transforms, shared with the adapters.
+    #[derive(Clone, Default)]
+    pub(crate) struct WriteHooks {
+        pub(crate) validator: Option<Arc<dyn WriteValidator>>,
+        pub(crate) transforms: Option<Arc<dyn SignalTransform>>,
+    }
+
+    impl WriteHooks {
+        /// Whether the write rules allow `session` to write `value` at
+        /// `address`; the reason if not. Rules see the value as sent, before
+        /// any transform.
+        pub(crate) fn validate(
+            &self,
+            address: &str,
+            value: &Value,
+            session: &Session,
+            state: &RouterState,
+        ) -> Result<(), String> {
+            match &self.validator {
+                Some(validator) => validator.validate_write(address, value, session, state),
+                None => Ok(()),
+            }
+        }
+
+        /// The SET to store: `set` with its value transformed, if a transform
+        /// applies.
+        pub(crate) fn transformed<'a>(&self, set: &'a SetMessage) -> Cow<'a, SetMessage> {
+            super::transformed(self.transforms.as_ref(), set)
+        }
+    }
+}
+
+/// `set` with its value replaced by what `transforms` makes of it, or
+/// `set` itself when no transform applies.
+pub(crate) fn transformed<'a>(
+    transforms: Option<&Arc<dyn SignalTransform>>,
+    set: &'a SetMessage,
+) -> Cow<'a, SetMessage> {
+    match transforms.and_then(|t| t.transform(&set.address, &set.value)) {
+        Some(value) => Cow::Owned(SetMessage {
+            value,
+            ..set.clone()
+        }),
+        None => Cow::Borrowed(set),
+    }
+}

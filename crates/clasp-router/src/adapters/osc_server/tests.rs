@@ -286,3 +286,92 @@ async fn the_namespace_is_added_on_the_way_in_and_taken_off_on_the_way_out() {
     let out = clasp_to_osc(&set("/a"), "").unwrap();
     assert_eq!(osc_addr(out), "/a");
 }
+
+/// An adapter changed by `customize` before it serves, and its state.
+async fn osc_adapter_custom(
+    customize: impl FnOnce(OscServerAdapter) -> OscServerAdapter,
+) -> (Arc<OscServerAdapter>, Arc<RouterState>, UdpSocket, String) {
+    let port = std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let addr = format!("127.0.0.1:{port}");
+    let state = Arc::new(RouterState::new());
+    let adapter = Arc::new(customize(OscServerAdapter::new(
+        OscServerConfig {
+            bind_addr: addr.clone(),
+            ..OscServerConfig::default()
+        },
+        Arc::new(DashMap::new()),
+        Arc::new(SubscriptionManager::new()),
+        Arc::clone(&state),
+    )));
+    let serving = Arc::clone(&adapter);
+    tokio::spawn(async move { serving.serve().await });
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    (adapter, state, peer, addr)
+}
+
+/// Doubles floats.
+struct Double;
+
+impl crate::SignalTransform for Double {
+    fn transform(&self, _address: &str, value: &Value) -> Option<Value> {
+        match value {
+            Value::Float(f) => Some(Value::Float(f * 2.0)),
+            _ => None,
+        }
+    }
+}
+
+/// The router's signal transforms apply to OSC writes, as to a CLASP SET.
+#[tokio::test]
+async fn osc_writes_pass_the_signal_transforms() {
+    let (_adapter, state, peer, addr) =
+        osc_adapter_custom(|adapter| adapter.with_transforms(Arc::new(Double))).await;
+    let stored = || state.get("/osc/fader/1");
+    for _ in 0..200 {
+        send_fader(&peer, &addr).await;
+        if stored().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(stored(), Some(Value::Float(1.0)));
+}
+
+/// Refuses every write.
+struct RefuseAll;
+
+impl crate::WriteValidator for RefuseAll {
+    fn validate_write(
+        &self,
+        _address: &str,
+        _value: &Value,
+        _session: &Session,
+        _state: &RouterState,
+    ) -> std::result::Result<(), String> {
+        Err("refused".to_string())
+    }
+}
+
+/// The application's write rules hold OSC writes, as MQTT and CLASP ones.
+/// Before, OSC skipped them.
+#[tokio::test]
+async fn osc_writes_are_held_to_the_write_rules() {
+    let (adapter, state, peer, addr) =
+        osc_adapter_custom(|adapter| adapter.with_write_validator(Arc::new(RefuseAll))).await;
+    // The peer has a session once the adapter has handled a packet.
+    for _ in 0..200 {
+        send_fader(&peer, &addr).await;
+        if adapter.session_count() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(adapter.session_count() > 0);
+    send_fader(&peer, &addr).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(state.get("/osc/fader/1"), None);
+}

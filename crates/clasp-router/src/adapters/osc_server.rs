@@ -153,6 +153,9 @@ pub struct OscServerAdapter {
     /// Delivery to CLASP sessions, with the router's visibility policy
     /// once the router starts the adapter.
     deliverer: crate::delivery::Deliverer,
+    /// The router's write rules and signal transforms, applied to every
+    /// OSC message like a CLASP SET.
+    writes: crate::write_path::WriteHooks,
 }
 
 impl OscServerAdapter {
@@ -183,6 +186,7 @@ impl OscServerAdapter {
             socket: Arc::new(RwLock::new(None)),
             bus: None,
             deliverer,
+            writes: Default::default(),
         }
     }
 
@@ -198,6 +202,20 @@ impl OscServerAdapter {
     /// (the router does this when it starts the adapter).
     pub(crate) fn with_deliverer(mut self, deliverer: crate::delivery::Deliverer) -> Self {
         self.deliverer = deliverer;
+        self
+    }
+
+    /// Apply the router's write validator (app-config write rules) to OSC
+    /// messages, as the router does to a CLASP SET.
+    pub fn with_write_validator(mut self, validator: Arc<dyn crate::WriteValidator>) -> Self {
+        self.writes.validator = Some(validator);
+        self
+    }
+
+    /// Apply the router's signal transforms to OSC messages (the router
+    /// does this when it starts the adapter).
+    pub(crate) fn with_transforms(mut self, transforms: Arc<dyn crate::SignalTransform>) -> Self {
+        self.writes.transforms = Some(transforms);
         self
     }
 
@@ -415,15 +433,38 @@ impl OscServerAdapter {
         // Convert OSC args to CLASP value
         let value = osc_args_to_value(&msg.args);
 
-        // Apply to state
+        // The router's write rules, as for a CLASP SET.
+        if self.writes.validator.is_some() {
+            let session = self
+                .sessions
+                .get(&osc_session.clasp_session_id)
+                .map(|entry| Arc::clone(entry.value()));
+            let refused = match session {
+                Some(session) => self
+                    .writes
+                    .validate(&clasp_address, &value, &session, &self.state)
+                    .err(),
+                None => Some("no session".to_string()),
+            };
+            if let Some(reason) = refused {
+                debug!(
+                    "OSC message from {} to {} refused: {}",
+                    osc_session.peer_addr, clasp_address, reason
+                );
+                return;
+            }
+        }
+
+        // Apply to state, after the signal transforms
         let set_msg = SetMessage {
             address: clasp_address.clone(),
-            value: value.clone(),
+            value,
             revision: None,
             lock: false,
             unlock: false,
             ttl: None,
         };
+        let set_msg = self.writes.transformed(&set_msg).into_owned();
 
         if let Ok(revision) = self
             .state

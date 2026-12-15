@@ -73,9 +73,9 @@ pub struct MqttServerAdapter {
     running: Arc<RwLock<bool>>,
     /// Token validator for authentication (if require_auth is true)
     validator: Option<Arc<dyn TokenValidator>>,
-    /// The router's write validator (app-config rules), applied to every
-    /// PUBLISH like a CLASP SET
-    write_validator: Option<Arc<dyn WriteValidator>>,
+    /// The router's write validator (app-config rules) and signal
+    /// transforms, applied to every PUBLISH like a CLASP SET
+    writes: crate::write_path::WriteHooks,
     /// The router's cross-pod bus. With it, MQTT subscriptions register bus
     /// interest and MQTT PUBLISHes reach other pods, as CLASP ones do.
     bus: Option<Arc<BusInterest>>,
@@ -111,7 +111,7 @@ impl MqttServerAdapter {
             mqtt_sessions: Arc::new(DashMap::new()),
             running: Arc::new(RwLock::new(false)),
             validator: None,
-            write_validator: None,
+            writes: Default::default(),
             bus: None,
             deliverer,
             connect_timeout: CONNECT_TIMEOUT,
@@ -152,7 +152,14 @@ impl MqttServerAdapter {
     /// Apply the router's write validator to MQTT PUBLISH, as the router
     /// does to SET and PUBLISH from CLASP clients.
     pub fn with_write_validator(mut self, validator: Arc<dyn WriteValidator>) -> Self {
-        self.write_validator = Some(validator);
+        self.writes.validator = Some(validator);
+        self
+    }
+
+    /// Apply the router's signal transforms to MQTT PUBLISH, as the router
+    /// does to a CLASP SET (the router does this when it starts the adapter).
+    pub(crate) fn with_transforms(mut self, transforms: Arc<dyn crate::SignalTransform>) -> Self {
+        self.writes.transforms = Some(transforms);
         self
     }
 
@@ -200,7 +207,10 @@ impl MqttServerAdapter {
                     };
 
                     info!("MQTT connection from {}", peer_addr);
-                    self.spawn_connection_handler(stream, peer_addr, acceptor.clone(), slot);
+                    // Copy without the `mqtts` feature, a TLS acceptor with it.
+                    #[allow(clippy::clone_on_copy)]
+                    let acceptor = acceptor.clone();
+                    self.spawn_connection_handler(stream, peer_addr, acceptor, slot);
                 }
                 Err(e) => {
                     error!("MQTT accept error: {}", e);
@@ -271,7 +281,7 @@ impl MqttServerAdapter {
         let mqtt_sessions = Arc::clone(&self.mqtt_sessions);
         let running = Arc::clone(&self.running);
         let validator = self.validator.clone();
-        let write_validator = self.write_validator.clone();
+        let writes = self.writes.clone();
         let bus = self.bus.clone();
         let deliverer = self.deliverer.clone();
         let connect_deadline = tokio::time::Instant::now() + self.connect_timeout;
@@ -301,7 +311,7 @@ impl MqttServerAdapter {
                 mqtt_sessions,
                 running,
                 validator,
-                write_validator,
+                writes,
                 bus,
                 deliverer,
                 connect_deadline,
@@ -336,7 +346,7 @@ async fn handle_mqtt_connection(
     mqtt_sessions: Arc<DashMap<String, Arc<MqttSession>>>,
     running: Arc<RwLock<bool>>,
     validator: Option<Arc<dyn TokenValidator>>,
-    write_validator: Option<Arc<dyn WriteValidator>>,
+    writes: crate::write_path::WriteHooks,
     bus: Option<Arc<BusInterest>>,
     deliverer: crate::delivery::Deliverer,
     connect_deadline: tokio::time::Instant,
@@ -548,7 +558,7 @@ async fn handle_mqtt_connection(
                                         &subscriptions,
                                         &state,
                                         &clasp_sessions,
-                                        write_validator.as_deref(),
+                                        &writes,
                                         bus.as_deref(),
                                         &deliverer,
                                         &mut stream,
@@ -658,7 +668,7 @@ async fn handle_mqtt_packet(
     subscriptions: &Arc<SubscriptionManager>,
     state: &Arc<RouterState>,
     clasp_sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
-    write_validator: Option<&dyn WriteValidator>,
+    writes: &crate::write_path::WriteHooks,
     bus: Option<&BusInterest>,
     deliverer: &crate::delivery::Deliverer,
     stream: &mut MqttStream,
@@ -866,12 +876,11 @@ async fn handle_mqtt_packet(
             } else if !may_write(&clasp_address) {
                 Some("insufficient scope".to_string())
             } else {
-                match (write_validator, session.as_deref()) {
-                    (Some(validator), Some(session)) => validator
-                        .validate_write(&clasp_address, &value, session, state)
-                        .err(),
-                    _ => None,
-                }
+                session.as_deref().and_then(|session| {
+                    writes
+                        .validate(&clasp_address, &value, session, state)
+                        .err()
+                })
             };
             if let Some(reason) = refusal {
                 warn!(
@@ -887,7 +896,7 @@ async fn handle_mqtt_packet(
                 return Ok(());
             }
 
-            // Apply to state
+            // Apply to state, after the signal transforms
             let set_msg = SetMessage {
                 address: clasp_address.clone(),
                 value: value.clone(),
@@ -896,6 +905,7 @@ async fn handle_mqtt_packet(
                 unlock: false,
                 ttl: None,
             };
+            let set_msg = writes.transformed(&set_msg).into_owned();
 
             if let Ok(revision) = state.apply_set(&set_msg, &mqtt_session.clasp_session_id) {
                 // Broadcast to CLASP subscribers

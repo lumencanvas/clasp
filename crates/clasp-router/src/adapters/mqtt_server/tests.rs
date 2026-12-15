@@ -139,7 +139,12 @@ async fn subscribe(stream: &mut TcpStream, read: &mut BytesMut, topic: &str) -> 
 }
 
 async fn publish(stream: &mut TcpStream, read: &mut BytesMut, topic: &str) {
-    let mut publish = Publish::new(topic, QoS::AtLeastOnce, "1");
+    publish_payload(stream, read, topic, b"1").await;
+}
+
+/// PUBLISH `payload` at QoS 1 and wait for its PUBACK.
+async fn publish_payload(stream: &mut TcpStream, read: &mut BytesMut, topic: &str, payload: &[u8]) {
+    let mut publish = Publish::new(topic, QoS::AtLeastOnce, payload.to_vec());
     publish.pkid = 7;
     let mut buf = BytesMut::new();
     publish.write(&mut buf).unwrap();
@@ -338,6 +343,31 @@ async fn mqtt_subscriptions_are_capped_per_connection() {
     }
     assert!(!subscribe(&mut stream, &mut read, "s3").await);
     assert!(subscribe(&mut stream, &mut read, "s0").await);
+}
+
+/// Clamps floats to at most 1.0.
+struct ClampToOne;
+
+impl crate::SignalTransform for ClampToOne {
+    fn transform(&self, _address: &str, value: &Value) -> Option<Value> {
+        match value {
+            Value::Float(f) if *f > 1.0 => Some(Value::Float(1.0)),
+            _ => None,
+        }
+    }
+}
+
+/// The router's signal transforms apply to MQTT PUBLISH, as to a CLASP
+/// SET. Before, MQTT writes were stored untransformed.
+#[tokio::test]
+async fn mqtt_writes_pass_the_signal_transforms() {
+    let h = auth_harness_with("read:/mqtt/**,write:/mqtt/**", None, |adapter| {
+        adapter.with_transforms(Arc::new(ClampToOne))
+    })
+    .await;
+    let (mut stream, mut read) = connect(&h.addr).await;
+    publish_payload(&mut stream, &mut read, "level", b"7.5").await;
+    assert_eq!(h.state.get("/mqtt/level"), Some(Value::Float(1.0)));
 }
 
 /// A TCP connection to the adapter, without CONNECT.

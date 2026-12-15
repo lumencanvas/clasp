@@ -73,20 +73,8 @@ pub(crate) async fn handle(
     }
 
     // Apply signal transforms if configured (LensVM WASM transforms)
-    let transformed;
-    let set = if let Some(ref transforms) = ctx.transforms {
-        if let Some(new_value) = transforms.transform(&set.address, &set.value) {
-            transformed = clasp_core::SetMessage {
-                value: new_value,
-                ..set.clone()
-            };
-            &transformed
-        } else {
-            set
-        }
-    } else {
-        set
-    };
+    let transformed = crate::write_path::transformed(ctx.transforms.as_ref(), set);
+    let set: &clasp_core::SetMessage = &transformed;
 
     match ctx.state.apply_set(set, &session.id) {
         Ok(revision) => {

@@ -119,6 +119,9 @@ pub(crate) async fn handle(
     let mut applied_revisions: Vec<(String, u64)> = Vec::new();
 
     for set in &validated_sets {
+        // Signal transforms, as for a SET on its own.
+        let transformed = crate::write_path::transformed(ctx.transforms.as_ref(), set);
+        let set: &SetMessage = &transformed;
         match ctx.state.apply_set(set, &session.id) {
             Ok(revision) => {
                 applied_revisions.push((set.address.clone(), revision));
@@ -127,7 +130,7 @@ pub(crate) async fn handle(
                     .subscriptions
                     .find_subscribers(&set.address, Some(SignalType::Param));
 
-                let mut updated_set: SetMessage = (*set).clone();
+                let mut updated_set: SetMessage = set.clone();
                 updated_set.revision = Some(revision);
                 let broadcast_msg = Message::Set(updated_set);
 

@@ -366,6 +366,8 @@ mod osc {
         };
         let handle = {
             let router = Arc::clone(&router);
+            // Which fields exist depends on the features.
+            #[allow(clippy::needless_update)]
             let config = MultiProtocolConfig {
                 websocket_addr: Some(format!("127.0.0.1:{}", ws_port)),
                 osc: Some(OscServerConfig {

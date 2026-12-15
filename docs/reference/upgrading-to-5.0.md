@@ -83,6 +83,10 @@ Related fixes that may change what a callback sees:
 
 **Should check** for MQTT clients with very many topic filters. An MQTT connection now holds at most `--max-subscriptions` (default 1000) filters, the limit CLASP sessions already had; past it, SUBACK returns failure for the extra filters. Resubscribing to a filter you hold does not count.
 
+### Write rules and lenses on every write
+
+**Should check** if you use LensVM lenses (`--lenses`) or app-config write rules with MQTT or OSC. A lens now transforms SETs inside a BUNDLE, MQTT PUBLISH and OSC messages as well as a plain SET; before, only a plain SET was transformed. OSC messages are now held to the app-config write rules (MQTT already was), so an OSC write a rule refuses is dropped.
+
 ### Other wire-visible changes
 
 **Need do nothing** in most apps.

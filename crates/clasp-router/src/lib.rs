@@ -106,6 +106,7 @@ pub mod state_backend;
 pub mod state_defra;
 mod state_sync;
 pub mod subscription;
+mod write_path;
 
 // Protocol adapters (feature-gated)
 #[cfg(any(feature = "mqtt-server", feature = "osc-server"))]

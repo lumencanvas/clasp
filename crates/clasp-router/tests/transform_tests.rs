@@ -276,6 +276,34 @@ mod websocket_transform_tests {
         handle.abort();
     }
 
+    /// A SET inside a BUNDLE is transformed like a SET on its own. Before,
+    /// wrapping a SET in a BUNDLE skipped the transforms.
+    #[tokio::test]
+    async fn transform_applies_to_a_set_inside_a_bundle() {
+        let (url, handle) = start_router_with_transform(Arc::new(ClampTransform)).await;
+
+        let (sender, mut receiver) = WebSocketTransport::connect(&url).await.unwrap();
+        complete_handshake(&sender, &mut receiver, "test-client").await;
+
+        let bundle = Message::Bundle(clasp_core::BundleMessage {
+            timestamp: None,
+            messages: vec![Message::Set(SetMessage {
+                address: "/vol".to_string(),
+                value: Value::Float(150.0),
+                revision: None,
+                lock: false,
+                unlock: false,
+                ttl: None,
+            })],
+        });
+        sender.send(codec::encode(&bundle).unwrap()).await.unwrap();
+
+        let val = get_value(&sender, &mut receiver, "/vol").await;
+        assert_eq!(val, Some(Value::Float(100.0)));
+
+        handle.abort();
+    }
+
     #[tokio::test]
     async fn no_transform_passes_value_unchanged() {
         // Baseline: router without any transform

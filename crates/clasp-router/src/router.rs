@@ -1601,6 +1601,9 @@ impl Router {
             if let Some(ref write_validator) = self.write_validator {
                 adapter = adapter.with_write_validator(Arc::clone(write_validator));
             }
+            if let Some(ref transforms) = self.transforms {
+                adapter = adapter.with_transforms(Arc::clone(transforms));
+            }
             let adapter = adapter
                 .with_bus(Arc::clone(&self.bus_interest))
                 .with_deliverer(self.deliverer());
@@ -1619,14 +1622,21 @@ impl Router {
                 );
             }
             protocol_names.push("OSC");
-            let adapter = crate::adapters::OscServerAdapter::new(
+            let mut adapter = crate::adapters::OscServerAdapter::new(
                 osc_config,
                 Arc::clone(&self.sessions),
                 Arc::clone(&self.subscriptions),
                 Arc::clone(&self.state),
-            )
-            .with_bus(Arc::clone(&self.bus_interest))
-            .with_deliverer(self.deliverer());
+            );
+            if let Some(ref write_validator) = self.write_validator {
+                adapter = adapter.with_write_validator(Arc::clone(write_validator));
+            }
+            if let Some(ref transforms) = self.transforms {
+                adapter = adapter.with_transforms(Arc::clone(transforms));
+            }
+            let adapter = adapter
+                .with_bus(Arc::clone(&self.bus_interest))
+                .with_deliverer(self.deliverer());
             handles.push(tokio::spawn(async move { adapter.serve().await }));
         }
 

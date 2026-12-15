@@ -193,6 +193,8 @@ Requires: `--features lens`
 |------|---------|-------------|
 | `--lenses` | none | JSON file of WASM lens transform mappings, for example `[{"address": "/sensors/*/temp", "wasm": "/path/to/lowpass.wasm", "params": {"alpha": 0.3}}]` |
 
+A lens transforms the value of every write to a matching address before it is stored: a SET, a SET inside a BUNDLE, an MQTT PUBLISH and an OSC message. Write rules from the app config see the value as sent. Events (PUBLISH) are not transformed.
+
 ## App Config
 
 | Flag | Default | Description |
