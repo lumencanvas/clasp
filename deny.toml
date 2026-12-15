@@ -1,0 +1,52 @@
+# cargo deny settings: licenses, bans and sources. Advisories are checked by
+# cargo audit (.cargo/audit.toml), so that check is not configured here.
+# The relay's own workspace uses this file too:
+#   (cd deploy/relay && cargo deny --config ../../deny.toml check licenses bans sources)
+
+[graph]
+all-features = false
+
+[licenses]
+# Permissive licenses, plus MPL-2.0: its copyleft applies to changed files
+# of the MPL crate itself (colored, option-ext, serialport), which we use
+# unchanged from crates.io.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+# The relay's workspace does not use every license above.
+unused-allowed-license = "allow"
+
+# unescaper (via serialport) writes "GPL-3.0/MIT", the old form of an OR.
+[[licenses.clarify]]
+crate = "unescaper"
+expression = "GPL-3.0-only OR MIT"
+license-files = []
+
+[licenses.private]
+# Workspace crates with `publish = false` (test and example crates).
+ignore = true
+
+[bans]
+# Duplicate versions are common in this tree (several tower, rustls and
+# windows-sys majors) and are reviewed by hand when dependencies change.
+multiple-versions = "allow"
+# A `*` version requirement would let any release in.
+wildcards = "deny"
+# Path dependencies between workspace crates carry no version on purpose.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

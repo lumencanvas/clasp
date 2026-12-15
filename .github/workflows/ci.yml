@@ -17,10 +17,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Install cargo-audit
+      - name: Install cargo-audit and cargo-deny
         uses: taiki-e/install-action@eaa34fc5f75c79d98059fe0ff7f05daa4b8d9b3c # cargo-llvm-cov
         with:
-          tool: cargo-audit
+          tool: cargo-audit,cargo-deny
 
       # Fails on RustSec vulnerabilities in either lockfile; the accepted
       # ones, each with its reason, are in .cargo/audit.toml.
@@ -30,6 +30,15 @@ jobs:
       - name: Audit the relay
         working-directory: deploy/relay
         run: cargo audit
+
+      # Licenses, banned version wildcards and dependency sources
+      # (deny.toml); advisories stay with cargo audit above.
+      - name: Licenses and sources of the workspace
+        run: cargo deny check licenses bans sources
+
+      - name: Licenses and sources of the relay
+        working-directory: deploy/relay
+        run: cargo deny --config ../../deny.toml check licenses bans sources
 
   msrv:
     name: Minimum Rust (1.89)
