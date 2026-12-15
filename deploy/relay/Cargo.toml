@@ -140,6 +140,14 @@ rcgen = "0.13"
 # Records into the Prometheus recorder in src/metrics_export.rs tests
 metrics = "0.24"
 
+# One codegen unit and whole-program LTO, as the root workspace builds its
+# servers. Panics unwind (the default): a panic in one connection's task ends
+# that task, not the relay. Kept above [patch.crates-io], which the Dockerfile
+# strips to the end of the file.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
 # Use local crate paths for development (WriteValidator/SnapshotFilter traits)
 [patch.crates-io]
 clasp-core = { path = "../../crates/clasp-core" }
