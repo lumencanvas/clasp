@@ -57,8 +57,8 @@ pub struct Deliverer {
     /// Set on every session attached, so the router and the adapters hold
     /// clients to the same limit.
     rate_limit: crate::RateLimit,
-    /// Subscriptions one adapter connection may hold (0 = unlimited), the
-    /// router's per-session limit.
+    /// Subscriptions one session may hold (0 = unlimited): the router's
+    /// `max_subscriptions_per_session`, for CLASP and MQTT sessions alike.
     max_subscriptions: usize,
 }
 
@@ -88,7 +88,7 @@ impl Deliverer {
         self
     }
 
-    /// Subscriptions one adapter connection may hold; 0 is unlimited.
+    /// Subscriptions one session may hold; 0 is unlimited.
     pub(crate) fn max_subscriptions(&self) -> usize {
         self.max_subscriptions
     }

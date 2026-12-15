@@ -20,7 +20,7 @@ pub(crate) async fn handle_subscribe(
 
     let held = session.subscriptions();
     let current_subs = held.len();
-    let max_subs = ctx.config.max_subscriptions_per_session;
+    let max_subs = ctx.deliverer.max_subscriptions();
     // Resubscribing with an id the session already holds replaces it, so it
     // does not count against the limit.
     let replaces = held.contains(&sub.id);
