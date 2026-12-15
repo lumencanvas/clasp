@@ -39,8 +39,8 @@ function update(field: string, value: any) {
         <input
           class="input"
           type="text"
-          placeholder="/"
-          :value="modelValue.namespace ?? '/'"
+          placeholder="osc"
+          :value="modelValue.namespace ?? ''"
           @input="update('namespace', ($event.target as HTMLInputElement).value)"
         />
       </div>

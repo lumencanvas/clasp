@@ -125,6 +125,12 @@ describe('withNamespace', () => {
     expect(withNamespace({ universe: 1 }, { namespace: '' })).toEqual({ universe: 1 });
     expect(withNamespace({}, {})).toEqual({});
   });
+
+  it('takes / alone as the default namespace', () => {
+    // The OSC form showed / as its value, so a saved / is common.
+    expect(withNamespace({ port: 9000 }, { namespace: '/' })).toEqual({ port: 9000 });
+    expect(withNamespace({}, { namespace: ' // ' })).toEqual({});
+  });
 });
 
 describe('socketIoBridgeConfig', () => {

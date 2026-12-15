@@ -217,7 +217,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - MQTT `mqtts://`, `ssl://` and `tls://` connect over TLS; `ws://` and `wss://` are an error.
 - Art-Net and DMX round floats instead of truncating.
 - Bridge app: sACN, Art-Net and MIDI connections now use their saved form values (some were ignored before).
-- Every bridge takes a `namespace` option (the Bridge app's advanced Namespace field, now sent): its signals move from `/artnet/...`, `/dmx/...` and so on to that namespace. Saved app connections with a Namespace filled in start using it; clear the field to keep the default. A namespace with wildcards or empty segments is refused.
+- Every bridge takes a `namespace` option (the Bridge app's advanced Namespace field, now sent): its signals move from `/artnet/...`, `/dmx/...` and so on to that namespace. Saved app connections with a Namespace filled in start using it; clear the field (or leave `/` alone in it) to keep the default. A namespace with wildcards or empty segments is refused.
 - Art-Net with `subnet` (or `net`) set, as the Bridge app always sends: `universe` is the universe within the subnet (0 to 15) and the bridge listens to that port address. Before, the subnet was ignored and the universe alone was the port address, so a connection with subnet 1 and universe 2 listened to universe 2 instead of 0x12. `universe` without `subnet` or `net` is still the whole port address.
 - Bridge app Socket.IO connections send their Namespace as the Socket.IO namespace (it was ignored, so `/` was always used).
 

@@ -94,7 +94,8 @@ function artnetAddr(config) {
  */
 function withNamespace(bridgeConfig, config) {
   const namespace = String(config.namespace || '').trim();
-  return namespace ? { ...bridgeConfig, namespace } : bridgeConfig;
+  // `/` alone means the bridge's default (the OSC form showed it as its value).
+  return namespace.replace(/\/+$/, '') ? { ...bridgeConfig, namespace } : bridgeConfig;
 }
 
 /** The create_bridge config for a Socket.IO connection from the app's form. */
