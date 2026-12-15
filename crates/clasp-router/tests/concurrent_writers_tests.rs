@@ -107,6 +107,9 @@ async fn concurrent_writers_reach_every_subscriber_in_revision_order() {
         last = count();
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
+    // Every write bumps the revision by one, from 1, so the router ends on
+    // the revision of the last of them.
+    let last_write = (WRITERS as u64) * (WRITES as u64);
     for (n, log) in logs.iter().enumerate() {
         let log = log.lock().unwrap();
         let swapped = log.windows(2).filter(|w| w[1] <= w[0]).count();
@@ -114,6 +117,11 @@ async fn concurrent_writers_reach_every_subscriber_in_revision_order() {
             swapped, 0,
             "subscriber {n} got {swapped} writes out of revision order"
         );
-        assert_eq!(log.last().copied(), log.iter().max().copied());
+        assert_eq!(
+            log.last().copied(),
+            Some(last_write),
+            "subscriber {n} did not end on the last write ({} received)",
+            log.len()
+        );
     }
 }
