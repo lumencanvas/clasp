@@ -8,8 +8,8 @@ use clasp_core::address::Pattern;
 #[test]
 fn regex_characters_are_ordinary() {
     for pattern in ["/a/b(/*", "/a/(x/**", "/a/x)/*", "/lights/+1/*", "/a.b/**"] {
-        let compiled = Pattern::compile(pattern)
-            .unwrap_or_else(|e| panic!("{pattern} must compile: {e}"));
+        let compiled =
+            Pattern::compile(pattern).unwrap_or_else(|e| panic!("{pattern} must compile: {e}"));
         assert!(compiled.matches(&pattern.replace("**", "q").replace('*', "q")));
     }
 }

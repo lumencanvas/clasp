@@ -275,7 +275,9 @@ async fn handle_request_sync(
     let mut params = Vec::new();
     for pattern in patterns {
         for param in ctx.state.snapshot(pattern).params {
-            let newer = fed_msg.since_revision.is_none_or(|since| param.revision > since);
+            let newer = fed_msg
+                .since_revision
+                .is_none_or(|since| param.revision > since);
             if newer && seen.insert(param.address.clone()) {
                 params.push(param);
             }

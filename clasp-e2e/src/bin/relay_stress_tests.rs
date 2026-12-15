@@ -34,7 +34,10 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio::time::timeout;
 
 #[cfg(feature = "p2p")]
-use {clasp_client::{Clasp, P2PEvent}, clasp_core::P2PConfig};
+use {
+    clasp_client::{Clasp, P2PEvent},
+    clasp_core::P2PConfig,
+};
 
 // ============================================================================
 // Configuration

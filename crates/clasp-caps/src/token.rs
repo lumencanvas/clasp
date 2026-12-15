@@ -599,10 +599,21 @@ mod tests {
 
     #[test]
     fn scopes_a_router_refuses_are_caught_before_signing() {
-        for good in ["read:/a/**", "write[param|event]:/x", "admin:/**", "deploy:prod"] {
+        for good in [
+            "read:/a/**",
+            "write[param|event]:/x",
+            "admin:/**",
+            "deploy:prod",
+        ] {
             assert!(check_scope(good).is_ok(), "{good}");
         }
-        for bad in ["write:**", "read:lights", "write[nope]:/x", "admin", "federation:a/b"] {
+        for bad in [
+            "write:**",
+            "read:lights",
+            "write[nope]:/x",
+            "admin",
+            "federation:a/b",
+        ] {
             assert!(
                 matches!(check_scope(bad), Err(CapError::InvalidScope(_))),
                 "{bad}"
