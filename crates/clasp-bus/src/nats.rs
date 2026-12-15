@@ -29,13 +29,19 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::bus::{BusError, BusResult, InboundSignal, SignalBus};
+use crate::bus::{BusError, BusHealth, BusResult, InboundSignal, SignalBus};
 use crate::dedup::SignalDeduper;
 
 /// Default inbound channel capacity. Bounded so a slow local fanout applies
 /// backpressure to the reader task (and in turn lets NATS surface this pod as a
 /// slow consumer) rather than growing unbounded.
 const DEFAULT_INBOUND_CAPACITY: usize = 1024;
+
+/// Messages each NATS subscription buffers for a pod that is behind (the
+/// client's default is 65,536). Past this the server's messages are dropped
+/// and counted as slow-consumer events, so a stalled pod holds at most this
+/// many per subject instead of a backlog that takes minutes to drain.
+const SUBSCRIPTION_CAPACITY: usize = 4096;
 
 /// Loop-prevention and dedup envelope: wraps each signal with its originating
 /// pod id and that pod's publish sequence number.
@@ -330,6 +336,10 @@ impl NatsSignalBus {
     /// on `no_echo`: a pod never needs its own publishes back, and it drops
     /// them by origin anyway.
     ///
+    /// Each NATS subscription buffers at most 4096 messages for a pod that
+    /// is behind (the client's default is 65,536); a capacity set on the
+    /// options passed in is replaced.
+    ///
     /// The bus installs its own `event_callback` on the options, to count
     /// slow-consumer events (see
     /// [`slow_consumer_events`](Self::slow_consumer_events)) and to log
@@ -347,12 +357,15 @@ impl NatsSignalBus {
         let options = {
             let events = Arc::clone(&events);
             let origin = origin.clone();
-            options.no_echo().event_callback(move |event| {
-                // Counting and logging are synchronous, so do them before the
-                // returned future rather than inside it.
-                events.on_event(&origin, event);
-                async {}
-            })
+            options
+                .no_echo()
+                .subscription_capacity(SUBSCRIPTION_CAPACITY)
+                .event_callback(move |event| {
+                    // Counting and logging are synchronous, so do them before the
+                    // returned future rather than inside it.
+                    events.on_event(&origin, event);
+                    async {}
+                })
         };
         let servers: Vec<&str> = url.split(',').map(str::trim).collect();
         let client = options
@@ -482,6 +495,15 @@ impl SignalBus for NatsSignalBus {
     fn reconnects(&self) -> u64 {
         self.events.reconnects.load(Ordering::Acquire)
     }
+
+    fn health(&self) -> BusHealth {
+        BusHealth {
+            connected: self.client.connection_state() == async_nats::connection::State::Connected,
+            reconnects: self.reconnects(),
+            slow_consumer_events: self.slow_consumer_events(),
+            dropped_publishes: self.dropped_publishes(),
+        }
+    }
 }
 
 impl Drop for NatsSignalBus {
@@ -498,3 +520,6 @@ use publisher::{Publisher, PUBLISH_QUEUE_BYTES};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod health_tests;

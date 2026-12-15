@@ -89,6 +89,33 @@ pub trait SignalBus: Send + Sync {
     fn reconnects(&self) -> u64 {
         0
     }
+
+    /// How the bus connection is doing, for metrics. The default reports a
+    /// connected bus with [`reconnects`](Self::reconnects) and no losses.
+    fn health(&self) -> BusHealth {
+        BusHealth {
+            connected: true,
+            reconnects: self.reconnects(),
+            ..BusHealth::default()
+        }
+    }
+}
+
+/// A snapshot of a bus connection's state, from [`SignalBus::health`]. The
+/// counts run from when the bus connected.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BusHealth {
+    /// Whether the bus is connected now. Signals published while it is not
+    /// may be lost.
+    pub connected: bool,
+    /// Times the bus reconnected after losing its connection.
+    pub reconnects: u64,
+    /// Times the server dropped signals for this pod because a subscription
+    /// buffer was full (the pod was not keeping up).
+    pub slow_consumer_events: u64,
+    /// Signals this pod dropped instead of publishing, because too many were
+    /// waiting for a slow or unreachable server.
+    pub dropped_publishes: u64,
 }
 
 /// The default in-process bus: a no-op null object.

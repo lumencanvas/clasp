@@ -27,6 +27,13 @@
 //! - `clasp_state_sync_params_total{direction}`: params `sent` in answers
 //!   and `received` in replies.
 //!
+//! - `clasp_bus_connected` (1 or 0), `clasp_bus_subjects` (bus subjects
+//!   this pod holds), and the counts since the bus connected:
+//!   `clasp_bus_reconnects_total`, `clasp_bus_slow_consumer_events_total`
+//!   (signals the server dropped because this pod was behind) and
+//!   `clasp_bus_dropped_publishes_total` (signals this pod could not hand
+//!   to a slow server). Only with a cross-pod bus.
+//!
 //! The WebSocket server adds `clasp_ws_handshake_seconds`,
 //! `clasp_ws_handshakes_total{outcome}` and `clasp_ws_handshakes_pending`.
 
@@ -126,7 +133,7 @@ pub(crate) fn state_sync_params(direction: &'static str, params: usize) {
 }
 
 #[cfg(feature = "metrics")]
-pub(crate) use queues::watch_queues;
+pub(crate) use queues::watch;
 
 #[cfg(feature = "metrics")]
 mod queues {
@@ -136,17 +143,20 @@ mod queues {
     use dashmap::DashMap;
     use tokio::sync::watch;
 
+    use crate::bus_interest::BusInterest;
     use crate::session::{Session, SessionId};
 
     const EVERY: Duration = Duration::from_secs(5);
 
-    /// Sample every session's outbound queue every few seconds until the
-    /// router shuts down or is dropped.
-    pub(crate) fn watch_queues(
+    /// Sample every session's outbound queue, and the bus, every few
+    /// seconds until the router shuts down or is dropped.
+    pub(crate) fn watch(
         sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
+        bus: &Arc<BusInterest>,
         mut shutdown: watch::Receiver<bool>,
     ) {
         let sessions: Weak<DashMap<SessionId, Arc<Session>>> = Arc::downgrade(sessions);
+        let bus: Weak<BusInterest> = Arc::downgrade(bus);
         tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -157,6 +167,9 @@ mod queues {
                     return;
                 };
                 record(&sessions);
+                if let Some(bus) = bus.upgrade() {
+                    record_bus(&bus);
+                }
             }
         });
     }
@@ -175,5 +188,17 @@ mod queues {
         metrics::gauge!("clasp_outbound_queued_bytes").set(bytes as f64);
         metrics::gauge!("clasp_outbound_queue_max_messages").set(max_messages as f64);
         metrics::gauge!("clasp_outbound_queue_max_bytes").set(max_bytes as f64);
+    }
+
+    fn record_bus(bus: &BusInterest) {
+        let Some((health, subjects)) = bus.health() else {
+            return;
+        };
+        metrics::gauge!("clasp_bus_connected").set(if health.connected { 1.0 } else { 0.0 });
+        metrics::gauge!("clasp_bus_subjects").set(subjects as f64);
+        metrics::counter!("clasp_bus_reconnects_total").absolute(health.reconnects);
+        metrics::counter!("clasp_bus_slow_consumer_events_total")
+            .absolute(health.slow_consumer_events);
+        metrics::counter!("clasp_bus_dropped_publishes_total").absolute(health.dropped_publishes);
     }
 }

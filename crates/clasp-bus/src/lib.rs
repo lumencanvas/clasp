@@ -32,7 +32,7 @@ pub mod subject;
 /// a matching version.
 #[cfg(feature = "nats")]
 pub use async_nats;
-pub use bus::{BusError, BusResult, InboundSignal, LocalSignalBus, SignalBus};
+pub use bus::{BusError, BusHealth, BusResult, InboundSignal, LocalSignalBus, SignalBus};
 pub use dedup::{SignalDeduper, DEFAULT_DEDUP_MAX_ORIGINS, DEFAULT_DEDUP_WINDOW};
 pub use delivery::{
     delivery_subject, is_delivery_subject, DeliveryEnvelope, DeliveryError, DELIVERY_SUBJECT_ROOT,

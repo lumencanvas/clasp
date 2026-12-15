@@ -172,6 +172,17 @@ impl BusInterest {
         !self.bus.is_local()
     }
 
+    /// The bus connection's health and how many bus subjects this pod
+    /// holds, or `None` for the in-process bus.
+    #[cfg(any(feature = "metrics", test))]
+    pub(crate) fn health(&self) -> Option<(clasp_bus::BusHealth, usize)> {
+        if self.bus.is_local() {
+            return None;
+        }
+        let subjects = self.interest.lock().counts.len();
+        Some((self.bus.health(), subjects))
+    }
+
     /// Publish a locally-originated encoded signal to the bus for other pods.
     /// The caller should gate on [`is_active`](Self::is_active) to avoid the
     /// payload copy on the in-process default path. A refused publish is
@@ -452,3 +463,6 @@ pub(crate) fn spawn_resync<G: Send + 'static>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod health_tests;

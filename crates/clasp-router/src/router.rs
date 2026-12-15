@@ -1314,7 +1314,7 @@ impl Router {
 
         let mut shutdown_rx = self.shutdown.subscribe();
         #[cfg(feature = "metrics")]
-        crate::telemetry::watch_queues(&sessions, self.shutdown.subscribe());
+        crate::telemetry::watch(&sessions, &self.bus_interest, self.shutdown.subscribe());
 
         tokio::spawn(async move {
             let _alive = alive;
