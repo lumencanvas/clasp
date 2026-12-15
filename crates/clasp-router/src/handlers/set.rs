@@ -1,6 +1,6 @@
 //! SET message handler -- applies state changes and broadcasts to subscribers.
 
-use clasp_core::{codec, AckMessage, ErrorMessage, Message, SecurityMode, SignalType};
+use clasp_core::{AckMessage, ErrorMessage, Message, SecurityMode, SignalType};
 use tracing::warn;
 
 use super::{HandlerContext, MessageResult};
@@ -76,31 +76,16 @@ pub(crate) async fn handle(
     let transformed = crate::write_path::transformed(ctx.transforms.as_ref(), set);
     let set: &clasp_core::SetMessage = &transformed;
 
-    match ctx.state.apply_set(set, &session.id) {
-        Ok(revision) => {
-            let subscribers = ctx
-                .subscriptions
-                .find_subscribers(&set.address, Some(SignalType::Param));
-
-            #[cfg(feature = "metrics")]
-            metrics::histogram!("clasp_broadcast_fanout").record(subscribers.len() as f64);
-
-            let mut updated_set = set.clone();
-            updated_set.revision = Some(revision);
-            let broadcast_msg = Message::Set(updated_set);
-
-            if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                ctx.deliverer
-                    .fanout(&broadcast_msg, &bytes, &subscribers, None);
-
-                // Cross-pod propagation: forward the Param change (with its
-                // assigned revision) to other pods with interest. Skipped on the
-                // in-process default bus (is_active is false), so a single node
-                // is unaffected. The receiving pod applies it revision-aware and
-                // re-matches against its own local trie.
-                if ctx.bus_interest.is_active() {
-                    ctx.bus_interest.publish(&set.address, bytes).await;
-                }
+    // The writer gets its own update through its subscription, if any.
+    match ctx.deliverer.write_param(set, &session.id, None) {
+        Ok((revision, frame)) => {
+            // Cross-pod propagation: forward the Param change (with its
+            // assigned revision) to other pods with interest. Skipped on the
+            // in-process default bus (is_active is false), so a single node
+            // is unaffected. The receiving pod applies it revision-aware and
+            // re-matches against its own local trie.
+            if let Some(bytes) = frame.filter(|_| ctx.bus_interest.is_active()) {
+                ctx.bus_interest.publish(&set.address, bytes).await;
             }
 
             #[cfg(feature = "rules")]

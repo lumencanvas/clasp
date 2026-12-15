@@ -13,7 +13,7 @@
 //! | Username/Password | Token auth |
 
 use bytes::{Bytes, BytesMut};
-use clasp_core::{codec, Message, SetMessage, SignalType, TokenInfo};
+use clasp_core::{SetMessage, SignalType, TokenInfo};
 use dashmap::DashMap;
 use mqttbytes::v4::{
     ConnAck, ConnectReturnCode, Packet, PingResp, PubAck, Publish, SubAck, SubscribeReasonCode,
@@ -865,27 +865,12 @@ async fn handle_mqtt_packet(
             };
             let set_msg = writes.transformed(&set_msg).into_owned();
 
-            if let Ok(revision) = state.apply_set(&set_msg, &mqtt_session.clasp_session_id) {
-                // Broadcast to CLASP subscribers
-                let subscribers =
-                    subscriptions.find_subscribers(&clasp_address, Some(SignalType::Param));
-
-                let mut updated_set = set_msg.clone();
-                updated_set.revision = Some(revision);
-                let broadcast_msg = Message::Set(updated_set);
-
-                if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                    // Not back to the MQTT sender.
-                    deliverer.fanout(
-                        &broadcast_msg,
-                        &bytes,
-                        &subscribers,
-                        Some(&mqtt_session.clasp_session_id),
-                    );
-                    // To other pods, with its revision, as a CLASP SET.
-                    if let Some(bus) = bus.filter(|bus| bus.is_active()) {
-                        bus.publish(&clasp_address, bytes).await;
-                    }
+            // Delivered to CLASP subscribers, not back to the MQTT sender.
+            let sender = &mqtt_session.clasp_session_id;
+            if let Ok((_, frame)) = deliverer.write_param(&set_msg, sender, Some(sender)) {
+                // To other pods, with its revision, as a CLASP SET.
+                if let (Some(bus), Some(bytes)) = (bus.filter(|bus| bus.is_active()), frame) {
+                    bus.publish(&clasp_address, bytes).await;
                 }
 
                 // Send PUBACK for QoS 1

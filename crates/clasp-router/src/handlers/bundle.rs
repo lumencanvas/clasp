@@ -122,28 +122,15 @@ pub(crate) async fn handle(
         // Signal transforms, as for a SET on its own.
         let transformed = crate::write_path::transformed(ctx.transforms.as_ref(), set);
         let set: &SetMessage = &transformed;
-        match ctx.state.apply_set(set, &session.id) {
-            Ok(revision) => {
+        match ctx.deliverer.write_param(set, &session.id, None) {
+            Ok((revision, frame)) => {
                 applied_revisions.push((set.address.clone(), revision));
 
-                let subscribers = ctx
-                    .subscriptions
-                    .find_subscribers(&set.address, Some(SignalType::Param));
-
-                let mut updated_set: SetMessage = set.clone();
-                updated_set.revision = Some(revision);
-                let broadcast_msg = Message::Set(updated_set);
-
-                if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                    ctx.deliverer
-                        .fanout(&broadcast_msg, &bytes, &subscribers, None);
-
-                    // Cross-pod: forward the bundled Param change (with its
-                    // assigned revision) to interested pods, as set.rs does for a
-                    // standalone SET. Skipped on the default in-process bus.
-                    if ctx.bus_interest.is_active() {
-                        ctx.bus_interest.publish(&set.address, bytes).await;
-                    }
+                // Cross-pod: forward the bundled Param change (with its
+                // assigned revision) to interested pods, as set.rs does for a
+                // standalone SET. Skipped on the default in-process bus.
+                if let Some(bytes) = frame.filter(|_| ctx.bus_interest.is_active()) {
+                    ctx.bus_interest.publish(&set.address, bytes).await;
                 }
             }
             Err(e) => {

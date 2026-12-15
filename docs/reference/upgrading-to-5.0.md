@@ -172,6 +172,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `RendezvousClient`: register and discover return an error on refusal; `with_token` for authenticated relays.
 - `Clasp::close()` now closes the socket (it left the session open before).
 - `SqliteJournal` is `Clone`; SQLite journal and registry work runs on the blocking pool (no API change).
+- Code that brings param writes into a router from elsewhere (as the relay's federation leaf does) should call the new `Deliverer::write(address, value, writer, revision)`, which applies and delivers in order with every other write to the address. Applying with `RouterState::set` and then calling `Deliverer::deliver` still works, but a subscriber can then end on an older value when a local client writes the same param at the same moment.
 
 ## JavaScript and TypeScript
 
@@ -225,7 +226,7 @@ If you run the chat app (`apps/chat` with `deploy/relay/config/chat.json`):
 
 ## Fixed with no action needed
 
-Performance, limits and robustness fixes that do not change how a correct app behaves: subscription matching is linear (nested `**` no longer stalls the router), WebSocket and QUIC handshakes run with timeouts, outbound queues are bounded in bytes, `max_sessions` holds under concurrent connects, snapshots split by size (large snapshots were silently dropped), journal recovery restores the newest value of each param, the param store evicts per namespace, gestures are keyed per session, the NATS bus never blocks publishers, MQTT and OSC server hardening, Argon2 and SQLite work moved off the async runtime, a pattern with an unbalanced `(` (such as `/a/b(/*`) is no longer refused, and messages from one publisher reach every subscriber in the order they were sent (with more than 10 subscribers they could arrive swapped).
+Performance, limits and robustness fixes that do not change how a correct app behaves: subscription matching is linear (nested `**` no longer stalls the router), WebSocket and QUIC handshakes run with timeouts, outbound queues are bounded in bytes, `max_sessions` holds under concurrent connects, snapshots split by size (large snapshots were silently dropped), journal recovery restores the newest value of each param, the param store evicts per namespace, gestures are keyed per session, the NATS bus never blocks publishers, MQTT and OSC server hardening, Argon2 and SQLite work moved off the async runtime, a pattern with an unbalanced `(` (such as `/a/b(/*`) is no longer refused, messages from one publisher reach every subscriber in the order they were sent (with more than 10 subscribers they could arrive swapped), and when two clients write the same param at the same moment every subscriber gets both in revision order and ends on the value the router holds (before, a subscriber could end on the older one).
 
 ## Deprecations
 

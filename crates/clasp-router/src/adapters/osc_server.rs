@@ -20,7 +20,7 @@
 //! they are converted back to OSC and sent to the subscribed UDP clients.
 
 use bytes::Bytes;
-use clasp_core::{codec, Message, SetMessage, SignalType, Value};
+use clasp_core::{codec, Message, SetMessage, Value};
 use dashmap::DashMap;
 use parking_lot::RwLock;
 use rosc::{OscBundle, OscMessage, OscPacket, OscType};
@@ -466,31 +466,14 @@ impl OscServerAdapter {
         };
         let set_msg = self.writes.transformed(&set_msg).into_owned();
 
-        if let Ok(revision) = self
-            .state
-            .apply_set(&set_msg, &osc_session.clasp_session_id)
-        {
-            // Broadcast to CLASP subscribers
-            let subscribers = self
-                .subscriptions
-                .find_subscribers(&clasp_address, Some(SignalType::Param));
-
-            let mut updated_set = set_msg.clone();
-            updated_set.revision = Some(revision);
-            let broadcast_msg = Message::Set(updated_set);
-
-            if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                // Not back to the OSC sender.
-                self.deliverer.fanout(
-                    &broadcast_msg,
-                    &bytes,
-                    &subscribers,
-                    Some(&osc_session.clasp_session_id),
-                );
-                // To other pods, with its revision, as a CLASP SET.
-                if let Some(bus) = self.bus.as_ref().filter(|bus| bus.is_active()) {
-                    bus.publish(&clasp_address, bytes).await;
-                }
+        // Delivered to CLASP subscribers, not back to the OSC sender.
+        let sender = &osc_session.clasp_session_id;
+        if let Ok((_, frame)) = self.deliverer.write_param(&set_msg, sender, Some(sender)) {
+            // To other pods, with its revision, as a CLASP SET.
+            if let (Some(bus), Some(bytes)) =
+                (self.bus.as_ref().filter(|bus| bus.is_active()), frame)
+            {
+                bus.publish(&clasp_address, bytes).await;
             }
         }
     }

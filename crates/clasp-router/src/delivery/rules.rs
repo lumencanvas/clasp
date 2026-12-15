@@ -2,7 +2,7 @@
 //! other SET or PUBLISH.
 
 use bytes::Bytes;
-use clasp_core::{codec, Message, PublishMessage, SetMessage, SignalType, Value};
+use clasp_core::{codec, Message, PublishMessage, SetMessage, Value};
 use tracing::{debug, warn};
 
 use super::Deliverer;
@@ -70,33 +70,23 @@ impl Deliverer {
 
     /// Apply one rule SET and deliver it. The encoded SET, if it applied.
     fn rule_set(&self, rule_id: &str, origin: &str, address: &str, value: Value) -> Option<Bytes> {
-        let writer: crate::session::SessionId = origin.to_string();
-        let revision =
-            match self
-                .policy
-                .state()
-                .set(address, value.clone(), &writer, None, false, false, None)
-            {
-                Ok(revision) => revision,
-                Err(e) => {
-                    warn!("Rule {} SET to {} failed: {:?}", rule_id, address, e);
-                    return None;
-                }
-            };
-        let message = Message::Set(SetMessage {
+        let set = SetMessage {
             address: address.to_string(),
             value,
-            revision: Some(revision),
+            revision: None,
             lock: false,
             unlock: false,
             ttl: None,
-        });
-        let frame = codec::encode(&message).ok()?;
-        let subscribers = self
-            .subscriptions
-            .find_subscribers(address, Some(SignalType::Param));
-        self.fanout(&message, &frame, &subscribers, None);
-        debug!("Rule {} applied SET to {}", rule_id, address);
-        Some(frame)
+        };
+        match self.write_param(&set, &origin.to_string(), None) {
+            Ok((_, frame)) => {
+                debug!("Rule {} applied SET to {}", rule_id, address);
+                frame
+            }
+            Err(e) => {
+                warn!("Rule {} SET to {} failed: {:?}", rule_id, address, e);
+                None
+            }
+        }
     }
 }

@@ -922,7 +922,6 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             auth_token: config.federation_token.clone(),
             ..Default::default()
         };
-        let fed_state = Arc::clone(&state_arc);
         let fed_deliverer = router.deliverer();
         tracing::info!(
             "Federation: leaf mode, hub={}, id={}, namespaces={:?}",
@@ -931,7 +930,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             fed_config.owned_namespaces
         );
         tokio::spawn(async move {
-            crate::federation::run_federation_leaf(fed_config, fed_state, fed_deliverer).await;
+            crate::federation::run_federation_leaf(fed_config, fed_deliverer).await;
         });
     }
 

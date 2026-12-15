@@ -20,6 +20,7 @@ use crate::SessionId;
 mod journal;
 #[cfg(feature = "journal")]
 mod journal_queue;
+mod write_order;
 #[cfg(feature = "journal")]
 pub use journal_queue::JOURNAL_QUEUE_BYTES;
 
@@ -85,6 +86,8 @@ pub struct RouterState {
     /// revision mode is on. `None` is the single-node default. Read only when
     /// the mode is switched on or inspected, never on the SET path.
     cluster_origin: parking_lot::RwLock<Option<String>>,
+    /// Serializes applying and delivering writes to one address.
+    write_order: write_order::WriteOrder,
     /// Optional journal for state persistence and replay
     #[cfg(feature = "journal")]
     journal: Option<journal_queue::JournalHandle>,
@@ -103,6 +106,7 @@ impl RouterState {
             signals: DashMap::new(),
             config,
             cluster_origin: parking_lot::RwLock::new(None),
+            write_order: write_order::WriteOrder::new(),
             #[cfg(feature = "journal")]
             journal: None,
         }
@@ -118,6 +122,7 @@ impl RouterState {
             signals: DashMap::new(),
             config,
             cluster_origin: parking_lot::RwLock::new(None),
+            write_order: write_order::WriteOrder::new(),
             #[cfg(feature = "journal")]
             journal: None,
         }
@@ -298,6 +303,13 @@ impl RouterState {
         };
 
         Ok(result)
+    }
+
+    /// Hold `address`'s place in the write order: apply a write and fan
+    /// it out before dropping the guard, so subscribers get the writes to
+    /// one address in revision order. Never hold two at once.
+    pub(crate) fn write_order(&self, address: &str) -> parking_lot::MutexGuard<'_, ()> {
+        self.write_order.hold(address)
     }
 
     /// Apply a SET message

@@ -3,9 +3,9 @@
 //! Connects to a hub router via WebSocket and bridges state between local
 //! and remote routers using namespace-scoped forwarding.
 
-use clasp_core::{Message, SetMessage};
+use clasp_core::Message;
 use clasp_federation::{FederationConfig, FederationLink, FederationManager, LinkEvent};
-use clasp_router::{Deliverer, RouterState};
+use clasp_router::Deliverer;
 use clasp_transport::{Transport, WebSocketTransport};
 use std::sync::Arc;
 
@@ -13,11 +13,7 @@ use std::sync::Arc;
 ///
 /// This function connects to the hub, runs the federation protocol, and
 /// processes events in a loop. On disconnect, it reconnects if configured.
-pub async fn run_federation_leaf(
-    config: FederationConfig,
-    state: Arc<RouterState>,
-    deliverer: Deliverer,
-) {
+pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer) {
     let mut manager = FederationManager::new(config.clone());
     let event_tx = manager.event_sender();
     let mut event_rx = manager
@@ -92,18 +88,11 @@ pub async fn run_federation_leaf(
                 revision,
                 origin,
             } => {
-                match state.set(&address, value.clone(), &origin, revision, false, false, None) {
+                // Applied and delivered in order with every other write to
+                // the address. Each local subscriber gets what its scopes and
+                // the relay's visibility policy let it see.
+                match deliverer.write(&address, value, &origin, revision) {
                     Ok(rev) => {
-                        // Each local subscriber gets what its scopes and the
-                        // relay's visibility policy let it see.
-                        let set_msg = Message::Set(SetMessage {
-                            address: address.clone(),
-                            value,
-                            revision: Some(rev),
-                            lock: false,
-                            unlock: false, ttl: None,
-                        });
-                        deliverer.deliver(&set_msg);
                         tracing::debug!(
                             "Federation: applied remote SET {} rev={}",
                             address,

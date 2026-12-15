@@ -121,7 +121,8 @@ impl Deliverer {
         // It applies only when (revision, minting pod id) is greater than
         // what this pod holds, so two pods that wrote at the same revision
         // settle on the same one. A stale or duplicate write is not
-        // delivered.
+        // delivered. Applied and delivered in the address's write order.
+        let _order = self.policy.state().write_order(&set_msg.address);
         if !self.policy.state().apply_remote(
             &set_msg.address,
             set_msg.value.clone(),
