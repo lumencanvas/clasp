@@ -226,6 +226,10 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 MQTT and OSC writes and the rules they trigger now reach other pods (they were pod-local).
 
+Pods publish a liveness beat on `clasp-state.alive` every 3 s (inside `clasp-state.>`, so no permission change), and a late-joiner request is answered by the pod that minted each value. See [Late joiners](../deployment/cluster.md#late-joiners).
+
+`NatsSignalBus` subscribes with a 4096-message buffer per subscription and replaces any `subscription_capacity` set in the `ConnectOptions` you pass it (async-nats defaults to 65,536). A pod that falls that far behind now drops signals and counts them in `clasp_bus_slow_consumer_events_total` instead of working through a backlog minutes old.
+
 ## Deployment
 
 **Must check:**

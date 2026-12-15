@@ -43,8 +43,9 @@ pub use jetstream::{JetStreamLog, JetStreamLogConfig, LogBounds, LogEntry};
 #[cfg(feature = "nats")]
 pub use nats::NatsSignalBus;
 pub use state_sync::{
-    is_state_reply_subject, is_state_request_subject, state_reply_subject, StateEntry, StateReply,
-    StateRequest, StateSyncError, STATE_REQUEST_SUBJECT, STATE_SUBJECT_ROOT, STATE_SYNC_VERSION,
+    is_pod_beat_subject, is_state_reply_subject, is_state_request_subject, is_state_sync_subject,
+    state_reply_subject, PodBeat, StateEntry, StateReply, StateRequest, StateSyncError,
+    POD_BEAT_SUBJECT, STATE_REQUEST_SUBJECT, STATE_SUBJECT_ROOT, STATE_SYNC_VERSION,
 };
 pub use subject::{
     decode_segment, encode_segment, publish_subject, subject_pattern, subscribe_interest,

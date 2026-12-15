@@ -62,6 +62,7 @@ A rising `clasp_outbound_queue_max_bytes` with flat totals is one slow client; r
 | `clasp_bus_received_total` | counter | `kind` | Signals from other pods: `set`, `publish`, `direct`. |
 | `clasp_bus_connected` | gauge | | 1 while the pod is connected to NATS, 0 while it is not. Signals published meanwhile may be lost. |
 | `clasp_bus_subjects` | gauge | | Bus subjects this pod subscribes to. |
+| `clasp_bus_peers` | gauge | | Other pods this pod heard from in the last 10 s (their beats and state-sync traffic). Below the number of pods minus one, some pod is down or cut off from this one. |
 | `clasp_bus_reconnects_total` | counter | | Times the pod reconnected to NATS. After each, it fetches the values of every subject it holds again. |
 | `clasp_bus_slow_consumer_events_total` | counter | | Times NATS dropped signals for this pod because a subscription buffer (4096 messages) was full: the pod is not keeping up. Alert on any increase. |
 | `clasp_bus_dropped_publishes_total` | counter | | Signals this pod dropped instead of publishing, because 8 MiB were already waiting for a slow or unreachable NATS server. |

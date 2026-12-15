@@ -96,7 +96,9 @@ What this does not give you:
 
 The bus carries a SET only to the pods that have interest in it when it is written. With the default `--state-backend memory`, a pod therefore holds a parameter only if one of its clients was subscribed to it at the time.
 
-To fill the gap, a pod that starts to need a NATS subject (the first subscription on that pod that maps to it) asks every other pod for the parameter values under the subject. Each pod answers with the values it holds, and the asking pod applies them by the rule for a live SET from another pod: only if newer. The subscribing client gets the pod's own snapshot at once and the fetched values as SETs right after, a few milliseconds later on a local network. A value the pod already held is not sent to its subscribers again.
+To fill the gap, a pod that starts to need a NATS subject (the first subscription on that pod that maps to it) asks every other pod for the parameter values under the subject. Each pod answers with the values under it that it minted (written by its own clients), plus those minted by pods it takes as gone, and the asking pod applies them by the rule for a live SET from another pod: only if newer. So with many pods holding a subject, a request still gets each value about once.
+
+Every pod publishes a beat on `clasp-state.alive` every 3 s, and a last one when it shuts down. A pod not heard from for 10 s is taken as gone, and its values are then answered by every pod that holds them. A request sent while a crashed pod was not yet taken as gone misses that pod's values, so when a pod is taken as gone, each pod asks again for the subjects it requested since that pod's last beat: a subscriber there gets those values up to about 10 s late. The subscribing client gets the pod's own snapshot at once and the fetched values as SETs right after, a few milliseconds later on a local network. A value the pod already held is not sent to its subscribers again.
 
 Requests for one subject go out at most once a second. A pod that subscribes again inside that second asks once more when the second ends, so a value written while it had no interest still arrives. `--no-bus-state-sync` turns the fetch off. With `--state-backend defra` it is off, since every pod reads the same store.
 
@@ -106,6 +108,7 @@ What it does not cover:
 - Values restored with `--persist` carry no cluster revision and are not sent until they are written again.
 - A fetched value's TTL starts again on the pod that fetched it.
 - A pod that is down or unreachable when the request goes out contributes nothing. A value only it held arrives with the next write.
+- A value its minting pod no longer holds while alive (evicted under `--max-params` or `--max-state-bytes`) is not answered by the pods that still hold it.
 
 ## NATS outages
 

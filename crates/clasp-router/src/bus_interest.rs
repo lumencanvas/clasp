@@ -39,14 +39,17 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use clasp_core::address::Address;
 use tokio::sync::{mpsc, Mutex};
 use tracing::{debug, warn};
 
-use clasp_bus::{publish_subject, subscribe_interest, BusResult, SignalBus, DEFAULT_SUBJECT_ROOT};
+use clasp_bus::{
+    publish_subject, subscribe_interest, BusResult, PodBeat, SignalBus, DEFAULT_SUBJECT_ROOT,
+    POD_BEAT_SUBJECT,
+};
 
 use crate::SessionId;
 
@@ -101,6 +104,8 @@ pub(crate) struct BusInterest {
     state_requests: Arc<crate::state_sync::StateRequests>,
     /// Permits for answering other pods' state requests.
     answer_permits: Arc<tokio::sync::Semaphore>,
+    /// Which other pods are alive, from their beats and state-sync traffic.
+    liveness: crate::state_sync::liveness::PodLiveness,
 }
 
 impl BusInterest {
@@ -124,6 +129,7 @@ impl BusInterest {
             answer_permits: Arc::new(tokio::sync::Semaphore::new(
                 crate::state_sync::MAX_CONCURRENT_ANSWERS,
             )),
+            liveness: Default::default(),
         }
     }
 
@@ -136,9 +142,10 @@ impl BusInterest {
         self.state_sync.load(Ordering::Relaxed)
     }
 
-    /// Subscribe the state request subject and this pod's reply subject,
-    /// unless done already. Like the mailbox, they belong to the pod and are
-    /// kept for the life of the router. Returns whether state sync is ready.
+    /// Subscribe the state request subject, this pod's reply subject and the
+    /// pod beat subject, unless done already, then say this pod is alive.
+    /// Like the mailbox, they belong to the pod and are kept for the life of
+    /// the router. Returns whether state sync is ready.
     pub(crate) async fn ensure_state_sync(&self, pod_id: &str) -> bool {
         if !self.is_active() || !self.state_sync_enabled() {
             return false;
@@ -148,7 +155,11 @@ impl BusInterest {
             return true;
         }
         let reply = clasp_bus::state_reply_subject(pod_id);
-        for subject in [clasp_bus::STATE_REQUEST_SUBJECT, reply.as_str()] {
+        for subject in [
+            clasp_bus::STATE_REQUEST_SUBJECT,
+            reply.as_str(),
+            POD_BEAT_SUBJECT,
+        ] {
             if let Err(e) = self.bus.subscribe(subject).await {
                 warn!(
                     "Signal bus subscribe to {} failed: {}. Pods that start to need a subject \
@@ -159,7 +170,49 @@ impl BusInterest {
             }
         }
         self.state_sync_ready.store(true, Ordering::Release);
+        self.publish_beat(PodBeat::Alive).await;
         true
+    }
+
+    /// Which other pods are alive.
+    pub(crate) fn liveness(&self) -> &crate::state_sync::liveness::PodLiveness {
+        &self.liveness
+    }
+
+    /// Tell the other pods this pod is alive, or leaving. Only once state
+    /// sync is ready: a pod that answers no requests must not claim values.
+    pub(crate) async fn publish_beat(&self, beat: PodBeat) {
+        if !self.state_sync_ready.load(Ordering::Acquire) {
+            return;
+        }
+        if let Err(e) = self.publish_subject(POD_BEAT_SUBJECT, beat.encode()).await {
+            debug!("Pod beat failed: {}", e);
+        }
+    }
+
+    /// Take the pods not heard from lately as gone, and ask again for what
+    /// they may have held.
+    pub(crate) fn expire_pods(&self, now: Instant) {
+        for (pod, last) in self.liveness.expire(now) {
+            debug!("Pod {} not heard from since {:?}; taken as gone", pod, last);
+            self.refetch_since(last);
+        }
+    }
+
+    /// Ask the other pods again for each subject this pod still holds that
+    /// it requested at or after `since`. Used when a pod is taken as gone:
+    /// the others left its values to it, and it never answered.
+    pub(crate) fn refetch_since(&self, since: Instant) {
+        let subjects = self.state_requests.sent_since(since);
+        let interest = self.interest.lock();
+        for subject in subjects {
+            if interest.counts.contains_key(&subject) {
+                self.queue(BusOp::Subscribe {
+                    subject,
+                    fetch: true,
+                });
+            }
+        }
     }
 
     /// Cap the distinct bus subjects this pod subscribes to (0 = unlimited).
@@ -445,8 +498,9 @@ impl BusInterest {
     }
 }
 
-/// Watch `interest`'s bus for reconnects and resync after each, until
-/// `shutdown` changes. `alive` is held for the life of the task.
+/// Watch `interest`'s bus for reconnects and resync after each, publish this
+/// pod's beat and take silent pods as gone, until `shutdown` changes; then
+/// say this pod is leaving. `alive` is held for the life of the task.
 pub(crate) fn spawn_resync<G: Send + 'static>(
     interest: Arc<BusInterest>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
@@ -456,6 +510,7 @@ pub(crate) fn spawn_resync<G: Send + 'static>(
     tokio::spawn(async move {
         let _alive = alive;
         let mut tick = tokio::time::interval(RESYNC_CHECK);
+        let mut next_beat = Instant::now() + crate::state_sync::liveness::BEAT_INTERVAL;
         loop {
             tokio::select! {
                 biased;
@@ -468,7 +523,14 @@ pub(crate) fn spawn_resync<G: Send + 'static>(
                 warn!("Signal bus reconnected; fetching held subjects again");
                 interest.resync();
             }
+            let now = Instant::now();
+            if now >= next_beat {
+                next_beat = now + crate::state_sync::liveness::BEAT_INTERVAL;
+                interest.publish_beat(PodBeat::Alive).await;
+            }
+            interest.expire_pods(now);
         }
+        interest.publish_beat(PodBeat::Leaving).await;
     });
 }
 

@@ -53,9 +53,7 @@ impl RecordingBus {
 fn addresses_only(subjects: &[String]) -> Vec<String> {
     subjects
         .iter()
-        .filter(|s| {
-            !clasp_bus::is_state_request_subject(s) && !clasp_bus::is_state_reply_subject(s)
-        })
+        .filter(|s| !clasp_bus::is_state_sync_subject(s))
         .cloned()
         .collect()
 }

@@ -7,6 +7,11 @@
 //! the values under it (see [`clasp_bus::state_sync`]); this module answers
 //! such requests and applies the replies.
 //!
+//! A pod answers with the values it minted, and with those minted by pods
+//! it takes as gone (see [`liveness`]). A value minted by a live pod is
+//! that pod's to answer, so a request gets each value about once however
+//! many pods hold it.
+//!
 //! A reply value goes through [`deliver_remote_set`], the path of a live SET
 //! from another pod: it applies only if its `(revision, origin)` is greater
 //! than what this pod holds, and only then reaches local subscribers. A
@@ -18,7 +23,9 @@
 //! revisions were on, for example restored with `--persist`) cannot be
 //! ordered against other pods' and are not sent. A value's TTL travels as
 //! its setting, so an absolute TTL starts again on the requesting pod. A
-//! pod that is unreachable when the request goes out contributes nothing.
+//! pod that is unreachable when the request goes out contributes nothing. A
+//! value its live minting pod no longer holds (evicted under a state limit)
+//! is not answered by the pods that still hold it.
 //!
 //! Each request makes every other pod scan its state, so requests for one
 //! subject are paced (see [`REQUEST_INTERVAL`]): a client that subscribes and
@@ -28,20 +35,23 @@
 //!
 //! [`BusInterest`]: crate::bus_interest::BusInterest
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use clasp_bus::{
-    state_reply_subject, subject_pattern, InboundSignal, SignalBus, StateEntry, StateReply,
-    StateRequest, STATE_REQUEST_SUBJECT,
+    state_reply_subject, subject_pattern, InboundSignal, PodBeat, SignalBus, StateEntry,
+    StateReply, StateRequest, STATE_REQUEST_SUBJECT,
 };
 use clasp_core::{codec, Message, SetMessage};
 use tracing::{debug, warn};
 
 use crate::bus_interest::BusInterest;
 use crate::state::RouterState;
+
+pub(crate) mod liveness;
+use liveness::PodLiveness;
 
 /// Least time between two state requests for one subject.
 pub(crate) const REQUEST_INTERVAL: Duration = Duration::from_secs(1);
@@ -50,11 +60,18 @@ pub(crate) const REQUEST_INTERVAL: Duration = Duration::from_secs(1);
 /// forgotten.
 const PACE_PRUNE_AT: usize = 4096;
 
+/// How long a sent request is remembered, so it can be sent again if a pod
+/// is taken as gone (see [`StateRequests::sent_since`]). Longer than a pod
+/// takes to be taken as gone, plus a check interval.
+const RECALL: Duration = Duration::from_secs(20);
+
 /// Sends this pod's state requests, paced per subject.
 pub(crate) struct StateRequests {
     bus: Arc<dyn SignalBus>,
     root: String,
     recent: parking_lot::Mutex<HashMap<String, Paced>>,
+    /// The subjects requested in the last [`RECALL`], oldest first.
+    sent: parking_lot::Mutex<VecDeque<(Instant, String)>>,
 }
 
 /// When a subject was last requested, and whether a later request for it is
@@ -77,6 +94,7 @@ impl StateRequests {
             bus,
             root,
             recent: parking_lot::Mutex::new(HashMap::new()),
+            sent: parking_lot::Mutex::new(VecDeque::new()),
         })
     }
 
@@ -134,7 +152,32 @@ impl StateRequests {
         }
     }
 
+    /// The subjects requested at or after `since`, each once. A pod taken
+    /// as gone may have held values nobody else answered to them.
+    pub(crate) fn sent_since(&self, since: Instant) -> Vec<String> {
+        let sent = self.sent.lock();
+        let mut seen = HashSet::new();
+        sent.iter()
+            .rev()
+            .take_while(|(at, _)| *at >= since)
+            .filter(|(_, subject)| seen.insert(subject.as_str()))
+            .map(|(_, subject)| subject.clone())
+            .collect()
+    }
+
+    fn remember(&self, subject: &str, now: Instant) {
+        let mut sent = self.sent.lock();
+        while sent
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) > RECALL)
+        {
+            sent.pop_front();
+        }
+        sent.push_back((now, subject.to_string()));
+    }
+
     async fn send(&self, subject: &str, pattern: String) {
+        self.remember(subject, Instant::now());
         let request = StateRequest { pattern };
         crate::telemetry::state_sync_request("sent");
         if let Err(e) = self
@@ -157,9 +200,37 @@ pub(crate) const MAX_CONCURRENT_ANSWERS: usize = 2;
 /// chunks, each well under the NATS default payload limit (1 MB).
 pub(crate) const REPLY_CHUNK_BYTES: usize = 256 * 1024;
 
+/// Handle a state-sync signal from another pod: a request, a reply or a
+/// beat. Every one of them shows its sender is alive, except a beat that
+/// says it is leaving.
+pub(crate) fn inbound(
+    signal: &InboundSignal,
+    state: &Arc<RouterState>,
+    bus: &Arc<BusInterest>,
+    deliverer: &crate::delivery::Deliverer,
+) {
+    if clasp_bus::is_pod_beat_subject(&signal.subject) {
+        if PodBeat::decode(&signal.payload) == Ok(PodBeat::Leaving) {
+            if let Some(last) = bus.liveness().left(&signal.origin) {
+                debug!("Pod {} is leaving", signal.origin);
+                bus.refetch_since(last);
+            }
+            return;
+        }
+        bus.liveness().heard(&signal.origin, Instant::now());
+    } else if clasp_bus::is_state_request_subject(&signal.subject) {
+        bus.liveness().heard(&signal.origin, Instant::now());
+        respond(signal, state, bus);
+    } else if clasp_bus::is_state_reply_subject(&signal.subject) {
+        bus.liveness().heard(&signal.origin, Instant::now());
+        apply(signal, deliverer);
+    }
+}
+
 /// Answer a state request from another pod with the values this pod holds
-/// under the requested pattern. The work runs on its own task, so a large
-/// answer does not hold up the inbound bus.
+/// under the requested pattern that are its to answer (see
+/// [`answer_chunks`]). The work runs on its own task, so a large answer does
+/// not hold up the inbound bus.
 pub(crate) fn respond(signal: &InboundSignal, state: &Arc<RouterState>, bus: &Arc<BusInterest>) {
     let request = match StateRequest::decode(&signal.payload) {
         Ok(request) => request,
@@ -178,7 +249,7 @@ pub(crate) fn respond(signal: &InboundSignal, state: &Arc<RouterState>, bus: &Ar
         let Ok(_permit) = permits.acquire_owned().await else {
             return;
         };
-        let chunks = reply_chunks(&state, &request.pattern, REPLY_CHUNK_BYTES);
+        let chunks = answer_chunks(&state, bus.liveness(), &request.pattern, Instant::now());
         debug!(
             "Answering {}'s state request for {} with {} chunk(s)",
             requester,
@@ -197,16 +268,36 @@ pub(crate) fn respond(signal: &InboundSignal, state: &Arc<RouterState>, bus: &Ar
     });
 }
 
-/// The values under `pattern`, as encoded reply chunks of at most
-/// `chunk_bytes` each (a single value larger than that gets a chunk of its
-/// own). Values with no origin are left out.
-pub(crate) fn reply_chunks(state: &RouterState, pattern: &str, chunk_bytes: usize) -> Vec<Bytes> {
+/// The values under `pattern` this pod answers for at `now`: those it
+/// minted, and those minted by a pod it does not take as alive.
+pub(crate) fn answer_chunks(
+    state: &RouterState,
+    pods: &PodLiveness,
+    pattern: &str,
+    now: Instant,
+) -> Vec<Bytes> {
+    let own = state.cluster_origin();
+    let alive = pods.alive(now);
+    reply_chunks(state, pattern, REPLY_CHUNK_BYTES, |origin| {
+        own.as_deref() == Some(origin) || !alive.contains(origin)
+    })
+}
+
+/// The values under `pattern` whose origin `keep` accepts, as encoded reply
+/// chunks of at most `chunk_bytes` each (a single value larger than that
+/// gets a chunk of its own). Values with no origin are left out.
+pub(crate) fn reply_chunks(
+    state: &RouterState,
+    pattern: &str,
+    chunk_bytes: usize,
+    keep: impl Fn(&str) -> bool,
+) -> Vec<Bytes> {
     let mut chunks = Vec::new();
     let mut reply = StateReply::default();
     let mut size = 1;
     let mut params = 0;
     for (address, param) in state.get_matching(pattern) {
-        let Some(origin) = param.origin else {
+        let Some(origin) = param.origin.filter(|origin| keep(origin)) else {
             continue;
         };
         let set = Message::Set(SetMessage {
@@ -262,6 +353,12 @@ pub(crate) fn apply(signal: &InboundSignal, deliverer: &crate::delivery::Deliver
 mod answer_tests;
 
 #[cfg(test)]
+mod minted_tests;
+
+#[cfg(test)]
+mod recall_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use clasp_core::Value;
@@ -292,7 +389,7 @@ mod tests {
     #[test]
     fn a_reply_carries_the_matching_values_with_origin_and_revision() {
         let state = state_with(&[("/room/a", 1), ("/room/b", 2), ("/lights/1", 3)]);
-        let chunks = reply_chunks(&state, "/room/**", REPLY_CHUNK_BYTES);
+        let chunks = reply_chunks(&state, "/room/**", REPLY_CHUNK_BYTES, |_| true);
         assert_eq!(chunks.len(), 1);
         assert_eq!(
             decoded(&chunks),
@@ -301,7 +398,7 @@ mod tests {
                 ("pod-a".into(), "/room/b".into(), Value::Int(2), 10),
             ]
         );
-        assert!(reply_chunks(&state, "/audio/**", REPLY_CHUNK_BYTES).is_empty());
+        assert!(reply_chunks(&state, "/audio/**", REPLY_CHUNK_BYTES, |_| true).is_empty());
     }
 
     /// A value keeps the origin that minted it, whichever pod relays it, so
@@ -309,7 +406,7 @@ mod tests {
     #[test]
     fn a_reply_value_keeps_its_minting_origin() {
         let source = state_with(&[("/room/a", 1)]);
-        let chunks = reply_chunks(&source, "/room/**", REPLY_CHUNK_BYTES);
+        let chunks = reply_chunks(&source, "/room/**", REPLY_CHUNK_BYTES, |_| true);
         let state = Arc::new(RouterState::new());
         let signal = InboundSignal {
             subject: state_reply_subject("pod-b"),
@@ -357,7 +454,7 @@ mod tests {
         let values: Vec<(String, i64)> = (0..50).map(|i| (format!("/room/{i}"), i)).collect();
         let refs: Vec<(&str, i64)> = values.iter().map(|(a, v)| (a.as_str(), *v)).collect();
         let state = state_with(&refs);
-        let chunks = reply_chunks(&state, "/room/**", 200);
+        let chunks = reply_chunks(&state, "/room/**", 200, |_| true);
         assert!(chunks.len() > 1, "{} chunk(s)", chunks.len());
         assert!(chunks.iter().all(|c| c.len() <= 200));
         assert_eq!(decoded(&chunks).len(), 50);

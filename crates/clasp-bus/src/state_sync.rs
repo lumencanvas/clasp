@@ -6,7 +6,9 @@
 //! subject it did not hold, it asks the other pods for the values under it:
 //! it publishes a [`StateRequest`] on [`STATE_REQUEST_SUBJECT`], and every pod
 //! that holds matching values answers on the requester's
-//! [`state_reply_subject`] with one or more [`StateReply`] chunks.
+//! [`state_reply_subject`] with one or more [`StateReply`] chunks. Each pod
+//! also publishes a [`PodBeat`] on [`POD_BEAT_SUBJECT`] now and then, so the
+//! others know which pods are alive.
 //!
 //! The subjects live under [`STATE_SUBJECT_ROOT`], a different first NATS
 //! token from the address root `clasp` (as with the direct-delivery mailbox),
@@ -48,6 +50,22 @@ pub fn is_state_reply_subject(subject: &str) -> bool {
         .strip_prefix(STATE_SUBJECT_ROOT)
         .and_then(|rest| rest.strip_prefix(".reply."))
         .is_some_and(|token| !token.is_empty() && !token.contains('.'))
+}
+
+/// The subject every pod publishes its [`PodBeat`] on.
+pub const POD_BEAT_SUBJECT: &str = "clasp-state.alive";
+
+/// Whether `subject` is the pod beat subject.
+pub fn is_pod_beat_subject(subject: &str) -> bool {
+    subject == POD_BEAT_SUBJECT
+}
+
+/// Whether `subject` is any state-sync subject: a request, a reply or a
+/// beat.
+pub fn is_state_sync_subject(subject: &str) -> bool {
+    subject
+        .strip_prefix(STATE_SUBJECT_ROOT)
+        .is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// Why a state-sync envelope could not be decoded.
@@ -94,6 +112,45 @@ impl StateRequest {
             .map_err(|_| StateSyncError::InvalidUtf8)?
             .to_string();
         Ok(Self { pattern })
+    }
+}
+
+/// A pod's liveness beat. A pod answers a state request only with the
+/// values it minted and those of pods it has not heard from lately, so every
+/// pod says now and then that it is alive, and says when it leaves.
+///
+/// Wire format: `[version u8 = 1][kind u8]`, kind 0 alive and 1 leaving. A
+/// kind this build does not know reads as alive, so a kind added later
+/// cannot make an older pod take a live one as gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PodBeat {
+    /// The pod is alive.
+    Alive,
+    /// The pod is shutting down: take it as gone now.
+    Leaving,
+}
+
+impl PodBeat {
+    /// Encode to the wire format.
+    pub fn encode(self) -> Bytes {
+        let kind = match self {
+            Self::Alive => 0,
+            Self::Leaving => 1,
+        };
+        Bytes::copy_from_slice(&[STATE_SYNC_VERSION, kind])
+    }
+
+    /// Decode from the wire format. Never panics.
+    pub fn decode(bytes: &[u8]) -> Result<Self, StateSyncError> {
+        let (&version, rest) = bytes.split_first().ok_or(StateSyncError::Truncated)?;
+        if version != STATE_SYNC_VERSION {
+            return Err(StateSyncError::UnsupportedVersion(version));
+        }
+        match rest.first() {
+            None => Err(StateSyncError::Truncated),
+            Some(1) => Ok(Self::Leaving),
+            Some(_) => Ok(Self::Alive),
+        }
     }
 }
 
@@ -205,6 +262,37 @@ mod tests {
             "clasp-state.req",
         ] {
             assert!(!is_state_reply_subject(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn beats_round_trip_and_sit_with_the_state_subjects() {
+        for beat in [PodBeat::Alive, PodBeat::Leaving] {
+            assert_eq!(PodBeat::decode(&beat.encode()), Ok(beat));
+        }
+        assert_eq!(
+            PodBeat::decode(&[STATE_SYNC_VERSION, 7]),
+            Ok(PodBeat::Alive)
+        );
+        assert_eq!(
+            PodBeat::decode(&[STATE_SYNC_VERSION]),
+            Err(StateSyncError::Truncated)
+        );
+        assert_eq!(PodBeat::decode(&[]), Err(StateSyncError::Truncated));
+        assert_eq!(
+            PodBeat::decode(&[9, 0]),
+            Err(StateSyncError::UnsupportedVersion(9))
+        );
+        assert!(is_pod_beat_subject(POD_BEAT_SUBJECT));
+        for subject in [
+            POD_BEAT_SUBJECT,
+            STATE_REQUEST_SUBJECT,
+            &state_reply_subject("pod-1"),
+        ] {
+            assert!(is_state_sync_subject(subject), "{subject}");
+        }
+        for not in ["clasp.alive", "clasp-stateful.x", "clasp-state"] {
+            assert!(!is_state_sync_subject(not), "{not}");
         }
     }
 

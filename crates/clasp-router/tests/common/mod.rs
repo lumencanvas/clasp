@@ -226,7 +226,7 @@ impl LoopbackBroker {
     }
 
     /// Every `(target_pod, subject)` of state-sync traffic (late-joiner state
-    /// requests and replies) the bus forwarded, in order.
+    /// requests and replies, and pod beats) the bus forwarded, in order.
     pub fn state_sync_forwarded(&self) -> Vec<(String, String)> {
         self.forwarded
             .lock()
@@ -261,7 +261,7 @@ impl LoopbackBroker {
 /// a bus holds these subjects, so the interest and traffic accessors that
 /// tests use to check address and mailbox routing leave them out.
 fn is_state_sync(subject: &str) -> bool {
-    clasp_bus::is_state_request_subject(subject) || clasp_bus::is_state_reply_subject(subject)
+    clasp_bus::is_state_sync_subject(subject)
 }
 
 impl LoopbackBroker {

@@ -200,5 +200,7 @@ mod queues {
         metrics::counter!("clasp_bus_slow_consumer_events_total")
             .absolute(health.slow_consumer_events);
         metrics::counter!("clasp_bus_dropped_publishes_total").absolute(health.dropped_publishes);
+        metrics::gauge!("clasp_bus_peers")
+            .set(bus.liveness().count(std::time::Instant::now()) as f64);
     }
 }

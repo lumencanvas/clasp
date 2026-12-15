@@ -8,8 +8,9 @@ mod common;
 
 use std::time::Duration;
 
+use clasp_bus::PodBeat;
 use clasp_client::Clasp;
-use clasp_core::Value;
+use clasp_core::{codec, Message, SetMessage, Value};
 use clasp_test_utils::{wait_for, ValueCollector, DEFAULT_CHECK_INTERVAL};
 use common::{Cluster, Wiring};
 
@@ -228,32 +229,84 @@ async fn resubscribing_in_a_loop_is_paced_and_misses_nothing() {
 /// Every pod that holds a value answers, each with the pod that minted it as
 /// the origin, so the late joiner applies the value once whichever reply
 /// comes first.
+fn replies_to(cluster: &Cluster, pod: &str) -> usize {
+    cluster
+        .broker
+        .state_sync_forwarded()
+        .iter()
+        .filter(|(to, subject)| to == pod && clasp_bus::is_state_reply_subject(subject))
+        .count()
+}
+
+/// Subscribe `pattern` on each of `pods` and wait until the bus has their
+/// interest.
+async fn subscribed_on(cluster: &Cluster, pods: &[&str], pattern: &str) -> Vec<Clasp> {
+    let mut clients = Vec::new();
+    for pod in pods {
+        let (client, _) = subscribe_on(cluster, pod, pattern).await;
+        let ready = wait_for(
+            || async { cluster.broker.interest_count(pod) > 0 },
+            DEFAULT_CHECK_INTERVAL,
+            DEADLINE,
+        )
+        .await;
+        assert!(ready, "no bus interest on {pod}");
+        clients.push(client);
+    }
+    clients
+}
+
+/// Put a SET for `address` on the bus as if pod `origin` had minted it.
+fn inject_set(cluster: &Cluster, origin: &str, address: &str, value: i64, revision: u64) {
+    let frame = codec::encode(&Message::Set(SetMessage {
+        address: address.to_string(),
+        value: Value::Int(value),
+        revision: Some(revision),
+        lock: false,
+        unlock: false,
+        ttl: None,
+    }))
+    .unwrap();
+    let subject = clasp_bus::publish_subject(
+        clasp_bus::DEFAULT_SUBJECT_ROOT,
+        &clasp_core::address::Address::parse(address).unwrap(),
+    );
+    cluster.broker.inject(origin, &subject, frame);
+}
+
+/// A value minted by a live pod is that pod's to answer: a pod that also
+/// holds it leaves it out, so the requester gets it once, not once per pod.
+#[tokio::test]
+async fn a_value_is_answered_by_its_live_minting_pod_alone() {
+    let cluster = Cluster::start(&["A", "B", "C"], Wiring::bus_only()).await;
+    let _on_c = subscribed_on(&cluster, &["C"], "/room/*").await;
+    let _writer = write_on(&cluster, "A", &[("/room/a", 1)]).await;
+    // C knows A is alive.
+    cluster
+        .broker
+        .inject("A", clasp_bus::POD_BEAT_SUBJECT, PodBeat::Alive.encode());
+    tokio::time::sleep(SETTLE).await;
+
+    let (_late, late) = subscribe_on(&cluster, "B", "/room/*").await;
+    assert!(late.wait_for_count(1, DEADLINE).await);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(replies_to(&cluster, "B"), 1, "only A answers");
+    assert_eq!(late.values(), vec![("/room/a".to_string(), Value::Int(1))]);
+}
+
+/// A value whose minting pod is gone is answered by every pod that holds
+/// it, and the requester delivers it once.
 #[tokio::test]
 async fn replies_from_several_pods_deliver_each_value_once() {
     let cluster = Cluster::start(&["A", "B", "C"], Wiring::bus_only()).await;
-    // C holds A's value because it was subscribed when A wrote it.
-    let (_on_c, on_c) = subscribe_on(&cluster, "C", "/room/*").await;
-    let ready = wait_for(
-        || async { cluster.broker.interest_count("C") > 0 },
-        DEFAULT_CHECK_INTERVAL,
-        DEADLINE,
-    )
-    .await;
-    assert!(ready);
-    let _writer = write_on(&cluster, "A", &[("/room/a", 1)]).await;
-    assert!(on_c.wait_for_count(1, DEADLINE).await);
+    let _held = subscribed_on(&cluster, &["A", "C"], "/room/*").await;
+    // Minted by a pod no one has heard from.
+    inject_set(&cluster, "Z", "/room/a", 1, 10);
+    tokio::time::sleep(SETTLE).await;
 
     let (_late, late) = subscribe_on(&cluster, "B", "/room/*").await;
     let answered = wait_for(
-        || async {
-            cluster
-                .broker
-                .state_sync_forwarded()
-                .iter()
-                .filter(|(to, subject)| to == "B" && clasp_bus::is_state_reply_subject(subject))
-                .count()
-                == 2
-        },
+        || async { replies_to(&cluster, "B") == 2 },
         DEFAULT_CHECK_INTERVAL,
         DEADLINE,
     )

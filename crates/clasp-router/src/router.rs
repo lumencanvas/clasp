@@ -1151,15 +1151,13 @@ impl Router {
                 //
                 // A mailbox subject carries a frame for one session and goes
                 // to that session only. It never reaches the address fan-out.
-                // State requests and replies are pod-to-pod traffic for
-                // late-joiner state (see `state_sync`).
+                // State requests, replies and pod beats are pod-to-pod
+                // traffic for late-joiner state (see `state_sync`).
                 let delivered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if clasp_bus::is_delivery_subject(&signal.subject) {
                         deliverer.deliver_direct(&signal, &presence)
-                    } else if clasp_bus::is_state_request_subject(&signal.subject) {
-                        crate::state_sync::respond(&signal, &state, &bus_interest)
-                    } else if clasp_bus::is_state_reply_subject(&signal.subject) {
-                        crate::state_sync::apply(&signal, &deliverer)
+                    } else if clasp_bus::is_state_sync_subject(&signal.subject) {
+                        crate::state_sync::inbound(&signal, &state, &bus_interest, &deliverer)
                     } else {
                         deliverer.deliver_inbound(&signal)
                     }
