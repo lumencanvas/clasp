@@ -181,12 +181,12 @@ async fn tofu_detects_key_change_and_accepts() {
     session.start().await.unwrap();
     session.enable_encryption().await.unwrap();
 
-    // First key from Bob — TOFU, trusted
+    // First key from Bob: TOFU, trusted
     let ann1 = ann_for("bob", now_ms());
     session.handle_peer_pubkey("bob", &ann1).await.unwrap();
     assert!(!changed.load(Ordering::SeqCst));
 
-    // Different key from Bob — should trigger change, accepted by callback
+    // Different key from Bob, should trigger change, accepted by callback
     let ann2 = ann_for("bob", now_ms());
     session.handle_peer_pubkey("bob", &ann2).await.unwrap();
     assert!(changed.load(Ordering::SeqCst));
@@ -196,16 +196,16 @@ async fn tofu_detects_key_change_and_accepts() {
 async fn tofu_rejects_key_change_without_callback() {
     let store = Arc::new(MemoryKeyStore::new());
 
-    // No onKeyChange callback — key changes should be rejected
+    // No onKeyChange callback, key changes should be rejected
     let mut session = E2ESession::new(test_config(store.clone()));
     session.start().await.unwrap();
     session.enable_encryption().await.unwrap();
 
-    // First key from Bob — TOFU, trusted
+    // First key from Bob: TOFU, trusted
     let ann1 = ann_for("bob", now_ms());
     session.handle_peer_pubkey("bob", &ann1).await.unwrap();
 
-    // Different key from Bob — should be rejected (no callback)
+    // Different key from Bob, should be rejected (no callback)
     let ann2 = ann_for("bob", now_ms());
     let result = session.handle_peer_pubkey("bob", &ann2).await;
     assert!(matches!(result, Err(CryptoError::TofuViolation(_))));

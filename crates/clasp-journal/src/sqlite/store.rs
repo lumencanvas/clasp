@@ -266,7 +266,7 @@ impl Store {
                         });
                     }
                 }
-                // If stored_hmac is None, entry was written without integrity — allow it.
+                // If stored_hmac is None, entry was written without integrity; allow it.
                 // Migration path: old entries written before HMAC was enabled have NULL hmac.
             }
             let _ = stored_hmac; // Suppress unused warning when integrity feature is off
