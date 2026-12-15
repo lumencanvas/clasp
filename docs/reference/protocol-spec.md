@@ -236,6 +236,13 @@ A value of `0` means "never expires" -- the param is exempt from TTL eviction. W
   if bit 4: [resume:u64]  (always last; see Event Replay)
 ```
 
+`max_rate` and `epsilon` thin the params and streams a subscriber gets; events, gestures and timelines are never thinned. They apply to each address separately.
+
+- `max_rate` (updates per second): an update that comes sooner than `1/max_rate` after the last one sent for its address is held, a newer one replaces it, and the held one is sent when the interval ends. The subscriber always ends on the latest value. 0 means no limit.
+- `epsilon`: a numeric value closer than `epsilon` to the last value sent for its address is not sent, and drops any held update. Values that are not numbers are always sent. 0 or less means no limit.
+
+When several of a session's subscriptions match an address, the loosest limit applies, and a subscription without one lifts both. Routers before 5.0 ignore both options.
+
 ### Bundle (0x30)
 
 ```

@@ -9,11 +9,13 @@
 use bytes::Bytes;
 use clasp_core::{codec, Message, SignalType};
 use std::sync::Arc;
+use std::time::Instant;
 use tracing::warn;
 
 use super::policy::{may_read, Admit, Policy, Rewrite, Visibility};
 use super::{raw, Deliverer};
 use crate::session::{Session, SessionId};
+use crate::throttle::{self, Verdict};
 
 /// Decides what each recipient of one message gets.
 pub(super) struct Judge<'p> {
@@ -179,8 +181,43 @@ fn send_each(policy: &Policy, message: &Message, frame: &Bytes, targets: &[Arc<S
     let mut queued = 0;
     for session in targets {
         if let Some(bytes) = frames.get(judge.admit(session, message)) {
+            if session.throttle.is_active() {
+                let value = throttle::numeric(message);
+                match session
+                    .throttle
+                    .admit(address, signal, value, &bytes, Instant::now())
+                {
+                    Verdict::Send => {}
+                    Verdict::Skip | Verdict::Hold(None) => continue,
+                    Verdict::Hold(Some(at)) => {
+                        send_when_due(session, address, at, signal, key.clone());
+                        continue;
+                    }
+                }
+            }
             queued += usize::from(raw::queue_tracked(session, bytes, signal, key.clone()));
         }
     }
     crate::telemetry::delivered("fanout", queued);
+}
+
+/// At `at`, send what the session's throttle still holds for `address`.
+fn send_when_due(
+    session: &Arc<Session>,
+    address: &str,
+    at: Instant,
+    signal: SignalType,
+    key: Option<Arc<str>>,
+) {
+    let session = Arc::downgrade(session);
+    let address: Arc<str> = Arc::from(address);
+    tokio::spawn(async move {
+        tokio::time::sleep_until(at.into()).await;
+        let Some(session) = session.upgrade() else {
+            return;
+        };
+        if let Some(frame) = session.throttle.due(&address, Instant::now()) {
+            raw::queue_tracked(&session, frame, signal, key);
+        }
+    });
 }

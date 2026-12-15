@@ -137,6 +137,8 @@ pub struct Session {
     /// Whether a SET or BUNDLE that succeeds is answered with an ACK: true
     /// unless the HELLO listed [`NO_ACK_FEATURE`].
     acks: bool,
+    /// The `max_rate` and `epsilon` of its subscriptions.
+    pub(crate) throttle: crate::throttle::SessionThrottle,
     /// Whether this session is a federation peer: it asked with the HELLO
     /// feature "federation" and, when authenticated, holds a `federation:`
     /// or `admin:` scope
@@ -222,6 +224,7 @@ impl Session {
             idle_probe: parking_lot::Mutex::new(None),
             resume: parking_lot::Mutex::new(Default::default()),
             acks,
+            throttle: Default::default(),
             #[cfg(feature = "federation")]
             federation_peer: is_federation_peer,
             #[cfg(feature = "federation")]
@@ -372,6 +375,7 @@ impl Session {
 
     /// Remove a subscription
     pub fn remove_subscription(&self, id: u32) -> bool {
+        self.throttle.untrack(id);
         self.subscriptions.write().remove(&id)
     }
 

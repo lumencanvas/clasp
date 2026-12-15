@@ -315,6 +315,18 @@ impl SubscriptionManager {
             .collect()
     }
 
+    /// A session's subscriptions.
+    pub(crate) fn of_session(&self, session_id: &SessionId) -> Vec<Subscription> {
+        let inner = self.inner.read();
+        inner
+            .by_session
+            .get(session_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| inner.subscriptions.get(&(session_id.clone(), *id)).cloned())
+            .collect()
+    }
+
     /// Find all sessions subscribed to an address
     pub fn find_subscribers(
         &self,

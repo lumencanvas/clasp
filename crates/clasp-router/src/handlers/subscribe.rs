@@ -111,8 +111,14 @@ pub(crate) async fn handle_subscribe(
                 }
             };
 
+            let limited = crate::throttle::Limit::of(&subscription.options).is_some();
             ctx.subscriptions.add(subscription);
             session.add_subscription(sub.id);
+            if limited || session.throttle.is_active() {
+                session
+                    .throttle
+                    .sync(&ctx.subscriptions.of_session(&session.id));
+            }
             #[cfg(feature = "metrics")]
             metrics::gauge!("clasp_subscriptions_active").increment(1.0);
             debug!("Session {} subscribed to {}", session.id, sub.pattern);

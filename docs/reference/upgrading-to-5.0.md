@@ -76,6 +76,10 @@ Related fixes that may change what a callback sees:
 
 **Need do nothing** unless your code reads the ACK of a SET. A 5.0 client's HELLO lists the `noack` feature, so a 5.0 router no longer answers each SET or BUNDLE that succeeds with an ACK; a refused one still gets its ERROR. None of the 5.0 clients (Rust, JS, Python, `clasp-embedded`, Arduino) read those ACKs. Your own client gets ACKs as before unless its HELLO lists `noack`; set it if you ignore them, since the ACKs cost the router about a third of its CPU under a heavy write load.
 
+### `maxRate` and `epsilon` now work
+
+**Check** subscriptions that pass `maxRate` (JS, Python) or `max_rate` and `epsilon` (protocol): routers before 5.0 ignored them and sent every update, a 5.0 router honors them. With `maxRate: 30` a subscriber gets at most 30 updates a second for each address, and always the latest value last; with `epsilon` it skips numeric changes smaller than that. Only params and streams are thinned. If you passed them without meaning it, remove them. See the Subscribe section of the protocol spec.
+
 ### JS callback exceptions
 
 **Need do nothing.** An exception thrown in a JS subscription callback now goes to `onError` callbacks, and other subscriptions still get the value. Before, it stopped the handling of the whole message.
