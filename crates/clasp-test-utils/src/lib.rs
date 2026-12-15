@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
+mod proxy;
+pub use proxy::Proxy;
+
 /// Default test timeout
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 

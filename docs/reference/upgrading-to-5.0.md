@@ -78,7 +78,7 @@ Related fixes that may change what a callback sees:
 
 ### `maxRate` and `epsilon` now work
 
-**Check** subscriptions that pass `maxRate` (JS, Python) or `max_rate` and `epsilon` (protocol): routers before 5.0 ignored them and sent every update, a 5.0 router honors them. With `maxRate: 30` a subscriber gets at most 30 updates a second for each address, and always the latest value last; with `epsilon` it skips numeric changes smaller than that. Only params and streams are thinned. If you passed them without meaning it, remove them. See the Subscribe section of the protocol spec.
+**Check** subscriptions that pass `maxRate` (JS, Python), `SubscribeLimits` (Rust) or `max_rate` and `epsilon` (protocol): routers before 5.0 ignored them and sent every update, a 5.0 router honors them. With `maxRate: 30` a subscriber gets at most 30 updates a second for each address, and always the latest value last; with `epsilon` it skips numeric changes smaller than that. Only params and streams are thinned. If you passed them without meaning it, remove them. See the Subscribe section of the protocol spec.
 
 ### JS callback exceptions
 
@@ -181,6 +181,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `clasp-relay`: `TokenSigner::issue` and `AuthState::with_token_lifetime` take a `Duration`; `start_health_server` is `health_router`.
 - `RendezvousClient`: register and discover return an error on refusal; `with_token` for authenticated relays.
 - `Clasp::close()` now closes the socket (it left the session open before).
+- `clasp-client` adds `Clasp::subscribe_with(pattern, SubscribeLimits, callback)` for the `max_rate` and `epsilon` options (no change needed).
 - `SqliteJournal` is `Clone`; SQLite journal and registry work runs on the blocking pool (no API change).
 - `clasp-transport` and `clasp-bridge` use tokio-tungstenite 0.30 (was 0.21). `TransportError` converts from tungstenite 0.30's `Error`, so code that turned its own tungstenite 0.21 errors into a `TransportError` with `?` must move to 0.30 too.
 - A connection accepted by `WebSocketServer` has no reader task: its receiver reads the socket when you call `recv()`. Nothing changes for code that keeps calling `recv()`, which it already had to, since a full channel stopped the reader too.

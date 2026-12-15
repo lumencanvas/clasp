@@ -151,6 +151,22 @@ client.unsubscribe(id).await?;
 | `/sensors/*` | Any single level under `/sensors/` | `/sensors/humidity` |
 | `/sensors/**` | Any depth under `/sensors/` | `/sensors/room/1/temp` |
 
+### Limits
+
+`subscribe_with` asks the router to send a subscription fewer updates: at most `max_rate` a second for each address (the latest value is always sent last), and none for a numeric change smaller than `epsilon`. Only params and streams are thinned. The limits are sent again after a reconnect.
+
+```rust
+use clasp_client::SubscribeLimits;
+
+client
+    .subscribe_with(
+        "/mixer/*/level",
+        SubscribeLimits::max_rate(30).with_epsilon(0.01),
+        |value, address| println!("{} = {:?}", address, value),
+    )
+    .await?;
+```
+
 ### Resumable Subscriptions
 
 On a relay started with `--replay-pattern`, a resumable subscription gets the logged Events it missed while disconnected. The client keeps a cursor per subscription, drops repeats, and resubscribes with the cursor after a reconnect. The client reconnects only if `start_reconnect_loop()` is running (see [Reconnection](#reconnection-and-connection-lifecycle)); without it, save `client.cursor(id)` and pass it to `subscribe_resumable` on a new client. See [Event Replay](../core/replay.md).

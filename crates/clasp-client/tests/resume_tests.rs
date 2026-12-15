@@ -5,63 +5,11 @@
 use clasp_client::{Clasp, ClaspBuilder};
 use clasp_core::Value;
 use clasp_router::{EventLog, ReplayConfig, Router, RouterConfig};
-use clasp_test_utils::{find_available_port, wait_for, TestRouter, ValueCollector};
-use parking_lot::Mutex;
+use clasp_test_utils::{wait_for, Proxy, TestRouter, ValueCollector};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::{TcpListener, TcpStream};
-use tokio::task::JoinHandle;
 
 const WAIT: Duration = Duration::from_secs(10);
-
-/// A TCP forwarder in front of the router that can be cut and restored on
-/// the same port, so a client loses its connection without the router
-/// going away.
-struct Proxy {
-    port: u16,
-    target: u16,
-    tasks: Arc<Mutex<Vec<JoinHandle<()>>>>,
-}
-
-impl Proxy {
-    async fn start(target: u16) -> Self {
-        let proxy = Self {
-            port: find_available_port().await,
-            target,
-            tasks: Arc::new(Mutex::new(Vec::new())),
-        };
-        proxy.restore().await;
-        proxy
-    }
-
-    fn url(&self) -> String {
-        format!("ws://127.0.0.1:{}", self.port)
-    }
-
-    /// Close the listener and every forwarded connection.
-    fn cut(&self) {
-        for task in self.tasks.lock().drain(..) {
-            task.abort();
-        }
-    }
-
-    async fn restore(&self) {
-        let listener = TcpListener::bind(("127.0.0.1", self.port)).await.unwrap();
-        let target = self.target;
-        let tasks = Arc::clone(&self.tasks);
-        let accept = tokio::spawn(async move {
-            while let Ok((mut inbound, _)) = listener.accept().await {
-                let forward = tokio::spawn(async move {
-                    if let Ok(mut outbound) = TcpStream::connect(("127.0.0.1", target)).await {
-                        let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
-                    }
-                });
-                tasks.lock().push(forward);
-            }
-        });
-        self.tasks.lock().push(accept);
-    }
-}
 
 fn replay_router(patterns: &[&str]) -> (Arc<Router>, Arc<EventLog>) {
     let log = Arc::new(

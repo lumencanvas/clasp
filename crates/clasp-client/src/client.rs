@@ -5,7 +5,7 @@ use clasp_core::error::ErrorCode;
 use clasp_core::{
     codec, time::ClockSync, BundleMessage, ErrorMessage, GesturePhase, GetMessage, HelloMessage,
     Message, PublishMessage, SetMessage, SignalDefinition, SignalType, SubscribeMessage,
-    SubscribeOptions, TimelineData, UnsubscribeMessage, Value, PROTOCOL_VERSION,
+    TimelineData, UnsubscribeMessage, Value, PROTOCOL_VERSION,
 };
 use clasp_transport::{
     Transport, TransportEvent, TransportReceiver, TransportSender, WebSocketTransport,
@@ -31,6 +31,9 @@ use crate::p2p;
 #[cfg(feature = "p2p")]
 use clasp_core::{P2PConfig, P2P_SIGNAL_PREFIX};
 
+mod subscribe;
+pub use subscribe::SubscribeLimits;
+
 /// Subscription callback type
 pub type SubscriptionCallback = Box<dyn Fn(Value, &str) + Send + Sync>;
 
@@ -49,6 +52,8 @@ struct ClientSubscription {
     /// `Subscriptions::arrivals` when the subscription was made: it has been
     /// given every param that arrived after. `u64::MAX` until it is set.
     since: AtomicU64,
+    /// What it asked the router to thin, sent again on resubscribe.
+    limits: subscribe::SubscribeLimits,
 }
 
 impl ClientSubscription {
@@ -606,27 +611,29 @@ impl Clasp {
     /// Resubscribe to all existing subscriptions after reconnect
     async fn resubscribe_all(&self) -> Result<()> {
         // Collect subscription info first to avoid lifetime issues with DashMap
-        let subs: Vec<(u32, String, Option<u64>)> = self
+        let subs: Vec<(u32, String, Option<u64>, SubscribeLimits)> = self
             .subscriptions
             .map
             .iter()
             .map(|entry| {
                 let sub = entry.value();
-                (*entry.key(), sub.pattern.clone(), sub.resume_option())
+                (
+                    *entry.key(),
+                    sub.pattern.clone(),
+                    sub.resume_option(),
+                    sub.limits,
+                )
             })
             .collect();
 
-        for (id, pattern, resume) in subs {
+        for (id, pattern, resume, limits) in subs {
             // A resumable subscription asks for what it missed while the
             // connection was down.
             let msg = Message::Subscribe(SubscribeMessage {
                 id,
                 pattern: pattern.clone(),
                 types: vec![],
-                options: Some(SubscribeOptions {
-                    resume,
-                    ..Default::default()
-                }),
+                options: Some(limits.options(resume)),
             });
 
             self.send_message(&msg).await?;
@@ -675,62 +682,11 @@ impl Clasp {
         }
     }
 
-    /// Subscribe to an address pattern
-    pub async fn subscribe<F>(&self, pattern: &str, callback: F) -> Result<u32>
-    where
-        F: Fn(Value, &str) + Send + Sync + 'static,
-    {
-        self.add_subscription(pattern, None, Box::new(callback))
-            .await
-    }
-
-    /// Subscribe with a replay cursor, for at-least-once delivery of the
-    /// events the router logs.
-    ///
-    /// On a router that advertises the `resume` feature, events on logged
-    /// addresses come with a log sequence. The client keeps the highest one
-    /// as this subscription's cursor, sends it when it resubscribes after a
-    /// reconnect, and drops any event at or below it, so the callback sees
-    /// each logged event once even across disconnects.
-    ///
-    /// `after` is where to start: `None` starts from the present, `Some(0)`
-    /// replays everything the router still holds, and `Some(n)` replays the
-    /// events after `n` (a cursor saved from [`cursor`](Self::cursor) by an
-    /// earlier run). If the router no longer holds events that old, it sends
-    /// ERROR 410 (see [`last_error`](Self::last_error)) and replays what it
-    /// has. Events on addresses that are not logged, and every event on a
-    /// router without an event log, are delivered as with
-    /// [`subscribe`](Self::subscribe).
-    pub async fn subscribe_resumable<F>(
-        &self,
-        pattern: &str,
-        after: Option<u64>,
-        callback: F,
-    ) -> Result<u32>
-    where
-        F: Fn(Value, &str) + Send + Sync + 'static,
-    {
-        let cursor = AtomicU64::new(after.unwrap_or(CURSOR_UNKNOWN));
-        self.add_subscription(pattern, Some(cursor), Box::new(callback))
-            .await
-    }
-
-    /// The cursor of a resumable subscription: the log sequence of the last
-    /// event it was given, or the position the router reported when the
-    /// subscription caught up. `None` for a plain subscription, an unknown
-    /// id, or before the router has reported a position.
-    pub fn cursor(&self, id: u32) -> Option<u64> {
-        self.subscriptions
-            .map
-            .get(&id)?
-            .resume_option()
-            .filter(|c| *c != CURSOR_UNKNOWN)
-    }
-
     async fn add_subscription(
         &self,
         pattern: &str,
         cursor: Option<AtomicU64>,
+        limits: SubscribeLimits,
         callback: SubscriptionCallback,
     ) -> Result<u32> {
         let id = self.next_sub_id.fetch_add(1, Ordering::SeqCst);
@@ -742,6 +698,7 @@ impl Clasp {
                 callback,
                 cursor,
                 since: AtomicU64::new(u64::MAX),
+                limits,
             },
         );
 
@@ -749,24 +706,13 @@ impl Clasp {
             id,
             pattern: pattern.to_string(),
             types: vec![],
-            options: Some(SubscribeOptions {
-                resume,
-                ..Default::default()
-            }),
+            options: Some(limits.options(resume)),
         });
 
         self.send_message(&msg).await?;
 
         debug!("Subscribed to {} (id: {})", pattern, id);
         Ok(id)
-    }
-
-    /// Shorthand for subscribe
-    pub async fn on<F>(&self, pattern: &str, callback: F) -> Result<u32>
-    where
-        F: Fn(Value, &str) + Send + Sync + 'static,
-    {
-        self.subscribe(pattern, callback).await
     }
 
     /// Unsubscribe
@@ -1468,6 +1414,7 @@ mod tests {
                     }),
                     cursor: cursor.map(AtomicU64::new),
                     since: AtomicU64::new(u64::MAX),
+                    limits: SubscribeLimits::NONE,
                 },
             );
         }
