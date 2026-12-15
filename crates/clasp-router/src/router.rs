@@ -35,7 +35,9 @@ use clasp_core::{
 use clasp_journal::Journal;
 #[cfg(feature = "rules")]
 use clasp_rules::RulesEngine;
-use clasp_transport::{TransportEvent, TransportReceiver, TransportSender, TransportServer};
+#[cfg(test)]
+use clasp_transport::TransportEvent;
+use clasp_transport::{TransportReceiver, TransportSender, TransportServer};
 use dashmap::DashMap;
 use parking_lot::RwLock;
 use std::net::SocketAddr;
@@ -51,7 +53,6 @@ use clasp_transport::QuicTransport;
 use crate::{
     error::{Result, RouterError},
     gesture::GestureRegistry,
-    handlers,
     p2p::P2PCapabilities,
     presence::SessionPresence,
     session::{Session, SessionId},
@@ -1758,328 +1759,34 @@ impl Router {
     fn handle_connection(
         &self,
         sender: Arc<dyn TransportSender>,
-        mut receiver: impl TransportReceiver + 'static,
+        receiver: impl TransportReceiver + 'static,
         addr: SocketAddr,
         slot: connection_slots::ConnectionSlot,
     ) {
-        let sessions = Arc::clone(&self.sessions);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let state = Arc::clone(&self.state);
-        let config = self.config.clone();
-        let running = Arc::clone(&self.running);
-        let mut shutdown_rx = self.shutdown.subscribe();
-        let token_validator = self.token_validator.clone();
-        let security_mode = self.config.security_mode;
-        let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
-        let gesture_registry = self.gesture_registry.clone();
-        let write_validator = self.write_validator.clone();
-        let deliverer = self.deliverer();
-        let outbox = crate::delivery::Outbox::new(sender);
-        let transforms = self.transforms.clone();
-        let bus_interest = Arc::clone(&self.bus_interest);
-        let presence = Arc::clone(&self.presence);
-        let event_log = self.event_log.clone();
-        #[cfg(feature = "rules")]
-        let rules_engine = self.rules_engine.clone();
-
+        let conn = connection::Connection {
+            sessions: Arc::clone(&self.sessions),
+            subscriptions: Arc::clone(&self.subscriptions),
+            state: Arc::clone(&self.state),
+            config: self.config.clone(),
+            running: Arc::clone(&self.running),
+            shutdown_rx: self.shutdown.subscribe(),
+            token_validator: self.token_validator.clone(),
+            security_mode: self.config.security_mode,
+            p2p_capabilities: Arc::clone(&self.p2p_capabilities),
+            gesture_registry: self.gesture_registry.clone(),
+            write_validator: self.write_validator.clone(),
+            deliverer: self.deliverer(),
+            outbox: crate::delivery::Outbox::new(sender),
+            transforms: self.transforms.clone(),
+            bus_interest: Arc::clone(&self.bus_interest),
+            presence: Arc::clone(&self.presence),
+            event_log: self.event_log.clone(),
+            #[cfg(feature = "rules")]
+            rules_engine: self.rules_engine.clone(),
+        };
         let conn_span =
             tracing::info_span!("connection", session_id = tracing::field::Empty, remote = %addr);
-
-        tokio::spawn(
-            async move {
-                let _slot = slot;
-                let mut session: Option<Arc<Session>> = None;
-                let mut handshake_complete = false;
-
-                // Phase 1: Wait for Hello message with timeout
-                let handshake_result = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
-                    loop {
-                        match receiver.recv().await {
-                            Some(TransportEvent::Data(data)) => {
-                                // Decode and check if it's a Hello message
-                                match codec::decode(&data) {
-                                    Ok((msg, _)) => {
-                                        if matches!(msg, Message::Hello(_)) {
-                                            return Some(data);
-                                        } else {
-                                            // Non-Hello message before handshake
-                                            warn!(
-                                            "Received non-Hello message before handshake from {}",
-                                            addr
-                                        );
-                                            return None;
-                                        }
-                                    }
-                                    Err(e) => {
-                                        warn!("Decode error during handshake from {}: {}", addr, e);
-                                        return None;
-                                    }
-                                }
-                            }
-                            Some(TransportEvent::Disconnected { .. }) | None => {
-                                return None;
-                            }
-                            Some(TransportEvent::Error(e)) => {
-                                error!("Transport error during handshake from {}: {}", addr, e);
-                                return None;
-                            }
-                            _ => {}
-                        }
-                    }
-                })
-                .await;
-
-                // Check handshake result
-                let hello_data = match handshake_result {
-                    Ok(Some(data)) => data,
-                    Ok(None) => {
-                        info!("Handshake failed for {}", addr);
-                        return;
-                    }
-                    Err(_) => {
-                        warn!(
-                            "Handshake timeout for {} after {:?}",
-                            addr, HANDSHAKE_TIMEOUT
-                        );
-                        return;
-                    }
-                };
-
-                // Process the Hello message
-                if let Ok((msg, frame)) = codec::decode(&hello_data) {
-                    let ctx = handlers::HandlerContext {
-                        session: &session,
-                        outbox: &outbox,
-                        deliverer: &deliverer,
-                        sessions: &sessions,
-                        subscriptions: &subscriptions,
-                        state: &state,
-                        config: &config,
-                        security_mode,
-                        token_validator: &token_validator,
-                        p2p_capabilities: &p2p_capabilities,
-                        gesture_registry: &gesture_registry,
-                        write_validator: &write_validator,
-                        transforms: &transforms,
-                        bus_interest: &bus_interest,
-                        presence: &presence,
-                        event_log: &event_log,
-                        #[cfg(feature = "rules")]
-                        rules_engine: &rules_engine,
-                    };
-                    if let Some(response) = handlers::handle_message(&msg, &frame, &ctx).await {
-                        match response {
-                            handlers::MessageResult::NewSession(s) => {
-                                tracing::Span::current()
-                                    .record("session_id", tracing::field::display(&s.id));
-                                session = Some(s);
-                                handshake_complete = true;
-                            }
-                            handlers::MessageResult::Send(Message::Error(error)) => {
-                                crate::delivery::error_before_session(&outbox, error).await;
-                            }
-                            handlers::MessageResult::Send(other) => {
-                                warn!(
-                                    "Not sending {:?} to {}: no session yet",
-                                    other.type_code(),
-                                    addr
-                                );
-                            }
-                            handlers::MessageResult::Disconnect => {
-                                info!(
-                                    "Disconnecting client {} due to auth failure during handshake",
-                                    addr
-                                );
-                                return;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-
-                if !handshake_complete {
-                    debug!("Handshake incomplete for {}", addr);
-                    return;
-                }
-
-                // The session this connection owns for the rest of its life.
-                // Nothing replaces it after the handshake.
-                let Some(conn_session) = session.clone() else {
-                    return;
-                };
-
-                // A token with an expiry ends the session at that moment.
-                let token_expiry = crate::session::sleep_until_token_expiry(conn_session.token_expires_at());
-                tokio::pin!(token_expiry);
-
-                // Phase 2: Main message loop (after successful handshake)
-                let mut close_transport = false;
-                while *running.read() {
-                    let event = tokio::select! {
-                        _ = shutdown_rx.changed() => {
-                            info!("Closing connection {} due to router shutdown", addr);
-                            close_transport = true;
-                            break;
-                        }
-                        _ = &mut token_expiry => {
-                            info!("Closing connection {}: token expired", addr);
-                            send_close_error(&conn_session, 302, "Token has expired".to_string());
-                            close_transport = true;
-                            break;
-                        }
-                        _ = conn_session.evicted() => {
-                            // The idle sweep already tore the session down.
-                            // Stop here rather than keep serving a session the
-                            // router no longer routes to.
-                            info!("Closing connection {}: session evicted", addr);
-                            close_transport = true;
-                            break;
-                        }
-                        event = receiver.recv() => event,
-                    };
-                    match event {
-                        Some(TransportEvent::Data(data)) => {
-                            // Any message from the client is activity. Without
-                            // this only outbound sends counted, so a client
-                            // that publishes but is sent nothing looked idle.
-                            conn_session.touch();
-
-                            // Decode message
-                            match codec::decode(&data) {
-                                Ok((msg, frame)) => {
-                                    // Rate limit, a BUNDLE by the messages it
-                                    // carries. A flood gets one ERROR 429.
-                                    if let crate::RateAdmit::Refused { first } = conn_session
-                                        .take_rate(crate::rate_limit::cost_of(&msg))
-                                    {
-                                        if first {
-                                            debug!("Rate limit exceeded for session {}", conn_session.id);
-                                            let error = Message::Error(ErrorMessage {
-                                                code: 429,
-                                                message: format!(
-                                                    "Rate limit exceeded: {} operations per second",
-                                                    config.max_messages_per_second
-                                                ),
-                                                address: None,
-                                                correlation_id: None,
-                                            });
-                                            let _ = deliverer.reply(&conn_session, &error).await;
-                                        }
-                                        continue;
-                                    }
-                                    let ctx = handlers::HandlerContext {
-                                        session: &session,
-                                        outbox: &outbox,
-                                        deliverer: &deliverer,
-                                        sessions: &sessions,
-                                        subscriptions: &subscriptions,
-                                        state: &state,
-                                        config: &config,
-                                        security_mode,
-                                        token_validator: &token_validator,
-                                        p2p_capabilities: &p2p_capabilities,
-                                        gesture_registry: &gesture_registry,
-                                        write_validator: &write_validator,
-                                                        transforms: &transforms,
-                                        bus_interest: &bus_interest,
-                                        presence: &presence,
-                                        event_log: &event_log,
-                                        #[cfg(feature = "rules")]
-                                        rules_engine: &rules_engine,
-                                    };
-                                    if let Some(response) =
-                                        handlers::handle_message(&msg, &frame, &ctx).await
-                                    {
-                                        match response {
-                                            handlers::MessageResult::NewSession(s) => {
-                                                // Only the handshake creates a
-                                                // session; the HELLO handler
-                                                // rejects a repeat. If one is
-                                                // ever produced here, discard
-                                                // it instead of replacing the
-                                                // live session, which would
-                                                // orphan that session's state.
-                                                warn!(
-                                                    "Discarding unexpected new session {} on established connection {}",
-                                                    s.id, addr
-                                                );
-                                                sessions.remove(&s.id);
-                                            }
-                                            handlers::MessageResult::Send(reply) => {
-                                                if let Err(e) =
-                                                    deliverer.reply(&conn_session, &reply).await
-                                                {
-                                                    error!("Send error: {}", e);
-                                                    break;
-                                                }
-                                            }
-                                            handlers::MessageResult::Disconnect => {
-                                                info!(
-                                                    "Disconnecting client {} due to auth failure",
-                                                    addr
-                                                );
-                                                break;
-                                            }
-                                            handlers::MessageResult::None => {}
-                                        }
-                                    }
-                                }
-                                // Over the address limits (clasp_core::limits):
-                                // tell the client why, and keep the session.
-                                Err(clasp_core::Error::InvalidAddress(reason)) => {
-                                    debug!("Refused a message from {}: {}", addr, reason);
-                                    let error = Message::Error(ErrorMessage {
-                                        code: clasp_core::error::ErrorCode::InvalidAddress as u16,
-                                        message: reason,
-                                        address: None,
-                                        correlation_id: None,
-                                    });
-                                    let _ = deliverer.reply(&conn_session, &error).await;
-                                }
-                                Err(e) => {
-                                    warn!("Decode error from {}: {}", addr, e);
-                                }
-                            }
-                        }
-                        Some(TransportEvent::Disconnected { reason }) => {
-                            info!("Client {} disconnected: {:?}", addr, reason);
-                            break;
-                        }
-                        Some(TransportEvent::Error(e)) => {
-                            error!("Transport error from {}: {}", addr, e);
-                            break;
-                        }
-                        None => {
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-
-                // On a router-initiated close (shutdown or eviction), close the
-                // transport cleanly so the client observes a close rather than
-                // a dropped socket. The write-drain loop flushes any queued
-                // frames as the sender drops.
-                if close_transport {
-                    let _ = outbox.close().await;
-                }
-
-                // Cleanup session. A no-op if the idle sweep got here first.
-                info!("Removing session {}", conn_session.id);
-                teardown_session(
-                    &conn_session.id,
-                    &sessions,
-                    &subscriptions,
-                    &bus_interest,
-                    &p2p_capabilities,
-                    &presence,
-                )
-                .await;
-                #[cfg(feature = "metrics")]
-                metrics::gauge!("clasp_sessions_active").decrement(1.0);
-            }
-            .instrument(conn_span),
-        );
+        tokio::spawn(conn.run(receiver, addr, slot).instrument(conn_span));
     }
 
     /// Stop the router.
@@ -2482,6 +2189,7 @@ pub(crate) fn federation_pattern_covered_by(request: &str, declared: &str) -> bo
         || clasp_core::address::Pattern::compile(declared).is_ok_and(|ns| ns.covers(request))
 }
 
+mod connection;
 mod connection_slots;
 mod idle_sweep;
 use idle_sweep::evict_idle_sessions;

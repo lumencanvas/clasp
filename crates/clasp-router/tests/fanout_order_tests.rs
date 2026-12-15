@@ -32,9 +32,15 @@ async fn events_reach_many_subscribers_in_the_order_they_were_sent() {
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
 
+    // Bursts of 100 with a pause between them: enough to reorder messages
+    // that are fanned out concurrently, but within what each subscriber's
+    // queue holds, since a full queue drops events by design.
     let publisher = Clasp::connect_to(&router.url()).await.unwrap();
     for i in 0..EVENTS {
         publisher.emit("/order/e", Value::Int(i)).await.unwrap();
+        if i % 100 == 99 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     let start = Instant::now();
