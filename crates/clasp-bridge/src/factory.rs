@@ -8,6 +8,8 @@ use crate::{Bridge, BridgeError, Result};
 
 #[cfg(feature = "artnet")]
 use crate::{ArtNetBridge, ArtNetBridgeConfig};
+
+mod addressing;
 #[cfg(feature = "dmx")]
 use crate::{DmxBridge, DmxBridgeConfig, DmxInterfaceType};
 #[cfg(feature = "http")]
@@ -87,7 +89,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
                 } else {
                     None
                 },
-                namespace: "/osc".to_string(),
+                namespace: addressing::namespace(options, "/osc")?,
             };
             Box::new(OscBridge::new(config))
         }
@@ -105,7 +107,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
                 } else {
                     None
                 },
-                namespace: "/midi".to_string(),
+                namespace: addressing::namespace(options, "/midi")?,
                 device_name: "default".to_string(),
             };
             Box::new(MidiBridge::new(config))
@@ -113,10 +115,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
 
         #[cfg(feature = "artnet")]
         "artnet" => {
-            let universes = options
-                .u16("universe")?
-                .map(|u| vec![u])
-                .unwrap_or_default();
+            let universes = addressing::artnet_universes(options)?;
 
             let config = ArtNetBridgeConfig {
                 bind_addr: source_addr.clone(),
@@ -126,7 +125,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
                     None
                 },
                 universes,
-                namespace: "/artnet".to_string(),
+                namespace: addressing::namespace(options, "/artnet")?,
             };
             Box::new(ArtNetBridge::new(config))
         }
@@ -149,7 +148,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
                 port: Some(source_addr.clone()),
                 interface_type,
                 universe,
-                namespace: "/dmx".to_string(),
+                namespace: addressing::namespace(options, "/dmx")?,
                 refresh_rate,
             };
             Box::new(DmxBridge::new(config))
@@ -186,7 +185,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
                 auto_reconnect: true,
                 reconnect_delay_secs: 5,
                 headers: std::collections::HashMap::new(),
-                namespace: "/ws".to_string(),
+                namespace: addressing::namespace(options, "/ws")?,
             };
             Box::new(WebSocketBridge::new(config))
         }
@@ -211,7 +210,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
                 allow_unauthenticated,
                 base_path,
                 timeout_secs: 30,
-                namespace: "/http".to_string(),
+                namespace: addressing::namespace(options, "/http")?,
                 poll_interval_ms: 0,
                 poll_endpoints: vec![],
             };
@@ -234,7 +233,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
                 events,
                 auth,
                 reconnect: true,
-                namespace: "/socketio".to_string(),
+                namespace: addressing::namespace(options, "/socketio")?,
             };
             Box::new(SocketIOBridge::new(config))
         }
@@ -273,7 +272,7 @@ pub fn create_bridge(spec: BridgeSpec) -> Result<Box<dyn Bridge>> {
                 },
                 multicast,
                 unicast_destinations,
-                namespace: "/sacn".to_string(),
+                namespace: addressing::namespace(options, "/sacn")?,
                 preview: false,
                 sync_address: 0,
             };
@@ -564,7 +563,7 @@ fn mqtt_config(id: &str, source_addr: &str, options: Options) -> Result<MqttBrid
             .filter(|k| *k > 0)
             .map(|k| k.min(u16::MAX as u64) as u16)
             .unwrap_or(60),
-        namespace: "/mqtt".to_string(),
+        namespace: addressing::namespace(options, "/mqtt")?,
     })
 }
 

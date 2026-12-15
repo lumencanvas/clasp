@@ -6,6 +6,8 @@ import {
   sacnBridgeSpec,
   artnetAddr,
   midiInput,
+  withNamespace,
+  socketIoBridgeConfig,
 } from '../../electron/ipc/protocols.js';
 
 describe('assertProtocolBuilt', () => {
@@ -111,5 +113,23 @@ describe('midiInput', () => {
     expect(midiInput({ inputPort: 'nanoKONTROL2' })).toBe('nanoKONTROL2');
     expect(midiInput({ device: 'Old Device' })).toBe('Old Device');
     expect(midiInput({ inputPort: '' })).toBe('default');
+  });
+});
+
+describe('withNamespace', () => {
+  it('adds the form namespace when there is one', () => {
+    expect(withNamespace({ universe: 1 }, { namespace: ' lights ' })).toEqual({
+      universe: 1,
+      namespace: 'lights',
+    });
+    expect(withNamespace({ universe: 1 }, { namespace: '' })).toEqual({ universe: 1 });
+    expect(withNamespace({}, {})).toEqual({});
+  });
+});
+
+describe('socketIoBridgeConfig', () => {
+  it('sends the form namespace as the Socket.IO namespace', () => {
+    expect(socketIoBridgeConfig({ namespace: '/chat' })).toEqual({ sio_namespace: '/chat' });
+    expect(socketIoBridgeConfig({})).toEqual({});
   });
 });

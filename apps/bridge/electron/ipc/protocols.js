@@ -86,6 +86,23 @@ function artnetAddr(config) {
   return hostPort(config.host || '0.0.0.0', config.port || 6454);
 }
 
+/**
+ * `bridgeConfig` plus the CLASP namespace from the app's form (its
+ * advanced Namespace field), when it has one. The service adds a missing
+ * leading slash and refuses wildcards. Not for Socket.IO, whose form field
+ * is the Socket.IO namespace (`socketIoBridgeConfig`).
+ */
+function withNamespace(bridgeConfig, config) {
+  const namespace = String(config.namespace || '').trim();
+  return namespace ? { ...bridgeConfig, namespace } : bridgeConfig;
+}
+
+/** The create_bridge config for a Socket.IO connection from the app's form. */
+function socketIoBridgeConfig(config) {
+  const namespace = String(config.namespace || '').trim();
+  return namespace ? { sio_namespace: namespace } : {};
+}
+
 /** The MIDI input port the form picked, or the older `device`, or default. */
 function midiInput(config) {
   return config.inputPort || config.device || 'default';
@@ -98,4 +115,6 @@ module.exports = {
   sacnBridgeSpec,
   artnetAddr,
   midiInput,
+  withNamespace,
+  socketIoBridgeConfig,
 };

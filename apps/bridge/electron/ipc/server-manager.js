@@ -17,6 +17,8 @@ const {
   sacnBridgeSpec,
   artnetAddr,
   midiInput,
+  withNamespace,
+  socketIoBridgeConfig,
 } = require('./protocols');
 
 function createServerStats() {
@@ -214,6 +216,7 @@ async function startOscServer(config) {
     source_addr: addr,
     target: 'clasp',
     target_addr: 'internal',
+    config: withNamespace({}, config),
   });
 
   return createBridgeServer(config, `OSC listening on ${addr}`, config.port || 9000);
@@ -230,7 +233,7 @@ async function startMqttServer(config) {
     source_addr: addr,
     target: 'clasp',
     target_addr: 'internal',
-    config: mqttBridgeConfig(config),
+    config: withNamespace(mqttBridgeConfig(config), config),
   });
 
   return createBridgeServer(config, `MQTT connecting to ${addr}`, config.port || 1883);
@@ -247,7 +250,7 @@ async function startWebSocketServer(config) {
     source_addr: addr,
     target: 'clasp',
     target_addr: 'internal',
-    config: { mode: config.mode || 'server' },
+    config: withNamespace({ mode: config.mode || 'server' }, config),
   });
 
   return createBridgeServer(
@@ -270,7 +273,7 @@ async function startHttpServer(config) {
     source_addr: addr,
     target: 'clasp',
     target_addr: 'internal',
-    config: {
+    config: withNamespace({
       base_path: config.basePath || '/api',
       cors: config.cors !== false,
       cors_origins: String(config.corsOrigins || '')
@@ -278,7 +281,7 @@ async function startHttpServer(config) {
         .map((o) => o.trim())
         .filter(Boolean),
       ...(config.authToken ? { token: config.authToken } : {}),
-    },
+    }, config),
   });
 
   return createBridgeServer(
@@ -299,10 +302,10 @@ async function startArtNetServer(config) {
     source_addr: addr,
     target: 'clasp',
     target_addr: 'internal',
-    config: {
+    config: withNamespace({
       subnet: config.subnet || 0,
       universe: config.universe || 0,
-    },
+    }, config),
   });
 
   return createBridgeServer(
@@ -323,7 +326,7 @@ async function startSacnServer(config) {
     source_addr: spec.source_addr,
     target: 'clasp',
     target_addr: 'internal',
-    config: spec.config,
+    config: withNamespace(spec.config, config),
   });
 
   const list = spec.config.universes.join(', ');
@@ -341,7 +344,7 @@ async function startDmxServer(config) {
     source_addr: serialPort,
     target: 'clasp',
     target_addr: 'internal',
-    config: dmxBridgeConfig(config),
+    config: withNamespace(dmxBridgeConfig(config), config),
   });
 
   return createBridgeServer(
@@ -362,7 +365,7 @@ async function startMidiServer(config) {
     source_addr: input,
     target: 'clasp',
     target_addr: 'internal',
-    config: { channel: config.channel || 0 },
+    config: withNamespace({ channel: config.channel || 0 }, config),
   });
 
   return createBridgeServer(config, `MIDI ${input}`, null);
@@ -379,6 +382,7 @@ async function startSocketIoServer(config) {
     source_addr: addr,
     target: 'clasp',
     target_addr: 'internal',
+    config: socketIoBridgeConfig(config),
   });
 
   return createBridgeServer(
