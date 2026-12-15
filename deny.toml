@@ -3,8 +3,9 @@
 # The relay's own workspace uses this file too:
 #   (cd deploy/relay && cargo deny --config ../../deny.toml check licenses bans sources)
 
+# Every feature, so optional backends (NATS, Redis, DefraDB) are checked too.
 [graph]
-all-features = false
+all-features = true
 
 [licenses]
 # Permissive licenses, plus MPL-2.0: its copyleft applies to changed files
@@ -13,6 +14,8 @@ all-features = false
 allow = [
     "MIT",
     "MIT-0",
+    # Boost: permissive (xxhash-rust, via redis for clasp-presence).
+    "BSL-1.0",
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
