@@ -172,15 +172,16 @@ impl Bridge for SocketIOBridge {
             return Err(BridgeError::Other("Bridge already running".to_string()));
         }
 
-        let url = format!("{}{}", self.sio_config.url, self.sio_config.sio_namespace);
         let namespace = self.sio_config.namespace.clone();
         let events = self.sio_config.events.clone();
 
         let (tx, rx) = mpsc::channel(100);
         let running = self.running.clone();
 
-        // Build client
-        let mut builder = ClientBuilder::new(&url);
+        // Build client. The URL's path is the Engine.IO path, so the
+        // Socket.IO namespace goes in its own setting.
+        let mut builder = ClientBuilder::new(self.sio_config.url.as_str())
+            .namespace(self.sio_config.sio_namespace.as_str());
 
         // Add auth if present
         if let Some(auth) = &self.sio_config.auth {
@@ -342,5 +343,33 @@ mod tests {
         let back = SocketIOBridge::value_to_json(&value);
 
         assert_eq!(json, back);
+    }
+
+    /// The Socket.IO namespace is not part of the URL: rust_socketio takes
+    /// the URL path as the Engine.IO path, so `/chat` there asked for
+    /// `/chat?EIO=4` and got a 404.
+    #[tokio::test]
+    async fn a_namespace_leaves_the_engine_io_path_alone() {
+        use tokio::io::AsyncReadExt;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let mut bridge = SocketIOBridge::new(SocketIOBridgeConfig {
+            url,
+            sio_namespace: "/chat".to_string(),
+            reconnect: false,
+            ..Default::default()
+        });
+        let start = tokio::spawn(async move { bridge.start().await.map(|_| ()) });
+        let (mut conn, _) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), server.accept())
+                .await
+                .expect("the bridge never connected")
+                .unwrap();
+        let mut request = vec![0u8; 512];
+        let n = conn.read(&mut request).await.unwrap();
+        let line = String::from_utf8_lossy(&request[..n]);
+        let line = line.lines().next().unwrap_or_default();
+        assert!(line.starts_with("GET /socket.io/?"), "{line}");
+        start.abort();
     }
 }
