@@ -226,6 +226,7 @@ Behavior changes to put in the release notes:
 - An address or pattern with an empty segment in the middle (`/a//b`) is refused at decode with ERROR 200 (audit 2026-12-15, A9), as `Address::parse` and the spec already required. Before, the router stored it but the bus publish and bus interest skipped it, so in a cluster it stayed on one pod. MQTT topics with an empty level are refused the same way.
 - Capability tokens (audit 2026-12-15, A7 and A8): a parent scope with the pattern `**` (no leading `/`, so it grants nothing on a router) no longer covers every child pattern; `clasp cap create` and `delegate` refuse scopes with a CLASP action and a pattern a router refuses (new `clasp_caps::check_scope`, `CapError::InvalidScope`); custom actions still pass.
 - Relay auth: a username that differs from a registered one only in case (`Alice` next to `alice`) is refused with 409 (audit 2026-12-15, A10). Accounts that already exist are kept; login stays exact.
+- Federation RequestSync answers with one snapshot holding each matching param once (audit 2026-12-15, A11). Before, each requested pattern got its own snapshot, so overlapping patterns resent the same params, up to once per pattern (1000).
 
 Also:
 

@@ -266,17 +266,22 @@ async fn handle_request_sync(
         }
     }
 
-    for pattern in &fed_msg.patterns {
-        let mut snapshot = ctx.state.snapshot(pattern);
-
-        if let Some(since) = fed_msg.since_revision {
-            snapshot.params.retain(|p| p.revision > since);
+    // Each param once, however many of the patterns cover it, and each
+    // pattern looked up once.
+    let mut patterns: Vec<&String> = fed_msg.patterns.iter().collect();
+    patterns.sort_unstable();
+    patterns.dedup();
+    let mut seen = std::collections::HashSet::new();
+    let mut params = Vec::new();
+    for pattern in patterns {
+        for param in ctx.state.snapshot(pattern).params {
+            let newer = fed_msg.since_revision.is_none_or(|since| param.revision > since);
+            if newer && seen.insert(param.address.clone()) {
+                params.push(param);
+            }
         }
-
-        ctx.deliverer
-            .send_snapshot(session, snapshot.params, true)
-            .await;
     }
+    ctx.deliverer.send_snapshot(session, params, true).await;
 
     let complete = Message::FederationSync(clasp_core::FederationSyncMessage {
         op: clasp_core::FederationOp::SyncComplete,
