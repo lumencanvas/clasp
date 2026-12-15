@@ -5,7 +5,7 @@
 
 use clasp_core::security::{Scope, TokenInfo, TokenValidator, ValidationResult};
 use std::collections::HashMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::CapError;
 use crate::token::{scope_within, CapabilityToken, TOKEN_PREFIX};
@@ -165,7 +165,7 @@ impl TokenValidator for CapabilityValidator {
                     .filter_map(|s| Scope::parse(s).ok())
                     .collect();
 
-                let expires_at = Some(UNIX_EPOCH + Duration::from_secs(expires_at));
+                let expires_at = Some(clasp_core::security::from_unix_timestamp(expires_at));
 
                 let mut metadata = HashMap::new();
                 metadata.insert(
@@ -246,6 +246,19 @@ mod tests {
                 assert!(!info.scopes.is_empty());
                 assert!(info.has_scope(Action::Admin, "/anything"));
             }
+            other => panic!("expected Valid, got {:?}", other),
+        }
+    }
+
+    /// The largest expiry a token can carry. Converting it panicked.
+    #[test]
+    fn a_token_that_never_expires_validates() {
+        let validator = make_validator();
+        let token =
+            CapabilityToken::create_root(&root_key(), vec!["read:/**".to_string()], u64::MAX, None)
+                .unwrap();
+        match validator.validate(&token.encode().unwrap()) {
+            ValidationResult::Valid(info) => assert!(info.expires_at.is_some()),
             other => panic!("expected Valid, got {:?}", other),
         }
     }

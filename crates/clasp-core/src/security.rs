@@ -730,9 +730,12 @@ pub fn to_unix_timestamp(time: SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
-/// Parse a Unix timestamp to SystemTime
+/// Parse a Unix timestamp to SystemTime. Timestamps past the year 9999
+/// (a token's "never") become 9999-12-31, which every platform can hold;
+/// adding a larger one to the epoch panicked.
 pub fn from_unix_timestamp(ts: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(ts)
+    const YEAR_9999_END: u64 = 253_402_300_799;
+    UNIX_EPOCH + Duration::from_secs(ts.min(YEAR_9999_END))
 }
 
 #[cfg(test)]

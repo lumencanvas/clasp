@@ -99,7 +99,7 @@ impl TokenRecord {
         }
 
         if let Some(expires_at) = self.expires_at {
-            info = info.with_expires_at(UNIX_EPOCH + Duration::from_secs(expires_at));
+            info = info.with_expires_at(clasp_core::security::from_unix_timestamp(expires_at));
         }
 
         Ok(info)
@@ -251,9 +251,9 @@ pub fn create_token(
 
 /// Format a Unix timestamp as a human-readable string
 pub fn format_timestamp(ts: u64) -> String {
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::SystemTime;
 
-    let time = UNIX_EPOCH + Duration::from_secs(ts);
+    let time = clasp_core::security::from_unix_timestamp(ts);
     let now = SystemTime::now();
 
     match time.duration_since(now) {
