@@ -475,6 +475,16 @@ impl OscServerAdapter {
             {
                 bus.publish(&clasp_address, bytes).await;
             }
+            #[cfg(feature = "rules")]
+            self.deliverer
+                .trigger_rules(
+                    &clasp_address,
+                    &set_msg.value,
+                    clasp_core::SignalType::Param,
+                    sender,
+                    self.bus.as_deref(),
+                )
+                .await;
         }
     }
 

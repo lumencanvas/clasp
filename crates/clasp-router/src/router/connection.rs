@@ -16,9 +16,6 @@ use dashmap::DashMap;
 use parking_lot::RwLock;
 use tracing::{debug, error, info, warn};
 
-#[cfg(feature = "rules")]
-use clasp_rules::RulesEngine;
-
 use super::{connection_slots, send_close_error, teardown_session, HANDSHAKE_TIMEOUT};
 use crate::delivery::{Deliverer, Outbox};
 use crate::event_log::EventLog;
@@ -47,8 +44,6 @@ pub(super) struct Connection {
     pub(super) bus_interest: Arc<crate::bus_interest::BusInterest>,
     pub(super) presence: Arc<crate::presence::SessionPresence>,
     pub(super) event_log: Option<Arc<EventLog>>,
-    #[cfg(feature = "rules")]
-    pub(super) rules_engine: Option<Arc<parking_lot::Mutex<RulesEngine>>>,
 }
 
 /// Whether the loop goes on after a message.
@@ -76,8 +71,6 @@ impl Connection {
             bus_interest: &self.bus_interest,
             presence: &self.presence,
             event_log: &self.event_log,
-            #[cfg(feature = "rules")]
-            rules_engine: &self.rules_engine,
         }
     }
 

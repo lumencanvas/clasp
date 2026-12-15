@@ -114,23 +114,15 @@ pub(super) async fn applied(
     }
 
     #[cfg(feature = "rules")]
-    if let Some(ref engine) = ctx.rules_engine {
-        let actions = engine.lock().evaluate(
+    ctx.deliverer
+        .trigger_rules(
             &set.address,
             &set.value,
             SignalType::Param,
-            Some(session.id.as_str()),
-            |addr| ctx.state.get(addr),
-        );
-        if !actions.is_empty() {
-            crate::router::execute_rule_actions_across_pods(
-                actions,
-                ctx.deliverer,
-                ctx.bus_interest,
-            )
-            .await;
-        }
-    }
+            &session.id,
+            Some(ctx.bus_interest),
+        )
+        .await;
     #[cfg(not(feature = "rules"))]
     let _ = session;
 }

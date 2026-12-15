@@ -2,12 +2,54 @@
 //! other SET or PUBLISH.
 
 use bytes::Bytes;
-use clasp_core::{codec, Message, PublishMessage, SetMessage, Value};
+use clasp_core::{codec, Message, PublishMessage, SetMessage, SignalType, Value};
+use parking_lot::Mutex;
+use std::sync::Arc;
 use tracing::{debug, warn};
 
 use super::Deliverer;
+use crate::bus_interest::BusInterest;
 
 impl Deliverer {
+    /// Run `engine`'s rules for the writes this deliverer applies for
+    /// clients: CLASP, MQTT and OSC alike.
+    pub(crate) fn with_rules(
+        mut self,
+        engine: Option<Arc<Mutex<clasp_rules::RulesEngine>>>,
+    ) -> Self {
+        self.rules = engine;
+        self
+    }
+
+    /// Run the rules a write from session `origin` triggers: apply their
+    /// actions here, and send what they write to other pods over `bus`, as
+    /// the write itself was.
+    pub(crate) async fn trigger_rules(
+        &self,
+        address: &str,
+        value: &Value,
+        signal: SignalType,
+        origin: &str,
+        bus: Option<&BusInterest>,
+    ) {
+        let Some(engine) = &self.rules else {
+            return;
+        };
+        let state = self.policy.state();
+        let actions = engine
+            .lock()
+            .evaluate(address, value, signal, Some(origin), |addr| state.get(addr));
+        if actions.is_empty() {
+            return;
+        }
+        let frames = self.apply_rule_actions(actions);
+        if let Some(bus) = bus.filter(|bus| bus.is_active()) {
+            for (address, frame) in frames {
+                bus.publish(&address, frame).await;
+            }
+        }
+    }
+
     /// Apply rule actions on this pod and deliver what they write to its
     /// subscribers. Returns each frame delivered, with its address, so a
     /// caller can send it to other pods. Actions carry an origin like

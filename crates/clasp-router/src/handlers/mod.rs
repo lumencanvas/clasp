@@ -14,8 +14,6 @@ pub mod set;
 pub mod subscribe;
 
 use clasp_core::{Frame, Message, SecurityMode, TokenValidator};
-#[cfg(feature = "rules")]
-use clasp_rules::RulesEngine;
 use dashmap::DashMap;
 use std::sync::Arc;
 use tracing::Instrument;
@@ -65,8 +63,6 @@ pub(crate) struct HandlerContext<'a> {
     pub bus_interest: &'a Arc<crate::bus_interest::BusInterest>,
     pub presence: &'a Arc<crate::presence::SessionPresence>,
     pub event_log: &'a Option<Arc<EventLog>>,
-    #[cfg(feature = "rules")]
-    pub rules_engine: &'a Option<Arc<parking_lot::Mutex<RulesEngine>>>,
 }
 
 /// Return a short uppercase label for a [`Message`] variant.

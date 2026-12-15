@@ -104,6 +104,7 @@ Related fixes that may change what a callback sees:
 - A token the router cannot check right now (an entity token while the registry store cannot be read) gets ERROR 503 instead of 300 at HELLO, and an MQTT CONNECT gets "server unavailable". Clients retry a 503; the 5.0 JS client stops reconnecting on 300. A session whose token cannot be rechecked keeps it until a later pass can.
 - A SET inside a BUNDLE that the store refuses (a lock, a revision mismatch, a full store) gets the same ERROR as a SET on its own, with its address; before, nothing was sent. The rest of the bundle still applies, and a client that wants ACKs still gets the bundle's ACK after it.
 - Rules (`--rules`, OnChange and OnEvent) now fire for the SETs and PUBLISHes inside a BUNDLE, and a bundled PUBLISH is journaled, as when they are sent on their own; before, a bundle triggered no rule.
+- Rules now fire for MQTT PUBLISHes and OSC messages too (as the param writes they become), and their actions reach other pods; before, only CLASP clients' writes triggered rules.
 - The `writer` of a param (a session id) is only sent to the session that wrote it.
 - A session idle for `--session-timeout` gets a ping and is closed with ERROR 502 if it does not answer. WebSocket stacks answer on their own, so 4.5 clients stay connected.
 
@@ -230,7 +231,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 **Should check** if your NATS server has per-subject permissions: allow publish and subscribe on `clasp-state.>`, or late-joiner state sync is off (the cluster still works as in 4.5). The shipped `nats-cluster.conf` allows it. `--nats-url` accepts a comma-separated list, and the relay retries the connection for 60 s at startup.
 
-MQTT and OSC writes and the rules they trigger now reach other pods (they were pod-local).
+MQTT and OSC writes now reach other pods (they were pod-local), and so do the actions of the rules they trigger.
 
 **Should check** if a cluster runs `--auth-port` without `--token-signing-key`: the relay now logs a warning at startup. Tokens from the auth endpoints are known only to the pod that issued them, so a client that reconnects to another pod is refused with ERROR 300, and the 5.0 JS client stops reconnecting on that. Give every pod the same `--token-signing-key` (see [CPSK tokens are per pod](../deployment/cluster.md)).
 

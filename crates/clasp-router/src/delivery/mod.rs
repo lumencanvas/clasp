@@ -62,6 +62,9 @@ pub struct Deliverer {
     /// Subscriptions one session may hold (0 = unlimited): the router's
     /// `max_subscriptions_per_session`, for CLASP and MQTT sessions alike.
     max_subscriptions: usize,
+    /// The router's rules, run for a write from any protocol.
+    #[cfg(feature = "rules")]
+    rules: Option<Arc<parking_lot::Mutex<clasp_rules::RulesEngine>>>,
 }
 
 impl Deliverer {
@@ -77,6 +80,8 @@ impl Deliverer {
             policy: policy::Policy::new(filter, state),
             rate_limit: crate::RateLimit::OFF,
             max_subscriptions: DEFAULT_MAX_SUBSCRIPTIONS,
+            #[cfg(feature = "rules")]
+            rules: None,
         }
     }
 

@@ -163,28 +163,15 @@ pub(super) async fn deliver(
     );
 
     #[cfg(feature = "rules")]
-    if let Some(ref engine) = ctx.rules_engine {
-        let pub_value = pub_msg
-            .value
-            .as_ref()
-            .cloned()
-            .unwrap_or(clasp_core::Value::Null);
-        let actions = engine.lock().evaluate(
+    ctx.deliverer
+        .trigger_rules(
             &pub_msg.address,
-            &pub_value,
+            pub_msg.value.as_ref().unwrap_or(&clasp_core::Value::Null),
             signal_type.unwrap_or(SignalType::Event),
-            Some(session.id.as_str()),
-            |addr| ctx.state.get(addr),
-        );
-        if !actions.is_empty() {
-            crate::router::execute_rule_actions_across_pods(
-                actions,
-                ctx.deliverer,
-                ctx.bus_interest,
-            )
-            .await;
-        }
-    }
+            &session.id,
+            Some(ctx.bus_interest),
+        )
+        .await;
     #[cfg(not(any(feature = "journal", feature = "rules")))]
     let _ = signal_type;
 }

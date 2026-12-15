@@ -335,37 +335,123 @@ mod rules {
     use clasp_core::SignalType;
     use clasp_rules::{Rule, RuleAction, RulesEngine, Trigger};
 
-    /// Pod A runs one rule: a change under /in sets /out/level and publishes
-    /// /out/fired.
-    fn with_rule(id: &str, router: Router) -> Router {
+    /// Pod A runs one rule per pattern: a change that matches sets
+    /// /out/level and publishes /out/fired.
+    fn with_rules_on(id: &str, router: Router, patterns: &[&str]) -> Router {
         if id != "A" {
             return router;
         }
         let mut engine = RulesEngine::new();
-        engine
-            .add_rule(Rule {
-                id: "relay-it".to_string(),
-                name: "relay it".to_string(),
-                enabled: true,
-                trigger: Trigger::OnChange {
-                    pattern: "/in/**".to_string(),
-                },
-                conditions: vec![],
-                actions: vec![
-                    RuleAction::Set {
-                        address: "/out/level".to_string(),
-                        value: Value::Int(7),
-                    },
-                    RuleAction::Publish {
-                        address: "/out/fired".to_string(),
-                        signal: SignalType::Event,
-                        value: Some(Value::Bool(true)),
-                    },
-                ],
-                cooldown: None,
-            })
-            .unwrap();
+        for pattern in patterns {
+            engine.add_rule(relay_rule(pattern)).unwrap();
+        }
         router.with_rules(engine)
+    }
+
+    fn with_rule(id: &str, router: Router) -> Router {
+        with_rules_on(id, router, &["/in/**"])
+    }
+
+    fn relay_rule(pattern: &str) -> Rule {
+        Rule {
+            id: format!("relay {pattern}"),
+            name: "relay it".to_string(),
+            enabled: true,
+            trigger: Trigger::OnChange {
+                pattern: pattern.to_string(),
+            },
+            conditions: vec![],
+            actions: vec![
+                RuleAction::Set {
+                    address: "/out/level".to_string(),
+                    value: Value::Int(7),
+                },
+                RuleAction::Publish {
+                    address: "/out/fired".to_string(),
+                    signal: SignalType::Event,
+                    value: Some(Value::Bool(true)),
+                },
+            ],
+            cooldown: None,
+        }
+    }
+
+    /// B gets each of the rule's actions once.
+    async fn assert_rule_fired_once(collector: &ValueCollector) {
+        assert!(
+            collector.wait_for_count(2, DEADLINE).await,
+            "B got {:?}",
+            collector.values()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut got: Vec<_> = collector
+            .values()
+            .into_iter()
+            .filter(|(address, _)| address.starts_with("/out/"))
+            .collect();
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            got,
+            vec![
+                ("/out/fired".to_string(), Value::Bool(true)),
+                ("/out/level".to_string(), Value::Int(7)),
+            ],
+            "each action once"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_mqtt_publish_triggers_rules() {
+        let cluster = Cluster::start_with(&["A", "B"], Wiring::bus_only(), |id, r| {
+            with_rules_on(id, r, &["/mqtt/**"])
+        })
+        .await;
+        let on_a = start_adapters(&cluster.pod("A").router).await;
+        let (_sub, collector) = subscribe_on(&cluster, "B", "/out/*").await;
+
+        let (mut stream, mut read) = mqtt_connect(&on_a.mqtt, "sensor").await;
+        mqtt_publish(&mut stream, &mut read, "sensors/temp", "21.5").await;
+
+        assert_rule_fired_once(&collector).await;
+    }
+
+    #[tokio::test]
+    async fn an_osc_message_triggers_rules() {
+        let cluster = Cluster::start_with(&["A", "B"], Wiring::bus_only(), |id, r| {
+            with_rules_on(id, r, &["/osc/**"])
+        })
+        .await;
+        let on_a = start_adapters(&cluster.pod("A").router).await;
+        let (_sub, collector) = subscribe_on(&cluster, "B", "/out/*").await;
+
+        let osc = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let packet = rosc::encoder::encode(&rosc::OscPacket::Message(rosc::OscMessage {
+            addr: "/fader/1".to_string(),
+            args: vec![rosc::OscType::Float(0.25)],
+        }))
+        .unwrap();
+        // UDP to an adapter that may not be bound yet: send until one lands.
+        let landed = wait_for(
+            || async {
+                if cluster
+                    .pod("A")
+                    .router
+                    .state()
+                    .get("/osc/fader/1")
+                    .is_some()
+                {
+                    return true;
+                }
+                osc.send_to(&packet, &on_a.osc).await.unwrap();
+                false
+            },
+            Duration::from_millis(100),
+            DEADLINE,
+        )
+        .await;
+        assert!(landed, "the OSC message never arrived");
+
+        assert_rule_fired_once(&collector).await;
     }
 
     #[tokio::test]

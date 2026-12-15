@@ -839,6 +839,12 @@ async fn handle_mqtt_packet(
                     if let (Some(bus), Some(bytes)) = (bus.filter(|bus| bus.is_active()), frame) {
                         bus.publish(&clasp_address, bytes).await;
                     }
+                    #[cfg(feature = "rules")]
+                    let (signal, value) = (clasp_core::SignalType::Param, &set_msg.value);
+                    #[cfg(feature = "rules")]
+                    deliverer
+                        .trigger_rules(&clasp_address, value, signal, sender, bus)
+                        .await;
                 }
                 Err(e) => warn!(
                     "MQTT client {} PUBLISH to {} not applied: {:?}",

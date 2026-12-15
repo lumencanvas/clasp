@@ -1705,14 +1705,17 @@ impl Router {
     /// Take it after configuring the router; it does not follow a filter
     /// set later.
     pub fn deliverer(&self) -> Deliverer {
-        Deliverer::new(
+        let deliverer = Deliverer::new(
             Arc::clone(&self.sessions),
             Arc::clone(&self.subscriptions),
             Arc::clone(&self.state),
             self.snapshot_filter.clone(),
         )
         .with_rate_limit(self.config.rate_limit())
-        .with_max_subscriptions(self.config.max_subscriptions_per_session)
+        .with_max_subscriptions(self.config.max_subscriptions_per_session);
+        #[cfg(feature = "rules")]
+        let deliverer = deliverer.with_rules(self.rules_engine.clone());
+        deliverer
     }
 
     /// Internal clone for spawning transport tasks.
@@ -1779,8 +1782,6 @@ impl Router {
             bus_interest: Arc::clone(&self.bus_interest),
             presence: Arc::clone(&self.presence),
             event_log: self.event_log.clone(),
-            #[cfg(feature = "rules")]
-            rules_engine: self.rules_engine.clone(),
         };
         let conn_span =
             tracing::info_span!("connection", session_id = tracing::field::Empty, remote = %addr);
@@ -2161,22 +2162,6 @@ async fn evict_lost_session(
 #[cfg(feature = "rules")]
 pub fn execute_rule_actions(actions: Vec<clasp_rules::PendingAction>, deliverer: &Deliverer) {
     deliverer.execute_rule_actions(actions);
-}
-
-/// Execute the actions of rules a write on this pod triggered, and send the
-/// resulting SETs and PUBLISHes to other pods, as the write itself was.
-#[cfg(feature = "rules")]
-pub(crate) async fn execute_rule_actions_across_pods(
-    actions: Vec<clasp_rules::PendingAction>,
-    deliverer: &Deliverer,
-    bus: &crate::bus_interest::BusInterest,
-) {
-    let frames = deliverer.apply_rule_actions(actions);
-    if bus.is_active() {
-        for (address, frame) in frames {
-            bus.publish(&address, frame).await;
-        }
-    }
 }
 
 /// Whether a federation `request` pattern is covered by a `declared`
