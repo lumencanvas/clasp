@@ -194,6 +194,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 ## JavaScript and TypeScript
 
 - `@clasp-to/core` 4.4.0: **need do nothing**, unless you `switch` exhaustively over the `Message` union with a `never` check; it gained `LOGGED`.
+- `@clasp-to/core` 4.4.0, **should check** if you use reconnect with a token: when the relay refuses the token (ERROR 300 or 302 before WELCOME, as after a relay restart forgot it, or a revocation), the client stops reconnecting, `connect()` rejects with `CLASP error 300: ...` and `onError` gets the same error. 4.3 retried the refused token up to 10 times. Get a new token and connect again. Also note `onReconnect` fires for each reconnect attempt, not on success; use `onConnect` to learn you are connected again.
 - `@clasp-to/crypto` 5.0.0: **must upgrade all peers together.** See [E2E](#e2e-encryption-wire-v2).
 - `@clasp-to/sdk` 5.0.0: **should check** `RelayBuilder`. `journal()` takes only a path. The log level goes in `RUST_LOG` (use `toEnvVars()`; `toCommand()` and compose output set it for you). New `noGuest()`, `noRegister()`, `healthHost()`, `mqtt(port, { allowPlaintext })`, `osc(port, { allowUnauthenticated })`. `discover()` now works against the relay's rendezvous server and takes `tag` and `token`.
 

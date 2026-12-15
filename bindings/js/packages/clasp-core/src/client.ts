@@ -62,6 +62,9 @@ import {
 import { ClaspBuilder } from './builder';
 import { matchPattern } from './pattern';
 
+/** ERROR codes that refuse the connection's token: Unauthorized, TokenExpired. */
+const TOKEN_REFUSED = new Set([300, 302]);
+
 /** The HELLO feature that asks the router for ERROR 201 on a GET miss. */
 const NOT_FOUND_FEATURE = 'notfound';
 /** The HELLO feature that asks the router for no ACK to a SET or BUNDLE
@@ -171,6 +174,9 @@ export class Clasp {
     return new Promise((resolve, reject) => {
       let connectionTimeout: ReturnType<typeof setTimeout> | null = null;
       let resolved = false;
+      // An ERROR refusing the token before WELCOME: retrying sends the same
+      // token and gets the same answer, so this attempt is the last.
+      let refusal: Error | null = null;
 
       const cleanup = () => {
         if (connectionTimeout) {
@@ -206,6 +212,10 @@ export class Clasp {
             const message = decode(data);
             this.handleMessage(message);
 
+            if (message.type === 'ERROR' && !resolved && TOKEN_REFUSED.has(message.code)) {
+              refusal = new Error(`CLASP error ${message.code}: ${message.message}`);
+            }
+
             if (message.type === 'WELCOME' && !resolved) {
               resolved = true;
               cleanup();
@@ -236,6 +246,12 @@ export class Clasp {
           if (!resolved) {
             resolved = true;
             cleanup();
+            if (refusal) {
+              const error = refusal;
+              this.onErrorCallbacks.forEach((cb) => cb(error));
+              reject(error);
+              return;
+            }
             reject(new Error(event.reason || 'Connection closed before WELCOME'));
           }
 
