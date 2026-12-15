@@ -35,7 +35,7 @@ mod payload;
 mod rate;
 #[cfg(feature = "mqtts")]
 mod tls;
-use conn::{puback, MqttStream};
+use conn::{puback, refuse_connect, MqttStream};
 mod sender;
 mod topics;
 use payload::{mqtt_payload_to_value, value_to_mqtt_payload};
@@ -395,75 +395,47 @@ async fn handle_mqtt_connection(
     // a CLASP client presenting that token.
     let mut auth: Option<(String, TokenInfo)> = None;
     if config.require_auth {
-        let login = match &connect.login {
-            Some(login) => login,
-            None => {
-                let connack = ConnAck {
-                    session_present: false,
-                    code: ConnectReturnCode::BadUserNamePassword,
-                };
-                let mut buf = BytesMut::new();
-                connack.write(&mut buf)?;
-                stream.write_all(&buf).await?;
-                return Err(RouterError::Auth("Authentication required".into()));
-            }
+        use ConnectReturnCode::{BadUserNamePassword, NotAuthorized, ServiceUnavailable};
+        let Some(login) = &connect.login else {
+            return refuse_connect(&mut stream, BadUserNamePassword, "Authentication required")
+                .await;
         };
 
         // Validate password as CLASP token
         let token = &login.password;
-        if let Some(ref validator) = validator {
-            match validator.validate(token) {
-                ValidationResult::Valid(token_info) => {
-                    debug!("MQTT client {} authenticated successfully", client_id);
-                    auth = Some((token.clone(), token_info));
-                }
-                ValidationResult::Invalid(reason) => {
-                    warn!("MQTT auth failed for {}: {}", client_id, reason);
-                    let connack = ConnAck {
-                        session_present: false,
-                        code: ConnectReturnCode::BadUserNamePassword,
-                    };
-                    let mut buf = BytesMut::new();
-                    connack.write(&mut buf)?;
-                    stream.write_all(&buf).await?;
-                    return Err(RouterError::Auth(format!("Invalid token: {}", reason)));
-                }
-                ValidationResult::NotMyToken => {
-                    warn!(
-                        "MQTT auth failed for {}: unrecognized token format",
-                        client_id
-                    );
-                    let connack = ConnAck {
-                        session_present: false,
-                        code: ConnectReturnCode::BadUserNamePassword,
-                    };
-                    let mut buf = BytesMut::new();
-                    connack.write(&mut buf)?;
-                    stream.write_all(&buf).await?;
-                    return Err(RouterError::Auth("Unrecognized token format".into()));
-                }
-                ValidationResult::Expired => {
-                    warn!("MQTT auth failed for {}: token expired", client_id);
-                    let connack = ConnAck {
-                        session_present: false,
-                        code: ConnectReturnCode::NotAuthorized,
-                    };
-                    let mut buf = BytesMut::new();
-                    connack.write(&mut buf)?;
-                    stream.write_all(&buf).await?;
-                    return Err(RouterError::Auth("Token expired".into()));
-                }
-            }
-        } else {
+        let Some(ref validator) = validator else {
             warn!("MQTT require_auth enabled but no validator configured - rejecting connection");
-            let connack = ConnAck {
-                session_present: false,
-                code: ConnectReturnCode::ServiceUnavailable,
-            };
-            let mut buf = BytesMut::new();
-            connack.write(&mut buf)?;
-            stream.write_all(&buf).await?;
-            return Err(RouterError::Auth("No token validator configured".into()));
+            return refuse_connect(
+                &mut stream,
+                ServiceUnavailable,
+                "No token validator configured",
+            )
+            .await;
+        };
+        let (code, reason) = match validator.validate(token) {
+            ValidationResult::Valid(token_info) => {
+                debug!("MQTT client {} authenticated successfully", client_id);
+                auth = Some((token.clone(), token_info));
+                (None, String::new())
+            }
+            ValidationResult::Invalid(reason) => (
+                Some(BadUserNamePassword),
+                format!("Invalid token: {reason}"),
+            ),
+            ValidationResult::NotMyToken => (
+                Some(BadUserNamePassword),
+                "Unrecognized token format".to_string(),
+            ),
+            ValidationResult::Expired => (Some(NotAuthorized), "Token expired".to_string()),
+            // Not the token's fault: a code clients retry.
+            ValidationResult::Unavailable(reason) => (
+                Some(ServiceUnavailable),
+                format!("Token could not be checked: {reason}"),
+            ),
+        };
+        if let Some(code) = code {
+            warn!("MQTT auth failed for {}: {}", client_id, reason);
+            return refuse_connect(&mut stream, code, &reason).await;
         }
     }
 

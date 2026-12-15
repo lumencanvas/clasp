@@ -100,7 +100,7 @@ impl TokenValidator for EntityValidator {
             Ok(None) => {
                 return ValidationResult::Invalid(format!("entity not found: {}", entity_id_str))
             }
-            Err(e) => return ValidationResult::Invalid(format!("store error: {}", e)),
+            Err(e) => return ValidationResult::Unavailable(format!("store error: {}", e)),
         };
 
         // Check entity status

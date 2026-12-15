@@ -101,6 +101,7 @@ Related fixes that may change what a callback sees:
 **Need do nothing** in most apps.
 
 - A SET refused by a lock gets ERROR 401 (was 400).
+- A token the router cannot check right now (an entity token while the registry store cannot be read) gets ERROR 503 instead of 300 at HELLO, and an MQTT CONNECT gets "server unavailable". Clients retry a 503; the 5.0 JS client stops reconnecting on 300. A session whose token cannot be rechecked keeps it until a later pass can.
 - A SET inside a BUNDLE that the store refuses (a lock, a revision mismatch, a full store) gets the same ERROR as a SET on its own, with its address; before, nothing was sent. The rest of the bundle still applies, and a client that wants ACKs still gets the bundle's ACK after it.
 - Rules (`--rules`, OnChange and OnEvent) now fire for the SETs and PUBLISHes inside a BUNDLE, and a bundled PUBLISH is journaled, as when they are sent on their own; before, a bundle triggered no rule.
 - The `writer` of a param (a session id) is only sent to the session that wrote it.
@@ -177,7 +178,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 **Must change:** depend on `5.0` and build with Rust 1.89 or newer. Then fix what the compiler reports. The common cases:
 
-- New enum variants: `Message::Logged`, `MessageType::Logged`, `Action::Federation`, `CapError::InvalidScope`. Exhaustive `match`es need an arm.
+- New enum variants: `Message::Logged`, `MessageType::Logged`, `Action::Federation`, `CapError::InvalidScope`, `ValidationResult::Unavailable`. Exhaustive `match`es need an arm. A `TokenValidator` backed by a store should return `Unavailable` when the store cannot be read, so the client is told to retry rather than that its token is invalid.
 - New struct fields: `SubscribeOptions.resume`, `WebSocketConfig` (`max_frame_size`, `handshake_timeout`, `max_pending_handshakes`, `max_queued_bytes`, `max_reliable_bytes`, `write_timeout`), `StateStoreConfig.max_bytes`, `RouterConfig.rate_limit_burst`, `OscServerConfig` session caps, `EntityTokenPayload.aud`, caps token fields. Struct literals need `..Default::default()` or the new fields.
 - `clasp-router`: `Session::send`, `try_send` and `send_message` are gone; send through `Router::deliverer()`. `execute_rule_actions` takes `(actions, &Deliverer)`. `SnapshotFilter` now filters every delivery (new defaulted `classify`). `Session::check_rate_limit` is `take_rate`. `GestureRegistry::process` takes the session. Code that builds routers with `with_pod_id` must keep ids unique per process.
 - `clasp-relay`: `TokenSigner::issue` and `AuthState::with_token_lifetime` take a `Duration`; `start_health_server` is `health_router`.

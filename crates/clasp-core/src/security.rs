@@ -446,6 +446,9 @@ pub enum ValidationResult {
     Invalid(String),
     /// Token has expired
     Expired,
+    /// The token could not be checked now (its store could not be read,
+    /// say). Not a verdict on the token: the client may try again.
+    Unavailable(String),
 }
 
 /// Trait for token validators

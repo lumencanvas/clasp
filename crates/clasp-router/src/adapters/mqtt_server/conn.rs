@@ -12,6 +12,23 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> MqttIo for T {}
 
 pub(super) type MqttStream = Box<dyn MqttIo>;
 
+/// Refuse a CONNECT with `code`, and end the connection with `reason`.
+pub(super) async fn refuse_connect(
+    stream: &mut MqttStream,
+    code: mqttbytes::v4::ConnectReturnCode,
+    reason: &str,
+) -> crate::error::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut buf = bytes::BytesMut::new();
+    mqttbytes::v4::ConnAck {
+        session_present: false,
+        code,
+    }
+    .write(&mut buf)?;
+    stream.write_all(&buf).await?;
+    Err(crate::error::RouterError::Auth(reason.to_string()))
+}
+
 /// PUBACK a QoS 1 PUBLISH; nothing for QoS 0.
 pub(super) async fn puback(
     stream: &mut MqttStream,

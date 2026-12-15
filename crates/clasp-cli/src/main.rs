@@ -1539,6 +1539,14 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
                     );
                     std::process::exit(1);
                 }
+                clasp_core::security::ValidationResult::Unavailable(reason) => {
+                    println!(
+                        "{} Token could not be checked: {}",
+                        "FAIL".red().bold(),
+                        reason
+                    );
+                    std::process::exit(1);
+                }
             }
         }
     }

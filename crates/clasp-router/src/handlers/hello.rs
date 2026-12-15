@@ -115,6 +115,24 @@ pub(crate) async fn handle(
                     crate::delivery::error_before_session(ctx.outbox, error).await;
                     return Some(MessageResult::Disconnect);
                 }
+                ValidationResult::Unavailable(reason) => {
+                    // Not the token's fault: 503, which clients retry, not
+                    // 300, which they take as final.
+                    warn!(
+                        "Connection refused: token could not be checked - {}",
+                        reason
+                    );
+                    #[cfg(feature = "metrics")]
+                    metrics::counter!("clasp_errors_total", "code" => "503").increment(1);
+                    let error = ErrorMessage {
+                        code: 503,
+                        message: "Token could not be checked; try again".to_string(),
+                        address: None,
+                        correlation_id: None,
+                    };
+                    crate::delivery::error_before_session(ctx.outbox, error).await;
+                    return Some(MessageResult::Disconnect);
+                }
                 ValidationResult::NotMyToken => {
                     warn!("Connection rejected: unrecognized token format");
                     #[cfg(feature = "metrics")]

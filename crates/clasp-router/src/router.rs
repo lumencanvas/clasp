@@ -1878,12 +1878,15 @@ fn token_recheck_verdict(session: &Session, result: &ValidationResult) -> Option
             Some((300, format!("Token is no longer valid: {}", reason)))
         }
         ValidationResult::NotMyToken => Some((300, "Token is no longer recognized".to_string())),
+        // No verdict: the session keeps its token until a pass can check it.
+        ValidationResult::Unavailable(_) => None,
     }
 }
 
 /// Consecutive passes a token must be reported invalid or unknown before its
-/// session is closed. A validator backed by a store reports a store error as
-/// `Invalid`, so one failed lookup must not close every session it serves.
+/// session is closed, so one wrong answer (a validator that reports a store
+/// error as `Invalid` rather than `Unavailable`) does not close every
+/// session it serves.
 const TOKEN_INVALID_STRIKES: u32 = 2;
 
 /// Validate every authenticated session's token again and close the ones
