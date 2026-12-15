@@ -115,9 +115,28 @@ jobs:
           node-version: '20'
 
       - name: Build Rust binaries
+        if: runner.os != 'macOS'
         run: |
           cargo build --locked --release -p clasp-service
           cargo build --locked --release -p clasp-router-server
+
+      # Both macOS apps (arm64 and x64) bundle target/release/*, so the
+      # binaries there are universal: built for both and merged with lipo.
+      # A plain build on the arm64 runner put arm64 binaries in the x64 app.
+      - name: Build Rust binaries (macOS universal)
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --locked --release --target "$target" -p clasp-service -p clasp-router-server
+          done
+          mkdir -p target/release
+          for bin in clasp-service clasp-router; do
+            lipo -create -output "target/release/$bin" \
+              "target/aarch64-apple-darwin/release/$bin" \
+              "target/x86_64-apple-darwin/release/$bin"
+            lipo -info "target/release/$bin"
+          done
 
       - name: Install dependencies
         working-directory: apps/bridge
