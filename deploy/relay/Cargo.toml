@@ -70,6 +70,7 @@ presence-redis = ["nats", "dep:clasp-presence", "clasp-presence/redis"]
 egress-oracle = ["clasp-router/egress-oracle"]
 
 [dependencies]
+mimalloc = { version = "0.1", default-features = false }
 # Published crates from crates.io
 clasp-core = "5.0"
 clasp-router = "5.0"

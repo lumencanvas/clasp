@@ -58,6 +58,9 @@ use clap::Parser;
 use config::RelayConfig;
 use tracing_subscriber::EnvFilter;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = config::Cli::parse();
