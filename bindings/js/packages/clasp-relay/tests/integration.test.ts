@@ -1,10 +1,15 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, afterAll } from 'vitest'
 import { createRelay, RelayServer, resolveBinary } from '../src/index'
 import { request } from 'http'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import WebSocket from 'ws'
 
-const OPTS = { readyTimeout: 15_000 }
+// The relay keeps its auth database in its working directory, so each run
+// gets its own and leaves nothing in the package.
+const WORK_DIR = mkdtempSync(join(tmpdir(), 'clasp-relay-test-'))
+const OPTS = { readyTimeout: 15_000, cwd: WORK_DIR }
 
 /** Resolve the relay binary from the repo build output or PATH. */
 const RELAY_BIN = (() => {
@@ -29,6 +34,8 @@ afterEach(async () => {
   await Promise.all(servers.map(s => s.stopped ? Promise.resolve() : s.stop(3000)))
   servers.length = 0
 })
+
+afterAll(() => rmSync(WORK_DIR, { recursive: true, force: true }))
 
 // --- Helpers ---
 
