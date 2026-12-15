@@ -79,6 +79,10 @@ Related fixes that may change what a callback sees:
 
 **Should check** for very chatty clients. Every session, in open mode too, gets a token bucket: 1000 operations per second with a burst of 2000 by default (`--rate-limit`, `--rate-burst`). A BUNDLE counts once per message inside it. Over the limit a client gets one ERROR 429. In 4.x the limit was 30 per second with auth and none without; a 60 Hz controller now works with auth.
 
+### MQTT subscription limit
+
+**Should check** for MQTT clients with very many topic filters. An MQTT connection now holds at most `--max-subscriptions` (default 1000) filters, the limit CLASP sessions already had; past it, SUBACK returns failure for the extra filters. Resubscribing to a filter you hold does not count.
+
 ### Other wire-visible changes
 
 **Need do nothing** in most apps.

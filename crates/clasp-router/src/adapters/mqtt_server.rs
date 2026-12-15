@@ -724,6 +724,20 @@ async fn handle_mqtt_packet(
                     .lock()
                     .get(topic_filter.as_str())
                     .copied();
+                // The router's per-session limit; replacing a held filter
+                // does not count.
+                let max = deliverer.max_subscriptions();
+                if existing.is_none()
+                    && max > 0
+                    && mqtt_session.mqtt_subscriptions.lock().len() >= max
+                {
+                    warn!(
+                        "MQTT client {} refused SUBSCRIBE to {}: subscription limit {} reached",
+                        mqtt_session.client_id, topic_filter, max
+                    );
+                    return_codes.push(SubscribeReasonCode::Failure);
+                    continue;
+                }
                 let sub_id = existing.unwrap_or_else(|| mqtt_session.next_subscription_id());
                 match Subscription::new(
                     sub_id,

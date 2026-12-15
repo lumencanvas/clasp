@@ -1701,6 +1701,7 @@ impl Router {
             self.snapshot_filter.clone(),
         )
         .with_rate_limit(self.config.rate_limit())
+        .with_max_subscriptions(self.config.max_subscriptions_per_session)
     }
 
     /// Internal clone for spawning transport tasks.

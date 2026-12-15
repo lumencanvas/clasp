@@ -40,6 +40,10 @@ pub use policy::{SnapshotFilter, Visibility};
 pub(crate) use raw::{disconnect_lagging, disconnect_to_resume, probe};
 pub(crate) use reply::{error_before_session, error_now};
 
+/// The router's default per-session subscription limit, for adapters run
+/// without a router.
+pub(crate) const DEFAULT_MAX_SUBSCRIPTIONS: usize = 1000;
+
 /// Delivers frames to this pod's sessions, each getting what its scopes
 /// and the application's visibility policy let it see.
 ///
@@ -53,6 +57,9 @@ pub struct Deliverer {
     /// Set on every session attached, so the router and the adapters hold
     /// clients to the same limit.
     rate_limit: crate::RateLimit,
+    /// Subscriptions one adapter connection may hold (0 = unlimited), the
+    /// router's per-session limit.
+    max_subscriptions: usize,
 }
 
 impl Deliverer {
@@ -67,12 +74,23 @@ impl Deliverer {
             subscriptions,
             policy: policy::Policy::new(filter, state),
             rate_limit: crate::RateLimit::OFF,
+            max_subscriptions: DEFAULT_MAX_SUBSCRIPTIONS,
         }
     }
 
     pub(crate) fn with_rate_limit(mut self, limit: crate::RateLimit) -> Self {
         self.rate_limit = limit;
         self
+    }
+
+    pub(crate) fn with_max_subscriptions(mut self, max: usize) -> Self {
+        self.max_subscriptions = max;
+        self
+    }
+
+    /// Subscriptions one adapter connection may hold; 0 is unlimited.
+    pub(crate) fn max_subscriptions(&self) -> usize {
+        self.max_subscriptions
     }
 
     /// Open a session on a connection's outbox. Only the delivery module

@@ -322,6 +322,24 @@ async fn mqtt_clients_are_held_to_the_rate_limit() {
     assert!(!subscribe(&mut stream, &mut read, "r/#").await);
 }
 
+/// An MQTT connection holds at most the router's per-session number of
+/// subscriptions, as a CLASP session does. Replacing a filter it holds
+/// does not count. Before, MQTT had no limit at all.
+#[tokio::test]
+async fn mqtt_subscriptions_are_capped_per_connection() {
+    let h = auth_harness_with("read:/mqtt/**,write:/mqtt/**", None, |adapter| {
+        let deliverer = adapter.deliverer.clone();
+        adapter.with_deliverer(deliverer.with_max_subscriptions(3))
+    })
+    .await;
+    let (mut stream, mut read) = connect(&h.addr).await;
+    for i in 0..3 {
+        assert!(subscribe(&mut stream, &mut read, &format!("s{i}")).await);
+    }
+    assert!(!subscribe(&mut stream, &mut read, "s3").await);
+    assert!(subscribe(&mut stream, &mut read, "s0").await);
+}
+
 /// A TCP connection to the adapter, without CONNECT.
 async fn raw(addr: &str) -> TcpStream {
     for _ in 0..100 {
