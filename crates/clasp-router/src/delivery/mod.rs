@@ -24,6 +24,7 @@ mod raw;
 mod reply;
 #[cfg(feature = "rules")]
 mod rules;
+mod settle;
 mod write;
 
 use dashmap::DashMap;

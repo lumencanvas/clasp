@@ -283,7 +283,9 @@ async fn handle_request_sync(
             }
         }
     }
-    ctx.deliverer.send_snapshot(session, params, true).await;
+    ctx.deliverer
+        .send_live_snapshot(session, params, true)
+        .await;
 
     let complete = Message::FederationSync(clasp_core::FederationSyncMessage {
         op: clasp_core::FederationOp::SyncComplete,
@@ -356,7 +358,7 @@ async fn handle_revision_vector(
     // The delivery path keeps only what the peer may read and the policy
     // shows, as for any other session.
     ctx.deliverer
-        .send_snapshot(session, delta_params, false)
+        .send_live_snapshot(session, delta_params, false)
         .await;
 
     Some(MessageResult::None)

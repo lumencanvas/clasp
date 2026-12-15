@@ -125,7 +125,7 @@ pub(crate) async fn handle_subscribe(
 
             let snapshot = ctx.state.snapshot(&sub.pattern);
             ctx.deliverer
-                .send_snapshot(session, snapshot.params, false)
+                .send_live_snapshot(session, snapshot.params, false)
                 .await;
 
             if let Some((log, cursor, subscription)) = resume {
