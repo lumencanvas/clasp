@@ -153,7 +153,7 @@ client.unsubscribe(id).await?;
 
 ### Limits
 
-`subscribe_with` asks the router to send a subscription fewer updates: at most `max_rate` a second for each address (the latest value is always sent last), and none for a numeric change smaller than `epsilon`. Only params and streams are thinned. The limits are sent again after a reconnect.
+`subscribe_with` asks the router to send a subscription fewer updates: at most `max_rate` a second for each address (the latest value is always sent last), and none for a numeric change smaller than `epsilon` (a param's value, or a stream sample's). Only params and streams are thinned. The router applies limits per connection: when several of your subscriptions match an address, it uses the least restrictive (one without limits means every update to that address is sent), and each matching callback gets the same updates. The limits are sent again after a reconnect.
 
 ```rust
 use clasp_client::SubscribeLimits;

@@ -2,14 +2,19 @@
 //! subscription options.
 //!
 //! Both apply to params and streams; events, gestures and timelines are
-//! never thinned. `epsilon` skips a numeric value closer than `epsilon` to
-//! the last value sent for that address. `max_rate` sends at most that many
-//! updates per second for each address: an update that comes too soon is
-//! held, a newer one replaces it, and the held one goes out when the
-//! interval ends, so the subscriber always ends on the latest value.
+//! never thinned. `epsilon` skips a numeric value (a param's, or a stream
+//! sample's `value`) closer than `epsilon` to the last value sent for that
+//! address; after a value that is not a number, the next one is sent.
+//! `max_rate` sends at most that many updates per second for each address:
+//! an update that comes too soon is held, a newer one replaces it, and the
+//! held one goes out when the interval ends, so the subscriber always ends
+//! on the latest value.
 //!
 //! When several of a session's subscriptions match an address, the least
-//! restrictive wins: one without a limit means every update is sent.
+//! restrictive wins: one without a limit means every update is sent. A held
+//! update is dropped when its address loses its limit (an update sent
+//! straight away is newer, and a new subscription gets a snapshot) or its
+//! last subscription.
 //!
 //! The state lives on the session and is only consulted when one of its
 //! subscriptions has a limit, so other sessions pay one atomic load.
@@ -26,7 +31,9 @@ use parking_lot::Mutex;
 
 use crate::subscription::Subscription;
 
-/// Addresses tracked per session past which idle ones are forgotten.
+/// Addresses tracked per session past which idle ones are forgotten. When
+/// a sweep frees too few, the next waits until the map has doubled, so
+/// sweeps cost a constant amount per address.
 const MAX_SLOTS: usize = 4096;
 
 /// The limits of one subscription.
@@ -89,6 +96,7 @@ struct Slot {
 struct Held {
     frame: Bytes,
     value: Option<f64>,
+    signal: SignalType,
 }
 
 /// What to do with one update for one subscriber.
@@ -106,6 +114,9 @@ pub(crate) enum Verdict {
 struct Inner {
     filters: Vec<Filter>,
     slots: HashMap<Arc<str>, Slot>,
+    /// The number of slots at which the next sweep runs; at least
+    /// [`MAX_SLOTS`].
+    sweep_at: usize,
 }
 
 /// One session's limits and per-address state.
@@ -172,10 +183,15 @@ impl SessionThrottle {
         }
         let mut inner = self.inner.lock();
         let Some(limit) = effective(&inner.filters, address, signal) else {
+            // Not limited (any more): an update held from before is older
+            // than this one, so it must not follow it.
+            inner.slots.remove(address);
             return Verdict::Send;
         };
-        if !inner.slots.contains_key(address) && inner.slots.len() >= MAX_SLOTS {
+        if !inner.slots.contains_key(address) && inner.slots.len() >= inner.sweep_at.max(MAX_SLOTS)
+        {
             forget_idle(&mut inner.slots, now);
+            inner.sweep_at = (inner.slots.len() * 2).max(MAX_SLOTS);
         }
         let slot = inner
             .slots
@@ -201,6 +217,7 @@ impl SessionThrottle {
                 slot.held = Some(Held {
                     frame: frame.clone(),
                     value,
+                    signal,
                 });
                 if slot.armed {
                     return Verdict::Hold(None);
@@ -210,9 +227,7 @@ impl SessionThrottle {
             }
         }
         slot.last_sent = Some(now);
-        if value.is_some() {
-            slot.last_value = value;
-        }
+        slot.last_value = value;
         slot.held = None;
         Verdict::Send
     }
@@ -221,13 +236,14 @@ impl SessionThrottle {
     /// still held.
     pub(crate) fn due(&self, address: &str, now: Instant) -> Option<Bytes> {
         let mut inner = self.inner.lock();
-        let slot = inner.slots.get_mut(address)?;
+        let Inner { filters, slots, .. } = &mut *inner;
+        let slot = slots.get_mut(address)?;
         slot.armed = false;
         let held = slot.held.take()?;
+        // The address lost its limit or its subscription since.
+        effective(filters, address, held.signal)?;
         slot.last_sent = Some(now);
-        if held.value.is_some() {
-            slot.last_value = held.value;
-        }
+        slot.last_value = held.value;
         Some(held.frame)
     }
 }
@@ -257,10 +273,13 @@ fn forget_idle(slots: &mut HashMap<Arc<str>, Slot>, now: Instant) {
     });
 }
 
-/// The number a SET carries, for `epsilon`.
+/// The number a SET or a stream sample carries, for `epsilon`.
 pub(crate) fn numeric(message: &clasp_core::Message) -> Option<f64> {
     match message {
         clasp_core::Message::Set(set) => set.value.as_f64(),
+        clasp_core::Message::Publish(publish) if publish.signal == Some(SignalType::Stream) => {
+            publish.value.as_ref().and_then(|value| value.as_f64())
+        }
         _ => None,
     }
 }

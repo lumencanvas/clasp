@@ -9,14 +9,20 @@ use crate::error::Result;
 /// Limits on what the router sends a subscription, for params and streams
 /// (events, gestures and timelines are always sent). Routers before 5.0
 /// ignore them.
+///
+/// The router applies them per connection: when several of the client's
+/// subscriptions match an address, it uses the least restrictive (one
+/// without limits means every update is sent), and every matching callback
+/// gets the same updates.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SubscribeLimits {
     /// At most this many updates per second for each address. An update
     /// that comes too soon is held, a newer one replaces it, and the held one
     /// is sent when the interval ends, so the last value always arrives.
     pub max_rate: Option<u32>,
-    /// Skip a numeric value closer than this to the last one sent for its
-    /// address.
+    /// Skip a numeric value (a param's, or a stream sample's) closer than
+    /// this to the last one sent for its address. After a value that is not
+    /// a number, the next one is sent.
     pub epsilon: Option<f64>,
 }
 

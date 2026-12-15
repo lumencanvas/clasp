@@ -78,7 +78,7 @@ Related fixes that may change what a callback sees:
 
 ### `maxRate` and `epsilon` now work
 
-**Check** subscriptions that pass `maxRate` (JS, Python), `SubscribeLimits` (Rust) or `max_rate` and `epsilon` (protocol): routers before 5.0 ignored them and sent every update, a 5.0 router honors them. With `maxRate: 30` a subscriber gets at most 30 updates a second for each address, and always the latest value last; with `epsilon` it skips numeric changes smaller than that. Only params and streams are thinned. If you passed them without meaning it, remove them. See the Subscribe section of the protocol spec.
+**Check** subscriptions that pass `maxRate` (JS, Python), `SubscribeLimits` (Rust) or `max_rate` and `epsilon` (protocol): routers before 5.0 ignored them and sent every update, a 5.0 router honors them. With `maxRate: 30` a subscriber gets at most 30 updates a second for each address, and always the latest value last; with `epsilon` it skips numeric changes smaller than that (a param's value or a stream sample's). Only params and streams are thinned, and limits apply per connection: when several of a client's subscriptions match an address, the least restrictive one applies to all of them. If you passed them without meaning it, remove them. See the Subscribe section of the protocol spec.
 
 ### JS callback exceptions
 

@@ -130,6 +130,8 @@ client.on('/sensors/accelerometer', (value, address) => {
 | `maxRate` | `number` | Maximum callback invocations per second |
 | `epsilon` | `number` | Minimum change threshold for numeric values |
 
+Only params and streams are thinned, and the last value always arrives. The router applies limits per connection: when several of your subscriptions match an address, it uses the least restrictive (one without limits means every update to that address is sent), and each matching callback gets the same updates.
+
 ### Resumable Subscriptions
 
 On a relay started with `--replay-pattern`, a resumable subscription gets the logged Events it missed while disconnected. The client keeps a cursor per subscription, drops repeats, and resubscribes with the cursor after a reconnect. See [Event Replay](../core/replay.md).
