@@ -318,6 +318,20 @@ async fn register(
                 return Err(conflict(NOT_YOUR_GUEST_ID));
             }
         }
+        // Unique whatever the case, so `Alice` cannot pass for `alice`. The
+        // column's UNIQUE constraint is case-sensitive.
+        let taken: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM users WHERE LOWER(username) = LOWER(?1))",
+                [&username],
+                |row| row.get(0),
+            )
+            .map_err(|_| db_error())?;
+        if taken {
+            return Err((StatusCode::CONFLICT, Json(ErrorResponse {
+                error: "Username or identity already taken".into(),
+            })));
+        }
         db.execute(
             "INSERT INTO users (id, username, password_hash, created_at) VALUES (?1, ?2, ?3, ?4)",
             (&user_id, &username, &hash, &now),

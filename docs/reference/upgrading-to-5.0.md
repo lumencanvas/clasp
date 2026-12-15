@@ -153,6 +153,8 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `--max-params` and `--max-state-bytes` if you hold more than 100,000 params or 256 MiB of state.
 - `--journal-max-entries` if you want a different journal size than the 1,000,000 default (0 for no limit).
 
+**Usernames:** registering a name that differs from an existing one only in ASCII case (`Alice` when `alice` exists) gets 409. Existing accounts are kept, and login still needs the exact name.
+
 **Guests:** the relay now chooses every guest id and returns a `guest_secret`. A returning guest sends both. A client that made up its own id gets a new one once. The SDK's `guest()` never sent an id and needs no change.
 
 **New and optional:** `POST /auth/logout`, `POST /auth/revoke` (admin port), `--no-guest`, `--no-register`, `--token-audience`, `--entity-token-max-age`.
