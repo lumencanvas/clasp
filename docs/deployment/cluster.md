@@ -15,7 +15,7 @@ A cluster is not federation. Federation links separate sites, each with its own 
 | Component | Required | Role |
 |---|---|---|
 | NATS | yes | The signal bus between pods. JetStream only with `--replay-pattern` ([Event replay](#event-replay)) |
-| Redis 6.2+ or Valkey | no | Session presence, for P2P signals to a session on another pod |
+| Redis 6.2+ or Valkey | no | Session presence: a sender learns at once (404) that a session on a crashed pod is gone |
 | DefraDB | no | One durable parameter store shared by all pods |
 
 Build the relay with the backends you use. `full` includes all of them; each stays dormant until selected at runtime. The relay needs Rust 1.89 or later.
@@ -122,19 +122,21 @@ At startup the relay waits up to 60 seconds for NATS. `--nats-url` takes several
 
 ## Presence and direct messages
 
-With `--redis-url`, each pod records which of its sessions are connected to it, refreshes them every `--presence-heartbeat` seconds in one batch, and leaves them to expire after `--presence-ttl` seconds. Writes are fenced: a pod only refreshes or removes entries it still owns, so a stale pod cannot erase a newer owner. If the store reports that another pod owns one of this pod's sessions, the local session is closed.
-
 A P2P signal (`/clasp/p2p/signal/{session}`) for a session on another pod goes to that pod's own mailbox subject on NATS. The mailbox lives outside the address space, so no subscriber on any pod, including one subscribed to `/**`, can observe a signal meant for someone else.
+
+In a cluster a session id ends in a token of its pod's id (`<uuid>.<16 hex digits>`, a hash that does not reveal the pod id), and the mailbox is named by that token, so a pod sends a signal to the right mailbox without asking anyone where the session is. That needs only NATS.
+
+With `--redis-url`, each pod also records which of its sessions are connected to it, refreshes them every `--presence-heartbeat` seconds in one batch, and leaves them to expire after `--presence-ttl` seconds; the sending pod then asks the store instead of reading the token. Writes are fenced: a pod only refreshes or removes entries it still owns, so a stale pod cannot erase a newer owner. If the store reports that another pod owns one of this pod's sessions, the local session is closed. What Redis adds is the 404 for a session whose pod crashed: without it, a signal for such a session is lost silently, as at-most-once delivery allows. It costs a Redis write for every connection.
 
 | Situation | What the sender sees |
 |---|---|
 | Target on the same pod | Delivered |
 | Target on another pod | Delivered through its mailbox |
-| Target unknown to presence | Error 404 |
+| Target unknown to presence, or (without Redis) an id with no pod token, or this pod's token but gone | Error 404 |
 | Presence store or bus unavailable | Error 501 |
-| Target's pod crashed, entry not yet expired | Nothing: the signal is lost |
+| Target's pod crashed, entry not yet expired (or, without Redis, at all) | Nothing: the signal is lost |
 
-Direct messages are at most once. After a pod crashes, its sessions stay registered for up to `--presence-ttl` seconds, and signals sent to them in that window are lost. Without `--redis-url`, a signal reaches sessions on the same pod only.
+Direct messages are at most once. After a pod crashes, its sessions stay registered for up to `--presence-ttl` seconds, and signals sent to them in that window are lost; without Redis, signals to them are always lost, though their clients reconnect elsewhere with new ids.
 
 Sessions do not resume. A client that reconnects, to the same pod or another one, gets a new session id; peers learn it from its next announce. Events on logged addresses are the exception: see [Event replay](#event-replay).
 

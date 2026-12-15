@@ -51,6 +51,42 @@ pub fn delivery_subject(pod_id: &str) -> String {
     subject
 }
 
+/// Hex digits in a [`pod_token`].
+pub const POD_TOKEN_LEN: usize = 16;
+
+/// A short, stable name for `pod_id`: 16 lowercase hex digits of its 64-bit
+/// FNV-1a hash. It names the pod's mailbox ([`pod_mailbox`]), and in a
+/// cluster the pod's session ids end in it (`<uuid>.<token>`, see
+/// [`session_pod_token`]), so another pod can send a frame for a session to
+/// its mailbox without asking a presence store where the session is. It
+/// says nothing about the pod id beyond telling pods apart.
+pub fn pod_token(pod_id: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in pod_id.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// The mailbox subject of `pod_id`: `clasp-direct.<pod token>`.
+pub fn pod_mailbox(pod_id: &str) -> String {
+    delivery_subject(&pod_token(pod_id))
+}
+
+/// The pod token a session id ends in (`<anything>.<token>`), if it has one
+/// of the right form. Session ids are given by the router, but a client can
+/// name any id as a target, so the token is checked to be exactly
+/// [`POD_TOKEN_LEN`] lowercase hex digits before it names a subject.
+pub fn session_pod_token(session_id: &str) -> Option<&str> {
+    let (_, token) = session_id.rsplit_once('.')?;
+    let well_formed = token.len() == POD_TOKEN_LEN
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    well_formed.then_some(token)
+}
+
 /// Whether `subject` is a mailbox subject: the delivery root followed by
 /// exactly one non-empty token.
 pub fn is_delivery_subject(subject: &str) -> bool {
@@ -370,6 +406,39 @@ mod tests {
                 assert!(!nats_matches(&delivery_subject(a), &delivery_subject(b)));
                 assert!(!nats_matches(&delivery_subject(b), &delivery_subject(a)));
             }
+        }
+    }
+
+    #[test]
+    fn pod_tokens_are_stable_hex_and_tell_pods_apart() {
+        // FNV-1a 64 test vectors: the token must not change between builds,
+        // or pods of two builds could not reach each other's sessions.
+        assert_eq!(pod_token(""), "cbf29ce484222325");
+        assert_eq!(pod_token("a"), "af63dc4c8601ec8c");
+        assert_eq!(pod_token("foobar"), "85944171f73967e8");
+        assert_ne!(pod_token("pod-a"), pod_token("pod-b"));
+        assert_eq!(
+            pod_mailbox("pod-a"),
+            format!("clasp-direct.{}", pod_token("pod-a"))
+        );
+        assert!(is_delivery_subject(&pod_mailbox("pod.a with * and >")));
+    }
+
+    #[test]
+    fn a_session_id_names_its_pod_only_with_a_well_formed_token() {
+        let token = pod_token("pod-a");
+        let id = format!("7d3c9e2a-0000-4000-8000-000000000000.{token}");
+        assert_eq!(session_pod_token(&id), Some(token.as_str()));
+        for id in [
+            "7d3c9e2a-0000-4000-8000-000000000000",
+            "x.cbf29ce48422232",
+            "x.cbf29ce4842223250",
+            "x.CBF29CE484222325",
+            "x.cbf29ce48422232g",
+            "x.cbf29ce4842223>*",
+            "",
+        ] {
+            assert_eq!(session_pod_token(id), None, "{id:?}");
         }
     }
 

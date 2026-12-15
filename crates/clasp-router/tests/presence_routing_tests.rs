@@ -25,7 +25,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use clasp_bus::{delivery_subject, DeliveryEnvelope};
+use clasp_bus::{pod_mailbox, DeliveryEnvelope};
 use clasp_client::Clasp;
 use clasp_core::{codec, HelloMessage, Message, PublishMessage, SignalType, Value};
 use clasp_presence::PresenceStore;
@@ -237,8 +237,8 @@ async fn mailbox_exists_before_any_connection_and_sessions_register_on_hello() {
 
     for id in ["A", "B", "C"] {
         assert_eq!(
-            cluster.broker.interests(id),
-            vec![delivery_subject(id)],
+            cluster.broker.mailboxes(id),
+            vec![pod_mailbox(id)],
             "pod {id} holds exactly its own mailbox"
         );
         assert_eq!(cluster.pod(id).router.session_count(), 0);
@@ -254,8 +254,8 @@ async fn mailbox_exists_before_any_connection_and_sessions_register_on_hello() {
     signal(&sender, &target.session_id, "offer").await;
     assert!(target.received.wait_for_count(1, DEADLINE).await);
     assert_eq!(
-        cluster.broker.interests("A"),
-        vec![delivery_subject("A")],
+        cluster.broker.mailboxes("A"),
+        vec![pod_mailbox("A")],
         "serving more connections does not subscribe the mailbox again"
     );
 }
@@ -270,7 +270,7 @@ async fn serving_one_router_twice_subscribes_the_mailbox_once() {
     let second = clasp_test_utils::TestRouter::start_with_shared_router(pod_a.router.clone()).await;
 
     assert_eq!(
-        cluster.broker.subscribe_calls("A", &delivery_subject("A")),
+        cluster.broker.subscribe_calls("A", &pod_mailbox("A")),
         1,
         "the mailbox is subscribed exactly once"
     );
@@ -321,7 +321,7 @@ async fn signal_reaches_a_target_on_another_pod_through_its_mailbox_only() {
         .await
         .expect("bystander subscribe failed");
     assert!(
-        eventually(|| async { cluster.broker.interests("C").len() > 1 }).await,
+        eventually(|| async { !cluster.broker.interests("C").is_empty() }).await,
         "C must register its wildcard interest"
     );
 
@@ -341,7 +341,7 @@ async fn signal_reaches_a_target_on_another_pod_through_its_mailbox_only() {
     assert_eq!(target.received.count(), 1, "delivered exactly once");
     assert_eq!(
         mailbox_forwards(&cluster),
-        vec![("B".to_string(), delivery_subject("B"))],
+        vec![("B".to_string(), pod_mailbox("B"))],
         "one envelope, to B's mailbox"
     );
     assert!(
@@ -609,13 +609,13 @@ async fn stale_entry_is_dropped_and_counted_by_the_owning_pod() {
     );
     assert_eq!(
         cluster.broker.forwarded(),
-        vec![("B".to_string(), delivery_subject("B"))],
+        vec![("B".to_string(), pod_mailbox("B"))],
         "B must not forward the frame anywhere"
     );
 
     // Frames no router would produce: garbage, an empty payload, an unknown
     // version, a target cut short, and a valid envelope with no frame.
-    let mailbox = delivery_subject("B");
+    let mailbox = pod_mailbox("B");
     let no_frame = DeliveryEnvelope {
         target_session: "ghost".to_string(),
         frame: Bytes::new(),
@@ -813,7 +813,7 @@ async fn announce_reaches_subscribers_on_other_pods_exactly_once() {
     }
     for id in ["B", "C"] {
         assert!(
-            eventually(|| async { cluster.broker.interests(id).len() > 1 }).await,
+            eventually(|| async { !cluster.broker.interests(id).is_empty() }).await,
             "pod {id} must register its announce interest"
         );
     }
@@ -859,7 +859,7 @@ async fn peer_learns_a_session_from_an_announce_and_signals_it() {
     peer.subscribe("/clasp/p2p/announce", heard.callback_ref())
         .await
         .expect("announce subscribe failed");
-    assert!(eventually(|| async { cluster.broker.interests("B").len() > 1 }).await);
+    assert!(eventually(|| async { !cluster.broker.interests("B").is_empty() }).await);
 
     let announcer = target_on(&cluster, "A").await;
     announcer
@@ -915,9 +915,9 @@ async fn no_eavesdropping(bundled: bool) {
         .subscribe("/**", overheard.callback_ref())
         .await
         .expect("eavesdropper subscribe failed");
-    // The mailbox plus at least one subject for each pattern.
+    // At least one subject for each pattern.
     assert!(
-        eventually(|| async { cluster.broker.interests("B").len() >= 3 }).await,
+        eventually(|| async { cluster.broker.interests("B").len() >= 2 }).await,
         "B must register interest for both patterns: {:?}",
         cluster.broker.interests("B")
     );
@@ -982,7 +982,7 @@ async fn no_eavesdropping(bundled: bool) {
     );
     assert_eq!(
         cluster.broker.forwarded(),
-        vec![("C".to_string(), delivery_subject("C"))],
+        vec![("C".to_string(), pod_mailbox("C"))],
         "the only thing on the bus is the envelope to C's mailbox"
     );
 }
@@ -991,37 +991,48 @@ async fn no_eavesdropping(bundled: bool) {
 // j. Inactive configurations
 // ============================================================================
 
-/// A cross-pod bus with no presence store: no mailbox is subscribed and a
-/// signal to a session on another pod is 404, as before this feature.
+/// A cross-pod bus with no presence store: each pod subscribes its mailbox,
+/// named by its pod token, and gives its sessions ids that end in that token,
+/// so a signal reaches a session on another pod with no store at all. A
+/// target with no token, or with this pod's token but gone, is 404.
 #[tokio::test]
-async fn bus_without_presence_subscribes_no_mailbox_and_stays_404() {
+async fn bus_without_presence_routes_by_the_token_in_the_session_id() {
     let cluster = Cluster::start(&["A", "B"], Wiring::bus_only()).await;
     assert!(cluster.store.is_none());
     for id in ["A", "B"] {
+        assert!(
+            eventually(|| async { cluster.broker.mailboxes(id) == vec![pod_mailbox(id)] }).await,
+            "pod {id} holds its own mailbox: {:?}",
+            cluster.broker.mailboxes(id)
+        );
         assert_eq!(
             cluster.broker.interest_count(id),
             0,
-            "pod {id} must register no bus interest of its own"
+            "pod {id} must register no address interest of its own"
         );
     }
 
     let target = target_on(&cluster, "B").await;
+    assert_eq!(
+        clasp_bus::session_pod_token(&target.session_id),
+        Some(clasp_bus::pod_token("B").as_str()),
+        "the session id names its pod: {}",
+        target.session_id
+    );
     let sender = connect(cluster.pod("A")).await;
     signal(&sender, &target.session_id, "offer").await;
-
-    expect_error(&sender, 404, &target.session_id).await;
-    tokio::time::sleep(SETTLE).await;
-    assert_eq!(target.received.count(), 0);
-    assert!(mailbox_forwards(&cluster).is_empty());
-    assert!(
-        !cluster
-            .broker
-            .interests("B")
-            .iter()
-            .any(|s| s.starts_with("clasp-direct")),
-        "still no mailbox after traffic: {:?}",
-        cluster.broker.interests("B")
+    assert!(target.received.wait_for_count(1, DEADLINE).await);
+    assert_eq!(
+        mailbox_forwards(&cluster),
+        vec![("B".to_string(), pod_mailbox("B"))]
     );
+
+    signal(&sender, "no-such-session", "offer").await;
+    expect_error(&sender, 404, "no-such-session").await;
+    let gone_here = format!("x.{}", clasp_bus::pod_token("A"));
+    signal(&sender, &gone_here, "offer").await;
+    expect_error(&sender, 404, &gone_here).await;
+    assert_eq!(mailbox_forwards(&cluster).len(), 1, "nothing more sent");
 }
 
 /// A presence store with the default in-process bus: sessions are recorded,

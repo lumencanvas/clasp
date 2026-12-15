@@ -76,7 +76,7 @@ Features are opt-in via Cargo feature flags. Default features: `websocket`, `ren
 | Federation | `federation` | Multi-site state sync via leaf-hub topology |
 | NATS signal bus | `nats` | Cross-pod signal delivery for a cluster of relays (`--nats-url`) |
 | DefraDB state | `defra-state` | Durable, shared parameter state (`--state-backend defra`) |
-| Redis presence | `presence-redis` | Cross-pod P2P signals via session presence (`--redis-url`); includes `nats` |
+| Redis presence | `presence-redis` | Session presence (`--redis-url`): 404 for P2P signals to sessions on a crashed pod; includes `nats` |
 | Full | `full` | All features enabled, including `nats`, `defra-state` and `presence-redis` |
 
 `full` carries the cluster backends so one binary serves a single node and a
@@ -346,13 +346,17 @@ microseconds) and ties are broken by pod id, so every pod settles on the same
 value and a client that reconnects to another pod is not ignored when it
 writes again.
 
-**Presence (optional, needs Redis).** With `--redis-url`, each pod records which
-of its sessions are connected to it, refreshes them every `--presence-heartbeat`
-seconds, and lets them expire after `--presence-ttl` seconds if the pod dies.
-A P2P signal (`/clasp/p2p/signal/{session}`) for a session on another pod then
-goes straight to that pod's own mailbox subject on NATS, never through the
-address space, so no other pod or subscriber sees it. Without presence a
-signal reaches sessions on the same pod only.
+**P2P across pods.** A P2P signal (`/clasp/p2p/signal/{session}`) for a session
+on another pod goes straight to that pod's own mailbox subject on NATS, never
+through the address space, so no other pod or subscriber sees it. In a cluster
+a session id ends in a token of its pod's id, which names the mailbox, so this
+needs only NATS.
+
+**Presence (optional, needs Redis).** With `--redis-url`, each pod also records
+which of its sessions are connected to it, refreshes them every
+`--presence-heartbeat` seconds, and lets them expire after `--presence-ttl`
+seconds if the pod dies. A signal for a session on a crashed pod then gets 404
+instead of being lost.
 
 ```bash
 cargo build --release --features presence-redis   # includes nats

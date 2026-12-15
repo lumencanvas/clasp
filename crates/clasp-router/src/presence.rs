@@ -1,19 +1,21 @@
 //! Session presence and the per-pod direct-delivery mailbox.
 //!
 //! In a cluster a frame addressed to one session has to reach the pod that
-//! holds that session's connection. Each pod records the sessions it accepts
-//! in a shared [`PresenceStore`] under its own pod id, refreshes them with one
-//! heartbeat task, and removes them on teardown. A pod that wants to reach a
-//! session it does not hold looks the owner up and publishes the frame to the
-//! owner's mailbox subject on the signal bus.
+//! holds that session's connection. Every pod on a cross-pod bus subscribes a
+//! mailbox subject named by its pod token, and its session ids end in that
+//! token, so another pod can publish a frame for one of them straight to the
+//! right mailbox. With a [`PresenceStore`] configured, each pod also records
+//! the sessions it accepts under its own pod id, refreshes them with one
+//! heartbeat task, and removes them on teardown, and a sending pod looks the
+//! owner up there instead (which tells it when the owner has died).
 //!
 //! [`SessionPresence`] is the router's handle on all of that: the store, this
-//! pod's id, the mailbox subscription state, and the counter of direct frames
-//! that arrived for a session this pod does not hold.
+//! pod's id and token, the mailbox subscription state, and the counter of
+//! direct frames that arrived for a session this pod does not hold.
 //!
-//! With the default [`NoopPresence`] none of this runs: every entry point
-//! checks [`SessionPresence::is_enabled`] first, so a single node pays one
-//! bool test and nothing else.
+//! With the default [`NoopPresence`] the store calls do not run: each checks
+//! [`SessionPresence::is_enabled`] first. Without a cross-pod bus nothing
+//! here runs, so a single node pays a bool test and nothing else.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -31,11 +33,16 @@ pub(crate) struct SessionPresence {
     /// False for the no-op store. Read on every path that would otherwise
     /// touch the store.
     enabled: bool,
-    /// This pod's mailbox subject, `clasp_bus::delivery_subject(pod_id)`.
+    /// This pod's [`clasp_bus::pod_token`]: its session ids end in it on a
+    /// cross-pod bus, and its mailbox is named by it.
+    token: String,
+    /// This pod's mailbox subject, `clasp_bus::pod_mailbox(pod_id)`.
     mailbox_subject: String,
     /// Whether the mailbox subject is subscribed on the bus. The lock is held
     /// across the bus call so concurrent serves subscribe once.
     mailbox_subscribed: tokio::sync::Mutex<bool>,
+    /// The same, read without the lock once it is true.
+    mailbox_ready: std::sync::atomic::AtomicBool,
     /// Direct frames that arrived for a session this pod does not hold.
     direct_misses: AtomicU64,
 }
@@ -47,8 +54,10 @@ impl SessionPresence {
             store,
             pod_id: pod_id.to_string(),
             enabled,
-            mailbox_subject: clasp_bus::delivery_subject(pod_id),
+            token: clasp_bus::pod_token(pod_id),
+            mailbox_subject: clasp_bus::pod_mailbox(pod_id),
             mailbox_subscribed: tokio::sync::Mutex::new(false),
+            mailbox_ready: std::sync::atomic::AtomicBool::new(false),
             direct_misses: AtomicU64::new(0),
         }
     }
@@ -75,6 +84,11 @@ impl SessionPresence {
 
     pub(crate) fn mailbox_subject(&self) -> &str {
         &self.mailbox_subject
+    }
+
+    /// This pod's token (see [`clasp_bus::pod_token`]).
+    pub(crate) fn token(&self) -> &str {
+        &self.token
     }
 
     /// Record that this pod owns `session_id`. A failure is logged and
@@ -139,8 +153,11 @@ impl SessionPresence {
     /// `stop()` and a later serve, so a restart cannot race an unsubscribe
     /// against the new subscribe.
     pub(crate) async fn ensure_mailbox(&self, bus: &BusInterest) -> bool {
-        if !self.enabled || !bus.is_active() {
+        if !bus.is_active() {
             return false;
+        }
+        if self.mailbox_ready.load(Ordering::Acquire) {
+            return true;
         }
         let mut subscribed = self.mailbox_subscribed.lock().await;
         if *subscribed {
@@ -153,6 +170,7 @@ impl SessionPresence {
                     self.pod_id, self.mailbox_subject
                 );
                 *subscribed = true;
+                self.mailbox_ready.store(true, Ordering::Release);
                 true
             }
             Err(e) => {

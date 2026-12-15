@@ -237,6 +237,25 @@ impl LoopbackBroker {
             .collect()
     }
 
+    /// The mailbox subjects a pod has subscribed, sorted.
+    pub fn mailboxes(&self, pod: &str) -> Vec<String> {
+        let mut subjects: Vec<String> = self
+            .pods
+            .lock()
+            .unwrap()
+            .get(pod)
+            .map(|e| {
+                e.interest
+                    .iter()
+                    .filter(|s| clasp_bus::is_delivery_subject(s))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        subjects.sort();
+        subjects
+    }
+
     /// The state-sync subjects a pod has subscribed, sorted.
     pub fn state_sync_interests(&self, pod: &str) -> Vec<String> {
         let mut subjects: Vec<String> = self
@@ -265,8 +284,10 @@ fn is_state_sync(subject: &str) -> bool {
 }
 
 impl LoopbackBroker {
-    /// The subjects a pod currently has interest in, sorted, leaving out its
-    /// state-sync subjects (see [`state_sync_interests`](Self::state_sync_interests)).
+    /// The address subjects a pod currently has interest in, sorted: not its
+    /// state-sync subjects (see [`state_sync_interests`](Self::state_sync_interests))
+    /// nor its mailbox (see [`mailboxes`](Self::mailboxes)), which every pod
+    /// on a bus holds.
     pub fn interests(&self, pod: &str) -> Vec<String> {
         let mut subjects: Vec<String> = self
             .pods
@@ -276,7 +297,7 @@ impl LoopbackBroker {
             .map(|e| {
                 e.interest
                     .iter()
-                    .filter(|s| !is_state_sync(s))
+                    .filter(|s| !is_state_sync(s) && !clasp_bus::is_delivery_subject(s))
                     .cloned()
                     .collect()
             })

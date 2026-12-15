@@ -183,6 +183,32 @@ async fn two_relays_share_signals_over_nats() {
     assert_eq!(value, Value::Int(7));
     eprintln!("late-joiner value fetched from relay 1 in {:?}", arrived.duration_since(sent));
 
+    // ---- P2P signal across pods, with no presence store ---------------------
+    //
+    // Relay 2's session ids end in its pod token, so relay 1 sends a signal
+    // for one of its sessions straight to relay 2's mailbox.
+    let target = connect(&relay2, "p2p-target-on-2").await;
+    let target_session = target.session_id().expect("session id");
+    let signal_addr = format!("/clasp/p2p/signal/{target_session}");
+    let mut inbox = collect(&target, &signal_addr).await;
+    let sent = Instant::now();
+    publisher.emit(&signal_addr, "offer").await.expect("emit");
+    let (value, _, arrived) = tokio::time::timeout(Duration::from_secs(5), inbox.recv())
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "a P2P signal from relay 1 never reached its target on relay 2.\nrelay1:\n{}\nrelay2:\n{}",
+                relay1.log(),
+                relay2.log()
+            )
+        })
+        .expect("signal channel closed");
+    assert_eq!(value, Value::String("offer".into()));
+    eprintln!(
+        "cross-pod P2P signal without Redis in {:?}",
+        arrived.duration_since(sent)
+    );
+
     // ---- SIGTERM: relay 1 leaves promptly and cleanly ----------------------
     relay1.sigterm();
     let (status, took) = relay1

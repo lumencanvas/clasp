@@ -35,8 +35,9 @@ pub use async_nats;
 pub use bus::{BusError, BusHealth, BusResult, InboundSignal, LocalSignalBus, SignalBus};
 pub use dedup::{SignalDeduper, DEFAULT_DEDUP_MAX_ORIGINS, DEFAULT_DEDUP_WINDOW};
 pub use delivery::{
-    delivery_subject, is_delivery_subject, DeliveryEnvelope, DeliveryError, DELIVERY_SUBJECT_ROOT,
-    DELIVERY_VERSION, MAX_DELIVERY_TARGET_LEN,
+    delivery_subject, is_delivery_subject, pod_mailbox, pod_token, session_pod_token,
+    DeliveryEnvelope, DeliveryError, DELIVERY_SUBJECT_ROOT, DELIVERY_VERSION,
+    MAX_DELIVERY_TARGET_LEN, POD_TOKEN_LEN,
 };
 #[cfg(feature = "nats")]
 pub use jetstream::{JetStreamLog, JetStreamLogConfig, LogBounds, LogEntry};

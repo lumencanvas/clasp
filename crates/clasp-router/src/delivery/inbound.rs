@@ -17,9 +17,9 @@ impl Deliverer {
     /// Hand a frame that arrived in this pod's direct-delivery mailbox to
     /// the one session it is addressed to, if that session may see it.
     ///
-    /// The sending pod looked the target up in the presence store and
-    /// published a [`clasp_bus::DeliveryEnvelope`] to this pod's mailbox
-    /// subject. This is the end of the line for the frame: if the session is
+    /// The sending pod found this pod from the target's session id (or the
+    /// presence store) and published a [`clasp_bus::DeliveryEnvelope`] to
+    /// this pod's mailbox subject. This is the end of the line for the frame: if the session is
     /// not here, or the frame is not a PUBLISH, it is dropped. It is never
     /// forwarded again and never reaches the address fan-out.
     pub(crate) fn deliver_direct(
@@ -28,7 +28,7 @@ impl Deliverer {
         presence: &crate::presence::SessionPresence,
     ) {
         crate::telemetry::bus_received("direct");
-        if !presence.is_enabled() || signal.subject != presence.mailbox_subject() {
+        if signal.subject != presence.mailbox_subject() {
             debug!(
                 subject = %signal.subject,
                 origin = %signal.origin,

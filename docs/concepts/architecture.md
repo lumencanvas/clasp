@@ -142,7 +142,7 @@ The relay exposes extension features through CLI flags. Each feature corresponds
 | Federation | clasp-federation | `--federation-hub` | Multi-site state sync, hub-leaf topology |
 | App Config | relay module | `--app-config` | Declarative write rules, snapshot visibility |
 | Signal bus | clasp-bus | `--nats-url` | Cross-pod delivery for a cluster of relays |
-| Presence | clasp-presence | `--redis-url` | Cross-pod P2P signals to a session on another pod |
+| Presence | clasp-presence | `--redis-url` | A 404 for P2P signals to a session on a crashed pod (signals cross pods without it) |
 | Durable state | clasp-state-defra | `--state-backend defra` | One DefraDB parameter store shared by all pods |
 
 A minimal relay with no flags runs as a plain router: signals in, signals out, state management, no auth. Each flag adds a layer. A production deployment typically uses `--auth-port`, `--app-config`, and `--journal` at minimum.

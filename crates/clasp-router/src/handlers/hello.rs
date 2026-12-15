@@ -152,6 +152,13 @@ pub(crate) async fn handle(
 
     let mut new_session =
         Deliverer::session_on(ctx.outbox, hello.name.clone(), hello.features.clone());
+    // On a cross-pod bus the id names this pod's mailbox, so another pod can
+    // send the session a direct frame without a presence lookup. The mailbox
+    // is subscribed at serve time; this retries it if that failed.
+    if ctx.bus_interest.is_active() {
+        new_session.id = format!("{}.{}", new_session.id, ctx.presence.token());
+        ctx.presence.ensure_mailbox(ctx.bus_interest).await;
+    }
 
     if authenticated {
         new_session.set_authenticated(hello.token.clone().unwrap_or_default(), subject, scopes);

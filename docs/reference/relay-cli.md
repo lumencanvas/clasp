@@ -153,7 +153,7 @@ Requires: `--features presence-redis` (it includes `nats`) and `--nats-url`.
 
 | Flag | Env | Default | Description |
 |------|-----|---------|-------------|
-| `--redis-url` | `REDIS_URL` | none | Redis URL, for example `redis://redis:6379`. Records which pod each session is connected to, so a P2P signal for a session on another pod is delivered there. A URL can carry a password, so prefer the environment variable; the URL is redacted in logs. |
+| `--redis-url` | `REDIS_URL` | none | Redis URL, for example `redis://redis:6379`. Records which pod each session is connected to. P2P signals cross pods without it (the session id names its pod); with it, a signal for a session on a crashed pod gets 404 instead of being lost. A URL can carry a password, so prefer the environment variable; the URL is redacted in logs. |
 | `--presence-ttl` | none | `30` | Seconds a presence entry lives without a heartbeat. After a pod dies, its sessions are unreachable for at most this long, then a signal to them gets a 404. |
 | `--presence-heartbeat` | none | `15` | Seconds between heartbeats. Must be above zero and below `--presence-ttl`. |
 
@@ -269,7 +269,7 @@ Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`
 | `metrics` | Prometheus exporter (`--metrics-port`) |
 | `nats` | NATS signal bus for a cluster of relays (`--nats-url`) |
 | `defra-state` | DefraDB parameter state backend (`--state-backend defra`) |
-| `presence-redis` | Redis session presence for cross-pod P2P signals (`--redis-url`); includes `nats` |
+| `presence-redis` | Redis session presence (`--redis-url`): 404 for P2P signals to sessions on a crashed pod; includes `nats` |
 | `full` | All of the above |
 
 Building the relay needs Rust 1.89 or later.

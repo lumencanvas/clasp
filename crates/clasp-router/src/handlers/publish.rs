@@ -190,8 +190,10 @@ enum RemoteSignal {
 ///
 /// Runs only after the caller's scope and write-validator checks passed and
 /// the local session map had no such session. Does nothing, and answers
-/// `NotFound`, unless cluster direct routing is active: a cross-pod bus AND a
-/// presence store. A single node therefore behaves exactly as before.
+/// `NotFound`, without a cross-pod bus, so a single node behaves exactly as
+/// before. With one, the owning pod is the one the presence store names, if
+/// a store is configured, and otherwise the one whose token the session id
+/// ends in (see [`clasp_bus::session_pod_token`]).
 ///
 /// The frame travels inside a [`clasp_bus::DeliveryEnvelope`] on the owning
 /// pod's mailbox subject, and nowhere else. It is never published under the
@@ -201,15 +203,16 @@ enum RemoteSignal {
 /// Delivery is at most once. `Forwarded` means the bus accepted the frame,
 /// not that the target received it: if the owning pod crashed, its presence
 /// entries keep pointing at it until the store TTL runs out, and signals sent
-/// in that window are lost without an error. If the target disconnected on
-/// the way, the owning pod drops the frame and counts a miss. There is one
-/// hop only; the owning pod never forwards.
+/// in that window are lost without an error. Without a store, a signal for a
+/// session of a crashed pod is always lost that way. If the target
+/// disconnected on the way, the owning pod drops the frame and counts a miss.
+/// There is one hop only; the owning pod never forwards.
 async fn forward_signal_to_owner(
     ctx: &HandlerContext<'_>,
     target_session: &str,
     frame: Bytes,
 ) -> RemoteSignal {
-    if !ctx.presence.is_enabled() || !ctx.bus_interest.is_active() {
+    if !ctx.bus_interest.is_active() {
         return RemoteSignal::NotFound;
     }
     // The envelope length field cannot carry a longer id, and no real
@@ -217,15 +220,56 @@ async fn forward_signal_to_owner(
     if target_session.len() > clasp_bus::MAX_DELIVERY_TARGET_LEN {
         return RemoteSignal::NotFound;
     }
+    let subject = if ctx.presence.is_enabled() {
+        match owner_from_store(ctx, target_session).await {
+            Ok(subject) => subject,
+            Err(answer) => return answer,
+        }
+    } else {
+        match clasp_bus::session_pod_token(target_session) {
+            // This pod's own session, and it is gone.
+            Some(token) if token == ctx.presence.token() => return RemoteSignal::NotFound,
+            Some(token) => clasp_bus::delivery_subject(token),
+            None => return RemoteSignal::NotFound,
+        }
+    };
+    let envelope = clasp_bus::DeliveryEnvelope {
+        target_session: target_session.to_string(),
+        frame,
+    };
+    match ctx
+        .bus_interest
+        .publish_subject(&subject, envelope.encode())
+        .await
+    {
+        Ok(()) => {
+            debug!("P2P signal for {} forwarded to {}", target_session, subject);
+            RemoteSignal::Forwarded
+        }
+        Err(e) => {
+            warn!(
+                "Forwarding P2P signal for {} to {} failed: {}",
+                target_session, subject, e
+            );
+            RemoteSignal::Unavailable
+        }
+    }
+}
+
+/// The mailbox of the pod the presence store says holds `target_session`.
+async fn owner_from_store(
+    ctx: &HandlerContext<'_>,
+    target_session: &str,
+) -> Result<String, RemoteSignal> {
     let owner = match ctx.presence.find_pod(target_session).await {
         Ok(Some(owner)) => owner,
-        Ok(None) => return RemoteSignal::NotFound,
+        Ok(None) => return Err(RemoteSignal::NotFound),
         Err(e) => {
             warn!(
                 "Presence lookup for P2P signal target {} failed: {}",
                 target_session, e
             );
-            return RemoteSignal::Unavailable;
+            return Err(RemoteSignal::Unavailable);
         }
     };
     if owner == ctx.presence.pod_id() {
@@ -236,33 +280,9 @@ async fn forward_signal_to_owner(
             "Presence entry for {} points at this pod but the session is gone",
             target_session
         );
-        return RemoteSignal::NotFound;
+        return Err(RemoteSignal::NotFound);
     }
-    let envelope = clasp_bus::DeliveryEnvelope {
-        target_session: target_session.to_string(),
-        frame,
-    };
-    let subject = clasp_bus::delivery_subject(&owner);
-    match ctx
-        .bus_interest
-        .publish_subject(&subject, envelope.encode())
-        .await
-    {
-        Ok(()) => {
-            debug!(
-                "P2P signal for {} forwarded to pod {}",
-                target_session, owner
-            );
-            RemoteSignal::Forwarded
-        }
-        Err(e) => {
-            warn!(
-                "Forwarding P2P signal for {} to pod {} failed: {}",
-                target_session, owner, e
-            );
-            RemoteSignal::Unavailable
-        }
-    }
+    Ok(clasp_bus::pod_mailbox(&owner))
 }
 
 /// Route a PUBLISH to a P2P address. Returns `None` for any other address, so
