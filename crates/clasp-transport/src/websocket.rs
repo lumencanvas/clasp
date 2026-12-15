@@ -1,6 +1,7 @@
 //! WebSocket transport implementation
 
 mod accept;
+mod direct;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -449,13 +450,23 @@ impl Drop for WebSocketSender {
 
 /// WebSocket receiver
 pub struct WebSocketReceiver {
-    rx: mpsc::Receiver<TransportEvent>,
+    inner: Inbound,
+}
+
+enum Inbound {
+    /// A client connection: a reader task feeds the channel.
+    Channel(mpsc::Receiver<TransportEvent>),
+    /// A server connection, read on the caller's task.
+    Direct(direct::Reader),
 }
 
 #[async_trait]
 impl TransportReceiver for WebSocketReceiver {
     async fn recv(&mut self) -> Option<TransportEvent> {
-        self.rx.recv().await
+        match &mut self.inner {
+            Inbound::Channel(rx) => rx.recv().await,
+            Inbound::Direct(reader) => reader.recv().await,
+        }
     }
 }
 
@@ -588,7 +599,9 @@ impl Transport for WebSocketTransport {
             *connected_read.lock() = false;
         });
 
-        let receiver = WebSocketReceiver { rx: event_rx };
+        let receiver = WebSocketReceiver {
+            inner: Inbound::Channel(event_rx),
+        };
 
         Ok((sender, receiver))
     }
@@ -661,7 +674,8 @@ impl TransportServer for WebSocketServer {
     }
 }
 
-/// Sender and receiver for a connection the server has upgraded.
+/// Sender and receiver for a connection the server has upgraded. The
+/// receiver reads the socket on the caller's task (see [`direct`]).
 fn server_connection<S>(
     ws_stream: tokio_tungstenite::WebSocketStream<S>,
     config: &WebSocketConfig,
@@ -669,72 +683,19 @@ fn server_connection<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    // Split the stream
     let (write, read) = ws_stream.split();
-
-    // Inbound event channel; the outbound side uses the policy queue below.
-    let buffer_size = config.channel_buffer_size;
-    let (event_tx, event_rx) = mpsc::channel::<TransportEvent>(buffer_size);
-
     let connected = Arc::new(Mutex::new(true));
-    let connected_read = connected.clone();
-
-    // Outbound: policy queue drained by a writer task (one flush per wake).
     let received = Arc::new(Mutex::new(Instant::now()));
-    let received_read = Arc::clone(&received);
-    let (sender, shutdown) = spawn_writer(write, config, connected, received);
-
-    // Spawn reader task
-    let event_tx_clone = event_tx.clone();
-    tokio::spawn(async move {
-        let mut read = read;
-
-        let _ = event_tx_clone.send(TransportEvent::Connected).await;
-
-        while let Some(result) = next_or_shutdown(&mut read, &shutdown, &event_tx_clone).await {
-            match result {
-                Ok(msg) => {
-                    // Any frame shows the peer is there. A pong never
-                    // reaches the receiver, so this is how a reply to
-                    // send_keepalive is seen.
-                    *received_read.lock() = Instant::now();
-                    match msg {
-                        WsMessage::Binary(data) => {
-                            let _ = event_tx_clone
-                                .send(TransportEvent::Data(Bytes::from(data)))
-                                .await;
-                        }
-                        WsMessage::Close(frame) => {
-                            let reason = frame.map(|f| f.reason.to_string());
-                            let _ = event_tx_clone
-                                .send(TransportEvent::Disconnected { reason })
-                                .await;
-                            break;
-                        }
-                        WsMessage::Ping(_) | WsMessage::Pong(_) => {
-                            // tungstenite auto-responds to Ping with Pong
-                        }
-                        WsMessage::Text(_) => {
-                            debug!("Ignoring unexpected text WebSocket frame");
-                        }
-                        _ => {}
-                    }
-                }
-                Err(e) => {
-                    let _ = event_tx_clone
-                        .send(TransportEvent::Disconnected {
-                            reason: Some(e.to_string()),
-                        })
-                        .await;
-                    break;
-                }
-            }
-        }
-
-        *connected_read.lock() = false;
-    });
-
-    (sender, WebSocketReceiver { rx: event_rx })
+    // Outbound: policy queue drained by a writer task (one flush per wake).
+    let (sender, shutdown) =
+        spawn_writer(write, config, Arc::clone(&connected), Arc::clone(&received));
+    let reader = direct::Reader::new(read, shutdown, connected, received);
+    (
+        sender,
+        WebSocketReceiver {
+            inner: Inbound::Direct(reader),
+        },
+    )
 }
 
 #[cfg(test)]
