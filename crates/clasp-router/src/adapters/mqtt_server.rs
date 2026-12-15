@@ -16,7 +16,7 @@ use bytes::{Bytes, BytesMut};
 use clasp_core::{SetMessage, SignalType, TokenInfo};
 use dashmap::DashMap;
 use mqttbytes::v4::{
-    ConnAck, ConnectReturnCode, Packet, PingResp, PubAck, Publish, SubAck, SubscribeReasonCode,
+    ConnAck, ConnectReturnCode, Packet, PingResp, Publish, SubAck, SubscribeReasonCode,
 };
 use mqttbytes::QoS;
 use parking_lot::RwLock;
@@ -35,7 +35,7 @@ mod payload;
 mod rate;
 #[cfg(feature = "mqtts")]
 mod tls;
-use conn::MqttStream;
+use conn::{puback, MqttStream};
 mod sender;
 mod topics;
 use payload::{mqtt_payload_to_value, value_to_mqtt_payload};
@@ -845,13 +845,7 @@ async fn handle_mqtt_packet(
                     "MQTT client {} denied PUBLISH to {}: {}",
                     mqtt_session.client_id, clasp_address, reason
                 );
-                if publish.qos == QoS::AtLeastOnce {
-                    let puback = PubAck { pkid: publish.pkid };
-                    let mut buf = BytesMut::new();
-                    puback.write(&mut buf)?;
-                    stream.write_all(&buf).await?;
-                }
-                return Ok(());
+                return puback(stream, publish).await;
             }
 
             // Apply to state, after the signal transforms
@@ -867,20 +861,20 @@ async fn handle_mqtt_packet(
 
             // Delivered to CLASP subscribers, not back to the MQTT sender.
             let sender = &mqtt_session.clasp_session_id;
-            if let Ok((_, frame)) = deliverer.write_param(&set_msg, sender, Some(sender)) {
+            match deliverer.write_param(&set_msg, sender, Some(sender)) {
                 // To other pods, with its revision, as a CLASP SET.
-                if let (Some(bus), Some(bytes)) = (bus.filter(|bus| bus.is_active()), frame) {
-                    bus.publish(&clasp_address, bytes).await;
+                Ok((_, frame)) => {
+                    if let (Some(bus), Some(bytes)) = (bus.filter(|bus| bus.is_active()), frame) {
+                        bus.publish(&clasp_address, bytes).await;
+                    }
                 }
-
-                // Send PUBACK for QoS 1
-                if publish.qos == QoS::AtLeastOnce {
-                    let puback = PubAck { pkid: publish.pkid };
-                    let mut buf = BytesMut::new();
-                    puback.write(&mut buf)?;
-                    stream.write_all(&buf).await?;
-                }
+                Err(e) => warn!(
+                    "MQTT client {} PUBLISH to {} not applied: {:?}",
+                    mqtt_session.client_id, clasp_address, e
+                ),
             }
+            // Acknowledged whether applied or not, as a refused one is.
+            puback(stream, publish).await?;
         }
 
         Packet::Unsubscribe(unsubscribe) => {

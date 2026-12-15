@@ -12,6 +12,20 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> MqttIo for T {}
 
 pub(super) type MqttStream = Box<dyn MqttIo>;
 
+/// PUBACK a QoS 1 PUBLISH; nothing for QoS 0.
+pub(super) async fn puback(
+    stream: &mut MqttStream,
+    publish: &mqttbytes::v4::Publish,
+) -> crate::error::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    if publish.qos == mqttbytes::QoS::AtLeastOnce {
+        let mut buf = bytes::BytesMut::new();
+        mqttbytes::v4::PubAck { pkid: publish.pkid }.write(&mut buf)?;
+        stream.write_all(&buf).await?;
+    }
+    Ok(())
+}
+
 /// How long a client gets to finish the TLS handshake.
 #[cfg_attr(not(feature = "mqtts"), allow(dead_code))]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);

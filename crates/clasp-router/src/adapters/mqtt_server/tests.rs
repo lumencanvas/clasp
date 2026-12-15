@@ -637,3 +637,25 @@ fn test_payload_parsing() {
     let value = mqtt_payload_to_value(b"hello world");
     assert!(matches!(value, Value::String(s) if s == "hello world"));
 }
+
+/// A QoS 1 PUBLISH the store refuses (here a param another writer holds
+/// locked) is still acknowledged, or the client resends it forever and its
+/// in-flight window fills.
+#[tokio::test]
+async fn a_publish_the_store_refuses_is_acknowledged() {
+    let h = auth_harness("write:/mqtt/**", None).await;
+    h.state
+        .set(
+            "/mqtt/held",
+            Value::Int(1),
+            &"other".to_string(),
+            None,
+            true,
+            false,
+            None,
+        )
+        .unwrap();
+    let (mut stream, mut read) = connect(&h.addr).await;
+    publish(&mut stream, &mut read, "held").await;
+    assert_eq!(h.state.get("/mqtt/held"), Some(Value::Int(1)));
+}
