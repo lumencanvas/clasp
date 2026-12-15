@@ -15,10 +15,6 @@ use super::policy::{may_read, Admit, Policy, Rewrite, Visibility};
 use super::{raw, Deliverer};
 use crate::session::{Session, SessionId};
 
-/// Above this many recipients the sends run on a spawned task, off the
-/// caller's path.
-const CONCURRENT_BROADCAST_THRESHOLD: usize = 10;
-
 /// Decides what each recipient of one message gets.
 pub(super) struct Judge<'p> {
     policy: &'p Policy,
@@ -145,6 +141,11 @@ impl Deliverer {
     /// Pass `Some(author)` to skip the sender (a PUBLISH), or `None` to
     /// reach every subscriber (a SET, whose writer also gets the update
     /// through its own subscription).
+    ///
+    /// The frames are queued here, on the caller's task, before this
+    /// returns. Each caller handles its messages one after another, so each
+    /// subscriber gets them in that order. (Queueing never waits: a full
+    /// queue applies the signal type's drop policy.)
     pub(crate) fn fanout(
         &self,
         message: &Message,
@@ -165,17 +166,7 @@ impl Deliverer {
             .filter(|id| exclude != Some(*id))
             .filter_map(|id| self.sessions.get(id).map(|entry| Arc::clone(entry.value())))
             .collect();
-        if targets.is_empty() {
-            return;
-        }
-        if targets.len() > CONCURRENT_BROADCAST_THRESHOLD {
-            let policy = self.policy.clone();
-            let message = message.clone();
-            let frame = frame.clone();
-            tokio::spawn(async move { send_each(&policy, &message, &frame, &targets) });
-        } else {
-            send_each(&self.policy, message, frame, &targets);
-        }
+        send_each(&self.policy, message, frame, &targets);
     }
 }
 

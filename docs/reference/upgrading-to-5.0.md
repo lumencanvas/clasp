@@ -225,7 +225,7 @@ If you run the chat app (`apps/chat` with `deploy/relay/config/chat.json`):
 
 ## Fixed with no action needed
 
-Performance, limits and robustness fixes that do not change how a correct app behaves: subscription matching is linear (nested `**` no longer stalls the router), WebSocket and QUIC handshakes run with timeouts, outbound queues are bounded in bytes, `max_sessions` holds under concurrent connects, snapshots split by size (large snapshots were silently dropped), journal recovery restores the newest value of each param, the param store evicts per namespace, gestures are keyed per session, the NATS bus never blocks publishers, MQTT and OSC server hardening, Argon2 and SQLite work moved off the async runtime, and a pattern with an unbalanced `(` (such as `/a/b(/*`) is no longer refused.
+Performance, limits and robustness fixes that do not change how a correct app behaves: subscription matching is linear (nested `**` no longer stalls the router), WebSocket and QUIC handshakes run with timeouts, outbound queues are bounded in bytes, `max_sessions` holds under concurrent connects, snapshots split by size (large snapshots were silently dropped), journal recovery restores the newest value of each param, the param store evicts per namespace, gestures are keyed per session, the NATS bus never blocks publishers, MQTT and OSC server hardening, Argon2 and SQLite work moved off the async runtime, a pattern with an unbalanced `(` (such as `/a/b(/*`) is no longer refused, and messages from one publisher reach every subscriber in the order they were sent (with more than 10 subscribers they could arrive swapped).
 
 ## Deprecations
 
