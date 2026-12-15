@@ -113,8 +113,15 @@ fn tungstenite_config(
     let mut ws_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
     ws_config.max_message_size = Some(config.max_message_size);
     ws_config.max_frame_size = Some(config.max_frame_size);
+    // Allocated up front for every connection: tungstenite's default, 128
+    // KiB, would be most of what an idle connection costs. A larger frame
+    // still arrives whole, in more reads.
+    ws_config.read_buffer_size = READ_BUFFER_SIZE;
     ws_config
 }
+
+/// Read buffer per connection, as tungstenite 0.21 read in 4 KiB chunks.
+const READ_BUFFER_SIZE: usize = 4 * 1024;
 
 /// Drain the outbound channel and write every currently-queued frame before
 /// flushing once. Batching the flush across the drained frames amortizes the
@@ -360,7 +367,7 @@ impl TransportSender for WebSocketSender {
         let admitted = self
             .queue
             .lock()
-            .push_reliable(WsMessage::Binary(data.to_vec()), self.max_reliable_bytes);
+            .push_reliable(WsMessage::Binary(data), self.max_reliable_bytes);
         if !admitted {
             warn!(
                 "Closing a WebSocket peer with {} bytes queued: it is not reading",
@@ -392,10 +399,7 @@ impl TransportSender for WebSocketSender {
             return Err(TransportError::NotConnected);
         }
 
-        let outcome = self
-            .queue
-            .lock()
-            .push(WsMessage::Binary(data.to_vec()), policy, key);
+        let outcome = self.queue.lock().push(WsMessage::Binary(data), policy, key);
         // Wake the writer for anything that landed in the queue. Rejected and
         // WouldBlock did not enqueue, but an extra wake-up is harmless.
         self.notify.notify_one();
@@ -412,7 +416,7 @@ impl TransportSender for WebSocketSender {
         }
         self.queue
             .lock()
-            .push_unbounded(WsMessage::Ping(Vec::new()), None);
+            .push_unbounded(WsMessage::Ping(Bytes::new()), None);
         self.notify.notify_one();
         true
     }
@@ -549,9 +553,7 @@ impl Transport for WebSocketTransport {
                         *received_read.lock() = Instant::now();
                         match msg {
                             WsMessage::Binary(data) => {
-                                let _ = event_tx_clone
-                                    .send(TransportEvent::Data(Bytes::from(data)))
-                                    .await;
+                                let _ = event_tx_clone.send(TransportEvent::Data(data)).await;
                             }
                             WsMessage::Text(text) => {
                                 // Convert text to bytes (shouldn't happen in Clasp)

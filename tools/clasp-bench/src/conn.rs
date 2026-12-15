@@ -146,7 +146,7 @@ pub async fn connect(
 
 pub async fn send(ws: &mut Ws, message: &Message) -> Result<()> {
     let frame = codec::encode(message)?;
-    ws.send(WsMessage::Binary(frame.to_vec())).await?;
+    ws.send(WsMessage::Binary(frame)).await?;
     Ok(())
 }
 

@@ -7,7 +7,8 @@
 use std::time::{Duration, Instant};
 
 use clasp_transport::{
-    Transport, TransportSender, TransportServer, WebSocketServer, WebSocketTransport,
+    Transport, TransportReceiver, TransportSender, TransportServer, WebSocketServer,
+    WebSocketTransport,
 };
 
 async fn bind_server() -> (String, WebSocketServer) {
@@ -32,7 +33,10 @@ async fn a_reading_client_answers_the_keepalive() {
     let (url, mut server) = bind_server().await;
     let accept = tokio::spawn(async move { server.accept().await.expect("accept") });
     let (_client, _client_rx) = WebSocketTransport::connect(&url).await.expect("connect");
-    let (sender, _receiver, _addr) = accept.await.expect("join");
+    let (sender, mut receiver, _addr) = accept.await.expect("join");
+    // A server connection reads its socket when its receiver is polled, as
+    // the router's session loop always does.
+    tokio::spawn(async move { while receiver.recv().await.is_some() {} });
 
     tokio::time::sleep(Duration::from_millis(50)).await;
     let before = Instant::now();
@@ -55,7 +59,8 @@ async fn a_silent_peer_does_not_answer_the_keepalive() {
     let (_stream, _response) = tokio_tungstenite::connect_async(url.as_str())
         .await
         .expect("connect");
-    let (sender, _receiver, _addr) = accept.await.expect("join");
+    let (sender, mut receiver, _addr) = accept.await.expect("join");
+    tokio::spawn(async move { while receiver.recv().await.is_some() {} });
 
     tokio::time::sleep(Duration::from_millis(50)).await;
     let before = Instant::now();

@@ -14,7 +14,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use parking_lot::Mutex;
 use tokio::sync::Notify;
@@ -86,7 +85,7 @@ impl Reader {
             // caller, so this is how a reply to a keepalive is seen.
             *self.received.lock() = Instant::now();
             match frame {
-                WsMessage::Binary(data) => return Some(TransportEvent::Data(Bytes::from(data))),
+                WsMessage::Binary(data) => return Some(TransportEvent::Data(data)),
                 WsMessage::Close(frame) => return self.end(frame.map(|f| f.reason.to_string())),
                 WsMessage::Text(_) => debug!("Ignoring unexpected text WebSocket frame"),
                 // tungstenite answers a Ping with a Pong itself.
