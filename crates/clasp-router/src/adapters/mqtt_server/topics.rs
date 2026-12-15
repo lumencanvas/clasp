@@ -3,6 +3,9 @@
 //! filter ending in `/#` also matches.
 
 use crate::adapters::namespace::prefix;
+use crate::bus_interest::BusInterest;
+use crate::session::SessionId;
+use crate::subscription::{Subscription, SubscriptionManager};
 
 /// Set on the id of the extra subscription a filter ending in `/#` holds
 /// for its parent topic (see [`parent_topic`]).
@@ -42,6 +45,48 @@ pub(super) fn clasp_address_to_mqtt_topic(namespace: &str, address: &str) -> Str
         .unwrap_or(address)
         .trim_start_matches('/')
         .to_string()
+}
+
+/// Hold the extra subscription `parent_id` for the parent topic of a filter
+/// ending in `/#`, or drop the one an earlier SUBSCRIBE of the filter held
+/// when `parent` is `None`. Returns the parent's pattern when it is held,
+/// and `Err` when it is wanted but cannot be held (the pod is at its bus
+/// subject limit), having dropped any earlier one.
+pub(super) async fn hold_parent_topic(
+    parent: Option<String>,
+    session_id: &SessionId,
+    parent_id: u32,
+    subscriptions: &SubscriptionManager,
+    bus: Option<&BusInterest>,
+) -> std::result::Result<Option<String>, ()> {
+    let wanted = parent.is_some();
+    if let Some(parent) = parent {
+        if let Ok(subscription) = Subscription::new(
+            parent_id,
+            session_id.clone(),
+            &parent,
+            vec![],
+            Default::default(),
+        ) {
+            let interest = match bus {
+                Some(bus) => bus.add(session_id, parent_id, &parent).await,
+                None => true,
+            };
+            if interest {
+                subscriptions.add(subscription);
+                return Ok(Some(parent));
+            }
+        }
+    }
+    subscriptions.remove(session_id, parent_id);
+    if let Some(bus) = bus {
+        bus.remove(session_id, parent_id).await;
+    }
+    if wanted {
+        Err(())
+    } else {
+        Ok(None)
+    }
 }
 
 #[cfg(test)]
