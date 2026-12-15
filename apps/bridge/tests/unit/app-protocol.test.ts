@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import path from 'path';
-import { resolveAppPath, START_URL } from '../../electron/app-protocol.js';
+import { resolveAppPath, serveApp, START_URL, BLANK_URL } from '../../electron/app-protocol.js';
 
 const root = path.resolve('/app/dist');
 
@@ -40,5 +40,26 @@ describe('resolveAppPath', () => {
     ]) {
       expect(resolveAppPath(root, url), url).toBeNull();
     }
+  });
+});
+
+describe('serveApp', () => {
+  it('serves an empty page at BLANK_URL and nothing else outside dist', async () => {
+    let handler: (request: { url: string }) => Promise<Response> | Response = () => {
+      throw new Error('no handler');
+    };
+    const protocol = { handle: (_scheme: string, h: typeof handler) => (handler = h) };
+    const fetched: string[] = [];
+    const net = { fetch: async (url: string) => (fetched.push(url), new Response('file')) };
+    serveApp(protocol, net, root);
+
+    const blank = await handler({ url: BLANK_URL });
+    expect(blank.status).toBe(200);
+    expect(blank.headers.get('content-type')).toBe('text/html');
+    expect(fetched).toEqual([]);
+
+    expect((await handler({ url: 'app://other/index.html' })).status).toBe(404);
+    await handler({ url: START_URL });
+    expect(fetched).toEqual([`file://${path.join(root, 'index.html')}`]);
   });
 });

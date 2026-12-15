@@ -238,6 +238,7 @@ Pods publish a liveness beat on `clasp-state.alive` every 3 s (inside `clasp-sta
 - Relay images run as uid and gid **999**. Volumes made by older images may be owned by another uid: `chown -R 999:999` the data directory.
 - Marketplace and droplet files pin `clasp-relay:5.0.0` and fetch setup files from the `v5.0.0` tag.
 - The Bridge app is on Electron 43 and needs macOS 12 or newer.
+- The Bridge app loads its page from `app://bridge` instead of `file://`, and on its first start copies the settings 4.x saved (servers, bridges, mappings, rules, tokens) to it. Going back to 4.x afterwards shows the settings as they were at the upgrade: what you change in 5.0 stays in 5.0.
 
 **Need do nothing:** lockfiles are committed and builds use `--locked`; images, actions and releases are pinned and signed.
 

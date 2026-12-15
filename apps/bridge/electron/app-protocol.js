@@ -9,6 +9,8 @@ const { pathToFileURL } = require('url');
 const SCHEME = 'app';
 const HOST = 'bridge';
 const START_URL = `${SCHEME}://${HOST}/index.html`;
+// An empty page on the app origin, for work on its storage (storage-move.js).
+const BLANK_URL = `${SCHEME}://${HOST}/__blank`;
 
 /**
  * The file under `root` that `url` names, or null if it names anything
@@ -45,6 +47,11 @@ function registerAppScheme(protocol) {
 /** Serve `root` on the scheme. Call once the app is ready. */
 function serveApp(protocol, net, root) {
   protocol.handle(SCHEME, (request) => {
+    if (request.url === BLANK_URL) {
+      return new Response('<!doctype html><title></title>', {
+        headers: { 'content-type': 'text/html' },
+      });
+    }
     const file = resolveAppPath(root, request.url);
     if (!file) return new Response('Not found', { status: 404 });
     // A file that is not there is a 404, not a failed load.
@@ -54,4 +61,4 @@ function serveApp(protocol, net, root) {
   });
 }
 
-module.exports = { START_URL, resolveAppPath, registerAppScheme, serveApp };
+module.exports = { START_URL, BLANK_URL, resolveAppPath, registerAppScheme, serveApp };

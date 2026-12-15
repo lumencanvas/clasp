@@ -9,14 +9,15 @@ const { registerHardwareHandlers } = require('./ipc/hardware');
 const { registerDiagnosticsHandlers, startStatsBroadcast, stopStatsBroadcast } = require('./ipc/diagnostics');
 const { registerAcpHandlers } = require('./ipc/acp');
 const { guardWebContents } = require('./navigation');
-const { START_URL, registerAppScheme, serveApp } = require('./app-protocol');
+const { START_URL, BLANK_URL, registerAppScheme, serveApp } = require('./app-protocol');
+const { moveFileStorage } = require('./storage-move');
 
 // Before ready: the packaged page loads from app:// (see app-protocol.js).
 registerAppScheme(protocol);
 
 let mainWindow;
 
-function createWindow() {
+async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1152,
     height: 810,
@@ -46,6 +47,19 @@ function createWindow() {
     });
     mainWindow.webContents.openDevTools();
   } else {
+    // Settings saved while the page loaded from file:// (4.x). The main
+    // window exists first, so closing the helper window does not count as
+    // the last window closing.
+    try {
+      const copied = await moveFileStorage({
+        BrowserWindow,
+        userData: app.getPath('userData'),
+        blankUrl: BLANK_URL,
+      });
+      if (copied) console.log(`Moved ${copied} saved settings to the app origin`);
+    } catch (e) {
+      console.error('Could not move saved settings to the app origin:', e);
+    }
     mainWindow.loadURL(START_URL);
   }
 
