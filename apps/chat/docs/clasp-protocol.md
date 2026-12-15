@@ -183,6 +183,7 @@ From `deploy/relay/config/chat.json` (`{userId}` is the token's user):
 ```
 read:/chat/user/{userId}/**
 read:/chat/user/*/profile
+read:/chat/user/*/signingKey
 read:/chat/room/**
 read:/chat/registry/**
 read:/chat/requests/{userId}/**

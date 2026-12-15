@@ -243,6 +243,7 @@ If you run the chat app (`apps/chat` with `deploy/relay/config/chat.json`):
 - **Encrypted history from 4.x does not open** in the 5.0 app (the old room keys are not migrated).
 - **Password rooms and namespaces:** their meta now carries `passwordSalt` and `passwordCheck` instead of `passwordHash` (namespaces kept theirs at `__auth`). Rooms and namespaces created on 4.x open without a password until their creator sets one again.
 - In an encrypted room, a message is never sent in the clear; without the room key the app says so and sends nothing.
+- If you keep your own copy of `chat.json`, add the `read:/chat/user/*/signingKey` scope and a `"visible": true` snapshot rule for `/chat/user/{userId}/signingKey` ahead of the owner-only `/chat/user/{userId}/**` rule. Without them the 5.0 relay keeps each user's message-signing key from everyone else: no message shows as verified, and the first message from each sender is held 2 seconds while the app waits for the key.
 
 ## Fixed with no action needed
 

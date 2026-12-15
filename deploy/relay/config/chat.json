@@ -2,6 +2,7 @@
   "scopes": [
     "read:/chat/user/{userId}/**",
     "read:/chat/user/*/profile",
+    "read:/chat/user/*/signingKey",
     "read:/chat/room/**",
     "read:/chat/registry/**",
     "read:/chat/requests/{userId}/**",
@@ -141,6 +142,10 @@
     },
     {
       "path": "/chat/user/{userId}/profile",
+      "visible": true
+    },
+    {
+      "path": "/chat/user/{userId}/signingKey",
       "visible": true
     },
     {

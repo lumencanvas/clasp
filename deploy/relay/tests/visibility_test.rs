@@ -279,3 +279,41 @@ async fn room_rules_hold_for_live_traffic() {
     bob_client.close().await;
     carol_client.close().await;
 }
+
+#[tokio::test]
+async fn signing_keys_are_readable_by_other_users() {
+    // The chat app signs messages and publishes the public key at
+    // /chat/user/{id}/signingKey; other users fetch it to verify. Everything
+    // else under /chat/user/{id} stays with its owner.
+    let chat = start_chat_relay();
+    let (alice_token, alice) = guest(chat.auth_port, "alice").await;
+    let (bob_token, _) = guest(chat.auth_port, "bob").await;
+    let alice_client = connect(&chat, &alice_token).await;
+    let bob_client = connect(&chat, &bob_token).await;
+
+    let key = format!("/chat/user/{alice}/signingKey");
+    let friends = format!("/chat/user/{alice}/friends/carol");
+    let bob_seen = watch(&bob_client, &key).await;
+    alice_client.set(&key, "pubkey-jwk").await.unwrap();
+    alice_client.set(&friends, true).await.unwrap();
+
+    wait_for(
+        &bob_seen,
+        &key,
+        &Value::String("pubkey-jwk".into()),
+        "Alice's signing key, live",
+    )
+    .await;
+    assert_eq!(
+        bob_client.get(&key).await.unwrap(),
+        Value::String("pubkey-jwk".into()),
+        "GET of Alice's signing key"
+    );
+    assert!(
+        !matches!(bob_client.get(&friends).await, Ok(Value::Bool(true))),
+        "Bob read Alice's friend list"
+    );
+
+    alice_client.close().await;
+    bob_client.close().await;
+}
