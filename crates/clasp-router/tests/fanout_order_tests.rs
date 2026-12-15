@@ -39,7 +39,9 @@ async fn events_reach_many_subscribers_in_the_order_they_were_sent() {
 
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(10)
-        && seen.iter().any(|s| s.lock().unwrap().len() < EVENTS as usize)
+        && seen
+            .iter()
+            .any(|s| s.lock().unwrap().len() < EVENTS as usize)
     {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -47,6 +49,9 @@ async fn events_reach_many_subscribers_in_the_order_they_were_sent() {
         let log = log.lock().unwrap();
         assert_eq!(log.len(), EVENTS as usize, "subscriber {n} missed events");
         let swapped = log.windows(2).filter(|w| w[1] < w[0]).count();
-        assert_eq!(swapped, 0, "subscriber {n} saw {swapped} events out of order");
+        assert_eq!(
+            swapped, 0,
+            "subscriber {n} saw {swapped} events out of order"
+        );
     }
 }

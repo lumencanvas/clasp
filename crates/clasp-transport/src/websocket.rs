@@ -751,9 +751,9 @@ mod tests {
             std::io::ErrorKind::BrokenPipe
         ))));
         // Running out of buffer space is a fault on this side.
-        assert!(!super::peer_gone(&WsError::Io(std::io::Error::from_raw_os_error(
-            55
-        ))));
+        assert!(!super::peer_gone(&WsError::Io(
+            std::io::Error::from_raw_os_error(55)
+        )));
         assert!(!super::peer_gone(&"some other sink error"));
     }
 
