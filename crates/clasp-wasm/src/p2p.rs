@@ -366,7 +366,10 @@ impl WasmP2PConnection {
 #[wasm_bindgen]
 pub struct WasmP2PManager {
     session_id: Rc<RefCell<Option<String>>>,
-    connections: Rc<RefCell<HashMap<String, WasmP2PConnection>>>,
+    /// Shared, so a handler can take one out of the map before awaiting:
+    /// a borrow of the map held across an await would make a disconnect
+    /// meanwhile (which removes from it) panic.
+    connections: Rc<RefCell<HashMap<String, Rc<WasmP2PConnection>>>>,
     known_peers: Rc<RefCell<HashMap<String, Vec<String>>>>,
     ice_servers: Option<js_sys::Array>,
     on_peer_announced: Rc<RefCell<Option<js_sys::Function>>>,
@@ -505,7 +508,7 @@ impl WasmP2PManager {
         // Store connection
         self.connections
             .borrow_mut()
-            .insert(peer_session_id.to_string(), connection);
+            .insert(peer_session_id.to_string(), Rc::new(connection));
 
         // Send offer via signaling
         let signal = serde_json::json!({
@@ -613,7 +616,7 @@ impl WasmP2PManager {
         // Store connection
         self.connections
             .borrow_mut()
-            .insert(from.to_string(), connection);
+            .insert(from.to_string(), Rc::new(connection));
 
         // Send answer
         let signal = serde_json::json!({
@@ -639,7 +642,8 @@ impl WasmP2PManager {
             .and_then(|v| v.as_str())
             .ok_or_else(|| JsValue::from_str("Missing 'sdp' field"))?;
 
-        if let Some(connection) = self.connections.borrow().get(from) {
+        let connection = self.connections.borrow().get(from).cloned();
+        if let Some(connection) = connection {
             connection.set_remote_answer(sdp).await?;
         }
 
@@ -656,7 +660,8 @@ impl WasmP2PManager {
             .and_then(|v| v.as_str())
             .ok_or_else(|| JsValue::from_str("Missing 'candidate' field"))?;
 
-        if let Some(connection) = self.connections.borrow().get(from) {
+        let connection = self.connections.borrow().get(from).cloned();
+        if let Some(connection) = connection {
             connection.add_ice_candidate(candidate).await?;
         }
 
