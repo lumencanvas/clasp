@@ -101,6 +101,8 @@ cargo install clasp-cli
 | [clasp-federation](https://crates.io/crates/clasp-federation) | Router-to-router federation | `cargo add clasp-federation` |
 | [clasp-discovery](https://crates.io/crates/clasp-discovery) | mDNS/DNS-SD device discovery | `cargo add clasp-discovery` |
 | [clasp-lens](https://crates.io/crates/clasp-lens) | LensVM WASM transform host | `cargo add clasp-lens` |
+| [clasp-bus](https://crates.io/crates/clasp-bus) | Cross-pod signal bus over NATS for a cluster | `cargo add clasp-bus` |
+| [clasp-presence](https://crates.io/crates/clasp-presence) | Session presence for a cluster (Redis) | `cargo add clasp-presence` |
 
 **Rust Crates: DefraDB Integration** ([docs](docs/defra/) | [DEFRA.md](DEFRA.md))
 

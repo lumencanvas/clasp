@@ -30,6 +30,9 @@ CLASP is organized as a collection of Rust crates, each with a specific responsi
 | `clasp-crypto`      | E2E encryption           | `E2ESession`, `CryptoClient`, `MemoryKeyStore`, `FileSystemKeyStore` | `clasp-core`           | `client`, `fs-store`                                     |
 | `clasp-lens`        | LensVM WASM host         | `LensHost`, `LensError`                                  | `wasmtime`                     | --                                                       |
 | `clasp-wasm`        | WebAssembly bindings     | WASM client                                              | `clasp-core`, `clasp-client`  | `p2p`                                                    |
+| `clasp-identity`    | One Ed25519 identity     | `Identity`, `public_key_to_did`, `public_key_to_peer_id` | None                          | None                                                     |
+
+The DefraDB crates (`clasp-journal-defra`, `clasp-registry-defra`, `clasp-config-defra`, `clasp-defra-bridge`, `clasp-defra-transport`) are described in [DefraDB crates](../defra/crates.md). `clasp-test-utils` holds shared test helpers and is not meant for applications.
 
 ## Layer Diagram
 
