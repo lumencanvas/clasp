@@ -71,11 +71,15 @@ impl Cluster {
     }
 
     async fn pod_with(&self, name: &str, state_config: RouterStateConfig) -> TestRouter {
+        TestRouter::start_with_shared_router(self.router(name, state_config).await).await
+    }
+
+    async fn router(&self, name: &str, state_config: RouterStateConfig) -> Arc<Router> {
         let name = format!("{name}-{}", self.tag);
         let (bus, inbound) = NatsSignalBus::connect(&nats_url(), &name)
             .await
             .expect("NATS bus");
-        let router = Arc::new(
+        Arc::new(
             Router::new(RouterConfig {
                 rate_limit_burst: 0,
                 rate_limiting_enabled: false,
@@ -86,8 +90,7 @@ impl Cluster {
             .with_signal_bus(Arc::new(bus), inbound)
             .with_bus_state_sync(false)
             .with_param_kv(Arc::clone(&self.kv)),
-        );
-        TestRouter::start_with_shared_router(router).await
+        )
     }
 
     /// Wait until the buckets hold `value` for `address`.
@@ -293,6 +296,34 @@ async fn a_ttl_an_earlier_set_gave_carries_to_the_buckets() {
     assert!(
         cluster.expired(&y).await,
         "the second value keeps the first one's TTL"
+    );
+    cluster.remove().await;
+}
+
+/// A router stopped and served again writes back through its new run: the
+/// write-back of the first run ended with it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a NATS server with JetStream; set TEST_NATS_URL"]
+async fn a_router_served_again_still_writes_back() {
+    let cluster = Cluster::new().await;
+    let router = cluster.router("pod-a", RouterStateConfig::default()).await;
+    let x = cluster.addr("x");
+    {
+        let first = TestRouter::start_with_shared_router(Arc::clone(&router)).await;
+        let writer = client(&first).await;
+        writer.set(&x, Value::Int(1)).await.unwrap();
+        assert!(cluster.stored(&x, Value::Int(1)).await);
+        writer.close().await;
+    }
+    router.stop();
+    assert!(router.wait_stopped(Duration::from_secs(5)).await);
+
+    let second = TestRouter::start_with_shared_router(Arc::clone(&router)).await;
+    let writer = client(&second).await;
+    writer.set(&x, Value::Int(2)).await.unwrap();
+    assert!(
+        cluster.stored(&x, Value::Int(2)).await,
+        "the second run's writes reach the buckets"
     );
     cluster.remove().await;
 }

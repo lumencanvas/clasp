@@ -106,10 +106,11 @@ pub(crate) struct BusInterest {
     answer_permits: Arc<tokio::sync::Semaphore>,
     /// Which other pods are alive, from their beats and state-sync traffic.
     liveness: crate::state_sync::liveness::PodLiveness,
-    /// The param buckets, once the router serves with them: written back
-    /// to on [`publish`](Self::publish), read on a fetch.
+    /// The param buckets, while the router serves with them: written back
+    /// to on [`publish`](Self::publish), read on a fetch. Each serve run
+    /// puts in a store of its own.
     #[cfg(feature = "nats")]
-    param_store: Arc<OnceLock<Arc<crate::param_store::ParamStore>>>,
+    param_store: Arc<parking_lot::RwLock<Option<Arc<crate::param_store::ParamStore>>>>,
 }
 
 impl BusInterest {
@@ -145,17 +146,18 @@ impl BusInterest {
         &self.root
     }
 
-    /// Use the param buckets from now on. Called once, at serve time,
-    /// before any subject is subscribed.
+    /// Use the param buckets through `store` from now on, in place of the
+    /// store of an earlier serve run. Called at serve time, before any
+    /// subject is subscribed.
     #[cfg(feature = "nats")]
     pub(crate) fn set_param_store(&self, store: Arc<crate::param_store::ParamStore>) {
-        let _ = self.param_store.set(store);
+        *self.param_store.write() = Some(store);
     }
 
     /// The param buckets, if the router serves with them.
     #[cfg(feature = "nats")]
-    pub(crate) fn param_store(&self) -> Option<&Arc<crate::param_store::ParamStore>> {
-        self.param_store.get()
+    pub(crate) fn param_store(&self) -> Option<Arc<crate::param_store::ParamStore>> {
+        self.param_store.read().clone()
     }
 
     /// Turn late-joiner state requests on or off (on by default).
@@ -285,7 +287,7 @@ impl BusInterest {
         };
         let subject = publish_subject(&self.root, &addr);
         #[cfg(feature = "nats")]
-        if let Some(store) = self.param_store.get() {
+        if let Some(store) = self.param_store.read().as_ref() {
             store.queue(&encoded);
         }
         let bytes = encoded.len();
@@ -511,13 +513,16 @@ impl BusInterest {
                         // any pod answers and no live write in between is
                         // missed.
                         #[cfg(feature = "nats")]
-                        if let Some(store) = param_store.get().filter(|_| fetch) {
-                            // The buckets hold every value, so there is no
-                            // one to ask. The fetch runs off the worker: a
-                            // scan can take a while and other subscribes
-                            // should not wait.
-                            store.fetch(subject);
-                            continue;
+                        {
+                            let store = param_store.read().clone().filter(|_| fetch);
+                            if let Some(store) = store {
+                                // The buckets hold every value, so there is
+                                // no one to ask. The fetch runs off the
+                                // worker: a scan can take a while and other
+                                // subscribes should not wait.
+                                store.fetch(subject);
+                                continue;
+                            }
                         }
                         if fetch && ready.load(Ordering::Acquire) {
                             requests.request(&subject).await;
