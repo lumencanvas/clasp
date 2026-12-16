@@ -30,6 +30,7 @@ use clasp_core::{codec, Message, SetMessage};
 
 use super::ParamStore;
 use crate::session::SessionId;
+use crate::write_path::WriteRefused;
 
 /// How long a strict lock lasts unless it is renewed.
 pub(crate) const DEFAULT_LOCK_LEASE: Duration = Duration::from_secs(30);
@@ -39,17 +40,6 @@ pub(super) const STRICT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Tries before a write that keeps losing races to other writers gives up.
 pub(super) const ATTEMPTS: usize = 10;
-
-/// Why a strict write was not stored.
-#[derive(Debug)]
-pub(crate) enum StrictRefusal {
-    /// The stored value refuses it: a revision mismatch or another
-    /// session's lock.
-    Update(UpdateError),
-    /// The buckets did not decide it: NATS is down, slow, or every try lost
-    /// a race.
-    Unavailable(String),
-}
 
 /// What a strict write stores, given what the entry holds: the revision it
 /// gets and the lock it leaves, or why it is refused. `mint` gives the next
@@ -104,35 +94,37 @@ impl ParamStore {
 
     /// Store `set` from `writer` in the buckets by compare-and-set (see the
     /// module docs), then apply it here and deliver it to this pod's
-    /// subscribers. The revision it got and the SET as stored, for the bus.
+    /// subscribers but `exclude`. The revision it got and the SET as
+    /// stored, for the bus.
     pub(crate) async fn write_strict(
         &self,
         set: &SetMessage,
         writer: &SessionId,
-    ) -> Result<(u64, Bytes), StrictRefusal> {
+        exclude: Option<&SessionId>,
+    ) -> Result<(u64, Bytes), WriteRefused> {
         if self
             .interest
             .upgrade()
             .is_some_and(|interest| !interest.connected())
         {
             crate::telemetry::param_kv("strict", "unavailable");
-            return Err(StrictRefusal::Unavailable("not connected to NATS".into()));
+            return Err(WriteRefused::Unavailable("not connected to NATS".into()));
         }
         let outcome = tokio::time::timeout(STRICT_TIMEOUT, self.try_strict(set, writer))
             .await
-            .unwrap_or_else(|_| Err(StrictRefusal::Unavailable("timed out".into())));
+            .unwrap_or_else(|_| Err(WriteRefused::Unavailable("timed out".into())));
         crate::telemetry::param_kv(
             "strict",
             match &outcome {
                 Ok(_) => "stored",
-                Err(StrictRefusal::Update(_)) => "refused",
-                Err(StrictRefusal::Unavailable(_)) => "unavailable",
+                Err(WriteRefused::Update(_)) => "refused",
+                Err(WriteRefused::Unavailable(_)) => "unavailable",
             },
         );
         let (stamped, frame, lock) = outcome?;
         self.leases.track(&stamped.address, lock.as_ref());
         self.deliverer
-            .write_decided(&stamped, &frame, writer, &self.pod_id);
+            .write_decided(&stamped, &frame, writer, exclude, &self.pod_id);
         Ok((stamped.revision.unwrap_or_default(), frame))
     }
 
@@ -141,8 +133,8 @@ impl ParamStore {
         &self,
         set: &SetMessage,
         writer: &str,
-    ) -> Result<(SetMessage, Bytes, Option<KvLock>), StrictRefusal> {
-        let unavailable = |e: clasp_bus::BusError| StrictRefusal::Unavailable(e.to_string());
+    ) -> Result<(SetMessage, Bytes, Option<KvLock>), WriteRefused> {
+        let unavailable = |e: clasp_bus::BusError| WriteRefused::Unavailable(e.to_string());
         let ttl = self.ttl_for(set);
         for _ in 0..ATTEMPTS {
             let entry = self.kv.entry(&set.address).await.map_err(unavailable)?;
@@ -154,13 +146,13 @@ impl ParamStore {
                 self.lease.as_millis() as u64,
                 |at| self.revisions.mint(at),
             )
-            .map_err(StrictRefusal::Update)?;
+            .map_err(WriteRefused::Update)?;
             let stamped = SetMessage {
                 revision: Some(revision),
                 ..set.clone()
             };
             let frame = codec::encode(&Message::Set(stamped.clone()))
-                .map_err(|e| StrictRefusal::Unavailable(e.to_string()))?;
+                .map_err(|e| WriteRefused::Unavailable(e.to_string()))?;
             let value = KvValue {
                 revision,
                 origin: self.pod_id.clone(),
@@ -176,7 +168,7 @@ impl ParamStore {
                 return Ok((stamped, frame, lock));
             }
         }
-        Err(StrictRefusal::Unavailable(format!(
+        Err(WriteRefused::Unavailable(format!(
             "lost {ATTEMPTS} races in a row"
         )))
     }

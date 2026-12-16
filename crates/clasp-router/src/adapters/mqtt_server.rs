@@ -835,7 +835,10 @@ async fn handle_mqtt_packet(
 
             // Delivered to CLASP subscribers, not back to the MQTT sender.
             let sender = &mqtt_session.clasp_session_id;
-            match deliverer.write_param(&set_msg, sender, Some(sender)) {
+            let stored =
+                crate::write_path::write_param(&set_msg, sender, Some(sender), bus, deliverer)
+                    .await;
+            match stored {
                 Ok((_, frame)) => {
                     crate::write_path::after_param_write(&set_msg, frame, sender, bus, deliverer)
                         .await;

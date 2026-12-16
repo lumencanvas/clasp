@@ -470,7 +470,15 @@ impl OscServerAdapter {
 
         // Delivered to CLASP subscribers, not back to the OSC sender.
         let sender = &osc_session.clasp_session_id;
-        if let Ok((_, frame)) = self.deliverer.write_param(&set_msg, sender, Some(sender)) {
+        let stored = crate::write_path::write_param(
+            &set_msg,
+            sender,
+            Some(sender),
+            self.bus.as_deref(),
+            &self.deliverer,
+        )
+        .await;
+        if let Ok((_, frame)) = stored {
             crate::write_path::after_param_write(
                 &set_msg,
                 frame,

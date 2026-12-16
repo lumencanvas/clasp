@@ -144,7 +144,8 @@ impl Deliverer {
     /// Execute rule actions on this pod only: SETs are applied to state and
     /// delivered, PUBLISHes delivered, each to the subscribers that may see
     /// it. Nothing is sent to other pods, which suits rules every pod runs
-    /// on its own, such as an interval timer.
+    /// on its own, such as an interval timer. A SET to a strict address is
+    /// applied here too, not decided in the param buckets.
     #[cfg(feature = "rules")]
     pub fn execute_rule_actions(&self, actions: Vec<clasp_rules::PendingAction>) {
         let _ = self.apply_rule_actions(actions);

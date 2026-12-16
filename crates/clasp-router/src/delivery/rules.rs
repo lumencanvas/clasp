@@ -42,7 +42,17 @@ impl Deliverer {
         if actions.is_empty() {
             return;
         }
-        let frames = self.apply_rule_actions(actions);
+        let mut frames = Vec::new();
+        for action in actions {
+            match self.rule_step(action) {
+                RuleStep::Set(rule_id, origin, set) => {
+                    let stored =
+                        crate::write_path::write_param(&set, &origin, None, bus, self).await;
+                    frames.extend(rule_applied(&rule_id, set.address, stored));
+                }
+                RuleStep::Done(frame) => frames.extend(frame),
+            }
+        }
         if let Some(bus) = bus.filter(|bus| bus.is_active()) {
             for (address, frame) in frames {
                 bus.publish(&address, frame).await;
@@ -51,8 +61,9 @@ impl Deliverer {
     }
 
     /// Apply rule actions on this pod and deliver what they write to its
-    /// subscribers. Returns each frame delivered, with its address, so a
-    /// caller can send it to other pods. Actions carry an origin like
+    /// subscribers, in this pod's memory even at a strict address (see
+    /// [`execute_rule_actions`](Self::execute_rule_actions)). Returns each
+    /// frame delivered, with its address. Actions carry an origin like
     /// "rule:my_rule_id" to prevent re-triggering.
     pub(crate) fn apply_rule_actions(
         &self,
@@ -60,75 +71,96 @@ impl Deliverer {
     ) -> Vec<(String, Bytes)> {
         let mut frames = Vec::new();
         for action in actions {
-            match action.action {
-                clasp_rules::RuleAction::Set { address, value } => {
-                    if let Some(frame) =
-                        self.rule_set(&action.rule_id, &action.origin, &address, value)
-                    {
-                        frames.push((address, frame));
-                    }
+            match self.rule_step(action) {
+                RuleStep::Set(rule_id, origin, set) => {
+                    let stored = self
+                        .write_param(&set, &origin, None)
+                        .map_err(crate::write_path::WriteRefused::Update);
+                    frames.extend(rule_applied(&rule_id, set.address, stored));
                 }
-                clasp_rules::RuleAction::Publish {
-                    address,
-                    signal,
-                    value,
-                } => {
-                    let message = Message::Publish(PublishMessage {
-                        address: address.clone(),
-                        signal: Some(signal),
-                        value,
-                        payload: None,
-                        samples: None,
-                        rate: None,
-                        id: None,
-                        phase: None,
-                        timestamp: None,
-                        timeline: None,
-                    });
-                    let subscribers = self.subscriptions.find_subscribers(&address, Some(signal));
-                    if let Ok(frame) = codec::encode(&message) {
-                        self.fanout(&message, &frame, &subscribers, None);
-                        frames.push((address.clone(), frame));
-                    }
-                    debug!("Rule {} applied PUBLISH to {}", action.rule_id, address);
-                }
-                clasp_rules::RuleAction::SetFromTrigger { address, transform } => {
-                    if let Some(current) = self.policy.state().get(&address) {
-                        let transformed = transform.apply(&current);
-                        if let Some(frame) =
-                            self.rule_set(&action.rule_id, &action.origin, &address, transformed)
-                        {
-                            frames.push((address, frame));
-                        }
-                    }
-                }
-                clasp_rules::RuleAction::Delay { .. } => {
-                    // Delay actions are handled at a higher level (relay timer tasks)
-                }
+                RuleStep::Done(frame) => frames.extend(frame),
             }
         }
         frames
     }
 
-    /// Apply one rule SET and deliver it. The encoded SET, if it applied.
-    fn rule_set(&self, rule_id: &str, origin: &str, address: &str, value: Value) -> Option<Bytes> {
-        let set = SetMessage {
-            address: address.to_string(),
+    /// Do what one rule action does on its own: deliver a PUBLISH, or make
+    /// the SET to apply.
+    fn rule_step(&self, action: clasp_rules::PendingAction) -> RuleStep {
+        let set = |address: String, value: Value| SetMessage {
+            address,
             value,
             revision: None,
             lock: false,
             unlock: false,
             ttl: None,
         };
-        match self.write_param(&set, &origin.to_string(), None) {
-            Ok((_, frame)) => {
-                debug!("Rule {} applied SET to {}", rule_id, address);
-                frame
+        match action.action {
+            clasp_rules::RuleAction::Set { address, value } => {
+                RuleStep::Set(action.rule_id, action.origin, set(address, value))
             }
-            Err(e) => {
-                warn!("Rule {} SET to {} failed: {:?}", rule_id, address, e);
-                None
+            clasp_rules::RuleAction::SetFromTrigger { address, transform } => {
+                match self.policy.state().get(&address) {
+                    Some(current) => {
+                        let value = transform.apply(&current);
+                        RuleStep::Set(action.rule_id, action.origin, set(address, value))
+                    }
+                    None => RuleStep::Done(None),
+                }
             }
+            clasp_rules::RuleAction::Publish {
+                address,
+                signal,
+                value,
+            } => {
+                let message = Message::Publish(PublishMessage {
+                    address: address.clone(),
+                    signal: Some(signal),
+                    value,
+                    payload: None,
+                    samples: None,
+                    rate: None,
+                    id: None,
+                    phase: None,
+                    timestamp: None,
+                    timeline: None,
+                });
+                let subscribers = self.subscriptions.find_subscribers(&address, Some(signal));
+                debug!("Rule {} applied PUBLISH to {}", action.rule_id, address);
+                let frame = codec::encode(&message).ok().map(|frame| {
+                    self.fanout(&message, &frame, &subscribers, None);
+                    (address, frame)
+                });
+                RuleStep::Done(frame)
+            }
+            // Delay actions are handled at a higher level (relay timer tasks)
+            clasp_rules::RuleAction::Delay { .. } => RuleStep::Done(None),
+        }
+    }
+}
+
+/// What one rule action leaves to do.
+enum RuleStep {
+    /// A SET to apply, with the rule's id and origin.
+    Set(String, String, SetMessage),
+    /// Nothing more: the PUBLISH delivered, if any, with its address.
+    Done(Option<(String, Bytes)>),
+}
+
+/// Log a rule SET's outcome; its frame for other pods, if it applied.
+fn rule_applied(
+    rule_id: &str,
+    address: String,
+    stored: Result<(u64, Option<Bytes>), crate::write_path::WriteRefused>,
+) -> Option<(String, Bytes)> {
+    match stored {
+        Ok((_, frame)) => {
+            debug!("Rule {} applied SET to {}", rule_id, address);
+            frame.map(|frame| (address, frame))
+        }
+        Err(e) => {
+            warn!("Rule {} SET to {} failed: {:?}", rule_id, address, e);
+            None
         }
     }
 }

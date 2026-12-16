@@ -4,16 +4,20 @@
 //! are held to the same application write rules ([`WriteValidator`](crate::WriteValidator))
 //! and pass the same signal transforms ([`SignalTransform`], LensVM). Before,
 //! the transforms ran only for a plain SET, and OSC skipped the write
-//! rules. Once stored, each goes the same way too: see [`after_param_write`].
+//! rules. Each is stored the same way, strict or not (see [`write_param`]),
+//! and goes the same way once stored: see [`after_param_write`].
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use bytes::Bytes;
+use clasp_core::state::UpdateError;
 use clasp_core::SetMessage;
 
 use crate::bus_interest::BusInterest;
 use crate::delivery::Deliverer;
 use crate::router::SignalTransform;
+use crate::session::SessionId;
 #[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
 pub(crate) use hooks::WriteHooks;
 
@@ -58,6 +62,46 @@ mod hooks {
             super::transformed(self.transforms.as_ref(), set)
         }
     }
+}
+
+/// Why a param write was not stored.
+#[derive(Debug)]
+pub(crate) enum WriteRefused {
+    /// The stored value refuses it: a revision mismatch, another session's
+    /// lock, a limit.
+    Update(UpdateError),
+    /// A strict write the param buckets did not decide: NATS is down or
+    /// slow, or every try lost a race to another writer.
+    #[cfg_attr(not(feature = "nats"), allow(dead_code))]
+    Unavailable(String),
+}
+
+/// Apply `set` for `writer` and deliver it to this pod's subscribers but
+/// `exclude`: in the param buckets first if its address is strict (see
+/// [`crate::param_store::strict`]), else in this pod's memory. The revision
+/// it got and the encoded SET, for the bus (see [`after_param_write`]).
+pub(crate) async fn write_param(
+    set: &SetMessage,
+    writer: &SessionId,
+    exclude: Option<&SessionId>,
+    bus: Option<&BusInterest>,
+    deliverer: &Deliverer,
+) -> Result<(u64, Option<Bytes>), WriteRefused> {
+    #[cfg(feature = "nats")]
+    if let Some(store) = bus
+        .and_then(BusInterest::param_store)
+        .filter(|store| store.is_strict(&set.address))
+    {
+        return store
+            .write_strict(set, writer, exclude)
+            .await
+            .map(|(revision, frame)| (revision, Some(frame)));
+    }
+    #[cfg(not(feature = "nats"))]
+    let _ = bus;
+    deliverer
+        .write_param(set, writer, exclude)
+        .map_err(WriteRefused::Update)
 }
 
 /// What follows an applied param write, whichever way it came in: other

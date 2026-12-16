@@ -40,32 +40,24 @@ pub(crate) async fn handle(
     }
 }
 
-/// Apply `set` for `session` and deliver it to this pod's subscribers: in
-/// the param buckets first if its address is strict (see
-/// [`crate::param_store::strict`]), else in this pod's memory. The writer
-/// gets its own update through its subscription, if any. The revision and
-/// the encoded SET for the bus, or the ERROR for the client.
+/// Apply `set` for `session` and deliver it (see
+/// [`crate::write_path::write_param`]); the writer gets its own update
+/// through its subscription, if any. The revision and the encoded SET for
+/// the bus, or the ERROR for the client.
 pub(super) async fn store(
     set: &clasp_core::SetMessage,
     session: &crate::session::Session,
     ctx: &HandlerContext<'_>,
 ) -> Result<(u64, Option<bytes::Bytes>), Message> {
-    #[cfg(feature = "nats")]
-    if let Some(store) = ctx
-        .bus_interest
-        .param_store()
-        .filter(|store| store.is_strict(&set.address))
-    {
-        use crate::param_store::strict::StrictRefusal;
-        return match store.write_strict(set, &session.id).await {
-            Ok((revision, frame)) => Ok((revision, Some(frame))),
-            Err(StrictRefusal::Update(e)) => Err(refused(&set.address, e)),
-            Err(StrictRefusal::Unavailable(reason)) => Err(unavailable(&set.address, &reason)),
-        };
-    }
-    ctx.deliverer
-        .write_param(set, &session.id, None)
-        .map_err(|e| refused(&set.address, e))
+    crate::write_path::write_param(
+        set,
+        &session.id,
+        None,
+        Some(ctx.bus_interest),
+        ctx.deliverer,
+    )
+    .await
+    .map_err(|e| refused(&set.address, e))
 }
 
 /// What follows an applied SET, on its own or in a BUNDLE: other pods hear
@@ -89,31 +81,25 @@ pub(super) async fn applied(
     .await;
 }
 
-/// The ERROR for a strict SET to `address` the buckets did not decide.
-#[cfg(feature = "nats")]
-fn unavailable(address: &str, reason: &str) -> Message {
-    #[cfg(feature = "metrics")]
-    metrics::counter!("clasp_errors_total", "code" => "501").increment(1);
-    Message::Error(ErrorMessage {
-        code: clasp_core::error::ErrorCode::ServiceUnavailable as u16,
-        message: format!("Strict parameter not written: {reason}"),
-        address: Some(address.to_string()),
-        correlation_id: None,
-    })
-}
-
-/// The ERROR for a SET to `address` the store refused.
-pub(super) fn refused(address: &str, e: clasp_core::state::UpdateError) -> Message {
-    #[cfg(feature = "metrics")]
-    metrics::counter!("clasp_errors_total", "code" => "400").increment(1);
-    let (code, message) = match e {
+/// The ERROR for a SET to `address` that was not stored.
+pub(super) fn refused(address: &str, refusal: crate::write_path::WriteRefused) -> Message {
+    use crate::write_path::WriteRefused;
+    use clasp_core::error::ErrorCode;
+    use clasp_core::state::UpdateError;
+    let (code, message) = match refusal {
         // The holder is a session id: do not tell other clients.
-        clasp_core::state::UpdateError::LockHeld { .. } => (
-            clasp_core::error::ErrorCode::LockHeld as u16,
+        WriteRefused::Update(UpdateError::LockHeld { .. }) => (
+            ErrorCode::LockHeld as u16,
             "Parameter is locked by another session".to_string(),
         ),
-        other => (400, other.to_string()),
+        WriteRefused::Update(other) => (400, other.to_string()),
+        WriteRefused::Unavailable(reason) => (
+            ErrorCode::ServiceUnavailable as u16,
+            format!("Strict parameter not written: {reason}"),
+        ),
     };
+    #[cfg(feature = "metrics")]
+    metrics::counter!("clasp_errors_total", "code" => code.to_string()).increment(1);
     Message::Error(ErrorMessage {
         code,
         message,
