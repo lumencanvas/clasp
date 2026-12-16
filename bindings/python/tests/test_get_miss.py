@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from clasp import Clasp, ClaspError, NotFoundError
+from clasp import Clasp, ClaspError, NotFoundError, RouterError, TokenRefusedError
 
 
 @pytest.fixture
@@ -50,9 +50,25 @@ async def test_a_get_miss_raises_not_found_at_once(client, capsys):
     assert client._pending_gets == {}
 
 
-async def test_other_errors_are_still_printed(client, capsys):
+async def test_other_errors_go_to_on_error(client, capsys):
+    errors = []
+    client.on_error(errors.append)
     client._handle_message({"type": "ERROR", "code": 301, "message": "denied", "address": "/x"})
-    assert "CLASP error: 301" in capsys.readouterr().out
+    assert len(errors) == 1
+    assert isinstance(errors[0], RouterError) and isinstance(errors[0], ClaspError)
+    assert (errors[0].code, errors[0].address) == (301, "/x")
+    assert str(errors[0]) == "CLASP error 301: denied (/x)"
+    assert capsys.readouterr().out == ""
+
+
+async def test_an_error_nobody_handles_is_logged(client, caplog, capsys):
+    client._handle_message({"type": "ERROR", "code": 429, "message": "slow down"})
+    assert "CLASP error 429: slow down" in caplog.text
+    assert capsys.readouterr().out == ""
+
+
+def test_a_refused_token_is_a_router_error():
+    assert issubclass(TokenRefusedError, RouterError)
 
 
 RELAY_BIN = Path(

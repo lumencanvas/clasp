@@ -111,14 +111,25 @@ class ClaspError(Exception):
     pass
 
 
-class TokenRefusedError(ClaspError):
+class RouterError(ClaspError):
+    """An ERROR the router sent: a write the token may not make (301), a
+    rate limit (429) and so on. It goes to on_error callbacks, or to the
+    log when there are none. ``address`` is the address it is about, if
+    any."""
+
+    def __init__(self, code: int, message: str, address: Optional[str] = None):
+        text = f"CLASP error {code}: {message}"
+        if address:
+            text += f" ({address})"
+        super().__init__(text)
+        self.code = code
+        self.address = address
+
+
+class TokenRefusedError(RouterError):
     """The router refused the token before WELCOME: ERROR 300 (unauthorized)
     or 302 (expired). Connecting again with the same token cannot succeed,
     so the client stops reconnecting; get a new token and connect again."""
-
-    def __init__(self, code: int, message: str):
-        super().__init__(f"CLASP error {code}: {message}")
-        self.code = code
 
 
 class NotFoundError(ClaspError):
@@ -1457,7 +1468,11 @@ class Clasp:
                 if future is not None and not future.done():
                     future.set_exception(NotFoundError(f"No value at {address}"))
                 return
-            print(f"CLASP error: {msg.get('code')} - {msg.get('message')}")
+            error = RouterError(msg.get("code", 0), msg.get("message", ""), address)
+            if self._on_error:
+                self._call_each(self._on_error, error)
+            else:
+                logger.warning("%s", error)
 
     def _cache_param(self, address: str, value: Value, revision: Optional[int]) -> None:
         self._params[address] = value

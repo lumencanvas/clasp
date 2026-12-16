@@ -31,6 +31,7 @@ from .client import (
     ClaspError,
     NotFoundError,
     ResumableSubscription,
+    RouterError,
     TokenRefusedError,
     RESUME_FROM_PRESENT,
 )
@@ -49,6 +50,7 @@ __all__ = [
     "ClaspBuilder",
     "ClaspError",
     "NotFoundError",
+    "RouterError",
     "TokenRefusedError",
     "ResumableSubscription",
     "RESUME_FROM_PRESENT",

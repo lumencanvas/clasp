@@ -257,6 +257,8 @@ def error(err):
     print(f'Error: {err}')
 ```
 
+`on_error` gets each ERROR the router sends as a `RouterError` (a `ClaspError` with `code` and `address`): a write the token may not make (301), a lock held by another client (401), a rate limit (429). `set()`, `emit()` and the other sends do not wait for an answer, so a refused write shows up here. Without an `on_error` callback these errors go to the `clasp.client` logger as warnings.
+
 ## Running
 
 For a script, `run()` connects and then handles messages until the connection ends for good: `close()` from a callback, a drop with `reconnect=False`, or a reconnect that gives up or has its token refused. It reconnects as usual in between. It starts its own event loop, so call it from plain code, not from inside `asyncio`:

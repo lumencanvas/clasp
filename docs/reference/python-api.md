@@ -151,7 +151,7 @@ def handle_event(value, address):
 |-----------------------------------------------|---------|-----------------------------------------------|
 | `on_connect(callback: Callable)`              | `None`  | Register a connection callback                |
 | `on_disconnect(callback: Callable[[str \| None], None])` | `None`  | Register a disconnection callback. It is called with the reason. |
-| `on_error(callback: Callable[[Exception], None])` | `None` | Register an error callback                 |
+| `on_error(callback: Callable[[Exception], None])` | `None` | Register an error callback. It gets each ERROR the router sends as a `RouterError` (`code`, `address`), what a subscription callback raises, and reconnect failures. Without one, router errors are logged as warnings. |
 
 ### Time
 
