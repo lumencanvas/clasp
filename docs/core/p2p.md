@@ -87,11 +87,11 @@ async fn main() -> anyhow::Result<()> {
 
 | Mode | Behavior |
 |------|----------|
-| `RoutingMode::PreferP2P` (default) | Direct when a link is open; otherwise through the router if `auto_fallback` is on |
+| `RoutingMode::PreferP2P` (default) | Direct when a link is open; otherwise through the router |
 | `RoutingMode::P2POnly` | Direct only; an error when there is no link |
 | `RoutingMode::ServerOnly` | Always through the router |
 
-Through the router, the data travels as a signal to the peer's session, so it reaches that peer alone, and arrives as a `P2PEvent::Data` with `reliable: true`.
+Through the router, the data travels as a signal to the peer's session (`{type: "data", from, data}`), so it reaches that peer alone, in order, and arrives as a `P2PEvent::Data` with `reliable: true`. `send_p2p` returns `SendResult::Relay` once the router has it queued. The browser (WASM) client ignores data signals.
 
 ### P2PConfig
 
@@ -101,7 +101,7 @@ Through the router, the data travels as a signal to the peer's session, so it re
 | `turn_servers` | none | `TurnServer { url, username, credential }` for networks STUN cannot cross |
 | `connection_timeout_secs` | 30 | How long a connection attempt may take |
 | `max_retries` | 3 | Attempts before `ConnectionFailed` |
-| `auto_fallback` | `true` | Send through the router when there is no direct link (PreferP2P) |
+| `auto_fallback` | `true` | When a direct send fails, send through the router instead of returning the error, and use the router for that peer for a while |
 
 For production, run your own TURN server (for example coturn) so peers behind symmetric NATs can still connect.
 
