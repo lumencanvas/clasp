@@ -36,9 +36,9 @@ pub struct StateLimitArgs {
     pub kv_replicas: usize,
 
     /// With --state-backend kv, seconds a param no subscriber on this relay
-    /// needs stays in its memory after it was last written or read (0 keeps
-    /// every param). The buckets hold it: a subscriber or GET that needs it
-    /// later reads it back.
+    /// needs stays in its memory after it was last set or read in from the
+    /// buckets (0 keeps every param). The buckets hold it: a subscriber or
+    /// GET that needs it later reads it back.
     #[arg(long = "param-cache-keep", default_value = "30")]
     pub param_cache_keep: u64,
 }

@@ -10,8 +10,9 @@
 //!   it back from the buckets. Everything under a subject already held is
 //!   kept, since a new subscription there fetches nothing;
 //! - it is not locked: a lock lives only in this pod's memory;
-//! - it was neither written nor read for the keep time
-//!   ([`DEFAULT_CACHE_KEEP`] unless the router sets another);
+//! - nothing set it or read it in from the buckets for the keep time
+//!   ([`DEFAULT_CACHE_KEEP`] unless the router sets another). A GET of a
+//!   param the pod holds does not count: it reads the buckets in any case;
 //! - the bus is connected and the param is not waiting for its write-back,
 //!   so the buckets hold what is dropped.
 //!
@@ -34,7 +35,7 @@ use clasp_core::Address;
 use super::{ParamStore, FLUSH_INTERVAL};
 
 /// How long a param no subscriber here needs stays in memory after it was
-/// last written or read.
+/// last set or read in.
 pub(crate) const DEFAULT_CACHE_KEEP: Duration = Duration::from_secs(30);
 
 /// The longest time between sweeps.

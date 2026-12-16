@@ -21,7 +21,7 @@
 //!   a conditional SET on a param no subject this pod holds covers (see
 //!   [`crate::write_path::read_for_condition`]).
 //! - Interest-scoped cache: a pod keeps in memory only the params under the
-//!   bus subjects it holds, and those written or read lately; it drops the
+//!   bus subjects it holds, and those set or read in lately; it drops the
 //!   rest, which the buckets hold (see [`sweep`]).
 //!
 //! A value read from the buckets goes through

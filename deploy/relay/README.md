@@ -168,8 +168,8 @@ State (defra requires --features defra-state, kv --features nats):
       --kv-replicas <N>        Replicas of each kv bucket: 1 on one NATS server,
                                3 on a three-server cluster [default: 1]
       --param-cache-keep <S>   With kv, seconds a param no subscriber here needs
-                               stays in memory after its last write or read;
-                               0 keeps every param [default: 30]
+                               stays in memory after it was last set or read
+                               in; 0 keeps every param [default: 30]
       --max-params <N>         Most params held, 0 = no limit [default: 100000].
                                Past it, the least recently used param of the
                                namespace holding the most bytes is evicted.

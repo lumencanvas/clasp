@@ -26,7 +26,7 @@ impl Router {
     }
 
     /// How long a param no subscriber on this pod needs stays in its memory
-    /// after it was last written or read, with the param buckets; `None`
+    /// after it was last set or read in, with the param buckets; `None`
     /// keeps every param. The default is 30 seconds. See
     /// [`crate::param_store`] for what dropping one changes.
     pub fn with_param_cache_keep(mut self, keep: Option<Duration>) -> Self {
