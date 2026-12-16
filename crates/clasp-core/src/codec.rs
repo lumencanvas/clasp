@@ -18,6 +18,9 @@ use std::collections::HashMap;
 /// Encoding version (1 = binary encoding, 0 = MessagePack legacy)
 pub const ENCODING_VERSION: u8 = 1;
 
+mod peek;
+pub use peek::peek_message_type;
+
 /// Message type codes
 pub mod msg {
     pub const HELLO: u8 = 0x01;

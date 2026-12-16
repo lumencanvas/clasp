@@ -144,6 +144,10 @@ impl ParamStore {
     /// Queue `frame` for the buckets if it is a SET this pod minted: one
     /// with a revision. Anything else is left alone.
     pub(crate) fn queue(&self, frame: &Bytes) {
+        // Most bus traffic is not a SET; skip it without decoding.
+        if codec::peek_message_type(frame).is_some_and(|t| t != codec::msg::SET) {
+            return;
+        }
         let Ok((Message::Set(set), _)) = codec::decode(frame) else {
             return;
         };
