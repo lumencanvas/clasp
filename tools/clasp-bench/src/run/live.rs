@@ -24,6 +24,8 @@ pub struct Live {
     rejoined: AtomicU64,
     latency: Shards,
     cross: Shards,
+    /// Latency of deliveries to connections on each router.
+    by_router: Vec<Shards>,
     /// Interval lines are written, so latency is recorded here too.
     reporting: bool,
 }
@@ -38,6 +40,9 @@ impl Live {
             rejoined: AtomicU64::new(0),
             latency: Shards::new(if reporting { shards } else { 1 }),
             cross: Shards::new(if reporting { shards } else { 1 }),
+            by_router: (0..routers)
+                .map(|_| Shards::new(if reporting { 4 } else { 1 }))
+                .collect(),
             reporting,
         }
     }
@@ -70,6 +75,7 @@ impl Live {
         }
         self.delivered[router].fetch_add(1, Ordering::Relaxed);
         self.latency.record(task, micros);
+        self.by_router[router].record(task, micros);
         if cross {
             self.cross.record(task, micros);
         }
@@ -97,6 +103,9 @@ struct Line {
     latency_us: Summary,
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_router_latency_us: Option<Summary>,
+    /// p99 of deliveries to connections on each router (0: none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p99_by_router_us: Option<Vec<u64>>,
     dropped: u64,
     rejoined: u64,
     client_cpu_per_sec: f64,
@@ -151,6 +160,12 @@ pub fn spawn(ctx: &Arc<Ctx>) -> Result<Option<tokio::task::JoinHandle<()>>> {
                     .collect(),
                 latency_us: Summary::of(&live.latency.take()),
                 cross_router_latency_us: (live.open.len() > 1).then(|| Summary::of(&cross)),
+                p99_by_router_us: (live.open.len() > 1).then(|| {
+                    live.by_router
+                        .iter()
+                        .map(|s| s.take().value_at_quantile(0.99))
+                        .collect()
+                }),
                 dropped: live.dropped.swap(0, Ordering::Relaxed),
                 rejoined: live.rejoined.swap(0, Ordering::Relaxed),
                 client_cpu_per_sec: ((cpu_now - cpu) / secs.max(f64::EPSILON) * 100.0).round()

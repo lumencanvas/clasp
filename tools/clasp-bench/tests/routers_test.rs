@@ -141,6 +141,12 @@ async fn interval_lines_show_open_connections_per_router() {
         .sum();
     assert!(delivered > 0, "{text}");
     assert!(running[0]["cross_router_latency_us"].is_object());
+    let p99s: Vec<u64> = running
+        .iter()
+        .flat_map(|l| l["p99_by_router_us"].as_array().unwrap().clone())
+        .map(|n| n.as_u64().unwrap())
+        .collect();
+    assert!(p99s.iter().any(|&p| p > 0), "{text}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
