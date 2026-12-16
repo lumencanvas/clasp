@@ -160,9 +160,20 @@ Journal (requires --features journal):
                                [default: 1000000, or 100000 in memory]
       --defra-url <URL>        DefraDB endpoint [default: http://localhost:9181]
 
-State (defra requires --features defra-state):
-      --state-backend <B>      Parameter state: memory or defra [default: memory].
-                               defra stores state in DefraDB at --defra-url.
+State (defra requires --features defra-state, kv --features nats):
+      --state-backend <B>      Parameter state: memory, defra or kv [default: memory].
+                               defra stores state in DefraDB at --defra-url;
+                               kv in NATS JetStream key-value buckets
+                               (needs --nats-url, NATS 2.11+).
+      --kv-replicas <N>        Replicas of each kv bucket: 1 on one NATS server,
+                               3 on a three-server cluster [default: 1]
+      --max-params <N>         Most params held, 0 = no limit [default: 100000].
+                               Past it, the least recently used param of the
+                               namespace holding the most bytes is evicted.
+      --max-state-bytes <SIZE> Most bytes the params hold, 0 = no limit; a
+                               number or a size with K, M or G [default: 256M]
+      --welcome-snapshot <S>   full or empty: what a new session gets after
+                               WELCOME [default: empty with --nats-url, else full]
 
 Cluster:
       --pod-id <NAME>          Pod name [env: POD_ID]. A random boot suffix is
@@ -175,6 +186,9 @@ Cluster:
       --nats-creds <PATH>      NATS credentials file (.creds) [env: NATS_CREDS]
       --nats-tls-ca <PATH>     CA certificate (PEM) for the NATS server
       --nats-require-tls       Refuse to talk to NATS without TLS
+      --max-bus-subjects <N>   Most NATS subjects this pod subscribes to for its
+                               clients, 0 = no limit; past it a SUBSCRIBE to a
+                               new pattern gets ERROR 429 [default: 0]
 
 Presence (requires --features presence-redis and --nats-url):
       --redis-url <URL>        Redis URL for session presence [env: REDIS_URL]

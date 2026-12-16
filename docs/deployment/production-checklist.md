@@ -89,7 +89,7 @@ Only for several relays acting as one; see [Running a Cluster](cluster.md).
 - [ ] Every pod started with the same `--token-signing-key`, so a token issued on one pod is accepted on all of them
 - [ ] `--pod-id` set to the pod or host name for readable logs (a random suffix is added either way)
 - [ ] `--state-backend defra` with one DefraDB for all pods, if clients read parameters they were not subscribed to when they were written
-- [ ] `--redis-url` (Redis 6.2+ or Valkey), if clients send P2P signals to sessions on other pods
+- [ ] `--redis-url` (Redis 6.2+ or Valkey), optional: P2P signals cross pods over NATS without it; it only lets a sender learn at once (404) that a session on a crashed pod is gone
 - [ ] Same `--replay-pattern` list on every pod, NATS running with JetStream on a persistent volume, if clients use resumable subscriptions
 - [ ] `--persist` not used (each pod would restore its own snapshot)
 - [ ] Orchestrator termination grace period longer than `--drain-timeout`

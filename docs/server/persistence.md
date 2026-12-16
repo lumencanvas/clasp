@@ -12,28 +12,28 @@ By default, CLASP state lives in memory and is lost when the relay restarts. Per
 
 | Level | Flag | Feature Required | What It Does |
 |-------|------|------------------|--------------|
-| Snapshots | `--persist ./state.db` | None | Periodic state dumps, restored on restart |
-| Journal (SQLite) | `--journal --journal-backend sqlite` | `--features journal-sqlite` | Append-only event log, REPLAY queries, full history |
-| Journal (DefraDB) | `--journal --journal-backend defra` | `--features journal-defra` | Everything above + P2P replication via Merkle CRDTs |
+| Snapshots | `--persist ./state.json` | None | Periodic dumps of param state to a JSON file, restored on restart |
+| Journal (SQLite) | `--journal ./journal.db` | `journal` | Append-only log of writes, REPLAY queries, recent history |
+| Journal (DefraDB) | `--journal`, `--journal-backend defra`, `--defra-url` | `defra` | The same, stored in DefraDB, which replicates between nodes via Merkle CRDTs |
 
 Start with snapshots if you just need state to survive restarts. Use the SQLite journal for single-node historical queries. Use DefraDB when you need multi-node state sync. See [DefraDB Integration](../defra/) for the full guide.
 
 ## State Snapshots
 
-State snapshots are the simplest persistence option. The relay periodically dumps all param state to a SQLite database and restores it on startup.
+State snapshots are the simplest persistence option. The relay periodically writes all param state to a JSON file and restores it on startup. Each write goes to a temporary file that then replaces the old one, so a crash mid-write leaves the previous snapshot intact.
 
 ```bash
-clasp-relay --persist ./state.db --persist-interval 30
+clasp-relay --persist ./state.json --persist-interval 30
 ```
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--persist` | none | Path to SQLite database file (created if missing) |
+| `--persist` | none | Path of the JSON snapshot file (created if missing) |
 | `--persist-interval` | `30` | Seconds between snapshot writes |
 
 How it works:
 
-1. On startup, if the database file exists, all stored param state is loaded into memory.
+1. On startup, if the file exists, its params are loaded into memory. Their revisions are not kept: each starts again as a new param's would.
 2. Every `persist-interval` seconds, the relay writes a full snapshot of current state to the database.
 3. On graceful shutdown, a final snapshot is written.
 
@@ -120,10 +120,10 @@ The relay compacts the journal itself to `--journal-max-entries`, as described a
 You can use both persistence levels together:
 
 ```bash
-clasp-relay --persist ./state.db --persist-interval 60 --journal ./journal.db
+clasp-relay --persist ./state.json --persist-interval 60 --journal ./journal.db
 ```
 
-In this configuration, snapshots provide fast state restoration on startup (loading the latest values), while the journal provides historical queries over recent writes. The relay restores from the snapshot first, then replays any journal entries written after the snapshot to bring state fully up to date.
+In this configuration the journal restores params first, then the snapshot adds the params the journal does not hold; a param the journal restored keeps the journal's value. The journal also answers historical queries over recent writes.
 
 ## Next Steps
 

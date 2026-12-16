@@ -29,7 +29,7 @@ The relay uses Cargo feature flags to enable optional subsystems. Only compile w
 | `metrics`        | Prometheus metrics endpoint                                   |
 | `nats`           | NATS signal bus for running several relays as one cluster     |
 | `defra-state`    | Durable parameter state in DefraDB, shared by a cluster       |
-| `presence-redis` | Redis session presence for P2P signals across a cluster       |
+| `presence-redis` | Redis session presence: a 404 for a P2P signal to a session on a crashed pod (P2P crosses pods over NATS without it) |
 | `full`           | All of the above                                              |
 
 Build with specific features:

@@ -68,7 +68,7 @@ clasp-relay \
   --osc-port 8000 --osc-namespace /stage
 ```
 
-When the relay requires tokens (`--auth-port`), MQTT clients must send a token as the MQTT password and are held to its scopes and to the app config's write rules; anonymous MQTT clients are refused. With `--cert` and `--key`, MQTT is served over TLS only; without them, an authenticated relay starts with `--mqtt-port` only when also given `--allow-plaintext-mqtt`, because the tokens would cross the network in the clear. OSC has no authentication: anyone who can reach the OSC port can read and write the OSC namespace, so an authenticated relay starts with `--osc-port` only when also given `--allow-unauthenticated-osc`. In a [cluster](cluster.md), MQTT and OSC traffic reaches subscribers on the receiving relay only.
+When the relay requires tokens (`--auth-port`), MQTT clients must send a token as the MQTT password and are held to its scopes and to the app config's write rules; anonymous MQTT clients are refused. With `--cert` and `--key`, MQTT is served over TLS only; without them, an authenticated relay starts with `--mqtt-port` only when also given `--allow-plaintext-mqtt`, because the tokens would cross the network in the clear. OSC has no authentication: anyone who can reach the OSC port can read and write the OSC namespace, so an authenticated relay starts with `--osc-port` only when also given `--allow-unauthenticated-osc`. In a [cluster](cluster.md), MQTT and OSC writes cross pods like CLASP writes, and MQTT subscribers and OSC peers get writes made on other pods.
 
 QUIC requires TLS certificates via `--cert` and `--key`. For detailed transport configuration (buffer sizes, keep-alive, certificate verification modes), see [Transports](../core/transports.md).
 
@@ -94,7 +94,7 @@ Optional subsystems are compiled in via Cargo feature flags. Each flag unlocks a
 | `rules`      | JSON signal filtering rules             | `--rules <path>`                          |
 | `federation` | Inter-relay federation                  | `--federation-hub`, `--federation-id`     |
 | `nats`       | Cross-relay signal bus for a cluster    | `--nats-url`                              |
-| `presence-redis` | P2P signals across a cluster (includes `nats`) | `--redis-url`                |
+| `presence-redis` | Session presence in a cluster: a sender learns at once that a session on a crashed pod is gone (includes `nats`) | `--redis-url` |
 | `defra-state` | Parameter state in DefraDB            | `--state-backend defra`                   |
 | `full`       | All of the above, plus `quic`, `mqtt-server`, `osc-server`, `metrics`, `lens` and `defra` | (any of the above) |
 

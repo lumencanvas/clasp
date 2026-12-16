@@ -194,18 +194,14 @@ By default, state is held in memory and lost on router restart. For durable stat
 
 | Flag | Description |
 |------|-------------|
-| `--persist ./state.db` | Save param snapshots to disk |
+| `--persist ./state.json` | Save param snapshots to a JSON file, restored on restart |
 | `--journal ./journal.db` | Write a full event journal for replay |
 | `--state-backend defra` | Keep param state in DefraDB at `--defra-url` (relay built with the `defra-state` feature). It survives restarts, and in a cluster every pod shares one store. See [DefraDB State Store](../defra/state-store.md) |
+| `--state-backend kv` | Keep param state in NATS JetStream key-value buckets (needs `--nats-url`, NATS 2.11+, the `nats` feature). It survives restarts, and every pod of a cluster reads the same buckets. See [Parameters in NATS](../deployment/cluster.md#parameters-in-nats) |
 
-With journaling enabled, clients can request a REPLAY of past events for a pattern within a time range:
+With a journal, a REPLAY message (`0x24`) asks for past SETs and PUBLISHes on a pattern within a time range; the router sends up to 1000 of them back as ordinary SET and PUBLISH messages, only those the session may read. The clients do not wrap REPLAY yet. Admins can also read the journal over HTTP at `/api/journal/*` on the relay's admin port.
 
-```javascript
-// Replay last 5 minutes of brightness changes
-const events = await client.replay('/lights/*/brightness', {
-  from: client.time() - 5 * 60 * 1_000_000,
-});
-```
+For Events a subscriber missed while offline, use [Event replay](./replay.md): a relay started with `--replay-pattern` logs them, and a subscription with `resume` picks up where it left off.
 
 ## Next Steps
 

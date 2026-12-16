@@ -221,9 +221,9 @@ pub struct Cli {
 
     // -- Presence --
     /// Redis URL for session presence (e.g. redis://redis:6379). Records which
-    /// pod each session is connected to, so a direct message to a session on
-    /// another pod (a P2P signal) is routed to that pod. Requires --nats-url
-    /// and the `presence-redis` feature. A URL can carry a password; prefer the
+    /// pod each session is connected to, so a P2P signal to a session on a
+    /// crashed pod gets a 404 at once. P2P signals cross pods over NATS
+    /// without it. Requires --nats-url and the `presence-redis` feature. A URL can carry a password; prefer the
     /// REDIS_URL environment variable over the command line.
     #[arg(long = "redis-url", env = "REDIS_URL", hide_env_values = true)]
     pub redis_url: Option<String>,
@@ -314,8 +314,9 @@ pub struct Cli {
     pub app_config: Option<PathBuf>,
 
     // -- Admin Bootstrap --
-    /// Default TTL for CPSK tokens in seconds (0 = no default expiry).
-    /// Tokens registered without an explicit expiry will expire after this duration.
+    /// Lifetime in seconds of the tokens the auth server issues, and the
+    /// expiry of a CPSK token registered without one. At least 1 with
+    /// --auth-port: every token expires.
     #[arg(long = "token-ttl", default_value = "86400")]
     pub token_ttl: u64,
 
@@ -351,8 +352,8 @@ pub struct Cli {
     pub federation_token: Option<String>,
 
     // -- Metrics --
-    /// Prometheus metrics HTTP port (enables /metrics endpoint).
-    /// Requires the `metrics` feature. Default: 9090.
+    /// Prometheus metrics HTTP port: serves /metrics when set, off by
+    /// default. Requires the `metrics` feature.
     #[arg(long = "metrics-port")]
     pub metrics_port: Option<u16>,
 

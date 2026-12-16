@@ -68,7 +68,7 @@ These cross pods:
 - Parameter SETs, including inside bundles.
 - Parameter values a pod fetches from the others when it starts to need a subject (see [Late joiners](#late-joiners)).
 - P2P announces.
-- P2P signals to a session on another pod, when presence is configured.
+- P2P signals to a session on another pod (see [Presence and direct messages](#presence-and-direct-messages)).
 - Writes through the MQTT and OSC adapters (`--mqtt-port`, `--osc-port`), as parameter SETs. MQTT subscriptions and OSC peers take bus interest like any client, so they also receive writes made on other pods.
 - SETs and PUBLISHes of rules that a SET or PUBLISH triggered (`on_change`, `on_threshold`, `on_event`). Only the pod that took the write runs those rules, so each action happens once in the cluster.
 
