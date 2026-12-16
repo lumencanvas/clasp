@@ -223,7 +223,7 @@ Group multiple operations into a single message. Bundles are delivered atomicall
 
 ```python
 # Atomic bundle
-client.bundle([
+await client.bundle([
     {'set': ['/lights/1/brightness', 0.8]},
     {'set': ['/lights/2/brightness', 0.6]},
     {'emit': ['/cues/scene-change', {'scene': 'Act 2'}]}
@@ -231,13 +231,13 @@ client.bundle([
 
 # Scheduled bundle: execute at a specific server time
 two_seconds = client.time() + 2_000_000  # microseconds
-client.bundle([
+await client.bundle([
     {'set': ['/lights/1/brightness', 1.0]},
     {'set': ['/lights/2/brightness', 1.0]}
 ], at=two_seconds)
 ```
 
-`time()` returns the synchronized server time in microseconds as an integer.
+`time()` returns the synchronized server time in microseconds as an integer. An entry that is neither `{'set': [address, value]}` nor `{'emit': [address, payload]}` raises `ValueError`, and nothing is sent.
 
 ## Events
 

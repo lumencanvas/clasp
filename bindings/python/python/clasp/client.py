@@ -609,9 +609,23 @@ class Clasp:
         messages: List[Dict[str, Any]],
         at: Optional[int] = None,
     ) -> None:
-        """Send atomic bundle"""
+        """Send several messages to be applied together.
+
+        Args:
+            messages: Each ``{"set": [address, value]}`` or
+                ``{"emit": [address, payload]}``.
+            at: Server time in microseconds (see ``time()``) to apply them
+                at; None applies them at once.
+
+        Raises:
+            ValueError: An entry is neither form; nothing is sent.
+        """
         formatted = []
         for m in messages:
+            if not isinstance(m, dict) or not ("set" in m or "emit" in m):
+                raise ValueError(
+                    f"bundle entry {m!r} must be {{'set': [address, value]}} or {{'emit': [address, payload]}}"
+                )
             if "set" in m:
                 formatted.append({
                     "type": "SET",

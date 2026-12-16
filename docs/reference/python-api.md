@@ -141,9 +141,9 @@ def handle_event(value, address):
 
 | Method                                                         | Returns | Description                                                |
 |----------------------------------------------------------------|---------|------------------------------------------------------------|
-| `bundle(messages: list[dict], at: float = None)`               | `None`  | Send multiple messages atomically, optionally scheduled    |
+| `bundle(messages: list[dict], at: int = None)`                 | `Awaitable[None]` | Send multiple messages atomically, optionally at server time `at` (microseconds) |
 
-**Message dict**: `{"address": str, "value": Value}`
+**Message dicts**: `{"set": [address, value]}` or `{"emit": [address, payload]}`. Any other entry raises `ValueError` and nothing is sent.
 
 ### Events
 

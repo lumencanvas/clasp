@@ -5,6 +5,8 @@ connects and returns when the connection ends."""
 import asyncio
 import threading
 
+import pytest
+
 from clasp import Clasp
 
 from .test_reconnect import WELCOME, FakeRouter, _error
@@ -108,3 +110,19 @@ async def test_max_rate_is_taken_as_max_rate():
     c.subscribe("/s/**", lambda v, a: None, max_rate=30, epsilon=0.5)
     await asyncio.sleep(0)
     assert sent[-1]["options"] == {"maxRate": 30, "epsilon": 0.5}
+
+
+async def test_a_bundle_entry_it_cannot_read_is_refused():
+    c = Clasp("ws://unused")
+    sent = []
+
+    async def send(msg):
+        sent.append(msg)
+
+    c._send = send
+    c._connected = True
+    with pytest.raises(ValueError, match="bundle entry"):
+        await c.bundle([{"set": ["/a", 1]}, {"address": "/b", "value": 2}])
+    assert sent == []
+    await c.bundle([{"set": ["/a", 1]}, {"emit": ["/e", {"x": 1}]}])
+    assert [m["type"] for m in sent[0]["messages"]] == ["SET", "PUBLISH"]
