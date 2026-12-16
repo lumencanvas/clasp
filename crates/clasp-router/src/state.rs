@@ -399,6 +399,17 @@ impl RouterState {
         }
     }
 
+    /// Drop the params that are `stale` and not `wanted` from this pod's
+    /// memory (see [`crate::param_store`]). Returns how many were dropped.
+    #[cfg(feature = "nats")]
+    pub(crate) fn evict_params(
+        &self,
+        stale: &dyn Fn(&ParamState) -> bool,
+        wanted: &dyn Fn(&str) -> bool,
+    ) -> usize {
+        self.params.evict(stale, wanted)
+    }
+
     /// Get all parameters matching a pattern
     pub fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)> {
         self.params.get_matching(pattern)

@@ -149,6 +149,24 @@ impl BusInterest {
         !self.bus.is_local()
     }
 
+    /// Whether the bus is connected now.
+    #[cfg(feature = "nats")]
+    pub(crate) fn connected(&self) -> bool {
+        self.bus.health().connected
+    }
+
+    /// The bus subjects this pod holds: a signal published on any other
+    /// reaches no subscriber here.
+    #[cfg(feature = "nats")]
+    pub(crate) fn held_subjects(&self) -> clasp_bus::SubjectSet {
+        let subjects: Vec<String> = self.interest.lock().counts.keys().cloned().collect();
+        let mut held = clasp_bus::SubjectSet::new();
+        for subject in &subjects {
+            held.insert(subject);
+        }
+        held
+    }
+
     /// The bus connection's health and how many bus subjects this pod
     /// holds, or `None` for the in-process bus.
     #[cfg(any(feature = "metrics", test))]

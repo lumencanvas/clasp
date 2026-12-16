@@ -131,7 +131,7 @@ pub struct Router {
     /// Event log for resumable subscriptions, if replay is configured.
     event_log: Option<Arc<crate::event_log::EventLog>>,
     #[cfg(feature = "nats")]
-    param_kv: Option<Arc<clasp_bus::ParamKv>>,
+    param_kv: crate::param_store::KvOptions,
     /// How often every session's token is validated again, so a revoked
     /// token stops being served. Zero turns the recheck off.
     token_recheck: Duration,
@@ -189,7 +189,7 @@ impl Router {
             presence_heartbeat: clasp_presence::DEFAULT_HEARTBEAT_INTERVAL,
             event_log: None,
             #[cfg(feature = "nats")]
-            param_kv: None,
+            param_kv: Default::default(),
             token_recheck: DEFAULT_TOKEN_RECHECK_INTERVAL,
             background: Arc::new(BackgroundTasks::default()),
             welcome_snapshot: crate::WelcomeSnapshot::Full,

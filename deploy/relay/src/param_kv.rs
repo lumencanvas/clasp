@@ -7,12 +7,14 @@ use anyhow::Context;
 use clasp_bus::{NatsSignalBus, ParamKv, ParamKvConfig};
 use clasp_router::Router;
 
-/// Open the buckets on `bus`'s connection and hand them to `router`.
+/// Open the buckets on `bus`'s connection and hand them to `router`, with
+/// the replicas and the cache keep time `limits` set.
 pub async fn attach(
     router: Router,
     bus: &NatsSignalBus,
-    replicas: usize,
+    limits: &crate::config::StateLimitArgs,
 ) -> anyhow::Result<Router> {
+    let replicas = limits.kv_replicas;
     let config = ParamKvConfig {
         replicas,
         ..Default::default()
@@ -24,5 +26,7 @@ pub async fn attach(
     tracing::info!(
         "State backend: NATS key-value buckets {prefix}-00 to -15, {replicas} replica(s)"
     );
-    Ok(router.with_param_kv(Arc::new(kv)))
+    Ok(router
+        .with_param_kv(Arc::new(kv))
+        .with_param_cache_keep(limits.param_cache_keep()))
 }

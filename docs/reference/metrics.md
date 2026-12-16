@@ -70,3 +70,4 @@ A rising `clasp_outbound_queue_max_bytes` with flat totals is one slow client; r
 | `clasp_state_sync_params_total` | counter | `direction` | Params `sent` in answers and `received` in replies. |
 | `clasp_direct_delivery_misses_total` | counter | | Direct frames for a session that was not on this pod. |
 | `clasp_param_kv_total` | counter | `op`, `result` | With `--state-backend kv`: `write` (`stored`, `newer` when the buckets held a newer value, `error`), `read` (`hit`, `miss`, `error`) and `scan` (`ok`, `error`). Errors mean NATS JetStream is unhealthy. |
+| `clasp_param_cache_evictions_total` | counter | | With `--state-backend kv`: parameters a pod dropped from memory because no subscriber there needed them (`--param-cache-keep`). The buckets still hold them. |

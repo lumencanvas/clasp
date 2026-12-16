@@ -104,3 +104,26 @@ pub(crate) fn transformed<'a>(
         None => Cow::Borrowed(set),
     }
 }
+
+/// Before a conditional SET (one with a `revision`) on a param this pod
+/// does not hold, read the param in from the cluster's buckets, if there
+/// are any, so the revision is checked against their value. Without it the
+/// SET would pass as the first write of a new param. A pod holds none when
+/// it never had interest in the address, or when the interest-scoped cache
+/// dropped it (see [`crate::param_store`]). A param this pod holds is
+/// checked as held, and one under no subject here may be older than the
+/// buckets': a strict check needs a compare-and-set on the bucket entry.
+pub(crate) async fn read_for_condition(
+    set: &SetMessage,
+    state: &crate::state::RouterState,
+    bus: &BusInterest,
+) {
+    #[cfg(feature = "nats")]
+    if set.revision.is_some() && state.get_state(&set.address).is_none() {
+        if let Some(store) = bus.param_store() {
+            store.read_through(&set.address).await;
+        }
+    }
+    #[cfg(not(feature = "nats"))]
+    let _ = (set, state, bus);
+}

@@ -17,7 +17,12 @@
 //!   runs gets one more round, and at most [`MAX_CONCURRENT_SCANS`] scans
 //!   run at once, so clients subscribing in a loop cannot flood NATS.
 //! - Read-through: a GET reads the address from the buckets first, so a pod
-//!   with no interest in an address still answers its newest value.
+//!   with no interest in an address still answers its newest value. So does
+//!   a conditional SET on a param this pod does not hold (see
+//!   [`crate::write_path::read_for_condition`]).
+//! - Interest-scoped cache: a pod keeps in memory only the params under the
+//!   bus subjects it holds, and those written or read lately; it drops the
+//!   rest, which the buckets hold (see [`sweep`]).
 //!
 //! A value read from the buckets goes through
 //! [`Deliverer::deliver_remote_set`], like a SET from another pod: it
@@ -31,7 +36,8 @@
 //!
 //! What it does not do: a bucket write is not on the SET's path, so a value
 //! set less than a flush interval before its pod dies may be lost from the
-//! buckets (the pods that got it over the bus still hold it).
+//! buckets (the pods that got it over the bus still hold it, until their
+//! sweep drops it).
 //!
 //! [`Router::with_param_kv`]: crate::Router::with_param_kv
 
@@ -50,6 +56,9 @@ use crate::delivery::Deliverer;
 use crate::state::RouterState;
 
 mod fetches;
+mod sweep;
+
+pub(crate) use sweep::DEFAULT_CACHE_KEEP;
 
 /// How often queued values are written to the buckets.
 pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_millis(50);
@@ -81,6 +90,27 @@ pub(crate) struct ParamStore {
     pending: parking_lot::Mutex<HashMap<String, Pending>>,
     fetches: parking_lot::Mutex<fetches::Fetches>,
     scans: tokio::sync::Semaphore,
+    /// The subjects this pod holds, for the sweep. Weak: the bus interest
+    /// holds this store.
+    interest: std::sync::Weak<crate::bus_interest::BusInterest>,
+    /// How long an unneeded param stays in memory; `None` keeps all.
+    keep: Option<Duration>,
+}
+
+/// How a router uses the param buckets, as its builder sets it.
+#[derive(Clone)]
+pub(crate) struct KvOptions {
+    pub kv: Option<Arc<ParamKv>>,
+    pub keep: Option<Duration>,
+}
+
+impl Default for KvOptions {
+    fn default() -> Self {
+        Self {
+            kv: None,
+            keep: Some(DEFAULT_CACHE_KEEP),
+        }
+    }
 }
 
 struct Pending {
@@ -98,6 +128,10 @@ pub(crate) struct ParamStoreParts {
     pub state: Arc<RouterState>,
     /// The TTL of a param that has none of its own.
     pub default_ttl: Option<Duration>,
+    pub interest: std::sync::Weak<crate::bus_interest::BusInterest>,
+    /// How long a param no subscriber here needs stays in memory after it
+    /// was last written or read; `None` keeps every param.
+    pub keep: Option<Duration>,
 }
 
 /// The per-key TTL a value goes to the buckets with: the SET's own `ttl`,
@@ -127,6 +161,8 @@ impl ParamStore {
             deliverer,
             state,
             default_ttl,
+            interest,
+            keep,
         } = parts;
         Self {
             kv,
@@ -138,6 +174,8 @@ impl ParamStore {
             pending: Default::default(),
             fetches: Default::default(),
             scans: tokio::sync::Semaphore::new(MAX_CONCURRENT_SCANS),
+            interest,
+            keep,
         }
     }
 
@@ -293,11 +331,20 @@ impl ParamStore {
             let _alive = alive;
             let mut tick = tokio::time::interval(FLUSH_INTERVAL);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let sweep_every = self.keep.map(sweep::ticks_between);
+            let mut ticks = 0;
             loop {
                 tokio::select! {
                     biased;
                     _ = shutdown.changed() => break,
-                    _ = tick.tick() => self.flush().await,
+                    _ = tick.tick() => {
+                        self.flush().await;
+                        ticks += 1;
+                        if sweep_every.is_some_and(|every| ticks >= every) {
+                            ticks = 0;
+                            self.sweep();
+                        }
+                    }
                 }
             }
             self.flush().await;

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod index;
+mod retain;
 mod usage;
 use usage::{param_bytes, Usage};
 

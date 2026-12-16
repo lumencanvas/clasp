@@ -1,5 +1,7 @@
 //! Limits on the parameter store, and how much of it a new session is sent.
 
+use std::time::Duration;
+
 use clap::Args;
 use clasp_core::state::StateStoreConfig;
 use clasp_router::WelcomeSnapshot;
@@ -32,6 +34,13 @@ pub struct StateLimitArgs {
     /// NATS server, 3 on a three-server cluster.
     #[arg(long = "kv-replicas", default_value = "1")]
     pub kv_replicas: usize,
+
+    /// With --state-backend kv, seconds a param no subscriber on this relay
+    /// needs stays in its memory after it was last written or read (0 keeps
+    /// every param). The buckets hold it: a subscriber or GET that needs it
+    /// later reads it back.
+    #[arg(long = "param-cache-keep", default_value = "30")]
+    pub param_cache_keep: u64,
 }
 
 impl Default for StateLimitArgs {
@@ -41,6 +50,7 @@ impl Default for StateLimitArgs {
             max_bytes: 256 * 1024 * 1024,
             welcome_snapshot: None,
             kv_replicas: 1,
+            param_cache_keep: 30,
         }
     }
 }
@@ -50,6 +60,12 @@ impl StateLimitArgs {
     pub fn apply(&self, config: &mut StateStoreConfig) {
         config.max_params = (self.max_params > 0).then_some(self.max_params);
         config.max_bytes = (self.max_bytes > 0).then_some(self.max_bytes as usize);
+    }
+
+    /// How long --param-cache-keep keeps an unneeded param; `None` keeps
+    /// every param.
+    pub fn param_cache_keep(&self) -> Option<Duration> {
+        (self.param_cache_keep > 0).then(|| Duration::from_secs(self.param_cache_keep))
     }
 
     /// The snapshot after WELCOME: as --welcome-snapshot says, else empty in
@@ -79,10 +95,21 @@ mod tests {
             max_bytes: 0,
             welcome_snapshot: None,
             kv_replicas: 1,
+            param_cache_keep: 30,
         }
         .apply(&mut config);
         assert_eq!(config.max_params, None);
         assert_eq!(config.max_bytes, None);
+    }
+
+    #[test]
+    fn a_param_cache_keep_of_zero_keeps_every_param() {
+        let args = |secs| StateLimitArgs {
+            param_cache_keep: secs,
+            ..StateLimitArgs::default()
+        };
+        assert_eq!(args(0).param_cache_keep(), None);
+        assert_eq!(args(30).param_cache_keep(), Some(Duration::from_secs(30)));
     }
 
     #[test]

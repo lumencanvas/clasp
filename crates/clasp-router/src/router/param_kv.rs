@@ -1,6 +1,7 @@
 //! Serving with the cluster's param buckets (feature `nats`).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tracing::{info, warn};
 
@@ -20,13 +21,22 @@ impl Router {
     /// buckets this pod no longer sends them. See [`crate::param_store`] for
     /// what it guarantees.
     pub fn with_param_kv(mut self, kv: Arc<clasp_bus::ParamKv>) -> Self {
-        self.param_kv = Some(kv);
+        self.param_kv.kv = Some(kv);
+        self
+    }
+
+    /// How long a param no subscriber on this pod needs stays in its memory
+    /// after it was last written or read, with the param buckets; `None`
+    /// keeps every param. The default is 30 seconds. See
+    /// [`crate::param_store`] for what dropping one changes.
+    pub fn with_param_cache_keep(mut self, keep: Option<Duration>) -> Self {
+        self.param_kv.keep = keep;
         self
     }
 
     /// Hand the buckets to the bus interest and start the write-back.
     pub(super) fn start_param_store(&self) {
-        let Some(kv) = self.param_kv.clone() else {
+        let Some(kv) = self.param_kv.kv.clone() else {
             return;
         };
         if !self.bus_interest.is_active() {
@@ -40,6 +50,8 @@ impl Router {
             deliverer: self.deliverer(),
             state: Arc::clone(&self.state),
             default_ttl: self.config.state_config.param_config.param_ttl,
+            interest: Arc::downgrade(&self.bus_interest),
+            keep: self.param_kv.keep,
         }));
         self.bus_interest.set_param_store(Arc::clone(&store));
         store.spawn_writer(

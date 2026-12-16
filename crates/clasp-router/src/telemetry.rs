@@ -37,6 +37,8 @@
 //! - `clasp_param_kv_total{op, result}`: the param buckets (feature
 //!   `nats`): `write` (`stored`, `newer`: the buckets held a newer value,
 //!   `error`), `read` (`hit`, `miss`, `error`) and `scan` (`ok`, `error`).
+//! - `clasp_param_cache_evictions_total`: params a pod with the buckets
+//!   dropped from memory because no subscriber there needs them.
 //!
 //! The WebSocket server adds `clasp_ws_handshake_seconds`,
 //! `clasp_ws_handshakes_total{outcome}` and `clasp_ws_handshakes_pending`.
@@ -114,6 +116,17 @@ pub(crate) fn coalesced(signal: SignalType) {
     .increment(1);
     #[cfg(not(feature = "metrics"))]
     let _ = signal;
+}
+
+/// Params this pod dropped from memory because the buckets hold them and no
+/// subscriber here needs them (see `param_store::sweep`).
+#[cfg(feature = "nats")]
+#[inline]
+pub(crate) fn param_cache_evictions(count: usize) {
+    #[cfg(feature = "metrics")]
+    metrics::counter!("clasp_param_cache_evictions_total").increment(count as u64);
+    #[cfg(not(feature = "metrics"))]
+    let _ = count;
 }
 
 /// One operation on the param buckets.

@@ -14,6 +14,9 @@ use clasp_core::state::{ClusterRevisions, ParamState, StateStore, StateStoreConf
 use clasp_core::{Ttl, Value};
 use parking_lot::RwLock;
 
+#[cfg(any(feature = "nats", test))]
+mod evict;
+
 /// Parameter storage backend behind `RouterState`.
 ///
 /// Every method is synchronous and non-blocking on the network. Implementors
@@ -228,6 +231,23 @@ pub(crate) enum ParamBackend {
     InMemory(InMemoryStateBackend),
     #[cfg(feature = "defra-state")]
     Defra(Box<crate::state_defra::DefraStateBackend>),
+}
+
+impl ParamBackend {
+    /// See [`InMemoryStateBackend::evict`]. DefraDB holds params durably
+    /// itself and evicts nothing here.
+    #[cfg(feature = "nats")]
+    pub(crate) fn evict(
+        &self,
+        stale: &dyn Fn(&ParamState) -> bool,
+        wanted: &dyn Fn(&str) -> bool,
+    ) -> usize {
+        match self {
+            Self::InMemory(b) => b.evict(stale, wanted),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(_) => 0,
+        }
+    }
 }
 
 impl StateBackend for ParamBackend {

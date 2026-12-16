@@ -93,8 +93,7 @@ async fn attach_bus(
                 inbound,
             );
             if config.state_backend == "kv" {
-                router =
-                    crate::param_kv::attach(router, &bus, config.state_limits.kv_replicas).await?;
+                router = crate::param_kv::attach(router, &bus, &config.state_limits).await?;
             }
             nats_bus = Some(bus);
         }

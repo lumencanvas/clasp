@@ -27,6 +27,7 @@ pub mod nats;
 pub mod param_kv;
 pub mod state_sync;
 pub mod subject;
+pub mod subject_set;
 
 /// The NATS client crate, re-exported so a caller can build the
 /// `async_nats::ConnectOptions` taken by
@@ -56,3 +57,4 @@ pub use subject::{
     decode_segment, encode_segment, publish_subject, subject_pattern, subscribe_interest,
     SubjectInterest, DEFAULT_SUBJECT_ROOT,
 };
+pub use subject_set::SubjectSet;

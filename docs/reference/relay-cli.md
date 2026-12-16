@@ -108,6 +108,7 @@ Requires: `--features journal`
 | `--max-state-bytes` | `256M` | Most bytes the params hold, as an estimate of their memory; `0` for no limit. A number of bytes or a size with a `K`, `M` or `G` suffix. Eviction as for `--max-params`; a single value larger than this is refused. |
 | `--state-backend` | `memory` | Parameter state backend: `memory`, `defra` or `kv`. `defra` stores parameter state durably in DefraDB at `--defra-url` (default `http://localhost:9181`), so every relay pointed at the same DefraDB shares one parameter store. Requires `--features defra-state`. `kv` keeps it in NATS JetStream key-value buckets shared by the cluster; needs `--nats-url` and NATS 2.11+, and is refused with `--persist`, since the buckets already outlive every relay. See [Parameters in NATS](../deployment/cluster.md#parameters-in-nats). |
 | `--kv-replicas` | `1` | Replicas of each parameter bucket with `--state-backend kv`. Use 3 on a three-server NATS cluster. It applies to buckets the relay creates; a bucket that exists keeps its settings, and the relay logs a warning if its replicas differ. |
+| `--param-cache-keep` | `30` | With `--state-backend kv`, seconds a parameter no subscriber on this relay needs stays in its memory after it was last written or read (0 keeps every parameter). The buckets hold it; a later subscriber or GET reads it back. See [Parameters in NATS](../deployment/cluster.md#parameters-in-nats). |
 
 ## Cluster
 

@@ -19,6 +19,7 @@ pub(crate) async fn handle(
     // Apply signal transforms if configured (LensVM WASM transforms)
     let transformed = crate::write_path::transformed(ctx.transforms.as_ref(), set);
     let set: &clasp_core::SetMessage = &transformed;
+    crate::write_path::read_for_condition(set, ctx.state, ctx.bus_interest).await;
 
     // The writer gets its own update through its subscription, if any.
     match ctx.deliverer.write_param(set, &session.id, None) {

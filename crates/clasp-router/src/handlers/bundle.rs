@@ -91,6 +91,7 @@ async fn apply(
         // Signal transforms, as for a SET on its own.
         let transformed = crate::write_path::transformed(ctx.transforms.as_ref(), set);
         let set: &SetMessage = &transformed;
+        crate::write_path::read_for_condition(set, ctx.state, ctx.bus_interest).await;
         match ctx.deliverer.write_param(set, &session.id, None) {
             Ok((revision, frame)) => {
                 applied_revisions.push((set.address.clone(), revision));
