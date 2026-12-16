@@ -10,7 +10,12 @@
 //!   the written value. If the stored one is newer, this pod takes it.
 //! - Fetch: when this pod starts to need a bus subject (a first subscriber,
 //!   or a resync after the bus reconnects), it reads the values under the
-//!   subject from the buckets instead of asking the other pods.
+//!   subject from the buckets instead of asking the other pods, and reads
+//!   them again [`RESCAN_DELAY`] later: a value another pod set just before
+//!   this pod subscribed reached neither the subscription nor, until that
+//!   pod's next flush, the buckets. A subject asked for while its fetch
+//!   runs gets one more round, and at most [`MAX_CONCURRENT_SCANS`] scans
+//!   run at once, so clients subscribing in a loop cannot flood NATS.
 //! - Read-through: a GET reads the address from the buckets first, so a pod
 //!   with no interest in an address still answers its newest value.
 //!
@@ -41,8 +46,18 @@ use tracing::{debug, warn};
 
 use crate::delivery::Deliverer;
 
+mod fetches;
+
 /// How often queued values are written to the buckets.
 pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_millis(50);
+
+/// How long after its first scan a fetch scans again. Ten flush intervals:
+/// by then a value another pod set before this pod subscribed is in the
+/// buckets, unless that pod's write-back is badly behind.
+const RESCAN_DELAY: Duration = Duration::from_millis(500);
+
+/// Bucket scans one pod runs at once, across all subjects.
+const MAX_CONCURRENT_SCANS: usize = 4;
 
 /// Bucket writes in flight at once.
 const MAX_CONCURRENT_WRITES: usize = 32;
@@ -57,6 +72,8 @@ pub(crate) struct ParamStore {
     root: String,
     deliverer: Deliverer,
     pending: parking_lot::Mutex<HashMap<String, Pending>>,
+    fetches: parking_lot::Mutex<fetches::Fetches>,
+    scans: tokio::sync::Semaphore,
 }
 
 struct Pending {
@@ -72,6 +89,8 @@ impl ParamStore {
             root: root.to_string(),
             deliverer,
             pending: Default::default(),
+            fetches: Default::default(),
+            scans: tokio::sync::Semaphore::new(MAX_CONCURRENT_SCANS),
         }
     }
 
@@ -135,24 +154,52 @@ impl ParamStore {
             .await;
     }
 
-    /// Apply the values the buckets hold under the bus `subject`.
-    pub(crate) async fn fetch(&self, subject: &str) {
-        let Some(filter) = kv_filter(&self.root, subject) else {
+    /// Apply the values the buckets hold under the bus `subject`, now and
+    /// again after [`RESCAN_DELAY`]. If a fetch for the subject is running,
+    /// it does one more round instead.
+    pub(crate) fn fetch(self: &Arc<Self>, subject: String) {
+        if !self.fetches.lock().request(&subject) {
             return;
-        };
-        match self.kv.scan(&filter).await {
-            Ok(values) => {
-                crate::telemetry::param_kv("scan", "ok");
-                debug!("Fetched {} param(s) under {}", values.len(), subject);
-                for value in &values {
-                    self.apply(value);
+        }
+        let store = Arc::clone(self);
+        tokio::spawn(async move {
+            loop {
+                store.scan(&subject).await;
+                tokio::time::sleep(RESCAN_DELAY).await;
+                let complete = store.scan(&subject).await;
+                if !store.fetches.lock().round_done(&subject, complete) {
+                    break;
                 }
             }
-            Err(e) => {
-                crate::telemetry::param_kv("scan", "error");
-                warn!("Param fetch for {} failed: {}", subject, e);
-            }
+        });
+    }
+
+    /// Apply the values under `subject` from every bucket that answers.
+    /// True if they all did.
+    async fn scan(&self, subject: &str) -> bool {
+        let Some(filter) = kv_filter(&self.root, subject) else {
+            return true;
+        };
+        let Ok(_permit) = self.scans.acquire().await else {
+            return true;
+        };
+        let scan = self.kv.scan(&filter).await;
+        for value in &scan.values {
+            self.apply(value);
         }
+        if let Some(e) = scan.errors.first() {
+            crate::telemetry::param_kv("scan", "error");
+            warn!(
+                "Param fetch for {} missed {} bucket(s): {}",
+                subject,
+                scan.errors.len(),
+                e
+            );
+            return false;
+        }
+        crate::telemetry::param_kv("scan", "ok");
+        debug!("Fetched {} param(s) under {}", scan.values.len(), subject);
+        true
     }
 
     /// Apply the value the buckets hold for `address`, waiting at most

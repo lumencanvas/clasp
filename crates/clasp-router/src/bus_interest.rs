@@ -513,10 +513,10 @@ impl BusInterest {
                         #[cfg(feature = "nats")]
                         if let Some(store) = param_store.get().filter(|_| fetch) {
                             // The buckets hold every value, so there is no
-                            // one to ask. Off the worker: a scan can take a
-                            // while and other subscribes should not wait.
-                            let store = Arc::clone(store);
-                            tokio::spawn(async move { store.fetch(&subject).await });
+                            // one to ask. The fetch runs off the worker: a
+                            // scan can take a while and other subscribes
+                            // should not wait.
+                            store.fetch(subject);
                             continue;
                         }
                         if fetch && ready.load(Ordering::Acquire) {

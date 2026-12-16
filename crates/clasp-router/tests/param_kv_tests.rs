@@ -14,9 +14,9 @@
 
 #![cfg(feature = "nats")]
 
-use clasp_bus::{async_nats, NatsSignalBus, ParamKv, ParamKvConfig};
+use clasp_bus::{async_nats, KvValue, NatsSignalBus, ParamKv, ParamKvConfig};
 use clasp_client::Clasp;
-use clasp_core::Value;
+use clasp_core::{codec, Message, SetMessage, Value};
 use clasp_router::{Router, RouterConfig};
 use clasp_test_utils::{wait_for, TestRouter, ValueCollector};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -181,5 +181,53 @@ async fn a_value_outlives_the_pod_that_wrote_it() {
     let c = cluster.pod("pod-c").await;
     let reader = client(&c).await;
     assert_eq!(reader.get(&x).await.unwrap(), Value::Float(0.5));
+    cluster.remove().await;
+}
+
+/// Another pod set a value just before this pod subscribed (so the live
+/// SET never reached this pod) and wrote it to the buckets just after this
+/// pod's first scan: the second scan a moment later still brings it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a NATS server with JetStream; set TEST_NATS_URL"]
+async fn a_value_flushed_just_after_the_first_scan_still_arrives() {
+    let cluster = Cluster::new().await;
+    let b = cluster.pod("pod-b").await;
+    let reader = client(&b).await;
+    let got = ValueCollector::new();
+    reader
+        .subscribe(&cluster.addr("**"), got.callback_ref())
+        .await
+        .unwrap();
+    // Pod B's first scan has run and found nothing.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(got.count(), 0);
+
+    // What pod A's write-back stores.
+    let x = cluster.addr("x");
+    let revision = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros() as u64;
+    let frame = codec::encode(&Message::Set(SetMessage {
+        address: x.clone(),
+        value: Value::Int(5),
+        revision: Some(revision),
+        lock: false,
+        unlock: false,
+        ttl: None,
+    }))
+    .unwrap();
+    let value = KvValue {
+        revision,
+        origin: format!("pod-a-{}", cluster.tag),
+        frame,
+    };
+    cluster.kv.put_if_newer(&x, &value, None).await.unwrap();
+
+    assert!(
+        got.wait_for_count(1, WAIT).await,
+        "the value written to the buckets after the first scan reaches the subscriber"
+    );
+    assert_eq!(got.values()[0], (x, Value::Int(5)));
     cluster.remove().await;
 }

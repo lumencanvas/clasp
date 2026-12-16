@@ -74,6 +74,22 @@ impl Default for ParamKvConfig {
     }
 }
 
+/// What a [`ParamKv::scan`] read.
+#[derive(Debug, Default)]
+pub struct Scan {
+    /// The matching values in every bucket that answered.
+    pub values: Vec<KvValue>,
+    /// One error for each bucket that did not.
+    pub errors: Vec<BusError>,
+}
+
+impl Scan {
+    /// Whether every bucket answered.
+    pub fn is_complete(&self) -> bool {
+        self.errors.is_empty()
+    }
+}
+
 /// What a [`ParamKv::put_if_newer`] left in the bucket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PutOutcome {
@@ -186,16 +202,21 @@ impl ParamKv {
         }
     }
 
-    /// Every value whose key matches `filter` (see [`kv_filter`]).
-    pub async fn scan(&self, filter: &str) -> BusResult<Vec<KvValue>> {
+    /// Every value whose key matches `filter` (see [`kv_filter`]) in each
+    /// bucket that answered. A bucket that did not answer adds an error and
+    /// takes nothing away from the others.
+    pub async fn scan(&self, filter: &str) -> Scan {
         let scans = buckets_for(filter)
             .into_iter()
             .map(|bucket| self.scan_bucket(bucket, filter));
-        let mut values = Vec::new();
+        let mut scan = Scan::default();
         for result in futures::future::join_all(scans).await {
-            values.extend(result?);
+            match result {
+                Ok(values) => scan.values.extend(values),
+                Err(e) => scan.errors.push(e),
+            }
         }
-        Ok(values)
+        scan
     }
 
     fn store_of(&self, key: &str) -> &kv::Store {

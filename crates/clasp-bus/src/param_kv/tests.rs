@@ -148,13 +148,13 @@ async fn a_scan_returns_what_a_held_subject_covers() {
         r.sort();
         r
     };
-    assert_eq!(revisions(t.kv.scan("room.>").await.unwrap()), vec![1, 2]);
-    assert_eq!(revisions(t.kv.scan("room.*").await.unwrap()), vec![1]);
-    assert_eq!(revisions(t.kv.scan(">").await.unwrap()), vec![1, 2, 3, 4]);
-    assert_eq!(revisions(t.kv.scan("*.1").await.unwrap()), vec![1, 3]);
+    assert_eq!(revisions(t.kv.scan("room.>").await.values), vec![1, 2]);
+    assert_eq!(revisions(t.kv.scan("room.*").await.values), vec![1]);
+    assert_eq!(revisions(t.kv.scan(">").await.values), vec![1, 2, 3, 4]);
+    assert_eq!(revisions(t.kv.scan("*.1").await.values), vec![1, 3]);
     let filter = kv_filter("clasp", "clasp.a%20b.*").unwrap();
-    assert_eq!(revisions(t.kv.scan(&filter).await.unwrap()), vec![4]);
-    assert!(t.kv.scan("nothing.>").await.unwrap().is_empty());
+    assert_eq!(revisions(t.kv.scan(&filter).await.values), vec![4]);
+    assert!(t.kv.scan("nothing.>").await.values.is_empty());
     t.remove().await;
 }
 
@@ -181,7 +181,7 @@ async fn a_value_with_a_ttl_expires_on_the_server() {
     let left: Vec<u64> =
         t.kv.scan("ttl.>")
             .await
-            .unwrap()
+            .values
             .iter()
             .map(|v| v.revision)
             .collect();
@@ -194,5 +194,38 @@ async fn a_value_with_a_ttl_expires_on_the_server() {
         PutOutcome::Stored
     );
     assert_eq!(t.kv.get("/ttl/x").await.unwrap(), Some(again));
+    t.remove().await;
+}
+
+/// A bucket that cannot be read takes nothing away from the ones that can:
+/// the scan returns their values and one error for it.
+#[tokio::test]
+#[ignore = "needs a NATS server with JetStream"]
+async fn a_scan_keeps_what_the_readable_buckets_hold() {
+    let t = TestKv::open().await;
+    // Two namespaces in different buckets.
+    let first = "/ns0/x";
+    let bucket_of_first = bucket_of(&kv_key(first).unwrap()).unwrap();
+    let second = (1..64)
+        .map(|n| format!("/ns{n}/x"))
+        .find(|a| bucket_of(&kv_key(a).unwrap()).unwrap() != bucket_of_first)
+        .expect("a namespace in another bucket");
+    t.kv.put_if_newer(first, &value(1, "pod", b"lost"), None)
+        .await
+        .unwrap();
+    t.kv.put_if_newer(&second, &value(2, "pod", b"kept"), None)
+        .await
+        .unwrap();
+
+    let context = jetstream::new(t.client.clone());
+    context
+        .delete_key_value(t.kv.bucket_names().nth(bucket_of_first).unwrap())
+        .await
+        .expect("delete one bucket");
+    let scan = t.kv.scan(">").await;
+    assert_eq!(scan.errors.len(), 1, "the missing bucket is one error");
+    assert!(!scan.is_complete());
+    let revisions: Vec<u64> = scan.values.iter().map(|v| v.revision).collect();
+    assert_eq!(revisions, vec![2], "the other buckets still answer");
     t.remove().await;
 }
