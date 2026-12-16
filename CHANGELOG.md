@@ -92,6 +92,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Bridge app connection forms are used as entered; `clasp-router` flags it passed that did not exist.
 - Python `__version__` matches the package.
 - Rust P2P raises `P2PEvent::Connected` once per link (it came twice, once per side of the handshake).
+- `clasp entity` sends an admin token (`--token`, `CLASP_ADMIN_TOKEN`) and `create` sends `entity_type` and `public_key` (`--key` or `--public-key`); every entity command was refused before.
 - Timelines carry their keyframes: a Timeline PUBLISH carries them as its value, a map that subscribers read with `timelineFrom` (JS), `timeline_from` (Python) or `TimelineData::from_value` (Rust). Before, every timeline arrived empty. JS `PublishMessage`'s unsent `keyframes` and `loop` are deprecated.
 - Rust `send_p2p` without a direct link now sends through the router (it returned `SendResult::Relay` and sent nothing); the peer gets `P2PEvent::Data`.
 - Scheduled bundles apply at their timestamp; the router applied every bundle on arrival. Up to an hour ahead, 256 (about 1 MiB) waiting per session, dropped when the session ends.

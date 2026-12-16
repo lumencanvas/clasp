@@ -254,7 +254,7 @@ enum Commands {
     /// Entity registry operations (via relay REST API)
     Entity {
         #[command(subcommand)]
-        action: EntityApiAction,
+        action: entity::EntityApiAction,
     },
 
     /// Journal query operations (via relay REST API)
@@ -398,42 +398,6 @@ enum IdentityAction {
         /// Path to Ed25519 signing key file (hex-encoded 32 bytes)
         #[arg(short, long)]
         key: PathBuf,
-    },
-}
-
-/// Entity registry API actions
-#[derive(Subcommand)]
-enum EntityApiAction {
-    /// List all entities from the relay registry
-    List {
-        /// Relay admin API URL (its --admin-port, e.g. http://127.0.0.1:7351)
-        #[arg(long, env = "CLASP_RELAY_URL")]
-        relay: String,
-    },
-
-    /// Get a single entity by ID
-    Get {
-        /// Entity ID
-        id: String,
-
-        /// Relay admin API URL (its --admin-port, e.g. http://127.0.0.1:7351)
-        #[arg(long, env = "CLASP_RELAY_URL")]
-        relay: String,
-    },
-
-    /// Create a new entity in the registry
-    Create {
-        /// Entity name
-        #[arg(long)]
-        name: String,
-
-        /// Entity type (device, user, service, router)
-        #[arg(long, default_value = "device")]
-        r#type: String,
-
-        /// Relay admin API URL (its --admin-port, e.g. http://127.0.0.1:7351)
-        #[arg(long, env = "CLASP_RELAY_URL")]
-        relay: String,
     },
 }
 
@@ -941,7 +905,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Entity { action } => {
-            handle_entity_api_command(action).await?;
+            entity::run(action).await?;
         }
 
         Commands::Journal { action } => {
@@ -978,25 +942,6 @@ fn handle_identity_command(action: IdentityAction) -> Result<()> {
                 "{} Derived secp256k1 key for DefraDB ACP",
                 "OK".green().bold()
             );
-        }
-    }
-    Ok(())
-}
-
-async fn handle_entity_api_command(action: EntityApiAction) -> Result<()> {
-    match action {
-        EntityApiAction::List { relay } => {
-            entity::handle_list(&relay).await?;
-        }
-        EntityApiAction::Get { id, relay } => {
-            entity::handle_get(&relay, &id).await?;
-        }
-        EntityApiAction::Create {
-            name,
-            r#type,
-            relay,
-        } => {
-            entity::handle_create(&relay, &name, &r#type).await?;
         }
     }
     Ok(())

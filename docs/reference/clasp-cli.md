@@ -461,6 +461,73 @@ clasp token entity inspect <TOKEN>
 
 Displays entity ID, timestamp, signature length, and creation time.
 
+## clasp identity
+
+One Ed25519 key in every form CLASP and its peers use.
+
+### clasp identity generate
+
+```
+clasp identity generate [--out <FILE>]
+```
+
+Generates a key and prints its EntityId, DID, libp2p PeerID and public key. `--out` writes the signing key to a file, hex-encoded.
+
+### clasp identity show
+
+```
+clasp identity show <KEY_FILE>
+```
+
+Prints the same forms for an existing signing key file (hex, 32 bytes).
+
+## clasp entity
+
+Reads and writes the relay's entity registry through its admin API, which the relay serves on `--admin-port` (relay built with the `registry` feature).
+
+| Flag | Env | Description |
+|------|-----|-------------|
+| `--relay` | `CLASP_RELAY_URL` | Admin API URL, for example `http://127.0.0.1:7351` |
+| `--token` | `CLASP_ADMIN_TOKEN` | A token with admin scope |
+
+```bash
+clasp entity list
+clasp entity get <ID>
+clasp entity create --name lamp --type device --key lamp.key
+```
+
+`create` registers a public key: give the entity's signing key file (`--key`, as `clasp identity generate --out` writes it) or the public key itself (`--public-key`, 64 hex characters). `--type` is `device` (the default), `user`, `service` or `router`.
+
+## clasp journal
+
+Queries the relay's journal through its admin API (`--admin-port`, relay started with `--journal` or `--journal-memory`). Takes `--relay` and `--token` as `clasp entity` does.
+
+| Command | Prints |
+|---------|--------|
+| `clasp journal query <PATTERN> [--from US] [--to US] [--types param,event] [--limit N]` | Entries on a pattern, oldest first; times in microseconds since the epoch; 100 by default, at most 1000 |
+| `clasp journal since <SEQ> [--limit N]` | Entries after a sequence number |
+| `clasp journal latest` | The latest sequence number |
+| `clasp journal snapshot` | The journal's most recent param snapshot |
+
+## clasp crypto
+
+Keys for E2E encryption (ECDH P-256).
+
+| Command | Does |
+|---------|------|
+| `clasp crypto ecdh-keygen [--out <FILE>]` | Generates a keypair and prints the public key; `--out` writes the private key to a file |
+| `clasp crypto fingerprint <KEY>` | The SHA-256 fingerprint of a public key, given as hex or a file path, for comparing keys out of band |
+
+## clasp lens
+
+Checks LensVM WASM modules before a relay loads them with `--lenses` (CLI built with the `lens` feature).
+
+| Command | Does |
+|---------|------|
+| `clasp lens validate <FILE>` | Loads the module, which needs the exports `alloc` and `transform` |
+| `clasp lens info <FILE>` | Its size and whether it has an `inverse` |
+| `clasp lens test <FILE> --input '<JSON>' [--params '<JSON>'] [--inverse]` | Runs the transform (or its inverse) on one value and prints the result |
+
 ## clasp info
 
 Show version and system information, including platform, architecture, and supported protocols.
