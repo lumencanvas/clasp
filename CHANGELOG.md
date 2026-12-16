@@ -79,6 +79,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Fixed
 
+- The Rust client connects to a URL with a query and no path (`ws://host:7330?ns=a`); the handshake was refused.
 - A federation leaf applies every write the hub sends it. It checked the hub's revision against its own copy's, so only the first write to each param applied and later ones were dropped with a revision conflict.
 - A param lock ends when its session does (disconnect, timeout, eviction). Before, it lasted until the param expired, and the client's next session could not unlock it.
 - Journal recovery restores the newest value of each param (only the first write since the last snapshot came back).

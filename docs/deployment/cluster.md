@@ -182,7 +182,7 @@ backend clasp
     server relay-2 relay-2:7330
 ```
 
-On Kubernetes with ingress-nginx, the annotation `nginx.ingress.kubernetes.io/upstream-hash-by: "$arg_ns"` does the same. Clients then connect to `wss://relay.example.com/?ns=studio-a`. Write the slash before the `?`. A client without `ns` is placed as any other. Nothing depends on where a client lands: when a pod goes away its clients reconnect to the others, and consistent hashing moves only that pod's share.
+On Kubernetes with ingress-nginx, the annotation `nginx.ingress.kubernetes.io/upstream-hash-by: "$arg_ns"` does the same. Clients then connect to `wss://relay.example.com/?ns=studio-a`. A client without `ns` is placed as any other. Nothing depends on where a client lands: when a pod goes away its clients reconnect to the others, and consistent hashing moves only that pod's share.
 
 ### Parameters in NATS
 

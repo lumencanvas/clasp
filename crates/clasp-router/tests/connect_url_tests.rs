@@ -10,7 +10,8 @@ use clasp_test_utils::TestRouter;
 #[tokio::test]
 async fn a_url_with_a_path_and_query_connects() {
     let router = TestRouter::start().await;
-    for suffix in ["/?ns=studio-a", "/clasp?ns=studio-a&v=5"] {
+    // `host:port?ns=x` has an empty path, which URL parsing makes `/`.
+    for suffix in ["?ns=studio-a", "/?ns=studio-a", "/clasp?ns=studio-a&v=5"] {
         let url = format!("{}{}", router.url().trim_end_matches('/'), suffix);
         let client = Clasp::connect_to(&url)
             .await

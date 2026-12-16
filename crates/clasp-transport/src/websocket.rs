@@ -496,11 +496,13 @@ impl Transport for WebSocketTransport {
             host.to_string()
         };
 
-        // Build a complete WebSocket upgrade request with all required headers
+        // Build a complete WebSocket upgrade request with all required headers.
+        // The parsed URL, not `url`: parsing gives `ws://host?q` its `/` path,
+        // without which the request line has no path.
         let ws_key = generate_key();
         let request = Request::builder()
             .method("GET")
-            .uri(url)
+            .uri(parsed_url.as_str())
             .header("Host", &host_header)
             .header("Upgrade", "websocket")
             .header("Connection", "Upgrade")
