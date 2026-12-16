@@ -15,7 +15,7 @@
 //!
 //! # Example
 //!
-//! ```ignore
+//! ```text
 //! let registry = GestureRegistry::new(Duration::from_millis(16));
 //!
 //! // Move phases get buffered
