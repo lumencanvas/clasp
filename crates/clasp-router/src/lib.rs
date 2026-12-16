@@ -101,6 +101,7 @@ mod param_store;
 mod presence;
 pub mod rate_limit;
 pub mod router;
+mod scheduled;
 pub mod session;
 pub mod state;
 pub mod state_backend;

@@ -100,6 +100,10 @@ Related fixes that may change what a callback sees:
 
 **Should check** if you use LensVM lenses (`--lenses`) or app-config write rules with MQTT or OSC. A lens now transforms SETs inside a BUNDLE, MQTT PUBLISH and OSC messages as well as a plain SET; before, only a plain SET was transformed. MQTT PUBLISH and OSC messages are now held to the app-config write rules (4.5 applied them to neither), so an MQTT or OSC write a rule refuses is dropped.
 
+### Scheduled bundles are scheduled
+
+**Should check** if you send bundles with a timestamp (`bundle(..., { at })` in JS, `bundle(..., at=)` in Python, `bundle_at` in Rust). 4.5 ignored the timestamp and applied every bundle when it arrived. A 5.0 router holds a bundle whose timestamp is in the future and applies it then, by the router's clock (`client.time()`). A timestamp computed from the local clock instead of `client.time()` can now land seconds early or late, and a bundle more than an hour ahead is refused with ERROR 101. A session may have 256 bundles (about 1 MiB) waiting, past that ERROR 429, and its waiting bundles are dropped when it disconnects. A bundle that may not be written is refused when it arrives (ERROR 403), as before.
+
 ### Other wire-visible changes
 
 **Need do nothing** in most apps.

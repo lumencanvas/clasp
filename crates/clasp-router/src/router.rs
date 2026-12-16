@@ -709,6 +709,9 @@ mod snapshot_chunk_tests;
 mod gesture_session_tests;
 
 #[cfg(test)]
+mod scheduled_bundle_tests;
+
+#[cfg(test)]
 mod presence_heartbeat_tests;
 
 #[cfg(all(test, feature = "osc-server"))]

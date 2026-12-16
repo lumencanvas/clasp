@@ -3,22 +3,40 @@
 //! Validates all inner SET/PUBLISH messages before applying any (two-phase
 //! commit), with the checks each would pass on its own (scope, federation
 //! namespace, write rules). If any fails, the entire bundle is rejected.
+//! A bundle with a timestamp in the future waits until then (see
+//! [`scheduled`]).
 
-use clasp_core::{AckMessage, Message, SetMessage, SignalType};
+use clasp_core::{AckMessage, BundleMessage, Message, PublishMessage, SetMessage, SignalType};
 use tracing::debug;
 
 use super::write_check::{check, Kind};
 use super::{HandlerContext, MessageResult};
+use crate::Session;
+
+mod scheduled;
 
 pub(crate) async fn handle(
-    bundle: &clasp_core::BundleMessage,
+    bundle: &BundleMessage,
     ctx: &HandlerContext<'_>,
 ) -> Option<MessageResult> {
     let session = ctx.session.as_ref()?;
+    if let Some(wait) = bundle.timestamp.and_then(crate::scheduled::wait_until) {
+        return scheduled::schedule(bundle, wait, session, ctx);
+    }
+    apply(bundle, session, ctx).await
+}
 
-    // PHASE 1: Validate ALL messages first (atomic validation)
+/// The SETs and PUBLISHes of a bundle, once each has passed the checks it
+/// would pass on its own; or the error that refuses the whole bundle.
+type Validated<'b> = (Vec<&'b SetMessage>, Vec<&'b PublishMessage>);
+
+fn validate<'b>(
+    bundle: &'b BundleMessage,
+    session: &Session,
+    ctx: &HandlerContext<'_>,
+) -> Result<Validated<'b>, Box<Message>> {
     let mut validated_sets: Vec<&SetMessage> = Vec::new();
-    let mut validated_pubs: Vec<&clasp_core::PublishMessage> = Vec::new();
+    let mut validated_pubs: Vec<&PublishMessage> = Vec::new();
 
     for inner_msg in &bundle.messages {
         match inner_msg {
@@ -26,8 +44,11 @@ pub(crate) async fn handle(
                 if let Err(refusal) =
                     check(ctx, session, &set.address, SignalType::Param, &set.value)
                 {
-                    let err = refusal.bundle_error(Kind::Set, &set.address, session);
-                    return Some(MessageResult::Send(err));
+                    return Err(Box::new(refusal.bundle_error(
+                        Kind::Set,
+                        &set.address,
+                        session,
+                    )));
                 }
                 validated_sets.push(set);
             }
@@ -36,8 +57,11 @@ pub(crate) async fn handle(
                 let value = pub_msg.value.as_ref().unwrap_or(&null);
                 let signal = pub_msg.signal.unwrap_or(SignalType::Event);
                 if let Err(refusal) = check(ctx, session, &pub_msg.address, signal, value) {
-                    let err = refusal.bundle_error(Kind::Publish, &pub_msg.address, session);
-                    return Some(MessageResult::Send(err));
+                    return Err(Box::new(refusal.bundle_error(
+                        Kind::Publish,
+                        &pub_msg.address,
+                        session,
+                    )));
                 }
                 validated_pubs.push(pub_msg);
             }
@@ -46,8 +70,21 @@ pub(crate) async fn handle(
             }
         }
     }
+    Ok((validated_sets, validated_pubs))
+}
 
-    // PHASE 2: Apply all validated changes atomically
+/// Validate every entry, then apply them all.
+async fn apply(
+    bundle: &BundleMessage,
+    session: &Session,
+    ctx: &HandlerContext<'_>,
+) -> Option<MessageResult> {
+    let (validated_sets, validated_pubs) = match validate(bundle, session, ctx) {
+        Ok(validated) => validated,
+        Err(refusal) => return Some(MessageResult::Send(*refusal)),
+    };
+
+    // Apply all validated changes atomically
     let mut applied_revisions: Vec<(String, u64)> = Vec::new();
 
     for set in &validated_sets {

@@ -139,6 +139,8 @@ pub struct Session {
     acks: bool,
     /// The `max_rate` and `epsilon` of its subscriptions.
     pub(crate) throttle: crate::throttle::SessionThrottle,
+    /// Its bundles waiting for their timestamps.
+    pub(crate) scheduled: crate::scheduled::ScheduledBundles,
     /// Whether this session is a federation peer: it asked with the HELLO
     /// feature "federation" and, when authenticated, holds a `federation:`
     /// or `admin:` scope
@@ -225,6 +227,7 @@ impl Session {
             resume: parking_lot::Mutex::new(Default::default()),
             acks,
             throttle: Default::default(),
+            scheduled: Default::default(),
             #[cfg(feature = "federation")]
             federation_peer: is_federation_peer,
             #[cfg(feature = "federation")]

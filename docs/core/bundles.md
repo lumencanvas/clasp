@@ -10,7 +10,7 @@ Bundles group multiple signals into a single unit. They can be atomic (all signa
 
 ## Atomic Bundles
 
-An atomic bundle delivers multiple operations as one unit. If any operation fails (e.g., a lock conflict or auth rejection), none of the operations are applied. This is essential when multiple values must be consistent: for example, setting RGB channels of a light simultaneously.
+An atomic bundle delivers multiple operations as one unit. The router checks every entry before it applies any: if one may not be written (the token's scopes, a write rule, a federation peer's namespaces), the whole bundle is refused with ERROR 403 and nothing is applied. A SET that the store refuses as it is applied (a lock held by another client, a revision mismatch) fails on its own with its usual ERROR, and the other entries still apply. This is how to change values that belong together: for example, the RGB channels of a light.
 
 **JavaScript:**
 
@@ -34,7 +34,7 @@ await client.bundle([
 ])
 ```
 
-Subscribers see all three values update at the same time. There is no intermediate state where only one or two channels have changed.
+The router applies the entries in order as it handles the bundle, so subscribers get the three values back to back.
 
 ## Mixing Signal Types
 
@@ -78,15 +78,20 @@ await client.bundle([
 
 The `client.time()` method returns the current synchronized server time in microseconds. Adding an offset gives you a future execution time. All clients that have synchronized their clocks with the router will see the bundle execute at the same wall-clock moment.
 
+The router checks a scheduled bundle when it arrives, so one it would refuse is refused at once, and checks it again when it applies it. A timestamp that is now or past applies at once. Limits:
+
+- At most an hour ahead of the router's clock; further is refused with ERROR 101.
+- A session may have 256 bundles (about 1 MiB) waiting; past that a bundle is refused with ERROR 429.
+- Waiting bundles are dropped when their session ends (a disconnect, an expired or revoked token) or the router restarts. A client that reconnects must schedule again.
+- A scheduled bundle cannot be cancelled; send another for the same addresses to change the outcome.
+
 ## Bundle QoS
 
-Bundles use **Commit** (QoS 2, exactly-once ordered delivery) by default. This is the strongest delivery guarantee in CLASP and ensures:
+Bundles use **Commit** (QoS 2). A bundle travels in one frame, so it arrives whole or not at all, and:
 
-- The bundle arrives exactly once (no duplicates).
-- Operations within the bundle are applied in order.
-- Either all operations succeed or none are applied.
-
-This default cannot be downgraded: bundles always use Commit QoS.
+- Its entries are applied in order.
+- Either every entry passes the router's checks (scopes, write rules, namespaces) or none is applied.
+- A SET the store refuses as it is applied (a lock, a revision mismatch) fails alone; see [Atomic Bundles](#atomic-bundles).
 
 ## Wire Format
 
@@ -123,7 +128,7 @@ client.bundle([
 ], { at: cueTime });
 ```
 
-**Transactional updates**: ensure all-or-nothing state changes when multiple params must stay consistent:
+**Related updates**: change params that belong together in one message, checked together:
 
 ```javascript
 client.bundle([

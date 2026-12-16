@@ -92,6 +92,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Bridge app connection forms are used as entered; `clasp-router` flags it passed that did not exist.
 - Python `__version__` matches the package.
 - Rust P2P raises `P2PEvent::Connected` once per link (it came twice, once per side of the handshake).
+- Scheduled bundles apply at their timestamp; the router applied every bundle on arrival. Up to an hour ahead, 256 (about 1 MiB) waiting per session, dropped when the session ends.
 - Gesture moves reach subscribers during a drag, at most once every coalescing interval (16 ms); coalescing only sent a move once the gesture paused, so fast input showed no movement until `end`. A 0 interval turns coalescing off (it held moves until `end`).
 - Chat app: password rooms and namespaces ask for their password again on a 5.0 relay; nothing is sent in the clear in an encrypted room without a key.
 - Messages from one publisher reach every subscriber in order (with more than 10 subscribers they could arrive swapped); concurrent writes to one param reach subscribers in revision order and every subscriber ends on the value the router holds.

@@ -254,6 +254,8 @@ When several of a session's subscriptions match an address, the loosest limit ap
 [inner messages...]   (each: [length:u16][message_bytes...])
 ```
 
+The timestamp is the router's clock in microseconds since the Unix epoch (the clock WELCOME reports). A bundle whose timestamp is in the future is checked when it arrives and refused at once if any entry may not be written; otherwise the router holds it and applies it at that time, checking it again then. A timestamp now or past applies at once. A session may have 256 bundles (about 1 MiB) waiting, at most an hour ahead; past that the bundle is refused with 429 or 101. Waiting bundles are dropped if the session ends or the router restarts. An ACK, for a client that wants one, comes when the bundle is applied.
+
 ### Snapshot (0x23)
 
 ```
@@ -337,7 +339,7 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 | Code | Name | Description |
 |------|------|-------------|
 | 100 | `InvalidFrame` | Frame header is malformed (bad magic byte, truncated header, payload exceeds max size) |
-| 101 | `InvalidMessage` | Message payload cannot be decoded (unknown type code, corrupt encoding) |
+| 101 | `InvalidMessage` | Message payload cannot be decoded (unknown type code, corrupt encoding), or a BUNDLE is scheduled more than an hour ahead of the router's clock |
 | 102 | `UnsupportedVersion` | Client requested a protocol version the server does not support |
 
 ### Address Errors (200-299)
@@ -355,6 +357,7 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 | 300 | `Unauthorized` | No token provided and the router requires authentication |
 | 301 | `Forbidden` | Token is valid but lacks the required scope for the requested action |
 | 302 | `TokenExpired` | Token signature is valid but the token has passed its expiration time |
+| 403 | (none) | A write rule (app config) refused the write, or, for a federation peer, the address is outside the namespaces it declared. A BUNDLE with any entry the session may not write (scope, rule or namespace) is refused whole with 403, before any entry is applied. |
 
 ### State Errors (400-499)
 
@@ -364,6 +367,7 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 | 401 | `LockHeld` | SET attempted to write to a locked address and the lock is held by a different session |
 | 402 | `InvalidValue` | Value does not pass the app config validation rules for this address |
 | 410 | (none) | A resumable SUBSCRIBE asked for events after a cursor older than the event log still holds. The replay follows. |
+| 429 | (none) | Too many: messages over the rate limit, subscriptions over the limit, or scheduled bundles over what a session may have waiting (256, about 1 MiB). |
 
 ### Server Errors (500-599)
 
