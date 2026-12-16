@@ -21,6 +21,8 @@ pub struct Report {
     pub idle: Option<Idle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub storm: Option<Storm>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejoin: Option<Rejoin>,
     pub client: ClientUsage,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relay: Option<RelayMemory>,
@@ -40,6 +42,10 @@ pub struct Traffic {
     pub sent_per_sec: f64,
     pub delivered_per_sec: f64,
     pub latency_us: Summary,
+    /// With several routers: deliveries whose publisher was on another
+    /// router than the receiver.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cross_router_latency_us: Option<Summary>,
     pub send_lag_us: Summary,
     /// Missing sequence numbers between deliveries: coalesced updates for
     /// params, lost messages for events.
@@ -67,6 +73,21 @@ pub struct Storm {
     pub failures: BTreeMap<String, u64>,
     pub reconnect_us: Summary,
     pub all_back_secs: f64,
+}
+
+/// With `rejoin`: connections the router closed, and how they got back.
+#[derive(Debug, Serialize)]
+pub struct Rejoin {
+    /// Connections the router closed at least once.
+    pub dropped_connections: u64,
+    pub drops: u64,
+    pub rejoins: u64,
+    /// Dropped connections that were not back in when the run closed.
+    pub not_back: u64,
+    /// From the drop to getting back in.
+    pub rejoin_us: Summary,
+    /// Open connections per router when the run closed.
+    pub open_at_end: Vec<i64>,
 }
 
 pub struct Inputs<'a> {
@@ -189,6 +210,8 @@ pub fn build(inputs: Inputs<'_>) -> Report {
                 sent_per_sec: sent as f64 / secs,
                 delivered_per_sec: seq.delivered as f64 / secs,
                 latency_us: Summary::of(&latency),
+                cross_router_latency_us: (ctx.routers() > 1)
+                    .then(|| Summary::of(&ctx.cross_latency.merged())),
                 send_lag_us: Summary::of(&ctx.send_lag.merged()),
                 gaps: seq.gaps,
                 reordered: seq.reordered,
@@ -197,6 +220,17 @@ pub fn build(inputs: Inputs<'_>) -> Report {
             });
         }
     }
+    let rejoin = scenario.rejoin.then(|| Rejoin {
+        dropped_connections: results.iter().filter(|r| r.drops > 0).count() as u64,
+        drops: results.iter().map(|r| r.drops).sum(),
+        rejoins: results.iter().map(|r| r.rejoins).sum(),
+        not_back: results
+            .iter()
+            .filter(|r| r.drops > 0 && !r.in_at_end)
+            .count() as u64,
+        rejoin_us: Summary::of(&ctx.rejoin_latency.merged()),
+        open_at_end: ctx.live.open_now(),
+    });
     Report {
         scenario,
         started_unix,
@@ -205,6 +239,7 @@ pub fn build(inputs: Inputs<'_>) -> Report {
         traffic,
         idle,
         storm: storm_report,
+        rejoin,
         client: ClientUsage::now(elapsed_secs),
         relay,
     }
@@ -233,6 +268,19 @@ pub fn headline(r: &Report) -> String {
             what,
             t.dropped_publishers,
             t.dropped_subscribers
+        );
+    }
+    if let Some(c) = r
+        .traffic
+        .as_ref()
+        .and_then(|t| t.cross_router_latency_us.as_ref())
+    {
+        line += &format!("; across routers p99 {} us", c.p99);
+    }
+    if let Some(j) = &r.rejoin {
+        line += &format!(
+            "; {} dropped, {} not back, rejoin p99 {} us",
+            j.dropped_connections, j.not_back, j.rejoin_us.p99
         );
     }
     if let Some(i) = &r.idle {

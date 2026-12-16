@@ -57,6 +57,34 @@ Scenario fields (defaults in brackets):
   works locally; on another machine add addresses to the interface).
 - `relay_pid`: a local router's pid, to sample its resident memory.
 - `address_prefix` [`/bench`].
+- `urls` [none]: the routers of one cluster. Connection `i` goes to
+  `urls[i % n]`; each message carries the router its publisher was on, so
+  deliveries between connections on different routers are also reported apart
+  (`cross_router_latency_us`). Publishers and subscribers stay in one process,
+  so latency needs no clock sync between machines.
+- `rejoin` [false]: a connection the router closes gets back in (the next
+  router of `urls` first), with backoff from 100 ms after a wait spread over
+  `storm_spread_secs`, and carries on with its role; a publisher's sequence
+  runs on unbroken. The `rejoin` section of the result has how many were
+  dropped, how many are not back, and the time from drop to back in.
+- `report_every_secs` [0]: every so many seconds, a JSON line with that
+  interval's sends, deliveries per router, latency, drops, rejoins and open
+  connections per router, to `intervals_path` (default: standard error). For
+  soaks, and to watch a failure test as it happens.
+
+## Probes
+
+Two commands for scripts that check state across a cluster:
+
+```sh
+clasp-bench set ws://pod-a:7330 /bench/conv/1 42
+clasp-bench get ws://pod-b:7330 /bench/conv/1 --until 42 --timeout 30
+```
+
+`set` waits for the router's ACK. `get` prints the value as JSON; with
+`--until` it polls every 100 ms (reconnecting while the router is out of
+reach) until the value matches, prints how long that took (`waited_ms`), and
+exits 1 if it never did. Both take `--token`.
 
 ## Reading the result
 
@@ -71,6 +99,9 @@ Scenario fields (defaults in brackets):
 - `client.cpu_per_sec`: CPU seconds this process used per second. Near the
   number of cores, or a growing `send_lag_us`, means the load generator is
   the limit, not the router.
+- `rejoin` (with `rejoin`): connections the router closed, rejoins, those not
+  back at the end, the time from drop to back in, and open connections per
+  router at the end.
 - `relay` (with `relay_pid`): resident memory before connecting, once
   connected, at its peak and at the end. `per_connection_kb` is only
   meaningful for the first run against a freshly started router, since an

@@ -9,6 +9,7 @@
 
 pub mod conn;
 pub mod payload;
+pub mod probe;
 pub mod report;
 pub mod run;
 pub mod sampler;

@@ -41,6 +41,12 @@ pub struct Scenario {
     /// `ws://` or `wss://` URL of the router.
     #[serde(default = "default_url")]
     pub url: String,
+    /// Routers of one cluster to spread the connections over: connection
+    /// `i` goes to `urls[i % n]`, and deliveries between connections on
+    /// different routers are also reported apart. Empty: every connection
+    /// goes to `url`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub urls: Vec<String>,
     /// Token sent in HELLO by every client.
     #[serde(default)]
     pub token: Option<String>,
@@ -92,8 +98,8 @@ pub struct Scenario {
     /// Longest wait for one connection's handshake.
     #[serde(default = "default_connect_timeout")]
     pub connect_timeout_secs: f64,
-    /// Reconnect storm: the window the reconnects are spread over (0: all
-    /// at the same instant).
+    /// Reconnect storm and rejoin: the window the reconnects are spread
+    /// over (0: all at the same instant).
     #[serde(default)]
     pub storm_spread_secs: f64,
     /// Reconnect storm: further attempts after a failed reconnect, with
@@ -104,6 +110,18 @@ pub struct Scenario {
     /// HELLO lists `noack`, as 5.0 clients do.
     #[serde(default)]
     pub acks: bool,
+    /// A connection the router closes reconnects (to the next router of
+    /// `urls`, if there are several), with backoff from 100 ms, and
+    /// carries on with its role. The time to get back in is reported.
+    #[serde(default)]
+    pub rejoin: bool,
+    /// Every this many seconds, a JSON line with that interval's traffic,
+    /// latency and open connections per router (0: none).
+    #[serde(default)]
+    pub report_every_secs: f64,
+    /// Where those lines go (default: standard error).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intervals_path: Option<String>,
 }
 
 fn default_url() -> String {
@@ -148,8 +166,13 @@ impl Scenario {
         if self.connections == 0 {
             bail!("connections must be at least 1");
         }
-        if !(self.url.starts_with("ws://") || self.url.starts_with("wss://")) {
-            bail!("url must be ws:// or wss://, got {}", self.url);
+        for url in self.router_urls() {
+            if !(url.starts_with("ws://") || url.starts_with("wss://")) {
+                bail!("url must be ws:// or wss://, got {url}");
+            }
+        }
+        if self.report_every_secs < 0.0 {
+            bail!("report_every_secs must not be negative");
         }
         if self.rate <= 0.0 && self.kind != Kind::Idle && self.kind != Kind::ReconnectStorm {
             bail!("rate must be positive");
@@ -170,6 +193,15 @@ impl Scenario {
             bail!("address_prefix must start with /");
         }
         Ok(())
+    }
+
+    /// The routers connections go to: `urls`, or `url` alone.
+    pub fn router_urls(&self) -> Vec<&str> {
+        if self.urls.is_empty() {
+            vec![self.url.as_str()]
+        } else {
+            self.urls.iter().map(String::as_str).collect()
+        }
     }
 
     /// Apply a `key=value` override, as JSON for the value (strings may be
@@ -201,6 +233,7 @@ impl Scenario {
             name: format!("{kind:?}").to_lowercase(),
             kind,
             url: default_url(),
+            urls: Vec::new(),
             token: None,
             tls_accept_invalid_certs: false,
             connections,
@@ -225,6 +258,9 @@ impl Scenario {
             },
             reconnect_retries: default_reconnect_retries(),
             acks: false,
+            rejoin: false,
+            report_every_secs: 0.0,
+            intervals_path: None,
         }
     }
 }
@@ -252,6 +288,10 @@ mod tests {
         assert_eq!(s.url, "wss://example.test/ws");
         assert_eq!(s.signal, Signal::Param);
         assert!(s.set("nope=1").is_err());
+        s.set(r#"urls=["ws://a:1","ws://b:2"]"#).unwrap();
+        assert_eq!(s.router_urls(), vec!["ws://a:1", "ws://b:2"]);
+        s.set(r#"urls=["http://a"]"#).unwrap();
+        assert!(s.check().is_err());
     }
 
     #[test]

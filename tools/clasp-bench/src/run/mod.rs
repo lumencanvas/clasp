@@ -1,6 +1,8 @@
 //! Running a scenario: open the connections at the configured rate, move
 //! every task through the phases, collect what they report.
 
+mod live;
+mod reconnect;
 mod roles;
 mod task;
 
@@ -39,13 +41,20 @@ pub enum Phase {
 /// What every connection task shares.
 pub struct Ctx {
     pub scenario: Scenario,
-    target: Target,
+    /// The routers, in the scenario's order.
+    targets: Vec<Target>,
     local: Vec<IpAddr>,
     clock: Instant,
     pub phase: watch::Receiver<Phase>,
     /// Delivery latency; for idle the PING round trip, for a storm the
     /// reconnect time.
     pub latency: Shards,
+    /// Delivery latency from a publisher on another router.
+    pub cross_latency: Shards,
+    /// Rejoin: from the router closing a connection to getting back in.
+    pub rejoin_latency: Shards,
+    /// Open connections per router and per-interval counts.
+    pub live: live::Live,
     /// How late publishers sent, against their schedule.
     pub send_lag: Shards,
     pub connect_latency: Shards,
@@ -60,6 +69,15 @@ impl Ctx {
 
     pub fn instant_at(&self, ns: u64) -> tokio::time::Instant {
         tokio::time::Instant::from_std(self.clock + Duration::from_nanos(ns))
+    }
+
+    /// How many routers connections are spread over.
+    pub fn routers(&self) -> usize {
+        self.targets.len()
+    }
+
+    pub fn closing(&self) -> bool {
+        *self.phase.borrow() == Phase::Close
     }
 
     pub fn connect_timeout(&self) -> Duration {
@@ -90,20 +108,18 @@ impl Ctx {
         }
     }
 
-    /// Connect and complete the handshake; the first connect of each
-    /// client is recorded, a reconnect is not.
-    pub async fn connect(&self, index: usize, first: bool) -> Result<Ws> {
+    /// Connect to `router` and complete the handshake; the first connect
+    /// of each client is recorded, a reconnect is not.
+    pub async fn connect(&self, index: usize, router: usize, first: bool) -> Result<Ws> {
         let local = (!self.local.is_empty()).then(|| self.local[index % self.local.len()]);
         let started = Instant::now();
-        let ws = conn::connect(
-            &self.target,
-            local,
-            self.scenario.token.as_deref(),
-            format!("bench-{index}"),
-            self.scenario.acks,
-            self.connect_timeout(),
-        )
-        .await?;
+        let hello = conn::Hello {
+            token: self.scenario.token.as_deref(),
+            name: format!("bench-{index}"),
+            acks: self.scenario.acks,
+            features: &[],
+        };
+        let ws = conn::connect(&self.targets[router], local, hello, self.connect_timeout()).await?;
         if first {
             self.connect_latency
                 .record(index, started.elapsed().as_micros() as u64);
@@ -171,7 +187,10 @@ async fn gather(
 
 pub async fn run(scenario: Scenario) -> Result<Report> {
     scenario.check()?;
-    let target = Target::resolve(&scenario.url, scenario.tls_accept_invalid_certs).await?;
+    let mut targets = Vec::new();
+    for url in scenario.router_urls() {
+        targets.push(Target::resolve(url, scenario.tls_accept_invalid_certs).await?);
+    }
     let local = scenario
         .local_addrs
         .iter()
@@ -184,15 +203,19 @@ pub async fn run(scenario: Scenario) -> Result<Report> {
     let shards = 4 * std::thread::available_parallelism().map_or(4, |n| n.get());
     let ctx = Arc::new(Ctx {
         scenario: scenario.clone(),
-        target,
+        live: live::Live::new(targets.len(), shards, scenario.report_every_secs > 0.0),
+        targets,
         local,
         clock: Instant::now(),
         phase: phase_rx,
         latency: Shards::new(shards),
+        cross_latency: Shards::new(shards),
+        rejoin_latency: Shards::new(shards),
         send_lag: Shards::new(shards),
         connect_latency: Shards::new(shards),
         window: std::sync::OnceLock::new(),
     });
+    let intervals = live::spawn(&ctx)?;
     let sampler = scenario.relay_pid.map(RelaySampler::start);
     let before_kb = match scenario.relay_pid {
         Some(pid) => sampler::rss_kb(pid).await.unwrap_or(0),
@@ -245,6 +268,9 @@ pub async fn run(scenario: Scenario) -> Result<Report> {
     let mut results = Vec::with_capacity(total);
     for handle in ramping.await? {
         results.push(handle.await.unwrap_or_default());
+    }
+    if let Some(intervals) = intervals {
+        intervals.abort();
     }
     let elapsed = ctx.clock.elapsed().as_secs_f64();
     let relay = sampler.map(|s| s.finish(before_kb, connected_kb, end_kb, open));

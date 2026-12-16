@@ -12,6 +12,9 @@ pub struct Stamp {
     pub seq: u64,
     /// Nanoseconds since the run's clock started.
     pub sent_ns: u64,
+    /// The router (index into the scenario's routers) the publisher was
+    /// connected to when it sent this.
+    pub router: u32,
 }
 
 /// The message `publisher` sends as number `seq` at `sent_ns`, with `pad`
@@ -21,6 +24,7 @@ pub fn message(signal: Signal, address: &str, stamp: Stamp, pad: usize) -> Messa
         Value::Int(i64::from(stamp.publisher)),
         Value::Int(stamp.seq as i64),
         Value::Int(stamp.sent_ns as i64),
+        Value::Int(i64::from(stamp.router)),
     ];
     if pad > 0 {
         fields.push(Value::Bytes(vec![0x5a; pad]));
@@ -65,6 +69,7 @@ pub fn stamp_of(message: &Message) -> Option<Stamp> {
         publisher: u32::try_from(int(0)?).ok()?,
         seq: u64::try_from(int(1)?).ok()?,
         sent_ns: u64::try_from(int(2)?).ok()?,
+        router: u32::try_from(int(3)?).ok()?,
     })
 }
 
@@ -79,6 +84,7 @@ mod tests {
             publisher: 7,
             seq: 123_456,
             sent_ns: 9_876_543_210,
+            router: 2,
         };
         for signal in [Signal::Param, Signal::Event] {
             let frame = codec::encode(&message(signal, "/bench/a", stamp, 32)).unwrap();

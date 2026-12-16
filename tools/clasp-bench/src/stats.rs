@@ -41,6 +41,17 @@ impl Shards {
         }
         all
     }
+
+    /// Everything recorded since the last call, leaving the shards empty.
+    pub fn take(&self) -> Histogram<u64> {
+        let mut all = histogram();
+        for shard in &self.shards {
+            let mut h = shard.lock().unwrap_or_else(|p| p.into_inner());
+            all.add(&*h).expect("same bounds");
+            h.reset();
+        }
+        all
+    }
 }
 
 /// Percentiles of a histogram, in microseconds.
@@ -97,6 +108,13 @@ impl Sequence {
                 self.last.insert(stamp.publisher, stamp.seq);
             }
         }
+    }
+
+    /// Start over after a reconnect: what was missed while out is not
+    /// counted as gaps, and a value the router sends again on the new
+    /// subscription is not counted as reordered.
+    pub fn forget(&mut self) {
+        self.last.clear();
     }
 
     pub fn add(&mut self, other: &Sequence) {
@@ -179,6 +197,7 @@ mod tests {
             publisher,
             seq,
             sent_ns: 0,
+            router: 0,
         }
     }
 
@@ -203,5 +222,8 @@ mod tests {
         let all = shards.merged();
         assert_eq!(all.len(), 100);
         assert_eq!(Summary::of(&all).max, all.max());
+        assert_eq!(shards.take().len(), 100);
+        assert_eq!(shards.take().len(), 0);
+        assert_eq!(shards.merged().len(), 0);
     }
 }

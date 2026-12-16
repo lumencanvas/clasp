@@ -8,6 +8,7 @@ use anyhow::{anyhow, Result};
 use clasp_core::{Message, SubscribeMessage};
 use tokio::sync::mpsc;
 
+use super::reconnect;
 use super::roles::Role;
 use super::{Ctx, Phase};
 use crate::conn::{self, Ws};
@@ -27,12 +28,27 @@ pub struct TaskResult {
     pub alive: bool,
     /// Reconnect storm: got back in.
     pub reconnected: bool,
-    /// Reconnect storm: failed attempts before the last one.
+    /// Reconnect storm and rejoin: failed attempts that were retried.
     pub retries: u64,
+    /// Times the router closed this connection.
+    pub drops: u64,
+    /// Rejoin: times it got back in.
+    pub rejoins: u64,
+    /// Still in when the run closed.
+    pub in_at_end: bool,
+}
+
+/// A publisher's place in its schedule, kept across a rejoin so its
+/// sequence numbers run on unbroken.
+#[derive(Debug, Default)]
+struct Schedule {
+    seq: u64,
+    started: bool,
 }
 
 /// Connect and subscribe; the outcome goes to `ready` (a failure kind on
-/// error), then the role runs.
+/// error), then the role runs. With `rejoin`, a connection the router
+/// closes gets back in and carries on.
 pub async fn run(
     ctx: Arc<Ctx>,
     index: usize,
@@ -40,48 +56,95 @@ pub async fn run(
     ready: mpsc::UnboundedSender<Result<(), String>>,
 ) -> TaskResult {
     let mut result = TaskResult::default();
-    let mut ws = match open(&ctx, index, &role, true).await {
-        Ok(ws) => ws,
+    let mut router = index % ctx.routers();
+    let mut ws = match open(&ctx, index, router, &role, true).await {
+        Ok(ws) => Some(ws),
         Err(e) => {
             let _ = ready.send(Err(conn::failure_kind(&e)));
             return result;
         }
     };
     result.connected = true;
+    ctx.live.joined(router, false);
     let _ = ready.send(Ok(()));
-    let outcome = match &role {
-        Role::Publisher {
-            id,
-            address,
-            pattern,
-        } => {
-            publish(
-                &ctx,
-                index,
-                &mut ws,
-                *id,
-                address,
-                pattern.is_some(),
-                &mut result,
-            )
-            .await
+    let mut schedule = Schedule::default();
+    loop {
+        let outcome = match (&role, ws.as_mut()) {
+            (_, None) => Ok(()),
+            (
+                Role::Publisher {
+                    id,
+                    address,
+                    pattern,
+                },
+                Some(conn),
+            ) => {
+                let me = Me { index, router };
+                let to = Topic {
+                    id: *id,
+                    address,
+                    member: pattern.is_some(),
+                };
+                publish(&ctx, me, conn, to, &mut schedule, &mut result).await
+            }
+            (Role::Subscriber { slow: true, .. }, Some(_)) => {
+                // Holds the connection without reading.
+                ctx.wait_for(Phase::Close).await;
+                Ok(())
+            }
+            (Role::Subscriber { .. }, Some(conn)) => {
+                listen(&ctx, Me { index, router }, conn, None, &mut result).await
+            }
+            (Role::Idle { .. }, Some(_)) => {
+                idle(&ctx, index, router, &mut ws, &role, &ready, &mut result).await
+            }
+        };
+        if outcome.is_ok() {
+            result.in_at_end = ws.is_some();
+            return result;
         }
-        Role::Subscriber { slow: true, .. } => {
-            // Holds the connection without reading.
-            ctx.wait_for(Phase::Close).await;
-            Ok(())
-        }
-        Role::Subscriber { .. } => listen(&ctx, index, &mut ws, None, &mut result).await,
-        Role::Idle { .. } => idle(&ctx, index, ws, &role, &ready, &mut result).await,
-    };
-    if outcome.is_err() {
         result.dropped = true;
+        result.drops += 1;
+        ctx.live.left(router);
+        // Close what is left of it before getting back in.
+        drop(ws.take());
+        if !ctx.scenario.rejoin || ctx.closing() {
+            return result;
+        }
+        let Some(back) = reconnect::rejoin(&ctx, index, &role, &mut router, &mut result).await
+        else {
+            return result;
+        };
+        ctx.live.joined(router, true);
+        result.seq.forget();
+        ws = Some(back);
     }
-    result
 }
 
-async fn open(ctx: &Ctx, index: usize, role: &Role, first: bool) -> Result<Ws> {
-    let mut ws = ctx.connect(index, first).await?;
+/// Which connection this is: its index and the router it is on.
+#[derive(Clone, Copy)]
+struct Me {
+    index: usize,
+    router: usize,
+}
+
+/// What a publisher sends to.
+struct Topic<'a> {
+    id: u32,
+    address: &'a str,
+    /// A room member: also hears the others.
+    member: bool,
+}
+
+/// Connect to `router` and subscribe as `role` asks.
+pub(super) async fn open(
+    ctx: &Ctx,
+    index: usize,
+    router: usize,
+    role: &Role,
+    first: bool,
+) -> Result<Ws> {
+    let mut ws = ctx.connect(index, router, first).await?;
     let pattern = match role {
         Role::Publisher { pattern, .. } => pattern.clone(),
         Role::Subscriber { pattern, .. } => Some(pattern.clone()),
@@ -122,26 +185,32 @@ async fn round_trip(ws: &mut Ws, timeout: Duration) -> Result<Duration> {
 }
 
 /// Note a delivered message: latency and sequence, if it carries a stamp
-/// from another connection.
-fn note(ctx: &Ctx, index: usize, own: Option<u32>, message: &Message, result: &mut TaskResult) {
+/// from another connection. Latency from a publisher on another router is
+/// also recorded apart.
+fn note(ctx: &Ctx, me: Me, own: Option<u32>, message: &Message, result: &mut TaskResult) {
     let Some(stamp) = payload::stamp_of(message) else {
         return;
     };
     if Some(stamp.publisher) == own {
         return;
     }
+    let micros = ctx.now_ns().saturating_sub(stamp.sent_ns) / 1000;
+    let cross = ctx.routers() > 1 && stamp.router as usize != me.router;
     let counted = ctx.in_window(stamp.sent_ns);
     if counted {
-        let micros = ctx.now_ns().saturating_sub(stamp.sent_ns) / 1000;
-        ctx.latency.record(index, micros);
+        ctx.latency.record(me.index, micros);
+        if cross {
+            ctx.cross_latency.record(me.index, micros);
+        }
     }
+    ctx.live.delivered(me.router, me.index, micros, cross);
     result.seq.note(stamp, counted);
 }
 
 /// Read and note deliveries until the run closes.
 async fn listen(
     ctx: &Ctx,
-    index: usize,
+    me: Me,
     ws: &mut Ws,
     own: Option<u32>,
     result: &mut TaskResult,
@@ -157,7 +226,7 @@ async fn listen(
                     return Err(anyhow!("closed by the router"));
                 };
                 if !conn::answer(ws, &message).await? {
-                    note(ctx, index, own, &message, result);
+                    note(ctx, me, own, &message, result);
                 }
             }
             _ = phase.changed() => {}
@@ -167,103 +236,83 @@ async fn listen(
 
 async fn publish(
     ctx: &Ctx,
-    index: usize,
+    me: Me,
     ws: &mut Ws,
-    id: u32,
-    address: &str,
-    member: bool,
+    to: Topic<'_>,
+    schedule: &mut Schedule,
     result: &mut TaskResult,
 ) -> Result<()> {
     let (_from_ns, stop_ns) = ctx.wait_for_run().await;
     let s = &ctx.scenario;
     let period_ns = (1e9 / s.rate) as u64;
-    // Spread the publishers over one period, so they do not all send at
-    // the same instant.
-    let offset = period_ns * (id as u64 % 1000) / 1000;
-    let first_ns = ctx.now_ns() + offset;
-    let mut seq = 0u64;
-    let own = member.then_some(id);
+    let first_ns = if schedule.started {
+        // Back after a rejoin: carry on from now, the sequence unbroken.
+        ctx.now_ns().saturating_sub(schedule.seq * period_ns)
+    } else {
+        // Spread the publishers over one period, so they do not all send
+        // at the same instant.
+        schedule.started = true;
+        ctx.now_ns() + period_ns * (to.id as u64 % 1000) / 1000
+    };
+    let own = to.member.then_some(to.id);
     loop {
-        let due_ns = first_ns + seq * period_ns;
+        let due_ns = first_ns + schedule.seq * period_ns;
         if due_ns >= stop_ns {
             break;
         }
         tokio::select! {
             _ = tokio::time::sleep_until(ctx.instant_at(due_ns)) => {
                 let now_ns = ctx.now_ns();
-                let stamp = Stamp { publisher: id, seq, sent_ns: now_ns };
-                let message = payload::message(s.signal, address, stamp, s.payload_bytes);
+                let stamp = Stamp {
+                    publisher: to.id,
+                    seq: schedule.seq,
+                    sent_ns: now_ns,
+                    router: me.router as u32,
+                };
+                let message = payload::message(s.signal, to.address, stamp, s.payload_bytes);
                 conn::send(ws, &message).await?;
+                ctx.live.sent();
                 if ctx.in_window(now_ns) {
                     result.sent += 1;
-                    ctx.send_lag.record(index, now_ns.saturating_sub(due_ns) / 1000);
+                    ctx.send_lag.record(me.index, now_ns.saturating_sub(due_ns) / 1000);
                 }
-                seq += 1;
+                schedule.seq += 1;
             }
             message = conn::recv(ws) => {
                 let Some(message) = message? else {
                     return Err(anyhow!("closed by the router"));
                 };
-                if !conn::answer(ws, &message).await? && member {
-                    note(ctx, index, own, &message, result);
+                if !conn::answer(ws, &message).await? && to.member {
+                    note(ctx, me, own, &message, result);
                 }
             }
         }
     }
     // Keep reading (ACKs, and the room's messages still in flight).
-    listen(ctx, index, ws, own, result).await
+    listen(ctx, me, ws, own, result).await
 }
 
-/// A fraction in [0, 1) for `n`, spread evenly over consecutive `n`.
-fn spread(n: f64) -> f64 {
-    (n * 0.618_033_988_749_895).fract()
-}
-
-/// Reconnect after a storm: wait for this client's turn in the spread
-/// window, then try, backing off between failures. The time from the
-/// first attempt to getting back in is recorded.
-async fn reconnect(ctx: &Ctx, index: usize, role: &Role, result: &mut TaskResult) -> Result<Ws> {
-    let s = &ctx.scenario;
-    tokio::time::sleep(Duration::from_secs_f64(
-        s.storm_spread_secs * spread(index as f64),
-    ))
-    .await;
-    let started = std::time::Instant::now();
-    let mut attempt = 0;
-    loop {
-        match open(ctx, index, role, false).await {
-            Ok(ws) => {
-                result.reconnected = true;
-                ctx.latency
-                    .record(index, started.elapsed().as_micros() as u64);
-                return Ok(ws);
-            }
-            Err(e) if attempt >= s.reconnect_retries => return Err(e),
-            Err(_) => {
-                attempt += 1;
-                result.retries += 1;
-                let base = 0.1 * 2f64.powi(attempt as i32 - 1);
-                let jitter = 0.5 + spread(index as f64 + attempt as f64 * 0.414);
-                tokio::time::sleep(Duration::from_secs_f64((base * jitter).min(5.0))).await;
-            }
-        }
-    }
-}
-
+/// Idle: answer PINGs; at the check, PING the router once; in a storm,
+/// drop the connection and get back in. `ws` is `None` if the storm
+/// reconnect failed.
 async fn idle(
     ctx: &Ctx,
     index: usize,
-    mut ws: Ws,
+    router: usize,
+    ws: &mut Option<Ws>,
     role: &Role,
     ready: &mpsc::UnboundedSender<Result<(), String>>,
     result: &mut TaskResult,
 ) -> Result<()> {
     let mut phase = ctx.phase.clone();
     loop {
+        let Some(conn) = ws.as_mut() else {
+            return Ok(());
+        };
         let now = *phase.borrow_and_update();
         match now {
             Phase::Check => {
-                match round_trip(&mut ws, Duration::from_secs(5)).await {
+                match round_trip(conn, Duration::from_secs(5)).await {
                     Ok(rtt) => {
                         result.alive = true;
                         ctx.latency.record(index, rtt.as_micros() as u64);
@@ -278,12 +327,15 @@ async fn idle(
                 return Ok(());
             }
             Phase::Storm => {
-                drop(ws);
-                match reconnect(ctx, index, role, result).await {
-                    Ok(mut ws) => {
+                *ws = None;
+                match reconnect::after_storm(ctx, index, router, role, result).await {
+                    Ok(mut back) => {
                         let _ = ready.send(Ok(()));
                         // Stay in until the run closes.
-                        return listen(ctx, index, &mut ws, None, result).await;
+                        let outcome =
+                            listen(ctx, Me { index, router }, &mut back, None, result).await;
+                        *ws = Some(back);
+                        return outcome;
                     }
                     Err(e) => {
                         let _ = ready.send(Err(conn::failure_kind(&e)));
@@ -295,11 +347,11 @@ async fn idle(
             _ => {}
         }
         tokio::select! {
-            message = conn::recv(&mut ws) => {
+            message = conn::recv(conn) => {
                 let Some(message) = message? else {
                     return Err(anyhow!("closed by the router"));
                 };
-                conn::answer(&mut ws, &message).await?;
+                conn::answer(conn, &message).await?;
             }
             _ = phase.changed() => {}
         }

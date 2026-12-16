@@ -86,15 +86,21 @@ pub fn failure_kind(error: &anyhow::Error) -> String {
     "other".to_string()
 }
 
+/// How a connection introduces itself in HELLO.
+pub struct Hello<'a> {
+    pub token: Option<&'a str>,
+    pub name: String,
+    /// Ask for an ACK to every SET, as clients older than 5.0 do.
+    pub acks: bool,
+    /// HELLO features besides `param`, `event` and `noack`.
+    pub features: &'a [&'a str],
+}
+
 /// Connect, upgrade and complete HELLO / WELCOME within `timeout`.
-/// Connect and complete the handshake. `acks`: ask for an ACK to every
-/// SET, as clients older than 5.0 do.
 pub async fn connect(
     target: &Target,
     local: Option<IpAddr>,
-    token: Option<&str>,
-    name: String,
-    acks: bool,
+    hello: Hello<'_>,
     timeout: Duration,
 ) -> Result<Ws> {
     tokio::time::timeout(timeout, async {
@@ -120,15 +126,16 @@ pub async fn connect(
         )
         .await?;
         let mut features = vec!["param".to_string(), "event".to_string()];
-        if !acks {
+        if !hello.acks {
             features.push("noack".to_string());
         }
+        features.extend(hello.features.iter().map(|f| f.to_string()));
         let hello = Message::Hello(HelloMessage {
             version: PROTOCOL_VERSION,
-            name,
+            name: hello.name,
             features,
             capabilities: None,
-            token: token.map(str::to_string),
+            token: hello.token.map(str::to_string),
         });
         send(&mut ws, &hello).await?;
         loop {

@@ -9,6 +9,8 @@
 //! ```text
 //! clasp-bench example fanout > fanout.json
 //! clasp-bench run fanout.json --set connections=5000 --out result.json
+//! clasp-bench set ws://pod-a:7330 /bench/conv/1 42
+//! clasp-bench get ws://pod-b:7330 /bench/conv/1 --until 42 --timeout 30
 //! ```
 
 use std::path::PathBuf;
@@ -17,7 +19,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use clasp_bench::scenario::{Kind, Scenario};
-use clasp_bench::{report, run};
+use clasp_bench::{probe, report, run};
 
 #[derive(Parser)]
 #[command(
@@ -42,6 +44,29 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// SET a param and wait for the router's ACK.
+    Set {
+        url: String,
+        address: String,
+        /// JSON, or a bare string.
+        value: String,
+        #[arg(long)]
+        token: Option<String>,
+    },
+    /// GET a param and print it as JSON; with --until, poll until it has
+    /// that value, and print how long that took.
+    Get {
+        url: String,
+        address: String,
+        /// The value to wait for (JSON, or a bare string).
+        #[arg(long)]
+        until: Option<String>,
+        /// Seconds to wait for it.
+        #[arg(long, default_value = "30")]
+        timeout: f64,
+        #[arg(long)]
+        token: Option<String>,
+    },
     /// Print an example scenario.
     Example {
         #[arg(value_parser = parse_kind)]
@@ -54,9 +79,46 @@ fn parse_kind(s: &str) -> Result<Kind, String> {
         .map_err(|_| "one of idle, fanout, fanin, rooms, reconnect_storm".to_string())
 }
 
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?)
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Command::Set {
+            url,
+            address,
+            value,
+            token,
+        } => runtime()?.block_on(probe::set(
+            &url,
+            token.as_deref(),
+            &address,
+            probe::parse_value(&value),
+        )),
+        Command::Get {
+            url,
+            address,
+            until,
+            timeout,
+            token,
+        } => {
+            let read = runtime()?.block_on(probe::get(
+                &url,
+                token.as_deref(),
+                &address,
+                until.as_deref().map(probe::parse_value),
+                std::time::Duration::from_secs_f64(timeout),
+            ))?;
+            println!("{}", serde_json::to_string(&read)?);
+            if !read.matched {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Command::Example { kind } => {
             println!(
                 "{}",
@@ -77,10 +139,7 @@ fn main() -> Result<()> {
                 s.set(o)?;
             }
             raise_fd_limit();
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()?;
-            let report = runtime.block_on(run::run(s))?;
+            let report = runtime()?.block_on(run::run(s))?;
             eprintln!("{}", report::headline(&report));
             let json = serde_json::to_string_pretty(&report)?;
             match out {
