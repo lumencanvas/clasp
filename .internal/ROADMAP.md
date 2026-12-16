@@ -289,6 +289,7 @@ Behavior changes to put in the release notes:
 - On SIGTERM the relay now waits, after the drain and at most five seconds, for the router's background tasks to finish. With `--state-backend kv` the last write-back flush used to be cut off when no session was left to drain, so a value set just before a clean stop could miss the buckets. New `Router::wait_stopped(timeout)` for embedders.
 - A router with `with_param_kv` that was stopped and served again kept queueing write-backs into the first run's store, whose writer had ended, so nothing it set reached the buckets again. Each serve run now puts in its own store.
 - With `--state-backend kv`, a relay starting no longer brings every param bucket to its own settings. It creates the buckets that do not exist and opens the others as they are, so one pod started without `--kv-replicas 3` cannot scale the cluster's buckets down to one replica, and limits an operator set stay. A bucket without per-key TTLs gets them.
+- `deploy/relay/config/nats-cluster.conf`: the `relay` user may create and update only the sixteen param bucket streams and `CLASP_EVENTS`, instead of any stream in the account, so it can neither make other streams nor shrink another stream's limits. Operators with a copy of the file should take the new lines.
 
 Also:
 

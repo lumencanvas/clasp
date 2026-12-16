@@ -43,7 +43,7 @@ See the [Relay CLI reference](../reference/relay-cli.md) for every flag.
 Every pod trusts what arrives on NATS, so NATS is the cluster's security boundary. The repository ships a server config for it, `deploy/relay/config/nats-cluster.conf`:
 
 - Relay pods log in as the `relay` user of a dedicated `CLASP` account. Other users of the same server cannot see CLASP traffic.
-- That user may publish and subscribe only on `clasp.>` (signals), `clasp-direct.>` (per-pod mailboxes) and `clasp-state.>` (parameter values for [late joiners](#late-joiners)), plus what the event log needs: publishing on `clasp-log.>` and the JetStream API subjects of the `CLASP_EVENTS` stream, and replies on `_INBOX.>`. The relay needs nothing else.
+- That user may publish and subscribe only on `clasp.>` (signals), `clasp-direct.>` (per-pod mailboxes) and `clasp-state.>` (parameter values for [late joiners](#late-joiners)), plus what the event log needs (publishing on `clasp-log.>` and the JetStream API subjects of the `CLASP_EVENTS` stream) and what `--state-backend kv` needs (`$KV.>` and the JetStream API calls to create, read and scan the `clasp-params-00` to `-15` buckets), and replies on `_INBOX.>`. A relay may create and update only those seventeen streams, and cannot delete or purge any. The relay needs nothing else; drop the kv or event-log lines if no relay uses them.
 - Connections without credentials are refused.
 - `max_payload` is set to 17 MB. A CLASP frame carries at most 65535 payload bytes, so the NATS default of 1 MB already fits any signal; keep `max_payload` at 1 MB or more. A signal larger than `max_payload` would be delivered on the pod that received it but not to other pods, and the pod would log `Signal bus publish ... failed`.
 
