@@ -12,15 +12,15 @@ What changes for an app, device or deployment that already uses CLASP 4.x, and w
 | A Rust program built on the CLASP crates | **Must** move to 5.0 crates and Rust 1.89, and fix compile errors. See [Rust API](#rust-api). |
 | A `clasp-relay` or `clasp-router` deployment | **Must check** flags, ports, Docker volume ownership. See [Relay](#relay-operators) and [Deployment](#deployment). |
 | Protocol bridges (HTTP, WebSocket, sACN, MQTT, DMX) | **Must check** the HTTP bridge and sACN. See [Bridges](#bridges). |
-| A cluster (NATS bus, several pods) | **Should check** NATS permissions. See [Clusters](#clusters). |
+| MQTT clients of an authenticated relay | **Must** give each one a token with scopes. See [Tokens and scopes](#tokens-and-scopes). |
+| A cluster (NATS bus, several pods) | New in 5.0, nothing to upgrade. See [Clusters](#clusters) for how it differs from a single relay. |
 | Arduino or `no_std` devices | Usually none. Check [`**` matching](#a-trailing--no-longer-matches-the-parent). |
 
 ## Wire compatibility
 
-The CLASP wire protocol is compatible both ways. A 4.5 client talks to a 5.0 router, and a 5.0 client talks to a 4.5 router. You can upgrade routers and clients in any order, with two exceptions:
+The CLASP wire protocol is compatible both ways. A 4.5 client talks to a 5.0 router, and a 5.0 client talks to a 4.5 router. You can upgrade routers and clients in any order, with one exception: **E2E encryption** (wire v2) is not compatible with 4.x, so every peer in an encrypted group upgrades together.
 
-- **E2E encryption** (wire v2) is not compatible with 4.x. Every peer in an encrypted group upgrades together.
-- **Cluster pods** of 4.5 and 5.0 can run side by side during a rolling upgrade, but 4.5 pods take no part in late-joiner state sync until they are replaced.
+Clustering over NATS is new in 5.0. A 4.5 relay cannot join a 5.0 cluster; replace a single 4.5 relay with a single 5.0 relay first, then add pods.
 
 Things a 5.0 router now refuses or answers differently are listed below; most only affect apps that relied on something the spec already said was not allowed.
 
@@ -66,7 +66,7 @@ Related fixes that may change what a callback sees:
 
 ### Callbacks are not repeated for values you already have
 
-**Should check** if you redraw on reconnect. A subscription callback used to be called again for every value in every snapshot, including after each reconnect. Now a value the client already holds at the same revision is not delivered again. If your app relied on the repeat to redraw after a reconnect, use a connection hook: JS `onReconnect`, Python `on_connect`.
+**Should check** if you redraw on reconnect. A subscription callback used to be called again for every value in every snapshot, including after each reconnect. Now a value the client already holds at the same revision is not delivered again. If your app relied on the repeat to redraw after a reconnect, use a connection hook that runs on every successful connect: JS `onConnect` (not `onReconnect`, which runs before each attempt), Python `on_connect`.
 
 ### GET on a missing address fails at once
 
@@ -98,14 +98,14 @@ Related fixes that may change what a callback sees:
 
 ### Write rules and lenses on every write
 
-**Should check** if you use LensVM lenses (`--lenses`) or app-config write rules with MQTT or OSC. A lens now transforms SETs inside a BUNDLE, MQTT PUBLISH and OSC messages as well as a plain SET; before, only a plain SET was transformed. OSC messages are now held to the app-config write rules (MQTT already was), so an OSC write a rule refuses is dropped.
+**Should check** if you use LensVM lenses (`--lenses`) or app-config write rules with MQTT or OSC. A lens now transforms SETs inside a BUNDLE, MQTT PUBLISH and OSC messages as well as a plain SET; before, only a plain SET was transformed. MQTT PUBLISH and OSC messages are now held to the app-config write rules (4.5 applied them to neither), so an MQTT or OSC write a rule refuses is dropped.
 
 ### Other wire-visible changes
 
 **Need do nothing** in most apps.
 
 - A SET refused by a lock gets ERROR 401 (was 400).
-- A token the router cannot check right now (an entity token while the registry store cannot be read) gets ERROR 503 instead of 300 at HELLO, and an MQTT CONNECT gets "server unavailable". Clients retry a 503; the 5.0 JS client stops reconnecting on 300. A session whose token cannot be rechecked keeps it until a later pass can.
+- A token the router cannot check right now (an entity token while the registry store cannot be read) gets ERROR 503 instead of 300 at HELLO, and an MQTT CONNECT gets "server unavailable". Clients retry a 503; the 5.0 JS and Python clients stop reconnecting on 300. A session whose token cannot be rechecked keeps it until a later pass can.
 - A SET inside a BUNDLE that the store refuses (a lock, a revision mismatch, a full store) gets the same ERROR as a SET on its own, with its address; before, nothing was sent. The rest of the bundle still applies, and a client that wants ACKs still gets the bundle's ACK after it.
 - Rules (`--rules`, OnChange and OnEvent) now fire for the SETs and PUBLISHes inside a BUNDLE, and a bundled PUBLISH is journaled, as when they are sent on their own; before, a bundle triggered no rule.
 - Rules now fire for MQTT PUBLISHes and OSC messages too (as the param writes they become), and their actions reach other pods; before, only CLASP clients' writes triggered rules.
@@ -118,10 +118,14 @@ Apply when the router runs with authentication.
 
 **Must check:**
 
+- **A session ends with its token.** 4.5 checked a token only at HELLO, so a session stayed open after its token expired or was revoked. A 5.0 router closes a session with ERROR 302 when its token expires, and every `--token-recheck` seconds (default 15) checks each session's token again: a revoked or unknown token closes the session with ERROR 300 (after two checks in a row), and a token whose scopes changed closes it with ERROR 301 so the client reconnects with the new scopes. MQTT connections end the same way. With the relay's default `--token-ttl` of 24 hours, a page or device connected longer than its token is disconnected; the 5.0 JS and Python clients then try once, are refused, report `CLASP error 302` to their error callback and stop. Get a new token (log in again, or use a longer-lived token for devices) and connect again.
+- **MQTT clients need a token.** A 4.5 relay served MQTT without authentication even with `--auth-port`, and any MQTT client could read and write every topic. On a 5.0 relay that requires tokens, an MQTT client sends its token as the CONNECT password; SUBSCRIBE needs a read scope (failure return code otherwise) and PUBLISH a write scope (dropped otherwise, still acknowledged at QoS 1). See also [MQTT on an authenticated relay without TLS](#relay-operators).
 - **GET needs a `read` or `admin` scope.** A `write` scope no longer allows GET, and a write-only token no longer receives values at connect.
 - **A subscription must fit inside a read scope.** A `read:/public/*` token can no longer SUBSCRIBE to `/public/**`; it gets ERROR 301 (MQTT: failed SUBACK). Tokens whose scopes covered their subscriptions see no change.
 - **The snapshot at connect** holds only what the token may read (it held everything before).
 - **ANNOUNCE** needs a scope that may write the announced address; **QUERY** returns only readable definitions.
+- **Capability tokens delegated with 4.5** fail verification: their proof links lack the fields 5.0 needs to check each link's signature. Delegate them again with the 5.0 CLI, where `clasp token cap delegate --key` is the delegator's own key (the one the parent was granted to); `clasp token cap inspect` marks links to reissue. A 4.5 root token still verifies unless it names an audience: a token with an audience is now a grant to that key, which its holder delegates from, and a relay refuses it when presented.
+- **Capability tokens without a subject** are refused on any path an app-config write rule covers, since the rules decide by subject. Create root tokens with `clasp token cap create --subject <id>`.
 - **Capability tokens** delegated with a `**` in the middle of the parent scope (`write:/a/**/b` delegating `write:/a/x/c`) fail verification. Issue them again within the parent scope.
 - **Capability tokens** whose parent scope has the pattern `**` without a leading `/` (`write:**`, which grants nothing on a router) no longer delegate anything; use `write:/**`. `clasp cap create` and `clasp cap delegate` refuse a scope with a CLASP action that a router would refuse (`read:lights`); custom actions (`deploy:prod`) are still accepted.
 - **Entity tokens** (`ent_`) now expire after 30 days by default (`--entity-token-max-age`). Devices with older tokens must mint new ones with `clasp token entity mint`.
@@ -239,21 +243,15 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 ## Clusters
 
-**Should check** if your NATS server has per-subject permissions: allow publish and subscribe on `clasp-state.>`, or late-joiner state sync is off (the cluster still works as in 4.5). The shipped `nats-cluster.conf` allows it. `--nats-url` accepts a comma-separated list, and the relay retries the connection for 60 s at startup.
+Running several relay pods on a NATS bus (`--nats-url`) is new in 5.0; 4.5 had no cluster mode, so there is nothing to migrate. These are the ways a cluster behaves differently from a single relay, which matter when you move an app from one to the other. The full guide is [Cluster deployment](../deployment/cluster.md).
 
-MQTT and OSC writes now reach other pods (they were pod-local), and so do the actions of the rules they trigger.
-
-**Should check** if a client of a cluster reads values it never subscribed to with `cached` (JS, Rust) right after connecting: with `--nats-url` the relay now sends an empty snapshot after WELCOME (`--welcome-snapshot empty`), so those values arrive only through a subscription or a `get`. Pass `--welcome-snapshot full` for the old behavior. A single relay is unchanged. In Rust, `Router::with_welcome_snapshot(WelcomeSnapshot::Empty)`.
-
-**Need do nothing.** A cluster can keep its parameters in NATS JetStream key-value buckets with `--state-backend kv` (NATS 2.11+; add the KV permissions from `deploy/relay/config/nats-cluster.conf` if you use that file). Values then survive every pod restarting and a GET answers the newest value on any pod. The default stays `memory`.
-
-**Need do nothing.** In a cluster (`--nats-url`) session ids end in a token of the pod's id (`<uuid>.<16 hex digits>`), and P2P signals cross pods with NATS alone; `--redis-url` is optional and only adds a 404 for a session on a crashed pod. Treat session ids as opaque strings. A single relay's ids are unchanged.
-
-**Should check** if a cluster runs `--auth-port` without `--token-signing-key`: the relay now logs a warning at startup. Tokens from the auth endpoints are known only to the pod that issued them, so a client that reconnects to another pod is refused with ERROR 300, and the 5.0 JS client stops reconnecting on that. Give every pod the same `--token-signing-key` (see [CPSK tokens are per pod](../deployment/cluster.md)).
-
-Pods publish a liveness beat on `clasp-state.alive` every 3 s (inside `clasp-state.>`, so no permission change), and a late-joiner request is answered by the pod that minted each value. See [Late joiners](../deployment/cluster.md#late-joiners).
-
-`NatsSignalBus` subscribes with a 4096-message buffer per subscription and replaces any `subscription_capacity` set in the `ConnectOptions` you pass it (async-nats defaults to 65,536). A pod that falls that far behind now drops signals and counts them in `clasp_bus_slow_consumer_events_total` instead of working through a backlog minutes old.
+- **NATS permissions.** If your NATS server has per-subject permissions, allow publish and subscribe on `clasp-state.>`, or late-joiner state sync is off (the cluster still carries live signals). With `--state-backend kv`, add the KV permissions too. The shipped `deploy/relay/config/nats-cluster.conf` has both. `--nats-url` accepts a comma-separated list, and the relay retries the connection for 60 s at startup.
+- **Empty snapshot after WELCOME.** With `--nats-url` the relay sends an empty snapshot after WELCOME (`--welcome-snapshot empty`), so a client that reads values it never subscribed to with `cached` (JS, Rust) right after connecting gets them only through a subscription or a `get`. Pass `--welcome-snapshot full` to send everything readable, as a single relay does. In Rust, `Router::with_welcome_snapshot(WelcomeSnapshot::Empty)`.
+- **Tokens must work on every pod.** Tokens from the auth endpoints are known only to the pod that issued them unless every pod has the same `--token-signing-key`; without it a client that reconnects to another pod is refused with ERROR 300, and the 5.0 JS and Python clients stop reconnecting on that. The relay logs a warning at startup for `--auth-port` without `--token-signing-key` in a cluster (see [CPSK tokens are per pod](../deployment/cluster.md)).
+- **Session ids** end in a token of the pod's id (`<uuid>.<16 hex digits>`). Treat session ids as opaque strings. P2P signals cross pods with NATS alone; `--redis-url` is optional and only adds a 404 for a session on a crashed pod.
+- **State.** By default each pod holds params in memory and a new pod asks the others for them (late-joiner sync, answered by the pod that minted each value; pods publish a liveness beat on `clasp-state.alive` every 3 s). With `--state-backend kv` (NATS 2.11+) params live in JetStream key-value buckets, survive every pod restarting, and a GET answers the newest value on any pod.
+- **What crosses pods:** CLASP, MQTT and OSC writes, and the actions of the rules they trigger.
+- **Slow pods.** `NatsSignalBus` subscribes with a 4096-message buffer per subscription and replaces any `subscription_capacity` in the `ConnectOptions` you pass it. A pod that falls that far behind drops signals and counts them in `clasp_bus_slow_consumer_events_total` instead of working through a backlog minutes old.
 
 ## Deployment
 

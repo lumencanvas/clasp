@@ -21,6 +21,12 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Relay auth: no app config means no scopes (it meant `read:/** write:/**`); the app config is read only from `--app-config`; `--no-guest` and `--no-register`; `--trusted-proxy` for rate limits behind a proxy; Argon2 off the async runtime with fair queuing; login failures no longer lock out other users or reveal which usernames exist.
 - Relay tokens: `--token-ttl 0` refused, signed tokens without expiry invalid, `--token-audience`, entity tokens expire (30 days by default), `POST /auth/logout` and `POST /auth/revoke`.
 - Admin APIs (`/auth/revoke`, entities, journal) only on `--admin-port` (loopback by default); health and metrics on loopback by default; HTTP listeners have timeouts.
+- A session ends with its token: it is closed at expiry (ERROR 302), and every `--token-recheck` seconds (default 15) a revoked or unknown token closes it (300) and changed scopes close it (301). 4.5 checked a token only at HELLO.
+- MQTT clients of an authenticated router are held to their token: CONNECT needs it as the password, SUBSCRIBE a read scope, PUBLISH a write scope. 4.5 served MQTT without authentication and with full access.
+- App-config write rules and lenses apply to every write: SETs in a BUNDLE, MQTT PUBLISH and OSC (only a plain SET before).
+- A federation peer's SET or PUBLISH inside a BUNDLE is held to its declared namespaces.
+- Capability tokens: every link of a delegation chain is verified (4.5 never checked link signatures); a token with an audience is a grant only its holder delegates from; root tokens can carry a subject, and write rules refuse tokens without one; write scopes can be limited to signal types; scopes a router refuses are not signed.
+- Relay usernames that differ only in ASCII case from an existing one are refused (409).
 - `POST /api/entities/{id}/token` removed (it took a private key over the network).
 - MQTT uses `--cert`/`--key` (TLS only when set); an authenticated relay refuses plaintext MQTT and OSC unless explicitly allowed.
 - Rendezvous is off unless `--rendezvous-port`; unregister and refresh need the registration secret; with auth, register and discover need a token.
@@ -36,7 +42,10 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Addresses and patterns must start with `/`, and are limited to 1024 bytes, 64 segments and 8 `**` (ERROR 200).
 - A trailing `**` matches one or more segments everywhere: `/lights/**` no longer matches `/lights`.
 - E2E wire v2 does not interoperate with v1.
-- Rust API: new enum variants (`Message::Logged`, `MessageType::Logged`, `Action::Federation`); new struct fields; `Session::send` family replaced by the router's `Deliverer`; `StateStoreConfig.max_bytes`; `TokenSigner::issue` takes a `Duration`; `health_router` replaces `start_health_server`; `GestureRegistry::process` takes the session; `Session::take_rate` replaces `check_rate_limit`.
+- Rust API: new enum variants (`Message::Logged`, `MessageType::Logged`, `Action::Federation`, `CapError::InvalidScope`, `ValidationResult::Unavailable`); new struct fields; `Session::send` family replaced by the router's `Deliverer`; `StateStoreConfig.max_bytes`; `TokenSigner::issue` takes a `Duration`; `health_router` replaces `start_health_server`; `GestureRegistry::process` takes the session; `Session::take_rate` replaces `check_rate_limit`; `Router::shared_state()` returns the `Arc<RouterState>` alone; `MqttServerAdapter::new` and `OscServerAdapter::new` are crate-private (serve them with `serve_all`); `RelayConfig` converts from `Cli` with `TryFrom`.
+- Capability tokens delegated with 4.5 fail verification and must be delegated again; `clasp token cap delegate --key` is the delegator's own key.
+- MQTT clients of an authenticated relay need a token with scopes.
+- The JS and Python clients stop reconnecting when the router refuses their token (ERROR 300 or 302 before WELCOME). Python raises `TokenRefusedError`.
 - Relay flags: see the upgrade guide (`--app-config`, `--admin-port`, health and metrics hosts, MQTT and OSC on authenticated relays, rendezvous, federation token scopes). App config rule paths with `**` before the last segment are refused.
 - `clasp http --cors` removed; `clasp bridge` binds 127.0.0.1.
 - sACN channels move by one (start code handled per the standard).
@@ -48,7 +57,14 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 - Resumable subscriptions and LOGGED events (`@clasp-to/core` 4.4.0, Rust, Python).
 - GET of a missing address fails at once against a 5.0 router (HELLO feature `notfound`).
-- Late-joiner state between pods over NATS (`clasp-state.>`), and MQTT, OSC and rule writes across pods.
+- Clusters: several relay pods on a NATS bus (`--nats-url`). CLASP, MQTT, OSC and rule writes cross pods; a pod that starts to need a subject asks the others for its values over `clasp-state.>`, answered by the pod that minted each value; pods publish liveness beats; session ids carry the pod; P2P signals cross pods with NATS alone (Redis presence optional); `--welcome-snapshot full|empty` (empty by default in a cluster); `--max-bus-subjects`; REPLAY across pods from a JetStream event log.
+- `--state-backend kv`: a cluster keeps its params in NATS JetStream key-value buckets (`--kv-replicas`), so values survive every pod restarting and a GET answers the newest value on any pod.
+- HELLO feature `noack`: a client that lists it gets no ACK for a SET or BUNDLE that succeeds (every 5.0 client lists it).
+- Subscription `max_rate` and `epsilon` are honored by the router (they were ignored); Rust `Clasp::subscribe_with`.
+- Metrics: histograms with buckets, handshakes, frames and bytes in and out, deliveries by path, coalescing, queue depths, bus, state sync and param bucket counters.
+- `clasp bridge -b PROTOCOL` runs any of the nine bridges; every bridge takes a `namespace`; Art-Net `subnet` and `net`.
+- Python `max_reconnect_attempts`.
+- `clasp-bench`, a load generator for routers and clusters.
 - `--rate-limit` and `--rate-burst` (token bucket, open mode too); `--max-params`, `--max-state-bytes`; `--journal-max-entries` with automatic compaction; `--max-sessions` on `clasp-router`.
 - `--rules` reads the documented file format.
 - `clasp pub` and `clasp sub`; `clasp token entity mint --audience`.
@@ -74,6 +90,20 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Bridge app connection forms are used as entered; `clasp-router` flags it passed that did not exist.
 - Python `__version__` matches the package.
 - Chat app: password rooms and namespaces ask for their password again on a 5.0 relay; nothing is sent in the clear in an encrypted room without a key.
+- Messages from one publisher reach every subscriber in order (with more than 10 subscribers they could arrive swapped); concurrent writes to one param reach subscribers in revision order and every subscriber ends on the value the router holds.
+- A new subscriber no longer ends on an older value than the router holds when a write races its snapshot.
+- A full outbound queue no longer drops replies (SNAPSHOT, GET results, ERROR) or events to make room for params and streams.
+- BUNDLE: a SET the store refuses gets its ERROR; rules fire for bundled SETs and PUBLISHes; a bundled PUBLISH is journaled.
+- Rules fire for MQTT and OSC writes; an MQTT QoS 1 PUBLISH the store refuses is acknowledged instead of being resent forever.
+- Client `get` (JS, Python, Rust) asks the router unless a subscription keeps the cached value current.
+- JS client: subscriptions come back after a reconnect with their `maxRate` and `epsilon`; `ClaspBuilder.connect()` closes the client it made when the connect fails.
+- Python client: after a drop it keeps trying to reconnect (it made one attempt), and subscribes again after a reconnect.
+- A token that cannot be checked right now (store unreadable) gets ERROR 503 instead of 300.
+- WASM P2P no longer traps when a peer disconnects during signalling.
+- Relay: a database or app config it cannot open is a startup error, not a panic; NATS over TLS no longer panics at startup; a shared event log's consumer starts after what is already logged.
+- Federation RequestSync answers with one snapshot holding each param once.
+- Bridges: Art-Net output under a namespace of more than one segment; Socket.IO namespaces; the Bridge app's x64 macOS build bundled arm64 binaries.
+- Release builds of `clasp-router`, `clasp` and the Bridge app's service unwind on panic instead of aborting.
 
 ### Performance and limits
 
@@ -85,6 +115,11 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - The journal appends from one ordered, bounded queue; SQLite journal and registry work run on the blocking pool.
 - The NATS bus never blocks publishers; bus interest changes do not wait on NATS; the relay retries NATS at startup and accepts several servers.
 - REPLAY and the admin journal API return at most 1000 entries a request.
+- Outbound coalescing finds a queued param in O(1); the state store indexes addresses in order, so a snapshot of one namespace reads only that namespace (16 ms to 11 µs at 100,000 params).
+- WebSocket connections read on the session task and frames are shared across subscribers without copies (tokio-tungstenite 0.30); an idle connection costs about half the memory it did. The relay uses mimalloc and a fat-LTO release build.
+- MQTT connections are held to `--max-subscriptions`; state-sync answers run at most 2 at a time per pod; each NATS subscription buffers 4096 messages.
+- A slow client logs one warning per notification window instead of one per dropped message.
+- The relay's HTTP connections are closed at a deadline.
 
 ### Dependencies and build
 
@@ -92,3 +127,6 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - RustSec fixes across both lockfiles; wasmtime 36 LTS; rumqttc 0.25; p256 and k256 0.14.
 - Lockfiles committed, builds `--locked`; images and actions pinned; relay images run as uid 999.
 - `cargo publish --workspace` publishes every crate in one step.
+- tokio-tungstenite 0.30; webrtc 0.14; QUIC and MQTT over TLS on aws-lc-rs, preferring post-quantum hybrid key exchange.
+- CI runs `cargo deny` (licenses, bans, sources) on both workspaces with every feature.
+- Bridge app: vite 8 and vitest 5; its page loads from `app://bridge` and settings saved by 4.x are copied over on first start.
