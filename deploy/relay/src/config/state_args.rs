@@ -41,6 +41,18 @@ pub struct StateLimitArgs {
     /// GET that needs it later reads it back.
     #[arg(long = "param-cache-keep", default_value = "30")]
     pub param_cache_keep: u64,
+
+    /// With --state-backend kv, an address pattern whose writes are decided
+    /// in the param buckets, so an expected revision or a lock holds across
+    /// every relay; such a write is refused with ERROR 501 while NATS does
+    /// not answer. Repeat for more patterns; give every relay the same ones.
+    #[arg(long = "strict-params", value_name = "PATTERN")]
+    pub strict_params: Vec<String>,
+
+    /// Seconds a lock on a --strict-params address outlives a relay that
+    /// dies or loses NATS while one of its clients holds it.
+    #[arg(long = "strict-lock-lease", default_value = "30")]
+    pub strict_lock_lease: u64,
 }
 
 impl Default for StateLimitArgs {
@@ -51,6 +63,8 @@ impl Default for StateLimitArgs {
             welcome_snapshot: None,
             kv_replicas: 1,
             param_cache_keep: 30,
+            strict_params: Vec::new(),
+            strict_lock_lease: 30,
         }
     }
 }
@@ -66,6 +80,34 @@ impl StateLimitArgs {
     /// every param.
     pub fn param_cache_keep(&self) -> Option<Duration> {
         (self.param_cache_keep > 0).then(|| Duration::from_secs(self.param_cache_keep))
+    }
+
+    /// The --strict-params patterns, or the first that is not one.
+    pub fn strict_params(&self) -> Result<Vec<clasp_core::address::Pattern>, String> {
+        self.strict_params
+            .iter()
+            .map(|pattern| {
+                clasp_core::address::Pattern::compile(pattern)
+                    .map_err(|e| format!("--strict-params {pattern}: {e}"))
+            })
+            .collect()
+    }
+
+    /// Check the strict params flags against `--state-backend`.
+    pub fn check_strict(&self, state_backend: &str) -> Result<(), String> {
+        if self.strict_params.is_empty() {
+            return Ok(());
+        }
+        if state_backend != "kv" {
+            return Err(
+                "--strict-params decides writes in the param buckets: it needs --state-backend kv"
+                    .into(),
+            );
+        }
+        if self.strict_lock_lease == 0 {
+            return Err("--strict-lock-lease must be above zero".into());
+        }
+        self.strict_params().map(|_| ())
     }
 
     /// The snapshot after WELCOME: as --welcome-snapshot says, else empty in
@@ -94,8 +136,7 @@ mod tests {
             max_params: 0,
             max_bytes: 0,
             welcome_snapshot: None,
-            kv_replicas: 1,
-            param_cache_keep: 30,
+            ..StateLimitArgs::default()
         }
         .apply(&mut config);
         assert_eq!(config.max_params, None);
@@ -110,6 +151,30 @@ mod tests {
         };
         assert_eq!(args(0).param_cache_keep(), None);
         assert_eq!(args(30).param_cache_keep(), Some(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn strict_params_need_kv_and_valid_patterns() {
+        let args = |patterns: &[&str], lease| StateLimitArgs {
+            strict_params: patterns.iter().map(|p| p.to_string()).collect(),
+            strict_lock_lease: lease,
+            ..StateLimitArgs::default()
+        };
+        assert!(args(&[], 30).check_strict("memory").is_ok());
+        assert!(args(&["/locks/**"], 30).check_strict("kv").is_ok());
+        assert!(args(&["/locks/**"], 30)
+            .check_strict("memory")
+            .unwrap_err()
+            .contains("--state-backend kv"));
+        assert!(args(&["/locks/**"], 0)
+            .check_strict("kv")
+            .unwrap_err()
+            .contains("--strict-lock-lease"));
+        assert!(args(&["locks"], 30)
+            .check_strict("kv")
+            .unwrap_err()
+            .contains("--strict-params locks"));
+        assert_eq!(args(&["/a/**", "/b"], 30).strict_params().unwrap().len(), 2);
     }
 
     #[test]

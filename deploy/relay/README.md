@@ -170,6 +170,11 @@ State (defra requires --features defra-state, kv --features nats):
       --param-cache-keep <S>   With kv, seconds a param no subscriber here needs
                                stays in memory after it was last set or read
                                in; 0 keeps every param [default: 30]
+      --strict-params <PAT>    With kv, writes to matching addresses are decided
+                               in the buckets, so revisions and locks hold
+                               across relays (repeatable)
+      --strict-lock-lease <S>  Seconds a strict lock outlives a relay that dies
+                               or loses NATS [default: 30]
       --max-params <N>         Most params held, 0 = no limit [default: 100000].
                                Past it, the least recently used param of the
                                namespace holding the most bytes is evicted.

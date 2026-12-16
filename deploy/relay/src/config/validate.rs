@@ -11,6 +11,7 @@ impl RelayConfig {
             self.nats_url.is_some(),
             self.persist.is_some(),
         )?;
+        self.state_limits.check_strict(&self.state_backend)?;
 
         if self.nats_user.is_some() != self.nats_password.is_some() {
             return Err("--nats-user and --nats-password must be given together".into());

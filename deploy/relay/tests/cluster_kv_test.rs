@@ -144,3 +144,60 @@ async fn a_value_set_just_before_shutdown_reaches_the_buckets() {
         relay1.log()
     );
 }
+
+/// The error code `client` is answered with within two seconds, if any.
+async fn error_code(client: &Clasp) -> Option<u16> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if let Some(error) = client.last_error() {
+            return Some(error.code);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    None
+}
+
+/// With --strict-params, a lock taken through one relay keeps writers on
+/// another out until its holder lets it go.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a NATS server with JetStream; set TEST_NATS_URL"]
+async fn a_strict_lock_holds_across_relays() {
+    let Some(mut args) = kv_args() else {
+        eprintln!("TEST_NATS_URL not set, skipping");
+        return;
+    };
+    let ns = format!("/kvstrict{}", std::process::id());
+    let x = format!("{ns}/door");
+    args.extend(["--strict-params".into(), format!("{ns}/**")]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let relay1 = RelayProcess::start(&args);
+    let relay2 = RelayProcess::start(&args);
+    assert!(
+        relay1.log().contains("Strict params"),
+        "log:\n{}",
+        relay1.log()
+    );
+
+    let holder = connect(&relay1, "holder-on-1").await;
+    holder.set_locked(&x, Value::Int(1)).await.expect("lock");
+    assert_eq!(error_code(&holder).await, None, "the lock was refused");
+
+    let other = connect(&relay2, "other-on-2").await;
+    other.set(&x, Value::Int(2)).await.expect("send");
+    assert_eq!(
+        error_code(&other).await,
+        Some(401),
+        "a write through relay 2"
+    );
+
+    holder
+        .set_unlocked(&x, Value::Int(3))
+        .await
+        .expect("unlock");
+    // Answered after the unlock, which is stored by then.
+    assert_eq!(holder.get(&x).await.expect("get"), Value::Int(3));
+    other.clear_error();
+    other.set(&x, Value::Int(4)).await.expect("send");
+    assert_eq!(error_code(&other).await, None, "unlocked");
+    assert_eq!(holder.get(&x).await.expect("get"), Value::Int(4));
+}

@@ -129,6 +129,8 @@ await client.set('/lights/room1/brightness', 0.8, unlock=True)
 
 A lock ends when its holder sets the param with `unlock`, or when the holder's session ends: it disconnects, times out, or is closed by the router. A client that reconnects has a new session, so it must take the lock again. (With the DefraDB state backend a lock lasts until the param expires.)
 
+In a cluster of relays a lock is held on the relay its holder is connected to, unless the address is under `--strict-params`: then it holds on every relay (see [Strict params](../deployment/cluster.md#strict-params)).
+
 Use locks when a single controller needs exclusive access to a device: for example, one lighting console controlling a fixture without interference from other clients.
 
 ## TTL and Eviction
