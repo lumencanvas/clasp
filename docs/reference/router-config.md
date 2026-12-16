@@ -99,6 +99,7 @@ let router = Router::new(config);
 | `serve_multi(transports)` | Serve several `TransportConfig` listeners at once |
 | `serve_all(config)` | Serve a `MultiProtocolConfig` (transports plus MQTT and OSC adapters) |
 | `stop()` | Stop serving and close sessions |
+| `wait_stopped(timeout)` | After `stop()`, wait up to `timeout` for the background tasks to finish their work on the way out (the param buckets' last write-back, a cluster pod's leaving beat). Returns `true` if they all did. |
 
 ### Inspection
 

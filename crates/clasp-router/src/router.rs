@@ -2256,5 +2256,6 @@ mod presence_heartbeat_tests;
 
 #[cfg(feature = "nats")]
 mod param_kv;
+mod wait_stopped;
 #[cfg(test)]
 mod session_id_exposure_tests;

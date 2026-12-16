@@ -24,6 +24,28 @@ use clasp_core::Value;
 use common::RelayProcess;
 use std::time::Duration;
 
+/// The relay arguments for kv mode on `TEST_NATS_URL`, as the `relay`
+/// user if `TEST_NATS_USER` and `TEST_NATS_PASSWORD` are set. `None`
+/// without `TEST_NATS_URL`.
+fn kv_args() -> Option<Vec<String>> {
+    let nats_url = std::env::var("TEST_NATS_URL").ok()?;
+    let mut args: Vec<String> = ["--nats-url", &nats_url, "--state-backend", "kv"]
+        .map(String::from)
+        .to_vec();
+    if let (Ok(user), Ok(password)) = (
+        std::env::var("TEST_NATS_USER"),
+        std::env::var("TEST_NATS_PASSWORD"),
+    ) {
+        args.extend([
+            "--nats-user".into(),
+            user,
+            "--nats-password".into(),
+            password,
+        ]);
+    }
+    Some(args)
+}
+
 async fn connect(relay: &RelayProcess, name: &str) -> Clasp {
     Clasp::builder(&relay.url())
         .name(name)
@@ -36,16 +58,11 @@ async fn connect(relay: &RelayProcess, name: &str) -> Clasp {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a NATS server with JetStream; set TEST_NATS_URL"]
 async fn a_value_set_on_one_relay_is_read_on_another_and_outlives_it() {
-    let Ok(nats_url) = std::env::var("TEST_NATS_URL") else {
+    let Some(args) = kv_args() else {
         eprintln!("TEST_NATS_URL not set, skipping");
         return;
     };
-    let mut args = vec!["--nats-url", nats_url.as_str(), "--state-backend", "kv"];
-    let user = std::env::var("TEST_NATS_USER").ok();
-    let password = std::env::var("TEST_NATS_PASSWORD").ok();
-    if let (Some(user), Some(password)) = (&user, &password) {
-        args.extend(["--nats-user", user, "--nats-password", password]);
-    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let ns = format!("/kvrelay{}", std::process::id());
     let x = format!("{ns}/x");
 
@@ -91,4 +108,39 @@ async fn writer_gone_then_update(relay: &RelayProcess, x: &str) {
     client.set(x, Value::Int(43)).await.expect("set");
     let other = connect(relay, "second-reader").await;
     assert_eq!(other.get(x).await.expect("get"), Value::Int(43));
+}
+
+/// A value set just before the relay is stopped reaches the buckets: the
+/// relay waits for the write-back's last flush before it exits, even with
+/// no session left to drain.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a NATS server with JetStream; set TEST_NATS_URL"]
+async fn a_value_set_just_before_shutdown_reaches_the_buckets() {
+    let Some(args) = kv_args() else {
+        eprintln!("TEST_NATS_URL not set, skipping");
+        return;
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let x = format!("/kvstop{}/x", std::process::id());
+
+    let mut relay1 = RelayProcess::start(&args);
+    let writer = connect(&relay1, "writer").await;
+    writer.set(&x, Value::Int(7)).await.expect("set");
+    // The GET answers after the SET was handled, and long before the next
+    // write-back flush.
+    writer.get(&x).await.expect("get");
+    writer.close().await;
+    relay1.sigterm();
+    relay1
+        .wait_for_exit(Duration::from_secs(15))
+        .expect("relay exits after SIGTERM");
+
+    let relay2 = RelayProcess::start(&args);
+    let reader = connect(&relay2, "reader").await;
+    assert_eq!(
+        reader.get(&x).await.expect("get"),
+        Value::Int(7),
+        "relay1:\n{}",
+        relay1.log()
+    );
 }

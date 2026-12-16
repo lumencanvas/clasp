@@ -1009,6 +1009,16 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                 );
             }
 
+            // Some background tasks work on their way out: the param
+            // write-back flushes what is still queued, and a cluster pod
+            // tells the others it is leaving. Give them a bounded moment.
+            if !router.wait_stopped(BACKGROUND_STOP_TIMEOUT).await {
+                tracing::warn!(
+                    "Background tasks still running after {:?}; exiting anyway",
+                    BACKGROUND_STOP_TIMEOUT
+                );
+            }
+
             #[cfg(feature = "nats")]
             if let Some(ref bus) = nats_bus {
                 tracing::info!(
@@ -1036,6 +1046,10 @@ const DRAIN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Time given to the transport writers to flush queued frames and the close
 /// after the last session left the table.
 const CLOSE_FLUSH_GRACE: Duration = Duration::from_millis(100);
+
+/// Longest the relay waits for the router's background tasks to finish
+/// after the drain.
+const BACKGROUND_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How often the slow-consumer counter of the signal bus is checked.
 #[cfg(feature = "nats")]
