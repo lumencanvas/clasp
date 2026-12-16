@@ -28,13 +28,13 @@
 //! per `(session, subscription id)` together with the exact subjects it
 //! incremented, and a release looks that record up instead of recomputing
 //! subjects from a pattern string. A release for a key that never registered is
-//! a no-op. This matters because the subscription trie and the session map are
-//! shared with paths that do not register interest (the MQTT and OSC adapters
-//! add subscriptions directly), and their sessions go through the same
-//! teardown and idle sweep as ordinary clients. If a release were keyed only by
-//! pattern, tearing down such a session would decrement a count held by an
-//! ordinary client with the same pattern and could unsubscribe a subject that
-//! client still needs.
+//! a no-op. The subscription trie and the session map are shared by every
+//! path that subscribes (CLASP SUBSCRIBE, the MQTT and OSC adapters,
+//! federation), each registering under its own session and id, and every
+//! session goes through the same teardown and idle sweep. If a release were
+//! keyed only by pattern, tearing down one session would decrement a count
+//! held by another with the same pattern and could unsubscribe a subject that
+//! session still needs.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
