@@ -23,6 +23,9 @@
 //! - Interest-scoped cache: a pod keeps in memory only the params under the
 //!   bus subjects it holds, and those set or read in lately; it drops the
 //!   rest, which the buckets hold (see [`sweep`]).
+//! - Strict params: a write to an address under a strict pattern is decided
+//!   by a compare-and-set on its bucket entry before it is applied anywhere,
+//!   so revision checks and locks hold across the cluster (see [`strict`]).
 //!
 //! A value read from the buckets goes through
 //! [`Deliverer::deliver_remote_set`], like a SET from another pod: it
@@ -56,6 +59,7 @@ use crate::delivery::Deliverer;
 use crate::state::RouterState;
 
 mod fetches;
+pub(crate) mod strict;
 mod sweep;
 
 pub(crate) use sweep::DEFAULT_CACHE_KEEP;
@@ -95,6 +99,10 @@ pub(crate) struct ParamStore {
     interest: std::sync::Weak<crate::bus_interest::BusInterest>,
     /// How long an unneeded param stays in memory; `None` keeps all.
     keep: Option<Duration>,
+    /// Addresses whose writes are decided in the buckets.
+    strict: Vec<clasp_core::address::Pattern>,
+    /// Mints the revisions of strict writes.
+    revisions: clasp_core::state::ClusterRevisions,
 }
 
 /// How a router uses the param buckets, as its builder sets it.
@@ -102,6 +110,7 @@ pub(crate) struct ParamStore {
 pub(crate) struct KvOptions {
     pub kv: Option<Arc<ParamKv>>,
     pub keep: Option<Duration>,
+    pub strict: Vec<clasp_core::address::Pattern>,
 }
 
 impl Default for KvOptions {
@@ -109,6 +118,7 @@ impl Default for KvOptions {
         Self {
             kv: None,
             keep: Some(DEFAULT_CACHE_KEEP),
+            strict: Vec::new(),
         }
     }
 }
@@ -132,6 +142,8 @@ pub(crate) struct ParamStoreParts {
     /// How long a param no subscriber here needs stays in memory after it
     /// was last written or read; `None` keeps every param.
     pub keep: Option<Duration>,
+    /// Addresses whose writes are decided in the buckets.
+    pub strict: Vec<clasp_core::address::Pattern>,
 }
 
 /// The per-key TTL a value goes to the buckets with: the SET's own `ttl`,
@@ -163,8 +175,11 @@ impl ParamStore {
             default_ttl,
             interest,
             keep,
+            strict,
         } = parts;
         Self {
+            revisions: clasp_core::state::ClusterRevisions::new(pod_id.clone()),
+            strict,
             kv,
             pod_id,
             root,
@@ -180,7 +195,10 @@ impl ParamStore {
     }
 
     /// Queue `frame` for the buckets if it is a SET this pod minted: one
-    /// with a revision. Anything else is left alone.
+    /// with a revision. Anything else is left alone, and so is a SET to a
+    /// strict address: a strict write is in the buckets before it is
+    /// published, and any other write there must not replace it and its
+    /// lock.
     pub(crate) fn queue(&self, frame: &Bytes) {
         // Most bus traffic is not a SET; skip it without decoding.
         if codec::peek_message_type(frame).is_some_and(|t| t != codec::msg::SET) {
@@ -192,11 +210,10 @@ impl ParamStore {
         let Some(revision) = set.revision else {
             return;
         };
-        let held = match set.ttl {
-            Some(_) => None,
-            None => self.state.get_state(&set.address).and_then(|p| p.ttl),
-        };
-        let ttl = bucket_ttl(set.ttl, held, self.default_ttl);
+        if self.is_strict(&set.address) {
+            return;
+        }
+        let ttl = self.ttl_for(&set);
         let value = KvValue {
             revision,
             origin: self.pod_id.clone(),
@@ -210,6 +227,15 @@ impl ParamStore {
                 pending.insert(set.address, Pending { value, ttl });
             }
         }
+    }
+
+    /// The bucket TTL of a write of `set` (see [`bucket_ttl`]).
+    fn ttl_for(&self, set: &clasp_core::SetMessage) -> Option<Duration> {
+        let held = match set.ttl {
+            Some(_) => None,
+            None => self.state.get_state(&set.address).and_then(|p| p.ttl),
+        };
+        bucket_ttl(set.ttl, held, self.default_ttl)
     }
 
     /// Write everything queued. A value the buckets hold newer is taken; a

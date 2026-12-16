@@ -114,8 +114,9 @@ pub(crate) fn transformed<'a>(
 /// address, or when the interest-scoped cache dropped it (see
 /// [`crate::param_store`]). A copy under a held subject is checked as held:
 /// the bus brings it other pods' writes sooner than the buckets do. Two pods
-/// can still both pass the same revision; a strict check needs a
-/// compare-and-set on the bucket entry.
+/// can still both pass the same revision; a strict param does not need the
+/// read, its write is checked against the buckets themselves (see
+/// [`crate::param_store::strict`]).
 pub(crate) async fn read_for_condition(
     set: &SetMessage,
     state: &crate::state::RouterState,
@@ -124,6 +125,9 @@ pub(crate) async fn read_for_condition(
     #[cfg(feature = "nats")]
     if set.revision.is_some() {
         if let Some(store) = bus.param_store() {
+            if store.is_strict(&set.address) {
+                return;
+            }
             if state.get_state(&set.address).is_none() || !bus.holds(&set.address) {
                 store.read_through(&set.address).await;
             }

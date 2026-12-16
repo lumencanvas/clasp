@@ -101,17 +101,18 @@ async fn apply(
         // Signal transforms, as for a SET on its own.
         let transformed = crate::write_path::transformed(ctx.transforms.as_ref(), set);
         let set: &SetMessage = &transformed;
-        match ctx.deliverer.write_param(set, &session.id, None) {
+        // A strict SET waits for the buckets; the next SET waits for it, so
+        // the bundle's SETs apply in order.
+        match super::set::store(set, session, ctx).await {
             Ok((revision, frame)) => {
                 applied_revisions.push((set.address.clone(), revision));
                 // Other pods and rules, as for a SET on its own.
                 super::set::applied(set, frame, session, ctx).await;
             }
-            Err(e) => {
+            Err(error) => {
                 // As for a SET on its own: the client hears of it, with or
                 // without ACKs.
-                debug!("Bundled SET to {} not applied: {}", set.address, e);
-                let error = super::set::refused(&set.address, e);
+                debug!("Bundled SET to {} not applied", set.address);
                 let _ = ctx.deliverer.reply(session, &error).await;
             }
         }

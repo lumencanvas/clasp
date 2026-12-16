@@ -384,6 +384,36 @@ impl RouterState {
             .apply_remote(address, value, revision, origin, writer, ttl)
     }
 
+    /// Apply a write the param buckets decided for `writer` (a strict
+    /// write, see [`crate::param_store`]): `set` carries the revision it
+    /// got there, minted on this pod, `origin`. It is journaled like a SET
+    /// and applied like a write from another pod, so a newer value this pod
+    /// already holds stands. Returns whether state changed.
+    #[cfg(feature = "nats")]
+    pub(crate) fn apply_decided(&self, set: &SetMessage, writer: &SessionId, origin: &str) -> bool {
+        let Some(revision) = set.revision else {
+            return false;
+        };
+        #[cfg(feature = "journal")]
+        if let Some(ref journal) = self.journal {
+            journal.push(JournalEntry::from_set(
+                set.address.clone(),
+                set.value.clone(),
+                revision,
+                writer.clone(),
+                clasp_core::time::now(),
+            ));
+        }
+        self.apply_remote(
+            &set.address,
+            set.value.clone(),
+            revision,
+            Some(origin),
+            writer,
+            set.ttl,
+        )
+    }
+
     /// Queue a PUBLISH event for the journal
     #[cfg(feature = "journal")]
     pub fn journal_publish(

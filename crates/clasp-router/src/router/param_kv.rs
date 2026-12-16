@@ -39,9 +39,25 @@ impl Router {
         self
     }
 
+    /// Decide every write to an address under one of `patterns` in the
+    /// param buckets, with a compare-and-set on its entry, before it is
+    /// applied anywhere: a revision check or a lock then holds across the
+    /// cluster, not only on the pod the writer is on. Such a write waits for
+    /// NATS and is refused with ERROR 501 when NATS does not answer. Needs
+    /// [`with_param_kv`](Self::with_param_kv); every pod must have the same
+    /// patterns. The cluster guide (`docs/deployment/cluster.md`, "Strict
+    /// params") says what it guarantees.
+    pub fn with_strict_params(mut self, patterns: Vec<clasp_core::address::Pattern>) -> Self {
+        self.param_kv.strict = patterns;
+        self
+    }
+
     /// Hand the buckets to the bus interest and start the write-back.
     pub(super) fn start_param_store(&self) {
         let Some(kv) = self.param_kv.kv.clone() else {
+            if !self.param_kv.strict.is_empty() {
+                warn!("Strict params configured without param buckets: not strict");
+            }
             return;
         };
         if !self.bus_interest.is_active() {
@@ -57,6 +73,7 @@ impl Router {
             default_ttl: self.config.state_config.param_config.param_ttl,
             interest: Arc::downgrade(&self.bus_interest),
             keep: self.param_kv.keep,
+            strict: self.param_kv.strict.clone(),
         }));
         self.bus_interest.set_param_store(Arc::clone(&store));
         store.spawn_writer(

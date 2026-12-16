@@ -11,9 +11,13 @@
 
 #![cfg(feature = "nats")]
 
+#[path = "support/raw_set.rs"]
+mod raw_set;
+
 use clasp_bus::{async_nats, NatsSignalBus, ParamKv, ParamKvConfig};
 use clasp_client::Clasp;
-use clasp_core::Value;
+use clasp_core::address::Pattern;
+use clasp_core::{Message, SetMessage, Value};
 use clasp_router::{Router, RouterConfig};
 use clasp_test_utils::{wait_for, TestRouter, ValueCollector};
 use std::net::TcpListener;
@@ -155,6 +159,11 @@ impl CutProxy {
 
 /// A pod on the bus at `url` with the buckets opened on its bus connection.
 async fn pod(url: &str, name: &str) -> TestRouter {
+    strict_pod(url, name, Vec::new()).await
+}
+
+/// [`pod`], with writes under `strict` strict.
+async fn strict_pod(url: &str, name: &str, strict: Vec<Pattern>) -> TestRouter {
     let (bus, inbound) = NatsSignalBus::connect(url, name).await.expect("NATS bus");
     let kv = Arc::new(
         ParamKv::open(bus.client(), ParamKvConfig::default())
@@ -170,7 +179,8 @@ async fn pod(url: &str, name: &str) -> TestRouter {
         .with_pod_id(name)
         .with_signal_bus(Arc::new(bus), inbound)
         .with_bus_state_sync(false)
-        .with_param_kv(kv),
+        .with_param_kv(kv)
+        .with_strict_params(strict),
     );
     TestRouter::start_with_shared_router(router).await
 }
@@ -364,4 +374,47 @@ async fn a_get_on_a_pod_cut_off_from_nats_does_not_wait() {
         "the GET took {:?}",
         asked.elapsed()
     );
+}
+
+/// A strict write on a pod cut off from NATS is refused with ERROR 501 at
+/// once, never decided in the pod's memory instead; other writes go on, and
+/// strict ones are taken again once NATS is back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs its own nats-server (2.11 or later) from PATH or TEST_NATS_SERVER"]
+async fn a_strict_write_on_a_pod_cut_off_from_nats_is_refused() {
+    let set = |address: &str, value: i64| {
+        Message::Set(SetMessage {
+            address: address.to_string(),
+            value: Value::Int(value),
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        })
+    };
+    let nats = NatsServer::start();
+    let proxy = CutProxy::start(nats.port).await;
+    let strict = vec![Pattern::compile("/locks/**").unwrap()];
+    let b = strict_pod(&proxy.url(), "cut-strict", strict).await;
+    let mut writer = raw_set::RawSession::open(&b.url()).await;
+    assert!(writer.set(&set("/locks/door", 1)).await.is_ok());
+
+    proxy.cut();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let asked = std::time::Instant::now();
+    assert_eq!(writer.set(&set("/locks/door", 2)).await, Err(501));
+    assert!(
+        asked.elapsed() < Duration::from_millis(500),
+        "the refusal took {:?}",
+        asked.elapsed()
+    );
+    assert!(writer.set(&set("/room/light", 1)).await.is_ok());
+
+    proxy.heal();
+    let deadline = std::time::Instant::now() + WAIT;
+    while writer.set(&set("/locks/door", 3)).await.is_err() {
+        assert!(std::time::Instant::now() < deadline, "still refused");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    writer.close().await;
 }

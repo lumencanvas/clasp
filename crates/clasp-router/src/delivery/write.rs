@@ -69,6 +69,29 @@ impl Deliverer {
         Ok(applied)
     }
 
+    /// Apply a SET the param buckets decided for `writer` (see
+    /// [`RouterState::apply_decided`]) and deliver `frame`, the SET as
+    /// stored, to this pod's subscribers, in order with every other write
+    /// to its address.
+    #[cfg(feature = "nats")]
+    pub(crate) fn write_decided(
+        &self,
+        set: &SetMessage,
+        frame: &Bytes,
+        writer: &SessionId,
+        origin: &str,
+    ) {
+        let state = self.policy.state();
+        let _order = state.write_order(&set.address);
+        if !state.apply_decided(set, writer, origin) {
+            return;
+        }
+        let subscribers = self
+            .subscriptions
+            .find_subscribers(&set.address, Some(SignalType::Param));
+        self.fanout(&Message::Set(set.clone()), frame, &subscribers, None);
+    }
+
     /// Deliver a SET that is already applied; the encoded SET.
     fn deliver_applied(&self, message: Message, exclude: Option<&SessionId>) -> Option<Bytes> {
         let Message::Set(set) = &message else {
