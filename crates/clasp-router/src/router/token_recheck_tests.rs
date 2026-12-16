@@ -9,11 +9,7 @@ use std::sync::atomic::Ordering;
 async fn recheck(router: &Router, strikes: &mut std::collections::HashMap<SessionId, u32>) {
     revalidate_session_tokens(
         router.token_validator.as_ref().unwrap(),
-        &router.sessions,
-        &router.subscriptions,
-        &router.bus_interest,
-        &router.p2p_capabilities,
-        &router.presence,
+        router.holdings(),
         strikes,
     )
     .await;

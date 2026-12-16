@@ -51,6 +51,7 @@ pub(super) async fn applied(
     session: &crate::session::Session,
     ctx: &HandlerContext<'_>,
 ) {
+    session.locks.note(set);
     crate::write_path::after_param_write(
         set,
         frame,

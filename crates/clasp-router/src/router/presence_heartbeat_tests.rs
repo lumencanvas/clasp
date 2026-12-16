@@ -71,15 +71,16 @@ async fn failed_heartbeat_still_removes_an_entry_it_recreated_for_a_closed_sessi
     let bus = crate::bus_interest::BusInterest::new(Arc::new(clasp_bus::LocalSignalBus));
     let mut failing = false;
 
-    presence_heartbeat_pass(
-        &presence,
-        &sessions,
-        &SubscriptionManager::new(),
-        &bus,
-        &P2PCapabilities::new(),
-        &mut failing,
-    )
-    .await;
+    let state = RouterState::new();
+    let holdings = SessionHoldings {
+        sessions: &sessions,
+        subscriptions: &SubscriptionManager::new(),
+        bus_interest: &bus,
+        p2p_capabilities: &P2PCapabilities::new(),
+        presence: &presence,
+        state: &state,
+    };
+    presence_heartbeat_pass(holdings, &mut failing).await;
 
     assert!(failing, "the failed heartbeat is reported");
     assert_eq!(

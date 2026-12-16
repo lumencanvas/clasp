@@ -32,15 +32,39 @@ async fn populate(router: &Router, peer: &Peer) {
 }
 
 async fn sweep(router: &Router, timeout: Duration) -> usize {
-    evict_idle_sessions(
-        timeout,
-        &router.sessions,
-        &router.subscriptions,
-        &router.bus_interest,
-        &router.p2p_capabilities,
-        &router.presence,
-    )
-    .await
+    evict_idle_sessions(timeout, router.holdings()).await
+}
+
+/// A session the idle sweep evicts gives up its param locks, as one that
+/// disconnects does: the sweep takes it out of the map before the teardown.
+#[tokio::test]
+async fn idle_sweep_releases_a_sessions_locks() {
+    let router = Router::default();
+    let peer = Peer::connect(&router).await;
+    peer.send(Message::Set(clasp_core::SetMessage {
+        address: "/fixture/1".to_string(),
+        value: clasp_core::Value::Int(1),
+        revision: None,
+        lock: true,
+        unlock: false,
+        ttl: None,
+    }))
+    .await;
+    let locked = || {
+        router
+            .state
+            .get_state("/fixture/1")
+            .is_some_and(|p| p.lock_holder.is_some())
+    };
+    assert!(eventually(locked).await, "locked");
+
+    assert_eq!(sweep(&router, Duration::ZERO).await, 0, "probed first");
+    assert_eq!(sweep(&router, Duration::ZERO).await, 1);
+    assert!(!locked(), "the evicted session still holds its lock");
+    assert_eq!(
+        router.state.get("/fixture/1"),
+        Some(clasp_core::Value::Int(1))
+    );
 }
 
 /// The idle sweep must release everything the disconnect path releases,
@@ -270,16 +294,7 @@ async fn session_active_again_after_the_scan_is_kept() {
     // The client speaks after it was listed and before it is removed.
     session.touch();
 
-    let evicted = evict_if_still_idle(
-        &listed[0],
-        Duration::ZERO,
-        &router.sessions,
-        &router.subscriptions,
-        &router.bus_interest,
-        &router.p2p_capabilities,
-        &router.presence,
-    )
-    .await;
+    let evicted = evict_if_still_idle(&listed[0], Duration::ZERO, router.holdings()).await;
     assert!(!evicted, "a session that became active was evicted");
     assert_eq!(router.sessions.len(), 1);
     assert_eq!(router.subscriptions.len(), 1);

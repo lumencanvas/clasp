@@ -17,7 +17,7 @@ use dashmap::DashMap;
 use parking_lot::RwLock;
 use tracing::{debug, error, info, warn};
 
-use super::{connection_slots, send_close_error, teardown_session};
+use super::{connection_slots, send_close_error, SessionHoldings};
 use crate::delivery::{Deliverer, Outbox};
 use crate::event_log::EventLog;
 use crate::gesture::GestureRegistry;
@@ -154,15 +154,15 @@ impl Connection {
 
         // Cleanup session. A no-op if the idle sweep got here first.
         info!("Removing session {}", conn_session.id);
-        Box::pin(teardown_session(
-            &conn_session.id,
-            &self.sessions,
-            &self.subscriptions,
-            &self.bus_interest,
-            &self.p2p_capabilities,
-            &self.presence,
-        ))
-        .await;
+        let holdings = SessionHoldings {
+            sessions: &self.sessions,
+            subscriptions: &self.subscriptions,
+            bus_interest: &self.bus_interest,
+            p2p_capabilities: &self.p2p_capabilities,
+            presence: &self.presence,
+            state: &self.state,
+        };
+        Box::pin(holdings.teardown(&conn_session.id)).await;
         #[cfg(feature = "metrics")]
         metrics::gauge!("clasp_sessions_active").decrement(1.0);
     }

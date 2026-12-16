@@ -76,7 +76,7 @@ use background::{BackgroundTaskGuard, BackgroundTasks, BusInbound};
 pub use config::QuicServerConfig;
 pub use config::{MultiProtocolConfig, RouterConfig, RouterConfigBuilder, TransportConfig};
 pub use hooks::{SignalTransform, WriteValidator};
-use teardown::{close_evicted, release_presence, send_close_error, teardown_session};
+use teardown::{close_evicted, send_close_error, SessionHoldings};
 pub use token_recheck::DEFAULT_TOKEN_RECHECK_INTERVAL;
 
 /// Clasp router

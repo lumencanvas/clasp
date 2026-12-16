@@ -243,6 +243,12 @@ impl RouterState {
         self.params.cleanup_stale(ttl)
     }
 
+    /// Release the lock `holder` holds on `address`, leaving the param as
+    /// it is. Returns whether it held one.
+    pub fn release_lock(&self, address: &str, holder: &str) -> bool {
+        self.params.release_lock(address, holder)
+    }
+
     /// Run all cleanup operations using configured TTLs
     /// Returns (params_removed, signals_removed)
     pub fn cleanup_stale(&self) -> (usize, usize) {

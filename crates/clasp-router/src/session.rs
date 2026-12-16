@@ -141,6 +141,8 @@ pub struct Session {
     pub(crate) throttle: crate::throttle::SessionThrottle,
     /// Its bundles waiting for their timestamps.
     pub(crate) scheduled: crate::scheduled::ScheduledBundles,
+    /// The param locks it holds, released when it ends.
+    pub(crate) locks: locks::HeldLocks,
     /// Whether this session is a federation peer: it asked with the HELLO
     /// feature "federation" and, when authenticated, holds a `federation:`
     /// or `admin:` scope
@@ -228,6 +230,7 @@ impl Session {
             acks,
             throttle: Default::default(),
             scheduled: Default::default(),
+            locks: Default::default(),
             #[cfg(feature = "federation")]
             federation_peer: is_federation_peer,
             #[cfg(feature = "federation")]
@@ -627,6 +630,8 @@ pub(crate) async fn sleep_until_token_expiry(expires_at: Option<SystemTime>) {
         None => std::future::pending().await,
     }
 }
+
+mod locks;
 
 #[cfg(test)]
 mod tests {

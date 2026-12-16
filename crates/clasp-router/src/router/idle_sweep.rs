@@ -7,10 +7,8 @@ use std::time::Duration;
 use dashmap::DashMap;
 use tracing::{debug, info};
 
-use super::{close_evicted, release_presence, teardown_session, P2PCapabilities};
-use crate::presence::SessionPresence;
+use super::{close_evicted, SessionHoldings};
 use crate::session::{Session, SessionId};
-use crate::subscription::SubscriptionManager;
 
 /// One pass of the idle sweep over every session that has been idle for
 /// longer than `timeout`. Returns how many sessions were evicted.
@@ -28,27 +26,10 @@ use crate::subscription::SubscriptionManager;
 /// its connection is closed. Closing matters. Without it the connection task
 /// keeps running with a session the router no longer routes to: the client
 /// stays connected but silently receives nothing, with no cue to reconnect.
-pub(super) async fn evict_idle_sessions(
-    timeout: Duration,
-    sessions: &DashMap<SessionId, Arc<Session>>,
-    subscriptions: &SubscriptionManager,
-    bus_interest: &crate::bus_interest::BusInterest,
-    p2p_capabilities: &P2PCapabilities,
-    presence: &SessionPresence,
-) -> usize {
+pub(super) async fn evict_idle_sessions(timeout: Duration, holdings: SessionHoldings<'_>) -> usize {
     let mut evicted = 0;
-    for session_id in idle_sessions(timeout, sessions) {
-        if evict_if_still_idle(
-            &session_id,
-            timeout,
-            sessions,
-            subscriptions,
-            bus_interest,
-            p2p_capabilities,
-            presence,
-        )
-        .await
-        {
+    for session_id in idle_sessions(timeout, holdings.sessions) {
+        if evict_if_still_idle(&session_id, timeout, holdings).await {
             evicted += 1;
         }
     }
@@ -74,19 +55,16 @@ pub(super) fn idle_sessions(
 pub(super) async fn evict_if_still_idle(
     session_id: &SessionId,
     timeout: Duration,
-    sessions: &DashMap<SessionId, Arc<Session>>,
-    subscriptions: &SubscriptionManager,
-    bus_interest: &crate::bus_interest::BusInterest,
-    p2p_capabilities: &P2PCapabilities,
-    presence: &SessionPresence,
+    holdings: SessionHoldings<'_>,
 ) -> bool {
     // Re-check under the map lock: the session may have become active since
     // the scan, in which case it stays.
-    let removed = sessions.remove_if(session_id, |_, session| {
+    let removed = holdings.sessions.remove_if(session_id, |_, session| {
         session.idle_duration() > timeout && session.idle_probe_unanswered()
     });
     let Some((_, session)) = removed else {
-        let idle = sessions
+        let idle = holdings
+            .sessions
             .get(session_id)
             .map(|entry| Arc::clone(entry.value()))
             .filter(|session| session.idle_duration() > timeout);
@@ -101,17 +79,7 @@ pub(super) async fn evict_if_still_idle(
         session_id,
         session.idle_duration()
     );
-    teardown_session(
-        session_id,
-        sessions,
-        subscriptions,
-        bus_interest,
-        p2p_capabilities,
-        presence,
-    )
-    .await;
-    // The session left the map above, so the shared teardown did not see it.
-    release_presence(&session, presence).await;
+    holdings.teardown_removed(&session).await;
 
     // An idle session is often one whose peer is no longer there, so the
     // close does not wait for the peer.

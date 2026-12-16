@@ -374,11 +374,7 @@ impl Router {
 
     /// Start background task to clean up timed-out sessions
     pub(super) fn start_session_cleanup_task(&self) {
-        let sessions = Arc::clone(&self.sessions);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let bus_interest = Arc::clone(&self.bus_interest);
-        let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
-        let presence = Arc::clone(&self.presence);
+        let holdings = self.shared_holdings();
         let running = Arc::clone(&self.running);
         let timeout_secs = self.config.session_timeout;
         let alive = BackgroundTaskGuard::new(&self.background);
@@ -402,15 +398,7 @@ impl Router {
                     break;
                 }
 
-                evict_idle_sessions(
-                    timeout,
-                    &sessions,
-                    &subscriptions,
-                    &bus_interest,
-                    &p2p_capabilities,
-                    &presence,
-                )
-                .await;
+                evict_idle_sessions(timeout, holdings.get()).await;
             }
 
             debug!("Session cleanup task stopped");

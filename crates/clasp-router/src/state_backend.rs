@@ -76,6 +76,15 @@ pub trait StateBackend: Send + Sync {
     /// Remove params past the given TTL, returning the number removed.
     fn cleanup_stale(&self, ttl: Duration) -> usize;
 
+    /// Release the lock `holder` holds on `address`, if it holds one,
+    /// leaving the param as it is: for a holder that is gone. Returns
+    /// whether it did. A backend that cannot returns false, and the lock
+    /// then lasts until the param expires.
+    fn release_lock(&self, address: &str, holder: &str) -> bool {
+        let _ = (address, holder);
+        false
+    }
+
     /// Number of parameters held.
     fn len(&self) -> usize;
 
@@ -209,6 +218,10 @@ impl StateBackend for InMemoryStateBackend {
             .sum()
     }
 
+    fn release_lock(&self, address: &str, holder: &str) -> bool {
+        self.shard(address).write().release_lock(address, holder)
+    }
+
     fn len(&self) -> usize {
         self.shards.iter().map(|s| s.read().len()).sum()
     }
@@ -323,6 +336,14 @@ impl StateBackend for ParamBackend {
             Self::InMemory(b) => b.cleanup_stale(ttl),
             #[cfg(feature = "defra-state")]
             Self::Defra(b) => b.cleanup_stale(ttl),
+        }
+    }
+
+    fn release_lock(&self, address: &str, holder: &str) -> bool {
+        match self {
+            Self::InMemory(b) => b.release_lock(address, holder),
+            #[cfg(feature = "defra-state")]
+            Self::Defra(b) => b.release_lock(address, holder),
         }
     }
 

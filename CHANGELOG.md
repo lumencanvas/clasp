@@ -78,6 +78,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Fixed
 
+- A param lock ends when its session does (disconnect, timeout, eviction). Before, it lasted until the param expired, and the client's next session could not unlock it.
 - Journal recovery restores the newest value of each param (only the first write since the last snapshot came back).
 - Large snapshots are split by size (frames past the payload limit were dropped silently).
 - Subscription callbacks are not called again for values the client already has; a throwing JS callback no longer stops other subscriptions.

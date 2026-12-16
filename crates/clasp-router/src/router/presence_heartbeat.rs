@@ -12,11 +12,7 @@ impl Router {
     /// heartbeat is logged once per failure streak and retried on the next
     /// tick; the task only ends with the router.
     pub(super) fn start_presence_heartbeat_task(&self) {
-        let sessions = Arc::clone(&self.sessions);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let bus_interest = Arc::clone(&self.bus_interest);
-        let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
-        let presence = Arc::clone(&self.presence);
+        let holdings = self.shared_holdings();
         let running = Arc::clone(&self.running);
         let period = self.presence_heartbeat;
         let alive = BackgroundTaskGuard::new(&self.background);
@@ -47,14 +43,7 @@ impl Router {
                 tokio::select! {
                     biased;
                     _ = shutdown_rx.changed() => break,
-                    _ = presence_heartbeat_pass(
-                        &presence,
-                        &sessions,
-                        &subscriptions,
-                        &bus_interest,
-                        &p2p_capabilities,
-                        &mut failing,
-                    ) => {}
+                    _ = presence_heartbeat_pass(holdings.get(), &mut failing) => {}
                 }
             }
 
@@ -68,14 +57,13 @@ impl Router {
 ///
 /// `failing` carries the failure streak across passes so an unreachable store
 /// produces one warning, not one per tick.
-pub(super) async fn presence_heartbeat_pass(
-    presence: &SessionPresence,
-    sessions: &DashMap<SessionId, Arc<Session>>,
-    subscriptions: &SubscriptionManager,
-    bus_interest: &crate::bus_interest::BusInterest,
-    p2p_capabilities: &P2PCapabilities,
-    failing: &mut bool,
-) {
+pub(super) async fn presence_heartbeat_pass(holdings: SessionHoldings<'_>, failing: &mut bool) {
+    let SessionHoldings {
+        presence,
+        sessions,
+        bus_interest,
+        ..
+    } = holdings;
     // The mailbox is subscribed at serve time. If that failed, keep trying
     // here so the pod becomes reachable once the bus recovers. With the
     // mailbox in place this is one uncontended lock.
@@ -118,15 +106,7 @@ pub(super) async fn presence_heartbeat_pass(
     };
 
     for session_id in &lost {
-        evict_lost_session(
-            session_id,
-            sessions,
-            subscriptions,
-            bus_interest,
-            p2p_capabilities,
-            presence,
-        )
-        .await;
+        evict_lost_session(session_id, holdings).await;
     }
 
     // A session that ended after the snapshot was taken unregistered itself,
@@ -149,32 +129,20 @@ pub(super) async fn presence_heartbeat_pass(
 /// the other pod now, so it is not unregistered.
 pub(super) async fn evict_lost_session(
     session_id: &SessionId,
-    sessions: &DashMap<SessionId, Arc<Session>>,
-    subscriptions: &SubscriptionManager,
-    bus_interest: &crate::bus_interest::BusInterest,
-    p2p_capabilities: &P2PCapabilities,
-    presence: &SessionPresence,
+    holdings: SessionHoldings<'_>,
 ) -> bool {
-    let Some((_, session)) = sessions.remove(session_id) else {
+    let Some((_, session)) = holdings.sessions.remove(session_id) else {
         // Already gone: it disconnected while the heartbeat was in flight.
         return false;
     };
     warn!(
         "Session {} is registered to another pod; evicting it from pod {}",
         session_id,
-        presence.pod_id()
+        holdings.presence.pod_id()
     );
     // Not ours to remove any more.
     session.take_presence_tracked();
-    teardown_session(
-        session_id,
-        sessions,
-        subscriptions,
-        bus_interest,
-        p2p_capabilities,
-        presence,
-    )
-    .await;
+    holdings.teardown_removed(&session).await;
     close_evicted(
         &session,
         501,

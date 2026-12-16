@@ -14,14 +14,14 @@
 
 #[path = "param_kv/cluster.rs"]
 mod cluster;
+#[path = "support/raw_set.rs"]
+mod raw_set;
 
-use clasp_core::{codec, HelloMessage, Message, SetMessage, Value};
+use clasp_core::{Message, SetMessage, Value};
 use clasp_router::{Router, RouterStateConfig};
 use clasp_test_utils::{wait_for, TestRouter, ValueCollector};
-use clasp_transport::{
-    Transport, TransportEvent, TransportReceiver, TransportSender, WebSocketTransport,
-};
 use cluster::{client, Cluster, WAIT};
+use raw_set::raw_set;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -62,44 +62,6 @@ fn conditional_set(address: &str, value: i64, revision: u64) -> Message {
         unlock: false,
         ttl: None,
     })
-}
-
-/// Send `set` on a bare connection, since the client has no SET with an
-/// expected revision: `Ok` when it is acknowledged, the error code when it
-/// is refused.
-async fn raw_set(pod: &TestRouter, set: &Message) -> Result<(), u16> {
-    let (sender, mut receiver) = WebSocketTransport::connect(&pod.url())
-        .await
-        .expect("connect");
-    let hello = Message::Hello(HelloMessage {
-        version: 2,
-        name: "raw".to_string(),
-        features: vec![],
-        capabilities: None,
-        token: None,
-    });
-    sender.send(codec::encode(&hello).unwrap()).await.unwrap();
-    let answer = tokio::time::timeout(WAIT, async {
-        loop {
-            let data = match receiver.recv().await {
-                Some(TransportEvent::Data(data)) => data,
-                Some(_) => continue,
-                None => panic!("connection closed"),
-            };
-            match codec::decode(&data) {
-                Ok((Message::Welcome(_), _)) => {
-                    sender.send(codec::encode(set).unwrap()).await.unwrap();
-                }
-                Ok((Message::Ack(_), _)) => break Ok(()),
-                Ok((Message::Error(e), _)) => break Err(e.code),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("no answer to the SET");
-    let _ = sender.close().await;
-    answer
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -233,7 +195,7 @@ async fn a_conditional_set_on_an_unwatched_param_is_checked_against_the_buckets(
 
     let stale = conditional_set(&z, 3, first);
     assert_eq!(
-        raw_set(&a, &stale).await,
+        raw_set(&a.url(), &stale).await,
         Err(400),
         "a SET at an old revision"
     );
@@ -255,7 +217,11 @@ async fn a_conditional_set_on_an_unwatched_param_is_checked_against_the_buckets(
     assert!(refused, "a bundled SET at an old revision was taken");
 
     let current = conditional_set(&z, 6, revision_on_b());
-    assert_eq!(raw_set(&a, &current).await, Ok(()), "the current revision");
+    assert_eq!(
+        raw_set(&a.url(), &current).await,
+        Ok(()),
+        "the current revision"
+    );
     assert!(cluster.stored(&z, Value::Int(6)).await);
     cluster.remove().await;
 }

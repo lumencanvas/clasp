@@ -11,11 +11,7 @@ impl Router {
     /// `token_recheck` period and closes the sessions whose token no longer
     /// holds. See [`with_token_recheck`](Self::with_token_recheck).
     pub(super) fn start_token_recheck_task(&self, validator: Arc<dyn TokenValidator>) {
-        let sessions = Arc::clone(&self.sessions);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let bus_interest = Arc::clone(&self.bus_interest);
-        let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
-        let presence = Arc::clone(&self.presence);
+        let holdings = self.shared_holdings();
         let running = Arc::clone(&self.running);
         // A period too long for the timer is as good as never.
         let period = self.token_recheck.min(Duration::from_secs(365 * 24 * 3600));
@@ -40,16 +36,7 @@ impl Router {
                     break;
                 }
 
-                revalidate_session_tokens(
-                    &validator,
-                    &sessions,
-                    &subscriptions,
-                    &bus_interest,
-                    &p2p_capabilities,
-                    &presence,
-                    &mut strikes,
-                )
-                .await;
+                revalidate_session_tokens(&validator, holdings.get(), &mut strikes).await;
             }
 
             debug!("Token recheck task stopped");
@@ -110,14 +97,11 @@ pub(super) const TOKEN_INVALID_STRIKES: u32 = 2;
 /// sweep does it, so nothing is routed to them once the pass returns.
 pub(super) async fn revalidate_session_tokens(
     validator: &Arc<dyn TokenValidator>,
-    sessions: &DashMap<SessionId, Arc<Session>>,
-    subscriptions: &SubscriptionManager,
-    bus_interest: &crate::bus_interest::BusInterest,
-    p2p_capabilities: &P2PCapabilities,
-    presence: &SessionPresence,
+    holdings: SessionHoldings<'_>,
     strikes: &mut std::collections::HashMap<SessionId, u32>,
 ) {
-    let held: Vec<Arc<Session>> = sessions
+    let held: Vec<Arc<Session>> = holdings
+        .sessions
         .iter()
         .filter(|entry| entry.value().token.is_some())
         .map(|entry| Arc::clone(entry.value()))
@@ -181,17 +165,7 @@ pub(super) async fn revalidate_session_tokens(
         metrics::counter!("clasp_token_recheck_closed_total", "code" => code.to_string())
             .increment(1);
         // Already gone (closed by the client meanwhile): nothing to do.
-        if teardown_session(
-            &session.id,
-            sessions,
-            subscriptions,
-            bus_interest,
-            p2p_capabilities,
-            presence,
-        )
-        .await
-        .is_some()
-        {
+        if holdings.teardown(&session.id).await.is_some() {
             close_evicted(&session, code, message).await;
         }
     }
