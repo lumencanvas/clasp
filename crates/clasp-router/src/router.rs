@@ -686,7 +686,15 @@ mod bus_inbound_tests;
 mod background_task_tests;
 
 #[cfg(test)]
+mod peer_harness;
+#[cfg(test)]
+mod resume_tests;
+#[cfg(test)]
+mod scope_tests;
+#[cfg(test)]
 mod session_lifecycle_tests;
+#[cfg(test)]
+mod token_recheck_tests;
 
 #[cfg(all(test, feature = "journal"))]
 mod replay_tests;

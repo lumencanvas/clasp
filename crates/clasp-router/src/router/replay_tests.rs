@@ -1,7 +1,7 @@
 //! REPLAY sends only entries the pattern matches and the session may read,
 //! whatever the journal returns.
 
-use super::session_lifecycle_tests::{authenticated_router, eventually, Peer, TOKEN_A};
+use super::peer_harness::{authenticated_router, eventually, Peer, TOKEN_A};
 use super::*;
 use clasp_journal::{JournalEntry, ParamSnapshot};
 

@@ -1,7 +1,7 @@
 //! A SNAPSHOT of any size reaches the subscriber whole, in frames the codec
 //! can encode (at most `MAX_PAYLOAD_SIZE` bytes each).
 
-use super::session_lifecycle_tests::{eventually, Peer};
+use super::peer_harness::{eventually, Peer};
 use super::*;
 use crate::state::RouterStateConfig;
 use clasp_core::{SubscribeMessage, Value};

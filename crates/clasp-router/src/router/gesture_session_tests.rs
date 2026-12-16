@@ -1,6 +1,6 @@
 //! A closed session's gestures leave the registry.
 
-use super::session_lifecycle_tests::{eventually, Peer};
+use super::peer_harness::{eventually, Peer};
 use super::*;
 use clasp_core::{GesturePhase, PublishMessage};
 
