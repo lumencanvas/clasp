@@ -90,8 +90,10 @@ pub struct MqttServerAdapter {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl MqttServerAdapter {
-    /// Create a new MQTT server adapter
-    pub fn new(
+    /// Create a new MQTT server adapter over the router's own maps. Only
+    /// the router builds one (see `Router::serve_all`): it sets the
+    /// delivery path, with its snapshot filter, before serving.
+    pub(crate) fn new(
         config: MqttServerConfig,
         sessions: Arc<DashMap<SessionId, Arc<Session>>>,
         subscriptions: Arc<SubscriptionManager>,

@@ -328,7 +328,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         let in_memory = config.journal.is_none();
         let defra = config.journal_backend == "defra" && !in_memory;
         if let Some(keep) = config.journal_retention.keep(in_memory).filter(|_| !defra) {
-            crate::journal_retention::spawn(router.shared_state().2, keep);
+            crate::journal_retention::spawn(router.shared_state(), keep);
         }
     }
 
@@ -845,7 +845,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
     .await?;
 
     // Get shared state refs for persistence, rules, and federation tasks
-    let (_, _, state_arc) = router.shared_state();
+    let state_arc = router.shared_state();
 
     // Spawn interval rule timer tasks
     #[cfg(feature = "rules")]

@@ -159,8 +159,10 @@ pub struct OscServerAdapter {
 }
 
 impl OscServerAdapter {
-    /// Create a new OSC server adapter
-    pub fn new(
+    /// Create a new OSC server adapter over the router's own maps. Only
+    /// the router builds one (see `Router::serve_all`): it sets the
+    /// delivery path, with its snapshot filter, before serving.
+    pub(crate) fn new(
         config: OscServerConfig,
         sessions: Arc<DashMap<SessionId, Arc<Session>>>,
         subscriptions: Arc<SubscriptionManager>,

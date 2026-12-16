@@ -1712,20 +1712,10 @@ impl Router {
         Ok(())
     }
 
-    /// Get shared state references for use by adapters
-    #[allow(clippy::type_complexity)]
-    pub fn shared_state(
-        &self,
-    ) -> (
-        Arc<DashMap<SessionId, Arc<Session>>>,
-        Arc<SubscriptionManager>,
-        Arc<RouterState>,
-    ) {
-        (
-            Arc::clone(&self.sessions),
-            Arc::clone(&self.subscriptions),
-            Arc::clone(&self.state),
-        )
+    /// The router's state, shared: for tasks that outlive a borrow of the
+    /// router, such as persistence and retention.
+    pub fn shared_state(&self) -> Arc<RouterState> {
+        Arc::clone(&self.state)
     }
 
     /// The router's delivery path: every frame to a session goes through
