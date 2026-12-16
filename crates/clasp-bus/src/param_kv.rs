@@ -110,7 +110,8 @@ pub struct ParamKv {
 impl ParamKv {
     /// Open the buckets, making those that do not exist yet with
     /// `config`. An existing bucket keeps its settings, so `config` applies
-    /// only to new ones (see [`buckets::open`]).
+    /// only to new ones; one that cannot hold per-key TTLs is updated to,
+    /// and one with other replicas is logged.
     pub async fn open(client: async_nats::Client, config: ParamKvConfig) -> BusResult<Self> {
         let context = jetstream::new(client);
         let mut stores = Vec::with_capacity(KV_BUCKETS);

@@ -2,7 +2,7 @@
 //!
 //! Implements [`SignalBus`] over NATS core (at-most-once, interest-only
 //! delivery, the right fit for ephemeral real-time fanout). Each published
-//! signal is wrapped in a [`BusEnvelope`] tagged with the originating pod id:
+//! signal is wrapped in an envelope tagged with the originating pod id:
 //! a pod is subscribed to the same subjects it publishes to, so NATS echoes
 //! its own signals back, and the inbound path drops envelopes whose origin is
 //! this pod (local fanout already delivered them). This is the subject-interest
