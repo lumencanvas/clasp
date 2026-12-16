@@ -560,3 +560,24 @@ fn closed_sessions_lose_their_gestures() {
     assert_eq!(registry.session_count("closed"), 0);
     assert_eq!(registry.session_count("open"), 1);
 }
+
+#[test]
+fn each_flush_sends_the_latest_move_of_a_moving_gesture() {
+    // The router flushes once an interval. A gesture that keeps moving gets
+    // its latest move sent at every flush, not only once it pauses (it was
+    // a debounce: a 240 Hz pen sent nothing until it stopped).
+    let registry = GestureRegistry::default();
+    registry.process("s", &make_gesture("/touch", 1, GesturePhase::Start));
+    for tick in 0..5i64 {
+        for step in 0..4 {
+            let position = Value::Int(tick * 4 + step);
+            let moved = make_gesture_with_payload("/touch", 1, GesturePhase::Move, position);
+            registry.process("s", &moved);
+        }
+        let flushed = registry.flush_stale();
+        assert_eq!(flushed.len(), 1, "tick {tick}");
+        assert_eq!(flushed[0].1.payload, Some(Value::Int(tick * 4 + 3)));
+    }
+    // Nothing new since the last flush.
+    assert!(registry.flush_stale().is_empty());
+}

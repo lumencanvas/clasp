@@ -36,3 +36,21 @@ async fn a_closed_sessions_gestures_are_dropped() {
         "the gesture outlived its session"
     );
 }
+
+#[test]
+fn a_zero_interval_turns_coalescing_off() {
+    // No flush task runs at a zero interval, so a registry would hold each
+    // move until the gesture ended.
+    let router = Router::new(RouterConfig {
+        gesture_coalescing: true,
+        gesture_coalesce_interval_ms: 0,
+        ..RouterConfig::default()
+    });
+    assert!(router.gesture_registry.is_none());
+    let router = Router::new(RouterConfig {
+        gesture_coalescing: true,
+        gesture_coalesce_interval_ms: 16,
+        ..RouterConfig::default()
+    });
+    assert!(router.gesture_registry.is_some());
+}

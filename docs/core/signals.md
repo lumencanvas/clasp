@@ -16,7 +16,7 @@ CLASP uses 5 signal types instead of generic messages. Each type has distinct se
 | Event | One-shot trigger | No | Confirm (1) | Button press |
 | Stream | Continuous data | No | Fire (0) | Motion capture |
 | Gesture | Phased input | Phase only | Fire (0) | Touch/pen |
-| Timeline | Keyframe automation | Full | Commit (2) | Lighting cue |
+| Timeline | Keyframe automation | No | Commit (2) | Lighting cue |
 
 ## Param
 
@@ -195,7 +195,7 @@ client.gesture('/touch/finger/1', { id: finger1Id, phase: 'end', x: 100, y: 200 
 client.gesture('/touch/finger/2', { id: finger2Id, phase: 'end', x: 320, y: 200 });
 ```
 
-**Coalescing**: When gesture `move` events arrive faster than the network can deliver them (e.g., a 240Hz pen tablet), the router coalesces rapid updates. Only the most recent position is forwarded to subscribers, reducing bandwidth while preserving responsiveness. In testing, 240Hz input is typically reduced to ~24 delivered updates per second: a 90% bandwidth reduction with no perceptible latency increase.
+**Coalescing**: The router forwards a gesture's `move`s at most once every `gesture_coalesce_interval_ms` (16 ms by default, about 60 a second), sending the latest position each time, so a 240 Hz pen tablet reaches subscribers at about 60 Hz and a 60 Hz one nearly in full. A move waits at most one interval. `start` goes out at once, and `end` or `cancel` goes out at once after the last pending move, so subscribers always see where the gesture ended. A 0 interval turns coalescing off.
 
 A gesture belongs to the client that started it: another client sending the same address and gesture `id` has a gesture of its own. A client may have 64 gestures in progress at once, and the router 16,384 in all; past that, new gestures are not coalesced and their moves are forwarded as they arrive. A client does not receive its own coalesced moves back, and its gestures end when it disconnects.
 

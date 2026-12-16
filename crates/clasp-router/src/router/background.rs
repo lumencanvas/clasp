@@ -319,7 +319,7 @@ impl Router {
         let bus_interest = Arc::clone(&self.bus_interest);
         let running = Arc::clone(&self.running);
         let sessions = Arc::clone(&self.sessions);
-        let flush_interval = Duration::from_millis(self.config.gesture_coalesce_interval_ms);
+        let flush_interval = registry.flush_interval();
         let alive = BackgroundTaskGuard::new(&self.background);
 
         let mut shutdown_rx = self.shutdown.subscribe();

@@ -150,13 +150,16 @@ pub struct Router {
 impl Router {
     /// Create a new router with the given configuration
     pub fn new(config: RouterConfig) -> Self {
-        let gesture_registry = if config.gesture_coalescing {
-            Some(Arc::new(GestureRegistry::new(Duration::from_millis(
-                config.gesture_coalesce_interval_ms,
-            ))))
-        } else {
-            None
-        };
+        // At a zero interval no flush task runs, so there is nothing to
+        // coalesce with: moves are forwarded as they come.
+        let gesture_registry =
+            if config.gesture_coalescing && config.gesture_coalesce_interval_ms > 0 {
+                Some(Arc::new(GestureRegistry::new(Duration::from_millis(
+                    config.gesture_coalesce_interval_ms,
+                ))))
+            } else {
+                None
+            };
 
         let state = Arc::new(RouterState::with_config(config.state_config.clone()));
 

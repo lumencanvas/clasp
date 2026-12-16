@@ -68,8 +68,6 @@ struct BufferedGesture {
     pending_move: Option<PublishMessage>,
     /// When this gesture started
     started_at: Instant,
-    /// When the last Move was buffered
-    last_move_at: Option<Instant>,
 }
 
 impl BufferedGesture {
@@ -77,7 +75,6 @@ impl BufferedGesture {
         Self {
             pending_move: None,
             started_at: Instant::now(),
-            last_move_at: None,
         }
     }
 }
@@ -99,7 +96,7 @@ pub struct GestureRegistry {
     gestures: DashMap<GestureKey, BufferedGesture>,
     /// Gestures each session has in progress
     per_session: DashMap<SessionId, usize>,
-    /// How long to buffer moves before flushing
+    /// How often [`flush_stale`](Self::flush_stale) is to be called
     flush_interval: Duration,
 }
 
@@ -148,7 +145,6 @@ impl GestureRegistry {
                 // Buffer the move, replacing any previous
                 if let Some(mut entry) = self.gestures.get_mut(&key) {
                     entry.pending_move = Some(msg.clone());
-                    entry.last_move_at = Some(Instant::now());
                     GestureResult::Buffered
                 } else {
                     // Not registered (late join, or past a limit): forward
@@ -215,23 +211,23 @@ impl GestureRegistry {
         }
     }
 
-    /// Flush all gestures that have pending moves older than the flush
-    /// interval. Returns each move with the session that sent it.
-    pub fn flush_stale(&self) -> Vec<(SessionId, PublishMessage)> {
-        let now = Instant::now();
-        let mut to_forward = Vec::new();
+    /// The interval to call [`flush_stale`](Self::flush_stale) at.
+    pub fn flush_interval(&self) -> Duration {
+        self.flush_interval
+    }
 
+    /// Take each gesture's pending move: the latest one since the last
+    /// flush. Called once every [`flush_interval`](Self::flush_interval), it
+    /// sends a moving gesture's position at most once an interval, and a
+    /// move waits at most one interval. Returns each move with the session
+    /// that sent it.
+    pub fn flush_stale(&self) -> Vec<(SessionId, PublishMessage)> {
+        let mut to_forward = Vec::new();
         for mut entry in self.gestures.iter_mut() {
-            if let Some(last_move) = entry.last_move_at {
-                if now.duration_since(last_move) >= self.flush_interval {
-                    if let Some(pending) = entry.pending_move.take() {
-                        to_forward.push((entry.key().session.clone(), pending));
-                    }
-                    entry.last_move_at = None;
-                }
+            if let Some(pending) = entry.pending_move.take() {
+                to_forward.push((entry.key().session.clone(), pending));
             }
         }
-
         to_forward
     }
 
