@@ -14,125 +14,17 @@
 
 #![cfg(feature = "nats")]
 
-use clasp_bus::{async_nats, KvValue, NatsSignalBus, ParamKv, ParamKvConfig};
-use clasp_client::Clasp;
+#[path = "param_kv/cluster.rs"]
+mod cluster;
+
+use clasp_bus::KvValue;
 use clasp_core::state::StateStoreConfig;
 use clasp_core::{codec, Message, SetMessage, Ttl, Value};
-use clasp_router::{Router, RouterConfig, RouterStateConfig};
-use clasp_test_utils::{wait_for, TestRouter, ValueCollector};
-use std::sync::atomic::{AtomicU32, Ordering};
+use clasp_router::RouterStateConfig;
+use clasp_test_utils::{TestRouter, ValueCollector};
+use cluster::{client, Cluster, WAIT};
 use std::sync::Arc;
 use std::time::Duration;
-
-const WAIT: Duration = Duration::from_secs(10);
-
-fn nats_url() -> String {
-    std::env::var("TEST_NATS_URL").unwrap_or_else(|_| "nats://localhost:4222".to_string())
-}
-
-/// Buckets, a namespace and pod ids of its own per test.
-struct Cluster {
-    tag: String,
-    kv: Arc<ParamKv>,
-}
-
-impl Cluster {
-    async fn new() -> Self {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let tag = format!(
-            "{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::SeqCst)
-        );
-        let client = async_nats::connect(nats_url()).await.expect("NATS");
-        let kv = ParamKv::open(
-            client,
-            ParamKvConfig {
-                prefix: format!("clasp-params-rt-{tag}"),
-                memory: true,
-                ..Default::default()
-            },
-        )
-        .await
-        .expect("buckets");
-        Self {
-            tag,
-            kv: Arc::new(kv),
-        }
-    }
-
-    /// An address in this test's namespace.
-    fn addr(&self, rest: &str) -> String {
-        format!("/kv{}/{rest}", self.tag.replace('-', "_"))
-    }
-
-    async fn pod(&self, name: &str) -> TestRouter {
-        self.pod_with(name, RouterStateConfig::default()).await
-    }
-
-    async fn pod_with(&self, name: &str, state_config: RouterStateConfig) -> TestRouter {
-        TestRouter::start_with_shared_router(self.router(name, state_config).await).await
-    }
-
-    async fn router(&self, name: &str, state_config: RouterStateConfig) -> Arc<Router> {
-        let name = format!("{name}-{}", self.tag);
-        let (bus, inbound) = NatsSignalBus::connect(&nats_url(), &name)
-            .await
-            .expect("NATS bus");
-        Arc::new(
-            Router::new(RouterConfig {
-                rate_limit_burst: 0,
-                rate_limiting_enabled: false,
-                state_config,
-                ..Default::default()
-            })
-            .with_pod_id(&name)
-            .with_signal_bus(Arc::new(bus), inbound)
-            .with_bus_state_sync(false)
-            .with_param_kv(Arc::clone(&self.kv)),
-        )
-    }
-
-    /// Wait until the buckets hold `value` for `address`.
-    async fn stored(&self, address: &str, value: Value) -> bool {
-        wait_for(
-            || async {
-                let Ok(Some(stored)) = self.kv.get(address).await else {
-                    return false;
-                };
-                matches!(
-                    clasp_core::codec::decode(&stored.frame),
-                    Ok((clasp_core::Message::Set(set), _)) if set.value == value
-                )
-            },
-            Duration::from_millis(20),
-            WAIT,
-        )
-        .await
-    }
-
-    /// Wait until the buckets hold nothing for `address`.
-    async fn expired(&self, address: &str) -> bool {
-        wait_for(
-            || async { matches!(self.kv.get(address).await, Ok(None)) },
-            Duration::from_millis(100),
-            WAIT,
-        )
-        .await
-    }
-
-    async fn remove(self) {
-        let client = async_nats::connect(nats_url()).await.unwrap();
-        let context = async_nats::jetstream::new(client);
-        for name in self.kv.bucket_names() {
-            let _ = context.delete_key_value(name).await;
-        }
-    }
-}
-
-async fn client(pod: &TestRouter) -> Clasp {
-    pod.connect_client().await.expect("client")
-}
 
 /// A value set where no other pod had interest reaches a client that
 /// subscribes on another pod later, from the buckets.
