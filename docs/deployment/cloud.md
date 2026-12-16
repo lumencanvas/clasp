@@ -79,7 +79,7 @@ ExecStart=/usr/local/bin/clasp-relay \
   --cors-origin https://app.yourdomain.com \
   --admin-token /etc/clasp/admin.token \
   --journal /var/lib/clasp/journal.db \
-  --persist /var/lib/clasp/state.db \
+  --persist /var/lib/clasp/state.json \
   --persist-interval 30 \
   --param-ttl 3600 \
   --max-sessions 500

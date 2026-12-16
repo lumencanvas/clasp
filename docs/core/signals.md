@@ -223,7 +223,7 @@ subscriber.onGesture('/touch/**', (gesture) => {
 
 ## Timeline
 
-A timeline carries keyframe automation data: a sequence of timed values with easing curves. Timelines use Commit QoS (exactly-once, ordered) because they represent precise automation that must not be duplicated or reordered.
+A timeline carries keyframe automation data: a sequence of timed values with easing curves. Timelines use Commit QoS (exactly-once, ordered) because they represent precise automation that must not be duplicated or reordered. A subscriber too slow to keep up still loses its oldest queued timelines, as with streams (see [Backpressure](../deployment/scaling.md#backpressure-and-limits)).
 
 Timelines are immutable once published. To modify automation, publish a new timeline to the same address.
 

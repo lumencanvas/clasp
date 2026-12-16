@@ -31,7 +31,7 @@ Before going to production, verify each item on this checklist. Not everything i
 
 ## Persistence
 
-- [ ] State snapshots enabled: `--persist ./state.db`
+- [ ] State snapshots enabled: `--persist ./state.json`
 - [ ] Snapshot interval configured: `--persist-interval 30`
 - [ ] Persistent storage survives container/server restarts (Docker volume, cloud disk)
 - [ ] Optional: journal for full event log: `--journal ./journal.db`
@@ -105,7 +105,7 @@ clasp-relay \
   --admin-token ./secrets/admin.token \
   --token-ttl 86400 \
   --journal ./data/journal.db \
-  --persist ./data/state.db \
+  --persist ./data/state.json \
   --persist-interval 30 \
   --app-config ./config/app.json \
   --param-ttl 3600 \
@@ -123,7 +123,7 @@ RUST_LOG=info LOG_FORMAT=json clasp-relay \
   --cors-origin https://app.yourdomain.com \
   --admin-token ./secrets/admin.token \
   --journal ./data/journal.db \
-  --persist ./data/state.db \
+  --persist ./data/state.json \
   --persist-interval 30 \
   --app-config ./config/app.json \
   --param-ttl 3600 \

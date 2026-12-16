@@ -19,7 +19,7 @@ function validatePort(port: number, label: string): void {
  *   .port(7330)
  *   .authPort(7350)
  *   .corsOrigin('https://app.example.com')
- *   .persist('./state.db')
+ *   .persist('./state.json')
  *   .appConfig({ scopes: ['read:/**'] })
  *
  * relay.toCommand()         // CLI command string

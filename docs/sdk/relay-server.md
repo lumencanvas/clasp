@@ -45,7 +45,7 @@ const relay = await createRelay({
   authPort: 7350,
   healthPort: 7360,
   name: 'Production Relay',
-  persist: './state.db',
+  persist: './state.json',
   verbose: true,
   maxSessions: 100,
   drainTimeout: 30,
@@ -63,7 +63,7 @@ const relay = await createRelay(r => r
   .healthPort(7360)
   .name('My Relay')
   .corsOrigin('https://app.example.com')
-  .persist('./state.db', { interval: 30 })
+  .persist('./state.json', { interval: 30 })
   .tls('./cert.pem', './key.pem')
   .verbose()
 )

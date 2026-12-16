@@ -38,7 +38,7 @@ services:
     command: >
       --auth-port 7350
         --app-config /etc/clasp/chat.json
-        --persist /data/state.db
+        --persist /data/state.json
         --cors-origin http://localhost:5173
     volumes:
       - relay-data:/data

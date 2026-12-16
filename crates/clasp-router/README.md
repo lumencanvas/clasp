@@ -160,8 +160,9 @@ let osc_config = OscServerConfig {
 | `security_mode` | SecurityMode | Open | Authentication mode |
 | `max_subscriptions_per_session` | usize | 1000 | Not read by the router. The subscription limit is fixed at 1000 per session; past it a SUBSCRIBE gets ERROR 429 |
 | `gesture_coalescing` | bool | true | Enable gesture move coalescing |
-| `gesture_coalesce_interval_ms` | u64 | 16 | Coalesce interval (16ms = 60fps) |
+| `gesture_coalesce_interval_ms` | u64 | 16 | Coalesce interval: each flush sends the latest move of each moving gesture (16 ms is about 60 a second; 0 turns coalescing off) |
 | `max_messages_per_second` | u32 | 1000 | Rate limit per client (0 = unlimited) |
+| `rate_limit_burst` | u32 | 0 | Operations a client may send at once above the rate (0 = twice the rate) |
 | `rate_limiting_enabled` | bool | true | Enable rate limiting |
 | `state_config` | RouterStateConfig | Default (1h TTL) | State store configuration |
 

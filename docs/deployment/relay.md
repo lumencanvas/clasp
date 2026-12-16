@@ -133,7 +133,7 @@ clasp-relay \
   --cors-origin https://app.example.com \
   --admin-token ./secrets/admin.token \
   --journal ./data/journal.db \
-  --persist ./data/state.db
+  --persist ./data/state.json
 ```
 
 **Full production setup:**
@@ -144,7 +144,7 @@ clasp-relay \
   --cors-origin https://app.example.com \
   --admin-token ./secrets/admin.token \
   --journal ./data/journal.db \
-  --persist ./data/state.db --persist-interval 30 \
+  --persist ./data/state.json --persist-interval 30 \
   --app-config ./config/app.json \
   --mqtt-port 8883 --cert ./certs/cert.pem --key ./certs/key.pem \
   --param-ttl 3600 \

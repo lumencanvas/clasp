@@ -59,7 +59,7 @@ docker run \
   -v clasp-data:/data \
   clasp-relay \
     --journal /data/journal.db \
-    --persist /data/state.db
+    --persist /data/state.json
 ```
 
 **With TLS:**
@@ -111,7 +111,7 @@ docker run \
     --auth-port 7350 \
     --auth-db /data/relay-auth.db \
     --journal /data/journal.db \
-    --persist /data/state.db \
+    --persist /data/state.json \
     --app-config /config/app.json \
     --cert /certs/cert.pem \
     --key /certs/key.pem
@@ -151,7 +151,7 @@ services:
         --admin-token /secrets/admin.token
         --cors-origin https://app.yourdomain.com
         --journal /data/journal.db
-        --persist /data/state.db
+        --persist /data/state.json
         --persist-interval 30
         --app-config /config/app.json
         --param-ttl 3600

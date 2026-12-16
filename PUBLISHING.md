@@ -35,8 +35,9 @@ cargo publish --workspace --dry-run   # packages and verifies all 26 crates
 cargo publish --workspace
 ```
 
-`clasp-e2e`, `clasp-router-server` (tools/clasp-router) and `clasp-service`
-have `publish = false` and are skipped. CLASP crates appear in each other's
+`clasp-e2e`, `clasp-examples` (examples/rust), `clasp-router-server`
+(tools/clasp-router) and `clasp-service` have `publish = false` and are
+skipped. CLASP crates appear in each other's
 `[dev-dependencies]` by path only, so cargo leaves them out of the published
 crates; with `workspace = true` there, clasp-core and clasp-router would need
 each other first and the publish stops.
@@ -188,7 +189,7 @@ See `deploy/marketplace/digitalocean/README.md` for the full submission process.
 ## GitHub Release
 
 ```bash
-git tag v4.4.0
+git tag v5.0.0
 git push --tags
 ```
 
