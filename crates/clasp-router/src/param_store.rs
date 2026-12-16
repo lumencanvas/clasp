@@ -342,7 +342,10 @@ impl ParamStore {
                         ticks += 1;
                         if sweep_every.is_some_and(|every| ticks >= every) {
                             ticks = 0;
-                            self.sweep();
+                            // A sweep looks at every param, tens of
+                            // milliseconds for 100k: not on an async worker.
+                            let store = Arc::clone(&self);
+                            let _ = tokio::task::spawn_blocking(move || store.sweep()).await;
                         }
                     }
                 }
