@@ -46,6 +46,22 @@ impl SubjectSet {
     }
 }
 
+/// Whether the one subscription subject `subscription` covers the literal
+/// `subject`, as [`SubjectSet::covers`] would for a set holding only it.
+pub fn subject_covers(subscription: &str, subject: &str) -> bool {
+    let mut tokens = subject.split('.');
+    for pattern in subscription.split('.') {
+        match (pattern, tokens.next()) {
+            (">", next) => return next.is_some(),
+            (_, None) => return false,
+            ("*", Some(_)) => {}
+            (literal, Some(token)) if literal == token => {}
+            _ => return false,
+        }
+    }
+    tokens.next().is_none()
+}
+
 fn covers(node: &Node, tokens: &[&str]) -> bool {
     let Some((token, rest)) = tokens.split_first() else {
         return node.end;
@@ -66,7 +82,7 @@ fn covers(node: &Node, tokens: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::SubjectSet;
+    use super::{subject_covers, SubjectSet};
 
     fn set(subjects: &[&str]) -> SubjectSet {
         let mut set = SubjectSet::new();
@@ -113,5 +129,29 @@ mod tests {
     #[test]
     fn an_empty_set_covers_nothing() {
         assert!(!SubjectSet::new().covers("clasp.a"));
+    }
+
+    #[test]
+    fn one_subject_covers_as_a_set_of_it_does() {
+        let subjects = ["clasp.a.b", "clasp.*.b", "clasp.a.>", "clasp.>", ">"];
+        let published = [
+            "clasp",
+            "clasp.a",
+            "clasp.a.b",
+            "clasp.x.b",
+            "clasp.a.b.c",
+            "clasp.b.c",
+            "other.a",
+        ];
+        for subscription in subjects {
+            let one = set(&[subscription]);
+            for subject in published {
+                assert_eq!(
+                    subject_covers(subscription, subject),
+                    one.covers(subject),
+                    "{subscription} on {subject}"
+                );
+            }
+        }
     }
 }

@@ -18,7 +18,7 @@
 //!   run at once, so clients subscribing in a loop cannot flood NATS.
 //! - Read-through: a GET reads the address from the buckets first, so a pod
 //!   with no interest in an address still answers its newest value. So does
-//!   a conditional SET on a param this pod does not hold (see
+//!   a conditional SET on a param no subject this pod holds covers (see
 //!   [`crate::write_path::read_for_condition`]).
 //! - Interest-scoped cache: a pod keeps in memory only the params under the
 //!   bus subjects it holds, and those written or read lately; it drops the

@@ -105,23 +105,28 @@ pub(crate) fn transformed<'a>(
     }
 }
 
-/// Before a conditional SET (one with a `revision`) on a param this pod
-/// does not hold, read the param in from the cluster's buckets, if there
-/// are any, so the revision is checked against their value. Without it the
-/// SET would pass as the first write of a new param. A pod holds none when
-/// it never had interest in the address, or when the interest-scoped cache
-/// dropped it (see [`crate::param_store`]). A param this pod holds is
-/// checked as held, and one under no subject here may be older than the
-/// buckets': a strict check needs a compare-and-set on the bucket entry.
+/// Before a conditional SET (one with a `revision`), read the param in from
+/// the cluster's buckets, if there are any, when this pod's copy may be
+/// older than theirs: it holds none, or holds one that no bus subject of its
+/// own covers, so other pods' writes to it never reached it. Without the
+/// read the SET would be checked against that copy, or pass as the first
+/// write of a new param. A pod holds none when it never had interest in the
+/// address, or when the interest-scoped cache dropped it (see
+/// [`crate::param_store`]). A copy under a held subject is checked as held:
+/// the bus brings it other pods' writes sooner than the buckets do. Two pods
+/// can still both pass the same revision; a strict check needs a
+/// compare-and-set on the bucket entry.
 pub(crate) async fn read_for_condition(
     set: &SetMessage,
     state: &crate::state::RouterState,
     bus: &BusInterest,
 ) {
     #[cfg(feature = "nats")]
-    if set.revision.is_some() && state.get_state(&set.address).is_none() {
+    if set.revision.is_some() {
         if let Some(store) = bus.param_store() {
-            store.read_through(&set.address).await;
+            if state.get_state(&set.address).is_none() || !bus.holds(&set.address) {
+                store.read_through(&set.address).await;
+            }
         }
     }
     #[cfg(not(feature = "nats"))]

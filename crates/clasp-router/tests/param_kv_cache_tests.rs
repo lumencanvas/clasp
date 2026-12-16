@@ -15,9 +15,12 @@
 #[path = "param_kv/cluster.rs"]
 mod cluster;
 
-use clasp_core::{Message, SetMessage, Value};
+use clasp_core::{codec, HelloMessage, Message, SetMessage, Value};
 use clasp_router::{Router, RouterStateConfig};
 use clasp_test_utils::{wait_for, TestRouter, ValueCollector};
+use clasp_transport::{
+    Transport, TransportEvent, TransportReceiver, TransportSender, WebSocketTransport,
+};
 use cluster::{client, Cluster, WAIT};
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,6 +62,44 @@ fn conditional_set(address: &str, value: i64, revision: u64) -> Message {
         unlock: false,
         ttl: None,
     })
+}
+
+/// Send `set` on a bare connection, since the client has no SET with an
+/// expected revision: `Ok` when it is acknowledged, the error code when it
+/// is refused.
+async fn raw_set(pod: &TestRouter, set: &Message) -> Result<(), u16> {
+    let (sender, mut receiver) = WebSocketTransport::connect(&pod.url())
+        .await
+        .expect("connect");
+    let hello = Message::Hello(HelloMessage {
+        version: 2,
+        name: "raw".to_string(),
+        features: vec![],
+        capabilities: None,
+        token: None,
+    });
+    sender.send(codec::encode(&hello).unwrap()).await.unwrap();
+    let answer = tokio::time::timeout(WAIT, async {
+        loop {
+            let data = match receiver.recv().await {
+                Some(TransportEvent::Data(data)) => data,
+                Some(_) => continue,
+                None => panic!("connection closed"),
+            };
+            match codec::decode(&data) {
+                Ok((Message::Welcome(_), _)) => {
+                    sender.send(codec::encode(set).unwrap()).await.unwrap();
+                }
+                Ok((Message::Ack(_), _)) => break Ok(()),
+                Ok((Message::Error(e), _)) => break Err(e.code),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("no answer to the SET");
+    let _ = sender.close().await;
+    answer
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -165,5 +206,56 @@ async fn a_conditional_set_on_a_dropped_param_is_checked_against_the_buckets() {
         "the current revision"
     );
     assert!(on_a.last_error().is_none());
+    cluster.remove().await;
+}
+
+/// A conditional SET on a param the pod holds but no subject of its own
+/// covers is checked against the buckets: other pods' writes to it never
+/// reach this pod, so its copy may be old.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a NATS server with JetStream; set TEST_NATS_URL"]
+async fn a_conditional_set_on_an_unwatched_param_is_checked_against_the_buckets() {
+    let cluster = Cluster::new().await;
+    // No sweep: pod A keeps its own copy however old it gets.
+    let (a, router_a) = pod(&cluster, "pod-a", None).await;
+    let (b, router_b) = pod(&cluster, "pod-b", None).await;
+    let z = cluster.addr("z");
+    let revision_on_b = || router_b.state().get_state(&z).unwrap().revision;
+
+    let on_a = client(&a).await;
+    on_a.set(&z, 1).await.unwrap();
+    assert!(cluster.stored(&z, Value::Int(1)).await);
+    let first = router_a.state().get_state(&z).unwrap().revision;
+    let on_b = client(&b).await;
+    on_b.set(&z, 2).await.unwrap();
+    assert!(cluster.stored(&z, Value::Int(2)).await);
+    assert_eq!(router_a.state().get(&z), Some(Value::Int(1)), "pod A heard");
+
+    let stale = conditional_set(&z, 3, first);
+    assert_eq!(
+        raw_set(&a, &stale).await,
+        Err(400),
+        "a SET at an old revision"
+    );
+    assert_eq!(router_a.state().get(&z), Some(Value::Int(2)));
+
+    // Again with a bundle, past the value pod A now holds.
+    let second = revision_on_b();
+    on_b.set(&z, 4).await.unwrap();
+    assert!(cluster.stored(&z, Value::Int(4)).await);
+    on_a.bundle(vec![conditional_set(&z, 5, second)])
+        .await
+        .unwrap();
+    let refused = wait_for(
+        || async { on_a.last_error().is_some_and(|e| e.code == 400) },
+        Duration::from_millis(20),
+        WAIT,
+    )
+    .await;
+    assert!(refused, "a bundled SET at an old revision was taken");
+
+    let current = conditional_set(&z, 6, revision_on_b());
+    assert_eq!(raw_set(&a, &current).await, Ok(()), "the current revision");
+    assert!(cluster.stored(&z, Value::Int(6)).await);
     cluster.remove().await;
 }

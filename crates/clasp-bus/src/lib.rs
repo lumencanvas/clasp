@@ -57,4 +57,4 @@ pub use subject::{
     decode_segment, encode_segment, publish_subject, subject_pattern, subscribe_interest,
     SubjectInterest, DEFAULT_SUBJECT_ROOT,
 };
-pub use subject_set::SubjectSet;
+pub use subject_set::{subject_covers, SubjectSet};

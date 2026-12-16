@@ -167,6 +167,21 @@ impl BusInterest {
         held
     }
 
+    /// Whether a bus subject this pod holds covers `address`, so a SET to it
+    /// on another pod reaches this one.
+    #[cfg(feature = "nats")]
+    pub(crate) fn holds(&self, address: &str) -> bool {
+        let Ok(parsed) = Address::parse(address) else {
+            return false;
+        };
+        let subject = publish_subject(&self.root, &parsed);
+        let interest = self.interest.lock();
+        interest
+            .counts
+            .keys()
+            .any(|held| clasp_bus::subject_covers(held, &subject))
+    }
+
     /// The bus connection's health and how many bus subjects this pod
     /// holds, or `None` for the in-process bus.
     #[cfg(any(feature = "metrics", test))]

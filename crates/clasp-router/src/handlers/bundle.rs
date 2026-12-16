@@ -84,6 +84,16 @@ async fn apply(
         Err(refusal) => return Some(MessageResult::Send(*refusal)),
     };
 
+    // Conditional SETs read the buckets where this pod's copy may be old,
+    // all at once and before any SET applies, so the bundle applies without
+    // waiting on NATS between its SETs. A transform changes only the value.
+    futures::future::join_all(
+        validated_sets
+            .iter()
+            .map(|set| crate::write_path::read_for_condition(set, ctx.state, ctx.bus_interest)),
+    )
+    .await;
+
     // Apply all validated changes atomically
     let mut applied_revisions: Vec<(String, u64)> = Vec::new();
 
@@ -91,7 +101,6 @@ async fn apply(
         // Signal transforms, as for a SET on its own.
         let transformed = crate::write_path::transformed(ctx.transforms.as_ref(), set);
         let set: &SetMessage = &transformed;
-        crate::write_path::read_for_condition(set, ctx.state, ctx.bus_interest).await;
         match ctx.deliverer.write_param(set, &session.id, None) {
             Ok((revision, frame)) => {
                 applied_revisions.push((set.address.clone(), revision));

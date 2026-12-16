@@ -16,7 +16,7 @@
 //!   so the buckets hold what is dropped.
 //!
 //! A GET reads the buckets first in any case, and a conditional SET on a
-//! param this pod does not hold reads it in first (see
+//! param no subject here covers reads it in first (see
 //! [`crate::write_path::read_for_condition`]). What changes is what the
 //! rest of the pod sees in memory: a rule condition on an address no
 //! subscriber here watches, a full WELCOME snapshot, and the snapshot a new
