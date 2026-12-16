@@ -132,6 +132,7 @@ async fn a_value_flushed_just_after_the_first_scan_still_arrives() {
         revision,
         origin: format!("pod-a-{}", cluster.tag),
         frame,
+        lock: None,
     };
     cluster.kv.put_if_newer(&x, &value, None).await.unwrap();
 

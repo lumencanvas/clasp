@@ -21,7 +21,7 @@ use crate::subject::publish_subject;
 /// How many buckets the params are spread over.
 pub const KV_BUCKETS: usize = 16;
 
-/// The format version of an encoded [`KvValue`].
+/// The format of an encoded [`KvValue`] without a lock.
 ///
 /// A pod writes over a value it cannot decode (see
 /// [`ParamKv::put_if_newer`](super::ParamKv::put_if_newer)), so during a
@@ -30,6 +30,10 @@ pub const KV_BUCKETS: usize = 16;
 /// as its first fields, and old readers must be taught to compare those
 /// before any pod writes the new version.
 const VALUE_VERSION: u8 = 1;
+
+/// The format of an encoded [`KvValue`] with a lock: format 1 with the lock
+/// after the origin. Only strict writes store a lock.
+const LOCKED_VALUE_VERSION: u8 = 2;
 
 /// The KV key of a concrete address, or `None` for an address that does not
 /// parse.
@@ -86,6 +90,18 @@ pub struct KvValue {
     pub origin: String,
     /// The encoded SET frame, carrying the address, value, revision and TTL.
     pub frame: Bytes,
+    /// The lock a strict write took on it, if any. Not part of the order.
+    pub lock: Option<KvLock>,
+}
+
+/// A lock on a param, as a strict write stores it: held until `until_ms`
+/// unless the holder renews or releases it first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KvLock {
+    /// The session holding it.
+    pub holder: String,
+    /// When the lease runs out, in milliseconds since the Unix epoch.
+    pub until_ms: u64,
 }
 
 impl KvValue {
@@ -95,38 +111,63 @@ impl KvValue {
         (self.revision, self.origin.as_str()) > (other.revision, other.origin.as_str())
     }
 
-    /// `[version u8 = 1][revision u64 BE][origin_len u16 BE][origin][frame]`.
-    /// `None` if the origin is longer than `u16::MAX` bytes.
+    /// `[version u8 = 1][revision u64 BE][origin_len u16 BE][origin][frame]`
+    /// without a lock; with one, version 2 and
+    /// `[holder_len u16 BE][holder][until_ms u64 BE]` before the frame.
+    /// `None` if the origin or holder is longer than `u16::MAX` bytes.
     pub fn encode(&self) -> Option<Bytes> {
         let origin_len = u16::try_from(self.origin.len()).ok()?;
-        let mut out = BytesMut::with_capacity(1 + 8 + 2 + self.origin.len() + self.frame.len());
-        out.put_u8(VALUE_VERSION);
+        let lock_len = self.lock.as_ref().map_or(0, |l| 2 + l.holder.len() + 8);
+        let mut out =
+            BytesMut::with_capacity(1 + 8 + 2 + self.origin.len() + lock_len + self.frame.len());
+        out.put_u8(match self.lock {
+            Some(_) => LOCKED_VALUE_VERSION,
+            None => VALUE_VERSION,
+        });
         out.put_u64(self.revision);
         out.put_u16(origin_len);
         out.put_slice(self.origin.as_bytes());
+        if let Some(lock) = &self.lock {
+            out.put_u16(u16::try_from(lock.holder.len()).ok()?);
+            out.put_slice(lock.holder.as_bytes());
+            out.put_u64(lock.until_ms);
+        }
         out.put_slice(&self.frame);
         Some(out.freeze())
     }
 
     /// Reverse [`encode`](Self::encode). `None` for another version, a short
-    /// buffer or an origin that is not UTF-8.
+    /// buffer or an origin or holder that is not UTF-8.
     pub fn decode(bytes: &Bytes) -> Option<Self> {
-        if bytes.len() < 11 || bytes[0] != VALUE_VERSION {
-            return None;
-        }
-        let revision = u64::from_be_bytes(bytes[1..9].try_into().ok()?);
-        let origin_len = usize::from(u16::from_be_bytes(bytes[9..11].try_into().ok()?));
-        let origin_end = 11usize.checked_add(origin_len)?;
-        if bytes.len() < origin_end {
-            return None;
-        }
-        let origin = std::str::from_utf8(&bytes[11..origin_end])
-            .ok()?
-            .to_string();
+        let locked = match bytes.first() {
+            Some(&VALUE_VERSION) => false,
+            Some(&LOCKED_VALUE_VERSION) => true,
+            _ => return None,
+        };
+        let revision = u64::from_be_bytes(bytes.get(1..9)?.try_into().ok()?);
+        let (origin, mut at) = text(bytes, 9)?;
+        let lock = if locked {
+            let (holder, end) = text(bytes, at)?;
+            let until_ms = u64::from_be_bytes(bytes.get(end..end + 8)?.try_into().ok()?);
+            at = end + 8;
+            Some(KvLock { holder, until_ms })
+        } else {
+            None
+        };
         Some(Self {
             revision,
             origin,
-            frame: bytes.slice(origin_end..),
+            frame: bytes.slice(at..),
+            lock,
         })
     }
+}
+
+/// The UTF-8 text at `at`, after its `u16` big-endian length, and where it
+/// ends.
+fn text(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+    let len = usize::from(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
+    let end = (at + 2).checked_add(len)?;
+    let text = std::str::from_utf8(bytes.get(at + 2..end)?).ok()?;
+    Some((text.to_string(), end))
 }

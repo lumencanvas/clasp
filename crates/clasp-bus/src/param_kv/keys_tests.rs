@@ -86,6 +86,7 @@ fn values_roundtrip_and_order_by_revision_then_origin() {
         revision: 1_700_000_000_000_000,
         origin: "pod-a".into(),
         frame: Bytes::from_static(&[0x21, 1, 2, 3]),
+        lock: None,
     };
     let encoded = value.encode().unwrap();
     assert_eq!(KvValue::decode(&encoded), Some(value.clone()));
@@ -110,11 +111,12 @@ fn malformed_values_do_not_decode() {
         revision: 7,
         origin: "p".into(),
         frame: Bytes::from_static(b"f"),
+        lock: None,
     }
     .encode()
     .unwrap();
     let mut other_version = good.to_vec();
-    other_version[0] = 2;
+    other_version[0] = 3;
     let mut long_origin = good.to_vec();
     long_origin[9..11].copy_from_slice(&500u16.to_be_bytes());
     for bad in [
@@ -124,5 +126,41 @@ fn malformed_values_do_not_decode() {
         Bytes::from(long_origin),
     ] {
         assert_eq!(KvValue::decode(&bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn a_locked_value_roundtrips_and_an_unlocked_one_keeps_format_1() {
+    let unlocked = KvValue {
+        revision: 9,
+        origin: "pod-a".into(),
+        frame: Bytes::from_static(b"frame"),
+        lock: None,
+    };
+    let encoded = unlocked.encode().unwrap();
+    assert_eq!(encoded[0], 1, "format 1 without a lock");
+
+    let locked = KvValue {
+        lock: Some(KvLock {
+            holder: "session.pod".into(),
+            until_ms: 1_700_000_000_000,
+        }),
+        ..unlocked.clone()
+    };
+    let encoded = locked.encode().unwrap();
+    assert_eq!(encoded[0], 2, "format 2 with one");
+    assert_eq!(
+        &encoded[1..16],
+        &unlocked.encode().unwrap()[1..16],
+        "the revision and origin where format 1 has them"
+    );
+    assert_eq!(KvValue::decode(&encoded), Some(locked.clone()));
+    assert!(
+        !locked.is_newer_than(&unlocked),
+        "the lock is not part of the order"
+    );
+
+    for cut in [12, 14, 20] {
+        assert_eq!(KvValue::decode(&encoded.slice(..cut)), None, "cut at {cut}");
     }
 }

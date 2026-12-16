@@ -72,6 +72,7 @@ fn value(revision: u64, origin: &str, frame: &'static [u8]) -> KvValue {
         revision,
         origin: origin.to_string(),
         frame: Bytes::from_static(frame),
+        lock: None,
     }
 }
 
@@ -125,6 +126,7 @@ async fn racing_writers_leave_the_highest_revision() {
                     revision,
                     origin: format!("pod-{writer}"),
                     frame: Bytes::from(revision.to_be_bytes().to_vec()),
+                    lock: None,
                 };
                 // A lost race is an error only after several in a row.
                 let _ = kv.put_if_newer("/race/x", &v, None).await;
@@ -158,6 +160,7 @@ async fn a_scan_returns_what_a_held_subject_covers() {
             revision,
             origin: "pod".into(),
             frame: Bytes::from(address.as_bytes().to_vec()),
+            lock: None,
         };
         t.kv.put_if_newer(address, &v, None).await.unwrap();
     }
@@ -306,5 +309,49 @@ async fn a_bucket_without_ttls_gets_them() {
         )
         .await
         .expect("a write with a TTL");
+    t.remove().await;
+}
+
+/// The compare-and-set a strict write is made of: an entry's sequence, and
+/// a write that lands only while the entry is still at it.
+#[tokio::test]
+#[ignore = "needs a NATS server with JetStream"]
+async fn a_put_at_lands_only_on_the_sequence_it_read() {
+    let t = TestKv::open().await;
+    let none = t.kv.entry("/room/cas").await.unwrap();
+    assert_eq!(none.value, None);
+    assert_eq!(none.sequence, 0);
+
+    let first = value(1, "pod-a", b"one");
+    assert!(t.kv.put_at("/room/cas", &first, 0, None).await.unwrap());
+    let read = t.kv.entry("/room/cas").await.unwrap();
+    assert_eq!(read.value, Some(first.clone()));
+    assert!(read.sequence > 0);
+
+    // A second writer that read before the first wrote loses.
+    let late = value(2, "pod-b", b"two");
+    assert!(!t.kv.put_at("/room/cas", &late, 0, None).await.unwrap());
+
+    let locked = KvValue {
+        lock: Some(KvLock {
+            holder: "s.pod-a".into(),
+            until_ms: 42,
+        }),
+        ..value(2, "pod-a", b"two")
+    };
+    assert!(t
+        .kv
+        .put_at("/room/cas", &locked, read.sequence, None)
+        .await
+        .unwrap());
+    assert!(!t
+        .kv
+        .put_at("/room/cas", &late, read.sequence, None)
+        .await
+        .unwrap());
+    let now = t.kv.entry("/room/cas").await.unwrap();
+    assert_eq!(now.value, Some(locked.clone()));
+    assert!(now.sequence > read.sequence);
+    assert_eq!(t.kv.get("/room/cas").await.unwrap(), Some(locked));
     t.remove().await;
 }

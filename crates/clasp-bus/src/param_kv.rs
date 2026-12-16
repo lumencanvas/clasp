@@ -36,7 +36,7 @@ use crate::bus::{BusError, BusResult};
 
 mod buckets;
 pub mod keys;
-pub use keys::{bucket_of, buckets_for, kv_filter, kv_key, KvValue, KV_BUCKETS};
+pub use keys::{bucket_of, buckets_for, kv_filter, kv_key, KvLock, KvValue, KV_BUCKETS};
 
 /// The default bucket name prefix: buckets `clasp-params-00` to `-15`.
 pub const DEFAULT_KV_PREFIX: &str = "clasp-params";
@@ -101,6 +101,17 @@ pub enum PutOutcome {
     Newer(KvValue),
 }
 
+/// What a bucket holds for an address, for a compare-and-set
+/// ([`ParamKv::put_at`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KvEntry {
+    /// The value, if there is one this version reads.
+    pub value: Option<KvValue>,
+    /// The entry's sequence in its bucket: 0 if there has never been one. A
+    /// delete or TTL marker has a sequence and no value.
+    pub sequence: u64,
+}
+
 /// The param buckets of a cluster.
 pub struct ParamKv {
     context: jetstream::Context,
@@ -154,24 +165,18 @@ impl ParamKv {
             .encode()
             .ok_or_else(|| BusError::Publish(format!("param origin too long for {address}")))?;
         for _ in 0..CAS_ATTEMPTS {
-            let expected = match store
-                .entry(key.as_str())
-                .await
-                .map_err(|e| BusError::Publish(format!("param read {key}: {e}")))?
-            {
-                Some(entry) if entry.operation == Operation::Put => {
-                    match KvValue::decode(&entry.value) {
-                        Some(stored) if stored == *value => return Ok(PutOutcome::Stored),
-                        Some(stored) if !value.is_newer_than(&stored) => {
-                            return Ok(PutOutcome::Newer(stored))
-                        }
-                        // Older, or not a value this version can read.
-                        _ => entry.revision,
-                    }
-                }
-                // A delete or TTL marker: write over it.
-                Some(entry) => entry.revision,
-                None => 0,
+            let expected = match Self::entry_at(store, &key).await? {
+                KvEntry {
+                    value: Some(stored),
+                    ..
+                } if stored == *value => return Ok(PutOutcome::Stored),
+                KvEntry {
+                    value: Some(stored),
+                    ..
+                } if !value.is_newer_than(&stored) => return Ok(PutOutcome::Newer(stored)),
+                // Older, not a value this version can read, a delete or TTL
+                // marker, or nothing: write over it.
+                KvEntry { sequence, .. } => sequence,
             };
             match self
                 .write(store, &key, encoded.clone(), expected, ttl)
@@ -187,6 +192,58 @@ impl ParamKv {
         Err(BusError::Publish(format!(
             "param write {key} lost {CAS_ATTEMPTS} races in a row"
         )))
+    }
+
+    /// The entry for `address`, to write over with [`put_at`](Self::put_at).
+    pub async fn entry(&self, address: &str) -> BusResult<KvEntry> {
+        let key = kv_key(address)
+            .ok_or_else(|| BusError::Subscribe(format!("no param key for {address}")))?;
+        Self::entry_at(self.store_of(&key), &key).await
+    }
+
+    /// Store `value` for `address` if its entry is still at `expected`
+    /// (see [`entry`](Self::entry)): true if it was stored, false if another
+    /// write came first. `ttl`, if any, is the key's time to live from this
+    /// write.
+    pub async fn put_at(
+        &self,
+        address: &str,
+        value: &KvValue,
+        expected: u64,
+        ttl: Option<Duration>,
+    ) -> BusResult<bool> {
+        let key = kv_key(address)
+            .ok_or_else(|| BusError::Publish(format!("no param key for {address}")))?;
+        let encoded = value
+            .encode()
+            .ok_or_else(|| BusError::Publish(format!("param origin too long for {address}")))?;
+        match self
+            .write(self.store_of(&key), &key, encoded, expected, ttl)
+            .await
+        {
+            Ok(()) => Ok(true),
+            Err(Some(())) => Ok(false),
+            Err(None) => Err(BusError::Publish(format!("param write {key} failed"))),
+        }
+    }
+
+    async fn entry_at(store: &kv::Store, key: &str) -> BusResult<KvEntry> {
+        let entry = store
+            .entry(key)
+            .await
+            .map_err(|e| BusError::Subscribe(format!("param read {key}: {e}")))?;
+        Ok(match entry {
+            Some(entry) => KvEntry {
+                value: (entry.operation == Operation::Put)
+                    .then(|| KvValue::decode(&entry.value))
+                    .flatten(),
+                sequence: entry.revision,
+            },
+            None => KvEntry {
+                value: None,
+                sequence: 0,
+            },
+        })
     }
 
     /// The value stored for `address`, if any.

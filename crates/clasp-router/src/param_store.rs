@@ -201,6 +201,7 @@ impl ParamStore {
             revision,
             origin: self.pod_id.clone(),
             frame: frame.clone(),
+            lock: None,
         };
         let mut pending = self.pending.lock();
         match pending.get(&set.address) {
