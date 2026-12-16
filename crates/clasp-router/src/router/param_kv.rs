@@ -1,0 +1,49 @@
+//! Serving with the cluster's param buckets (feature `nats`).
+
+use std::sync::Arc;
+
+use tracing::{info, warn};
+
+use super::{BackgroundTaskGuard, Router};
+use crate::param_store::ParamStore;
+
+impl Router {
+    /// Keep this cluster's params in NATS JetStream key-value buckets (see
+    /// [`clasp_bus::ParamKv`]), so a value outlives every pod and a pod reads
+    /// what it does not hold from the buckets instead of the other pods.
+    ///
+    /// Needs a cross-pod bus ([`with_signal_bus`](Self::with_signal_bus)):
+    /// the buckets add durability and reads to it, they do not replace it.
+    /// Live writes still reach the other pods over the bus at once; the
+    /// buckets get them on a short write-back. Turn the bus state requests
+    /// off ([`with_bus_state_sync`](Self::with_bus_state_sync)): with the
+    /// buckets this pod no longer sends them. See [`crate::param_store`] for
+    /// what it guarantees.
+    pub fn with_param_kv(mut self, kv: Arc<clasp_bus::ParamKv>) -> Self {
+        self.param_kv = Some(kv);
+        self
+    }
+
+    /// Hand the buckets to the bus interest and start the write-back.
+    pub(super) fn start_param_store(&self) {
+        let Some(kv) = self.param_kv.clone() else {
+            return;
+        };
+        if !self.bus_interest.is_active() {
+            warn!("Param buckets configured without a cross-pod bus: not used");
+            return;
+        }
+        let store = Arc::new(ParamStore::new(
+            kv,
+            &self.pod_id,
+            self.bus_interest.root(),
+            self.deliverer(),
+        ));
+        self.bus_interest.set_param_store(Arc::clone(&store));
+        store.spawn_writer(
+            self.shutdown.subscribe(),
+            BackgroundTaskGuard::new(&self.background),
+        );
+        info!("Params kept in the cluster's key-value buckets");
+    }
+}

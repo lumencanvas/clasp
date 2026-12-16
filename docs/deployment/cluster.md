@@ -14,7 +14,7 @@ A cluster is not federation. Federation links separate sites, each with its own 
 
 | Component | Required | Role |
 |---|---|---|
-| NATS | yes | The signal bus between pods. JetStream only with `--replay-pattern` ([Event replay](#event-replay)) |
+| NATS | yes | The signal bus between pods. JetStream only with `--replay-pattern` ([Event replay](#event-replay)) or `--state-backend kv` (NATS 2.11+, [Parameters in NATS](#parameters-in-nats)) |
 | Redis 6.2+ or Valkey | no | Session presence: a sender learns at once (404) that a session on a crashed pod is gone |
 | DefraDB | no | One durable parameter store shared by all pods |
 
@@ -25,6 +25,7 @@ Build the relay with the backends you use. `full` includes all of them; each sta
 | `nats` | `--nats-url` and the `--nats-*` auth flags |
 | `presence-redis` | `--redis-url`, `--presence-ttl`, `--presence-heartbeat` (includes `nats`) |
 | `defra-state` | `--state-backend defra` |
+| `nats` | also `--state-backend kv` and `--kv-replicas` |
 
 ```bash
 cargo build --release --features full
@@ -88,7 +89,7 @@ So all pods that receive a set of writes settle on the same value, and a client 
 
 What this does not give you:
 
-- A GET is answered from the pod's own state, so a GET for an address no client on that pod subscribes to can miss a value written on another pod (see [Late joiners](#late-joiners)). Use `--state-backend defra` so every pod reads one durable store.
+- With `--state-backend memory`, a GET is answered from the pod's own state, so a GET for an address no client on that pod subscribes to can miss a value written on another pod (see [Late joiners](#late-joiners)). Use `--state-backend kv` ([Parameters in NATS](#parameters-in-nats)) or `defra` so every pod reads one durable store.
 - If clocks drift apart by more than the gap between two writes to the same address, the pod with the faster clock wins.
 - Locks (`ConflictStrategy::Lock`) are held per pod. A newer write from another pod replaces a value locked locally.
 
@@ -160,13 +161,25 @@ clasp-relay --nats-url nats://nats.internal:4222 \
 
 WebSocket connections are long-lived, so the load balancer only spreads new connections. Any pod accepts any client; sticky sessions are not required. On SIGTERM a pod reports not ready on `/readyz`, stops accepting, closes its sessions and exits as soon as they are gone, up to `--drain-timeout`. Clients reconnect to another pod. Set the orchestrator's termination grace period above `--drain-timeout`.
 
+### Parameters in NATS
+
+With `--state-backend kv`, the cluster's parameters are kept in NATS JetStream key-value buckets `clasp-params-00` to `clasp-params-15`, spread by a hash of the first address segment. The buckets, not any pod, then hold every value: a value survives every pod restarting, and a pod reads what it does not hold from the buckets instead of asking the other pods.
+
+- Writes go to the other pods over the bus at once, as with `memory`. Each pod also writes its clients' values back to the buckets every 50 ms, one per address, keeping the newer of the stored and the written value by revision. The write is a compare-and-set, so two pods writing one address at once cannot leave the older value. If the stored value is newer, the writing pod takes it.
+- A pod that starts to need a subject reads the values under it from the buckets (the late-joiner fetch above is off), and so does a pod whose NATS connection came back.
+- A GET reads the address from the buckets first, waiting at most a second, so it answers the newest value on any pod, subscribed or not. If the buckets do not answer in time, the pod's own value is used.
+- A parameter's own TTL (`ttl` on SET) becomes a per-key TTL in the bucket, counted from its last write, and the NATS server removes the value when it runs out. A sliding TTL is not refreshed by reads on other pods. The relay's server-wide `--param-ttl` does not apply to the buckets.
+- A value set less than 50 ms before its pod dies may not reach the buckets. The pods that got it over the bus still hold it.
+
+It needs NATS 2.11 or later with JetStream (per-key TTLs), and the account permissions in `deploy/relay/config/nats-cluster.conf`. On a three-server NATS cluster pass `--kv-replicas 3` to every pod.
+
 ## Limits and known gaps
 
 - **The bus is trusted.** See [Securing NATS](#securing-nats). A pod delivers what arrives on NATS without checking scopes or write rules again, because the sending pod already did. Anyone who can publish to NATS can inject signals and parameter values into every pod, including into a single session through its mailbox, and can pin an address by sending a revision near the ceiling (revisions above 2^53 - 1 are rejected; there is no check against the receiving pod's clock, because a pod with a slow clock must still adopt writes from the rest of the cluster). Keep NATS on a private network that only relay pods reach, and turn on authentication and TLS (`--nats-user`/`--nats-password`, `--nats-token` or `--nats-creds`; `--nats-require-tls`).
 - **Scopes are fixed per connection.** A token's scopes are read at HELLO. A session closes when its token expires. A session whose token now grants different scopes is closed at the next `--token-recheck` pass, and one whose token was revoked at the second pass, so a revoked token is served for at most two recheck periods.
 - **CPSK tokens are per pod.** Tokens issued by `--auth-port` live in the memory of the pod that issued them, so a client that logs in on one pod and connects to another is rejected, and every token is lost when its pod restarts. In a cluster, start every pod with the same `--token-signing-key`: the auth endpoints then issue [signed tokens](../auth/cpsk.md#signed-tokens-for-a-cluster) that every pod accepts without a shared store. They cannot be revoked before they expire. [Capability tokens](../auth/capability-tokens.md) also work on every pod; issue them with `--subject` so app config write rules can check them, since a token without a subject is refused on every path a rule covers.
 - **The bus is at most once.** A signal published while a pod is disconnected from NATS, or dropped because a pod cannot keep up (logged as a slow-consumer event), is not redelivered to that pod. Events on `--replay-pattern` addresses go through JetStream instead and are not lost this way.
-- **No strong read.** A GET reads the local pod's state, and a subscriber on a pod that had no interest gets values held elsewhere a moment after its snapshot (see [Late joiners](#late-joiners)).
+- **No strong read.** With `--state-backend memory` a GET reads the local pod's state; with `kv` it reads the buckets, which a write reaches up to 50 ms after the SET. A subscriber on a pod that had no interest gets values held elsewhere a moment after its snapshot (see [Late joiners](#late-joiners)).
 - **Bus subjects grow with distinct patterns.** Each distinct subscription pattern on a pod costs it one or two NATS subscriptions, released when the last client using the pattern leaves. If clients may subscribe to many distinct patterns, cap it per pod with `--max-bus-subjects`; past the cap, new patterns get ERROR 429.
 - **`--persist` is per pod.** Each pod restores its own snapshot file, so pods can start out disagreeing. The relay warns when it is combined with `--nats-url`.
 - **Docker.** The `deploy/relay` Dockerfile builds from the crates published on crates.io, so until the crates this version depends on are published it cannot build this version. Build the image from the repository root instead (`docker build -t clasp-relay .`), which compiles this checkout.

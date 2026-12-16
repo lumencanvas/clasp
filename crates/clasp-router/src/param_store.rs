@@ -1,0 +1,209 @@
+//! A cluster's params in NATS JetStream key-value buckets (feature `nats`;
+//! see [`clasp_bus::param_kv`] and [`Router::with_param_kv`]).
+//!
+//! The buckets take the place of the other pods' memory as the place a pod
+//! gets values from:
+//!
+//! - Write-back: a param this pod's clients set goes to the bus as before,
+//!   and is queued here. Every [`FLUSH_INTERVAL`] the queue, one value per
+//!   address, is written to the buckets, keeping the newer of the stored and
+//!   the written value. If the stored one is newer, this pod takes it.
+//! - Fetch: when this pod starts to need a bus subject (a first subscriber,
+//!   or a resync after the bus reconnects), it reads the values under the
+//!   subject from the buckets instead of asking the other pods.
+//! - Read-through: a GET reads the address from the buckets first, so a pod
+//!   with no interest in an address still answers its newest value.
+//!
+//! A value read from the buckets goes through
+//! [`Deliverer::deliver_remote_set`], like a SET from another pod: it
+//! applies only if newer than what this pod holds, and only then reaches
+//! local subscribers.
+//!
+//! What it does not do: a bucket write is not on the SET's path, so a value
+//! set less than a flush interval before its pod dies may be lost from the
+//! buckets (the pods that got it over the bus still hold it). The relay's
+//! server-wide param TTL does not apply to the buckets; a per-param TTL
+//! does, counted from the last write. A sliding TTL is not refreshed by
+//! reads on other pods.
+//!
+//! [`Router::with_param_kv`]: crate::Router::with_param_kv
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use clasp_bus::param_kv::kv_filter;
+use clasp_bus::{KvValue, ParamKv, PutOutcome};
+use clasp_core::{codec, Message, Ttl};
+use futures::StreamExt;
+use tracing::{debug, warn};
+
+use crate::delivery::Deliverer;
+
+/// How often queued values are written to the buckets.
+pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Bucket writes in flight at once.
+const MAX_CONCURRENT_WRITES: usize = 32;
+
+/// Longest a GET waits for the buckets before answering from this pod.
+const READ_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The param buckets, as one router uses them.
+pub(crate) struct ParamStore {
+    kv: Arc<ParamKv>,
+    pod_id: String,
+    root: String,
+    deliverer: Deliverer,
+    pending: parking_lot::Mutex<HashMap<String, Pending>>,
+}
+
+struct Pending {
+    value: KvValue,
+    ttl: Option<Duration>,
+}
+
+impl ParamStore {
+    pub(crate) fn new(kv: Arc<ParamKv>, pod_id: &str, root: &str, deliverer: Deliverer) -> Self {
+        Self {
+            kv,
+            pod_id: pod_id.to_string(),
+            root: root.to_string(),
+            deliverer,
+            pending: Default::default(),
+        }
+    }
+
+    /// Queue `frame` for the buckets if it is a SET this pod minted: one
+    /// with a revision. Anything else is left alone.
+    pub(crate) fn queue(&self, frame: &Bytes) {
+        let Ok((Message::Set(set), _)) = codec::decode(frame) else {
+            return;
+        };
+        let Some(revision) = set.revision else {
+            return;
+        };
+        let ttl = match set.ttl {
+            Some(Ttl::Sliding(secs) | Ttl::Absolute(secs)) if secs > 0 => {
+                Some(Duration::from_secs(u64::from(secs)))
+            }
+            _ => None,
+        };
+        let value = KvValue {
+            revision,
+            origin: self.pod_id.clone(),
+            frame: frame.clone(),
+        };
+        let mut pending = self.pending.lock();
+        match pending.get(&set.address) {
+            Some(queued) if !value.is_newer_than(&queued.value) => {}
+            _ => {
+                pending.insert(set.address, Pending { value, ttl });
+            }
+        }
+    }
+
+    /// Write everything queued. A value the buckets hold newer is taken; a
+    /// write that fails is queued again unless a newer one took its place.
+    pub(crate) async fn flush(&self) {
+        let batch: Vec<(String, Pending)> = std::mem::take(&mut *self.pending.lock())
+            .into_iter()
+            .collect();
+        if batch.is_empty() {
+            return;
+        }
+        futures::stream::iter(batch)
+            .for_each_concurrent(MAX_CONCURRENT_WRITES, |(address, queued)| async move {
+                match self
+                    .kv
+                    .put_if_newer(&address, &queued.value, queued.ttl)
+                    .await
+                {
+                    Ok(PutOutcome::Stored) => crate::telemetry::param_kv("write", "stored"),
+                    Ok(PutOutcome::Newer(stored)) => {
+                        crate::telemetry::param_kv("write", "newer");
+                        self.apply(&stored);
+                    }
+                    Err(e) => {
+                        crate::telemetry::param_kv("write", "error");
+                        warn!("Param write-back for {} failed: {}", address, e);
+                        self.pending.lock().entry(address).or_insert(queued);
+                    }
+                }
+            })
+            .await;
+    }
+
+    /// Apply the values the buckets hold under the bus `subject`.
+    pub(crate) async fn fetch(&self, subject: &str) {
+        let Some(filter) = kv_filter(&self.root, subject) else {
+            return;
+        };
+        match self.kv.scan(&filter).await {
+            Ok(values) => {
+                crate::telemetry::param_kv("scan", "ok");
+                debug!("Fetched {} param(s) under {}", values.len(), subject);
+                for value in &values {
+                    self.apply(value);
+                }
+            }
+            Err(e) => {
+                crate::telemetry::param_kv("scan", "error");
+                warn!("Param fetch for {} failed: {}", subject, e);
+            }
+        }
+    }
+
+    /// Apply the value the buckets hold for `address`, waiting at most
+    /// [`READ_TIMEOUT`]. On a timeout or error this pod's own value stands.
+    pub(crate) async fn read_through(&self, address: &str) {
+        match tokio::time::timeout(READ_TIMEOUT, self.kv.get(address)).await {
+            Ok(Ok(Some(value))) => {
+                crate::telemetry::param_kv("read", "hit");
+                self.apply(&value);
+            }
+            Ok(Ok(None)) => crate::telemetry::param_kv("read", "miss"),
+            Ok(Err(e)) => {
+                crate::telemetry::param_kv("read", "error");
+                debug!("Param read for {} failed: {}", address, e);
+            }
+            Err(_) => {
+                crate::telemetry::param_kv("read", "error");
+                debug!("Param read for {} timed out", address);
+            }
+        }
+    }
+
+    fn apply(&self, value: &KvValue) {
+        match codec::decode(&value.frame) {
+            Ok((message, _)) => {
+                self.deliverer
+                    .deliver_remote_set(&message, &value.frame, &value.origin)
+            }
+            Err(e) => debug!("Undecodable param value from the buckets: {}", e),
+        }
+    }
+
+    /// Flush every [`FLUSH_INTERVAL`] until `shutdown` changes, then once
+    /// more.
+    pub(crate) fn spawn_writer<G: Send + 'static>(
+        self: Arc<Self>,
+        mut shutdown: tokio::sync::watch::Receiver<bool>,
+        alive: G,
+    ) {
+        tokio::spawn(async move {
+            let _alive = alive;
+            let mut tick = tokio::time::interval(FLUSH_INTERVAL);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = shutdown.changed() => break,
+                    _ = tick.tick() => self.flush().await,
+                }
+            }
+            self.flush().await;
+        });
+    }
+}

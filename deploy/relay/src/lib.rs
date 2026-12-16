@@ -54,6 +54,8 @@ pub mod journal_api;
 pub mod journal_retention;
 #[cfg(feature = "nats")]
 pub mod nats_connect;
+#[cfg(feature = "nats")]
+pub mod param_kv;
 #[cfg(feature = "registry")]
 pub mod registry;
 #[cfg(feature = "rendezvous")]

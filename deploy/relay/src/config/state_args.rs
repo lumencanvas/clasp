@@ -27,6 +27,11 @@ pub struct StateLimitArgs {
     /// seen, else `full`.
     #[arg(long = "welcome-snapshot", value_parser = ["full", "empty"])]
     pub welcome_snapshot: Option<String>,
+
+    /// Replicas of each param bucket with --state-backend kv: 1 on a single
+    /// NATS server, 3 on a three-server cluster.
+    #[arg(long = "kv-replicas", default_value = "1")]
+    pub kv_replicas: usize,
 }
 
 impl Default for StateLimitArgs {
@@ -35,6 +40,7 @@ impl Default for StateLimitArgs {
             max_params: 100_000,
             max_bytes: 256 * 1024 * 1024,
             welcome_snapshot: None,
+            kv_replicas: 1,
         }
     }
 }
@@ -72,6 +78,7 @@ mod tests {
             max_params: 0,
             max_bytes: 0,
             welcome_snapshot: None,
+            kv_replicas: 1,
         }
         .apply(&mut config);
         assert_eq!(config.max_params, None);

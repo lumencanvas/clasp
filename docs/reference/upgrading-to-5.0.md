@@ -240,6 +240,8 @@ MQTT and OSC writes now reach other pods (they were pod-local), and so do the ac
 
 **Should check** if a client of a cluster reads values it never subscribed to with `cached` (JS, Rust) right after connecting: with `--nats-url` the relay now sends an empty snapshot after WELCOME (`--welcome-snapshot empty`), so those values arrive only through a subscription or a `get`. Pass `--welcome-snapshot full` for the old behavior. A single relay is unchanged. In Rust, `Router::with_welcome_snapshot(WelcomeSnapshot::Empty)`.
 
+**Need do nothing.** A cluster can keep its parameters in NATS JetStream key-value buckets with `--state-backend kv` (NATS 2.11+; add the KV permissions from `deploy/relay/config/nats-cluster.conf` if you use that file). Values then survive every pod restarting and a GET answers the newest value on any pod. The default stays `memory`.
+
 **Need do nothing.** In a cluster (`--nats-url`) session ids end in a token of the pod's id (`<uuid>.<16 hex digits>`), and P2P signals cross pods with NATS alone; `--redis-url` is optional and only adds a 404 for a session on a crashed pod. Treat session ids as opaque strings. A single relay's ids are unchanged.
 
 **Should check** if a cluster runs `--auth-port` without `--token-signing-key`: the relay now logs a warning at startup. Tokens from the auth endpoints are known only to the pod that issued them, so a client that reconnects to another pod is refused with ERROR 300, and the 5.0 JS client stops reconnecting on that. Give every pod the same `--token-signing-key` (see [CPSK tokens are per pod](../deployment/cluster.md)).

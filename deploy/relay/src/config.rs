@@ -20,6 +20,7 @@ mod listener_args;
 mod nats_url;
 mod rate;
 mod state_args;
+mod state_backend;
 pub use auth_args::AuthArgs;
 pub use journal_args::JournalRetentionArgs;
 pub use listener_args::ListenerArgs;
@@ -175,10 +176,11 @@ pub struct Cli {
     #[arg(long = "defra-url")]
     pub defra_url: Option<String>,
 
-    /// Parameter state backend: memory (default) or defra.
+    /// Parameter state backend: memory (default), defra or kv.
     /// `defra` stores parameter state durably in DefraDB at --defra-url so every
     /// pod of a cluster reads and writes the same state. Requires the
-    /// `defra-state` feature.
+    /// `defra-state` feature. `kv` keeps it in NATS JetStream key-value buckets
+    /// (needs --nats-url, NATS 2.11+, the `nats` feature).
     #[arg(long = "state-backend", default_value = "memory")]
     pub state_backend: String,
 
@@ -742,15 +744,7 @@ impl RelayConfig {
     /// Check the cluster flags for combinations that cannot work, before
     /// anything connects. Returns a message naming the offending flags.
     pub fn validate_cluster(&self) -> Result<(), String> {
-        match self.state_backend.as_str() {
-            "memory" | "defra" => {}
-            other => {
-                return Err(format!(
-                    "Unknown --state-backend '{}': expected 'memory' or 'defra'",
-                    other
-                ))
-            }
-        }
+        state_backend::check(&self.state_backend, self.nats_url.is_some())?;
 
         if self.nats_user.is_some() != self.nats_password.is_some() {
             return Err("--nats-user and --nats-password must be given together".into());

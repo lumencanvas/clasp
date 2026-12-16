@@ -40,6 +40,13 @@ pub(crate) async fn handle(
         return Some(MessageResult::Send(error));
     }
 
+    // With the cluster's param buckets, take their value first: this pod
+    // may hold an older one, or none, for an address it has no interest in.
+    #[cfg(feature = "nats")]
+    if let Some(store) = ctx.bus_interest.param_store() {
+        store.read_through(&get.address).await;
+    }
+
     if let Some(param_state) = ctx.state.get_state(&get.address) {
         let params = vec![clasp_core::ParamValue {
             address: get.address.clone(),

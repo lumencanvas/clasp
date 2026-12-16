@@ -34,6 +34,10 @@
 //!   `clasp_bus_dropped_publishes_total` (signals this pod could not hand
 //!   to a slow server). Only with a cross-pod bus.
 //!
+//! - `clasp_param_kv_total{op, result}`: the param buckets (feature
+//!   `nats`): `write` (`stored`, `newer`: the buckets held a newer value,
+//!   `error`), `read` (`hit`, `miss`, `error`) and `scan` (`ok`, `error`).
+//!
 //! The WebSocket server adds `clasp_ws_handshake_seconds`,
 //! `clasp_ws_handshakes_total{outcome}` and `clasp_ws_handshakes_pending`.
 
@@ -110,6 +114,16 @@ pub(crate) fn coalesced(signal: SignalType) {
     .increment(1);
     #[cfg(not(feature = "metrics"))]
     let _ = signal;
+}
+
+/// One operation on the param buckets.
+#[cfg(feature = "nats")]
+#[inline]
+pub(crate) fn param_kv(op: &'static str, result: &'static str) {
+    #[cfg(feature = "metrics")]
+    metrics::counter!("clasp_param_kv_total", "op" => op, "result" => result).increment(1);
+    #[cfg(not(feature = "metrics"))]
+    let _ = (op, result);
 }
 
 /// `frames` frames queued on delivery path `path`.

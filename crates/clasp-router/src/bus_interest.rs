@@ -106,6 +106,10 @@ pub(crate) struct BusInterest {
     answer_permits: Arc<tokio::sync::Semaphore>,
     /// Which other pods are alive, from their beats and state-sync traffic.
     liveness: crate::state_sync::liveness::PodLiveness,
+    /// The param buckets, once the router serves with them: written back
+    /// to on [`publish`](Self::publish), read on a fetch.
+    #[cfg(feature = "nats")]
+    param_store: Arc<OnceLock<Arc<crate::param_store::ParamStore>>>,
 }
 
 impl BusInterest {
@@ -130,7 +134,28 @@ impl BusInterest {
                 crate::state_sync::MAX_CONCURRENT_ANSWERS,
             )),
             liveness: Default::default(),
+            #[cfg(feature = "nats")]
+            param_store: Default::default(),
         }
+    }
+
+    /// The subject root addresses map under.
+    #[cfg(feature = "nats")]
+    pub(crate) fn root(&self) -> &str {
+        &self.root
+    }
+
+    /// Use the param buckets from now on. Called once, at serve time,
+    /// before any subject is subscribed.
+    #[cfg(feature = "nats")]
+    pub(crate) fn set_param_store(&self, store: Arc<crate::param_store::ParamStore>) {
+        let _ = self.param_store.set(store);
+    }
+
+    /// The param buckets, if the router serves with them.
+    #[cfg(feature = "nats")]
+    pub(crate) fn param_store(&self) -> Option<&Arc<crate::param_store::ParamStore>> {
+        self.param_store.get()
     }
 
     /// Turn late-joiner state requests on or off (on by default).
@@ -259,6 +284,10 @@ impl BusInterest {
             return;
         };
         let subject = publish_subject(&self.root, &addr);
+        #[cfg(feature = "nats")]
+        if let Some(store) = self.param_store.get() {
+            store.queue(&encoded);
+        }
         let bytes = encoded.len();
         let published = self.bus.publish(&subject, encoded).await;
         crate::telemetry::bus_published(published.is_ok(), bytes);
@@ -467,6 +496,8 @@ impl BusInterest {
         let bus = Arc::clone(&self.bus);
         let requests = Arc::clone(&self.state_requests);
         let ready = Arc::clone(&self.state_sync_ready);
+        #[cfg(feature = "nats")]
+        let param_store = Arc::clone(&self.param_store);
         tokio::spawn(async move {
             while let Some(op) = ops.recv().await {
                 match op {
@@ -479,6 +510,15 @@ impl BusInterest {
                         // connection, so the bus has the subscription before
                         // any pod answers and no live write in between is
                         // missed.
+                        #[cfg(feature = "nats")]
+                        if let Some(store) = param_store.get().filter(|_| fetch) {
+                            // The buckets hold every value, so there is no
+                            // one to ask. Off the worker: a scan can take a
+                            // while and other subscribes should not wait.
+                            let store = Arc::clone(store);
+                            tokio::spawn(async move { store.fetch(&subject).await });
+                            continue;
+                        }
                         if fetch && ready.load(Ordering::Acquire) {
                             requests.request(&subject).await;
                         }

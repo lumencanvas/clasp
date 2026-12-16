@@ -446,6 +446,8 @@ pub struct Router {
     presence_heartbeat: Duration,
     /// Event log for resumable subscriptions, if replay is configured.
     event_log: Option<Arc<crate::event_log::EventLog>>,
+    #[cfg(feature = "nats")]
+    param_kv: Option<Arc<clasp_bus::ParamKv>>,
     /// How often every session's token is validated again, so a revoked
     /// token stops being served. Zero turns the recheck off.
     token_recheck: Duration,
@@ -499,6 +501,8 @@ impl Router {
             presence,
             presence_heartbeat: clasp_presence::DEFAULT_HEARTBEAT_INTERVAL,
             event_log: None,
+            #[cfg(feature = "nats")]
+            param_kv: None,
             token_recheck: DEFAULT_TOKEN_RECHECK_INTERVAL,
             background: Arc::new(BackgroundTasks::default()),
             welcome_snapshot: crate::WelcomeSnapshot::Full,
@@ -959,6 +963,10 @@ impl Router {
 
         // State cleanup (removes stale params and signals).
         self.start_state_cleanup_task();
+
+        // The param buckets, before any subject is subscribed.
+        #[cfg(feature = "nats")]
+        self.start_param_store();
 
         // Cross-pod inbound fan-out, if a signal bus is configured.
         if let Some(ref inbound) = self.bus_inbound {
@@ -1750,6 +1758,8 @@ impl Router {
             presence: Arc::clone(&self.presence),
             presence_heartbeat: self.presence_heartbeat,
             event_log: self.event_log.clone(),
+            #[cfg(feature = "nats")]
+            param_kv: self.param_kv.clone(),
             token_recheck: self.token_recheck,
             background: Arc::clone(&self.background),
             welcome_snapshot: self.welcome_snapshot,
@@ -2244,5 +2254,7 @@ mod gesture_session_tests;
 #[cfg(test)]
 mod presence_heartbeat_tests;
 
+#[cfg(feature = "nats")]
+mod param_kv;
 #[cfg(test)]
 mod session_id_exposure_tests;

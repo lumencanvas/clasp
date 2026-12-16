@@ -96,6 +96,8 @@ pub mod event_log;
 pub mod gesture;
 pub mod handlers;
 pub mod p2p;
+#[cfg(feature = "nats")]
+mod param_store;
 mod presence;
 pub mod rate_limit;
 pub mod router;

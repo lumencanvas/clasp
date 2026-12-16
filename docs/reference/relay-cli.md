@@ -106,7 +106,8 @@ Requires: `--features journal`
 | `--max-params` | `100000` | Most params held; `0` for no limit. Past it, a param is evicted from the namespace (first address segment) holding the most bytes, least recently used first. Applies with `--no-ttl` too. |
 | `--welcome-snapshot` | `empty` with `--nats-url`, else `full` | What a new session is sent after WELCOME: `full` (every param it may read) or `empty` (params come through its subscriptions). See [Late joiners](../deployment/cluster.md#late-joiners). |
 | `--max-state-bytes` | `256M` | Most bytes the params hold, as an estimate of their memory; `0` for no limit. A number of bytes or a size with a `K`, `M` or `G` suffix. Eviction as for `--max-params`; a single value larger than this is refused. |
-| `--state-backend` | `memory` | Parameter state backend: `memory` or `defra`. `defra` stores parameter state durably in DefraDB at `--defra-url` (default `http://localhost:9181`), so every relay pointed at the same DefraDB shares one parameter store. Requires `--features defra-state`. |
+| `--state-backend` | `memory` | Parameter state backend: `memory`, `defra` or `kv`. `defra` stores parameter state durably in DefraDB at `--defra-url` (default `http://localhost:9181`), so every relay pointed at the same DefraDB shares one parameter store. Requires `--features defra-state`. `kv` keeps it in NATS JetStream key-value buckets shared by the cluster; needs `--nats-url` and NATS 2.11+. See [Parameters in NATS](../deployment/cluster.md#parameters-in-nats). |
+| `--kv-replicas` | `1` | Replicas of each parameter bucket with `--state-backend kv`. Use 3 on a three-server NATS cluster. |
 
 ## Cluster
 
@@ -123,7 +124,7 @@ Requires: `--features nats` for the `--nats-*` flags. `--pod-id` works in every 
 | `--nats-tls-ca` | none | none | PEM file with the CA certificate(s) that signed the NATS server certificate. |
 | `--nats-require-tls` | none | off | Refuse to talk to NATS without TLS. |
 | `--max-bus-subjects` | none | `0` | Most distinct NATS subjects this pod subscribes to for its clients (0 = unlimited). Each distinct subscription pattern costs one or two. Past the limit, a SUBSCRIBE to a pattern no client on the pod holds yet gets ERROR 429; patterns already held still work. |
-| `--no-bus-state-sync` | none | off | Do not fetch parameter values from other pods when this pod starts to need a NATS subject. Without the fetch, a client subscribing on this pod gets only values written while some client here was subscribed. The fetch is always off with `--state-backend defra`. See [Late joiners](../deployment/cluster.md#late-joiners). |
+| `--no-bus-state-sync` | none | off | Do not fetch parameter values from other pods when this pod starts to need a NATS subject. Without the fetch, a client subscribing on this pod gets only values written while some client here was subscribed. The fetch is always off with `--state-backend defra` or `kv`. See [Late joiners](../deployment/cluster.md#late-joiners). |
 
 Choose at most one of user and password, token, or credentials file. Giving any `--nats-*` option without `--nats-url` is an error. Command-line arguments are visible in `ps`, so pass secrets through the environment variables; a flag wins over its variable when both are set.
 
