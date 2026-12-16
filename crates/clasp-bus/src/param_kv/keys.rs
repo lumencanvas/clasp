@@ -22,6 +22,13 @@ use crate::subject::publish_subject;
 pub const KV_BUCKETS: usize = 16;
 
 /// The format version of an encoded [`KvValue`].
+///
+/// A pod writes over a value it cannot decode (see
+/// [`ParamKv::put_if_newer`](super::ParamKv::put_if_newer)), so during a
+/// rolling upgrade an old pod would overwrite a newer pod's values. A later
+/// format must keep `[version][revision u64 BE][origin_len u16 BE][origin]`
+/// as its first fields, and old readers must be taught to compare those
+/// before any pod writes the new version.
 const VALUE_VERSION: u8 = 1;
 
 /// The KV key of a concrete address, or `None` for an address that does not
