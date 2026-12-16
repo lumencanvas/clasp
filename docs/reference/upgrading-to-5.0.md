@@ -210,6 +210,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `RendezvousServer::serve` now bounds each connection: `RendezvousConfig` has `header_read_timeout` (10 s from connecting to the end of the headers) and `request_timeout` (30 s, then 408), each connection carries one request, and a connection is closed `header_read_timeout` plus twice `request_timeout` after it was accepted (a client that does not read its answer cannot hold it). Struct literals need `..Default::default()`. Code that serves `RendezvousServer::router()` itself is unchanged and must bound connections itself, as the relay does.
 - `Clasp::close()` now closes the socket (it left the session open before).
 - `clasp-client` adds `Clasp::subscribe_with(pattern, SubscribeLimits, callback)` for the `max_rate` and `epsilon` options (no change needed).
+- `clasp-client` adds `Clasp::server()`, the router's WELCOME as a `ServerInfo` (`name`, `version`, `features`, `has(feature)`) (no change needed).
 - `clasp-client`: a token the router refuses (ERROR 300 or 302 in answer to HELLO) fails `connect()` with the new `ClientError::TokenRefused { code, message }` (it was `ConnectionFailed` with the close reason), and stops the reconnect loop, which retried it up to 10 times. Exhaustive `match`es on `ClientError` need an arm.
 - `clasp-client` (`p2p`): `send_p2p` with no direct link (PreferP2P before a link is up, or ServerOnly) now sends the data through the router as a signal to the peer, which raises `P2PEvent::Data` with `reliable: true`; 4.5 returned `SendResult::Relay` and sent nothing. `auto_fallback` governs only a failed direct send. `P2PEvent::Connected` now comes once per link (it came twice).
 - `clasp` CLI: `clasp entity` takes `--token` (or `CLASP_ADMIN_TOKEN`), which the relay's admin API always required, so 4.5's `entity` commands were refused. `clasp entity create` takes `--key <FILE>` or `--public-key <HEX>` and sends the fields the relay reads.
@@ -229,6 +230,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 - `@clasp-to/core` 4.4.0: **need do nothing**, unless you `switch` exhaustively over the `Message` union with a `never` check; it gained `LOGGED`.
 - `@clasp-to/core` 4.4.0, **should check** if you use reconnect with a token: when the relay refuses the token (ERROR 300 or 302 before WELCOME, as after a relay restart forgot it, or a revocation), the client stops reconnecting, `connect()` rejects with `CLASP error 300: ...` and `onError` gets the same error. 4.3 retried the refused token up to 10 times. Get a new token and connect again. Also note `onReconnect` fires for each reconnect attempt, not on success; use `onConnect` to learn you are connected again.
+- `@clasp-to/core` 4.4.0: **need do nothing.** `client.server` holds the router's WELCOME (`name`, `version`, `features`); check `features.includes('resume')` before relying on resumable subscriptions. A callback's `meta` now also comes with a live SET (`address`, `value`, `revision`); before, only snapshot values had it.
 - `@clasp-to/core` 4.4.0: **need do nothing.** A GET ends with its own reply and a refused GET rejects at once; see [A GET ends with its own reply](#a-get-ends-with-its-own-reply). `GetMessage` and `SnapshotMessage` gained an optional `correlationId`.
 - `@clasp-to/core` 4.4.0: **need do nothing.** After a reconnect a subscription is sent again with its `maxRate` and `epsilon`; before, it came back without them, so the router sent every update.
 - `@clasp-to/core` 4.4.0: **need do nothing.** When `ClaspBuilder.connect()` (and so the SDK's `connect` helpers) fails, it closes the client it made. Before, that client, which the caller never got, went on reconnecting in the background.
@@ -247,7 +249,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - **Need do nothing.** Lists and maps compare by type at every depth (`[1]` and `[1.0]` differ).
 - **Need do nothing.** An `async def` callback is now awaited (4.2 never ran it), `run()` connects before it handles messages (4.2 never connected), you can subscribe before `connect()` outside asyncio, and `max_rate` works as a keyword as well as `maxRate`.
 - **Need do nothing.** A GET ends with its own reply, and one the router refuses raises `RouterError` at once instead of `ClaspError("Get timeout")` after the timeout; see [A GET ends with its own reply](#a-get-ends-with-its-own-reply). `RouterError` is a `ClaspError`, so code that catches `ClaspError` still catches it.
-- New: resumable subscriptions (`subscribe_resumable`) and LOGGED events, `NotFoundError` for a GET miss, no ACK per SET.
+- New: resumable subscriptions (`subscribe_resumable`) and LOGGED events, `NotFoundError` for a GET miss, no ACK per SET, `client.server` (the router's WELCOME as a `ServerInfo`).
 
 ## Bridges
 

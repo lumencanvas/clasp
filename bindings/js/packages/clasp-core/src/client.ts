@@ -52,6 +52,7 @@ import {
   TimelineKeyframe,
   LoggedMessage,
   ParamValue,
+  ServerInfo,
   AckMessage,
   ErrorMessage,
   AnnounceMessage,
@@ -64,6 +65,7 @@ import { ClaspBuilder } from './builder';
 import { matchPattern } from './pattern';
 import { keptCurrent } from './fresh';
 import { ADDRESS_NOT_FOUND, PendingGets } from './gets';
+import { sameValue } from './same-value';
 import { timelineValue } from './timeline';
 
 /** ERROR codes that refuse the connection's token: Unauthorized, TokenExpired. */
@@ -111,6 +113,7 @@ export class Clasp {
   private options: ConnectOptions;
   private ws: WebSocket | null = null;
   private sessionId: string | null = null;
+  private serverInfo: ServerInfo | null = null;
   private _connected = false;
   private params = new Map<string, Value>();
   /**
@@ -289,6 +292,17 @@ export class Clasp {
    */
   get session(): string | null {
     return this.sessionId;
+  }
+
+  /**
+   * What the router said about itself when the client last connected, or
+   * null before. `features` lists `resume` when the router has an event log
+   * (a resumable subscription gets what it missed) and `getid` when it
+   * answers each GET with its own reply. A reconnect may reach a router of
+   * another version.
+   */
+  get server(): ServerInfo | null {
+    return this.serverInfo;
   }
 
   /**
@@ -815,6 +829,7 @@ export class Clasp {
       case 'WELCOME': {
         const welcome = message as WelcomeMessage;
         this.sessionId = welcome.session;
+        this.serverInfo = { name: welcome.name, version: welcome.version, features: welcome.features };
         this.serverTimeOffset = welcome.time - Date.now() * 1000;
         this.pendingGets.welcome(welcome.features);
         break;
@@ -823,7 +838,9 @@ export class Clasp {
       case 'SET': {
         const set = message as SetMessage;
         this.cacheParam(set.address, set.value, set.revision);
-        this.notifySubscribers(set.address, set.value);
+        // The revision as `meta`, as for a snapshot's values.
+        const { address, value, revision } = set;
+        this.notifySubscribers(address, value, revision === undefined ? undefined : { address, value, revision });
         break;
       }
 
@@ -1005,30 +1022,3 @@ export class Clasp {
   }
 }
 
-/** Whether two values are the same, element by element for lists, maps and bytes. */
-function sameValue(a: Value, b: Value): boolean {
-  if (a === b) return true;
-  if (typeof a === 'number' && typeof b === 'number') return Number.isNaN(a) && Number.isNaN(b);
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
-  if (a instanceof Uint8Array || b instanceof Uint8Array) {
-    return (
-      a instanceof Uint8Array &&
-      b instanceof Uint8Array &&
-      a.length === b.length &&
-      a.every((byte, i) => byte === b[i])
-    );
-  }
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((item, i) => sameValue(item, b[i]))
-    );
-  }
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && sameValue(a[key], b[key]))
-  );
-}

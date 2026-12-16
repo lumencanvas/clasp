@@ -38,7 +38,9 @@ use gets::PendingGets;
 mod p2p_methods;
 mod reconnect;
 mod subscribe;
+mod welcome;
 pub use subscribe::SubscribeLimits;
+pub use welcome::ServerInfo;
 
 /// Subscription callback type
 pub type SubscriptionCallback = Box<dyn Fn(Value, &str) + Send + Sync>;
@@ -123,6 +125,9 @@ pub struct Clasp {
     /// Session ID (set after connect)
     session_id: RwLock<Option<String>>,
 
+    /// The router's WELCOME, from the last connection
+    server: RwLock<Option<ServerInfo>>,
+
     /// Connection state
     connected: Arc<RwLock<bool>>,
 
@@ -194,6 +199,7 @@ impl Clasp {
             reconnect,
             reconnect_interval_ms,
             session_id: RwLock::new(None),
+            server: RwLock::new(None),
             connected: Arc::new(RwLock::new(false)),
             sender: RwLock::new(None),
             transport: RwLock::new(None),
@@ -246,8 +252,6 @@ impl Clasp {
         let (tx, mut rx) = mpsc::channel::<Bytes>(100);
         *self.sender.write() = Some(tx);
 
-        let connected = self.connected.clone();
-
         // Spawn sender task
         let sender = Arc::new(sender);
         *self.transport.write() = Some(sender.clone());
@@ -278,17 +282,7 @@ impl Clasp {
                 Some(TransportEvent::Data(data)) => {
                     match codec::decode(&data) {
                         Ok((Message::Welcome(welcome), _)) => {
-                            *self.session_id.write() = Some(welcome.session.clone());
-                            *connected.write() = true;
-                            self.pending_gets.welcome(&welcome.features);
-
-                            // Sync clock
-                            self.clock.write().process_sync(
-                                clasp_core::time::now(),
-                                welcome.time,
-                                welcome.time,
-                                clasp_core::time::now(),
-                            );
+                            self.welcomed(&welcome);
 
                             // Initialize P2P manager if configured
                             #[cfg(feature = "p2p")]

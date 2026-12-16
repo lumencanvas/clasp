@@ -305,6 +305,15 @@ if !client.is_connected() {
     println!("Disconnected");
 }
 
+// What the router said about itself in WELCOME (None before connecting).
+// A router with an event log lists `resume`; a 5.0 router lists `getid`.
+if let Some(server) = client.server() {
+    println!("{} v{}: {:?}", server.name, server.version, server.features);
+    if !server.has("resume") {
+        println!("No event log: missed events are not replayed");
+    }
+}
+
 // The last ERROR the router sent, if any
 if let Some(err) = client.last_error() {
     eprintln!("Error {}: {}", err.code, err.message);

@@ -142,3 +142,11 @@ class ErrorMessage(Message):
     message: str
     address: Optional[str] = None
     correlation_id: Optional[int] = None
+
+
+@dataclass
+class ServerInfo:
+    """What the router said about itself in its WELCOME."""
+    name: str
+    version: int
+    features: List[str]

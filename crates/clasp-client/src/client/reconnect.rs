@@ -118,16 +118,7 @@ impl Clasp {
             match tokio::time::timeout_at(deadline, receiver.recv()).await {
                 Ok(Some(TransportEvent::Data(data))) => match codec::decode(&data) {
                     Ok((Message::Welcome(welcome), _)) => {
-                        *self.session_id.write() = Some(welcome.session.clone());
-                        *self.connected.write() = true;
-                        self.pending_gets.welcome(&welcome.features);
-
-                        self.clock.write().process_sync(
-                            clasp_core::time::now(),
-                            welcome.time,
-                            welcome.time,
-                            clasp_core::time::now(),
-                        );
+                        self.welcomed(&welcome);
 
                         info!("Reconnected, session: {}", welcome.session);
                         break;

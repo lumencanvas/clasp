@@ -55,6 +55,8 @@ await client.connect()
 
 `connect()` returns a `Clasp` instance (builder) or `None` (direct), and resolves once the WebSocket handshake and CLASP HELLO exchange complete.
 
+`client.server` holds what the router said about itself in its WELCOME, a `ServerInfo` with `name`, `version` and `features`, or `None` before the first connection. A router with an event log lists `resume` (resumable subscriptions get what they missed); a 5.0 router lists `getid`. It is updated on each reconnect.
+
 ## Setting and Getting State
 
 State is the primary data model in CLASP. Values set at an address persist on the router and are delivered to late joiners.

@@ -37,6 +37,7 @@ from .client import (
 )
 from .timeline import timeline_from, timeline_value
 from .types import (
+    ServerInfo,
     Value,
     SignalType,
     QoS,
@@ -57,6 +58,7 @@ __all__ = [
     "RESUME_FROM_PRESENT",
     "timeline_from",
     "timeline_value",
+    "ServerInfo",
     "Value",
     "SignalType",
     "QoS",

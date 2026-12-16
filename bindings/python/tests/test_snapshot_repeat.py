@@ -99,7 +99,7 @@ async def test_an_unsubscribed_subscription_is_forgotten(client):
 
 
 def test_values_compare_by_type_at_every_depth():
-    from clasp.client import _same_value
+    from clasp.same_value import _same_value
 
     assert not _same_value([1], [1.0])
     assert not _same_value({"k": 1}, {"k": True})

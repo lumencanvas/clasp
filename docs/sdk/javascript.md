@@ -42,6 +42,14 @@ All builder methods are chainable. The builder also supports short-form aliases:
 
 `connect()` returns a `Promise<Clasp>` that resolves once the WebSocket handshake and CLASP HELLO exchange complete.
 
+`client.server` holds what the router said about itself in its WELCOME: `{ name, version, features }`, or `null` before the first connection. A router with an event log lists `resume` (resumable subscriptions get what they missed); a 5.0 router lists `getid`. It is updated on each reconnect.
+
+```javascript
+if (!client.server?.features.includes('resume')) {
+  console.warn('This relay keeps no event log; missed events are not replayed.');
+}
+```
+
 ## Setting and Getting State
 
 State is the primary data model in CLASP. Values set at an address persist on the router and are delivered to late joiners.
@@ -111,6 +119,8 @@ unsub();
 ```
 
 `on()` and `subscribe()` are equivalent. Both return an unsubscribe function.
+
+For a param, the callback gets a third argument, `meta`, with `address`, `value` and the router's `revision`. A value from a snapshot also has `timestamp`, and `writer` when this client wrote it. Events and streams have no `meta`.
 
 ### Subscription Options
 

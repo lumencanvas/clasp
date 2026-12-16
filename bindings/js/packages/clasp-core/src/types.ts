@@ -306,8 +306,18 @@ export interface ConnectOptions {
   connectionTimeout?: number;
 }
 
-/** Subscription callback */
+/**
+ * Subscription callback. `meta` is given for a param: from a snapshot, or a
+ * live SET that carries its revision (routers 5.0 and later).
+ */
 export type SubscriptionCallback = (value: Value, address: string, meta?: ParamValue) => void;
+
+/** What the router said about itself in its WELCOME. */
+export interface ServerInfo {
+  name: string;
+  version: number;
+  features: string[];
+}
 
 /** Unsubscribe function */
 export type Unsubscribe = () => void;

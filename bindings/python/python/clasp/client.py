@@ -29,6 +29,7 @@ from .timeline import timeline_value
 from .fresh import kept_current
 from .gets import ADDRESS_NOT_FOUND, PendingGets, decode_correlation, encode_correlation
 from .errors import ClaspError, NotFoundError, RouterError, TokenRefusedError
+from .same_value import _same_value
 from .pattern import match_pattern
 from .types import (
     Value,
@@ -36,6 +37,7 @@ from .types import (
     QoS,
     PROTOCOL_VERSION,
     WS_SUBPROTOCOL,
+    ServerInfo,
     SubscriptionCallback,
 )
 
@@ -92,21 +94,6 @@ SIG_EVENT = 1
 SIG_STREAM = 2
 SIG_GESTURE = 3
 SIG_TIMELINE = 4
-
-
-def _same_value(a: Any, b: Any) -> bool:
-    """Whether two values are the same: of the same type and equal, element
-    by element in lists and maps, so that ``1``, ``1.0`` and ``True`` differ
-    at any depth. NaN is the same as NaN, as the JS client has it."""
-    if type(a) is not type(b):
-        return False
-    if isinstance(a, float):
-        return a == b or (a != a and b != b)
-    if isinstance(a, (list, tuple)):
-        return len(a) == len(b) and all(_same_value(x, y) for x, y in zip(a, b))
-    if isinstance(a, dict):
-        return a.keys() == b.keys() and all(_same_value(a[k], b[k]) for k in a)
-    return a == b
 
 
 # The HELLO feature that asks the router for ERROR 201 on a GET miss.
@@ -237,6 +224,7 @@ class Clasp:
         # ERROR's correlation id names one request.
         self._next_id = 1
         self._server_time_offset = 0
+        self._server: Optional[ServerInfo] = None
         self._gets = PendingGets()
         self._pending_queries: Dict[str, asyncio.Future] = {}
         self._receive_task: Optional[asyncio.Task] = None
@@ -263,6 +251,14 @@ class Clasp:
     def session_id(self) -> Optional[str]:
         """Get session ID"""
         return self._session_id
+
+    @property
+    def server(self) -> Optional[ServerInfo]:
+        """What the router said about itself when the client last connected,
+        or None before. ``features`` lists ``resume`` when it has an event log
+        and ``getid`` when it answers each GET with its own reply. A reconnect
+        may reach a router of another version."""
+        return self._server
 
     def time(self) -> int:
         """Get current server time (microseconds)"""
@@ -309,6 +305,7 @@ class Clasp:
 
                 if msg.get("type") == "WELCOME":
                     self._gets.welcome(msg.get("features", []))
+                    self._server = ServerInfo(msg.get("name", ""), msg.get("version", 0), list(msg.get("features", [])))
                     self._session_id = msg["session"]
                     self._server_time_offset = msg["time"] - int(time.time() * 1_000_000)
                     self._connected = True
