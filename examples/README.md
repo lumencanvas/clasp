@@ -81,12 +81,11 @@ pip install clasp-to
 
 | Example | Description |
 |---------|-------------|
-| `signal_types.py` | All 5 signal types with async/await |
+| `signal_types.py` | All 5 signal types, one client sending and one listening |
 | `bundles_and_scheduling.py` | Atomic and scheduled bundles |
 | `late_joiner.py` | State sync demonstration |
 | `security_tokens.py` | Token-based authentication |
-| `p2p_webrtc.py` | Peer-to-peer connections |
-| `embedded_server.py` | Integrating CLASP into Python apps |
+| `embedded_server.py` | A Python app that publishes data and takes commands |
 
 ### Run an Example
 

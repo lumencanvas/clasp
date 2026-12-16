@@ -400,10 +400,9 @@ Working examples in `examples/python/`:
 |------|-------------|
 | `signal_types.py` | All five signal types in action |
 | `bundles_and_scheduling.py` | Atomic and scheduled bundles |
-| `p2p_webrtc.py` | Peer-to-peer communication via WebRTC |
 | `late_joiner.py` | Late-joiner state synchronization |
 | `security_tokens.py` | CPSK token authentication |
-| `embedded_server.py` | Embedded CLASP router in Python |
+| `embedded_server.py` | A Python app that publishes data and takes commands (there is no Python router) |
 
 ## Next Steps
 

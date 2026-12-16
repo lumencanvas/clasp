@@ -129,7 +129,7 @@ The `examples/` directory contains working code across all three SDKs. Each exam
 
 | Example | JS | Python | Rust |
 |---------|:--:|:------:|:----:|
-| P2P WebRTC | `p2p-webrtc.js` | `p2p_webrtc.py` | `p2p_webrtc.rs` |
+| P2P WebRTC | `p2p-webrtc.js` | -- | `p2p_webrtc.rs` |
 | Video (P2P) | `video-p2p.html` | -- | -- |
 | Video (relay) | `video-relay.html` | -- | -- |
 

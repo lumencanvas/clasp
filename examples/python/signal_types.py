@@ -1,7 +1,10 @@
 """
 CLASP Signal Types Example (Python)
 
-Demonstrates all five signal types:
+Demonstrates the five signal types. One client sends and another listens:
+a router does not send a client its own events, streams, gestures or
+timelines (it does send its own param changes to a matching subscription).
+
 - Param: Stateful values
 - Event: One-shot triggers
 - Stream: High-frequency data
@@ -13,9 +16,10 @@ Usage:
 """
 
 import asyncio
-import os
 import math
-from clasp_to import Clasp
+import os
+
+from clasp import Clasp
 
 CLASP_URL = os.environ.get("CLASP_URL", "ws://localhost:7330")
 
@@ -23,8 +27,10 @@ CLASP_URL = os.environ.get("CLASP_URL", "ws://localhost:7330")
 async def main():
     print("=== CLASP Signal Types Example (Python) ===\n")
 
-    client = Clasp(CLASP_URL)
-    await client.connect(name="Signal Types Demo")
+    client = Clasp(CLASP_URL, name="Signal Types Sender")
+    listener = Clasp(CLASP_URL, name="Signal Types Listener")
+    await client.connect()
+    await listener.connect()
     print("Connected to CLASP server")
 
     # =====================
@@ -32,9 +38,9 @@ async def main():
     # =====================
     print("\n--- 1. PARAM (Stateful Values) ---")
 
-    @client.on("/mixer/**")
-    def on_mixer(value, address, meta):
-        print(f"[PARAM] {address} = {value} (rev: {meta.get('revision', '?')})")
+    @listener.on("/mixer/**")
+    def on_mixer(value, address):
+        print(f"[PARAM] {address} = {value}")
 
     await asyncio.sleep(0.1)
 
@@ -42,18 +48,17 @@ async def main():
     await client.set("/mixer/master/mute", False)
     await client.set("/mixer/channel/1/volume", 0.65)
 
-    # Get cached value
-    master_vol = client.value("/mixer/master/volume")
-    print(f"\nCached master volume: {master_vol}")
-
     await asyncio.sleep(0.3)
+
+    # The subscription keeps the listener's cached value current.
+    print(f"\nCached master volume: {listener.cached('/mixer/master/volume')}")
 
     # =====================
     # 2. EVENT
     # =====================
     print("\n--- 2. EVENT (One-Shot Triggers) ---")
 
-    @client.on_event("/cue/**")
+    @listener.on("/cue/**")
     def on_cue(payload, address):
         print(f"[EVENT] {address}: {payload}")
 
@@ -71,7 +76,8 @@ async def main():
 
     stream_count = [0]
 
-    @client.on_stream("/sensor/**", max_rate=30)
+    # At most 30 updates a second for each address.
+    @listener.on("/sensor/**", max_rate=30)
     def on_sensor(value, address):
         stream_count[0] += 1
         if stream_count[0] % 10 == 0:
@@ -79,8 +85,7 @@ async def main():
 
     await asyncio.sleep(0.1)
 
-    # Stream at 60Hz for 1 second
-    print("Streaming 60 values...")
+    print("Streaming 60 values at 60 Hz...")
     for i in range(60):
         t = i / 60
         await client.stream(
@@ -89,35 +94,26 @@ async def main():
         )
         await asyncio.sleep(0.016)
 
-    print(f"Sent 60 stream values, received {stream_count[0]}")
-
     await asyncio.sleep(0.3)
+    print(f"Sent 60 stream values, received {stream_count[0]}")
 
     # =====================
     # 4. GESTURE
     # =====================
     print("\n--- 4. GESTURE (Phased Input) ---")
 
-    @client.on_gesture("/input/**")
-    def on_gesture(gesture):
-        phase = gesture.get("phase", "?")
-        x = gesture.get("x", 0)
-        y = gesture.get("y", 0)
-        print(f"[GESTURE] {phase.upper()} at ({x:.0f}, {y:.0f})")
+    @listener.on("/input/**")
+    def on_gesture(payload, address):
+        print(f"[GESTURE] {address} at ({payload['x']}, {payload['y']})")
 
     await asyncio.sleep(0.1)
 
-    gesture_id = f"drag-{int(asyncio.get_event_loop().time() * 1000)}"
-
-    await client.gesture("/input/mouse", {"id": gesture_id, "phase": "start", "x": 100, "y": 100})
-
+    gesture_id = 1
+    await client.gesture("/input/mouse", gesture_id, "start", {"x": 100, "y": 100})
     for i in range(1, 6):
-        await client.gesture(
-            "/input/mouse", {"id": gesture_id, "phase": "move", "x": 100 + i * 20, "y": 100 + i * 10}
-        )
+        await client.gesture("/input/mouse", gesture_id, "move", {"x": 100 + i * 20, "y": 100 + i * 10})
         await asyncio.sleep(0.05)
-
-    await client.gesture("/input/mouse", {"id": gesture_id, "phase": "end", "x": 200, "y": 150})
+    await client.gesture("/input/mouse", gesture_id, "end", {"x": 200, "y": 150})
 
     await asyncio.sleep(0.3)
 
@@ -126,31 +122,26 @@ async def main():
     # =====================
     print("\n--- 5. TIMELINE (Automation) ---")
 
-    @client.on_timeline("/automation/**")
+    @listener.on("/automation/**")
     def on_timeline(timeline, address):
-        kf_count = len(timeline.get("keyframes", []))
-        duration = timeline.get("duration", 0)
-        print(f"[TIMELINE] {address}: {kf_count} keyframes, duration={duration}ms")
+        print(f"[TIMELINE] {address}: {timeline}")
 
     await asyncio.sleep(0.1)
 
+    # Keyframe times are microseconds from the start.
     await client.timeline(
         "/automation/light/brightness",
-        {
-            "duration": 5000,
-            "loop": True,
-            "keyframes": [
-                {"time": 0, "value": 0.0, "easing": "linear"},
-                {"time": 1000, "value": 1.0, "easing": "ease-out"},
-                {"time": 3000, "value": 1.0, "easing": "linear"},
-                {"time": 5000, "value": 0.0, "easing": "ease-in"},
-            ],
-        },
+        [
+            {"time": 0, "value": 0.0, "easing": "linear"},
+            {"time": 1_000_000, "value": 1.0, "easing": "ease-out"},
+            {"time": 3_000_000, "value": 1.0, "easing": "linear"},
+            {"time": 5_000_000, "value": 0.0, "easing": "ease-in"},
+        ],
+        loop=True,
     )
 
     await asyncio.sleep(0.3)
 
-    # Summary
     print("\n=== Signal Type Summary ===")
     print("| Type     | QoS     | Persists | Use Case                    |")
     print("|----------|---------|----------|-----------------------------|")
@@ -158,9 +149,10 @@ async def main():
     print("| Event    | Confirm | No       | Button press, cue trigger   |")
     print("| Stream   | Fire    | No       | Sensors, meters (30-60Hz)   |")
     print("| Gesture  | Fire    | No       | Touch, pen, mouse drag      |")
-    print("| Timeline | Commit  | Yes      | Animation, automation       |")
+    print("| Timeline | Commit  | No       | Animation, automation       |")
 
-    await client.disconnect()
+    await client.close()
+    await listener.close()
     print("\n=== Signal types demo complete ===")
 
 
