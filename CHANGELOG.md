@@ -91,6 +91,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Bridge factory option types are checked; MQTT TLS schemes work; Art-Net and DMX round floats.
 - Bridge app connection forms are used as entered; `clasp-router` flags it passed that did not exist.
 - Python `__version__` matches the package.
+- Rust P2P raises `P2PEvent::Connected` once per link (it came twice, once per side of the handshake).
 - Chat app: password rooms and namespaces ask for their password again on a 5.0 relay; nothing is sent in the clear in an encrypted room without a key.
 - Messages from one publisher reach every subscriber in order (with more than 10 subscribers they could arrive swapped); concurrent writes to one param reach subscribers in revision order and every subscriber ends on the value the router holds.
 - A new subscriber no longer ends on an older value than the router holds when a write races its snapshot.

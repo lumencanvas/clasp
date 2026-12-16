@@ -210,6 +210,14 @@ jobs:
       - name: Test clasp-bus with nats feature
         run: cargo test -p clasp-bus --features nats --lib
 
+      # Two clients over a WebRTC link on the runner. The workspace clippy
+      # run checks the Rust examples, except the P2P one, built here.
+      - name: Test clasp-client with p2p feature
+        run: cargo test -p clasp-client --features p2p --test p2p_events_tests
+
+      - name: Build the Rust examples with p2p
+        run: cargo build -p clasp-examples --examples --features p2p
+
   # Protocol Conformance Suite
   conformance:
     name: Conformance Tests

@@ -166,6 +166,13 @@ impl P2PManager {
         *self.event_callback.write() = Some(Box::new(callback));
     }
 
+    /// Pass an event to the callback, if one is set.
+    fn emit(&self, event: P2PEvent) {
+        if let Some(callback) = self.event_callback.read().as_ref() {
+            callback(event);
+        }
+    }
+
     /// Set the routing mode
     pub fn set_routing_mode(&self, mode: RoutingMode) {
         *self.routing_mode.write() = mode;
@@ -209,12 +216,10 @@ impl P2PManager {
             self.connections.remove(peer_session_id);
 
             // Notify via callback
-            if let Some(callback) = self.event_callback.read().as_ref() {
-                callback(P2PEvent::ConnectionFailed {
-                    peer_session_id: peer_session_id.to_string(),
-                    reason: format!("{} (using relay)", reason),
-                });
-            }
+            self.emit(P2PEvent::ConnectionFailed {
+                peer_session_id: peer_session_id.to_string(),
+                reason: format!("{} (using relay)", reason),
+            });
         }
     }
 
@@ -425,13 +430,11 @@ impl P2PManager {
                 data.len()
             );
             // Emit P2PEvent::Data
-            if let Some(callback) = p2p_manager_data.event_callback.read().as_ref() {
-                callback(P2PEvent::Data {
-                    peer_session_id: peer_id_data.clone(),
-                    data,
-                    reliable,
-                });
-            }
+            p2p_manager_data.emit(P2PEvent::Data {
+                peer_session_id: peer_id_data.clone(),
+                data,
+                reliable,
+            });
         });
 
         connection.transport = Some(transport);
@@ -482,12 +485,10 @@ impl P2PManager {
                 p2p_manager_timeout.connections.remove(&peer_id_timeout);
 
                 // Emit ConnectionFailed event
-                if let Some(callback) = p2p_manager_timeout.event_callback.read().as_ref() {
-                    callback(P2PEvent::ConnectionFailed {
-                        peer_session_id: peer_id_timeout.clone(),
-                        reason: format!("Connection timed out after {} seconds", timeout_secs),
-                    });
-                }
+                p2p_manager_timeout.emit(P2PEvent::ConnectionFailed {
+                    peer_session_id: peer_id_timeout.clone(),
+                    reason: format!("Connection timed out after {} seconds", timeout_secs),
+                });
             }
         });
 
@@ -581,12 +582,10 @@ impl P2PManager {
                 .insert(announce.session_id.clone(), announce.features.clone());
 
             // Notify via callback
-            if let Some(callback) = self.event_callback.read().as_ref() {
-                callback(P2PEvent::PeerAnnounced {
-                    session_id: announce.session_id,
-                    features: announce.features,
-                });
-            }
+            self.emit(P2PEvent::PeerAnnounced {
+                session_id: announce.session_id,
+                features: announce.features,
+            });
         }
     }
 
@@ -625,12 +624,10 @@ impl P2PManager {
             self.send_signal(peer_session_id, signal).await?;
 
             // Notify via callback
-            if let Some(callback) = self.event_callback.read().as_ref() {
-                callback(P2PEvent::Disconnected {
-                    peer_session_id: peer_session_id.to_string(),
-                    reason: Some("User requested disconnect".to_string()),
-                });
-            }
+            self.emit(P2PEvent::Disconnected {
+                peer_session_id: peer_session_id.to_string(),
+                reason: Some("User requested disconnect".to_string()),
+            });
         }
 
         Ok(())
@@ -727,13 +724,11 @@ impl P2PManager {
                 data.len()
             );
             // Emit P2PEvent::Data
-            if let Some(callback) = p2p_manager_data.event_callback.read().as_ref() {
-                callback(P2PEvent::Data {
-                    peer_session_id: peer_id_data.clone(),
-                    data,
-                    reliable,
-                });
-            }
+            p2p_manager_data.emit(P2PEvent::Data {
+                peer_session_id: peer_id_data.clone(),
+                data,
+                reliable,
+            });
         });
 
         // Create connection entry
@@ -857,14 +852,18 @@ impl P2PManager {
 
         if let Some(mut connection) = self.connections.get_mut(from) {
             if connection.correlation_id == correlation_id {
-                connection.state = P2PConnectionState::Connected;
+                // The peer saying its side is up raises the event only if
+                // our own DataChannel has not already done so.
+                let was = std::mem::replace(&mut connection.state, P2PConnectionState::Connected);
+                drop(connection);
+                if was == P2PConnectionState::Connected {
+                    return Ok(());
+                }
 
                 // Notify via callback
-                if let Some(callback) = self.event_callback.read().as_ref() {
-                    callback(P2PEvent::Connected {
-                        peer_session_id: from.to_string(),
-                    });
-                }
+                self.emit(P2PEvent::Connected {
+                    peer_session_id: from.to_string(),
+                });
             }
         }
 
@@ -887,12 +886,10 @@ impl P2PManager {
         self.connections.remove(from);
 
         // Notify via callback
-        if let Some(callback) = self.event_callback.read().as_ref() {
-            callback(P2PEvent::Disconnected {
-                peer_session_id: from.to_string(),
-                reason: reason.map(|s| s.to_string()),
-            });
-        }
+        self.emit(P2PEvent::Disconnected {
+            peer_session_id: from.to_string(),
+            reason: reason.map(|s| s.to_string()),
+        });
 
         Ok(())
     }
@@ -931,7 +928,7 @@ impl P2PManager {
         let our_session_id = self.session_id().ok_or(ClientError::NotConnected)?;
 
         if let Some(mut connection) = self.connections.get_mut(peer_session_id) {
-            connection.state = P2PConnectionState::Connected;
+            let was = std::mem::replace(&mut connection.state, P2PConnectionState::Connected);
 
             // Send connected notification to peer
             let signal = P2PSignal::Connected {
@@ -942,12 +939,15 @@ impl P2PManager {
             drop(connection); // Release the lock before async operation
             self.send_signal(peer_session_id, signal).await?;
 
-            // Notify via callback
-            if let Some(callback) = self.event_callback.read().as_ref() {
-                callback(P2PEvent::Connected {
-                    peer_session_id: peer_session_id.to_string(),
-                });
+            // The peer's notification may have arrived first and raised it.
+            if was == P2PConnectionState::Connected {
+                return Ok(());
             }
+
+            // Notify via callback
+            self.emit(P2PEvent::Connected {
+                peer_session_id: peer_session_id.to_string(),
+            });
         }
 
         Ok(())
