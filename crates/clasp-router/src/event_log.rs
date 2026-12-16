@@ -21,7 +21,7 @@
 //!   It is lost on restart: sequence numbers start from the clock at
 //!   startup, so a cursor from before the restart is older than anything
 //!   retained and gets a 410.
-//! - [`EventLog::shared`] (feature `nats`): a JetStream stream shared by the
+//! - `EventLog::shared` (feature `nats`): a JetStream stream shared by the
 //!   pods of a cluster. A pod appends a logged event to the stream instead of
 //!   delivering it, and every pod delivers what its consumer reads from the
 //!   stream to its own subscribers, so all pods use the stream's order and

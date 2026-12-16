@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
 
-/// Most bytes of entries waiting to be appended, as [`entry_bytes`] counts
+/// Most bytes of entries waiting to be appended, as `entry_bytes` counts
 /// them.
 pub const JOURNAL_QUEUE_BYTES: usize = 16 * 1024 * 1024;
 

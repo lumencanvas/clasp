@@ -134,7 +134,7 @@ impl RouterState {
     /// `max(current_revision + 1, wall clock in microseconds)`, and is stamped
     /// with `pod_id` as its origin, so pods that share state over a signal bus
     /// can order each other's writes (see
-    /// [`ClusterRevisions`](clasp_core::state::ClusterRevisions) and
+    /// [`ClusterRevisions`] and
     /// [`apply_remote`](Self::apply_remote)). Off by default: a single node
     /// keeps the plain 1, 2, 3 sequence.
     ///

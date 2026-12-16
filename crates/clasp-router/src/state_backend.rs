@@ -66,7 +66,7 @@ pub trait StateBackend: Send + Sync {
     /// Switch cluster revision mode on: from now on a local write mints a
     /// hybrid wall-clock revision and is stamped with this pod's id, instead of
     /// the plain 1, 2, 3 counter. See
-    /// [`ClusterRevisions`](clasp_core::state::ClusterRevisions). Called once,
+    /// [`ClusterRevisions`]. Called once,
     /// before the router serves; calling it again replaces the mode.
     fn set_cluster_revisions(&self, cluster: ClusterRevisions);
 

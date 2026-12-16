@@ -1,9 +1,9 @@
 //! Every frame the router sends a client goes through this module.
 //!
-//! A session's transport is wrapped in an [`Outbox`] whose write methods
+//! A session's transport is wrapped in an `Outbox` whose write methods
 //! are private to this module, so there is no other way to reach a client.
 //! On the way out each frame is admitted for its recipient by
-//! [`policy`]: the session's token must hold a read or admin scope for the
+//! `policy`: the session's token must hold a read or admin scope for the
 //! address, and the application's [`SnapshotFilter`] must leave the value
 //! visible (rewriting it where it redacts). That holds for live fan-out
 //! of every signal type, LOGGED events and their catch-up, gesture flushes,

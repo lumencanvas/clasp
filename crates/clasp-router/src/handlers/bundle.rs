@@ -4,7 +4,7 @@
 //! commit), with the checks each would pass on its own (scope, federation
 //! namespace, write rules). If any fails, the entire bundle is rejected.
 //! A bundle with a timestamp in the future waits until then (see
-//! [`scheduled`]).
+//! `scheduled`).
 
 use clasp_core::{AckMessage, BundleMessage, Message, PublishMessage, SetMessage, SignalType};
 use tracing::debug;

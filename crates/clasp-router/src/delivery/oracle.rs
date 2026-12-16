@@ -1,5 +1,5 @@
 //! The egress oracle: checks a frame on its way to a session against the
-//! two rules in [`policy`](super::policy), independently of the code that
+//! two rules in `policy`, independently of the code that
 //! decided to send it.
 //!
 //! [`check`] decodes nothing and trusts nothing the delivery path computed:

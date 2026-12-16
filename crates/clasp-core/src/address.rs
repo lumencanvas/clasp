@@ -82,7 +82,7 @@ impl Address {
         self.segments.iter().any(|s| s.contains('*'))
     }
 
-    /// Check if this address matches a pattern, as [`glob_match`] does.
+    /// Check if this address matches a pattern, as [`glob_match()`] does.
     pub fn matches(&self, pattern: &Address) -> bool {
         glob_match(pattern.as_str(), self.as_str())
     }
@@ -110,7 +110,7 @@ impl TryFrom<String> for Address {
     }
 }
 
-/// A pattern, matched as [`glob_match`] matches.
+/// A pattern, matched as [`glob_match()`] matches.
 #[derive(Debug, Clone)]
 pub struct Pattern {
     address: Address,
@@ -126,7 +126,7 @@ impl Pattern {
         })
     }
 
-    /// Check if an address matches this pattern, as [`glob_match`] does.
+    /// Check if an address matches this pattern, as [`glob_match()`] does.
     pub fn matches(&self, addr: &str) -> bool {
         if self.address.is_pattern() {
             glob_match(self.address.as_str(), addr)
@@ -138,7 +138,7 @@ impl Pattern {
 
     /// Whether every address that `pattern` can match is one this pattern
     /// matches. `pattern` is a subscription pattern, or any glob that is
-    /// expanded with [`glob_match`] (as a snapshot is); without glob
+    /// expanded with [`glob_match()`] (as a snapshot is); without glob
     /// characters it is a single address and this is [`matches`].
     ///
     /// Matching the pattern as if it were an address is not enough: a `*`
@@ -199,7 +199,7 @@ fn has_partial_globstar(pattern: &str) -> bool {
 ///
 /// A `**` matches zero or more segments in the middle of a pattern and one
 /// or more at its end (`/a/**` matches `/a/` but not `/a`), as in
-/// [`glob_match`]. Each `**` of `outer` takes a run of `inner`'s segments
+/// [`glob_match()`]. Each `**` of `outer` takes a run of `inner`'s segments
 /// that, at its shortest, is as long as the `**` needs.
 fn covers_segments(outer: &[&str], inner: &[&str]) -> bool {
     // Fewest segments the inner segment at `j` matches.

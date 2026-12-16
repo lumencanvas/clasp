@@ -317,7 +317,8 @@ impl Router {
         self
     }
 
-    /// What a new session is sent after WELCOME (see [`WelcomeSnapshot`]).
+    /// What a new session is sent after WELCOME (see
+    /// [`WelcomeSnapshot`](crate::WelcomeSnapshot)).
     pub fn with_welcome_snapshot(mut self, policy: crate::WelcomeSnapshot) -> Self {
         self.welcome_snapshot = policy;
         self

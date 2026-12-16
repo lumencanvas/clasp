@@ -53,7 +53,7 @@ pub fn cost_of(message: &Message) -> u32 {
     }
 }
 
-/// What [`TokenBucket::take`] decided.
+/// What `TokenBucket::take` decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RateAdmit {
     Allowed,

@@ -113,7 +113,7 @@ impl Usage {
 }
 
 impl StateStore {
-    /// Bytes the params hold, as [`param_bytes`] estimates them.
+    /// Bytes the params hold, as `param_bytes` estimates them.
     pub fn bytes(&self) -> usize {
         self.usage.bytes
     }

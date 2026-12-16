@@ -21,8 +21,9 @@ impl Router {
     /// buckets this pod no longer sends them. Open the buckets on the bus's
     /// own NATS connection (`NatsSignalBus::client`), as the relay does: the
     /// pod takes the bus's connection state for theirs, and while it is down
-    /// reads nothing from them and drops nothing from memory. See
-    /// [`crate::param_store`] for what it guarantees.
+    /// reads nothing from them and drops nothing from memory. The cluster
+    /// guide (`docs/deployment/cluster.md`, "Parameters in NATS") says what
+    /// it guarantees.
     pub fn with_param_kv(mut self, kv: Arc<clasp_bus::ParamKv>) -> Self {
         self.param_kv.kv = Some(kv);
         self
@@ -30,8 +31,9 @@ impl Router {
 
     /// How long a param no subscriber on this pod needs stays in its memory
     /// after it was last set or read in, with the param buckets; `None`
-    /// keeps every param. The default is 30 seconds. See
-    /// [`crate::param_store`] for what dropping one changes.
+    /// keeps every param. The default is 30 seconds. The cluster guide
+    /// (`docs/deployment/cluster.md`, "Parameters in NATS") says what
+    /// dropping one changes.
     pub fn with_param_cache_keep(mut self, keep: Option<Duration>) -> Self {
         self.param_kv.keep = keep;
         self
