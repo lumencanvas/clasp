@@ -8,10 +8,13 @@
 //! keeps every other pod's writers out, and revisions of the address rise
 //! across the cluster.
 //!
-//! A lock lives in the entry with a lease: it lapses [`LOCK_LEASE`] after
-//! it was taken or last renewed, so a pod that dies does not hold it for
-//! ever. Lease times are wall clock, so pods need synchronized clocks, as
-//! cluster revisions already do.
+//! A lock lives in the entry with a lease: it lapses a lease (by default
+//! [`DEFAULT_LOCK_LEASE`]) after it was taken or last renewed, so a pod
+//! that dies does not hold it for ever. The holder's writes renew it, and
+//! so does its pod while the session lasts; a session's locks are released
+//! when it ends (see [`super::leases`]). A lapsed lock no other write has
+//! replaced is still its holder's to renew. Lease times are wall clock, so
+//! pods need synchronized clocks, as cluster revisions already do.
 //!
 //! The price is a bucket read and a write before the SET is answered, and
 //! a refusal (ERROR 501) when the buckets do not answer: a strict write
@@ -28,14 +31,14 @@ use clasp_core::{codec, Message, SetMessage};
 use super::ParamStore;
 use crate::session::SessionId;
 
-/// How long a strict lock lasts unless its holder's pod renews it.
-pub(crate) const LOCK_LEASE: Duration = Duration::from_secs(30);
+/// How long a strict lock lasts unless it is renewed.
+pub(crate) const DEFAULT_LOCK_LEASE: Duration = Duration::from_secs(30);
 
 /// Longest a strict write may take, reads, writes and retries together.
-const STRICT_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const STRICT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Tries before a write that keeps losing races to other writers gives up.
-const ATTEMPTS: usize = 10;
+pub(super) const ATTEMPTS: usize = 10;
 
 /// Why a strict write was not stored.
 #[derive(Debug)]
@@ -50,19 +53,18 @@ pub(crate) enum StrictRefusal {
 
 /// What a strict write stores, given what the entry holds: the revision it
 /// gets and the lock it leaves, or why it is refused. `mint` gives the next
-/// revision over a stored one.
+/// revision over a stored one; a lock taken or kept lasts `lease_ms`.
 pub(super) fn decide(
     stored: Option<&KvValue>,
     set: &SetMessage,
     writer: &str,
     now_ms: u64,
+    lease_ms: u64,
     mint: impl Fn(u64) -> u64,
 ) -> Result<(u64, Option<KvLock>), UpdateError> {
     let current = stored.map_or(0, |value| value.revision);
-    let held = stored
-        .and_then(|value| value.lock.as_ref())
-        .filter(|lock| lock.until_ms > now_ms);
-    if let Some(lock) = held {
+    let record = stored.and_then(|value| value.lock.as_ref());
+    if let Some(lock) = record.filter(|lock| lock.until_ms > now_ms) {
         if lock.holder != writer {
             return Err(UpdateError::LockHeld {
                 holder: lock.holder.clone(),
@@ -77,16 +79,13 @@ pub(super) fn decide(
             });
         }
     }
-    let lock = if set.lock {
-        Some(KvLock {
-            holder: writer.to_string(),
-            until_ms: now_ms.saturating_add(LOCK_LEASE.as_millis() as u64),
-        })
-    } else if set.unlock {
-        None
-    } else {
-        held.cloned()
-    };
+    // Another session's live lock refused the write above, so the record
+    // here is the writer's own or a lapsed one, which goes.
+    let mine = record.is_some_and(|lock| lock.holder == writer);
+    let lock = (set.lock || (mine && !set.unlock)).then(|| KvLock {
+        holder: writer.to_string(),
+        until_ms: now_ms.saturating_add(lease_ms),
+    });
     Ok((mint(current), lock))
 }
 
@@ -130,25 +129,31 @@ impl ParamStore {
                 Err(StrictRefusal::Unavailable(_)) => "unavailable",
             },
         );
-        let (stamped, frame) = outcome?;
+        let (stamped, frame, lock) = outcome?;
+        self.leases.track(&stamped.address, lock.as_ref());
         self.deliverer
             .write_decided(&stamped, &frame, writer, &self.pod_id);
         Ok((stamped.revision.unwrap_or_default(), frame))
     }
 
-    /// The SET as stored and its frame.
+    /// The SET as stored, its frame and the lock stored with it.
     async fn try_strict(
         &self,
         set: &SetMessage,
         writer: &str,
-    ) -> Result<(SetMessage, Bytes), StrictRefusal> {
+    ) -> Result<(SetMessage, Bytes, Option<KvLock>), StrictRefusal> {
         let unavailable = |e: clasp_bus::BusError| StrictRefusal::Unavailable(e.to_string());
         let ttl = self.ttl_for(set);
         for _ in 0..ATTEMPTS {
             let entry = self.kv.entry(&set.address).await.map_err(unavailable)?;
-            let (revision, lock) = decide(entry.value.as_ref(), set, writer, now_ms(), |at| {
-                self.revisions.mint(at)
-            })
+            let (revision, lock) = decide(
+                entry.value.as_ref(),
+                set,
+                writer,
+                now_ms(),
+                self.lease.as_millis() as u64,
+                |at| self.revisions.mint(at),
+            )
             .map_err(StrictRefusal::Update)?;
             let stamped = SetMessage {
                 revision: Some(revision),
@@ -160,7 +165,7 @@ impl ParamStore {
                 revision,
                 origin: self.pod_id.clone(),
                 frame: frame.clone(),
-                lock,
+                lock: lock.clone(),
             };
             if self
                 .kv
@@ -168,7 +173,7 @@ impl ParamStore {
                 .await
                 .map_err(unavailable)?
             {
-                return Ok((stamped, frame));
+                return Ok((stamped, frame, lock));
             }
         }
         Err(StrictRefusal::Unavailable(format!(
@@ -183,6 +188,7 @@ mod tests {
     use clasp_core::Value;
 
     const NOW: u64 = 1_000_000;
+    const LEASE: u64 = 30_000;
 
     fn set(revision: Option<u64>, lock: bool, unlock: bool) -> SetMessage {
         SetMessage {
@@ -207,19 +213,30 @@ mod tests {
         }
     }
 
-    fn next(at: u64) -> u64 {
-        at + 1
+    fn decide_at(
+        stored: Option<&KvValue>,
+        set: &SetMessage,
+        writer: &str,
+    ) -> Result<(u64, Option<KvLock>), UpdateError> {
+        decide(stored, set, writer, NOW, LEASE, |at| at + 1)
+    }
+
+    fn leased(holder: &str) -> Option<KvLock> {
+        Some(KvLock {
+            holder: holder.into(),
+            until_ms: NOW + LEASE,
+        })
     }
 
     #[test]
     fn a_write_mints_over_the_stored_revision() {
         assert_eq!(
-            decide(None, &set(None, false, false), "s", NOW, next).unwrap(),
+            decide_at(None, &set(None, false, false), "s").unwrap(),
             (1, None)
         );
         let at_7 = stored(7, None);
         assert_eq!(
-            decide(Some(&at_7), &set(None, false, false), "s", NOW, next).unwrap(),
+            decide_at(Some(&at_7), &set(None, false, false), "s").unwrap(),
             (8, None)
         );
     }
@@ -227,17 +244,17 @@ mod tests {
     #[test]
     fn the_expected_revision_is_the_stored_one() {
         let at_7 = stored(7, None);
-        assert!(decide(Some(&at_7), &set(Some(7), false, false), "s", NOW, next).is_ok());
+        assert!(decide_at(Some(&at_7), &set(Some(7), false, false), "s").is_ok());
         assert!(matches!(
-            decide(Some(&at_7), &set(Some(6), false, false), "s", NOW, next),
+            decide_at(Some(&at_7), &set(Some(6), false, false), "s"),
             Err(UpdateError::RevisionConflict {
                 expected: 6,
                 actual: 7
             })
         ));
         // Nothing stored is revision 0.
-        assert!(decide(None, &set(Some(0), false, false), "s", NOW, next).is_ok());
-        assert!(decide(None, &set(Some(3), false, false), "s", NOW, next).is_err());
+        assert!(decide_at(None, &set(Some(0), false, false), "s").is_ok());
+        assert!(decide_at(None, &set(Some(3), false, false), "s").is_err());
     }
 
     #[test]
@@ -247,34 +264,31 @@ mod tests {
             set(None, false, false),
             set(None, false, true),
             set(None, true, false),
+            set(Some(7), false, false),
         ] {
             assert!(matches!(
-                decide(Some(&locked), &other, "other", NOW, next),
+                decide_at(Some(&locked), &other, "other"),
                 Err(UpdateError::LockHeld { .. })
             ));
         }
-        // The holder keeps it while writing, and lets it go on unlock.
-        let (_, kept) =
-            decide(Some(&locked), &set(None, false, false), "holder", NOW, next).unwrap();
-        assert_eq!(kept, locked.lock);
-        let (_, released) =
-            decide(Some(&locked), &set(None, false, true), "holder", NOW, next).unwrap();
+        // The holder's writes keep it and renew its lease; unlock lets go.
+        let (_, kept) = decide_at(Some(&locked), &set(None, false, false), "holder").unwrap();
+        assert_eq!(kept, leased("holder"));
+        let (_, released) = decide_at(Some(&locked), &set(None, false, true), "holder").unwrap();
         assert_eq!(released, None);
     }
 
     #[test]
-    fn a_lock_is_leased_and_a_lapsed_one_is_gone() {
-        let (_, lock) = decide(None, &set(None, true, false), "s", NOW, next).unwrap();
-        let lock = lock.unwrap();
-        assert_eq!(lock.holder, "s");
-        assert_eq!(lock.until_ms, NOW + LOCK_LEASE.as_millis() as u64);
+    fn a_lock_is_leased_and_a_lapsed_one_is_its_holders_until_replaced() {
+        let (_, lock) = decide_at(None, &set(None, true, false), "s").unwrap();
+        assert_eq!(lock, leased("s"));
 
         let lapsed = stored(7, Some(("holder", NOW)));
-        let (_, left) =
-            decide(Some(&lapsed), &set(None, false, false), "other", NOW, next).unwrap();
-        assert_eq!(left, None, "a lapsed lock is not carried on");
-        let (_, taken) =
-            decide(Some(&lapsed), &set(None, true, false), "other", NOW, next).unwrap();
-        assert_eq!(taken.unwrap().holder, "other");
+        let (_, left) = decide_at(Some(&lapsed), &set(None, false, false), "other").unwrap();
+        assert_eq!(left, None, "another writer replaces a lapsed lock");
+        let (_, taken) = decide_at(Some(&lapsed), &set(None, true, false), "other").unwrap();
+        assert_eq!(taken, leased("other"));
+        let (_, renewed) = decide_at(Some(&lapsed), &set(None, false, false), "holder").unwrap();
+        assert_eq!(renewed, leased("holder"), "its holder renews it");
     }
 }

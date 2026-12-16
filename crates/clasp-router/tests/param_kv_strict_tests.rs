@@ -20,17 +20,24 @@ mod raw_set;
 use clasp_core::address::Pattern;
 use clasp_core::{BundleMessage, Message, SetMessage, Value};
 use clasp_router::RouterStateConfig;
-use clasp_test_utils::{TestRouter, ValueCollector};
+use clasp_test_utils::{wait_for, TestRouter, ValueCollector};
 use cluster::{client, Cluster, WAIT};
-use raw_set::RawSession;
+use raw_set::{raw_set, RawSession};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// A pod whose writes under `strict/**` are strict.
 async fn strict_pod(cluster: &Cluster, name: &str) -> TestRouter {
+    strict_pod_leasing(cluster, name, Duration::from_secs(30)).await
+}
+
+/// [`strict_pod`] with a lock lease of `lease`.
+async fn strict_pod_leasing(cluster: &Cluster, name: &str, lease: Duration) -> TestRouter {
     let router = cluster
         .builder(name, RouterStateConfig::default())
         .await
-        .with_strict_params(vec![Pattern::compile(&cluster.addr("strict/**")).unwrap()]);
+        .with_strict_params(vec![Pattern::compile(&cluster.addr("strict/**")).unwrap()])
+        .with_strict_lock_lease(lease);
     TestRouter::start_with_shared_router(Arc::new(router)).await
 }
 
@@ -190,5 +197,53 @@ async fn a_strict_write_reaches_subscribers_on_every_pod() {
     assert!(far.wait_for_count(1, WAIT).await, "other pod");
     assert_eq!(near.values()[0].1, Value::Int(7));
     assert_eq!(far.values()[0].1, Value::Int(7));
+    cluster.remove().await;
+}
+
+/// A strict lock ends with its holder's session, for writers on every pod.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a NATS server with JetStream; set TEST_NATS_URL"]
+async fn a_strict_lock_ends_with_its_session() {
+    let cluster = Cluster::new().await;
+    let a = strict_pod(&cluster, "pod-a").await;
+    let b = strict_pod(&cluster, "pod-b").await;
+    let x = cluster.addr("strict/x");
+    let mut holder = RawSession::open(&a.url()).await;
+    holder.set(&locking(&x, 1)).await.unwrap();
+    assert_eq!(raw_set(&b.url(), &plain(&x, 2)).await, Err(401));
+
+    holder.close().await;
+    let freed = wait_for(
+        || async { raw_set(&b.url(), &plain(&x, 3)).await.is_ok() },
+        Duration::from_millis(50),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(freed, "the lock outlived its session");
+    let stored = cluster.kv.get(&x).await.unwrap().expect("stored");
+    assert_eq!(stored.lock, None);
+    cluster.remove().await;
+}
+
+/// The holder's pod renews its lock, so the lock outlasts its lease while
+/// the holder stays connected.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a NATS server with JetStream; set TEST_NATS_URL"]
+async fn a_strict_lock_is_renewed_while_its_holder_stays() {
+    let lease = Duration::from_millis(600);
+    let cluster = Cluster::new().await;
+    let a = strict_pod_leasing(&cluster, "pod-a", lease).await;
+    let b = strict_pod_leasing(&cluster, "pod-b", lease).await;
+    let x = cluster.addr("strict/x");
+    let mut holder = RawSession::open(&a.url()).await;
+    holder.set(&locking(&x, 1)).await.unwrap();
+
+    tokio::time::sleep(lease * 3).await;
+    assert_eq!(
+        raw_set(&b.url(), &plain(&x, 2)).await,
+        Err(401),
+        "the lock lapsed while its holder stayed"
+    );
+    holder.close().await;
     cluster.remove().await;
 }

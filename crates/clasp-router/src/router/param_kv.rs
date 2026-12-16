@@ -52,6 +52,15 @@ impl Router {
         self
     }
 
+    /// How long a strict lock outlives a pod that dies or loses NATS while
+    /// one of its sessions holds it (see
+    /// [`with_strict_params`](Self::with_strict_params)). The holder's pod
+    /// renews it every third of this. The default is 30 seconds.
+    pub fn with_strict_lock_lease(mut self, lease: Duration) -> Self {
+        self.param_kv.lease = lease.max(Duration::from_millis(300));
+        self
+    }
+
     /// Hand the buckets to the bus interest and start the write-back.
     pub(super) fn start_param_store(&self) {
         let Some(kv) = self.param_kv.kv.clone() else {
@@ -74,8 +83,15 @@ impl Router {
             interest: Arc::downgrade(&self.bus_interest),
             keep: self.param_kv.keep,
             strict: self.param_kv.strict.clone(),
+            lease: self.param_kv.lease,
         }));
         self.bus_interest.set_param_store(Arc::clone(&store));
+        if !self.param_kv.strict.is_empty() {
+            Arc::clone(&store).spawn_lease_renewal(
+                self.shutdown.subscribe(),
+                BackgroundTaskGuard::new(&self.background),
+            );
+        }
         store.spawn_writer(
             self.shutdown.subscribe(),
             BackgroundTaskGuard::new(&self.background),

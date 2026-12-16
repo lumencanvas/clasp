@@ -59,6 +59,7 @@ use crate::delivery::Deliverer;
 use crate::state::RouterState;
 
 mod fetches;
+mod leases;
 pub(crate) mod strict;
 mod sweep;
 
@@ -103,6 +104,10 @@ pub(crate) struct ParamStore {
     strict: Vec<clasp_core::address::Pattern>,
     /// Mints the revisions of strict writes.
     revisions: clasp_core::state::ClusterRevisions,
+    /// How long a strict lock lasts unless it is renewed.
+    lease: Duration,
+    /// The strict locks this pod's sessions hold.
+    leases: leases::Leases,
 }
 
 /// How a router uses the param buckets, as its builder sets it.
@@ -111,6 +116,7 @@ pub(crate) struct KvOptions {
     pub kv: Option<Arc<ParamKv>>,
     pub keep: Option<Duration>,
     pub strict: Vec<clasp_core::address::Pattern>,
+    pub lease: Duration,
 }
 
 impl Default for KvOptions {
@@ -119,6 +125,7 @@ impl Default for KvOptions {
             kv: None,
             keep: Some(DEFAULT_CACHE_KEEP),
             strict: Vec::new(),
+            lease: strict::DEFAULT_LOCK_LEASE,
         }
     }
 }
@@ -144,6 +151,8 @@ pub(crate) struct ParamStoreParts {
     pub keep: Option<Duration>,
     /// Addresses whose writes are decided in the buckets.
     pub strict: Vec<clasp_core::address::Pattern>,
+    /// How long a strict lock lasts unless it is renewed.
+    pub lease: Duration,
 }
 
 /// The per-key TTL a value goes to the buckets with: the SET's own `ttl`,
@@ -176,10 +185,13 @@ impl ParamStore {
             interest,
             keep,
             strict,
+            lease,
         } = parts;
         Self {
             revisions: clasp_core::state::ClusterRevisions::new(pod_id.clone()),
             strict,
+            lease,
+            leases: Default::default(),
             kv,
             pod_id,
             root,

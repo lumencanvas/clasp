@@ -89,8 +89,14 @@ impl SessionHoldings<'_> {
     /// taken out of the map, on a condition of its own.
     pub(super) async fn teardown_removed(&self, session: &Session) {
         self.release_routes(&session.id).await;
-        for address in session.locks.take() {
-            self.state.release_lock(&address, &session.id);
+        let locks = session.locks.take();
+        for address in &locks {
+            self.state.release_lock(address, &session.id);
+        }
+        // Strict locks live in the param buckets.
+        #[cfg(feature = "nats")]
+        if let Some(store) = self.bus_interest.param_store() {
+            store.release_leases(&session.id, locks);
         }
         release_presence(session, self.presence).await;
     }
