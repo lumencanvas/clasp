@@ -1,4 +1,5 @@
 use super::nats_url_credentials;
+use clap::Parser;
 
 #[test]
 fn nats_url_credentials_are_read_and_decoded() {
