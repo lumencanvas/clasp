@@ -224,7 +224,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `@clasp-to/core` 4.4.0: **need do nothing.** After a reconnect a subscription is sent again with its `maxRate` and `epsilon`; before, it came back without them, so the router sent every update.
 - `@clasp-to/core` 4.4.0: **need do nothing.** When `ClaspBuilder.connect()` (and so the SDK's `connect` helpers) fails, it closes the client it made. Before, that client, which the caller never got, went on reconnecting in the background.
 - `@clasp-to/crypto` 5.0.0: **must upgrade all peers together.** See [E2E](#e2e-encryption-wire-v2).
-- `@clasp-to/core` 4.4.0: **should check** if you build PUBLISH messages by hand: `PublishMessage` lost `keyframes` and `loop`, which were never sent. A timeline is the `value`; see [Timelines](#timelines-carry-their-keyframes). `timeline()` takes a `duration` option, and keyframes take `easing: 'cubic-bezier'` with `bezier`.
+- `@clasp-to/core` 4.4.0: **should check** if you build PUBLISH messages by hand: `PublishMessage`'s `keyframes` and `loop` were never sent and are deprecated. A timeline is the `value`; see [Timelines](#timelines-carry-their-keyframes). `timeline()` takes a `duration` option, and keyframes take `easing: 'cubic-bezier'` with `bezier`.
 - `@clasp-to/sdk` 5.0.0: **should check** `RelayBuilder`. `journal()` takes only a path. The log level goes in `RUST_LOG` (use `toEnvVars()`; `toCommand()` and compose output set it for you). New `noGuest()`, `noRegister()`, `healthHost()`, `mqtt(port, { allowPlaintext })`, `osc(port, { allowUnauthenticated })`. `discover()` now works against the relay's rendezvous server and takes `tag` and `token`.
 
 ## Python

@@ -172,6 +172,10 @@ export interface PublishMessage {
   id?: number;
   phase?: 'start' | 'move' | 'end' | 'cancel';
   timestamp?: number;
+  /** @deprecated Never sent. A timeline travels as `value`; see `timelineValue`. */
+  keyframes?: TimelineKeyframe[];
+  /** @deprecated Never sent. A timeline travels as `value`; see `timelineValue`. */
+  loop?: boolean;
 }
 
 /**

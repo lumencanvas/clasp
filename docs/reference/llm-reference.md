@@ -12,7 +12,7 @@ Dense, structured reference for LLM code generation. Covers every API surface, w
 
 CLASP (Control Linkage and Signal Protocol) is a real-time signal routing protocol. Architecture: hub-spoke with a central **router** that clients connect to via WebSocket, QUIC, or other transports. The router manages state, routes signals, enforces auth, runs a rules engine, and handles federation.
 
-- **Version**: 4.1.0
+- **Version**: 5.0 (Rust crates and relay 5.0.0, `@clasp-to/core` 4.4.0, Python `clasp-to` 4.3.0)
 - **Rust crates**: 16 (see Crate Map below)
 - **SDKs**: JavaScript (`@clasp-to/core`), Python (`clasp-to`), Rust (`clasp-client`), Embedded (`clasp-embedded`)
 - **Default port**: 7330 (WebSocket), 7331 (QUIC/server), 7350 (auth HTTP)

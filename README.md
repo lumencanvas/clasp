@@ -599,13 +599,13 @@ cd deploy/relay && cargo build --release --features federation
 clasp-relay --ws-port 7330
 
 # Leaf (connects to the hub, owns /site-a/**)
-clasp-relay --ws-port 7331 --rendezvous-port 0 \
+clasp-relay --ws-port 7331 \
     --federation-hub ws://hub:7330 \
     --federation-id site-a \
     --federation-namespace "/site-a/**"
 ```
 
-`--rendezvous-port 0` keeps a leaf on the same host as the hub from colliding with the hub's rendezvous port (7340 by default). Federation links separate sites. To add capacity in one place, run several relays as a [cluster](docs/deployment/cluster.md) instead.
+Federation links separate sites. To add capacity in one place, run several relays as a [cluster](docs/deployment/cluster.md) instead.
 
 ## Documentation
 
