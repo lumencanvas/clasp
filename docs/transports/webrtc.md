@@ -6,7 +6,7 @@ order: 8
 
 # WebRTC Transport
 
-WebRTC DataChannels enable direct peer-to-peer communication between CLASP clients, bypassing the relay entirely. Two browsers (or native clients) talk directly to each other with DTLS encryption.
+WebRTC DataChannels carry data directly between two CLASP clients, bypassing the relay. Traffic is encrypted with DTLS.
 
 ## When to Use WebRTC
 
@@ -39,58 +39,38 @@ WEBRTC (direct):
 4. Client B sends the answer back via the relay
 5. Both sides exchange ICE candidates via the relay
 6. Direct DataChannel connection is established
-7. All subsequent CLASP frames flow peer-to-peer
-
-## Feature Flag
-
-WebRTC is not included in default features:
-
-```bash
-cargo build --features webrtc
-```
+7. All subsequent data flows peer-to-peer
 
 ## Rust Transport API
 
+`WebRtcTransport` in `clasp-transport` (feature `webrtc`, not in the defaults) is the DataChannel layer. It does no signaling of its own: you carry the offer, answer and ICE candidates between the two peers, over CLASP or anything else. Most Rust programs want the `clasp-client` `p2p` feature instead, which does the signaling through the router; see [P2P & WebRTC](../core/p2p.md).
+
 ```rust
-use clasp_transport::webrtc::{WebRtcTransport, WebRtcConfig};
+use bytes::Bytes;
+use clasp_transport::{WebRtcConfig, WebRtcTransport};
 
-let config = WebRtcConfig {
-    ice_servers: vec![
-        "stun:stun.l.google.com:19302".into(),
-    ],
-    ..Default::default()
-};
+// Peer A: create an offer and send it to peer B.
+let (a, offer_sdp) = WebRtcTransport::new_offerer_with_config(WebRtcConfig::default()).await?;
+a.on_ice_candidate(|candidate| { /* send to peer B */ });
 
-let (sender, receiver) = WebRtcTransport::connect(config, signaling_channel).await?;
+// Peer B: answer it and send the answer back.
+let (b, answer_sdp) = WebRtcTransport::new_answerer(&offer_sdp).await?;
+b.on_data(|data, reliable| println!("{} bytes, reliable={reliable}", data.len()));
 
-// Same trait as every other transport
-sender.send(clasp_frame).await?;
+// Peer A again, with B's answer and candidates.
+a.set_remote_answer(&answer_sdp).await?;
+// a.add_ice_candidate(&candidate_json).await? for each candidate from B
+a.on_connection_ready(|| println!("open"));
+
+a.send_reliable(Bytes::from_static(b"hello")).await?;   // ordered
+a.send_unreliable(Bytes::from_static(b"sample")).await?; // best effort
 ```
+
+`WebRtcConfig` has `ice_servers` (STUN or TURN URLs) and `reliable_channel` and `unreliable_channel` (both on by default). `reliable_channel()` and `unreliable_channel()` return a sender and receiver pair with the same traits as every other transport.
 
 ## Browser Usage
 
-```javascript
-import { ClaspP2P } from '@clasp-to/webrtc'
-
-const p2p = new ClaspP2P({
-  signaling: 'ws://localhost:7330',
-  rtcConfig: {
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' }
-    ]
-  },
-  clientId: 'browser-1'
-})
-
-await p2p.connect()
-
-// Connect to a specific peer
-const peer = await p2p.connectToPeer('browser-2')
-peer.set('/local/value', 42)
-peer.on('/local/**', (value, address) => {
-  console.log(address, value)
-})
-```
+`@clasp-to/core` has no WebRTC API. In the browser, create an `RTCPeerConnection` yourself and carry its offer, answer and ICE candidates over CLASP; `examples/js/video-p2p.html` does this for video, and [P2P & WebRTC](../core/p2p.md#video-streaming) walks through it.
 
 ## ICE Servers (NAT Traversal)
 
@@ -114,51 +94,19 @@ ICE tries paths in order: direct LAN > STUN (public IP) > TURN (relay fallback).
 
 ## DataChannel Reliability Modes
 
-WebRTC DataChannels can be configured per-channel:
-
-### Reliable (default)
-Ordered, guaranteed delivery. Behaves like TCP:
-```javascript
-const channel = peer.createDataChannel('/control', {
-  ordered: true
-})
-```
-
-### Unreliable
-Unordered, best-effort. Behaves like UDP, which suits real-time data:
-```javascript
-const channel = peer.createDataChannel('/stream', {
-  ordered: false,
-  maxRetransmits: 0
-})
-```
-
-### Partially Reliable
-Limited retransmissions: a middle ground:
-```javascript
-const channel = peer.createDataChannel('/media', {
-  ordered: true,
-  maxRetransmits: 3
-})
-```
-
-## Hybrid Mode
-
-Use both the relay and P2P connections. The relay provides shared state and signaling; P2P provides low-latency direct communication between specific peers:
+In the browser, `RTCPeerConnection.createDataChannel` chooses per channel:
 
 ```javascript
-const client = await new ClaspBuilder('ws://localhost:7330')
-  .withP2P({
-    enabled: true,
-    rtcConfig: { iceServers: [...] },
-    preferP2P: true,
-    fallbackToRouter: true
-  })
-  .connect()
-
-// Automatically uses P2P when available, falls back to relay
-await client.set('/peer/browser-2/value', 42)
+const control = pc.createDataChannel('control', { ordered: true });                    // reliable
+const samples = pc.createDataChannel('samples', { ordered: false, maxRetransmits: 0 }); // unreliable
+const media = pc.createDataChannel('media', { ordered: true, maxRetransmits: 3 });     // partly reliable
 ```
+
+The Rust transport opens one reliable and one unreliable channel (`send_reliable`, `send_unreliable`).
+
+## Relay and P2P Together
+
+The router keeps shared state and carries the signaling; P2P carries the traffic between two particular peers. The Rust client's routing modes (`PreferP2P`, `P2POnly`, `ServerOnly`) choose whether `send_p2p` goes directly or through the router; see [Routing Modes and Fallback](../core/p2p.md#routing-modes-and-fallback).
 
 ## Performance
 

@@ -34,6 +34,10 @@ C. Release mechanics (about 1 day): crate pins `4.5` to `5.0` (workspace and rel
 
 T. Timeline signals carry no keyframes (found 2026-12-16): the binary PUBLISH layout has no slot for timeline data. The Rust encoder writes only `value`, `payload` or `samples` and the decoder sets `timeline: None`; the JS and Python `timeline()` put the keyframes in fields the encoder never writes. So every timeline reaches subscribers as an empty PUBLISH, in 4.5 too. Plan: carry the timeline as the PUBLISH value (value indicator 1) holding a map `{keyframes: [{time, value, easing, bezier?}], loop, start_time?}`, which routers already forward unchanged (4.5 included); the Rust decoder fills `timeline` from such a map; JS and Python `timeline()` send it and subscribers get the map. Spec the layout, round-trip tests in all three codecs, a cross-language test.
 
+U. Scheduled bundles are never scheduled (found 2026-12-16): BUNDLE carries an optional timestamp (spec, every client's `bundle(..., at)`, the bundles docs and examples), but the router ignores it and applies every bundle on arrival, in 4.5 too. Plan: validate on arrival as now, then hold a bundle whose timestamp is in the future and apply it then (server time in microseconds, the clock WELCOME reports); a cap on how far ahead and on pending bundles per session; a bundle whose time has passed applies at once. Tests with a paused clock.
+
+W. Rust P2P relay fallback sends nothing (found 2026-12-16): `P2PManager::send_to_peer` returns `SendResult::Relay` when there is no P2P link (PreferP2P with `auto_fallback`, or ServerOnly) without sending anything. Plan: send the bytes as a signal to `/clasp/p2p/signal/{peer}` (the router already delivers those to the one target session, across pods), `{type: "data", from, data}`, and have `handle_signal` raise `P2PEvent::Data { reliable: true }` for it. Test with two clients and ServerOnly.
+
 D. Then: CI on the branch (PR with go-ahead), build matrix, DMX hardware check, release, upgrade the demo relay first.
 
 ## 4. Performance (after the release, measure first)

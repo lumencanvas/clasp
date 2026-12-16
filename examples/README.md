@@ -31,7 +31,6 @@ npm install @clasp-to/core
 | `locks.js` | Exclusive control, lock contention, hierarchical locks |
 | `late-joiner.js` | State synchronization for late-joining clients |
 | `security-tokens.js` | CPSK tokens, scoped permissions, authentication |
-| `p2p-webrtc.js` | Peer-to-peer via WebRTC DataChannels |
 | `embedded-server.js` | Integrating CLASP into your Node.js app |
 | `relay-server.js` | Programmatic relay server with `@clasp-to/relay` |
 | `relay-test-harness.js` | Integration test harness with ephemeral relays |
