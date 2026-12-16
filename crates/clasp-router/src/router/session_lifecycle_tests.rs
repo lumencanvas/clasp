@@ -1,28 +1,10 @@
 use super::token_recheck::{revalidate_session_tokens, token_recheck_verdict};
 use super::*;
+use crate::test_fakes::ActiveBus;
 use bytes::Bytes;
 use clasp_core::{HelloMessage, PublishMessage, SubscribeMessage};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
-
-/// A bus that is not local, so the router tracks interest on it.
-struct ActiveBus;
-
-#[async_trait::async_trait]
-impl clasp_bus::SignalBus for ActiveBus {
-    async fn publish(&self, _subject: &str, _payload: Bytes) -> clasp_bus::BusResult<()> {
-        Ok(())
-    }
-    async fn subscribe(&self, _subject: &str) -> clasp_bus::BusResult<()> {
-        Ok(())
-    }
-    async fn unsubscribe(&self, _subject: &str) -> clasp_bus::BusResult<()> {
-        Ok(())
-    }
-    fn is_local(&self) -> bool {
-        false
-    }
-}
 
 /// The server side of a connection whose peer the test scripts by hand.
 /// Unlike a real client it never answers a close and never hangs up on

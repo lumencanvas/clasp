@@ -1,28 +1,9 @@
 use super::*;
+use crate::test_fakes::ActiveBus;
 use bytes::Bytes;
 use clasp_core::{PublishMessage, SetMessage, SubscribeOptions, Value};
 use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
-
-/// A bus that is not local, so the router treats it as a real cross-pod
-/// bus. The tests feed the inbound channel by hand.
-struct ActiveBus;
-
-#[async_trait::async_trait]
-impl clasp_bus::SignalBus for ActiveBus {
-    async fn publish(&self, _subject: &str, _payload: Bytes) -> clasp_bus::BusResult<()> {
-        Ok(())
-    }
-    async fn subscribe(&self, _subject: &str) -> clasp_bus::BusResult<()> {
-        Ok(())
-    }
-    async fn unsubscribe(&self, _subject: &str) -> clasp_bus::BusResult<()> {
-        Ok(())
-    }
-    fn is_local(&self) -> bool {
-        false
-    }
-}
 
 /// A connection whose transport panics on every send, standing in for any
 /// bug on the delivery path of one signal.

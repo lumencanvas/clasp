@@ -1,27 +1,8 @@
 //! The event log checks on the `serve_all` path.
 
 use super::*;
-use bytes::Bytes;
+use crate::test_fakes::ActiveBus;
 use tokio::sync::mpsc;
-
-/// A bus that is not local, so the router counts as in a cluster.
-struct ActiveBus;
-
-#[async_trait::async_trait]
-impl clasp_bus::SignalBus for ActiveBus {
-    async fn publish(&self, _subject: &str, _payload: Bytes) -> clasp_bus::BusResult<()> {
-        Ok(())
-    }
-    async fn subscribe(&self, _subject: &str) -> clasp_bus::BusResult<()> {
-        Ok(())
-    }
-    async fn unsubscribe(&self, _subject: &str) -> clasp_bus::BusResult<()> {
-        Ok(())
-    }
-    fn is_local(&self) -> bool {
-        false
-    }
-}
 
 /// A pod serving only OSC is refused an in-memory event log in a cluster,
 /// as a WebSocket one is: its cursors would mean nothing on another pod.

@@ -109,6 +109,8 @@ pub mod state_defra;
 mod state_sync;
 pub mod subscription;
 mod telemetry;
+#[cfg(test)]
+mod test_fakes;
 mod throttle;
 mod write_path;
 

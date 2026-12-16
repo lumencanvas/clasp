@@ -552,23 +552,7 @@ async fn a_multilevel_filter_also_matches_its_parent_topic() {
 /// it took is free again.
 #[tokio::test]
 async fn a_filter_whose_parent_topic_cannot_be_held_is_refused() {
-    struct ActiveBus;
-    #[async_trait::async_trait]
-    impl clasp_bus::SignalBus for ActiveBus {
-        async fn publish(&self, _: &str, _: bytes::Bytes) -> clasp_bus::BusResult<()> {
-            Ok(())
-        }
-        async fn subscribe(&self, _: &str) -> clasp_bus::BusResult<()> {
-            Ok(())
-        }
-        async fn unsubscribe(&self, _: &str) -> clasp_bus::BusResult<()> {
-            Ok(())
-        }
-        fn is_local(&self) -> bool {
-            false
-        }
-    }
-    let interest = Arc::new(BusInterest::new(Arc::new(ActiveBus)));
+    let interest = Arc::new(BusInterest::new(Arc::new(crate::test_fakes::ActiveBus)));
     // `a/#` needs two subjects, `clasp.mqtt.a.>` and `clasp.mqtt.a`.
     interest.set_max_subjects(1);
     let bus = Arc::clone(&interest);
