@@ -4,6 +4,9 @@ use std::collections::HashSet;
 
 use clasp_core::SetMessage;
 
+use crate::session::SessionId;
+use crate::state::RouterState;
+
 /// The addresses a session has locked and not unlocked. Released when the
 /// session ends: a client that reconnects is a new session, and could not
 /// unlock what its last session held.
@@ -20,8 +23,23 @@ impl HeldLocks {
         }
     }
 
-    /// The addresses still locked, once: for the session's end.
-    pub(crate) fn take(&self) -> Vec<String> {
-        self.0.lock().drain().collect()
+    /// Release every lock still held, for `holder`, the session that ended:
+    /// in this pod's memory, and in the param buckets for strict ones.
+    pub(crate) fn release(
+        &self,
+        holder: &SessionId,
+        state: &RouterState,
+        bus: &crate::bus_interest::BusInterest,
+    ) {
+        let locks: Vec<String> = self.0.lock().drain().collect();
+        for address in &locks {
+            state.release_lock(address, holder);
+        }
+        #[cfg(feature = "nats")]
+        if let Some(store) = bus.param_store() {
+            store.release_leases(holder, locks);
+        }
+        #[cfg(not(feature = "nats"))]
+        let _ = bus;
     }
 }

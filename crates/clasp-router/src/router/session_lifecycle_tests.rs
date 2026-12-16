@@ -67,6 +67,34 @@ async fn idle_sweep_releases_a_sessions_locks() {
     );
 }
 
+/// A lock that a session's write takes after the session was torn down
+/// (the write was still in flight when the idle sweep, a token recheck or
+/// an eviction ended it) ends too: the teardown had nothing to release.
+#[tokio::test]
+async fn a_lock_landing_after_its_sessions_teardown_is_released() {
+    let router = Router::default();
+    let peer = Peer::connect(&router).await;
+    let session = Arc::clone(router.sessions.iter().next().unwrap().value());
+    router.sessions.remove(&session.id);
+    router.holdings().teardown_removed(&session).await;
+
+    peer.send(Message::Set(clasp_core::SetMessage {
+        address: "/fixture/2".to_string(),
+        value: clasp_core::Value::Int(1),
+        revision: None,
+        lock: true,
+        unlock: false,
+        ttl: None,
+    }))
+    .await;
+    assert!(
+        eventually(|| router.state.get("/fixture/2").is_some()).await,
+        "applied"
+    );
+    let param = router.state.get_state("/fixture/2").unwrap();
+    assert_eq!(param.lock_holder, None, "the lock outlived its session");
+}
+
 /// The idle sweep must release everything the disconnect path releases,
 /// and the connection it evicted must not keep running with a session the
 /// router no longer routes to.

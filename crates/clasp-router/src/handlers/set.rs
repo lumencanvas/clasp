@@ -71,6 +71,17 @@ pub(super) async fn applied(
     ctx: &HandlerContext<'_>,
 ) {
     session.locks.note(set);
+    // A write still in flight when its session was torn down (the idle
+    // sweep, a token recheck or an eviction can end a session at any time)
+    // lands after the teardown released the session's locks. Teardown takes
+    // the session out of the map before it releases, and the lock was noted
+    // above, so either the teardown released it or this sees the session
+    // gone and does.
+    if set.lock && !ctx.sessions.contains_key(&session.id) {
+        session
+            .locks
+            .release(&session.id, ctx.state, ctx.bus_interest);
+    }
     crate::write_path::after_param_write(
         set,
         frame,
