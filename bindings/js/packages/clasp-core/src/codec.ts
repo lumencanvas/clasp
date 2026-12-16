@@ -11,6 +11,8 @@
  */
 
 import { encode as msgpackEncode, decode as msgpackDecode } from '@msgpack/msgpack';
+import { encodeCorrelation, withCorrelation } from './correlation';
+import { featureBits, featureNames, HELLO_FEATURES, WELCOME_FEATURES } from './feature-bits';
 import {
   Message,
   QoS,
@@ -545,18 +547,7 @@ function encodeHello(view: DataView, offset: number, msg: HelloMessage): number 
   view.setUint8(offset++, MSG.HELLO);
   view.setUint8(offset++, msg.version);
 
-  // Feature flags
-  let features = 0;
-  for (const f of msg.features) {
-    if (f === 'param') features |= 0x80;
-    if (f === 'event') features |= 0x40;
-    if (f === 'stream') features |= 0x20;
-    if (f === 'gesture') features |= 0x10;
-    if (f === 'timeline') features |= 0x08;
-    if (f === 'noack') features |= 0x02;
-    if (f === 'notfound') features |= 0x01;
-  }
-  view.setUint8(offset++, features);
+  view.setUint8(offset++, featureBits(msg.features, HELLO_FEATURES));
 
   // Name
   offset = encodeString(view, offset, msg.name);
@@ -576,17 +567,7 @@ function encodeWelcome(view: DataView, offset: number, msg: WelcomeMessage): num
   view.setUint8(offset++, MSG.WELCOME);
   view.setUint8(offset++, msg.version);
 
-  // Feature flags (as HELLO; 0x02 is the router's event log)
-  let features = 0;
-  for (const f of msg.features) {
-    if (f === 'param') features |= 0x80;
-    if (f === 'event') features |= 0x40;
-    if (f === 'stream') features |= 0x20;
-    if (f === 'gesture') features |= 0x10;
-    if (f === 'timeline') features |= 0x08;
-    if (f === 'resume') features |= 0x02;
-  }
-  view.setUint8(offset++, features);
+  view.setUint8(offset++, featureBits(msg.features, WELCOME_FEATURES));
 
   // Server time
   view.setBigUint64(offset, BigInt(msg.time), false);
@@ -722,7 +703,7 @@ function encodeUnsubscribe(view: DataView, offset: number, msg: UnsubscribeMessa
 function encodeGet(view: DataView, offset: number, msg: GetMessage): number {
   view.setUint8(offset++, MSG.GET);
   offset = encodeString(view, offset, msg.address);
-  return offset;
+  return encodeCorrelation(view, offset, msg.correlationId);
 }
 
 function encodeSnapshot(view: DataView, offset: number, msg: SnapshotMessage): number {
@@ -749,7 +730,7 @@ function encodeSnapshot(view: DataView, offset: number, msg: SnapshotMessage): n
     }
   }
 
-  return offset;
+  return encodeCorrelation(view, offset, msg.correlationId);
 }
 
 function encodeBundle(view: DataView, offset: number, msg: BundleMessage): number {
@@ -1036,14 +1017,7 @@ function decodeHello(view: DataView, offset: number): HelloMessage {
   const version = view.getUint8(offset++);
   const featureFlags = view.getUint8(offset++);
 
-  const features: string[] = [];
-  if (featureFlags & 0x80) features.push('param');
-  if (featureFlags & 0x40) features.push('event');
-  if (featureFlags & 0x20) features.push('stream');
-  if (featureFlags & 0x10) features.push('gesture');
-  if (featureFlags & 0x08) features.push('timeline');
-  if (featureFlags & 0x02) features.push('noack');
-  if (featureFlags & 0x01) features.push('notfound');
+  const features = featureNames(featureFlags, HELLO_FEATURES);
 
   const [name, o1] = decodeString(view, offset);
   offset = o1;
@@ -1062,13 +1036,7 @@ function decodeWelcome(view: DataView, offset: number): WelcomeMessage {
   const version = view.getUint8(offset++);
   const featureFlags = view.getUint8(offset++);
 
-  const features: string[] = [];
-  if (featureFlags & 0x80) features.push('param');
-  if (featureFlags & 0x40) features.push('event');
-  if (featureFlags & 0x20) features.push('stream');
-  if (featureFlags & 0x10) features.push('gesture');
-  if (featureFlags & 0x08) features.push('timeline');
-  if (featureFlags & 0x02) features.push('resume');
+  const features = featureNames(featureFlags, WELCOME_FEATURES);
 
   const time = Number(view.getBigUint64(offset, false));
   offset += 8;
@@ -1210,8 +1178,8 @@ function decodeUnsubscribe(view: DataView, offset: number): UnsubscribeMessage {
 }
 
 function decodeGet(view: DataView, offset: number): GetMessage {
-  const [address, _] = decodeString(view, offset);
-  return { type: 'GET', address };
+  const [address, end] = decodeString(view, offset);
+  return withCorrelation({ type: 'GET', address }, view, end);
 }
 
 function decodeSnapshot(view: DataView, offset: number): SnapshotMessage {
@@ -1245,7 +1213,7 @@ function decodeSnapshot(view: DataView, offset: number): SnapshotMessage {
     params.push({ address, value, revision, writer, timestamp });
   }
 
-  return { type: 'SNAPSHOT', params };
+  return withCorrelation({ type: 'SNAPSHOT', params }, view, offset);
 }
 
 function decodeBundle(view: DataView, offset: number): BundleMessage {

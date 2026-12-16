@@ -234,6 +234,9 @@ pub(super) fn decode_welcome(buf: &mut &[u8]) -> Result<Message> {
     if feature_flags & 0x02 != 0 {
         features.push("resume".to_string());
     }
+    if feature_flags & 0x01 != 0 {
+        features.push("getid".to_string());
+    }
 
     let time = try_get_u64(buf)?;
     let session = decode_string(buf)?;
@@ -423,7 +426,11 @@ pub(super) fn decode_unsubscribe(buf: &mut &[u8]) -> Result<Message> {
 
 pub(super) fn decode_get(buf: &mut &[u8]) -> Result<Message> {
     let address = decode_string(buf)?;
-    Ok(Message::Get(GetMessage { address }))
+    let correlation_id = decode_correlation(buf)?;
+    Ok(Message::Get(GetMessage {
+        address,
+        correlation_id,
+    }))
 }
 
 pub(super) fn decode_snapshot(buf: &mut &[u8]) -> Result<Message> {
@@ -457,7 +464,11 @@ pub(super) fn decode_snapshot(buf: &mut &[u8]) -> Result<Message> {
         });
     }
 
-    Ok(Message::Snapshot(SnapshotMessage { params }))
+    let correlation_id = decode_correlation(buf)?;
+    Ok(Message::Snapshot(SnapshotMessage {
+        params,
+        correlation_id,
+    }))
 }
 
 pub(super) fn decode_replay(buf: &mut &[u8]) -> Result<Message> {

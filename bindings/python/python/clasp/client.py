@@ -27,6 +27,8 @@ except ImportError:
 
 from .timeline import timeline_value
 from .fresh import kept_current
+from .gets import ADDRESS_NOT_FOUND, PendingGets, decode_correlation, encode_correlation
+from .errors import ClaspError, NotFoundError, RouterError, TokenRefusedError
 from .pattern import match_pattern
 from .types import (
     Value,
@@ -107,48 +109,11 @@ def _same_value(a: Any, b: Any) -> bool:
     return a == b
 
 
-class ClaspError(Exception):
-    """CLASP client error"""
-    pass
-
-
-class RouterError(ClaspError):
-    """An ERROR the router sent: a write the token may not make (301), a
-    rate limit (429) and so on. It goes to on_error callbacks, or to the
-    log when there are none. ``address`` is the address it is about, if
-    any."""
-
-    def __init__(self, code: int, message: str, address: Optional[str] = None):
-        text = f"CLASP error {code}: {message}"
-        if address:
-            text += f" ({address})"
-        super().__init__(text)
-        self.code = code
-        self.address = address
-
-
-class TokenRefusedError(RouterError):
-    """The router refused the token before WELCOME: ERROR 300 (unauthorized)
-    or 302 (expired). Connecting again with the same token cannot succeed,
-    so the client stops reconnecting; get a new token and connect again."""
-
-
-class NotFoundError(ClaspError):
-    """A GET for an address with no value (or none this client may see).
-
-    Raised at once by routers 5.0 and later; an older router does not answer
-    such a GET, which then fails with a plain ClaspError("Get timeout").
-    """
-    pass
-
-
 # The HELLO feature that asks the router for ERROR 201 on a GET miss.
 NOT_FOUND_FEATURE = "notfound"
 # The HELLO feature that asks the router for no ACK to a SET or BUNDLE that
 # succeeds; this client never reads them.
 NO_ACK_FEATURE = "noack"
-# ERROR code for an address with no value.
-ADDRESS_NOT_FOUND = 201
 
 
 class ResumableSubscription:
@@ -268,9 +233,11 @@ class Clasp:
         self._cursors: Dict[int, Optional[int]] = {}
         # Highest LOGGED sequence given to plain subscriptions.
         self._logged_high = 0
-        self._next_sub_id = 1
+        # Ids for subscriptions and GETs, from one counter so that an
+        # ERROR's correlation id names one request.
+        self._next_id = 1
         self._server_time_offset = 0
-        self._pending_gets: Dict[str, asyncio.Future] = {}
+        self._gets = PendingGets()
         self._pending_queries: Dict[str, asyncio.Future] = {}
         self._receive_task: Optional[asyncio.Task] = None
         # Tasks running async callbacks and sends made from sync methods,
@@ -341,12 +308,16 @@ class Clasp:
                     raise TokenRefusedError(msg["code"], msg.get("message", ""))
 
                 if msg.get("type") == "WELCOME":
+                    self._gets.welcome(msg.get("features", []))
                     self._session_id = msg["session"]
                     self._server_time_offset = msg["time"] - int(time.time() * 1_000_000)
                     self._connected = True
                     break
 
             await self._resubscribe_all()
+            # GETs waiting across a reconnect: their replies were lost.
+            for get in self._gets.requests():
+                await self._send(get)
 
             # Start receive loop
             self._receive_task = asyncio.create_task(self._receive_loop())
@@ -466,8 +437,8 @@ class Clasp:
         """
         if "max_rate" in options:
             options.setdefault("maxRate", options.pop("max_rate"))
-        sub_id = self._next_sub_id
-        self._next_sub_id += 1
+        sub_id = self._next_id
+        self._next_id += 1
 
         self._subscriptions[sub_id] = (pattern, callback)
         self._sub_since[sub_id] = self._arrivals
@@ -517,8 +488,8 @@ class Clasp:
         Returns:
             The subscription, with ``cursor()`` and ``unsubscribe()``.
         """
-        sub_id = self._next_sub_id
-        self._next_sub_id += 1
+        sub_id = self._next_id
+        self._next_id += 1
         self._subscriptions[sub_id] = (pattern, callback)
         self._sub_since[sub_id] = self._arrivals
         self._cursors[sub_id] = after
@@ -579,22 +550,26 @@ class Clasp:
         Raises NotFoundError at once for an address with no value on a router
         that supports it (5.0 and later); an older router does not answer,
         and this raises ClaspError("Get timeout") after `timeout` seconds.
+
+        A 5.0 router answers each GET with its own reply, so the value is at
+        least as new as anything this client wrote before asking, and a GET
+        it refuses (no read scope) raises RouterError at once. A GET still
+        waiting when the connection drops is asked again after the reconnect.
         """
         # The cache only while a subscription keeps it current.
         if address in self._params and kept_current(self._subscriptions, self._sub_options, address):
             return self._params[address]
 
-        # Request from server
-        future = asyncio.get_running_loop().create_future()
-        self._pending_gets[address] = future
-
-        await self._send({"type": "GET", "address": address})
-
+        get_id = self._next_id
+        self._next_id += 1
+        future = self._gets.open(get_id, address)
         try:
+            await self._send(self._gets.request(get_id, address))
             return await asyncio.wait_for(future, timeout=timeout)
         except asyncio.TimeoutError:
-            self._pending_gets.pop(address, None)
             raise ClaspError("Get timeout")
+        finally:
+            self._gets.close(get_id)
 
     async def emit(self, address: str, payload: Value = None) -> None:
         """Emit event"""
@@ -943,6 +918,7 @@ class Clasp:
         elif msg_type == "GET":
             parts.append(struct.pack('B', MSG_GET))
             parts.append(self._encode_string(msg["address"]))
+            parts.append(encode_correlation(msg.get("correlationId")))
 
         elif msg_type == "PING":
             parts.append(struct.pack('B', MSG_PING))
@@ -1043,6 +1019,7 @@ class Clasp:
             if feature_flags & 0x10: features.append("gesture")
             if feature_flags & 0x08: features.append("timeline")
             if feature_flags & 0x02: features.append("resume")
+            if feature_flags & 0x01: features.append("getid")
 
             time_val = struct.unpack_from('>Q', data, offset)[0]
             offset += 8
@@ -1088,7 +1065,10 @@ class Clasp:
                     "timestamp": timestamp,
                 })
 
-            return {"type": "SNAPSHOT", "params": params}
+            snapshot = {"type": "SNAPSHOT", "params": params}
+            if (get_id := decode_correlation(data, offset)) is not None:
+                snapshot["correlationId"] = get_id
+            return snapshot
 
         elif msg_type == MSG_PING:
             return {"type": "PING"}
@@ -1105,7 +1085,10 @@ class Clasp:
             address = None
             if flags & 0x01:
                 address, offset = self._decode_string(data, offset)
-            return {"type": "ERROR", "code": code, "message": message, "address": address}
+            error = {"type": "ERROR", "code": code, "message": message, "address": address}
+            if flags & 0x02:
+                error["correlationId"] = struct.unpack_from('>I', data, offset)[0]
+            return error
 
         elif msg_type == MSG_RESULT:
             # RESULT format: signal_count(2) + signals...
@@ -1399,13 +1382,8 @@ class Clasp:
                 )
                 # After the notifications below, every subscription has it.
                 self._cache_param(address, value, param.get("revision"))
-
-                # Resolve pending gets
-                if address in self._pending_gets:
-                    self._pending_gets[address].set_result(value)
-                    del self._pending_gets[address]
-
                 self._notify_subscribers(address, value, held[1] if unchanged else None)
+            self._gets.snapshot(msg)
 
         elif msg_type == "PUBLISH":
             address = msg["address"]
@@ -1460,13 +1438,12 @@ class Clasp:
             # A router that knows the `notfound` feature answers a GET for an
             # address with no value with ERROR 201. It is the reply to that
             # GET, not a failure, so it fails only that GET and is not printed.
+            # A refused GET fails at once, on a router that echoes GET ids.
             address = msg.get("address")
-            if msg.get("code") == ADDRESS_NOT_FOUND and address is not None:
-                future = self._pending_gets.pop(address, None)
-                if future is not None and not future.done():
-                    future.set_exception(NotFoundError(f"No value at {address}"))
-                return
             error = RouterError(msg.get("code", 0), msg.get("message", ""), address)
+            self._gets.error(msg, lambda a: NotFoundError(f"No value at {a}"), lambda _: error)
+            if msg.get("code") == ADDRESS_NOT_FOUND:
+                return
             if self._on_error:
                 self._call_each(self._on_error, error)
             else:

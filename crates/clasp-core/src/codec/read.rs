@@ -55,3 +55,18 @@ pub(super) fn decode_string(buf: &mut &[u8]) -> Result<String> {
     buf.advance(len);
     String::from_utf8(bytes.to_vec()).map_err(|e| Error::DecodeError(e.to_string()))
 }
+
+/// The optional `[flags:u8]` and, if bit 0, `[correlation_id:u32]` that
+/// end a GET or SNAPSHOT. A 4.5 encoder writes neither, and a 4.5 decoder
+/// ignores both.
+pub(super) fn decode_correlation(buf: &mut &[u8]) -> Result<Option<u32>> {
+    if !buf.has_remaining() {
+        return Ok(None);
+    }
+    let flags = try_get_u8(buf)?;
+    if flags & 0x01 != 0 {
+        Ok(Some(try_get_u32(buf)?))
+    } else {
+        Ok(None)
+    }
+}

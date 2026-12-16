@@ -59,6 +59,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 - Resumable subscriptions and LOGGED events (`@clasp-to/core` 4.4.0, Rust, Python).
 - GET of a missing address fails at once against a 5.0 router (HELLO feature `notfound`).
+- GET correlation ids (WELCOME feature `getid`): a 5.0 router returns a GET's id on its reply (SNAPSHOT, ERROR 201 or 301). `GetMessage` and `SnapshotMessage` have a `correlation_id` (Rust) or `correlationId` (JS, Python); without one the encoding is 4.5's.
 - Clusters: several relay pods on a NATS bus (`--nats-url`). CLASP, MQTT, OSC and rule writes cross pods; a pod that starts to need a subject asks the others for its values over `clasp-state.>`, answered by the pod that minted each value; pods publish liveness beats; session ids carry the pod; P2P signals cross pods with NATS alone (Redis presence optional); `--welcome-snapshot full|empty` (empty by default in a cluster); `--max-bus-subjects`; REPLAY across pods from a JetStream event log.
 - `--state-backend kv`: a cluster keeps its params in NATS JetStream key-value buckets (`--kv-replicas`), so values survive every pod restarting and a GET answers the newest value on any pod. A pod keeps in memory only the params its subscribers may need and those set or read in from the buckets in the last `--param-cache-keep` seconds; a SET with an expected revision on a param no subscriber on the pod watches is checked against the buckets.
 - `--strict-params` (with `--state-backend kv`): writes to matching addresses are decided in the param buckets with a compare-and-set, so an expected revision or a lock holds across every pod, with a renewed lease (`--strict-lock-lease`). Rust: `Router::with_strict_params`, `Router::with_strict_lock_lease`.
@@ -79,6 +80,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Fixed
 
+- A client's GET ends only with its own reply (Rust, JS, Python against a 5.0 router). The SNAPSHOT sent after WELCOME or after a SUBSCRIBE could answer it with a value older than one the client had just written, and two GETs of one address could end each other. A refused GET now fails at once instead of timing out, and a GET waiting when the connection drops is asked again after the reconnect.
 - The Rust client connects to a URL with a query and no path (`ws://host:7330?ns=a`); the handshake was refused.
 - A federation leaf applies every write the hub sends it. It checked the hub's revision against its own copy's, so only the first write to each param applied and later ones were dropped with a revision conflict.
 - A param lock ends when its session does (disconnect, timeout, eviction). Before, it lasted until the param expired, and the client's next session could not unlock it.

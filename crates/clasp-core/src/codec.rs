@@ -206,6 +206,8 @@ pub fn decode_payload(bytes: &[u8]) -> Result<Message> {
 }
 
 #[cfg(test)]
+mod correlation_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod timeline_tests;

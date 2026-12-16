@@ -47,7 +47,7 @@ async def test_a_get_miss_raises_not_found_at_once(client, capsys):
         await asyncio.wait_for(pending, 1.0)
     assert issubclass(NotFoundError, ClaspError)
     assert "CLASP error" not in capsys.readouterr().out
-    assert client._pending_gets == {}
+    assert client._gets.requests() == []
 
 
 async def test_other_errors_go_to_on_error(client, capsys):

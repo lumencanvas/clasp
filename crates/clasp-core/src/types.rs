@@ -548,12 +548,21 @@ pub struct SetMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GetMessage {
     pub address: String,
+    /// The client's id for this GET, which the reply carries back. Send one
+    /// only to a router whose WELCOME lists `getid`; an older router ignores
+    /// it and replies without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation_id: Option<u32>,
 }
 
 /// SNAPSHOT message - current state
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotMessage {
     pub params: Vec<ParamValue>,
+    /// The id of the GET this answers, when the GET carried one. `None` for
+    /// every other snapshot (after WELCOME, after a SUBSCRIBE).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation_id: Option<u32>,
 }
 
 /// Parameter value in snapshot

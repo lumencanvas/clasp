@@ -9,6 +9,11 @@
 //! it gets ERROR 201 with the address, so its GET can fail at once instead
 //! of waiting out a timeout. A client that never asked keeps the old
 //! behavior, so no existing client sees an ERROR it does not expect.
+//!
+//! A GET that carries a correlation id gets it back on its reply (the
+//! SNAPSHOT, or ERROR 201 or 301), so the client can tell that reply from
+//! the SNAPSHOTs sent after WELCOME and after a SUBSCRIBE. WELCOME lists
+//! `getid` to say so; a GET without an id is answered as before.
 
 use clasp_core::error::ErrorCode;
 use clasp_core::{ErrorMessage, Message, SecurityMode};
@@ -35,7 +40,7 @@ pub(crate) async fn handle(
             code: 301,
             message: "Insufficient scope for read operation".to_string(),
             address: Some(get.address.clone()),
-            correlation_id: None,
+            correlation_id: get.correlation_id,
         });
         return Some(MessageResult::Send(error));
     }
@@ -61,7 +66,10 @@ pub(crate) async fn handle(
         let params = ctx.deliverer.admit_params(session, params);
 
         if !params.is_empty() {
-            let snapshot = Message::Snapshot(clasp_core::SnapshotMessage { params });
+            let snapshot = Message::Snapshot(clasp_core::SnapshotMessage {
+                params,
+                correlation_id: get.correlation_id,
+            });
             return Some(MessageResult::Send(snapshot));
         }
     }
@@ -71,7 +79,7 @@ pub(crate) async fn handle(
             code: ErrorCode::AddressNotFound as u16,
             message: "No value at this address".to_string(),
             address: Some(get.address.clone()),
-            correlation_id: None,
+            correlation_id: get.correlation_id,
         });
         return Some(MessageResult::Send(error));
     }
@@ -81,3 +89,7 @@ pub(crate) async fn handle(
 
 /// The HELLO feature by which a client asks for ERROR 201 on a GET miss.
 pub(crate) const NOT_FOUND_FEATURE: &str = "notfound";
+
+/// The WELCOME feature that says a GET's reply carries the GET's
+/// correlation id.
+pub(crate) const GET_ID_FEATURE: &str = "getid";

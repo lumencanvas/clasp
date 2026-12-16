@@ -461,7 +461,10 @@ impl RouterState {
             })
             .collect();
 
-        SnapshotMessage { params }
+        SnapshotMessage {
+            params,
+            correlation_id: None,
+        }
     }
 
     /// Create a full snapshot

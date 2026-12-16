@@ -23,6 +23,7 @@ fn set(address: &str, value: i64, lock: bool) -> Message {
 fn get(address: &str) -> Message {
     Message::Get(GetMessage {
         address: address.to_string(),
+        correlation_id: None,
     })
 }
 

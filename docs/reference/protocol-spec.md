@@ -144,6 +144,8 @@ Client                          Server
 
 A **Get** is answered with a **Snapshot** holding the one value. An address with no value (or one the client may not see) gets no reply, so the client's GET times out, unless the client's Hello carried `notfound`: then the server sends **Error** 201 with the address, and the client fails that GET at once. The 5.0 Rust, JavaScript and Python clients set `notfound`; older clients and routers never see the bit or the reply.
 
+The server also sends a Snapshot after Welcome and after each Subscribe, and either can arrive while a GET waits, holding a value older than one the client wrote just before asking. So a 5.0 server lists `getid` in Welcome, and a client that sees it gives each GET a correlation id (see [Get](#get-0x22)). The server returns that id on the GET's Snapshot and on an Error 201 or 301 in reply to it, and the client ends the GET only with the reply that carries its id. The id comes from the same counter as the client's subscription ids, so an Error's correlation id names one request. Without `getid` (a 4.5 server) a client sends no id and takes the next Snapshot entry for the address, as 4.5 clients do.
+
 A SET or Bundle that succeeds is answered with an **Ack** holding the new revision, unless the client's Hello carried `noack`; a refused one gets an **Error** either way. The 5.0 Rust, JavaScript, Python, embedded and Arduino clients set `noack`, since none of them reads those ACKs.
 
 The server does not acknowledge a plain SUBSCRIBE. A rejected subscription gets an **Error** (301 for missing read scope, 202 for an invalid pattern, 429 at the subscription limit). The only ACK for a subscription is the one that ends a resumable subscription's catch-up (see [Event Replay](#event-replay)).
@@ -176,7 +178,7 @@ Feature flags bitmask: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x
 [token:string]        (optional server-assigned token)
 ```
 
-Feature flags: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x10)`, `timeline(0x08)`, and `resume(0x02)`: the router has an event log and accepts the SUBSCRIBE `resume` option. WELCOME does not carry the `federation(0x04)` bit.
+Feature flags: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x10)`, `timeline(0x08)`, `resume(0x02)`: the router has an event log and accepts the SUBSCRIBE `resume` option, and `getid(0x01)`: the router returns a GET's correlation id on its reply. WELCOME does not carry the `federation(0x04)` bit.
 
 ### Set (0x21)
 
@@ -269,6 +271,17 @@ When several of a session's subscriptions match an address, the loosest limit ap
 
 The timestamp is the router's clock in microseconds since the Unix epoch (the clock WELCOME reports). A bundle whose timestamp is in the future is checked when it arrives and refused at once if any entry may not be written; otherwise the router holds it and applies it at that time, checking it again then. A timestamp now or past applies at once. A session may have 256 bundles (about 1 MiB) waiting, at most an hour ahead; past that the bundle is refused with 429 or 101. Waiting bundles are dropped if the session ends or the router restarts. An ACK, for a client that wants one, comes when the bundle is applied.
 
+### Get (0x22)
+
+```
+[msg_type:u8=0x22]
+[address:string]
+[flags:u8]            (optional: only with a correlation id)
+  if bit 0: [correlation_id:u32]
+```
+
+A client sends the flags byte and id only to a server whose Welcome lists `getid`. Without them the message is byte for byte a 4.5 GET.
+
 ### Snapshot (0x23)
 
 ```
@@ -281,7 +294,11 @@ The timestamp is the router's clock in microseconds since the Unix epoch (the cl
   [opt_flags:u8]
     if bit 0: [writer:string]    (sent only to the session that wrote the value)
     if bit 1: [timestamp:u64]
+[flags:u8]            (optional: only in reply to a GET that carried an id)
+  if bit 0: [correlation_id:u32]
 ```
+
+The trailing flags byte and id are present only on the reply to a GET that carried a correlation id, so a client that never sends one never sees them. Snapshots sent after Welcome and after a Subscribe never carry one.
 
 ### Error (0x51)
 

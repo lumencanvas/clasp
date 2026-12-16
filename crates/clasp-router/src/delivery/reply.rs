@@ -36,6 +36,7 @@ impl Deliverer {
             }
             Message::Snapshot(snapshot) => Some(Cow::Owned(Message::Snapshot(SnapshotMessage {
                 params: self.policy.admit_params(session, snapshot.params.clone()),
+                correlation_id: snapshot.correlation_id,
             }))),
             Message::Result(result) => {
                 let mut result = result.clone();
@@ -140,6 +141,7 @@ impl Deliverer {
         super::oracle::enforce(
             &Message::Snapshot(SnapshotMessage {
                 params: params.clone(),
+                correlation_id: None,
             }),
             session,
             &self.policy,
@@ -191,11 +193,14 @@ fn snapshot_frames(params: Vec<ParamValue>) -> Vec<Bytes> {
 /// Encode `params` as one SNAPSHOT, or, if that is too large for a frame,
 /// as two halves, and so on.
 fn encode_split(params: Vec<ParamValue>, frames: &mut Vec<Bytes>) {
-    let message = Message::Snapshot(SnapshotMessage { params });
+    let message = Message::Snapshot(SnapshotMessage {
+        params,
+        correlation_id: None,
+    });
     match codec::encode(&message) {
         Ok(bytes) => frames.push(bytes),
         Err(e) => {
-            let Message::Snapshot(SnapshotMessage { mut params }) = message else {
+            let Message::Snapshot(SnapshotMessage { mut params, .. }) = message else {
                 unreachable!("built as a SNAPSHOT above");
             };
             match (e, params.len()) {

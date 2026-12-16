@@ -46,6 +46,7 @@ async fn replies_to(router: &TestRouter, features: &[&str], messages: &[Message]
     // the message caused.
     let get = Message::Get(GetMessage {
         address: "/sync".to_string(),
+        correlation_id: None,
     });
     sender.send(codec::encode(&get).unwrap()).await.unwrap();
     let mut replies = Vec::new();

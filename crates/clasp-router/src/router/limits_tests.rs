@@ -52,6 +52,7 @@ async fn an_address_over_the_limit_gets_an_error_and_the_session_goes_on() {
     alice
         .send(Message::Get(GetMessage {
             address: "/pub/after".to_string(),
+            correlation_id: None,
         }))
         .await;
     wait_for(&alice, "the value written after the refusal", |m| {

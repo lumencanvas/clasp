@@ -57,6 +57,9 @@ impl Clasp {
                             if let Err(e) = client.resubscribe_all().await {
                                 warn!("Failed to resubscribe: {}", e);
                             }
+                            if let Err(e) = client.resend_gets().await {
+                                warn!("Failed to ask again for waiting GETs: {}", e);
+                            }
                             break;
                         }
                         Err(ClientError::TokenRefused { code, message }) => {
@@ -117,6 +120,7 @@ impl Clasp {
                     Ok((Message::Welcome(welcome), _)) => {
                         *self.session_id.write() = Some(welcome.session.clone());
                         *self.connected.write() = true;
+                        self.pending_gets.welcome(&welcome.features);
 
                         self.clock.write().process_sync(
                             clasp_core::time::now(),

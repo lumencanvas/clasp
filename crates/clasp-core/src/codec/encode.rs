@@ -192,7 +192,8 @@ pub(super) fn encode_welcome(buf: &mut BytesMut, msg: &WelcomeMessage) -> Result
     buf.put_u8(msg::WELCOME);
     buf.put_u8(msg.version);
 
-    // Feature flags (same as HELLO; 0x02 is the router's event log)
+    // Feature flags (as HELLO's up to 0x08; 0x02 is the router's event
+    // log, 0x01 that it echoes a GET's correlation id)
     let mut features: u8 = 0;
     for f in &msg.features {
         match f.as_str() {
@@ -202,6 +203,7 @@ pub(super) fn encode_welcome(buf: &mut BytesMut, msg: &WelcomeMessage) -> Result
             "gesture" => features |= 0x10,
             "timeline" => features |= 0x08,
             "resume" => features |= 0x02,
+            "getid" => features |= 0x01,
             _ => {}
         }
     }
@@ -370,7 +372,18 @@ pub(super) fn encode_unsubscribe(buf: &mut BytesMut, msg: &UnsubscribeMessage) -
 pub(super) fn encode_get(buf: &mut BytesMut, msg: &GetMessage) -> Result<()> {
     buf.put_u8(msg::GET);
     encode_string(buf, &msg.address)?;
+    encode_correlation(buf, msg.correlation_id);
     Ok(())
+}
+
+/// The `[flags:u8][correlation_id:u32]` that may end a GET or SNAPSHOT,
+/// written only when there is an id, so a message without one is encoded
+/// as 4.5 encodes it.
+fn encode_correlation(buf: &mut BytesMut, correlation_id: Option<u32>) {
+    if let Some(id) = correlation_id {
+        buf.put_u8(0x01);
+        buf.put_u32(id);
+    }
 }
 
 /// SNAPSHOT (0x23)
@@ -400,6 +413,7 @@ pub(super) fn encode_snapshot(buf: &mut BytesMut, msg: &SnapshotMessage) -> Resu
             buf.put_u64(ts);
         }
     }
+    encode_correlation(buf, msg.correlation_id);
 
     Ok(())
 }

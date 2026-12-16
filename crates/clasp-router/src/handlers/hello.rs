@@ -193,6 +193,9 @@ pub(crate) async fn handle(
     if ctx.event_log.is_some() && !features.iter().any(|f| f == "resume") {
         features.push("resume".to_string());
     }
+    if !features.iter().any(|f| f == super::get::GET_ID_FEATURE) {
+        features.push(super::get::GET_ID_FEATURE.to_string());
+    }
     let welcome = new_session.welcome_message(&ctx.config.name, &features);
     let _ = ctx.deliverer.reply(&new_session, &welcome).await;
 

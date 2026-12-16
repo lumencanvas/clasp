@@ -717,6 +717,8 @@ mod presence_heartbeat_tests;
 
 #[cfg(all(test, feature = "osc-server"))]
 mod event_log_serve_tests;
+#[cfg(test)]
+mod get_correlation_tests;
 #[cfg(feature = "nats")]
 mod param_kv;
 #[cfg(test)]

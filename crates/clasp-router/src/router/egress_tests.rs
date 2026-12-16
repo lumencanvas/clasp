@@ -134,7 +134,10 @@ fn step(rng: &mut Rng, n: u64, peers: &[OraclePeer]) -> Message {
                 ],
             })
         }
-        7 => Message::Get(GetMessage { address }),
+        7 => Message::Get(GetMessage {
+            address,
+            correlation_id: None,
+        }),
         8 => Message::Announce(AnnounceMessage {
             namespace: "/".to_string(),
             signals: vec![SignalDefinition {

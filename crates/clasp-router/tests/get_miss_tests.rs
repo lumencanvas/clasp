@@ -38,6 +38,7 @@ async fn raw_get(router: &TestRouter, features: &[&str], address: &str) -> Vec<M
 
     let get = Message::Get(GetMessage {
         address: address.to_string(),
+        correlation_id: None,
     });
     sender.send(codec::encode(&get).unwrap()).await.unwrap();
     let mut replies = Vec::new();

@@ -3,9 +3,9 @@
 use bytes::Bytes;
 use clasp_core::error::ErrorCode;
 use clasp_core::{
-    codec, time::ClockSync, BundleMessage, ErrorMessage, GesturePhase, GetMessage, HelloMessage,
-    Message, PublishMessage, SetMessage, SignalDefinition, SignalType, SubscribeMessage,
-    TimelineData, UnsubscribeMessage, Value, PROTOCOL_VERSION,
+    codec, time::ClockSync, BundleMessage, ErrorMessage, GesturePhase, HelloMessage, Message,
+    PublishMessage, SetMessage, SignalDefinition, SignalType, SubscribeMessage, TimelineData,
+    UnsubscribeMessage, Value, PROTOCOL_VERSION,
 };
 use clasp_transport::{
     Transport, TransportEvent, TransportReceiver, TransportSender, WebSocketTransport,
@@ -15,7 +15,7 @@ use parking_lot::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{mpsc, Notify};
 
 /// The HELLO feature that asks the router for ERROR 201 on a GET miss.
 const NOT_FOUND_FEATURE: &str = "notfound";
@@ -32,6 +32,8 @@ use crate::p2p;
 use clasp_core::{P2PConfig, P2P_SIGNAL_PREFIX};
 
 mod fresh;
+mod gets;
+use gets::PendingGets;
 #[cfg(feature = "p2p")]
 mod p2p_methods;
 mod reconnect;
@@ -137,14 +139,15 @@ pub struct Clasp {
     /// Subscriptions
     subscriptions: Arc<Subscriptions>,
 
-    /// Subscription ID counter
-    next_sub_id: AtomicU32,
+    /// Ids for subscriptions and GETs, from one counter so that an ERROR's
+    /// correlation id names one request.
+    next_id: AtomicU32,
 
     /// Clock synchronization
     clock: RwLock<ClockSync>,
 
-    /// Pending get requests
-    pending_gets: Arc<DashMap<String, oneshot::Sender<Option<Value>>>>,
+    /// GETs waiting for their reply
+    pending_gets: Arc<PendingGets>,
 
     /// Announced signals (from server)
     signals: Arc<DashMap<String, SignalDefinition>>,
@@ -196,9 +199,9 @@ impl Clasp {
             transport: RwLock::new(None),
             params: Arc::new(DashMap::new()),
             subscriptions: Arc::new(Subscriptions::default()),
-            next_sub_id: AtomicU32::new(1),
+            next_id: AtomicU32::new(1),
             clock: RwLock::new(ClockSync::new()),
-            pending_gets: Arc::new(DashMap::new()),
+            pending_gets: Arc::new(PendingGets::default()),
             signals: Arc::new(DashMap::new()),
             last_error: Arc::new(RwLock::new(None)),
             reconnect_attempts: Arc::new(AtomicU32::new(0)),
@@ -277,6 +280,7 @@ impl Clasp {
                         Ok((Message::Welcome(welcome), _)) => {
                             *self.session_id.write() = Some(welcome.session.clone());
                             *connected.write() = true;
+                            self.pending_gets.welcome(&welcome.features);
 
                             // Sync clock
                             self.clock.write().process_sync(
@@ -449,6 +453,11 @@ impl Clasp {
         }
     }
 
+    /// A new id for a subscription or a GET.
+    fn next_request_id(&self) -> u32 {
+        self.next_id.fetch_add(1, Ordering::SeqCst)
+    }
+
     async fn add_subscription(
         &self,
         pattern: &str,
@@ -456,7 +465,7 @@ impl Clasp {
         limits: SubscribeLimits,
         callback: SubscriptionCallback,
     ) -> Result<u32> {
-        let id = self.next_sub_id.fetch_add(1, Ordering::SeqCst);
+        let id = self.next_request_id();
         let resume = cursor.as_ref().map(|c| c.load(Ordering::SeqCst));
         self.subscriptions.insert(
             id,
@@ -566,54 +575,6 @@ impl Clasp {
             }
         }
         features
-    }
-
-    /// Get current value (cached while a subscription keeps it current, else asked for).
-    ///
-    /// An address with no value fails at once with
-    /// `ClientError::Other("no value at ...")` on a router that supports it
-    /// (5.0 and later); an older router does not answer, and the call fails
-    /// with [`ClientError::Timeout`] after 5 s. Use
-    /// [`get_optional`](Self::get_optional) to tell the two apart.
-    pub async fn get(&self, address: &str) -> Result<Value> {
-        self.get_optional(address)
-            .await?
-            .ok_or_else(|| ClientError::Other(format!("no value at {}", address)))
-    }
-
-    /// Get current value (as [`get`](Self::get)), or `None` if the router says
-    /// the address has no value (or none this client may see). Routers older
-    /// than 5.0 do not answer for such an address, so against them this
-    /// fails with [`ClientError::Timeout`] after 5 s instead.
-    pub async fn get_optional(&self, address: &str) -> Result<Option<Value>> {
-        if let Some(value) = self.current(address) {
-            return Ok(Some(value));
-        }
-
-        // Request from server
-        let (tx, rx) = oneshot::channel();
-        let address_key = address.to_string();
-        self.pending_gets.insert(address_key.clone(), tx);
-
-        let msg = Message::Get(GetMessage {
-            address: address.to_string(),
-        });
-        self.send_message(&msg).await?;
-
-        // Wait for response (with timeout)
-        match tokio::time::timeout(std::time::Duration::from_secs(5), rx).await {
-            Ok(Ok(value)) => Ok(value),
-            Ok(Err(_)) => {
-                // Cancelled - remove from pending
-                self.pending_gets.remove(&address_key);
-                Err(ClientError::Other("Get cancelled".to_string()))
-            }
-            Err(_) => {
-                // Timeout - remove from pending to prevent memory leak
-                self.pending_gets.remove(&address_key);
-                Err(ClientError::Timeout)
-            }
-        }
     }
 
     /// Emit an event
@@ -823,7 +784,7 @@ fn handle_message(
     msg: &Message,
     params: &Arc<DashMap<String, Value>>,
     subscriptions: &Arc<Subscriptions>,
-    pending_gets: &Arc<DashMap<String, oneshot::Sender<Option<Value>>>>,
+    pending_gets: &PendingGets,
     signals: &Arc<DashMap<String, SignalDefinition>>,
     last_error: &Arc<RwLock<Option<ErrorMessage>>>,
 ) {
@@ -864,11 +825,6 @@ fn handle_message(
                 params.insert(param.address.clone(), param.value.clone());
                 subscriptions.arrived(&param.address, Some(param.revision));
 
-                // Complete pending gets
-                if let Some((_, tx)) = pending_gets.remove(&param.address) {
-                    let _ = tx.send(Some(param.value.clone()));
-                }
-
                 // Notify subscribers
                 for entry in subscriptions.map.iter() {
                     let sub = entry.value();
@@ -880,6 +836,7 @@ fn handle_message(
                     }
                 }
             }
+            pending_gets.snapshot(snapshot);
         }
 
         Message::Publish(pub_msg) => {
@@ -928,20 +885,14 @@ fn handle_message(
 
         // A router that knows the `notfound` feature answers a GET for an
         // address with no value with ERROR 201. It is the reply to that GET,
-        // not a failure, so it fails only that GET and is not logged.
-        Message::Error(error)
-            if error.code == ErrorCode::AddressNotFound as u16 && error.address.is_some() =>
-        {
-            let address = error.address.as_deref().unwrap_or_default();
-            match pending_gets.remove(address) {
-                Some((_, tx)) => {
-                    let _ = tx.send(None);
-                }
-                None => debug!("No value at {} (its GET already ended)", address),
-            }
+        // not a failure, so it ends only that GET and is not logged.
+        Message::Error(error) if error.code == ErrorCode::AddressNotFound as u16 => {
+            pending_gets.error(error);
         }
 
         Message::Error(error) => {
+            // A refused GET fails at once, on a router that echoes GET ids.
+            pending_gets.error(error);
             // Log the error and store it for retrieval
             warn!(
                 "Server error {}: {} (address: {:?})",
@@ -1044,7 +995,7 @@ mod tests {
     struct Harness {
         subscriptions: Arc<Subscriptions>,
         params: Arc<DashMap<String, Value>>,
-        pending_gets: Arc<DashMap<String, oneshot::Sender<Option<Value>>>>,
+        pending_gets: Arc<PendingGets>,
         signals: Arc<DashMap<String, SignalDefinition>>,
         last_error: Arc<RwLock<Option<ErrorMessage>>>,
         seen: Arc<Mutex<Vec<(u32, String)>>>,
@@ -1055,7 +1006,7 @@ mod tests {
             Self {
                 subscriptions: Arc::new(Subscriptions::default()),
                 params: Arc::new(DashMap::new()),
-                pending_gets: Arc::new(DashMap::new()),
+                pending_gets: Arc::new(PendingGets::default()),
                 signals: Arc::new(DashMap::new()),
                 last_error: Arc::new(RwLock::new(None)),
                 seen: Arc::new(Mutex::new(Vec::new())),
@@ -1134,6 +1085,7 @@ mod tests {
                         timestamp: None,
                     })
                     .collect(),
+                correlation_id: None,
             }));
         }
 

@@ -74,7 +74,8 @@ fn patterns_with_too_many_double_wildcards_are_refused() {
 fn every_router_bound_address_field_is_checked() {
     let long = address_of_len(MAX_ADDRESS_BYTES + 1);
     assert!(refused(&Message::Get(GetMessage {
-        address: long.clone()
+        address: long.clone(),
+        correlation_id: None,
     })));
     assert!(refused(&subscribe(&long)));
     assert!(refused(&Message::Bundle(BundleMessage {
@@ -95,6 +96,7 @@ fn client_bound_snapshots_are_not_checked() {
             writer: None,
             timestamp: None,
         }],
+        correlation_id: None,
     });
     assert!(round_trip(&snapshot).is_ok());
 }

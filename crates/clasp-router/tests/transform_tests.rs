@@ -179,6 +179,7 @@ mod websocket_transform_tests {
     ) -> Option<Value> {
         let get = Message::Get(GetMessage {
             address: address.to_string(),
+            correlation_id: None,
         });
         sender.send(codec::encode(&get).unwrap()).await.unwrap();
 

@@ -63,6 +63,7 @@ import {
 import { ClaspBuilder } from './builder';
 import { matchPattern } from './pattern';
 import { keptCurrent } from './fresh';
+import { ADDRESS_NOT_FOUND, PendingGets } from './gets';
 import { timelineValue } from './timeline';
 
 /** ERROR codes that refuse the connection's token: Unauthorized, TokenExpired. */
@@ -73,8 +74,6 @@ const NOT_FOUND_FEATURE = 'notfound';
 /** The HELLO feature that asks the router for no ACK to a SET or BUNDLE
  * that succeeds; this client never reads them. */
 const NO_ACK_FEATURE = 'noack';
-/** ERROR code for an address with no value. */
-const ADDRESS_NOT_FOUND = 201;
 
 /**
  * CLASP client for real-time communication with CLASP routers.
@@ -137,10 +136,11 @@ export class Clasp {
   private arrivals = 0;
   /** Highest LOGGED sequence given to plain subscriptions. */
   private loggedHigh = 0;
-  private nextSubId = 1;
+  /** Ids for subscriptions and GETs, from one counter so an ERROR's correlation id names one request. */
+  private nextId = 1;
   private serverTimeOffset = 0;
-  /** GETs waiting for the router, by address: a value, or undefined for none. */
-  private pendingGets = new Map<string, (value: Value | undefined) => void>();
+  /** GETs waiting for their reply. */
+  private pendingGets = new PendingGets();
   private signals = new Map<string, SignalDefinition>();
   private lastError: ErrorMessage | null = null;
   private reconnectAttempts = 0;
@@ -324,7 +324,7 @@ export class Clasp {
    * ```
    */
   subscribe(pattern: string, callback: SubscriptionCallback, options?: { maxRate?: number; epsilon?: number }): Unsubscribe {
-    const id = this.nextSubId++;
+    const id = this.nextId++;
 
     const limits = options ? { maxRate: options.maxRate, epsilon: options.epsilon } : undefined;
     this.subscriptions.set(id, { pattern, callback, since: this.arrivals, limits });
@@ -370,7 +370,7 @@ export class Clasp {
     callback: SubscriptionCallback,
     options?: { after?: number },
   ): { id: number; cursor(): number | null; unsubscribe: Unsubscribe } {
-    const id = this.nextSubId++;
+    const id = this.nextId++;
     const cursor = options?.after ?? null;
     this.subscriptions.set(id, { pattern, callback, cursor, since: this.arrivals });
     this.send({
@@ -442,6 +442,11 @@ export class Clasp {
    * the address has no value (or none this client may see). Routers
    * older than 5.0 do not answer for such an address, so against them this
    * rejects with "Timeout" after 5 s instead.
+   *
+   * A 5.0 router answers each GET with its own reply, so the value is at
+   * least as new as anything this client wrote before asking, and a GET it
+   * refuses (no read scope) rejects at once. A GET still waiting when the
+   * connection drops is asked again after the reconnect.
    */
   async getOptional(address: string): Promise<Value | undefined> {
     // The cache only while a subscription keeps it current.
@@ -449,19 +454,18 @@ export class Clasp {
       return this.params.get(address)!;
     }
 
-    // Request from server
+    const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
-        this.pendingGets.delete(address);
+        this.pendingGets.close(id);
         reject(new Error('Timeout'));
       }, 5000);
-
-      this.pendingGets.set(address, (value) => {
+      const settled = <T>(end: (v: T) => void) => (v: T) => {
         clearTimeout(timeout);
-        resolve(value);
-      });
-
-      this.send({ type: 'GET', address });
+        end(v);
+      };
+      this.pendingGets.open(id, { address, resolve: settled(resolve), reject: settled(reject) });
+      this.send(this.pendingGets.request(id, address));
     });
   }
 
@@ -758,6 +762,8 @@ export class Clasp {
         // Reconnect successful - reset attempts and resubscribe
         this.reconnectAttempts = 0;
         await this.resubscribeAll();
+        // Their replies were lost with the old connection.
+        for (const get of this.pendingGets.requests()) this.send(get);
       } catch (e) {
         // connect() will trigger onclose which will schedule another reconnect
       }
@@ -810,6 +816,7 @@ export class Clasp {
         const welcome = message as WelcomeMessage;
         this.sessionId = welcome.session;
         this.serverTimeOffset = welcome.time - Date.now() * 1000;
+        this.pendingGets.welcome(welcome.features);
         break;
       }
 
@@ -836,15 +843,9 @@ export class Clasp {
           // After the notifications below, every subscription has it.
           this.cacheParam(param.address, param.value, param.revision);
 
-          // Resolve pending gets
-          const resolver = this.pendingGets.get(param.address);
-          if (resolver) {
-            resolver(param.value);
-            this.pendingGets.delete(param.address);
-          }
-
           this.notifySubscribers(param.address, param.value, param, unchanged ? held.order : undefined);
         }
+        this.pendingGets.snapshot(snapshot);
         break;
       }
 
@@ -899,15 +900,10 @@ export class Clasp {
         const error = message as ErrorMessage;
         // A router that knows the `notfound` feature answers a GET for an
         // address with no value with ERROR 201. It is the reply to that GET,
-        // not a failure, so it settles only that GET and is not logged.
-        if (error.code === ADDRESS_NOT_FOUND && error.address !== undefined) {
-          const resolver = this.pendingGets.get(error.address);
-          if (resolver) {
-            this.pendingGets.delete(error.address);
-            resolver(undefined);
-          }
-          break;
-        }
+        // not a failure, so it settles only that GET and is not logged. A
+        // refused GET fails at once, on a router that echoes GET ids.
+        this.pendingGets.error(error);
+        if (error.code === ADDRESS_NOT_FOUND) break;
         console.error(`CLASP error ${error.code}: ${error.message}`, error.address ? `(address: ${error.address})` : '');
         this.lastError = error;
         break;

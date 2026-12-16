@@ -147,6 +147,8 @@ export interface SetMessage {
 export interface GetMessage {
   type: 'GET';
   address: string;
+  /** Echoed on the reply; send one only to a router whose WELCOME lists `getid`. */
+  correlationId?: number;
 }
 
 /** Timeline keyframe */
@@ -192,6 +194,8 @@ export interface LoggedMessage {
 export interface SnapshotMessage {
   type: 'SNAPSHOT';
   params: ParamValue[];
+  /** The id of the GET this answers, if the GET carried one. */
+  correlationId?: number;
 }
 
 /** Parameter value in snapshot */
