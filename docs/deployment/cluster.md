@@ -161,6 +161,29 @@ clasp-relay --nats-url nats://nats.internal:4222 \
 
 WebSocket connections are long-lived, so the load balancer only spreads new connections. Any pod accepts any client; sticky sessions are not required. On SIGTERM a pod reports not ready on `/readyz`, stops accepting, closes its sessions and exits as soon as they are gone, up to `--drain-timeout`. Clients reconnect to another pod. Set the orchestrator's termination grace period above `--drain-timeout`.
 
+### Namespace affinity
+
+Optional, for performance only. When the clients that share a namespace are on one pod, a write reaches its readers on that pod without crossing NATS, and fewer pods hold each subject. The relay ignores the path and query of the URL a client connects to, so put the namespace in the query and have the load balancer hash on it with consistent hashing:
+
+```nginx
+upstream clasp {
+    hash $arg_ns consistent;
+    server relay-1:7330;
+    server relay-2:7330;
+}
+```
+
+```
+# HAProxy
+backend clasp
+    balance url_param ns
+    hash-type consistent
+    server relay-1 relay-1:7330
+    server relay-2 relay-2:7330
+```
+
+On Kubernetes with ingress-nginx, the annotation `nginx.ingress.kubernetes.io/upstream-hash-by: "$arg_ns"` does the same. Clients then connect to `wss://relay.example.com/?ns=studio-a`. Write the slash before the `?`. A client without `ns` is placed as any other. Nothing depends on where a client lands: when a pod goes away its clients reconnect to the others, and consistent hashing moves only that pod's share.
+
 ### Parameters in NATS
 
 With `--state-backend kv`, the cluster's parameters are kept in NATS JetStream key-value buckets `clasp-params-00` to `clasp-params-15`, spread by a hash of the first address segment. The buckets, not any pod, then hold every value: a value survives every pod restarting, and a pod reads what it does not hold from the buckets instead of asking the other pods.
