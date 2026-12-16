@@ -181,7 +181,7 @@ It needs NATS 2.11 or later with JetStream (per-key TTLs), and the account permi
 - **The bus is at most once.** A signal published while a pod is disconnected from NATS, or dropped because a pod cannot keep up (logged as a slow-consumer event), is not redelivered to that pod. Events on `--replay-pattern` addresses go through JetStream instead and are not lost this way.
 - **No strong read.** With `--state-backend memory` a GET reads the local pod's state; with `kv` it reads the buckets, which a write reaches up to 50 ms after the SET. A subscriber on a pod that had no interest gets values held elsewhere a moment after its snapshot (see [Late joiners](#late-joiners)).
 - **Bus subjects grow with distinct patterns.** Each distinct subscription pattern on a pod costs it one or two NATS subscriptions, released when the last client using the pattern leaves. If clients may subscribe to many distinct patterns, cap it per pod with `--max-bus-subjects`; past the cap, new patterns get ERROR 429.
-- **`--persist` is per pod.** Each pod restores its own snapshot file, so pods can start out disagreeing. The relay warns when it is combined with `--nats-url`.
+- **`--persist` is per pod.** Each pod restores its own snapshot file, so pods can start out disagreeing. The relay warns when it is combined with `--nats-url`, and refuses it with `--state-backend kv`, whose buckets already keep every value.
 - **Docker.** The `deploy/relay` Dockerfile builds from the crates published on crates.io, so until the crates this version depends on are published it cannot build this version. Build the image from the repository root instead (`docker build -t clasp-relay .`), which compiles this checkout.
 
 ## Next steps

@@ -744,7 +744,11 @@ impl RelayConfig {
     /// Check the cluster flags for combinations that cannot work, before
     /// anything connects. Returns a message naming the offending flags.
     pub fn validate_cluster(&self) -> Result<(), String> {
-        state_backend::check(&self.state_backend, self.nats_url.is_some())?;
+        state_backend::check(
+            &self.state_backend,
+            self.nats_url.is_some(),
+            self.persist.is_some(),
+        )?;
 
         if self.nats_user.is_some() != self.nats_password.is_some() {
             return Err("--nats-user and --nats-password must be given together".into());
