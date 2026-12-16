@@ -294,6 +294,7 @@ Behavior changes to put in the release notes:
 - A relay with `--replay-pattern` on a shared (JetStream) event log started its consumer at the stream's first event on most boots, because `serve_all` started the background tasks before its WebSocket serve had noted where the stream ended. Every retained event was read again and delivered to whoever was subscribed at that moment. The consumer now starts after the events already logged. A pod serving only MQTT or OSC also skipped the event log checks, including the refusal of an in-memory log in a cluster; `serve_all` now runs them first.
 - The outbound queue and bus health gauges (`clasp_outbound_queued_*`, `clasp_bus_*`) are sampled whatever the session timeout. The sampler started inside the idle session sweep, so with `--session-timeout 0` those gauges were never set.
 - Rust API: `Router::shared_state()` returns the `Arc<RouterState>` alone, and `MqttServerAdapter::new` and `OscServerAdapter::new` are crate-private. An embedder could build an adapter over the router's maps with no snapshot filter and so deliver around the visibility policy; adapters are served through `Router::serve_all`.
+- The relay reports a journal, registry or auth database it cannot open, and an `--app-config` it cannot read or parse, as a startup error with the path instead of a panic. `server::run` also installs the rustls provider itself, so a program embedding the relay with NATS over TLS no longer has to.
 
 Also:
 

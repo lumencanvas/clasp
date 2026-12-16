@@ -64,7 +64,7 @@ async fn main() -> Result<()> {
     tracing::debug!("Log filter: {}", filter_text);
 
     // Convert CLI args to RelayConfig (loads --app-config if specified)
-    let config = RelayConfig::from(cli);
+    let config = RelayConfig::try_from(cli).map_err(anyhow::Error::msg)?;
 
     // Rule-based validators are created in server.rs from the app config.
     // Library consumers can still inject compiled Rust validators via

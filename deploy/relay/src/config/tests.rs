@@ -62,6 +62,27 @@ fn config_defaults_app_config_none() {
     assert!(config.app_config.is_none());
 }
 
+/// An app config that cannot be read or parsed is an error to report,
+/// not a panic.
+#[test]
+fn a_bad_app_config_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing.json");
+    let cli = Cli::parse_from(["clasp-relay", "--app-config", missing.to_str().unwrap()]);
+    let Err(err) = RelayConfig::try_from(cli) else {
+        panic!("accepted");
+    };
+    assert!(err.contains("Failed to read app config"), "{err}");
+
+    let broken = dir.path().join("broken.json");
+    std::fs::write(&broken, "{ not json").unwrap();
+    let cli = Cli::parse_from(["clasp-relay", "--app-config", broken.to_str().unwrap()]);
+    let Err(err) = RelayConfig::try_from(cli) else {
+        panic!("accepted");
+    };
+    assert!(err.contains("Failed to parse app config"), "{err}");
+}
+
 #[test]
 fn config_defaults_network() {
     let config = RelayConfig::default();
@@ -175,7 +196,7 @@ fn cli_parses_defaults() {
     assert!(!cli.verbose);
     assert!(!cli.no_websocket);
     assert!(!cli.no_ttl);
-    assert_eq!(RelayConfig::from(cli).max_subscriptions, 1000);
+    assert_eq!(RelayConfig::try_from(cli).unwrap().max_subscriptions, 1000);
 }
 
 /// The relay used to pass 100 here, which the router ignored in favor of
@@ -183,19 +204,19 @@ fn cli_parses_defaults() {
 #[test]
 fn cli_parses_max_subscriptions() {
     let cli = Cli::parse_from(["clasp-relay", "--max-subscriptions", "5"]);
-    assert_eq!(RelayConfig::from(cli).max_subscriptions, 5);
+    assert_eq!(RelayConfig::try_from(cli).unwrap().max_subscriptions, 5);
     let cli = Cli::parse_from(["clasp-relay"]);
-    assert_eq!(RelayConfig::from(cli).max_bus_subjects, 0, "unlimited");
+    assert_eq!(RelayConfig::try_from(cli).unwrap().max_bus_subjects, 0, "unlimited");
     let cli = Cli::parse_from(["clasp-relay", "--max-bus-subjects", "500"]);
-    assert_eq!(RelayConfig::from(cli).max_bus_subjects, 500);
+    assert_eq!(RelayConfig::try_from(cli).unwrap().max_bus_subjects, 500);
 }
 
 #[test]
 fn cli_parses_no_bus_state_sync() {
     let cli = Cli::parse_from(["clasp-relay"]);
-    assert!(!RelayConfig::from(cli).no_bus_state_sync, "on by default");
+    assert!(!RelayConfig::try_from(cli).unwrap().no_bus_state_sync, "on by default");
     let cli = Cli::parse_from(["clasp-relay", "--no-bus-state-sync"]);
-    assert!(RelayConfig::from(cli).no_bus_state_sync);
+    assert!(RelayConfig::try_from(cli).unwrap().no_bus_state_sync);
 }
 
 #[test]
@@ -275,7 +296,7 @@ fn cli_to_relay_config_preserves_fields() {
         "--defra-url", "http://localhost:9181",
         "--drain-timeout", "60",
     ]);
-    let config = RelayConfig::from(cli);
+    let config = RelayConfig::try_from(cli).unwrap();
     assert_eq!(config.ws_port, 8000);
     assert_eq!(config.name, "Test Relay");
     assert!(config.no_ttl);
@@ -318,7 +339,7 @@ fn cli_parses_cluster_flags() {
         "--nats-require-tls",
         "--state-backend", "defra",
     ]);
-    let config = RelayConfig::from(cli);
+    let config = RelayConfig::try_from(cli).unwrap();
     assert_eq!(config.pod_id.as_deref(), Some("relay-0"));
     assert_eq!(config.nats_url.as_deref(), Some("nats://nats:4222"));
     assert_eq!(config.nats_user.as_deref(), Some("relay"));
@@ -440,7 +461,7 @@ fn cli_parses_presence_flags() {
         "5",
     ])
     .unwrap();
-    let config = RelayConfig::from(cli);
+    let config = RelayConfig::try_from(cli).unwrap();
     assert_eq!(config.redis_url.as_deref(), Some("redis://redis:6379"));
     assert_eq!(config.presence_ttl, 20);
     assert_eq!(config.presence_heartbeat, 5);
@@ -466,7 +487,7 @@ fn replay_flags_are_read() {
         "--replay-replicas",
         "3",
     ]);
-    let config = RelayConfig::from(cli);
+    let config = RelayConfig::try_from(cli).unwrap();
     assert_eq!(config.replay_patterns, vec!["/chat/**", "/alerts/*"]);
     assert_eq!(config.replay_max_age, 120);
     assert_eq!(config.replay_max_bytes, 32 << 20);
@@ -477,7 +498,7 @@ fn replay_flags_are_read() {
 
 #[test]
 fn replay_is_off_by_default() {
-    let config = RelayConfig::from(Cli::parse_from(["clasp-relay"]));
+    let config = RelayConfig::try_from(Cli::parse_from(["clasp-relay"])).unwrap();
     assert!(config.replay_patterns.is_empty());
     assert_eq!(config.replay_max_age, 600);
     assert_eq!(config.replay_max_bytes, 64 << 20);
@@ -597,7 +618,7 @@ fn trusted_proxies_are_parsed() {
         "--trusted-proxy",
         "10.0.0.0/8",
     ]);
-    let config = RelayConfig::from(cli);
+    let config = RelayConfig::try_from(cli).unwrap();
     assert_eq!(config.auth.trusted_proxies.len(), 2);
     assert!(config.auth.trusted_proxies[1].contains("10.9.9.9".parse().unwrap()));
     assert!(Cli::try_parse_from(["clasp-relay", "--trusted-proxy", "10.0.0.0/40"]).is_err());
@@ -605,7 +626,7 @@ fn trusted_proxies_are_parsed() {
 
 #[test]
 fn entity_token_max_age_defaults_to_30_days() {
-    let from_cli = RelayConfig::from(Cli::parse_from(["clasp-relay"]));
+    let from_cli = RelayConfig::try_from(Cli::parse_from(["clasp-relay"])).unwrap();
     assert_eq!(from_cli.auth.entity_token_max_age, 30 * 24 * 3600);
     assert_eq!(RelayConfig::default().auth.entity_token_max_age, 30 * 24 * 3600);
     assert!(RelayConfig::default().auth.check(None, false, 86400).is_ok());
@@ -614,9 +635,9 @@ fn entity_token_max_age_defaults_to_30_days() {
 #[test]
 fn rate_limit_is_on_by_default_and_set_by_flags() {
     let cli = Cli::parse_from(["clasp-relay"]);
-    let config = RelayConfig::from(cli);
+    let config = RelayConfig::try_from(cli).unwrap();
     assert_eq!((config.rate.per_second, config.rate.burst), (1000, 0));
     let cli = Cli::parse_from(["clasp-relay", "--rate-limit", "120", "--rate-burst", "600"]);
-    let config = RelayConfig::from(cli);
+    let config = RelayConfig::try_from(cli).unwrap();
     assert_eq!((config.rate.per_second, config.rate.burst), (120, 600));
 }

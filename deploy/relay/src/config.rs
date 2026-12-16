@@ -4,7 +4,7 @@
 //! - [`Cli`]: `clap`-based argument parsing for the binary entrypoint.
 //! - [`RelayConfig`]: Programmatic configuration for library consumers.
 //!
-//! The binary converts `Cli` -> `RelayConfig` via `From<Cli>`. Library users
+//! The binary converts `Cli` -> `RelayConfig` via `TryFrom<Cli>`. Library users
 //! construct `RelayConfig` directly (with [`Default`] providing sane defaults).
 
 use clasp_router::{WriteValidator, SnapshotFilter};
@@ -419,7 +419,8 @@ pub struct Cli {
 ///
 /// Construct with [`Default::default()`] for sane defaults, then override
 /// individual fields. The binary entrypoint converts from [`Cli`] via
-/// `RelayConfig::from(cli)`.
+/// `RelayConfig::try_from(cli)`, which fails if `--app-config` cannot be
+/// read or parsed.
 ///
 /// # Example
 ///
@@ -650,18 +651,24 @@ impl Default for RelayConfig {
     }
 }
 
-impl From<Cli> for RelayConfig {
-    fn from(cli: Cli) -> Self {
+impl TryFrom<Cli> for RelayConfig {
+    type Error = String;
+
+    fn try_from(cli: Cli) -> Result<Self, String> {
         let app_config_path = cli.app_config.clone();
 
-        let app_config = app_config_path.as_ref().map(|path| {
-            let json = std::fs::read_to_string(path)
-                .unwrap_or_else(|e| panic!("Failed to read app config {}: {}", path.display(), e));
-            serde_json::from_str::<crate::app_config::AppConfig>(&json)
-                .unwrap_or_else(|e| panic!("Failed to parse app config {}: {}", path.display(), e))
-        });
+        let app_config = match app_config_path.as_ref() {
+            Some(path) => {
+                let json = std::fs::read_to_string(path)
+                    .map_err(|e| format!("Failed to read app config {}: {}", path.display(), e))?;
+                let parsed = serde_json::from_str::<crate::app_config::AppConfig>(&json)
+                    .map_err(|e| format!("Failed to parse app config {}: {}", path.display(), e))?;
+                Some(parsed)
+            }
+            None => None,
+        };
 
-        Self {
+        Ok(Self {
             ws_port: cli.ws_port,
             host: cli.host,
             name: cli.name,
@@ -736,7 +743,7 @@ impl From<Cli> for RelayConfig {
             // library consumers provide their own or leave as None.
             write_validator: None,
             snapshot_filter: None,
-        }
+        })
     }
 }
 

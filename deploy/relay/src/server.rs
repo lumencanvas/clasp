@@ -16,8 +16,12 @@ use tokio::signal;
 /// Main server entry point.
 ///
 /// Accepts a [`RelayConfig`] built either from CLI args or programmatically.
-/// The binary entrypoint does `Cli::parse()` -> `RelayConfig::from(cli)` -> `run(config)`.
+/// The binary entrypoint does `Cli::parse()` -> `RelayConfig::try_from(cli)` -> `run(config)`.
 pub async fn run(config: RelayConfig) -> Result<()> {
+    // The same rustls provider the binary installs, so an embedder's NATS
+    // over TLS does not panic. A provider installed before is kept.
+    crate::crypto::install_crypto_provider();
+
     tracing::info!("╔══════════════════════════════════════════════════════════════╗");
     tracing::info!("║           CLASP Multi-Protocol Relay Server                  ║");
     tracing::info!("╚══════════════════════════════════════════════════════════════╝");
@@ -276,7 +280,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                     let journal = Arc::new(
                         clasp_journal_defra::DefraJournal::new(defra_url)
                             .await
-                            .expect("Failed to connect to DefraDB")
+                            .map_err(|e| anyhow::anyhow!("Failed to connect to DefraDB at {}: {}", defra_url, e))?
                     );
                     tracing::info!("Journal: DefraDB at {}", defra_url);
                     Some(journal)
@@ -288,9 +292,11 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             } else {
                 let journal = Arc::new(
                     clasp_journal::SqliteJournal::new(
-                        path.to_str().expect("journal path must be valid UTF-8"),
+                        path.to_str().context("--journal path must be valid UTF-8")?,
                     )
-                    .expect("Failed to open journal database"),
+                    .map_err(|e| {
+                        anyhow::anyhow!("Failed to open journal database {}: {}", path.display(), e)
+                    })?,
                 );
                 tracing::info!("Journal: SQLite at {}", path.display());
                 Some(journal)
@@ -298,7 +304,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
         } else if config.journal_memory {
             let journal = Arc::new(
                 clasp_journal::SqliteJournal::in_memory()
-                    .expect("Failed to create in-memory journal"),
+                    .map_err(|e| anyhow::anyhow!("Failed to create in-memory journal: {}", e))?,
             );
             tracing::info!("Journal: in-memory");
             Some(journal)
@@ -547,9 +553,15 @@ pub async fn run(config: RelayConfig) -> Result<()> {
                 clasp_registry::SqliteEntityStore::open(
                     db_path
                         .to_str()
-                        .expect("registry-db path must be valid UTF-8"),
+                        .context("--registry-db path must be valid UTF-8")?,
                 )
-                .expect("Failed to open entity registry database"),
+                .map_err(|e| {
+                    anyhow::anyhow!(
+                        "Failed to open entity registry database {}: {}",
+                        db_path.display(),
+                        e
+                    )
+                })?,
             );
             chain.add(
                 clasp_registry::EntityValidator::new(Arc::clone(&store))
@@ -589,7 +601,7 @@ pub async fn run(config: RelayConfig) -> Result<()> {
             scope_templates,
             rate_config,
         )
-        .expect("Failed to initialize auth database")
+        .map_err(|e| anyhow::anyhow!("Failed to initialize auth database: {}", e))?
         .with_token_lifetime(Duration::from_secs(config.token_ttl))
         .with_trusted_proxies(config.auth.trusted_proxies.clone())
         .with_endpoints(!config.auth.no_guest, !config.auth.no_register);
