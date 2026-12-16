@@ -341,3 +341,27 @@ async fn a_pod_cut_off_from_nats_catches_up_from_the_buckets() {
         "pod B's subscriber gets what was set while it was cut off"
     );
 }
+
+/// A pod cut off from NATS answers a GET with its own value at once: the
+/// bucket read could only time out.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs its own nats-server (2.11 or later) from PATH or TEST_NATS_SERVER"]
+async fn a_get_on_a_pod_cut_off_from_nats_does_not_wait() {
+    let nats = NatsServer::start();
+    let kv = open_kv(&nats.url()).await;
+    let proxy = CutProxy::start(nats.port).await;
+    let b = pod(&proxy.url(), "cut-get").await;
+    let reader = client(&b).await;
+    reader.set("/room/light", Value::Int(1)).await.unwrap();
+    assert!(stored(&kv, "/room/light", &Value::Int(1)).await);
+
+    proxy.cut();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let asked = std::time::Instant::now();
+    assert_eq!(reader.get("/room/light").await.unwrap(), Value::Int(1));
+    assert!(
+        asked.elapsed() < Duration::from_millis(500),
+        "the GET took {:?}",
+        asked.elapsed()
+    );
+}

@@ -291,8 +291,19 @@ impl ParamStore {
     }
 
     /// Apply the value the buckets hold for `address`, waiting at most
-    /// [`READ_TIMEOUT`]. On a timeout or error this pod's own value stands.
+    /// [`READ_TIMEOUT`]. On a timeout or error this pod's own value stands,
+    /// and at once while the bus is down: the buckets are read on its
+    /// connection (see [`crate::Router::with_param_kv`]), so the read could only
+    /// time out.
     pub(crate) async fn read_through(&self, address: &str) {
+        if self
+            .interest
+            .upgrade()
+            .is_some_and(|interest| !interest.connected())
+        {
+            crate::telemetry::param_kv("read", "error");
+            return;
+        }
         match tokio::time::timeout(READ_TIMEOUT, self.kv.get(address)).await {
             Ok(Ok(Some(value))) => {
                 crate::telemetry::param_kv("read", "hit");

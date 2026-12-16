@@ -18,8 +18,11 @@ impl Router {
     /// Live writes still reach the other pods over the bus at once; the
     /// buckets get them on a short write-back. Turn the bus state requests
     /// off ([`with_bus_state_sync`](Self::with_bus_state_sync)): with the
-    /// buckets this pod no longer sends them. See [`crate::param_store`] for
-    /// what it guarantees.
+    /// buckets this pod no longer sends them. Open the buckets on the bus's
+    /// own NATS connection (`NatsSignalBus::client`), as the relay does: the
+    /// pod takes the bus's connection state for theirs, and while it is down
+    /// reads nothing from them and drops nothing from memory. See
+    /// [`crate::param_store`] for what it guarantees.
     pub fn with_param_kv(mut self, kv: Arc<clasp_bus::ParamKv>) -> Self {
         self.param_kv.kv = Some(kv);
         self
