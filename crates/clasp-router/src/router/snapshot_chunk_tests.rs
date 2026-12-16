@@ -3,6 +3,7 @@
 
 use super::session_lifecycle_tests::{eventually, Peer};
 use super::*;
+use crate::state::RouterStateConfig;
 use clasp_core::{SubscribeMessage, Value};
 
 /// The params `peer` receives in SNAPSHOTs after subscribing to `pattern`.

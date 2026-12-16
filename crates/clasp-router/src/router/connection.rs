@@ -8,6 +8,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use clasp_core::{codec, ErrorMessage, Message, SecurityMode, TokenValidator};
@@ -16,7 +17,7 @@ use dashmap::DashMap;
 use parking_lot::RwLock;
 use tracing::{debug, error, info, warn};
 
-use super::{connection_slots, send_close_error, teardown_session, HANDSHAKE_TIMEOUT};
+use super::{connection_slots, send_close_error, teardown_session};
 use crate::delivery::{Deliverer, Outbox};
 use crate::event_log::EventLog;
 use crate::gesture::GestureRegistry;
@@ -24,6 +25,9 @@ use crate::handlers;
 use crate::p2p::P2PCapabilities;
 use crate::subscription::SubscriptionManager;
 use crate::{RouterConfig, RouterState, Session, SessionId, SignalTransform, WriteValidator};
+
+/// Timeout for clients to complete the handshake (send Hello message)
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the router hands a connection's task.
 pub(super) struct Connection {

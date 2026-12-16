@@ -1,3 +1,4 @@
+use super::presence_heartbeat::presence_heartbeat_pass;
 use super::*;
 use bytes::Bytes;
 use clasp_presence::{InMemoryPresence, PresenceError, PresenceResult, PresenceStore};
