@@ -3,8 +3,9 @@
 //! Router pods that share a [`JetStreamLog`] see the logged events in one
 //! order with one numbering: the stream sequence. A pod appends an event
 //! with [`JetStreamLog::append`] instead of fanning it out itself, reads
-//! every appended event, its own included, from [`JetStreamLog::live`], and
-//! delivers them to its local subscribers with that sequence. A subscriber
+//! the appended events its subscribers can match, its own included, from
+//! [`JetStreamLog::live_on`], and delivers them to its local subscribers
+//! with that sequence. A subscriber
 //! that comes back with the last sequence it saw is caught up from
 //! [`JetStreamLog::read`].
 //!
@@ -200,10 +201,47 @@ impl JetStreamLog {
         &self,
         after: u64,
     ) -> BusResult<impl Stream<Item = BusResult<LogEntry>> + Send + Unpin> {
+        self.ordered(after, &[format!("{}.>", self.subject_root)], None)
+            .await
+    }
+
+    /// As [`live`](Self::live), for the events on any of `subjects` only,
+    /// read by a consumer called `name` that [`end_live`](Self::end_live)
+    /// deletes. NATS refuses subjects that overlap, such as `root.a.>` with
+    /// `root.a.b`; `root.a` with `root.a.>` do not.
+    pub async fn live_on(
+        &self,
+        after: u64,
+        subjects: &[String],
+        name: &str,
+    ) -> BusResult<impl Stream<Item = BusResult<LogEntry>> + Send + Unpin> {
+        self.ordered(after, subjects, Some(name.to_string())).await
+    }
+
+    /// Delete the consumer `name` made by [`live_on`](Self::live_on), once
+    /// its stream is dropped, rather than leaving it to expire after 30 s
+    /// without reads. One the client recreated after losing step with the
+    /// server has another name and still expires that way.
+    pub async fn end_live(&self, name: &str) -> BusResult<()> {
+        let stream = self.get_stream().await?;
+        stream
+            .delete_consumer(name)
+            .await
+            .map(|_| ())
+            .map_err(|e| BusError::Subscribe(format!("event log consumer {name}: {e}")))
+    }
+
+    async fn ordered(
+        &self,
+        after: u64,
+        subjects: &[String],
+        name: Option<String>,
+    ) -> BusResult<impl Stream<Item = BusResult<LogEntry>> + Send + Unpin> {
         let stream = self.get_stream().await?;
         let consumer = stream
             .create_consumer(pull::OrderedConfig {
-                filter_subject: format!("{}.>", self.subject_root),
+                name,
+                filter_subjects: subjects.to_vec(),
                 deliver_policy: DeliverPolicy::ByStartSequence {
                     start_sequence: after + 1,
                 },
@@ -423,6 +461,47 @@ mod tests {
             .unwrap();
         assert!(none.is_empty(), "no match returns at once");
         assert!(log.read(seqs[4], seqs[4], &chat).await.unwrap().is_empty());
+        delete(&stream).await;
+    }
+
+    /// A namespace is read as its own address and everything under it,
+    /// two subjects NATS takes together, and nothing else is.
+    #[tokio::test]
+    #[ignore = "requires a NATS server with JetStream"]
+    async fn live_on_reads_only_the_subjects_asked_for() {
+        let (log, stream) = test_log().await;
+        let filter = [subject(&log, "chat"), subject(&log, "chat.>")];
+        let mut live = log.live_on(0, &filter, "live-on-test").await.unwrap();
+        let mut wanted = Vec::new();
+        for tail in ["lights.1", "chat", "chat.a", "chats.b", "chat.a.b"] {
+            let seq = log
+                .append(
+                    &subject(&log, tail),
+                    Bytes::new(),
+                    &format!("p:{tail}"),
+                    "s",
+                )
+                .await
+                .unwrap();
+            if tail == "chat" || tail.starts_with("chat.") {
+                wanted.push(seq);
+            }
+        }
+        let mut got = Vec::new();
+        for _ in 0..wanted.len() {
+            got.push(live.next().await.unwrap().unwrap().seq);
+        }
+        assert_eq!(got, wanted);
+        let more = tokio::time::timeout(Duration::from_millis(200), live.next()).await;
+        assert!(more.is_err(), "nothing else arrives");
+
+        drop(live);
+        log.end_live("live-on-test").await.unwrap();
+        let mut left = jetstream::new(async_nats::connect(nats_url()).await.unwrap())
+            .get_stream(&stream)
+            .await
+            .unwrap();
+        assert_eq!(left.info().await.unwrap().state.consumer_count, 0);
         delete(&stream).await;
     }
 }
