@@ -36,8 +36,10 @@ impl Deliverer {
 
     /// Apply a param write from outside the router, such as a federation
     /// peer, and deliver it to this pod's subscribers, in order with every
-    /// other write to `address`. `revision` is the optimistic-lock check,
-    /// as in a SET. Returns the revision the write got.
+    /// other write to `address`. `revision` is the optimistic-lock check
+    /// against this router's copy, as in a SET: a revision another router
+    /// gave the write is not one, pass `None`. Returns the revision the
+    /// write got.
     pub fn write(
         &self,
         address: &str,

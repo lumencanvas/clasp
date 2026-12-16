@@ -85,13 +85,15 @@ pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer)
             LinkEvent::RemoteSet {
                 address,
                 value,
-                revision,
+                revision: _,
                 origin,
             } => {
                 // Applied and delivered in order with every other write to
                 // the address. Each local subscriber gets what its scopes and
-                // the relay's visibility policy let it see.
-                match deliverer.write(&address, value, &origin, revision) {
+                // the relay's visibility policy let it see. The revision is
+                // the hub's, not this relay's, so it is no expected revision:
+                // the hub's writes apply in the order they arrive.
+                match deliverer.write(&address, value, &origin, None) {
                     Ok(rev) => {
                         tracing::debug!(
                             "Federation: applied remote SET {} rev={}",

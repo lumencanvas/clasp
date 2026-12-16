@@ -94,7 +94,7 @@ When a leaf connects (or reconnects) to the hub, a sync handshake occurs:
 3. **RevisionVector**: the hub compares vectors and sends any updates the leaf is missing.
 4. **SyncComplete**: the hub signals that initial sync is done.
 
-After sync completes, real-time forwarding begins. Every state change on any leaf is forwarded through the hub to all other leaves whose subscriptions match.
+After sync completes, real-time forwarding begins. Every state change on any leaf is forwarded through the hub to all other leaves whose subscriptions match. A leaf applies the hub's writes in the order they arrive. The revisions they carry are the hub's, kept for the next RevisionVector, and are not checked against the leaf's own copy.
 
 ## Loop Prevention
 
