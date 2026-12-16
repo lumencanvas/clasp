@@ -99,6 +99,10 @@ pub(crate) struct BusInterest {
     /// puts in a store of its own.
     #[cfg(feature = "nats")]
     param_store: Arc<parking_lot::RwLock<Option<Arc<crate::param_store::ParamStore>>>>,
+    /// How many times a subject came to be held, moved on under the
+    /// interest lock: see [`subjects_taken`](Self::subjects_taken).
+    #[cfg(feature = "nats")]
+    subjects_taken: std::sync::atomic::AtomicU64,
 }
 
 impl BusInterest {
@@ -125,6 +129,8 @@ impl BusInterest {
             liveness: Default::default(),
             #[cfg(feature = "nats")]
             param_store: Default::default(),
+            #[cfg(feature = "nats")]
+            subjects_taken: Default::default(),
         }
     }
 
@@ -155,16 +161,28 @@ impl BusInterest {
         self.bus.health().connected
     }
 
-    /// The bus subjects this pod holds: a signal published on any other
-    /// reaches no subscriber here.
+    /// The bus subjects this pod holds, a signal published on any other
+    /// reaching no subscriber here, and [`subjects_taken`](Self::subjects_taken)
+    /// as of then.
     #[cfg(feature = "nats")]
-    pub(crate) fn held_subjects(&self) -> clasp_bus::SubjectSet {
-        let subjects: Vec<String> = self.interest.lock().counts.keys().cloned().collect();
+    pub(crate) fn held_subjects(&self) -> (clasp_bus::SubjectSet, u64) {
+        let (subjects, taken) = {
+            let interest = self.interest.lock();
+            let subjects: Vec<String> = interest.counts.keys().cloned().collect();
+            (subjects, self.subjects_taken())
+        };
         let mut held = clasp_bus::SubjectSet::new();
         for subject in &subjects {
             held.insert(subject);
         }
-        held
+        (held, taken)
+    }
+
+    /// How many times a subject came to be held: it moves on whenever the
+    /// held set gains a subject, and never goes back when one is released.
+    #[cfg(feature = "nats")]
+    pub(crate) fn subjects_taken(&self) -> u64 {
+        self.subjects_taken.load(Ordering::SeqCst)
     }
 
     /// Whether a bus subject this pod holds covers `address`, so a SET to it
@@ -284,6 +302,8 @@ impl BusInterest {
             let count = interest.counts.entry(subject.clone()).or_insert(0);
             *count += 1;
             if *count == 1 {
+                #[cfg(feature = "nats")]
+                self.subjects_taken.fetch_add(1, Ordering::SeqCst);
                 // Until now no SET under it reached this pod, so its state
                 // holds only what its own clients wrote there.
                 self.queue(BusOp::Subscribe {

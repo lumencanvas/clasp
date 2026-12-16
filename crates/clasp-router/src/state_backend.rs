@@ -16,6 +16,8 @@ use parking_lot::RwLock;
 
 #[cfg(any(feature = "nats", test))]
 mod evict;
+#[cfg(feature = "nats")]
+pub(crate) use evict::Eviction;
 
 /// Parameter storage backend behind `RouterState`.
 ///
@@ -237,13 +239,9 @@ impl ParamBackend {
     /// See [`InMemoryStateBackend::evict`]. DefraDB holds params durably
     /// itself and evicts nothing here.
     #[cfg(feature = "nats")]
-    pub(crate) fn evict(
-        &self,
-        stale: &dyn Fn(&ParamState) -> bool,
-        wanted: &dyn Fn(&str) -> bool,
-    ) -> usize {
+    pub(crate) fn evict(&self, eviction: &Eviction) -> usize {
         match self {
-            Self::InMemory(b) => b.evict(stale, wanted),
+            Self::InMemory(b) => b.evict(eviction),
             #[cfg(feature = "defra-state")]
             Self::Defra(_) => 0,
         }

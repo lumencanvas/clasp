@@ -399,15 +399,11 @@ impl RouterState {
         }
     }
 
-    /// Drop the params that are `stale` and not `wanted` from this pod's
-    /// memory (see [`crate::param_store`]). Returns how many were dropped.
+    /// Drop from this pod's memory the params `eviction` lets go (see
+    /// [`crate::param_store`]). Returns how many were dropped.
     #[cfg(feature = "nats")]
-    pub(crate) fn evict_params(
-        &self,
-        stale: &dyn Fn(&ParamState) -> bool,
-        wanted: &dyn Fn(&str) -> bool,
-    ) -> usize {
-        self.params.evict(stale, wanted)
+    pub(crate) fn evict_params(&self, eviction: &crate::state_backend::Eviction) -> usize {
+        self.params.evict(eviction)
     }
 
     /// Get all parameters matching a pattern

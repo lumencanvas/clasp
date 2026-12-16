@@ -16,6 +16,13 @@
 //! - the bus is connected and the param is not waiting for its write-back,
 //!   so the buckets hold what is dropped.
 //!
+//! A subject this pod comes to hold during a sweep stops it. The fetch for
+//! the subject reads back what the buckets hold under it, and a param the
+//! sweep dropped after that read would stay missing under a held subject,
+//! where nothing fetches again. A removal checks this under the shard's
+//! write lock, and the fetch's values take the same lock, so they land
+//! after any removal that missed the new subject.
+//!
 //! A GET reads the buckets first in any case, and a conditional SET on a
 //! param no subject here covers reads it in first (see
 //! [`crate::write_path::read_for_condition`]). What changes is what the
@@ -33,6 +40,7 @@ use clasp_core::state::ParamState;
 use clasp_core::Address;
 
 use super::{ParamStore, FLUSH_INTERVAL};
+use crate::state_backend::Eviction;
 
 /// How long a param no subscriber here needs stays in memory after it was
 /// last set or read in.
@@ -59,7 +67,7 @@ impl ParamStore {
         if !interest.connected() {
             return 0;
         }
-        let held = interest.held_subjects();
+        let (held, taken) = interest.held_subjects();
         let pending: HashSet<String> = self.pending.lock().keys().cloned().collect();
         let cutoff = clasp_core::time::now().saturating_sub(keep.as_micros() as u64);
         let stale = |param: &ParamState| {
@@ -74,7 +82,14 @@ impl ParamStore {
                 Err(_) => true,
             }
         };
-        let dropped = self.state.evict_params(&stale, &wanted);
+        // A subject taken meanwhile stops the sweep: its fetch may already
+        // have read back a param the sweep has yet to drop.
+        let current = || interest.subjects_taken() == taken;
+        let dropped = self.state.evict_params(&Eviction {
+            stale: &stale,
+            wanted: &wanted,
+            current: &current,
+        });
         if dropped > 0 {
             crate::telemetry::param_cache_evictions(dropped);
             tracing::debug!("Dropped {} params no subscriber here needs", dropped);

@@ -320,3 +320,35 @@ async fn a_reconnect_subscribes_every_held_subject_again() {
     );
     let _ = stop.send(true);
 }
+
+/// The sweep of the interest-scoped cache relies on this count to see that
+/// a subject came to be held while it was deciding what to drop.
+#[cfg(feature = "nats")]
+#[tokio::test]
+async fn subjects_taken_counts_only_newly_held_subjects() {
+    let interest = BusInterest::new(Arc::new(RecordingBus::default()));
+    let (_, before) = interest.held_subjects();
+    interest.add(&sid("a"), 1, "/room/**").await;
+    let (held, taken) = interest.held_subjects();
+    assert_eq!(taken, before + 1);
+    assert!(held.covers("clasp.room.x"));
+    assert_eq!(interest.subjects_taken(), taken);
+
+    interest.add(&sid("b"), 1, "/room/**").await;
+    interest.remove(&sid("a"), 1).await;
+    assert_eq!(interest.subjects_taken(), taken, "already held");
+
+    interest.remove(&sid("b"), 1).await;
+    interest.add(&sid("c"), 1, "/room/**").await;
+    assert_eq!(interest.subjects_taken(), taken + 1, "held again");
+}
+
+#[cfg(feature = "nats")]
+#[tokio::test]
+async fn holds_answers_for_one_address() {
+    let interest = BusInterest::new(Arc::new(RecordingBus::default()));
+    interest.add(&sid("a"), 1, "/room/*/level").await;
+    assert!(interest.holds("/room/1/level"));
+    assert!(!interest.holds("/room/1/mute"));
+    assert!(!interest.holds("/hall/1/level"));
+}
