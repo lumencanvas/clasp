@@ -1,0 +1,198 @@
+//! The param buckets against a real NATS server with JetStream (2.11 or
+//! later, for per-key TTLs). Ignored by default. To run:
+//!
+//! ```bash
+//! nats-server -js
+//! cargo test -p clasp-bus --features nats param_kv -- --ignored
+//! ```
+//!
+//! `TEST_NATS_URL` overrides the default `nats://localhost:4222`.
+
+use super::*;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+fn nats_url() -> String {
+    std::env::var("TEST_NATS_URL").unwrap_or_else(|_| "nats://localhost:4222".to_string())
+}
+
+/// Buckets of their own, in memory, removed on drop.
+struct TestKv {
+    kv: ParamKv,
+    client: async_nats::Client,
+}
+
+impl TestKv {
+    async fn open() -> Self {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let prefix = format!(
+            "clasp-params-test-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        );
+        let client = async_nats::connect(nats_url()).await.expect("NATS");
+        let config = ParamKvConfig {
+            prefix,
+            memory: true,
+            ..Default::default()
+        };
+        let kv = ParamKv::open(client.clone(), config)
+            .await
+            .expect("buckets");
+        Self { kv, client }
+    }
+
+    async fn remove(self) {
+        let context = jetstream::new(self.client.clone());
+        for name in self.kv.bucket_names() {
+            let _ = context.delete_key_value(name).await;
+        }
+    }
+}
+
+fn value(revision: u64, origin: &str, frame: &'static [u8]) -> KvValue {
+    KvValue {
+        revision,
+        origin: origin.to_string(),
+        frame: Bytes::from_static(frame),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a NATS server with JetStream"]
+async fn a_put_reads_back_and_an_older_put_leaves_the_newer() {
+    let t = TestKv::open().await;
+    let first = value(10, "pod-a", b"ten");
+    assert_eq!(
+        t.kv.put_if_newer("/room/x", &first, None).await.unwrap(),
+        PutOutcome::Stored
+    );
+    assert_eq!(t.kv.get("/room/x").await.unwrap(), Some(first.clone()));
+
+    // Older: refused, and the stored value comes back.
+    let older = value(5, "pod-b", b"five");
+    assert_eq!(
+        t.kv.put_if_newer("/room/x", &older, None).await.unwrap(),
+        PutOutcome::Newer(first.clone())
+    );
+    // The same value again: nothing to do.
+    assert_eq!(
+        t.kv.put_if_newer("/room/x", &first, None).await.unwrap(),
+        PutOutcome::Stored
+    );
+    // The same revision from a higher origin wins.
+    let tie = value(10, "pod-b", b"tie");
+    assert_eq!(
+        t.kv.put_if_newer("/room/x", &tie, None).await.unwrap(),
+        PutOutcome::Stored
+    );
+    assert_eq!(t.kv.get("/room/x").await.unwrap(), Some(tie));
+    assert_eq!(t.kv.get("/room/none").await.unwrap(), None);
+    t.remove().await;
+}
+
+/// Writers racing on one key: whatever the interleaving, the highest
+/// revision is what stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a NATS server with JetStream"]
+async fn racing_writers_leave_the_highest_revision() {
+    let t = TestKv::open().await;
+    let kv = Arc::new(t.kv);
+    let mut tasks = Vec::new();
+    for writer in 0..8u64 {
+        let kv = Arc::clone(&kv);
+        tasks.push(tokio::spawn(async move {
+            for i in 0..10u64 {
+                let revision = i * 8 + writer + 1;
+                let v = KvValue {
+                    revision,
+                    origin: format!("pod-{writer}"),
+                    frame: Bytes::from(revision.to_be_bytes().to_vec()),
+                };
+                // A lost race is an error only after several in a row.
+                let _ = kv.put_if_newer("/race/x", &v, None).await;
+            }
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+    let stored = kv.get("/race/x").await.unwrap().expect("a value");
+    assert_eq!(stored.revision, 80);
+    let t = TestKv {
+        kv: Arc::into_inner(kv).expect("tasks are done"),
+        client: t.client,
+    };
+    t.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a NATS server with JetStream"]
+async fn a_scan_returns_what_a_held_subject_covers() {
+    let t = TestKv::open().await;
+    for (address, revision) in [
+        ("/room/1", 1),
+        ("/room/2/x", 2),
+        ("/other/1", 3),
+        ("/a b/c", 4),
+    ] {
+        let v = KvValue {
+            revision,
+            origin: "pod".into(),
+            frame: Bytes::from(address.as_bytes().to_vec()),
+        };
+        t.kv.put_if_newer(address, &v, None).await.unwrap();
+    }
+    let revisions = |values: Vec<KvValue>| {
+        let mut r: Vec<u64> = values.iter().map(|v| v.revision).collect();
+        r.sort();
+        r
+    };
+    assert_eq!(revisions(t.kv.scan("room.>").await.unwrap()), vec![1, 2]);
+    assert_eq!(revisions(t.kv.scan("room.*").await.unwrap()), vec![1]);
+    assert_eq!(revisions(t.kv.scan(">").await.unwrap()), vec![1, 2, 3, 4]);
+    assert_eq!(revisions(t.kv.scan("*.1").await.unwrap()), vec![1, 3]);
+    let filter = kv_filter("clasp", "clasp.a%20b.*").unwrap();
+    assert_eq!(revisions(t.kv.scan(&filter).await.unwrap()), vec![4]);
+    assert!(t.kv.scan("nothing.>").await.unwrap().is_empty());
+    t.remove().await;
+}
+
+/// A value written with a TTL is gone once it runs out, to a read and to
+/// a scan, without anyone deleting it.
+#[tokio::test]
+#[ignore = "needs a NATS server with JetStream"]
+async fn a_value_with_a_ttl_expires_on_the_server() {
+    let t = TestKv::open().await;
+    let v = value(1, "pod", b"brief");
+    t.kv.put_if_newer("/ttl/x", &v, Some(Duration::from_secs(1)))
+        .await
+        .unwrap();
+    t.kv.put_if_newer("/ttl/y", &value(2, "pod", b"kept"), None)
+        .await
+        .unwrap();
+    assert_eq!(t.kv.get("/ttl/x").await.unwrap(), Some(v));
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while t.kv.get("/ttl/x").await.unwrap().is_some() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(t.kv.get("/ttl/x").await.unwrap(), None);
+    let left: Vec<u64> =
+        t.kv.scan("ttl.>")
+            .await
+            .unwrap()
+            .iter()
+            .map(|v| v.revision)
+            .collect();
+    assert_eq!(left, vec![2]);
+
+    // A new write over the marker the TTL left behind succeeds.
+    let again = value(3, "pod", b"again");
+    assert_eq!(
+        t.kv.put_if_newer("/ttl/x", &again, None).await.unwrap(),
+        PutOutcome::Stored
+    );
+    assert_eq!(t.kv.get("/ttl/x").await.unwrap(), Some(again));
+    t.remove().await;
+}

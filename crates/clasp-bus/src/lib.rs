@@ -23,6 +23,8 @@ pub mod delivery;
 pub mod jetstream;
 #[cfg(feature = "nats")]
 pub mod nats;
+#[cfg(feature = "nats")]
+pub mod param_kv;
 pub mod state_sync;
 pub mod subject;
 
@@ -43,6 +45,8 @@ pub use delivery::{
 pub use jetstream::{JetStreamLog, JetStreamLogConfig, LogBounds, LogEntry};
 #[cfg(feature = "nats")]
 pub use nats::NatsSignalBus;
+#[cfg(feature = "nats")]
+pub use param_kv::{KvValue, ParamKv, ParamKvConfig, PutOutcome};
 pub use state_sync::{
     is_pod_beat_subject, is_state_reply_subject, is_state_request_subject, is_state_sync_subject,
     state_reply_subject, PodBeat, StateEntry, StateReply, StateRequest, StateSyncError,

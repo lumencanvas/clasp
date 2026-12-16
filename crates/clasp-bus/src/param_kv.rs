@@ -1,0 +1,301 @@
+//! Params in NATS JetStream key-value buckets (feature `nats`): one shared,
+//! durable copy of every param in a cluster.
+//!
+//! Without it, a param lives only in the memory of the pods that saw it
+//! written, and a pod that needs one asks the others (see
+//! [`crate::state_sync`]). With it, each pod writes the values its clients
+//! set back to the buckets and reads from them what it does not hold: the
+//! values under a subject it starts to need, a GET of an address it has no
+//! interest in, the writes it missed while cut off from NATS. A value
+//! survives every pod restarting, and a pod that dies takes nothing with it.
+//!
+//! A write keeps the newer of the stored value and the written one by
+//! `(revision, origin)`, the order every pod already uses for a param
+//! (see [`KvValue::is_newer_than`]). It is a compare-and-set on the key's
+//! last sequence, so two pods writing one key at once cannot leave the
+//! older value behind: the loser reads the winner and stops, or retries.
+//!
+//! See [`keys`] for where a param lives. A value with a TTL is stored with
+//! a per-key TTL, and the server removes it when that runs out; the buckets
+//! need NATS 2.11 or later for that.
+
+use std::time::Duration;
+
+use async_nats::jetstream::{
+    self,
+    consumer::{pull, AckPolicy, DeliverPolicy},
+    context::PublishErrorKind,
+    kv::{self, Operation},
+    stream::StorageType,
+};
+use async_nats::{HeaderMap, HeaderValue};
+use bytes::Bytes;
+use futures::StreamExt;
+
+use crate::bus::{BusError, BusResult};
+
+pub mod keys;
+pub use keys::{bucket_of, buckets_for, kv_filter, kv_key, KvValue, KV_BUCKETS};
+
+/// The default bucket name prefix: buckets `clasp-params-00` to `-15`.
+pub const DEFAULT_KV_PREFIX: &str = "clasp-params";
+
+/// Tries of one compare-and-set write before giving up to other writers.
+const CAS_ATTEMPTS: usize = 5;
+
+/// Longest a scan of one bucket may take.
+const SCAN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long the server keeps the marker it leaves when a value's TTL runs
+/// out, so a watcher learns the value is gone.
+const MARKER_TTL: Duration = Duration::from_secs(60);
+
+/// The header the server sets on a delete or purge marker.
+const KV_OPERATION_HEADER: &str = "KV-Operation";
+
+/// How the buckets are set up.
+#[derive(Debug, Clone)]
+pub struct ParamKvConfig {
+    /// Bucket name prefix; bucket `i` is `<prefix>-<i, two digits>`.
+    pub prefix: String,
+    /// Replicas of each bucket (1 on a single NATS server; 3 in production).
+    pub replicas: usize,
+    /// Keep the buckets in memory instead of on disk.
+    pub memory: bool,
+}
+
+impl Default for ParamKvConfig {
+    fn default() -> Self {
+        Self {
+            prefix: DEFAULT_KV_PREFIX.to_string(),
+            replicas: 1,
+            memory: false,
+        }
+    }
+}
+
+/// What a [`ParamKv::put_if_newer`] left in the bucket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PutOutcome {
+    /// The written value, or the same one written before.
+    Stored,
+    /// A newer value, which stays. The writer should take it.
+    Newer(KvValue),
+}
+
+/// The param buckets of a cluster.
+pub struct ParamKv {
+    context: jetstream::Context,
+    stores: Vec<kv::Store>,
+}
+
+impl ParamKv {
+    /// Create the buckets, or bring existing ones to `config`.
+    pub async fn open(client: async_nats::Client, config: ParamKvConfig) -> BusResult<Self> {
+        let context = jetstream::new(client);
+        let mut stores = Vec::with_capacity(KV_BUCKETS);
+        for i in 0..KV_BUCKETS {
+            let bucket = format!("{}-{:02}", config.prefix, i);
+            let store = context
+                .create_or_update_key_value(kv::Config {
+                    bucket: bucket.clone(),
+                    description: "CLASP params".to_string(),
+                    history: 1,
+                    storage: if config.memory {
+                        StorageType::Memory
+                    } else {
+                        StorageType::File
+                    },
+                    num_replicas: config.replicas.max(1),
+                    limit_markers: Some(MARKER_TTL),
+                    ..Default::default()
+                })
+                .await
+                .map_err(|e| BusError::Connection(format!("param bucket {bucket}: {e}")))?;
+            stores.push(store);
+        }
+        Ok(Self { context, stores })
+    }
+
+    /// The bucket names, in bucket order.
+    pub fn bucket_names(&self) -> impl Iterator<Item = &str> {
+        self.stores.iter().map(|s| s.name.as_str())
+    }
+
+    /// Store `value` for `address` unless the bucket holds a newer one.
+    /// `ttl`, if any, is the key's time to live from this write.
+    pub async fn put_if_newer(
+        &self,
+        address: &str,
+        value: &KvValue,
+        ttl: Option<Duration>,
+    ) -> BusResult<PutOutcome> {
+        let key = kv_key(address)
+            .ok_or_else(|| BusError::Publish(format!("no param key for {address}")))?;
+        let store = self.store_of(&key);
+        let encoded = value
+            .encode()
+            .ok_or_else(|| BusError::Publish(format!("param origin too long for {address}")))?;
+        for _ in 0..CAS_ATTEMPTS {
+            let expected = match store
+                .entry(key.as_str())
+                .await
+                .map_err(|e| BusError::Publish(format!("param read {key}: {e}")))?
+            {
+                Some(entry) if entry.operation == Operation::Put => {
+                    match KvValue::decode(&entry.value) {
+                        Some(stored) if stored == *value => return Ok(PutOutcome::Stored),
+                        Some(stored) if !value.is_newer_than(&stored) => {
+                            return Ok(PutOutcome::Newer(stored))
+                        }
+                        // Older, or not a value this version can read.
+                        _ => entry.revision,
+                    }
+                }
+                // A delete or TTL marker: write over it.
+                Some(entry) => entry.revision,
+                None => 0,
+            };
+            match self
+                .write(store, &key, encoded.clone(), expected, ttl)
+                .await
+            {
+                Ok(()) => return Ok(PutOutcome::Stored),
+                Err(Some(_)) => continue,
+                Err(None) => {
+                    return Err(BusError::Publish(format!("param write {key} failed")));
+                }
+            }
+        }
+        Err(BusError::Publish(format!(
+            "param write {key} lost {CAS_ATTEMPTS} races in a row"
+        )))
+    }
+
+    /// The value stored for `address`, if any.
+    pub async fn get(&self, address: &str) -> BusResult<Option<KvValue>> {
+        let Some(key) = kv_key(address) else {
+            return Ok(None);
+        };
+        match self.store_of(&key).entry(key.as_str()).await {
+            Ok(Some(entry)) if entry.operation == Operation::Put => {
+                Ok(KvValue::decode(&entry.value))
+            }
+            Ok(_) => Ok(None),
+            Err(e) => Err(BusError::Subscribe(format!("param read {key}: {e}"))),
+        }
+    }
+
+    /// Every value whose key matches `filter` (see [`kv_filter`]).
+    pub async fn scan(&self, filter: &str) -> BusResult<Vec<KvValue>> {
+        let scans = buckets_for(filter)
+            .into_iter()
+            .map(|bucket| self.scan_bucket(bucket, filter));
+        let mut values = Vec::new();
+        for result in futures::future::join_all(scans).await {
+            values.extend(result?);
+        }
+        Ok(values)
+    }
+
+    fn store_of(&self, key: &str) -> &kv::Store {
+        // A concrete key's first token is never a wildcard: `*` and `>` in
+        // a segment are escaped.
+        &self.stores[bucket_of(key).unwrap_or(0)]
+    }
+
+    /// Publish `value` to `key` if its last sequence is still `expected`
+    /// (0: no message yet). `Err(Some(()))` when another write came first.
+    async fn write(
+        &self,
+        store: &kv::Store,
+        key: &str,
+        value: Bytes,
+        expected: u64,
+        ttl: Option<Duration>,
+    ) -> Result<(), Option<()>> {
+        let prefix = store.put_prefix.as_deref().unwrap_or(&store.prefix);
+        let subject = format!("{prefix}{key}");
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            async_nats::header::NATS_EXPECTED_LAST_SUBJECT_SEQUENCE,
+            HeaderValue::from(expected),
+        );
+        if let Some(ttl) = ttl {
+            headers.insert(
+                async_nats::header::NATS_MESSAGE_TTL,
+                HeaderValue::from(ttl.as_secs().max(1)),
+            );
+        }
+        let ack = self
+            .context
+            .publish_with_headers(subject, headers, value)
+            .await
+            .map_err(|_| None)?;
+        match ack.await {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == PublishErrorKind::WrongLastSequence => Err(Some(())),
+            Err(_) => Err(None),
+        }
+    }
+
+    async fn scan_bucket(&self, bucket: usize, filter: &str) -> BusResult<Vec<KvValue>> {
+        let store = &self.stores[bucket];
+        let failed = |e: String| BusError::Subscribe(format!("param scan {}: {e}", store.name));
+        let consumer = store
+            .stream
+            .create_consumer(pull::Config {
+                deliver_policy: DeliverPolicy::LastPerSubject,
+                ack_policy: AckPolicy::None,
+                filter_subject: format!("{}{}", store.prefix, filter),
+                inactive_threshold: Duration::from_secs(30),
+                memory_storage: true,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| failed(e.to_string()))?;
+        let name = consumer.cached_info().name.clone();
+        let pending = consumer.cached_info().num_pending;
+
+        let read = async {
+            let mut values = Vec::new();
+            if pending == 0 {
+                return Ok(values);
+            }
+            let mut messages = consumer
+                .messages()
+                .await
+                .map_err(|e| failed(e.to_string()))?;
+            while let Some(message) = messages.next().await {
+                let message = message.map_err(|e| failed(e.to_string()))?;
+                let remaining = message.info().map(|i| i.pending).unwrap_or(0);
+                let marker = message
+                    .headers
+                    .as_ref()
+                    .is_some_and(|h| h.get(KV_OPERATION_HEADER).is_some());
+                if !marker {
+                    if let Some(value) = KvValue::decode(&message.payload) {
+                        values.push(value);
+                    }
+                }
+                if remaining == 0 {
+                    break;
+                }
+            }
+            Ok(values)
+        };
+        let result = tokio::time::timeout(SCAN_TIMEOUT, read)
+            .await
+            .unwrap_or_else(|_| Err(failed("timed out".to_string())));
+        let _ = store.stream.delete_consumer(&name).await;
+        result
+    }
+}
+
+#[cfg(test)]
+#[path = "param_kv/keys_tests.rs"]
+mod keys_tests;
+
+#[cfg(test)]
+#[path = "param_kv/tests.rs"]
+mod tests;
