@@ -34,6 +34,7 @@ use futures::StreamExt;
 
 use crate::bus::{BusError, BusResult};
 
+mod buckets;
 pub mod keys;
 pub use keys::{bucket_of, buckets_for, kv_filter, kv_key, KvValue, KV_BUCKETS};
 
@@ -58,7 +59,8 @@ const KV_OPERATION_HEADER: &str = "KV-Operation";
 pub struct ParamKvConfig {
     /// Bucket name prefix; bucket `i` is `<prefix>-<i, two digits>`.
     pub prefix: String,
-    /// Replicas of each bucket (1 on a single NATS server; 3 in production).
+    /// Replicas of each bucket the pod makes (1 on a single NATS server; 3
+    /// in production). A bucket that exists keeps its own.
     pub replicas: usize,
     /// Keep the buckets in memory instead of on disk.
     pub memory: bool,
@@ -106,29 +108,27 @@ pub struct ParamKv {
 }
 
 impl ParamKv {
-    /// Create the buckets, or bring existing ones to `config`.
+    /// Open the buckets, making those that do not exist yet with
+    /// `config`. An existing bucket keeps its settings, so `config` applies
+    /// only to new ones (see [`buckets::open`]).
     pub async fn open(client: async_nats::Client, config: ParamKvConfig) -> BusResult<Self> {
         let context = jetstream::new(client);
         let mut stores = Vec::with_capacity(KV_BUCKETS);
         for i in 0..KV_BUCKETS {
-            let bucket = format!("{}-{:02}", config.prefix, i);
-            let store = context
-                .create_or_update_key_value(kv::Config {
-                    bucket: bucket.clone(),
-                    description: "CLASP params".to_string(),
-                    history: 1,
-                    storage: if config.memory {
-                        StorageType::Memory
-                    } else {
-                        StorageType::File
-                    },
-                    num_replicas: config.replicas.max(1),
-                    limit_markers: Some(MARKER_TTL),
-                    ..Default::default()
-                })
-                .await
-                .map_err(|e| BusError::Connection(format!("param bucket {bucket}: {e}")))?;
-            stores.push(store);
+            let wanted = kv::Config {
+                bucket: format!("{}-{:02}", config.prefix, i),
+                description: "CLASP params".to_string(),
+                history: 1,
+                storage: if config.memory {
+                    StorageType::Memory
+                } else {
+                    StorageType::File
+                },
+                num_replicas: config.replicas.max(1),
+                limit_markers: Some(MARKER_TTL),
+                ..Default::default()
+            };
+            stores.push(buckets::open(&context, wanted).await?);
         }
         Ok(Self { context, stores })
     }

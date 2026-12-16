@@ -171,7 +171,7 @@ With `--state-backend kv`, the cluster's parameters are kept in NATS JetStream k
 - A parameter's TTL becomes a per-key TTL in the bucket, counted from its last write, and the NATS server removes the value when it runs out. That is the SET's own `ttl`, else the one an earlier SET gave the parameter (as on the pod), else `--param-ttl`; a parameter set with a TTL of `never` (or a relay started with `--no-ttl`) stays. A TTL of 0 becomes one second, the shortest NATS takes. Reads do not refresh a TTL in the bucket, so a value only read for longer than its TTL leaves the bucket even while a pod still holds it.
 - A pod that stops cleanly (SIGTERM) writes what is still queued before it exits. A value set less than 50 ms before a pod crashes may not reach the buckets; the pods that got it over the bus still hold it.
 
-It needs NATS 2.11 or later with JetStream (per-key TTLs), and the account permissions in `deploy/relay/config/nats-cluster.conf`. On a three-server NATS cluster pass `--kv-replicas 3` to every pod.
+It needs NATS 2.11 or later with JetStream (per-key TTLs), and the account permissions in `deploy/relay/config/nats-cluster.conf`. On a three-server NATS cluster pass `--kv-replicas 3` to every pod. The first relay to start creates the buckets; later ones open them as they are, so settings an operator changes on a bucket (replicas, `max_bytes`) stay. A bucket without per-key TTLs gets them, since the relay's writes use them.
 
 ## Limits and known gaps
 

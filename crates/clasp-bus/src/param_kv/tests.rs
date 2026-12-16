@@ -20,6 +20,7 @@ fn nats_url() -> String {
 struct TestKv {
     kv: ParamKv,
     client: async_nats::Client,
+    config: ParamKvConfig,
 }
 
 impl TestKv {
@@ -36,10 +37,26 @@ impl TestKv {
             memory: true,
             ..Default::default()
         };
-        let kv = ParamKv::open(client.clone(), config)
+        let kv = ParamKv::open(client.clone(), config.clone())
             .await
             .expect("buckets");
-        Self { kv, client }
+        Self { kv, client, config }
+    }
+
+    /// Open the same buckets again, as another pod starting does.
+    async fn reopen(&self) -> ParamKv {
+        ParamKv::open(self.client.clone(), self.config.clone())
+            .await
+            .expect("buckets again")
+    }
+
+    /// The stream behind bucket `i`.
+    async fn stream(&self, i: usize) -> jetstream::stream::Stream {
+        let name = self.kv.bucket_names().nth(i).unwrap();
+        jetstream::new(self.client.clone())
+            .get_stream(format!("KV_{name}"))
+            .await
+            .expect("bucket stream")
     }
 
     async fn remove(self) {
@@ -122,6 +139,7 @@ async fn racing_writers_leave_the_highest_revision() {
     let t = TestKv {
         kv: Arc::into_inner(kv).expect("tasks are done"),
         client: t.client,
+        config: t.config,
     };
     t.remove().await;
 }
@@ -227,5 +245,66 @@ async fn a_scan_keeps_what_the_readable_buckets_hold() {
     assert!(!scan.is_complete());
     let revisions: Vec<u64> = scan.values.iter().map(|v| v.revision).collect();
     assert_eq!(revisions, vec![2], "the other buckets still answer");
+    t.remove().await;
+}
+
+/// A pod opening the buckets leaves what an operator set on one, and so
+/// another pod's flags, alone.
+#[tokio::test]
+#[ignore = "needs a NATS server with JetStream"]
+async fn opening_again_keeps_a_buckets_settings() {
+    let t = TestKv::open().await;
+    let context = jetstream::new(t.client.clone());
+    let mut config = t.stream(0).await.cached_info().config.clone();
+    config.max_bytes = 1 << 20;
+    context
+        .update_stream(&config)
+        .await
+        .expect("operator update");
+
+    let _again = t.reopen().await;
+    let held = t.stream(0).await.cached_info().config.clone();
+    assert_eq!(held.max_bytes, 1 << 20, "the operator's limit stays");
+    assert!(held.allow_message_ttl);
+    t.remove().await;
+}
+
+/// A bucket someone made without per-key TTLs gets them, since the writes
+/// use them, and keeps its other settings.
+#[tokio::test]
+#[ignore = "needs a NATS server with JetStream"]
+async fn a_bucket_without_ttls_gets_them() {
+    let t = TestKv::open().await;
+    let name = t.kv.bucket_names().next().unwrap().to_string();
+    let context = jetstream::new(t.client.clone());
+    context.delete_key_value(&name).await.expect("delete");
+    context
+        .create_key_value(kv::Config {
+            bucket: name.clone(),
+            history: 1,
+            max_bytes: 1 << 20,
+            storage: StorageType::Memory,
+            ..Default::default()
+        })
+        .await
+        .expect("a bucket without TTLs");
+    assert!(!t.stream(0).await.cached_info().config.allow_message_ttl);
+
+    let again = t.reopen().await;
+    let held = t.stream(0).await.cached_info().config.clone();
+    assert!(held.allow_message_ttl, "per-key TTLs on");
+    assert_eq!(held.max_bytes, 1 << 20, "its limit stays");
+    let address = (0..64)
+        .map(|n| format!("/ns{n}/x"))
+        .find(|a| bucket_of(&kv_key(a).unwrap()) == Some(0))
+        .unwrap();
+    again
+        .put_if_newer(
+            &address,
+            &value(1, "pod", b"brief"),
+            Some(Duration::from_secs(1)),
+        )
+        .await
+        .expect("a write with a TTL");
     t.remove().await;
 }
