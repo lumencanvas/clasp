@@ -330,6 +330,9 @@ match ClaspBuilder::new("ws://localhost:7330")
     Ok(client) => {
         println!("Connected: {:?}", client.session_id());
     }
+    Err(ClientError::TokenRefused { code, message }) => {
+        eprintln!("Token refused ({}): {}", code, message);
+    }
     Err(ClientError::ConnectionFailed(reason)) => {
         eprintln!("Could not connect: {}", reason);
     }
@@ -339,7 +342,7 @@ match ClaspBuilder::new("ws://localhost:7330")
 }
 ```
 
-A token the router rejects also ends in `ConnectionFailed`: the router sends an ERROR during the handshake and closes the connection.
+A token the router refuses ends in `TokenRefused` with the code: 300 (unauthorized) or 302 (expired). Writes do not wait for an answer, so a write the token may not make does not fail `set()`; the router sends ERROR 301, which `client.last_error()` returns.
 
 Connection state can be checked at any time:
 
@@ -376,7 +379,7 @@ let client = Arc::new(
 client.start_reconnect_loop();
 ```
 
-The loop waits `reconnect_interval` times 1.5 to the power of the attempt number, capped at 30 seconds, and gives up after 10 failed attempts in a row. `start_reconnect_loop()` does nothing if the builder was given `.reconnect(false)`.
+The loop waits `reconnect_interval` times 1.5 to the power of the attempt number, capped at 30 seconds, and gives up after 10 failed attempts in a row. It stops at once if the router refuses the token (ERROR 300, or 302 when it has expired), since the same token cannot succeed; `client.last_error()` then holds that error. A 5.0 router also closes a session when its token expires or is revoked, so a long-lived client ends up here when its token runs out: connect again with a new token. `start_reconnect_loop()` does nothing if the builder was given `.reconnect(false)`.
 
 On successful reconnect, all subscriptions are re-established (resumable ones with their cursor) and the router sends a fresh SNAPSHOT. Call `client.close()` to disconnect without triggering auto-reconnect.
 

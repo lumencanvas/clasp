@@ -21,6 +21,12 @@ pub enum ClientError {
     #[error("timeout")]
     Timeout,
 
+    /// The router refused the token in answer to HELLO: 300 (unauthorized)
+    /// or 302 (expired). The same token cannot succeed, so the client does
+    /// not reconnect with it; get a new token and connect again.
+    #[error("token refused ({code}): {message}")]
+    TokenRefused { code: u16, message: String },
+
     #[error("protocol error: {0}")]
     Protocol(#[from] clasp_core::Error),
 

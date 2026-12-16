@@ -45,7 +45,8 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Rust API: new enum variants (`Message::Logged`, `MessageType::Logged`, `Action::Federation`, `CapError::InvalidScope`, `ValidationResult::Unavailable`); new struct fields; `Session::send` family replaced by the router's `Deliverer`; `StateStoreConfig.max_bytes`; `TokenSigner::issue` takes a `Duration`; `health_router` replaces `start_health_server`; `GestureRegistry::process` takes the session; `Session::take_rate` replaces `check_rate_limit`; `Router::shared_state()` returns the `Arc<RouterState>` alone; `MqttServerAdapter::new` and `OscServerAdapter::new` are crate-private (serve them with `serve_all`); `RelayConfig` converts from `Cli` with `TryFrom`.
 - Capability tokens delegated with 4.5 fail verification and must be delegated again; `clasp token cap delegate --key` is the delegator's own key.
 - MQTT clients of an authenticated relay need a token with scopes.
-- The JS and Python clients stop reconnecting when the router refuses their token (ERROR 300 or 302 before WELCOME). Python raises `TokenRefusedError`.
+- The JS, Python and Rust clients stop reconnecting when the router refuses their token (ERROR 300 or 302 before WELCOME). Python raises `TokenRefusedError`; Rust fails `connect()` with `ClientError::TokenRefused`.
+- Python router errors (a refused write, a rate limit) go to `on_error` as `RouterError` instead of stdout.
 - Relay flags: see the upgrade guide (`--app-config`, `--admin-port`, health and metrics hosts, MQTT and OSC on authenticated relays, rendezvous, federation token scopes). App config rule paths with `**` before the last segment are refused.
 - `clasp http --cors` removed; `clasp bridge` binds 127.0.0.1.
 - sACN channels move by one (start code handled per the standard).
@@ -64,6 +65,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Metrics: histograms with buckets, handshakes, frames and bytes in and out, deliveries by path, coalescing, queue depths, bus, state sync and param bucket counters.
 - `clasp bridge -b PROTOCOL` runs any of the nine bridges; every bridge takes a `namespace`; Art-Net `subnet` and `net`.
 - Python `max_reconnect_attempts`.
+- Rust `Value` converts from `serde_json::Value`, `Vec<T>` and `HashMap<String, T>`.
 - `clasp-bench`, a load generator for routers and clusters.
 - `--rate-limit` and `--rate-burst` (token bucket, open mode too); `--max-params`, `--max-state-bytes`; `--journal-max-entries` with automatic compaction; `--max-sessions` on `clasp-router`.
 - `--rules` reads the documented file format.
