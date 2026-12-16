@@ -137,10 +137,10 @@ The `connect()` call handles SDP offer/answer exchange and ICE candidate negotia
 Once connected, a peer object supports CLASP-style operations over the direct connection:
 
 ```javascript
-// Set a value (reliable channel -- ordered delivery)
+// Set a value (reliable channel: ordered delivery)
 peer.set('/chat/greeting', 'Hello!');
 
-// Stream data (unreliable channel -- low latency, no ordering)
+// Stream data (unreliable channel: low latency, no ordering)
 peer.stream('/sensor/accel', { x: 0.1, y: -0.3, z: 9.8 });
 
 // Subscribe to incoming data
@@ -216,7 +216,7 @@ For production, you should run your own TURN server (e.g., coturn) to guarantee 
 
 ## Auto-Fallback to Relay
 
-If a P2P connection fails (ICE negotiation timeout, incompatible NATs, firewall restrictions), the P2PManager can automatically fall back to routing through the CLASP relay. This is transparent to application code -- `peer.set()` and `peer.stream()` continue to work, just with higher latency.
+If a P2P connection fails (ICE negotiation timeout, incompatible NATs, firewall restrictions), the P2PManager can automatically fall back to routing through the CLASP relay. This is transparent to application code: `peer.set()` and `peer.stream()` continue to work, just with higher latency.
 
 ## Complete Example (JavaScript)
 
@@ -303,7 +303,7 @@ For 1:1 or small-group video, use the P2PManager's unreliable channel to stream 
 1. Peers join a room by setting presence at `/video/room/{room}/presence/{session}`
 2. When a new peer appears, the lexicographically-higher session creates an SDP offer
 3. ICE candidates and SDP answers are exchanged via CLASP events at `/video/room/{room}/signal/{peerId}`
-4. Once connected, video flows directly over WebRTC -- not through the CLASP relay
+4. Once connected, video flows directly over WebRTC, not through the CLASP relay
 
 ```javascript
 // Simplified flow (see examples/js/video-p2p.html for full code)
@@ -366,6 +366,6 @@ function handleEncodedFrame(chunk, metadata) {
 
 ## Next Steps
 
-- [Signal Types](./signals.md) -- understand when to use streams vs params vs events
-- [Clock Sync & Timing](./timing.md) -- synchronize actions across peers
-- [JavaScript SDK](../sdk/javascript.md) -- full client API reference
+- [Signal Types](./signals.md): understand when to use streams vs params vs events
+- [Clock Sync & Timing](./timing.md): synchronize actions across peers
+- [JavaScript SDK](../sdk/javascript.md): full client API reference

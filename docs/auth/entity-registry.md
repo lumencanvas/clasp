@@ -188,6 +188,6 @@ If any check fails, the connection is rejected with an appropriate error.
 
 ## Next Steps
 
-- [CPSK Tokens](cpsk.md) -- simpler register/login/guest authentication
-- [Capability Tokens](capability-tokens.md) -- delegatable Ed25519 tokens for offline issuance
-- [Security Model](../concepts/security-model.md) -- deep dive into CLASP's security architecture
+- [CPSK Tokens](cpsk.md): simpler register/login/guest authentication
+- [Capability Tokens](capability-tokens.md): delegatable Ed25519 tokens for offline issuance
+- [Security Model](../concepts/security-model.md): deep dive into CLASP's security architecture

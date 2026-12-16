@@ -174,7 +174,7 @@ Every operation is checked against the token's scopes at the relay. If a client 
 
 await client.set('/app/alice/status', 'online');   // allowed
 await client.get('/sensors/temperature');            // allowed (read:/**)
-await client.set('/admin/config', 'value');          // rejected -- no write scope for /admin/**
+await client.set('/admin/config', 'value');          // rejected: no write scope for /admin/**
 ```
 
 A `write` scope allows SET and PUBLISH on its paths, but not SUBSCRIBE or GET: a client that should read a path it writes needs a `read` scope for it too. An `admin` scope allows everything `read` and `write` allow, subscriptions included.
@@ -203,6 +203,6 @@ If the file does not exist, the relay generates a new admin token and writes it 
 
 ## Next Steps
 
-- [Capability Tokens](capability-tokens.md) -- Ed25519 delegatable tokens for offline issuance
-- [Entity Registry](entity-registry.md) -- persistent identity for devices and services
+- [Capability Tokens](capability-tokens.md): Ed25519 delegatable tokens for offline issuance
+- [Entity Registry](entity-registry.md): persistent identity for devices and services
 - [App Config Schema](../reference/app-config-schema.md): scope templates and rate limit configuration

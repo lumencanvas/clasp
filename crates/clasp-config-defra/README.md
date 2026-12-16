@@ -31,7 +31,7 @@ store.import_json(&json, "alice").await?;
 
 ## P2P sync
 
-When two team members use DefraDB-backed config stores pointed at peered DefraDB nodes, config changes propagate automatically. Each config document is a CRDT -- concurrent edits merge deterministically.
+When two team members use DefraDB-backed config stores pointed at peered DefraDB nodes, config changes propagate automatically. Each config document is a CRDT: concurrent edits merge deterministically.
 
 ## Version history
 

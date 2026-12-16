@@ -10,7 +10,7 @@ Bundles group multiple signals into a single unit. They can be atomic (all signa
 
 ## Atomic Bundles
 
-An atomic bundle delivers multiple operations as one unit. If any operation fails (e.g., a lock conflict or auth rejection), none of the operations are applied. This is essential when multiple values must be consistent -- for example, setting RGB channels of a light simultaneously.
+An atomic bundle delivers multiple operations as one unit. If any operation fails (e.g., a lock conflict or auth rejection), none of the operations are applied. This is essential when multiple values must be consistent: for example, setting RGB channels of a light simultaneously.
 
 **JavaScript:**
 
@@ -38,7 +38,7 @@ Subscribers see all three values update at the same time. There is no intermedia
 
 ## Mixing Signal Types
 
-Bundles can contain any combination of signal types -- SETs, events, streams, and more:
+Bundles can contain any combination of signal types: SETs, events, streams, and more:
 
 ```javascript
 client.bundle([
@@ -52,7 +52,7 @@ This sets the stage brightness and color, then fires a cue trigger, all in one a
 
 ## Scheduled Bundles
 
-A scheduled bundle includes a timestamp that tells the router when to execute the operations. The timestamp is in microseconds of server time, obtained via clock synchronization. This allows precise coordination across multiple clients -- everyone executes the same bundle at the same moment.
+A scheduled bundle includes a timestamp that tells the router when to execute the operations. The timestamp is in microseconds of server time, obtained via clock synchronization. This allows precise coordination across multiple clients: everyone executes the same bundle at the same moment.
 
 **JavaScript:**
 
@@ -86,7 +86,7 @@ Bundles use **Commit** (QoS 2, exactly-once ordered delivery) by default. This i
 - Operations within the bundle are applied in order.
 - Either all operations succeed or none are applied.
 
-This default cannot be downgraded -- bundles always use Commit QoS.
+This default cannot be downgraded: bundles always use Commit QoS.
 
 ## Wire Format
 
@@ -101,7 +101,7 @@ The entire bundle is encoded in a single frame, ensuring atomic delivery at the 
 
 ## Use Cases
 
-**Lighting scenes** -- set multiple fixture properties atomically so there are no partial states:
+**Lighting scenes**: set multiple fixture properties atomically so there are no partial states:
 
 ```javascript
 client.bundle([
@@ -113,7 +113,7 @@ client.bundle([
 ]);
 ```
 
-**Timed cues** -- synchronize cue execution across distributed systems:
+**Timed cues**: synchronize cue execution across distributed systems:
 
 ```javascript
 const cueTime = client.time() + 10_000_000; // 10 seconds from now
@@ -123,7 +123,7 @@ client.bundle([
 ], { at: cueTime });
 ```
 
-**Transactional updates** -- ensure all-or-nothing state changes when multiple params must stay consistent:
+**Transactional updates**: ensure all-or-nothing state changes when multiple params must stay consistent:
 
 ```javascript
 client.bundle([
@@ -135,6 +135,6 @@ client.bundle([
 
 ## Next Steps
 
-- [Signal Types](./signals.md) -- the 5 signal types that can be included in bundles.
-- [State Management](./state.md) -- how param state is updated within atomic bundles.
-- [Addressing](./addressing.md) -- how bundle operations target specific addresses.
+- [Signal Types](./signals.md): the 5 signal types that can be included in bundles.
+- [State Management](./state.md): how param state is updated within atomic bundles.
+- [Addressing](./addressing.md): how bundle operations target specific addresses.

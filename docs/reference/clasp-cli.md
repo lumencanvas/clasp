@@ -417,7 +417,7 @@ Requires: `--features registry`
 
 ### clasp token entity keygen
 
-Generate a new entity keypair. This does not register the entity in the registry -- use the registry API to register the public key after generation.
+Generate a new entity keypair. This does not register the entity in the registry: use the registry API to register the public key after generation.
 
 ```
 clasp token entity keygen [OPTIONS]

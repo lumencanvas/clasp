@@ -348,5 +348,5 @@ A rules file that monitors temperature sensors and mirrors light values:
 
 ## Next Steps
 
-- [App Config Schema](app-config-schema.md) -- scopes, write rules, and rate limits for the relay server
-- [Router Config](router-config.md) -- embedding a router in Rust with `RouterConfig`
+- [App Config Schema](app-config-schema.md): scopes, write rules, and rate limits for the relay server
+- [Router Config](router-config.md): embedding a router in Rust with `RouterConfig`

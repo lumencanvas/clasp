@@ -448,12 +448,12 @@ See [WASM Transforms](../transforms/wasm-transforms.md) for the full guide and [
 
 ## Next Steps
 
-- [Core Concepts](../concepts/architecture.md) -- understand signals, state, and the router model
-- [Protocol Bridges](../protocols/README.md) -- connect CLASP to OSC, MIDI, MQTT, and more
-- [WASM Transforms](../transforms/wasm-transforms.md) -- custom signal transforms via WebAssembly
-- [Auth & E2E Encryption](../auth/README.md) -- CPSK tokens, capability delegation, and E2E encryption
-- [DefraDB Integration](../defra/README.md) -- peer-to-peer config sync and access control
-- [P2P & WebRTC](../core/p2p.md) -- direct peer-to-peer connections
-- [Embedded SDK](embedded.md) -- run CLASP on microcontrollers
-- [JavaScript SDK](javascript.md) -- build CLASP clients with JavaScript
-- [Python SDK](python.md) -- build CLASP clients with Python
+- [Core Concepts](../concepts/architecture.md): understand signals, state, and the router model
+- [Protocol Bridges](../protocols/README.md): connect CLASP to OSC, MIDI, MQTT, and more
+- [WASM Transforms](../transforms/wasm-transforms.md): custom signal transforms via WebAssembly
+- [Auth & E2E Encryption](../auth/README.md): CPSK tokens, capability delegation, and E2E encryption
+- [DefraDB Integration](../defra/README.md): peer-to-peer config sync and access control
+- [P2P & WebRTC](../core/p2p.md): direct peer-to-peer connections
+- [Embedded SDK](embedded.md): run CLASP on microcontrollers
+- [JavaScript SDK](javascript.md): build CLASP clients with JavaScript
+- [Python SDK](python.md): build CLASP clients with Python

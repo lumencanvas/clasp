@@ -89,10 +89,10 @@ Namespace rules:
 
 When a leaf connects (or reconnects) to the hub, a sync handshake occurs:
 
-1. **DeclareNamespaces** -- the leaf tells the hub which namespaces it owns.
-2. **RequestSync** -- the leaf sends its RevisionVector (a map of address to last-known revision).
-3. **RevisionVector** -- the hub compares vectors and sends any updates the leaf is missing.
-4. **SyncComplete** -- the hub signals that initial sync is done.
+1. **DeclareNamespaces**: the leaf tells the hub which namespaces it owns.
+2. **RequestSync**: the leaf sends its RevisionVector (a map of address to last-known revision).
+3. **RevisionVector**: the hub compares vectors and sends any updates the leaf is missing.
+4. **SyncComplete**: the hub signals that initial sync is done.
 
 After sync completes, real-time forwarding begins. Every state change on any leaf is forwarded through the hub to all other leaves whose subscriptions match.
 
@@ -199,6 +199,6 @@ Each leaf exposes its own WebSocket port (7331, 7332) for local client connectio
 
 ## Next Steps
 
-- [Discovery](./discovery.md) -- automatic router and device discovery
-- [App Config](./app-config.md) -- declarative scopes and write rules
-- [Architecture](../concepts/architecture.md) -- architecture deep dive
+- [Discovery](./discovery.md): automatic router and device discovery
+- [App Config](./app-config.md): declarative scopes and write rules
+- [Architecture](../concepts/architecture.md): architecture deep dive

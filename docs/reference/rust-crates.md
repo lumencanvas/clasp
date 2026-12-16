@@ -246,7 +246,7 @@ clasp-crypto = { version = "5.0", features = ["client"] }
 
 ## Next Steps
 
-- [Router Config](router-config.md) -- `RouterConfig` struct reference for embedding routers
-- [JavaScript API](js-api.md) -- JavaScript/TypeScript client reference
-- [Python API](python-api.md) -- Python client reference
-- [Architecture](../concepts/architecture.md) -- how the crates fit together
+- [Router Config](router-config.md): `RouterConfig` struct reference for embedding routers
+- [JavaScript API](js-api.md): JavaScript/TypeScript client reference
+- [Python API](python-api.md): Python client reference
+- [Architecture](../concepts/architecture.md): how the crates fit together

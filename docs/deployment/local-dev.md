@@ -100,5 +100,5 @@ let client = Clasp::connect_to("ws://localhost:7330").await?;
 
 ## Next Steps
 
-- [Relay Server](relay.md) -- understand the relay's full configuration
-- [Docker Deployment](docker.md) -- build and run relay containers for staging or production
+- [Relay Server](relay.md): understand the relay's full configuration
+- [Docker Deployment](docker.md): build and run relay containers for staging or production

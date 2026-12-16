@@ -6,7 +6,7 @@ order: 2
 
 # Easy Client SDK
 
-The `@clasp-to/sdk` package wraps `@clasp-to/core` with a human-friendly API. Devices, rooms, rules, bridges, and discovery -- all in 1-5 lines.
+The `@clasp-to/sdk` package wraps `@clasp-to/core` with a human-friendly API. Devices, rooms, rules, bridges, and discovery, all in 1-5 lines.
 
 If `@clasp-to/core` is the driver, `@clasp-to/sdk` is the car.
 
@@ -190,11 +190,11 @@ c.rule('welcome', {
 
 ### Condition Operators
 
-- `{ '/path': value }` -- equality check
-- `{ '/path': { gt: 10 } }` -- greater than
-- `{ '/path': { lt: 5 } }` -- less than
-- `{ '/path': { gte: 0, lte: 100 } }` -- range
-- `{ '/path': { ne: 'off' } }` -- not equal
+- `{ '/path': value }`: equality check
+- `{ '/path': { gt: 10 } }`: greater than
+- `{ '/path': { lt: 5 } }`: less than
+- `{ '/path': { gte: 0, lte: 100 } }`: range
+- `{ '/path': { ne: 'off' } }`: not equal
 
 ### Transform Types
 
@@ -294,7 +294,7 @@ Working examples in [`examples/js/`](https://github.com/lumencanvas/clasp/tree/m
 
 ## Next Steps
 
-- [JavaScript SDK (Core)](javascript.md) -- lower-level `@clasp-to/core` API
-- [Relay Server SDK](relay-server.md) -- manage relay servers from Node.js
-- [E2E Encryption](../auth/e2e-encryption.md) -- encryption protocol details
-- [Auth](../auth/README.md) -- CPSK tokens and capability delegation
+- [JavaScript SDK (Core)](javascript.md): lower-level `@clasp-to/core` API
+- [Relay Server SDK](relay-server.md): manage relay servers from Node.js
+- [E2E Encryption](../auth/e2e-encryption.md): encryption protocol details
+- [Auth](../auth/README.md): CPSK tokens and capability delegation

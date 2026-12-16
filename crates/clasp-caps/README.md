@@ -153,14 +153,14 @@ written by clasp-caps 4.5 and earlier lack the parent's nonce and expiry; such
 tokens are rejected and must be re-issued. Root tokens are unaffected.
 
 The validator checks:
-1. **Trust anchor** -- the first token in the chain was issued by a trust anchor
-2. **Signatures** -- every link and the token itself are signed by their issuers
-3. **Grantee** -- each link's audience is the key that signed the next token
-4. **Scope subset** -- each token's scopes are covered by its parent's
-5. **Expiry** -- the token expires at the earliest expiry along its chain
-6. **Presentable** -- the token itself has no audience (a grant is never presented)
-7. **Subject** -- every token in the chain has the root's subject
-8. **Depth** -- the chain is no longer than the configured maximum
+1. **Trust anchor**: the first token in the chain was issued by a trust anchor
+2. **Signatures**: every link and the token itself are signed by their issuers
+3. **Grantee**: each link's audience is the key that signed the next token
+4. **Scope subset**: each token's scopes are covered by its parent's
+5. **Expiry**: the token expires at the earliest expiry along its chain
+6. **Presentable**: the token itself has no audience (a grant is never presented)
+7. **Subject**: every token in the chain has the root's subject
+8. **Depth**: the chain is no longer than the configured maximum
 
 ## Configuration Reference
 

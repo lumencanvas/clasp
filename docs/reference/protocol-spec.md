@@ -201,7 +201,7 @@ Feature flags: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x10)`, `t
 | 31 | mode | `0` = sliding (resets on every read or write), `1` = absolute (fixed expiry from write time) |
 | 30-0 | seconds | TTL duration in seconds (max ~68 years) |
 
-A value of `0` means "never expires" -- the param is exempt from TTL eviction. When the `has_ttl` flag is clear (bit 4 = 0), the field is omitted and the router applies its configured default TTL (`--param-ttl`).
+A value of `0` means "never expires": the param is exempt from TTL eviction. When the `has_ttl` flag is clear (bit 4 = 0), the field is omitted and the router applies its configured default TTL (`--param-ttl`).
 
 ### Publish (0x20)
 
@@ -423,6 +423,6 @@ The frame flags `version` field (bits 0-2) also indicates the encoding: 0 for Me
 
 ## Next Steps
 
-- [CLASP CLI Reference](clasp-cli.md) -- use the CLI to test protocol interactions
-- [Architecture](../concepts/architecture.md) -- understand how messages flow through the system
-- [App Config Schema](app-config-schema.md) -- configure write validation and snapshot filtering
+- [CLASP CLI Reference](clasp-cli.md): use the CLI to test protocol interactions
+- [Architecture](../concepts/architecture.md): understand how messages flow through the system
+- [App Config Schema](app-config-schema.md): configure write validation and snapshot filtering

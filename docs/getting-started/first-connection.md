@@ -100,7 +100,7 @@ You should see temperature readings printing in the subscriber terminal as the p
 1. The **router** started and began accepting WebSocket connections on port 7330.
 2. The **publisher** connected, then called `set('/sensors/temperature', value)` every second. This updates the state at that address and notifies all subscribers.
 3. The **subscriber** connected with a wildcard pattern `/sensors/*`, which matches any single-level child under `/sensors/`. Every time the publisher sets a value, the subscriber callback fires.
-4. If the subscriber connects *after* the publisher has already sent values, it receives the **current state** immediately on subscription. This is late-joiner sync -- no messages are missed.
+4. If the subscriber connects *after* the publisher has already sent values, it receives the **current state** immediately on subscription. This is late-joiner sync: no messages are missed.
 
 ## Try These Experiments
 
@@ -111,7 +111,7 @@ You should see temperature readings printing in the subscriber terminal as the p
 | Use events instead of state | `client.emit('/alerts/high-temp', { temp: 35 })` |
 | Subscribe more specifically | `on('/sensors/temperature')` instead of `on('/sensors/*')` |
 
-Events (via `emit()`) are fire-and-forget -- they are not stored as state and will not be delivered to late joiners. Use `set()` when you need persistence, `emit()` when you need notifications.
+Events (via `emit()`) are fire-and-forget: they are not stored as state and will not be delivered to late joiners. Use `set()` when you need persistence, `emit()` when you need notifications.
 
 ## Understanding Addresses
 
@@ -137,7 +137,7 @@ Addresses are forward-slash-delimited paths. Wildcards only apply to subscriptio
 
 ## Next Steps
 
-- [JavaScript SDK](../sdk/javascript.md) -- full API reference for `@clasp-to/core`
-- [Python SDK](../sdk/python.md) -- full API reference for `clasp-to`
-- [Signal Types](../core/signals.md) -- understand Param, Event, Stream, Gesture, and Timeline
-- [Deployment](../deployment/relay.md) -- run CLASP in production with auth and persistence
+- [JavaScript SDK](../sdk/javascript.md): full API reference for `@clasp-to/core`
+- [Python SDK](../sdk/python.md): full API reference for `clasp-to`
+- [Signal Types](../core/signals.md): understand Param, Event, Stream, Gesture, and Timeline
+- [Deployment](../deployment/relay.md): run CLASP in production with auth and persistence

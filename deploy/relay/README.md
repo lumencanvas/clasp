@@ -564,11 +564,11 @@ curl -X GET http://localhost:7351/api/entities \
 
 The `--app-config` flag loads a JSON file that defines application-specific behavior without writing Rust code:
 
-- **Scopes** — per-user auth scope templates (e.g. `read:/chat/user/{userId}/**`)
-- **Write rules** — declarative validation (who can write where, field checks, state lookups)
-- **Snapshot transforms** — field redaction before delivery (e.g. strip password hashes)
-- **Snapshot visibility** — owner-only paths, friendship checks, public sub-paths
-- **Rate limits** — login/register attempt throttling
+- **Scopes**: per-user auth scope templates (e.g. `read:/chat/user/{userId}/**`)
+- **Write rules**: declarative validation (who can write where, field checks, state lookups)
+- **Snapshot transforms**: field redaction before delivery (e.g. strip password hashes)
+- **Snapshot visibility**: owner-only paths, friendship checks, public sub-paths
+- **Rate limits**: login/register attempt throttling
 
 The relay reads an app config only from `--app-config`. With `--auth-port` it does not
 start without one unless `--no-guest` and `--no-register` are both given.
@@ -577,13 +577,13 @@ start without one unless `--no-guest` and `--no-register` are both given.
 
 See [`config/chat.json`](config/chat.json) for a complete example (the CLASP Chat app config). The schema supports these check types in write rules:
 
-- `state_field_equals_session` — state lookup field must match session identity
-- `state_not_null` — state must exist at a path
-- `value_field_equals_session` — written value field must match session identity
-- `segment_equals_session` — path segment must match session identity
-- `either_state_not_null` — at least one of two state paths must exist
-- `require_value_field` — written value must contain a field
-- `reject_unless_path_matches` — reject writes not matching a sub-pattern
+- `state_field_equals_session`: state lookup field must match session identity
+- `state_not_null`: state must exist at a path
+- `value_field_equals_session`: written value field must match session identity
+- `segment_equals_session`: path segment must match session identity
+- `either_state_not_null`: at least one of two state paths must exist
+- `require_value_field`: written value must contain a field
+- `reject_unless_path_matches`: reject writes not matching a sub-pattern
 
 ## Development
 

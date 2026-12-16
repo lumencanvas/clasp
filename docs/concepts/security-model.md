@@ -20,7 +20,7 @@ CLASP supports three security modes, chosen at deployment time:
 | Encrypted | TLS | None | Trusted network where data must be protected in transit |
 | Authenticated | TLS | Tokens | Production, multi-user, untrusted network |
 
-Open mode is the default. The relay starts with no TLS and no auth unless you pass the relevant flags. This is intentional -- security should be easy to add, but it should not block getting started.
+Open mode is the default. The relay starts with no TLS and no auth unless you pass the relevant flags. This is intentional: security should be easy to add, but it should not block getting started.
 
 In authenticated mode, every connecting client must present a valid token. The router rejects connections without tokens and enforces scoped permissions on every operation for the lifetime of the session.
 
@@ -325,11 +325,11 @@ See [E2E Encryption](../auth/e2e-encryption.md) for the full guide.
 | Production, single tenant | TLS + CPSK auth + app config write rules + journal. Full auth with server-side validation. |
 | Production, multi-tenant | TLS + capability tokens + entity registry + app config (write rules + visibility + transforms) + federation with namespace isolation. Full stack. |
 
-Start with the simplest setup that meets your security requirements. Each layer is additive -- you can enable TLS without auth, add CPSK auth later, and add app config after that, without changing client code.
+Start with the simplest setup that meets your security requirements. Each layer is additive: you can enable TLS without auth, add CPSK auth later, and add app config after that, without changing client code.
 
 ## Next Steps
 
-- [Architecture](./architecture.md) -- How the crates and components fit together.
-- [Why CLASP](./why-clasp.md) -- The problems CLASP solves and comparisons with alternatives.
-- [Capability Tokens](../auth/capability-tokens.md) -- Step-by-step guide to issuing and delegating capability tokens.
-- [App Config Reference](../reference/app-config-schema.md) -- Configuration reference for write rules and visibility.
+- [Architecture](./architecture.md): How the crates and components fit together.
+- [Why CLASP](./why-clasp.md): The problems CLASP solves and comparisons with alternatives.
+- [Capability Tokens](../auth/capability-tokens.md): Step-by-step guide to issuing and delegating capability tokens.
+- [App Config Reference](../reference/app-config-schema.md): Configuration reference for write rules and visibility.

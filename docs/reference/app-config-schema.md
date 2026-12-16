@@ -6,7 +6,7 @@ order: 5
 
 # App Config Schema
 
-Complete reference for the app config JSON file loaded via `--app-config`. The app config provides a declarative way to define scopes, write validation rules, snapshot transforms, snapshot visibility, and rate limits -- without writing Rust code or compiling plugins.
+Complete reference for the app config JSON file loaded via `--app-config`. The app config provides a declarative way to define scopes, write validation rules, snapshot transforms, snapshot visibility, and rate limits: without writing Rust code or compiling plugins.
 
 The protocol layer (`clasp-core`, `clasp-router`) stays application-agnostic. This config drives a generic rule engine in the relay that replaces hardcoded validators.
 
@@ -58,10 +58,10 @@ Array of scope template strings. Each scope defines what actions a session is al
 ```
 
 With these scopes, a user `alice` would receive:
-- `read:/app/**` -- can read everything under `/app/`
-- `write:/app/user/alice/**` -- can write to her own user subtree
-- `write:/app/room/*/messages` -- can write messages in any room
-- `admin:/app/admin/**` -- admin access under `/app/admin/`
+- `read:/app/**`: can read everything under `/app/`
+- `write:/app/user/alice/**`: can write to her own user subtree
+- `write:/app/room/*/messages`: can write messages in any room
+- `admin:/app/admin/**`: admin access under `/app/admin/`
 
 ## write_rules
 
@@ -443,6 +443,6 @@ The relay reads an app config only from `--app-config`; it does not look for one
 
 ## Next Steps
 
-- [Relay CLI Reference](relay-cli.md) -- `--app-config` flag and related options
-- [Wire Protocol](protocol-spec.md) -- how Set/Publish messages trigger write validation
-- [Security Model](../concepts/security-model.md) -- how scopes and write rules fit into the security architecture
+- [Relay CLI Reference](relay-cli.md): `--app-config` flag and related options
+- [Wire Protocol](protocol-spec.md): how Set/Publish messages trigger write validation
+- [Security Model](../concepts/security-model.md): how scopes and write rules fit into the security architecture

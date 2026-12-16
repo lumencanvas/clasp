@@ -10,10 +10,10 @@ QUIC provides lower latency than WebSocket with built-in encryption, connection 
 
 ## When to Use QUIC Over WebSocket
 
-- **Mobile apps** -- QUIC connections survive WiFi-to-cellular switches without reconnecting
-- **High-throughput native apps** -- independent streams avoid head-of-line blocking
-- **Fast reconnects** -- 0-RTT resumption skips the handshake on subsequent connections
-- **Encryption required** -- TLS 1.3 is mandatory (no unencrypted mode)
+- **Mobile apps**: QUIC connections survive WiFi-to-cellular switches without reconnecting
+- **High-throughput native apps**: independent streams avoid head-of-line blocking
+- **Fast reconnects**: 0-RTT resumption skips the handshake on subsequent connections
+- **Encryption required**: TLS 1.3 is mandatory (no unencrypted mode)
 
 If you need browser support or easy firewall traversal, stick with WebSocket.
 
@@ -77,7 +77,7 @@ After the first connection, subsequent connections can send data immediately wit
 
 ### Multiplexed Streams
 
-Multiple independent streams share one connection. If one stream stalls (waiting for a retransmit), the others keep flowing. WebSocket over TCP has head-of-line blocking -- one lost packet stalls everything.
+Multiple independent streams share one connection. If one stream stalls (waiting for a retransmit), the others keep flowing. WebSocket over TCP has head-of-line blocking: one lost packet stalls everything.
 
 ## Rust Transport API
 
@@ -138,13 +138,13 @@ The router's `max_sessions` applies to QUIC as to WebSocket: past it, new connec
 
 ## Troubleshooting
 
-**Connection fails** -- Check that UDP is allowed on the port. Many corporate firewalls block non-standard UDP. Also verify TLS certificates are valid.
+**Connection fails**: Check that UDP is allowed on the port. Many corporate firewalls block non-standard UDP. Also verify TLS certificates are valid.
 
-**Slow first connection** -- First connection is ~1 RTT. Subsequent connections use 0-RTT resumption. This is normal.
+**Slow first connection**: First connection is ~1 RTT. Subsequent connections use 0-RTT resumption. This is normal.
 
-**Can't connect from browser** -- QUIC in browsers is only available through HTTP/3. Use WebSocket for browser clients.
+**Can't connect from browser**: QUIC in browsers is only available through HTTP/3. Use WebSocket for browser clients.
 
 ## See Also
 
-- [WebSocket Transport](websocket.md) -- the universal fallback
-- [Core Concepts: Transports](../core/transports.md) -- how transports fit into CLASP
+- [WebSocket Transport](websocket.md): the universal fallback
+- [Core Concepts: Transports](../core/transports.md): how transports fit into CLASP

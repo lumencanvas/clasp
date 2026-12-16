@@ -1,12 +1,12 @@
 ---
 title: Transports
-description: How CLASP frames move between devices -- the pipe, not the payload
+description: How CLASP frames move between devices, the pipe, not the payload
 order: 5
 ---
 
 # Transports
 
-A transport is the pipe that carries CLASP binary frames between two endpoints. It has nothing to do with *what* you're sending (signals, state, events) -- only *how* the bytes get from A to B.
+A transport is the pipe that carries CLASP binary frames between two endpoints. It has nothing to do with *what* you're sending (signals, state, events): only *how* the bytes get from A to B.
 
 Think of it like shipping a package. The package contents (your CLASP signals) are always the same regardless of whether the delivery truck drives, flies, or takes a boat. The transport is the delivery method.
 
@@ -14,7 +14,7 @@ Think of it like shipping a package. The package contents (your CLASP signals) a
 
 This is the most important distinction to understand:
 
-**A transport** carries native CLASP frames. Both sides speak CLASP. No translation happens. WebSocket, QUIC, BLE, Serial -- these are all transports.
+**A transport** carries native CLASP frames. Both sides speak CLASP. No translation happens. WebSocket, QUIC, BLE, Serial: these are all transports.
 
 **A bridge** translates between CLASP and a foreign protocol. One side speaks OSC or MIDI or MQTT, the other side speaks CLASP. The bridge sits in the middle and converts. See [Protocol Bridges](../protocols/README.md).
 
@@ -47,7 +47,7 @@ Arduino ──[Serial/USB]──> Raspberry Pi ──[WebSocket]──> clasp-re
                           CLASP client
 ```
 
-The laptop scans for BLE devices, connects to the ESP32 over BLE, receives CLASP frames, and forwards them to the relay over WebSocket. The laptop is acting as a transparent bridge between two transports. This is different from a protocol bridge -- no translation happens. The ESP32 is sending real CLASP binary frames over BLE; the laptop just shuttles them to the relay.
+The laptop scans for BLE devices, connects to the ESP32 over BLE, receives CLASP frames, and forwards them to the relay over WebSocket. The laptop is acting as a transparent bridge between two transports. This is different from a protocol bridge: no translation happens. The ESP32 is sending real CLASP binary frames over BLE; the laptop just shuttles them to the relay.
 
 Similarly, an Arduino sends CLASP frames over USB serial to a Raspberry Pi, which forwards them to the relay over WebSocket.
 
@@ -77,7 +77,7 @@ cargo build --features full
 
 ## How a Transport Works Internally
 
-Every transport implements the same Rust trait. This is what makes CLASP transport-agnostic -- swap the pipe, keep the protocol:
+Every transport implements the same Rust trait. This is what makes CLASP transport-agnostic: swap the pipe, keep the protocol:
 
 ```rust
 // Every transport produces a sender and receiver
@@ -151,7 +151,7 @@ When in doubt, use WebSocket. It works in browsers, behind proxies, through fire
 
 ## Next Steps
 
-- [Transport reference pages](../transports/) -- detailed docs for each transport
-- [Protocol Bridges](../protocols/README.md) -- for connecting non-CLASP devices (OSC, MIDI, etc.)
-- [P2P & WebRTC](p2p.md) -- direct peer-to-peer connections bypassing the relay
-- [Signals](signals.md) -- the signal types carried by transports
+- [Transport reference pages](../transports/): detailed docs for each transport
+- [Protocol Bridges](../protocols/README.md): for connecting non-CLASP devices (OSC, MIDI, etc.)
+- [P2P & WebRTC](p2p.md): direct peer-to-peer connections bypassing the relay
+- [Signals](signals.md): the signal types carried by transports

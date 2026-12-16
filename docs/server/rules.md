@@ -171,7 +171,7 @@ Emits an event. The event is delivered to the matching subscribers and is not st
 
 ### set_from_trigger
 
-Copies the trigger's value to another address, optionally applying a transform. This is the most powerful action type -- it lets you derive values from incoming data.
+Copies the trigger's value to another address, optionally applying a transform. This is the most powerful action type: it lets you derive values from incoming data.
 
 ```json
 {
@@ -332,6 +332,6 @@ A rules file that monitors temperature, activates a fan, converts to Fahrenheit 
 
 ## Next Steps
 
-- [App Config](./app-config.md) -- declarative scopes and write rules
-- [Persistence](./persistence.md) -- state snapshots and journal
-- [Federation](./federation.md) -- multi-site state sync
+- [App Config](./app-config.md): declarative scopes and write rules
+- [Persistence](./persistence.md): state snapshots and journal
+- [Federation](./federation.md): multi-site state sync

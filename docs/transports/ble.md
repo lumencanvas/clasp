@@ -6,7 +6,7 @@ order: 7
 
 # BLE Transport
 
-BLE (Bluetooth Low Energy) transport carries CLASP frames over Bluetooth wireless connections. It's designed for battery-powered devices -- wearables, wireless sensors, handheld controllers -- where power consumption matters more than throughput.
+BLE (Bluetooth Low Energy) transport carries CLASP frames over Bluetooth wireless connections. It's designed for battery-powered devices (wearables, wireless sensors, handheld controllers) where power consumption matters more than throughput.
 
 ## How BLE Devices Reach the Relay
 
@@ -24,7 +24,7 @@ Wearable ──[BLE]──> Phone app  ──[WebSocket]──> clasp-relay
                     with CLASP                   :7330
 ```
 
-The laptop (or phone) scans for BLE devices advertising the CLASP GATT service, connects, and acts as a transparent relay. The ESP32 sends real CLASP binary frames over BLE -- no translation happens. The intermediate machine just shuttles bytes between BLE and WebSocket.
+The laptop (or phone) scans for BLE devices advertising the CLASP GATT service, connects, and acts as a transparent relay. The ESP32 sends real CLASP binary frames over BLE: no translation happens. The intermediate machine just shuttles bytes between BLE and WebSocket.
 
 ## Feature Flag
 
@@ -51,7 +51,7 @@ The client writes CLASP frames to the characteristic. The peripheral notifies th
 
 ### Central (Scanning / Connecting)
 
-This is the code that runs on the laptop or phone -- the machine that scans for BLE devices and connects to them:
+This is the code that runs on the laptop or phone: the machine that scans for BLE devices and connects to them:
 
 ```rust
 use clasp_transport::ble::{BleTransport, BleConfig};
@@ -83,7 +83,7 @@ let sensor2 = BleTransport::connect("Sensor 2").await?;
 
 ## Peripheral (ESP32 / Embedded)
 
-This is the code that runs on the battery-powered device -- it advertises the CLASP service and waits for a central to connect:
+This is the code that runs on the battery-powered device: it advertises the CLASP service and waits for a central to connect:
 
 ### ESP32 (Arduino)
 
@@ -170,15 +170,15 @@ let config = BleConfig {
 
 ## Troubleshooting
 
-**Device not found during scan** -- Check that the peripheral is advertising. Verify the service UUID matches. Check Bluetooth permissions on the scanning device. Try power cycling Bluetooth.
+**Device not found during scan**: Check that the peripheral is advertising. Verify the service UUID matches. Check Bluetooth permissions on the scanning device. Try power cycling Bluetooth.
 
-**Connection drops frequently** -- Stay within range (~10-100m depending on environment). Reduce the connection interval. Check for 2.4GHz interference (WiFi, microwaves). Verify power supply is stable on the peripheral.
+**Connection drops frequently**: Stay within range (~10-100m depending on environment). Reduce the connection interval. Check for 2.4GHz interference (WiFi, microwaves). Verify power supply is stable on the peripheral.
 
-**Slow data transfer** -- Negotiate a larger MTU (reduces fragmentation overhead). Reduce the connection interval. Use notifications instead of indications (notifications don't wait for acknowledgment).
+**Slow data transfer**: Negotiate a larger MTU (reduces fragmentation overhead). Reduce the connection interval. Use notifications instead of indications (notifications don't wait for acknowledgment).
 
-**Can't connect from Linux** -- Install `bluez` and ensure the `bluetooth` service is running. Your user may need to be in the `bluetooth` group.
+**Can't connect from Linux**: Install `bluez` and ensure the `bluetooth` service is running. Your user may need to be in the `bluetooth` group.
 
 ## See Also
 
-- [Serial Transport](serial.md) -- wired alternative for microcontrollers
-- [Core Concepts: Transports](../core/transports.md) -- how transports fit into CLASP
+- [Serial Transport](serial.md): wired alternative for microcontrollers
+- [Core Concepts: Transports](../core/transports.md): how transports fit into CLASP

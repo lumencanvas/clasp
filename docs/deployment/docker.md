@@ -33,7 +33,7 @@ The image's default command is `--ws-port 7330 --health-port 7360 --name relay.c
 
 ## Running
 
-**Basic -- WebSocket only:**
+**Basic: WebSocket only:**
 
 ```bash
 docker run -p 7330:7330 clasp-relay
@@ -190,5 +190,5 @@ docker compose logs -f relay
 
 ## Next Steps
 
-- [Cloud Deployment](cloud.md) -- deploy containers to a cloud provider
-- [Production Checklist](production-checklist.md) -- verify your deployment is hardened
+- [Cloud Deployment](cloud.md): deploy containers to a cloud provider
+- [Production Checklist](production-checklist.md): verify your deployment is hardened

@@ -113,7 +113,7 @@ The object `subscribeResumable()` returns has no exported type name. `cursor()` 
 |-----------------------------------------------------------|---------|----------------------------------------------------------|
 | `bundle(messages: BundleMessage[], options?: BundleOptions)` | `void`  | Send multiple messages atomically, optionally scheduled  |
 
-**BundleOptions**: `{ at?: number }` -- optional timestamp for scheduled delivery.
+**BundleOptions**: `{ at?: number }`, an optional timestamp for scheduled delivery.
 
 ### Events
 
@@ -246,6 +246,6 @@ interface BundleMessage {
 
 ## Next Steps
 
-- [JavaScript SDK guide](../sdk/javascript.md) -- usage patterns and getting started
-- [Python API](python-api.md) -- Python client reference
-- [Rust Crates](rust-crates.md) -- Rust crate reference
+- [JavaScript SDK guide](../sdk/javascript.md): usage patterns and getting started
+- [Python API](python-api.md): Python client reference
+- [Rust Crates](rust-crates.md): Rust crate reference

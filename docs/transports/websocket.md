@@ -1,6 +1,6 @@
 ---
 title: WebSocket
-description: The default transport -- reliable, bidirectional, works everywhere
+description: The default transport, reliable, bidirectional, works everywhere
 order: 2
 ---
 
@@ -90,7 +90,7 @@ Clients connect with `wss://` when TLS is enabled.
 └────────────────────────────────┘
 ```
 
-One CLASP frame per WebSocket message. No additional framing needed -- WebSocket handles message boundaries.
+One CLASP frame per WebSocket message. No additional framing needed: WebSocket handles message boundaries.
 
 ## Rust Transport API
 
@@ -125,7 +125,7 @@ let config = WasmWebSocketConfig {
 let (sender, receiver) = WasmWebSocketTransport::connect(config).await?;
 ```
 
-The API is the same `TransportSender`/`TransportReceiver` trait -- your application code doesn't change.
+The API is the same `TransportSender`/`TransportReceiver` trait: your application code doesn't change.
 
 ## Proxy Configuration
 
@@ -198,17 +198,17 @@ What the server queues for one peer is bounded:
 
 ## Troubleshooting
 
-**Connection refused** -- Relay isn't running, or wrong port. Check `clasp-relay` is listening on the expected port.
+**Connection refused**: Relay isn't running, or wrong port. Check `clasp-relay` is listening on the expected port.
 
 **Connection closed with a size error.** The message exceeded `max_message_size`, which no CLASP client produces. On `clasp-relay` the limit is fixed at one CLASP frame (65,547 bytes); only an embedded router can change it.
 
-**Connection closed immediately** -- TLS mismatch. If relay has TLS enabled, client must use `wss://`. If not, use `ws://`.
+**Connection closed immediately**: TLS mismatch. If relay has TLS enabled, client must use `wss://`. If not, use `ws://`.
 
-**Behind a proxy, connection drops after 60s** -- Proxy is timing out idle connections. Increase the read timeout (`proxy_read_timeout` in nginx) or ensure ping/pong is working.
+**Behind a proxy, connection drops after 60s**: Proxy is timing out idle connections. Increase the read timeout (`proxy_read_timeout` in nginx) or ensure ping/pong is working.
 
-**CORS errors in browser** -- Set `--cors-origin` on the relay to allow your frontend's origin, or use `*` for development.
+**CORS errors in browser**: Set `--cors-origin` on the relay to allow your frontend's origin, or use `*` for development.
 
 ## See Also
 
-- [QUIC Transport](quic.md) -- lower latency alternative for native clients
-- [Core Concepts: Transports](../core/transports.md) -- how transports fit into CLASP
+- [QUIC Transport](quic.md): lower latency alternative for native clients
+- [Core Concepts: Transports](../core/transports.md): how transports fit into CLASP

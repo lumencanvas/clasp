@@ -86,7 +86,7 @@ When to use events: button presses, cue triggers, notifications, one-shot comman
 
 ## Stream
 
-A stream carries high-rate continuous data with best-effort delivery (Fire QoS). Streams are not stored -- if a value is dropped, the next one replaces it. This makes streams suitable for data where freshness matters more than completeness.
+A stream carries high-rate continuous data with best-effort delivery (Fire QoS). Streams are not stored: if a value is dropped, the next one replaces it. This makes streams suitable for data where freshness matters more than completeness.
 
 **JavaScript:**
 
@@ -118,7 +118,7 @@ When to use streams: sensor data, motion capture, audio levels, video frames, an
 
 ## Gesture
 
-A gesture models phased user input with four phases: `start`, `move`, `end`, and `cancel`. The router tracks only the current phase -- not the full history. Each gesture is identified by a numeric ID so multiple simultaneous gestures (e.g., multi-touch) can be tracked independently.
+A gesture models phased user input with four phases: `start`, `move`, `end`, and `cancel`. The router tracks only the current phase, not the full history. Each gesture is identified by a numeric ID so multiple simultaneous gestures (e.g., multi-touch) can be tracked independently.
 
 **JavaScript:**
 
@@ -154,7 +154,7 @@ Gesture phases defined in the protocol:
 
 ### Gesture Deep Dive
 
-The phased model maps directly to how physical input devices work -- a pen touches a tablet (`start`), moves across the surface (`move` x many), then lifts off (`end`). This lifecycle applies to touch, pen/stylus, mouse drag, MIDI CC sweeps, and any interaction that has a beginning, middle, and end.
+The phased model maps directly to how physical input devices work: a pen touches a tablet (`start`), moves across the surface (`move` x many), then lifts off (`end`). This lifecycle applies to touch, pen/stylus, mouse drag, MIDI CC sweeps, and any interaction that has a beginning, middle, and end.
 
 **Pressure and metadata**: Gesture payloads can include arbitrary metadata alongside position. Pressure-sensitive pens pass `pressure` (0.0-1.0) and `tiltX`/`tiltY` values:
 
@@ -195,7 +195,7 @@ client.gesture('/touch/finger/1', { id: finger1Id, phase: 'end', x: 100, y: 200 
 client.gesture('/touch/finger/2', { id: finger2Id, phase: 'end', x: 320, y: 200 });
 ```
 
-**Coalescing**: When gesture `move` events arrive faster than the network can deliver them (e.g., a 240Hz pen tablet), the router coalesces rapid updates. Only the most recent position is forwarded to subscribers, reducing bandwidth while preserving responsiveness. In testing, 240Hz input is typically reduced to ~24 delivered updates per second -- a 90% bandwidth reduction with no perceptible latency increase.
+**Coalescing**: When gesture `move` events arrive faster than the network can deliver them (e.g., a 240Hz pen tablet), the router coalesces rapid updates. Only the most recent position is forwarded to subscribers, reducing bandwidth while preserving responsiveness. In testing, 240Hz input is typically reduced to ~24 delivered updates per second: a 90% bandwidth reduction with no perceptible latency increase.
 
 A gesture belongs to the client that started it: another client sending the same address and gesture `id` has a gesture of its own. A client may have 64 gestures in progress at once, and the router 16,384 in all; past that, new gestures are not coalesced and their moves are forwarded as they arrive. A client does not receive its own coalesced moves back, and its gestures end when it disconnects.
 
@@ -223,7 +223,7 @@ subscriber.onGesture('/touch/**', (gesture) => {
 
 ## Timeline
 
-A timeline carries keyframe automation data -- a sequence of timed values with easing curves. Timelines use Commit QoS (exactly-once, ordered) because they represent precise automation that must not be duplicated or reordered.
+A timeline carries keyframe automation data: a sequence of timed values with easing curves. Timelines use Commit QoS (exactly-once, ordered) because they represent precise automation that must not be duplicated or reordered.
 
 Timelines are immutable once published. To modify automation, publish a new timeline to the same address.
 
@@ -291,6 +291,6 @@ When CLASP bridges translate signals from other protocols, they map to the close
 
 ## Next Steps
 
-- [State Management](./state.md) -- how params track revisions, resolve conflicts, and sync to late joiners.
-- [Addressing](./addressing.md) -- path hierarchy, wildcards, and namespace conventions.
-- [Bundles](./bundles.md) -- grouping multiple signals into atomic or scheduled units.
+- [State Management](./state.md): how params track revisions, resolve conflicts, and sync to late joiners.
+- [Addressing](./addressing.md): path hierarchy, wildcards, and namespace conventions.
+- [Bundles](./bundles.md): grouping multiple signals into atomic or scheduled units.

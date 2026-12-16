@@ -31,7 +31,7 @@ On a single relay, revisions start at 1 and increment by 1 on every accepted wri
 
 There are three ways to read param state:
 
-**On-demand read** -- request the current value at any time:
+**On-demand read**: request the current value at any time:
 
 ```javascript
 const value = await client.get('/lights/room1/brightness');
@@ -41,7 +41,7 @@ const value = await client.get('/lights/room1/brightness');
 value = await client.get('/lights/room1/brightness')
 ```
 
-**Live subscription** -- receive updates as they happen:
+**Live subscription**: receive updates as they happen:
 
 ```javascript
 client.on('/lights/room1/brightness', (value, meta) => {
@@ -55,7 +55,7 @@ async def on_brightness(value, meta):
     print(f"brightness: {value} (rev {meta.revision})")
 ```
 
-**Wildcard subscription** -- subscribe to multiple params at once:
+**Wildcard subscription**: subscribe to multiple params at once:
 
 ```javascript
 client.on('/lights/*/brightness', (value, meta) => {
@@ -88,7 +88,7 @@ When multiple clients write to the same param concurrently, the router applies a
 
 | Strategy | Behavior | Use Case |
 |----------|----------|----------|
-| `lww` | Last Write Wins -- highest timestamp wins (default) | General-purpose params |
+| `lww` | Last Write Wins: highest timestamp wins (default) | General-purpose params |
 | `max` | Keep the maximum numeric value, reject lower | Bidding, high-score |
 | `min` | Keep the minimum numeric value, reject higher | Auction floor, threshold |
 | `lock` | Only the lock holder can write | Exclusive device control |
@@ -96,7 +96,7 @@ When multiple clients write to the same param concurrently, the router applies a
 
 For `max` and `min`, non-numeric values fall back to LWW behavior.
 
-**Optimistic concurrency** -- you can include an expected revision in a SET to detect conflicts:
+**Optimistic concurrency**: you can include an expected revision in a SET to detect conflicts:
 
 ```javascript
 // Only update if the param is still at revision 5
@@ -127,7 +127,7 @@ await client.set('/lights/room1/brightness', 0.5, lock=True)
 await client.set('/lights/room1/brightness', 0.8, unlock=True)
 ```
 
-Use locks when a single controller needs exclusive access to a device -- for example, one lighting console controlling a fixture without interference from other clients.
+Use locks when a single controller needs exclusive access to a device: for example, one lighting console controlling a fixture without interference from other clients.
 
 ## TTL and Eviction
 
@@ -155,9 +155,9 @@ The TTL field encodes both the duration and the expiry mode in a single u32:
 | Sliding | `0` | TTL resets on every read or write. The param expires only after it has been idle for the given duration. |
 | Absolute | `1` | TTL counts down from the write time. The param expires after the given duration regardless of access. |
 
-Bits 30-0 hold the duration in seconds. A value of `0` means "never expires" -- the param is exempt from TTL eviction entirely.
+Bits 30-0 hold the duration in seconds. A value of `0` means "never expires": the param is exempt from TTL eviction entirely.
 
-When the `has_ttl` flag is not set, the router applies its default TTL (`--param-ttl`). A per-message TTL replaces the previous TTL for that param -- it does not stack.
+When the `has_ttl` flag is not set, the router applies its default TTL (`--param-ttl`). A per-message TTL replaces the previous TTL for that param: it does not stack.
 
 ```javascript
 // Sliding TTL: expire after 30 seconds of inactivity
@@ -209,6 +209,6 @@ const events = await client.replay('/lights/*/brightness', {
 
 ## Next Steps
 
-- [Addressing](./addressing.md) -- path hierarchy and wildcard patterns for subscriptions.
-- [Bundles](./bundles.md) -- grouping multiple state changes into atomic operations.
-- [Signal Types](./signals.md) -- the 5 signal types and their relationship to state.
+- [Addressing](./addressing.md): path hierarchy and wildcard patterns for subscriptions.
+- [Bundles](./bundles.md): grouping multiple state changes into atomic operations.
+- [Signal Types](./signals.md): the 5 signal types and their relationship to state.

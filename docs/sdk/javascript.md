@@ -220,14 +220,14 @@ client.timeline('/lights/brightness', [
 Group multiple operations into a single message. Bundles are delivered atomically.
 
 ```javascript
-// Atomic bundle -- all values arrive together
+// Atomic bundle: all values arrive together
 client.bundle([
   { set: ['/lights/1/brightness', 0.8] },
   { set: ['/lights/2/brightness', 0.6] },
   { emit: ['/cues/scene-change', { scene: 'Act 2' }] }
 ]);
 
-// Scheduled bundle -- execute at a specific server time
+// Scheduled bundle: execute at a specific server time
 const twoSecondsFromNow = client.time() + 2_000_000; // microseconds
 client.bundle([
   { set: ['/lights/1/brightness', 1.0] },
@@ -490,11 +490,11 @@ See [E2E Encryption](../auth/e2e-encryption.md) for the full protocol descriptio
 
 ## Next Steps
 
-- [Easy Client SDK](easy-client.md) -- `@clasp-to/sdk` wraps `@clasp-to/core` with higher-level APIs for devices, rooms, rules, bridges, and discovery
-- [Core Concepts](../concepts/architecture.md) -- understand signals, state, and the router model
-- [Protocol Bridges](../protocols/README.md) -- connect CLASP to OSC, MIDI, MQTT, and more
-- [Auth & E2E Encryption](../auth/README.md) -- CPSK tokens, capability delegation, and E2E encryption
-- [P2P & WebRTC](../core/p2p.md) -- direct peer-to-peer connections
-- [Relay Server SDK](relay-server.md) -- manage relay servers from Node.js
-- [Python SDK](python.md) -- build CLASP clients with Python
-- [Rust SDK](rust.md) -- build CLASP clients with Rust
+- [Easy Client SDK](easy-client.md): `@clasp-to/sdk` wraps `@clasp-to/core` with higher-level APIs for devices, rooms, rules, bridges, and discovery
+- [Core Concepts](../concepts/architecture.md): understand signals, state, and the router model
+- [Protocol Bridges](../protocols/README.md): connect CLASP to OSC, MIDI, MQTT, and more
+- [Auth & E2E Encryption](../auth/README.md): CPSK tokens, capability delegation, and E2E encryption
+- [P2P & WebRTC](../core/p2p.md): direct peer-to-peer connections
+- [Relay Server SDK](relay-server.md): manage relay servers from Node.js
+- [Python SDK](python.md): build CLASP clients with Python
+- [Rust SDK](rust.md): build CLASP clients with Rust

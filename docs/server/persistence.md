@@ -127,6 +127,6 @@ In this configuration, snapshots provide fast state restoration on startup (load
 
 ## Next Steps
 
-- [Rules Engine](./rules.md) -- server-side reactive automation
-- [Federation](./federation.md) -- multi-site state sync
-- [Production Checklist](../deployment/production-checklist.md) -- deployment considerations
+- [Rules Engine](./rules.md): server-side reactive automation
+- [Federation](./federation.md): multi-site state sync
+- [Production Checklist](../deployment/production-checklist.md): deployment considerations

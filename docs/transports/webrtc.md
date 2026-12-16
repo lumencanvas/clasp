@@ -12,8 +12,8 @@ WebRTC DataChannels enable direct peer-to-peer communication between CLASP clien
 
 - **Browser-to-browser** without routing through a server
 - **Lowest possible latency** between two specific peers
-- **Reduced server load** -- the relay doesn't see the traffic
-- **Privacy** -- data never touches your infrastructure
+- **Reduced server load**: the relay doesn't see the traffic
+- **Privacy**: data never touches your infrastructure
 
 WebRTC still needs a signaling mechanism to set up the connection (exchanging offers/answers/ICE candidates). CLASP uses the relay itself for signaling, then the peers communicate directly.
 
@@ -96,12 +96,12 @@ peer.on('/local/**', (value, address) => {
 
 Most devices are behind NATs. ICE servers help peers find a path to each other:
 
-**STUN** -- tells each peer its public IP. Works for most home networks:
+**STUN**: tells each peer its public IP. Works for most home networks:
 ```javascript
 { urls: 'stun:stun.l.google.com:19302' }
 ```
 
-**TURN** -- relays traffic when direct connection isn't possible (symmetric NATs, strict firewalls). This is a fallback -- traffic goes through the TURN server, not peer-to-peer:
+**TURN**: relays traffic when direct connection isn't possible (symmetric NATs, strict firewalls). This is a fallback; traffic goes through the TURN server, not peer-to-peer:
 ```javascript
 {
   urls: 'turn:turn.example.com:3478',
@@ -125,7 +125,7 @@ const channel = peer.createDataChannel('/control', {
 ```
 
 ### Unreliable
-Unordered, best-effort. Behaves like UDP -- great for real-time data:
+Unordered, best-effort. Behaves like UDP, which suits real-time data:
 ```javascript
 const channel = peer.createDataChannel('/stream', {
   ordered: false,
@@ -134,7 +134,7 @@ const channel = peer.createDataChannel('/stream', {
 ```
 
 ### Partially Reliable
-Limited retransmissions -- a middle ground:
+Limited retransmissions: a middle ground:
 ```javascript
 const channel = peer.createDataChannel('/media', {
   ordered: true,
@@ -173,14 +173,14 @@ Connection setup is slow compared to other transports because of the ICE negotia
 
 ## Troubleshooting
 
-**Connection fails** -- Add more STUN servers. If behind a strict firewall or symmetric NAT, you need a TURN server as fallback. Check that UDP is allowed.
+**Connection fails**: Add more STUN servers. If behind a strict firewall or symmetric NAT, you need a TURN server as fallback. Check that UDP is allowed.
 
-**High latency** -- Verify you have a direct connection, not a TURN relay. Check ICE connection state -- "relay" means traffic is going through TURN.
+**High latency**: Verify you have a direct connection, not a TURN relay. Check the ICE connection state; "relay" means traffic is going through TURN.
 
-**Works on LAN but not over internet** -- You likely need a TURN server. STUN alone doesn't work with all NAT types.
+**Works on LAN but not over internet**: You likely need a TURN server. STUN alone doesn't work with all NAT types.
 
 ## See Also
 
-- [WebSocket Transport](websocket.md) -- simpler setup, goes through relay
-- [Core Concepts: Transports](../core/transports.md) -- how transports fit into CLASP
-- [P2P & WebRTC](../core/p2p.md) -- conceptual overview of P2P in CLASP
+- [WebSocket Transport](websocket.md): simpler setup, goes through relay
+- [Core Concepts: Transports](../core/transports.md): how transports fit into CLASP
+- [P2P & WebRTC](../core/p2p.md): conceptual overview of P2P in CLASP

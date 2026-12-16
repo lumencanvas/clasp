@@ -8,7 +8,7 @@ order: 2
 
 Complete reference for the `clasp-relay` binary. All flags, defaults, and environment variables.
 
-The relay is a standalone binary (not part of the Cargo workspace) located in `deploy/relay/`. It can also be used as a library crate (`clasp-relay`) for embedding into other Rust applications -- see `RelayConfig` in the source for the programmatic API.
+The relay is a standalone binary (not part of the Cargo workspace) located in `deploy/relay/`. It can also be used as a library crate (`clasp-relay`) for embedding into other Rust applications: see `RelayConfig` in the source for the programmatic API.
 
 ## Usage
 
@@ -211,7 +211,7 @@ Requires: `--features federation`
 |------|---------|-------------|
 | `--federation-hub` | none | Hub WebSocket URL for federation leaf mode (e.g., `ws://hub:7330`) |
 | `--federation-id` | none | Local router identity for federation |
-| `--federation-namespace` | none | Namespace pattern(s) owned by this router. Repeatable -- specify multiple times for multiple namespaces. |
+| `--federation-namespace` | none | Namespace pattern(s) owned by this router. Repeatable: specify multiple times for multiple namespaces. |
 | `--federation-token` | none | Auth token to present to the federation hub |
 
 ## Metrics

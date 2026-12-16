@@ -10,7 +10,7 @@ Serial transport carries CLASP frames over UART/RS-232/USB-Serial connections. T
 
 ## How Serial Devices Reach the Relay
 
-Serial is a point-to-point connection between two devices -- it doesn't go over a network. To connect a serial device to the CLASP relay, you need an intermediate machine:
+Serial is a point-to-point connection between two devices: it doesn't go over a network. To connect a serial device to the CLASP relay, you need an intermediate machine:
 
 ```
 Arduino ──[USB/Serial]──> Raspberry Pi ──[WebSocket]──> clasp-relay
@@ -25,7 +25,7 @@ The Raspberry Pi (or any computer) runs a CLASP client that:
 3. Forwards them to the relay over WebSocket
 4. Forwards relay responses back to the Arduino over serial
 
-The Arduino sends real CLASP binary frames -- no translation happens. The intermediate machine is just a transparent hop between two transports.
+The Arduino sends real CLASP binary frames; no translation happens. The intermediate machine is just a transparent hop between two transports.
 
 ## Feature Flag
 
@@ -164,15 +164,15 @@ Ports are `COM1`, `COM2`, etc. Check Device Manager.
 
 ## Troubleshooting
 
-**No communication** -- Check port name, baud rate, and permissions. On Linux, your user needs to be in the `dialout` group. Verify TX/RX wiring isn't swapped.
+**No communication**: Check port name, baud rate, and permissions. On Linux, your user needs to be in the `dialout` group. Verify TX/RX wiring isn't swapped.
 
-**Garbled data** -- Baud rate mismatch between the two devices. Both sides must agree on baud rate, data bits, parity, and stop bits.
+**Garbled data**: Baud rate mismatch between the two devices. Both sides must agree on baud rate, data bits, parity, and stop bits.
 
-**Buffer overflow / lost frames** -- Enable hardware flow control (RTS/CTS) if your hardware supports it. Or reduce the message rate.
+**Buffer overflow / lost frames**: Enable hardware flow control (RTS/CTS) if your hardware supports it. Or reduce the message rate.
 
-**Port busy** -- Another process has the serial port open. Only one process can use a serial port at a time.
+**Port busy**: Another process has the serial port open. Only one process can use a serial port at a time.
 
 ## See Also
 
-- [BLE Transport](ble.md) -- wireless alternative for microcontrollers
-- [Core Concepts: Transports](../core/transports.md) -- how transports fit into CLASP
+- [BLE Transport](ble.md): wireless alternative for microcontrollers
+- [Core Concepts: Transports](../core/transports.md): how transports fit into CLASP

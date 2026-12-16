@@ -148,6 +148,6 @@ const client = await new ClaspBuilder('ws://192.168.1.50:7330')
 
 ## Next Steps
 
-- [Relay Server](../deployment/relay.md) -- relay deployment and configuration
-- [Federation](./federation.md) -- multi-site state sync
-- [Getting Started](../getting-started/README.md) -- first connection tutorial
+- [Relay Server](../deployment/relay.md): relay deployment and configuration
+- [Federation](./federation.md): multi-site state sync
+- [Getting Started](../getting-started/README.md): first connection tutorial

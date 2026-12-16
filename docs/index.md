@@ -6,7 +6,7 @@ order: 0
 
 # CLASP
 
-CLASP is a real-time signal router that bridges protocols like OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, and WebSocket into a single unified API. One API for state, events, and streams across JavaScript, Python, and Rust -- with built-in auth, persistence, federation, and 8 protocol bridges.
+CLASP is a real-time signal router that bridges protocols like OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, and WebSocket into a single unified API. One API for state, events, and streams across JavaScript, Python, and Rust: with built-in auth, persistence, federation, and 8 protocol bridges.
 
 ## Quick Install
 

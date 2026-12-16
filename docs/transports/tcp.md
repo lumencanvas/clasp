@@ -15,7 +15,7 @@ TCP transport provides reliable, ordered delivery over raw TCP sockets. It's bes
 - Environments where WebSocket overhead isn't justified
 - Intra-process or localhost connections
 
-For most other cases, WebSocket is a better choice -- it works through proxies and firewalls, which raw TCP does not.
+For most other cases, WebSocket is a better choice: it works through proxies and firewalls, which raw TCP does not.
 
 ## Important: The Relay Does Not Listen on TCP
 
@@ -71,7 +71,7 @@ Unlike WebSocket (which has built-in message boundaries), raw TCP is a byte stre
 [4 bytes: frame length (big-endian u32)] [frame payload]
 ```
 
-This is handled automatically by `TcpTransport` -- you send and receive complete CLASP frames without worrying about boundaries.
+This is handled automatically by `TcpTransport`: you send and receive complete CLASP frames without worrying about boundaries.
 
 ## Performance
 
@@ -97,12 +97,12 @@ TCP has slightly lower overhead than WebSocket (no WebSocket frame header), but 
 
 ## Troubleshooting
 
-**Connection refused** -- Make sure your server binary is listening on the expected port. Remember, `clasp-relay` does not accept TCP -- you need to embed `clasp-router`.
+**Connection refused**: Make sure your server binary is listening on the expected port. Remember, `clasp-relay` does not accept TCP, so you need to embed `clasp-router`.
 
-**Connection drops on WAN** -- Raw TCP connections are often blocked by firewalls and NATs. Use WebSocket for anything outside a trusted LAN.
+**Connection drops on WAN**: Raw TCP connections are often blocked by firewalls and NATs. Use WebSocket for anything outside a trusted LAN.
 
 ## See Also
 
-- [WebSocket Transport](websocket.md) -- the default, works through proxies
-- [UDP Transport](udp.md) -- unreliable but lowest latency
-- [Core Concepts: Transports](../core/transports.md) -- how transports fit into CLASP
+- [WebSocket Transport](websocket.md): the default, works through proxies
+- [UDP Transport](udp.md): unreliable but lowest latency
+- [Core Concepts: Transports](../core/transports.md): how transports fit into CLASP

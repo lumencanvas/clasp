@@ -6,7 +6,7 @@ order: 5
 
 # UDP Transport
 
-UDP provides the absolute lowest latency of any CLASP transport. There's no connection setup, no retransmission, no ordering -- just raw datagrams. If a packet is lost, it's gone.
+UDP provides the absolute lowest latency of any CLASP transport. There's no connection setup, no retransmission, no ordering: just raw datagrams. If a packet is lost, it's gone.
 
 ## When to Use UDP
 
@@ -85,7 +85,7 @@ let (sender, receiver) = UdpTransport::new(config).await?;
 
 ## Message Format
 
-Each UDP datagram contains exactly one CLASP binary frame. No additional framing is needed -- UDP datagrams have natural message boundaries.
+Each UDP datagram contains exactly one CLASP binary frame. No additional framing is needed: UDP datagrams have natural message boundaries.
 
 ```
 ┌─────────────────────────────┐
@@ -107,7 +107,7 @@ UDP does not guarantee delivery, ordering, or deduplication. If you need reliabi
 client.set_with_qos("/critical/value", value, QoS::Confirm).await?;
 ```
 
-For most UDP use cases (sensors, real-time control), you don't want reliability -- the next reading replaces the last one anyway.
+For most UDP use cases (sensors, real-time control), you don't want reliability: the next reading replaces the last one anyway.
 
 ## Performance
 
@@ -131,14 +131,14 @@ For most UDP use cases (sensors, real-time control), you don't want reliability 
 
 ## Troubleshooting
 
-**No data received** -- UDP is silent when things fail. Verify the destination address/port, check firewall rules, and confirm both sides are on the same subnet for broadcast.
+**No data received**: UDP is silent when things fail. Verify the destination address/port, check firewall rules, and confirm both sides are on the same subnet for broadcast.
 
-**Missing messages** -- This is expected with UDP. If you're seeing high loss rates on a LAN, check for network congestion, buffer overflows, or MTU issues.
+**Missing messages**: This is expected with UDP. If you're seeing high loss rates on a LAN, check for network congestion, buffer overflows, or MTU issues.
 
-**Large messages not arriving** -- Keep payloads under ~1400 bytes to avoid IP fragmentation. Fragmented UDP datagrams are much more likely to be lost.
+**Large messages not arriving**: Keep payloads under ~1400 bytes to avoid IP fragmentation. Fragmented UDP datagrams are much more likely to be lost.
 
 ## See Also
 
-- [TCP Transport](tcp.md) -- reliable alternative for LAN use
-- [WebSocket Transport](websocket.md) -- reliable and works everywhere
-- [Core Concepts: Transports](../core/transports.md) -- how transports fit into CLASP
+- [TCP Transport](tcp.md): reliable alternative for LAN use
+- [WebSocket Transport](websocket.md): reliable and works everywhere
+- [Core Concepts: Transports](../core/transports.md): how transports fit into CLASP

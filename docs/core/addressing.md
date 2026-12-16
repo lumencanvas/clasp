@@ -6,11 +6,11 @@ order: 3
 
 # Addressing
 
-Every signal in CLASP has an address -- a hierarchical path that identifies what it refers to. Addresses use forward slashes, like file system paths. They are the primary mechanism for routing signals from publishers to subscribers.
+Every signal in CLASP has an address: a hierarchical path that identifies what it refers to. Addresses use forward slashes, like file system paths. They are the primary mechanism for routing signals from publishers to subscribers.
 
 ## Path Format
 
-Addresses follow the pattern `/namespace/category/instance/property`. There is no fixed depth -- use as many segments as needed to organize your signal hierarchy.
+Addresses follow the pattern `/namespace/category/instance/property`. There is no fixed depth: use as many segments as needed to organize your signal hierarchy.
 
 ```
 /lights/room1/brightness
@@ -142,6 +142,6 @@ See the auth documentation for full details on capability tokens and scope enfor
 
 ## Next Steps
 
-- [Signal Types](./signals.md) -- the 5 signal types and how they interact with addresses.
-- [Bundles](./bundles.md) -- sending multiple signals to different addresses atomically.
-- [State Management](./state.md) -- how param state is tracked per-address.
+- [Signal Types](./signals.md): the 5 signal types and how they interact with addresses.
+- [Bundles](./bundles.md): sending multiple signals to different addresses atomically.
+- [State Management](./state.md): how param state is tracked per-address.

@@ -102,7 +102,7 @@ If you just want something running immediately:
 docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay
 ```
 
-This starts a router with default configuration on port 7330. No auth, no persistence -- suitable for local development only. See [Relay Server](../deployment/relay.md) for production configuration.
+This starts a router with default configuration on port 7330. No auth, no persistence: suitable for local development only. See [Relay Server](../deployment/relay.md) for production configuration.
 
 ## Example Projects
 
@@ -150,4 +150,4 @@ All examples are in the [`examples/`](https://github.com/lumencanvas/clasp/tree/
 
 ## Next Steps
 
-- [First Connection](first-connection.md) -- send your first signal through CLASP in 5 minutes
+- [First Connection](first-connection.md): send your first signal through CLASP in 5 minutes

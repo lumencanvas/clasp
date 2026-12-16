@@ -6,7 +6,7 @@ order: 1
 
 # App Config
 
-App config lets you define application-specific auth scopes, write validation, snapshot transforms, and visibility rules in a single JSON file -- no Rust code required. Instead of writing custom server logic, you describe your authorization and data-access policies declaratively, and the relay enforces them at runtime.
+App config lets you define application-specific auth scopes, write validation, snapshot transforms, and visibility rules in a single JSON file: no Rust code required. Instead of writing custom server logic, you describe your authorization and data-access policies declaratively, and the relay enforces them at runtime.
 
 ## Enable
 
@@ -103,8 +103,8 @@ The `path` field is a pattern with named captures in braces. When a write arrive
 
 ### Mode
 
-- `"all"` (default) -- every check in `checks` must pass.
-- `"any"` -- at least one check must pass.
+- `"all"` (default): every check in `checks` must pass.
+- `"any"`: at least one check must pass.
 
 `pre_checks` always run regardless of mode. If any pre-check fails, the write is rejected before evaluating `checks`.
 
@@ -226,7 +226,7 @@ Snapshot transforms redact sensitive fields from state before it is delivered to
 }
 ```
 
-Transforms match by path pattern. When state at a matching path is sent to any client, the listed fields are removed from the value. The stored state is unaffected -- redaction happens only on delivery.
+Transforms match by path pattern. When state at a matching path is sent to any client, the listed fields are removed from the value. The stored state is unaffected: redaction happens only on delivery.
 
 ## Snapshot Visibility
 
@@ -267,7 +267,7 @@ Only the owning user can see the state, with an optional public sub-path.
 }
 ```
 
-State under `/app/user/alice/` is visible only to alice -- except paths under `/app/user/alice/profile/`, which are visible to everyone. The `owner_segment` names which path capture identifies the owner.
+State under `/app/user/alice/` is visible only to alice, except paths under `/app/user/alice/profile/`, which are visible to everyone. The `owner_segment` names which path capture identifies the owner.
 
 ### require_state_not_null
 
@@ -367,6 +367,6 @@ A minimal app config for a chat application:
 
 ## Next Steps
 
-- [Rules Engine](./rules.md) -- server-side reactive automation
-- [CPSK Tokens](../auth/cpsk.md) -- authentication setup
-- [Relay Server](../deployment/relay.md) -- relay configuration reference
+- [Rules Engine](./rules.md): server-side reactive automation
+- [CPSK Tokens](../auth/cpsk.md): authentication setup
+- [Relay Server](../deployment/relay.md): relay configuration reference

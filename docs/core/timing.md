@@ -6,13 +6,13 @@ order: 7
 
 # Clock Sync & Timing
 
-Synchronized timing is critical for live performance -- CLASP's primary use case. When multiple clients need to trigger lighting cues, play back audio, or coordinate effects at the exact same moment, they need a shared notion of "now."
+Synchronized timing is critical for live performance: CLASP's primary use case. When multiple clients need to trigger lighting cues, play back audio, or coordinate effects at the exact same moment, they need a shared notion of "now."
 
 CLASP provides three timing primitives:
 
-- **ClockSync** -- NTP-style clock synchronization between client and server
-- **SessionTime** -- elapsed time since session start
-- **JitterBuffer** -- ordered playback buffer for smoothing high-rate streams
+- **ClockSync**: NTP-style clock synchronization between client and server
+- **SessionTime**: elapsed time since session start
+- **JitterBuffer**: ordered playback buffer for smoothing high-rate streams
 
 ## ClockSync
 
@@ -33,8 +33,8 @@ Client                          Server
 
 From these four values, ClockSync computes:
 
-- **Offset**: `((t2 - t1) + (t3 - t4)) / 2` -- how far the client clock is from the server
-- **RTT**: `(t4 - t1) - (t3 - t2)` -- network round-trip time
+- **Offset**: `((t2 - t1) + (t3 - t4)) / 2`: how far the client clock is from the server
+- **RTT**: `(t4 - t1) - (t3 - t2)`: network round-trip time
 - **Jitter**: standard deviation of recent RTT samples
 
 ### API (Rust)
@@ -181,7 +181,7 @@ console.log(`Cue scheduled at server time ${cueTime}`);
 ```
 
 ```javascript
-// Client B (venue 2) -- receives the same cue time
+// Client B (venue 2): receives the same cue time
 const client = await new ClaspBuilder('ws://relay.clasp.to')
   .withName('Venue 2')
   .connect();
@@ -200,6 +200,6 @@ Both bundles execute at the same server time, regardless of network latency diff
 
 ## Next Steps
 
-- [Bundles](./bundles.md) -- atomic and scheduled message groups
-- [P2P & WebRTC](./p2p.md) -- direct peer connections where timing is critical
-- [Signal Types](./signals.md) -- choosing the right signal type for your data
+- [Bundles](./bundles.md): atomic and scheduled message groups
+- [P2P & WebRTC](./p2p.md): direct peer connections where timing is critical
+- [Signal Types](./signals.md): choosing the right signal type for your data

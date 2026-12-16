@@ -6,7 +6,7 @@ order: 1
 
 # Transport Reference
 
-This section covers each transport in detail -- configuration, code examples, performance characteristics, and troubleshooting. For the conceptual overview of how transports fit into CLASP, see [Core Concepts: Transports](../core/transports.md).
+This section covers each transport in detail: configuration, code examples, performance characteristics, and troubleshooting. For the conceptual overview of how transports fit into CLASP, see [Core Concepts: Transports](../core/transports.md).
 
 ## Quick Recap
 
@@ -63,10 +63,10 @@ pub trait TransportReceiver: Send {
 ```
 
 `TransportEvent` is one of:
-- `Data(Bytes)` -- a CLASP binary frame arrived
-- `Connected` -- connection established
-- `Disconnected { reason }` -- connection lost
-- `Error(String)` -- transport-level error
+- `Data(Bytes)`: a CLASP binary frame arrived
+- `Connected`: connection established
+- `Disconnected { reason }`: connection lost
+- `Error(String)`: transport-level error
 
 Server-side transports (accepting incoming connections) also implement:
 
@@ -103,13 +103,13 @@ Note: `wasm-websocket` is a separate feature for browser/WASM targets that uses 
 
 ## Choosing a Transport
 
-**Start with WebSocket.** It works everywhere -- browsers, Node.js, Python, Rust, behind proxies, through firewalls. It's the default for the relay and every SDK.
+**Start with WebSocket.** It works everywhere: browsers, Node.js, Python, Rust, behind proxies, through firewalls. It's the default for the relay and every SDK.
 
 Switch to something else when you have a specific need:
 
-- **QUIC** -- you need fast reconnects on mobile (connection migration, 0-RTT) or high-throughput with independent streams
-- **TCP** -- you're embedding `clasp-router` in your own server binary for LAN use
-- **UDP** -- you need sub-millisecond latency and can tolerate occasional message loss (sensors, real-time control)
-- **Serial** -- you have a microcontroller or hardware device connected over USB/UART
-- **BLE** -- you have battery-powered wireless devices (wearables, sensors, controllers)
-- **WebRTC** -- you want direct browser-to-browser communication without routing through a server
+- **QUIC**: you need fast reconnects on mobile (connection migration, 0-RTT) or high-throughput with independent streams
+- **TCP**: you're embedding `clasp-router` in your own server binary for LAN use
+- **UDP**: you need sub-millisecond latency and can tolerate occasional message loss (sensors, real-time control)
+- **Serial**: you have a microcontroller or hardware device connected over USB/UART
+- **BLE**: you have battery-powered wireless devices (wearables, sensors, controllers)
+- **WebRTC**: you want direct browser-to-browser communication without routing through a server

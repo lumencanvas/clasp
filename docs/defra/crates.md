@@ -39,9 +39,9 @@ clasp-identity (standalone, no DefraDB dependency)
 
 **Purpose**: Implements the `Journal` trait against DefraDB's HTTP/GraphQL API.
 
-**Key type**: `DefraJournal` -- drop-in replacement for `SqliteJournal` or `MemoryJournal`.
+**Key type**: `DefraJournal`, a drop-in replacement for `SqliteJournal` or `MemoryJournal`.
 
-**Also exports**: `DefraClient` -- the shared HTTP client used by all other DefraDB crates.
+**Also exports**: `DefraClient`, the shared HTTP client used by all other DefraDB crates.
 
 ```rust
 use clasp_journal_defra::DefraJournal;

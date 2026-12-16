@@ -227,7 +227,7 @@ client.bundle([
     {'emit': ['/cues/scene-change', {'scene': 'Act 2'}]}
 ])
 
-# Scheduled bundle -- execute at a specific server time
+# Scheduled bundle: execute at a specific server time
 two_seconds = client.time() + 2_000_000  # microseconds
 client.bundle([
     {'set': ['/lights/1/brightness', 1.0]},
@@ -405,9 +405,9 @@ Working examples in `examples/python/`:
 
 ## Next Steps
 
-- [Core Concepts](../concepts/architecture.md) -- understand signals, state, and the router model
-- [Protocol Bridges](../protocols/README.md) -- connect CLASP to OSC, MIDI, MQTT, and more
-- [Auth](../auth/README.md) -- CPSK tokens and capability delegation
-- [P2P & WebRTC](../core/p2p.md) -- direct peer-to-peer connections
-- [JavaScript SDK](javascript.md) -- build CLASP clients with JavaScript
-- [Rust SDK](rust.md) -- build CLASP clients with Rust
+- [Core Concepts](../concepts/architecture.md): understand signals, state, and the router model
+- [Protocol Bridges](../protocols/README.md): connect CLASP to OSC, MIDI, MQTT, and more
+- [Auth](../auth/README.md): CPSK tokens and capability delegation
+- [P2P & WebRTC](../core/p2p.md): direct peer-to-peer connections
+- [JavaScript SDK](javascript.md): build CLASP clients with JavaScript
+- [Rust SDK](rust.md): build CLASP clients with Rust

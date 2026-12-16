@@ -1,6 +1,6 @@
 ---
 title: Relay Server
-description: The CLASP relay -- production server with auth, persistence, and federation
+description: The CLASP relay, production server with auth, persistence, and federation
 order: 3
 ---
 

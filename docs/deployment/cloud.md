@@ -10,7 +10,7 @@ This guide walks through deploying a CLASP relay to DigitalOcean. The approach a
 
 ## DigitalOcean Droplet
 
-A single droplet is sufficient for most CLASP deployments. The relay is lightweight -- a 1GB RAM droplet handles hundreds of concurrent sessions.
+A single droplet is sufficient for most CLASP deployments. The relay is lightweight: a 1GB RAM droplet handles hundreds of concurrent sessions.
 
 ### 1. Create the Droplet
 
@@ -166,7 +166,7 @@ ufw deny 7350/tcp
 ufw enable
 ```
 
-Clients connect via `wss://relay.yourdomain.com` -- Caddy handles TLS and proxies to the relay.
+Clients connect via `wss://relay.yourdomain.com`: Caddy handles TLS and proxies to the relay.
 
 ## DigitalOcean App Platform
 
@@ -195,5 +195,5 @@ The relay runs on any host with Docker or a Rust toolchain. Key requirements for
 
 ## Next Steps
 
-- [Production Checklist](production-checklist.md) -- verify your cloud deployment
-- [TLS setup](../auth/tls.md) -- detailed TLS configuration
+- [Production Checklist](production-checklist.md): verify your cloud deployment
+- [TLS setup](../auth/tls.md): detailed TLS configuration

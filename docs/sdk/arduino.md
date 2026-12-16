@@ -6,7 +6,7 @@ order: 5
 
 # Arduino SDK
 
-The CLASP Arduino library connects microcontrollers to a CLASP router over TCP. It works with any board that provides an Arduino `Client` interface -- ESP32, ESP8266, Ethernet shields, and more.
+The CLASP Arduino library connects microcontrollers to a CLASP router over TCP. It works with any board that provides an Arduino `Client` interface: ESP32, ESP8266, Ethernet shields, and more.
 
 ## Installation
 
@@ -86,7 +86,7 @@ void loop() {
 ClaspClient(Client& client);
 ```
 
-Accepts any Arduino `Client` -- `WiFiClient`, `EthernetClient`, `WiFiClientSecure`, etc.
+Accepts any Arduino `Client`: `WiFiClient`, `EthernetClient`, `WiFiClientSecure`, etc.
 
 #### Connection
 
@@ -195,12 +195,12 @@ Typical total: **~800 bytes RAM** with default settings.
 
 ## Limitations
 
-- **TCP only** -- no WebSocket or QUIC on Arduino (raw TCP is a valid CLASP transport)
-- **No E2E encryption** -- constrained devices lack the crypto primitives; use network-level security (TLS via `WiFiClientSecure`) or keep on a trusted LAN
-- **No auth tokens** -- CPSK tokens require Ed25519 which is too heavy for most MCUs
-- **Fixed buffers** -- messages larger than `CLASP_MAX_PACKET_SIZE` are dropped
-- **No JSON values** -- only scalar types (float, int, string, bool, null, bytes)
-- **Single connection** -- one router connection per `ClaspClient` instance
+- **TCP only**: no WebSocket or QUIC on Arduino (raw TCP is a valid CLASP transport)
+- **No E2E encryption**: constrained devices lack the crypto primitives; use network-level security (TLS via `WiFiClientSecure`) or keep on a trusted LAN
+- **No auth tokens**: CPSK tokens require Ed25519 which is too heavy for most MCUs
+- **Fixed buffers**: messages larger than `CLASP_MAX_PACKET_SIZE` are dropped
+- **No JSON values**: only scalar types (float, int, string, bool, null, bytes)
+- **Single connection**: one router connection per `ClaspClient` instance
 
 ## Platform Compatibility
 
@@ -209,9 +209,9 @@ The library works with any board that provides an Arduino `Client` interface (th
 | Board | Network | Notes |
 |-------|---------|-------|
 | ESP32 | WiFi, Ethernet | Most common target. `WiFiClient` or `EthernetClient`. |
-| ESP8266 | WiFi | `WiFiClient`. Limited RAM -- consider reducing `CLASP_MAX_PACKET_SIZE`. |
-| Arduino Uno + Ethernet Shield | Ethernet | 2 KB RAM -- set `CLASP_MAX_PACKET_SIZE` to 128 and `CLASP_MAX_SUBSCRIPTIONS` to 2. |
-| Arduino Mega + Ethernet Shield | Ethernet | 8 KB RAM -- default settings work. |
+| ESP8266 | WiFi | `WiFiClient`. Limited RAM: consider reducing `CLASP_MAX_PACKET_SIZE`. |
+| Arduino Uno + Ethernet Shield | Ethernet | 2 KB RAM: set `CLASP_MAX_PACKET_SIZE` to 128 and `CLASP_MAX_SUBSCRIPTIONS` to 2. |
+| Arduino Mega + Ethernet Shield | Ethernet | 8 KB RAM: default settings work. |
 | Teensy 4.x | Ethernet (built-in on 4.1) | Fast, plenty of RAM. |
 | RP2040 (Pico W) | WiFi | Via the Arduino-Pico core's `WiFiClient`. |
 | STM32 + W5500 | Ethernet | Via the STM32Ethernet library. |
@@ -220,6 +220,6 @@ Any board not listed above should work as long as it has a `Client`-compatible T
 
 ## Next Steps
 
-- [JavaScript SDK](javascript.md) -- build CLASP clients in JS/TS
-- [Easy Client SDK](easy-client.md) -- high-level SDK for JS/TS
-- [Core Concepts](../concepts/architecture.md) -- CLASP architecture and signal types
+- [JavaScript SDK](javascript.md): build CLASP clients in JS/TS
+- [Easy Client SDK](easy-client.md): high-level SDK for JS/TS
+- [Core Concepts](../concepts/architecture.md): CLASP architecture and signal types

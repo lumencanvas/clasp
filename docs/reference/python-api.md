@@ -221,6 +221,6 @@ Returned by `query_signals()` and `get_signals()`:
 
 ## Next Steps
 
-- [Python SDK guide](../sdk/python.md) -- usage patterns and getting started
-- [JavaScript API](js-api.md) -- JavaScript/TypeScript client reference
-- [Rust Crates](rust-crates.md) -- Rust crate reference
+- [Python SDK guide](../sdk/python.md): usage patterns and getting started
+- [JavaScript API](js-api.md): JavaScript/TypeScript client reference
+- [Rust Crates](rust-crates.md): Rust crate reference

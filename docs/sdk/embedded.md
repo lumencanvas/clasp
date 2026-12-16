@@ -154,7 +154,7 @@ router.on("/sensors/*", |address, value| {
     }
 });
 
-// Route a local set operation -- fires matching handlers
+// Route a local set operation: fires matching handlers
 router.set("/sensors/temperature", ValueType::F32, &25.5f32.to_be_bytes());
 ```
 
@@ -229,7 +229,7 @@ fn main() -> ! {
 
 ## Next Steps
 
-- [Rust SDK](rust.md) -- full-featured async client for `std` environments
-- [Core Concepts](../concepts/architecture.md) -- understand signals, state, and the router model
-- [Protocol Bridges](../protocols/README.md) -- connect CLASP to OSC, MIDI, MQTT, and more
-- [Deployment](../deployment/relay.md) -- run CLASP in production
+- [Rust SDK](rust.md): full-featured async client for `std` environments
+- [Core Concepts](../concepts/architecture.md): understand signals, state, and the router model
+- [Protocol Bridges](../protocols/README.md): connect CLASP to OSC, MIDI, MQTT, and more
+- [Deployment](../deployment/relay.md): run CLASP in production

@@ -1,6 +1,6 @@
 ---
 title: E2E Encryption
-description: End-to-end encryption for CLASP signals — router-transparent, no server trust required
+description: End-to-end encryption for CLASP signals, router-transparent, no server trust required
 order: 6
 ---
 

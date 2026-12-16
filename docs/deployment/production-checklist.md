@@ -6,7 +6,7 @@ order: 6
 
 # Production Checklist
 
-Before going to production, verify each item on this checklist. Not everything is required -- pick what applies to your use case. Items marked "Optional" are for specific feature sets.
+Before going to production, verify each item on this checklist. Not everything is required: pick what applies to your use case. Items marked "Optional" are for specific feature sets.
 
 ## TLS
 
@@ -61,7 +61,7 @@ Before going to production, verify each item on this checklist. Not everything i
 
 ## Networking
 
-- [ ] Relay ports (7330, 7350) not exposed directly -- traffic goes through reverse proxy
+- [ ] Relay ports (7330, 7350) not exposed directly: traffic goes through reverse proxy
 - [ ] Firewall configured: allow 80/443, block direct relay ports
 - [ ] DNS records point to the server or load balancer
 - [ ] WebSocket upgrade headers forwarded by reverse proxy / load balancer

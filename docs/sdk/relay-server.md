@@ -73,7 +73,7 @@ See [Relay CLI Reference](../reference/relay-cli.md) for all configuration optio
 
 ### Inline App Config
 
-Pass app config as an object -- it gets written to a temp file automatically:
+Pass app config as an object: it gets written to a temp file automatically:
 
 ```typescript
 const relay = await createRelay({
@@ -137,10 +137,10 @@ createRelay(config, {
 
 The binary is located automatically in this order:
 
-1. `options.binary` -- explicit path passed to `createRelay()`
-2. `CLASP_RELAY_BIN` -- environment variable
-3. Platform npm package -- `@clasp-to/relay-darwin-arm64`, etc.
-4. PATH lookup -- `which clasp-relay`
+1. `options.binary`: explicit path passed to `createRelay()`
+2. `CLASP_RELAY_BIN`: environment variable
+3. Platform npm package: `@clasp-to/relay-darwin-arm64`, etc.
+4. PATH lookup: `which clasp-relay`
 
 You can also use `resolveBinary()` directly:
 
@@ -228,7 +228,7 @@ console.log(eu.url)  // ws://localhost:7331
 
 ## Next Steps
 
-- [JavaScript SDK](javascript.md) -- client-side API
-- [Relay CLI Reference](../reference/relay-cli.md) -- all relay configuration options
-- [Deployment](../deployment/README.md) -- production deployment guides
-- [Auth & Security](../auth/README.md) -- authentication and E2E encryption
+- [JavaScript SDK](javascript.md): client-side API
+- [Relay CLI Reference](../reference/relay-cli.md): all relay configuration options
+- [Deployment](../deployment/README.md): production deployment guides
+- [Auth & Security](../auth/README.md): authentication and E2E encryption

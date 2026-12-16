@@ -144,5 +144,5 @@ services:
 
 ## Next Steps
 
-- [Auth Overview](../auth/README.md) -- token types and security modes
-- [CPSK Tokens](cpsk.md) -- combine TLS with token authentication
+- [Auth Overview](../auth/README.md): token types and security modes
+- [CPSK Tokens](cpsk.md): combine TLS with token authentication
