@@ -55,6 +55,31 @@ fn test_locking() {
     assert!(result.is_ok());
 }
 
+/// Only the holder releases a lock: another session's SET with `unlock`
+/// is refused like any other write to the locked param.
+#[test]
+fn an_unlock_from_another_session_is_refused() {
+    let mut state = ParamState::new(Value::Int(0), "holder".to_string());
+    state
+        .try_update(Value::Int(1), "holder", None, true, false, None)
+        .unwrap();
+    let result = state.try_update(Value::Int(2), "other", None, false, true, None);
+    assert!(
+        matches!(result, Err(UpdateError::LockHeld { .. })),
+        "{result:?}"
+    );
+    assert_eq!(state.value, Value::Int(1));
+    assert_eq!(state.lock_holder.as_deref(), Some("holder"));
+
+    state
+        .try_update(Value::Int(3), "holder", None, false, true, None)
+        .unwrap();
+    assert_eq!(state.lock_holder, None);
+    state
+        .try_update(Value::Int(4), "other", None, false, false, None)
+        .unwrap();
+}
+
 #[test]
 fn test_max_strategy() {
     let mut state = ParamState::new(Value::Float(0.5), "session1".to_string())

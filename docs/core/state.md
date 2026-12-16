@@ -106,7 +106,7 @@ client.set('/lights/room1/brightness', 0.8, { revision: 5 });
 
 ## Locks
 
-Locks provide exclusive write access to a param. When a lock is held, only the lock holder can update the value. Other writers receive a `LockHeld` error (ERROR 401), which does not say which session holds the lock.
+Locks provide exclusive write access to a param. When a lock is held, only the lock holder can update the value or release the lock. Other writers, with `unlock` or without, receive a `LockHeld` error (ERROR 401), which does not say which session holds the lock.
 
 ```javascript
 // Acquire lock

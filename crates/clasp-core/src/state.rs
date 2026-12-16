@@ -312,9 +312,10 @@ impl ParamState {
             }
         }
 
-        // Check lock
+        // Only the holder writes a locked param, and only the holder's
+        // `release_lock` releases it.
         if let Some(ref holder) = self.lock_holder {
-            if holder != writer && !release_lock {
+            if holder != writer {
                 return Err(UpdateError::LockHeld {
                     holder: holder.clone(),
                 });

@@ -13,6 +13,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Read scopes and the app config's visibility and redaction rules now apply to every frame a session is sent: live SET and PUBLISH, bundles, gestures, rule actions, MQTT and OSC, other pods, LOGGED, REPLAY, QUERY, federation. They applied only to snapshots and GET.
 - The snapshot after WELCOME holds only what the token may read.
 - GET needs a `read` or `admin` scope; `write` no longer allows it.
+- A SET with `unlock` from a session that does not hold the param's lock is refused with ERROR 401. Before, it skipped the lock check, so any client could overwrite a locked param.
 - A subscription or REPLAY pattern must fall inside a read scope as a pattern (`read:/a/*` no longer covers `/a/**` or `/a/x**`). Capability token delegation follows the same rule.
 - REPLAY returns only entries the pattern matches and the session may read (the SQLite and DefraDB journals over-matched).
 - ANNOUNCE needs write access to the announced address; QUERY returns only readable definitions; the signal registry's size limit is enforced.
