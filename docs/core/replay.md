@@ -116,7 +116,7 @@ ERROR 503 is not specific to replay. The relay also sends it as a notice when me
 ## Limits
 
 - A client that reconnects is a new session, so its replay can include events it published itself before the disconnect.
-- In a cluster every relay reads every logged event from the stream, whatever its clients subscribe to, and a logged event reaches subscribers after a JetStream round trip (low milliseconds), also on the relay it was published on. Addresses that are not logged keep the direct path.
+- In a cluster a logged event reaches subscribers after a JetStream round trip (low milliseconds), also on the relay it was published on. Addresses that are not logged keep the direct path. Each relay reads only the namespaces (first address segments) its clients subscribe to; the first SUBSCRIBE on a relay in a namespace it does not read yet waits a few milliseconds for it (see [Event replay](../deployment/cluster.md#event-replay)).
 - JavaScript cursors are numbers. Sequences stay well below 2^53.
 
 ## On the wire

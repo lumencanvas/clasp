@@ -133,6 +133,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - MQTT connections are held to `--max-subscriptions`; state-sync answers run at most 2 at a time per pod; each NATS subscription buffers 4096 messages.
 - A slow client logs one warning per notification window instead of one per dropped message.
 - The relay's HTTP connections are closed at a deadline.
+- In a cluster with `--replay-pattern`, each pod reads from the event log only the namespaces its subscriptions can match, so with namespace affinity at the load balancer (cluster guide) a pod reads its share of the logged events. `clasp-bus` adds `JetStreamLog::live_on` and `end_live`.
 
 ### Dependencies and build
 

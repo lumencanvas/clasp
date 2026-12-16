@@ -88,12 +88,6 @@ pub(crate) async fn handle_subscribe(
             // can match any, so none can overtake its replay.
             let resume = match (ctx.event_log, subscription.options.resume) {
                 (Some(log), Some(cursor)) => {
-                    // u64::MAX asks to start from the present.
-                    let cursor = if cursor == u64::MAX {
-                        log.last_seq()
-                    } else {
-                        cursor
-                    };
                     let mut state = session.resume_state();
                     state.subscriptions.retain(|s| s.id != sub.id);
                     state.subscriptions.push(subscription.clone());
@@ -112,6 +106,8 @@ pub(crate) async fn handle_subscribe(
             };
 
             let limited = crate::throttle::Limit::of(&subscription.options).is_some();
+            #[cfg(feature = "nats")]
+            let pattern = subscription.pattern.clone();
             ctx.subscriptions.add(subscription);
             session.add_subscription(sub.id);
             if limited || session.throttle.is_active() {
@@ -123,12 +119,31 @@ pub(crate) async fn handle_subscribe(
             metrics::gauge!("clasp_subscriptions_active").increment(1.0);
             debug!("Session {} subscribed to {}", session.id, sub.pattern);
 
+            #[cfg(feature = "nats")]
+            if !log_reads(&pattern, ctx).await && resume.is_some() {
+                // Its replay would end where this pod's consumer does not
+                // read yet, so events in between would be missed silently.
+                session.resume_state().pending = None;
+                crate::delivery::disconnect_to_resume(
+                    session,
+                    "the event log is not read for this subscription yet",
+                );
+                return Some(MessageResult::None);
+            }
+
             let snapshot = ctx.state.snapshot(&sub.pattern);
             ctx.deliverer
                 .send_live_snapshot(session, snapshot.params, false)
                 .await;
 
             if let Some((log, cursor, subscription)) = resume {
+                // u64::MAX asks to start from the present, which is known
+                // only now that the consumer reads the subscription.
+                let cursor = if cursor == u64::MAX {
+                    log.last_seq()
+                } else {
+                    cursor
+                };
                 catch_up(&log, cursor, &subscription, session, ctx).await;
             }
         }
@@ -145,6 +160,23 @@ pub(crate) async fn handle_subscribe(
     }
 
     Some(MessageResult::None)
+}
+
+/// Whether this pod's consumer of a shared event log reads what `pattern`
+/// can match, waiting for a restart that makes it read it. Does not wait
+/// while the bus is down. True without a shared log.
+#[cfg(feature = "nats")]
+async fn log_reads(pattern: &clasp_core::address::Pattern, ctx: &HandlerContext<'_>) -> bool {
+    let Some(shared) = ctx.event_log.as_ref().and_then(|log| log.as_shared()) else {
+        return true;
+    };
+    let bus = ctx.bus_interest;
+    let wait = if !bus.is_active() || bus.connected() {
+        crate::event_log::COVER_WAIT
+    } else {
+        std::time::Duration::ZERO
+    };
+    shared.covered(pattern, wait).await
 }
 
 /// Send a resumable subscription what it missed, then let it go live.

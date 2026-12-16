@@ -10,103 +10,14 @@
 
 #![cfg(feature = "nats")]
 
-use clasp_bus::{async_nats, JetStreamLog, JetStreamLogConfig, NatsSignalBus};
-use clasp_client::Clasp;
+#[path = "support/shared_log.rs"]
+mod shared_log;
+
+use clasp_bus::{async_nats, JetStreamLog, JetStreamLogConfig};
 use clasp_core::Value;
-use clasp_router::{EventLog, Router, RouterConfig};
-use clasp_test_utils::{wait_for, TestRouter, ValueCollector};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use clasp_test_utils::ValueCollector;
+use shared_log::{delete_stream, log_config, logged, nats_url, until, Pod, WAIT};
 use std::time::Duration;
-
-const WAIT: Duration = Duration::from_secs(10);
-
-fn nats_url() -> String {
-    std::env::var("TEST_NATS_URL").unwrap_or_else(|_| "nats://localhost:4222".to_string())
-}
-
-/// A stream and subject root of its own per test.
-fn log_config() -> JetStreamLogConfig {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let tag = format!(
-        "{}_{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::SeqCst)
-    );
-    JetStreamLogConfig {
-        stream: format!("CLASP_ROUTER_TEST_{tag}"),
-        subject_root: format!("clasp-log-router-test-{tag}"),
-        memory: true,
-        ..Default::default()
-    }
-}
-
-struct Pod {
-    log: Arc<EventLog>,
-    server: TestRouter,
-}
-
-impl Pod {
-    async fn start(name: &str, config: &JetStreamLogConfig) -> Self {
-        Self::start_logging(name, config, "/chat/**").await
-    }
-
-    /// A pod that logs `pattern`. The signal bus is shared by every test,
-    /// so a test whose events travel over it uses a prefix of its own.
-    ///
-    /// The pod id gets the test's stream name as a suffix. Every pod on the
-    /// bus hears every other pod's state requests, and a receiver drops
-    /// duplicates by (pod id, sequence), so two tests' `pod-b`s on one
-    /// server would pass as one pod and lose each other's signals. Real pod
-    /// ids are unique per process.
-    async fn start_logging(name: &str, config: &JetStreamLogConfig, pattern: &str) -> Self {
-        let url = nats_url();
-        let name = format!("{name}-{}", config.stream);
-        let name = name.as_str();
-        let (bus, inbound) = NatsSignalBus::connect(&url, name).await.expect("NATS bus");
-        let client = async_nats::connect(&url).await.expect("NATS");
-        let log = JetStreamLog::open(client, config.clone())
-            .await
-            .expect("event log stream");
-        let event_log = Arc::new(EventLog::shared(&[pattern.to_string()], Arc::new(log)).unwrap());
-        let router = Arc::new(
-            Router::new(RouterConfig {
-                rate_limit_burst: 0,
-                rate_limiting_enabled: false,
-                ..Default::default()
-            })
-            .with_pod_id(name)
-            .with_signal_bus(Arc::new(bus), inbound)
-            .with_event_log(Arc::clone(&event_log)),
-        );
-        let server = TestRouter::start_with_shared_router(router).await;
-        Self {
-            log: event_log,
-            server,
-        }
-    }
-
-    async fn client(&self) -> Clasp {
-        self.server.connect_client().await.expect("client")
-    }
-
-    /// The newest event this pod has delivered.
-    fn last_seq(&self) -> u64 {
-        self.log.last_seq()
-    }
-}
-
-async fn delete_stream(config: &JetStreamLogConfig) {
-    let client = async_nats::connect(nats_url()).await.unwrap();
-    let _ = async_nats::jetstream::new(client)
-        .delete_stream(&config.stream)
-        .await;
-}
-
-async fn until(check: impl Fn() -> bool) -> bool {
-    let check = &check;
-    wait_for(|| async move { check() }, Duration::from_millis(10), WAIT).await
-}
 
 fn addresses(collector: &ValueCollector) -> Vec<String> {
     collector.values().into_iter().map(|(a, _)| a).collect()
@@ -140,10 +51,7 @@ async fn a_subscriber_resumes_on_another_pod() {
     writer.emit("/chat/2", Value::Int(2)).await.unwrap();
     writer.emit("/lights/1", Value::Int(0)).await.unwrap();
     writer.emit("/chat/3", Value::Int(3)).await.unwrap();
-    assert!(
-        until(|| b.last_seq() == cursor + 2).await,
-        "two more logged"
-    );
+    assert!(logged(&config, cursor + 2).await, "two more logged");
 
     for pod in [&b, &a] {
         let back = pod.client().await;
@@ -293,7 +201,7 @@ async fn an_expired_cursor_is_reported_on_another_pod() {
     let start = a.last_seq();
     writer.emit("/chat/1", Value::Int(1)).await.unwrap();
     writer.emit("/chat/2", Value::Int(2)).await.unwrap();
-    assert!(until(|| a.last_seq() == start + 2).await);
+    assert!(logged(&config, start + 2).await);
     // Wait for the stream to age both out.
     let mut evicted = false;
     for _ in 0..100 {
@@ -305,7 +213,7 @@ async fn an_expired_cursor_is_reported_on_another_pod() {
     }
     assert!(evicted, "the stream drops events older than max_age");
     writer.emit("/chat/3", Value::Int(3)).await.unwrap();
-    assert!(until(|| b.last_seq() == start + 3).await);
+    assert!(logged(&config, start + 3).await);
 
     let reader = b.client().await;
     let got = ValueCollector::new();

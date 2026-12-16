@@ -12,6 +12,9 @@ use std::collections::{HashMap, HashSet};
 use crate::SessionId;
 
 mod matching;
+mod namespaces;
+#[cfg(feature = "nats")]
+pub(crate) use namespaces::NamespaceSet;
 
 /// A subscription entry
 #[derive(Debug, Clone)]
@@ -213,6 +216,8 @@ struct TrieInner {
     /// Subscription ids by session, so a session's removal visits only its
     /// own subscriptions.
     by_session: HashMap<SessionId, HashSet<u32>>,
+    /// The namespaces the subscriptions can match.
+    namespaces: namespaces::HeldNamespaces,
 }
 
 impl TrieInner {
@@ -233,6 +238,7 @@ impl TrieInner {
             .map(String::as_str)
             .collect();
         self.root.remove(&segments, session_id, id);
+        self.namespaces.release(&sub.pattern);
         Some(sub)
     }
 }
@@ -240,6 +246,8 @@ impl TrieInner {
 /// Manages all subscriptions using a segment-level trie.
 pub struct SubscriptionManager {
     inner: RwLock<TrieInner>,
+    /// Notified when a subscription needs a namespace no other one did.
+    namespace_taken: tokio::sync::Notify,
 }
 
 impl SubscriptionManager {
@@ -249,7 +257,9 @@ impl SubscriptionManager {
                 root: TrieNode::default(),
                 subscriptions: HashMap::new(),
                 by_session: HashMap::new(),
+                namespaces: Default::default(),
             }),
+            namespace_taken: tokio::sync::Notify::new(),
         }
     }
 
@@ -290,10 +300,26 @@ impl SubscriptionManager {
             .entry(sub.session_id.clone())
             .or_default()
             .insert(sub.id);
+        if inner.namespaces.hold(&sub.pattern) {
+            self.namespace_taken.notify_one();
+        }
         inner
             .subscriptions
             .insert((sub.session_id.clone(), sub.id), sub);
         displaced
+    }
+
+    /// The namespaces some subscription here can match, read under the
+    /// same lock that adds a subscription.
+    #[cfg(feature = "nats")]
+    pub(crate) fn namespaces(&self) -> NamespaceSet {
+        self.inner.read().namespaces.set()
+    }
+
+    /// Notified when a subscription needs a namespace no other one did.
+    #[cfg(feature = "nats")]
+    pub(crate) fn namespace_taken(&self) -> &tokio::sync::Notify {
+        &self.namespace_taken
     }
 
     /// Remove a subscription

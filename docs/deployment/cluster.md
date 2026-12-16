@@ -154,6 +154,7 @@ clasp-relay --nats-url nats://nats.internal:4222 \
 - The first pod creates the stream; later pods update it to their flags, so keep the flags the same on every pod. `--replay-replicas` above 1 needs a NATS cluster with at least that many servers.
 - If you rename the stream with `--replay-stream`, change the stream name in the JetStream API permissions of the NATS config too.
 - A logged event goes through the stream only, not over the signal bus, so it reaches subscribers on every pod, including the one it was published on, after a JetStream round trip. If the stream cannot store it the publisher gets ERROR 503 and nobody receives it.
+- Each pod reads from the stream only the namespaces (first address segments) its subscriptions can match, up to 128 of them, and reads everything past that or for a pattern whose first segment is a wildcard. With [namespace affinity](#namespace-affinity) a pod reads its share of the events, not all of them. The first SUBSCRIBE on a pod in a namespace it does not read yet waits for the pod to start reading it, a few milliseconds; a subscription made through the MQTT or OSC adapter or by a federation peer does not wait, and can miss the events of those milliseconds.
 - If a pod cannot read the stream, its resumable subscribers are disconnected with ERROR 503 and resume elsewhere.
 - Payloads are kept on the NATS server for `--replay-max-age`.
 
@@ -163,7 +164,7 @@ WebSocket connections are long-lived, so the load balancer only spreads new conn
 
 ### Namespace affinity
 
-Optional, for performance only. When the clients that share a namespace are on one pod, a write reaches its readers on that pod without crossing NATS, and fewer pods hold each subject. The relay ignores the path and query of the URL a client connects to, so put the namespace in the query and have the load balancer hash on it with consistent hashing:
+Optional, for performance only. When the clients that share a namespace are on one pod, a write reaches its readers on that pod without crossing NATS, fewer pods hold each subject, and fewer pods read that namespace's logged events ([Event replay](#event-replay)). The relay ignores the path and query of the URL a client connects to, so put the namespace in the query and have the load balancer hash on it with consistent hashing:
 
 ```nginx
 upstream clasp {

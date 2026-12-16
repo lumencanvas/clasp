@@ -248,62 +248,23 @@ impl Router {
     }
 
     /// Start the task that delivers what this pod's consumer reads from the
-    /// shared event log to the pod's subscribers. If the consumer fails it is
-    /// opened again after the last event delivered, so none is skipped.
+    /// shared event log to the pod's subscribers (see
+    /// [`crate::event_log::consume`]).
     #[cfg(feature = "nats")]
     pub(super) fn start_event_log_task(&self) {
-        use futures::StreamExt;
-
         let Some(log) = self.event_log.clone() else {
             return;
         };
         let deliverer = self.deliverer();
+        let subscriptions = Arc::clone(&self.subscriptions);
         let alive = BackgroundTaskGuard::new(&self.background);
         let mut shutdown_rx = self.shutdown.subscribe();
 
         tokio::spawn(async move {
             let _alive = alive;
-            let Some(shared) = log.as_shared() else {
-                return;
-            };
-            loop {
-                // Where the stream was when the router was first served, if
-                // no serve path noted it yet, so the consumer starts there
-                // and not at the first event. Does nothing once noted.
-                let opened = tokio::select! {
-                    biased;
-                    _ = shutdown_rx.changed() => return,
-                    opened = async {
-                        shared.open().await?;
-                        shared.live().await
-                    } => opened,
-                };
-                match opened {
-                    Ok(stream) => {
-                        let mut stream = std::pin::pin!(stream);
-                        loop {
-                            let entry = tokio::select! {
-                                biased;
-                                _ = shutdown_rx.changed() => return,
-                                entry = stream.next() => entry,
-                            };
-                            match entry {
-                                Some(Ok(entry)) => deliverer.deliver_shared(shared, &entry),
-                                Some(Err(e)) => {
-                                    warn!("Event log consumer error: {}", e);
-                                    break;
-                                }
-                                None => break,
-                            }
-                        }
-                    }
-                    Err(e) => error!("Could not open the event log consumer: {}", e),
-                }
-                tokio::select! {
-                    biased;
-                    _ = shutdown_rx.changed() => return,
-                    _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-                }
+            if let Some(shared) = log.as_shared() {
+                crate::event_log::consume(shared, &subscriptions, &deliverer, &mut shutdown_rx)
+                    .await;
             }
         });
     }

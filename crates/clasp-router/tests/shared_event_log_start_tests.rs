@@ -12,9 +12,10 @@
 
 use clasp_bus::async_nats::{self, jetstream, jetstream::consumer::DeliverPolicy};
 use clasp_bus::{JetStreamLog, JetStreamLogConfig, NatsSignalBus};
+use clasp_client::Clasp;
 use clasp_core::{codec, Address, Message, PublishMessage, SignalType, Value};
 use clasp_router::{EventLog, MultiProtocolConfig, Router, RouterConfig};
-use clasp_test_utils::{find_available_port, wait_for};
+use clasp_test_utils::{find_available_port, wait_for, ValueCollector};
 use futures::StreamExt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,9 +58,10 @@ async fn consumer_starts(js: &jetstream::Context, stream: &str) -> Vec<u64> {
 }
 
 /// A pod served with `serve_all` delivers only what is logged after it
-/// starts: its consumer begins after the events already in the stream, not
-/// at the first one. (Its WebSocket serve used to note the stream's end on
-/// a task of its own, after the consumer had already started at 1.)
+/// starts: its consumer, made when a subscription first needs it, begins
+/// after the events already in the stream, not at the first one. (Its
+/// WebSocket serve used to note the stream's end on a task of its own,
+/// after the consumer had already started at 1.)
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires a NATS server with JetStream; set TEST_NATS_URL"]
 async fn serve_all_starts_the_consumer_after_the_events_already_logged() {
@@ -96,9 +98,10 @@ async fn serve_all_starts_the_consumer_after_the_events_already_logged() {
             .with_event_log(event_log),
     );
     // The other fields only exist with their transport features enabled.
+    let addr = format!("127.0.0.1:{}", find_available_port().await);
     #[allow(clippy::needless_update)]
     let serve = MultiProtocolConfig {
-        websocket_addr: Some(format!("127.0.0.1:{}", find_available_port().await)),
+        websocket_addr: Some(addr.clone()),
         ..Default::default()
     };
     let serving = {
@@ -107,6 +110,26 @@ async fn serve_all_starts_the_consumer_after_the_events_already_logged() {
     };
 
     let js = jetstream::new(client);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        consumer_starts(&js, &config.stream).await.is_empty(),
+        "no consumer while no subscription needs one"
+    );
+    let url = format!("ws://{addr}");
+    let mut connected = None;
+    for _ in 0..50 {
+        if let Ok(client) = Clasp::connect_to(&url).await {
+            connected = Some(client);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let subscriber = connected.expect("client");
+    let got = ValueCollector::new();
+    subscriber
+        .subscribe("/chat/**", got.callback_ref())
+        .await
+        .unwrap();
     let made = wait_for(
         || async { !consumer_starts(&js, &config.stream).await.is_empty() },
         Duration::from_millis(20),
@@ -120,6 +143,9 @@ async fn serve_all_starts_the_consumer_after_the_events_already_logged() {
         "the consumer starts after the three events already logged"
     );
 
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(got.values().is_empty(), "none of the events logged before");
+    subscriber.close().await;
     router.stop();
     let _ = tokio::time::timeout(Duration::from_secs(2), serving).await;
     let _ = js.delete_stream(&config.stream).await;

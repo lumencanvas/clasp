@@ -25,19 +25,27 @@
 //!   pods of a cluster. A pod appends a logged event to the stream instead of
 //!   delivering it, and every pod delivers what its consumer reads from the
 //!   stream to its own subscribers, so all pods use the stream's order and
-//!   numbering, and a client can resume on any pod.
+//!   numbering, and a client can resume on any pod. A pod's consumer reads
+//!   only the namespaces its subscriptions can match (see `shared`).
 
 use bytes::Bytes;
 use clasp_core::{address::Pattern, codec, LoggedMessage, Message, PublishMessage, SignalType};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
-#[cfg(feature = "nats")]
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::subscription::Subscription;
 use crate::SessionId;
+
+#[cfg(feature = "nats")]
+mod consumer;
+#[cfg(feature = "nats")]
+mod shared;
+#[cfg(feature = "nats")]
+pub(crate) use consumer::consume;
+#[cfg(feature = "nats")]
+pub(crate) use shared::{SharedLog, COVER_WAIT};
 
 /// Which events are logged and how long they are kept.
 #[derive(Debug, Clone)]
@@ -191,14 +199,10 @@ impl EventLog {
         patterns: &[String],
         log: Arc<clasp_bus::JetStreamLog>,
     ) -> clasp_core::Result<Self> {
+        let patterns = compile(patterns)?;
         Ok(Self {
-            patterns: compile(patterns)?,
-            backend: Backend::Shared(SharedLog {
-                log,
-                live: Mutex::new(None),
-                next_id: AtomicU64::new(1),
-                instance: uuid::Uuid::new_v4().simple().to_string(),
-            }),
+            backend: Backend::Shared(SharedLog::new(log, &patterns)),
+            patterns,
         })
     }
 
@@ -214,7 +218,9 @@ impl EventLog {
     }
 
     /// The sequence of the newest event this router has delivered, or one
-    /// below the first sequence it will deliver if there is none yet.
+    /// below the first sequence it will deliver if there is none yet. A
+    /// shared log is read only for the namespaces this router's
+    /// subscriptions can match, so events in others do not move it.
     pub fn last_seq(&self) -> u64 {
         match &self.backend {
             Backend::Memory(memory) => memory.last_seq(),
@@ -321,129 +327,6 @@ impl MemoryLog {
             through,
             expired,
         }
-    }
-}
-
-/// The cluster backend: a JetStream stream every pod appends to and reads.
-#[cfg(feature = "nats")]
-pub(crate) struct SharedLog {
-    log: Arc<clasp_bus::JetStreamLog>,
-    /// The sequence of the newest event this router has delivered. Locked
-    /// while an event is delivered, so a catch-up that reads it knows every
-    /// later event goes through the session's hold. `None` until the router
-    /// is first served.
-    live: Mutex<Option<u64>>,
-    /// Message ids for appends, so the stream drops a retried one.
-    next_id: AtomicU64,
-    instance: String,
-}
-
-#[cfg(feature = "nats")]
-impl SharedLog {
-    fn last_seq(&self) -> u64 {
-        self.live.lock().unwrap_or(0)
-    }
-
-    /// Note where the stream is, the first time the router is served, so
-    /// the consumer starts there.
-    pub(crate) async fn open(&self) -> Result<(), String> {
-        if self.live.lock().is_some() {
-            return Ok(());
-        }
-        let bounds = self.log.bounds().await.map_err(|e| e.to_string())?;
-        self.live.lock().get_or_insert(bounds.last);
-        Ok(())
-    }
-
-    /// Append an event published on this router. It is delivered, here and
-    /// on every other pod, when the consumers read it back.
-    pub(crate) async fn append(
-        &self,
-        publish: &PublishMessage,
-        frame: Bytes,
-        author: &str,
-    ) -> Result<u64, String> {
-        let address = clasp_core::Address::parse(&publish.address).map_err(|e| e.to_string())?;
-        let subject = clasp_bus::publish_subject(self.log.subject_root(), &address);
-        let id = format!(
-            "{}:{}",
-            self.instance,
-            self.next_id.fetch_add(1, Ordering::Relaxed)
-        );
-        self.log
-            .append(&subject, frame, &id, author)
-            .await
-            .map_err(|e| e.to_string())
-    }
-
-    /// The stream of appended events after the last one delivered.
-    pub(crate) async fn live(
-        &self,
-    ) -> Result<impl futures::Stream<Item = clasp_bus::BusResult<clasp_bus::LogEntry>>, String>
-    {
-        self.log
-            .live(self.last_seq())
-            .await
-            .map_err(|e| e.to_string())
-    }
-
-    /// Deliver one event read from the stream through `deliver`, under the
-    /// live lock. An event at or below the last one delivered (a consumer
-    /// that was recreated) is skipped, as is one that does not decode.
-    pub(crate) fn deliver<R>(
-        &self,
-        entry: &clasp_bus::LogEntry,
-        deliver: impl FnOnce(&LoggedEvent, &PublishMessage) -> R,
-    ) -> Option<R> {
-        let (publish, event) = Self::decode(entry)?;
-        let mut live = self.live.lock();
-        if live.is_some_and(|l| entry.seq <= l) {
-            return None;
-        }
-        *live = Some(entry.seq);
-        Some(deliver(&event, &publish))
-    }
-
-    fn decode(entry: &clasp_bus::LogEntry) -> Option<(PublishMessage, LoggedEvent)> {
-        let Ok((Message::Publish(publish), _)) = codec::decode(&entry.payload) else {
-            return None;
-        };
-        let author = entry.author.as_deref().unwrap_or_default();
-        let event = LoggedEvent::new(entry.seq, &publish, author).ok()?;
-        Some((publish, event))
-    }
-
-    async fn read_after(
-        &self,
-        cursor: u64,
-        subscription: &Subscription,
-        reader: &SessionId,
-    ) -> Result<Replay, String> {
-        // Everything after this goes through the session's hold.
-        let through = self.last_seq();
-        let bounds = self.log.bounds().await.map_err(|e| e.to_string())?;
-        // A cursor beyond the stream means the stream was reset under it.
-        let reset = cursor > bounds.last;
-        let expired = reset || (cursor > 0 && cursor + 1 < bounds.first);
-        let after = if reset { 0 } else { cursor };
-        let interest =
-            clasp_bus::subscribe_interest(self.log.subject_root(), subscription.pattern.address());
-        let entries = self
-            .log
-            .read(after, through, &interest.subjects)
-            .await
-            .map_err(|e| e.to_string())?;
-        let events = entries
-            .iter()
-            .filter_map(|entry| Self::decode(entry).map(|(_, event)| event))
-            .filter(|e| &e.author != reader)
-            .filter(|e| subscription.matches(&e.address, Some(e.signal)))
-            .collect();
-        Ok(Replay {
-            events,
-            through,
-            expired,
-        })
     }
 }
 
