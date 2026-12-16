@@ -836,16 +836,8 @@ async fn handle_mqtt_packet(
             // Delivered to CLASP subscribers, not back to the MQTT sender.
             let sender = &mqtt_session.clasp_session_id;
             match deliverer.write_param(&set_msg, sender, Some(sender)) {
-                // To other pods, with its revision, as a CLASP SET.
                 Ok((_, frame)) => {
-                    if let (Some(bus), Some(bytes)) = (bus.filter(|bus| bus.is_active()), frame) {
-                        bus.publish(&clasp_address, bytes).await;
-                    }
-                    #[cfg(feature = "rules")]
-                    let (signal, value) = (clasp_core::SignalType::Param, &set_msg.value);
-                    #[cfg(feature = "rules")]
-                    deliverer
-                        .trigger_rules(&clasp_address, value, signal, sender, bus)
+                    crate::write_path::after_param_write(&set_msg, frame, sender, bus, deliverer)
                         .await;
                 }
                 Err(e) => warn!(

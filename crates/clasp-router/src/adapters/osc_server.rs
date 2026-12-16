@@ -471,22 +471,14 @@ impl OscServerAdapter {
         // Delivered to CLASP subscribers, not back to the OSC sender.
         let sender = &osc_session.clasp_session_id;
         if let Ok((_, frame)) = self.deliverer.write_param(&set_msg, sender, Some(sender)) {
-            // To other pods, with its revision, as a CLASP SET.
-            if let (Some(bus), Some(bytes)) =
-                (self.bus.as_ref().filter(|bus| bus.is_active()), frame)
-            {
-                bus.publish(&clasp_address, bytes).await;
-            }
-            #[cfg(feature = "rules")]
-            self.deliverer
-                .trigger_rules(
-                    &clasp_address,
-                    &set_msg.value,
-                    clasp_core::SignalType::Param,
-                    sender,
-                    self.bus.as_deref(),
-                )
-                .await;
+            crate::write_path::after_param_write(
+                &set_msg,
+                frame,
+                sender,
+                self.bus.as_deref(),
+                &self.deliverer,
+            )
+            .await;
         }
     }
 

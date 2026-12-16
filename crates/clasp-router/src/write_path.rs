@@ -4,13 +4,15 @@
 //! are held to the same application write rules ([`WriteValidator`](crate::WriteValidator))
 //! and pass the same signal transforms ([`SignalTransform`], LensVM). Before,
 //! the transforms ran only for a plain SET, and OSC skipped the write
-//! rules.
+//! rules. Once stored, each goes the same way too: see [`after_param_write`].
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use clasp_core::SetMessage;
 
+use crate::bus_interest::BusInterest;
+use crate::delivery::Deliverer;
 use crate::router::SignalTransform;
 #[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
 pub(crate) use hooks::WriteHooks;
@@ -56,6 +58,36 @@ mod hooks {
             super::transformed(self.transforms.as_ref(), set)
         }
     }
+}
+
+/// What follows an applied param write, whichever way it came in: other
+/// pods hear of it (`frame` is the stored SET, with its revision; there is
+/// none when the store kept the write to itself), and rules run. Skipped
+/// on the in-process default bus (not active), so a single node only runs
+/// the rules. The receiving pod applies it revision-aware and re-matches it
+/// against its own subscriptions.
+pub(crate) async fn after_param_write(
+    set: &SetMessage,
+    frame: Option<bytes::Bytes>,
+    writer: &str,
+    bus: Option<&BusInterest>,
+    deliverer: &Deliverer,
+) {
+    if let (Some(bus), Some(bytes)) = (bus.filter(|bus| bus.is_active()), frame) {
+        bus.publish(&set.address, bytes).await;
+    }
+    #[cfg(feature = "rules")]
+    deliverer
+        .trigger_rules(
+            &set.address,
+            &set.value,
+            clasp_core::SignalType::Param,
+            writer,
+            bus,
+        )
+        .await;
+    #[cfg(not(feature = "rules"))]
+    let _ = (writer, deliverer);
 }
 
 /// `set` with its value replaced by what `transforms` makes of it, or

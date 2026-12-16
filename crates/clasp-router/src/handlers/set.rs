@@ -41,34 +41,23 @@ pub(crate) async fn handle(
 }
 
 /// What follows an applied SET, on its own or in a BUNDLE: other pods hear
-/// of it, and rules run.
+/// of it, and rules run (see [`after_param_write`]).
+///
+/// [`after_param_write`]: crate::write_path::after_param_write
 pub(super) async fn applied(
     set: &clasp_core::SetMessage,
     frame: Option<bytes::Bytes>,
     session: &crate::session::Session,
     ctx: &HandlerContext<'_>,
 ) {
-    // Cross-pod propagation: forward the Param change (with its assigned
-    // revision) to other pods with interest. Skipped on the in-process
-    // default bus (is_active is false), so a single node is unaffected. The
-    // receiving pod applies it revision-aware and re-matches against its own
-    // local trie.
-    if let Some(bytes) = frame.filter(|_| ctx.bus_interest.is_active()) {
-        ctx.bus_interest.publish(&set.address, bytes).await;
-    }
-
-    #[cfg(feature = "rules")]
-    ctx.deliverer
-        .trigger_rules(
-            &set.address,
-            &set.value,
-            SignalType::Param,
-            &session.id,
-            Some(ctx.bus_interest),
-        )
-        .await;
-    #[cfg(not(feature = "rules"))]
-    let _ = session;
+    crate::write_path::after_param_write(
+        set,
+        frame,
+        &session.id,
+        Some(ctx.bus_interest),
+        ctx.deliverer,
+    )
+    .await;
 }
 
 /// The ERROR for a SET to `address` the store refused.
