@@ -295,6 +295,7 @@ Behavior changes to put in the release notes:
 - The outbound queue and bus health gauges (`clasp_outbound_queued_*`, `clasp_bus_*`) are sampled whatever the session timeout. The sampler started inside the idle session sweep, so with `--session-timeout 0` those gauges were never set.
 - Rust API: `Router::shared_state()` returns the `Arc<RouterState>` alone, and `MqttServerAdapter::new` and `OscServerAdapter::new` are crate-private. An embedder could build an adapter over the router's maps with no snapshot filter and so deliver around the visibility policy; adapters are served through `Router::serve_all`.
 - The relay reports a journal, registry or auth database it cannot open, and an `--app-config` it cannot read or parse, as a startup error with the path instead of a panic. `server::run` also installs the rustls provider itself, so a program embedding the relay with NATS over TLS no longer has to.
+- Security: a federation peer could write outside the namespaces it declared by putting the SET or PUBLISH in a BUNDLE. A write on its own was refused (403), but the BUNDLE handler checked only scopes and write rules. SET, PUBLISH and each write in a BUNDLE now go through one check (scope, declared namespaces, write rules), and a BUNDLE with a write outside the namespaces is rejected whole with a 403. On an authenticated relay the peer's write scopes still applied; in open mode nothing else stopped it.
 
 Also:
 

@@ -1,9 +1,10 @@
 //! PUBLISH message handler -- broadcasts events to subscribers.
 
 use bytes::Bytes;
-use clasp_core::{codec, ErrorMessage, Message, SecurityMode, SignalType};
+use clasp_core::{codec, ErrorMessage, Message, SignalType};
 use tracing::{debug, warn};
 
+use super::write_check::{check, Kind};
 use super::{HandlerContext, MessageResult};
 use crate::gesture::GestureResult;
 use crate::p2p::{analyze_address, P2PAddressType};
@@ -15,74 +16,12 @@ pub(crate) async fn handle(
 ) -> Option<MessageResult> {
     let session = ctx.session.as_ref()?;
 
-    // See pentest PAT-01: Scope Bypass
-    if ctx.security_mode == SecurityMode::Authenticated
-        && !session.has_write_scope(
-            &pub_msg.address,
-            pub_msg.signal.unwrap_or(SignalType::Event),
-        )
-    {
-        warn!(
-            "Session {} denied PUBLISH to {} - insufficient scope",
-            session.id, pub_msg.address
-        );
-        let error = Message::Error(ErrorMessage {
-            code: 301,
-            message: "Insufficient scope for publish operation".to_string(),
-            address: Some(pub_msg.address.clone()),
-            correlation_id: None,
-        });
+    let null = clasp_core::Value::Null;
+    let value = pub_msg.value.as_ref().unwrap_or(&null);
+    let signal = pub_msg.signal.unwrap_or(SignalType::Event);
+    if let Err(refusal) = check(ctx, session, &pub_msg.address, signal, value) {
+        let error = refusal.error(Kind::Publish, &pub_msg.address, session);
         return Some(MessageResult::Send(error));
-    }
-
-    // SECURITY: Federation namespace enforcement -- prevents a compromised or
-    // misconfigured peer from publishing events outside its declared namespaces.
-    // Without this check, a peer could inject arbitrary events on the hub router.
-    // See pentest FED-01: Namespace Escape, FED-10: Cross-Namespace Write
-    #[cfg(feature = "federation")]
-    if session.is_federation_peer() {
-        let namespaces = session.federation_namespaces();
-        if !namespaces.is_empty() {
-            let in_scope = namespaces
-                .iter()
-                .any(|ns| clasp_core::address::glob_match(ns, &pub_msg.address));
-            if !in_scope {
-                warn!(
-                    "Federation peer {} denied PUBLISH to {} - outside declared namespaces",
-                    session.id, pub_msg.address
-                );
-                let error = Message::Error(ErrorMessage {
-                    code: 403,
-                    message: "PUBLISH outside declared federation namespace".to_string(),
-                    address: Some(pub_msg.address.clone()),
-                    correlation_id: None,
-                });
-                return Some(MessageResult::Send(error));
-            }
-        }
-    }
-
-    if let Some(ref validator) = ctx.write_validator {
-        let pub_value = pub_msg
-            .value
-            .as_ref()
-            .cloned()
-            .unwrap_or(clasp_core::Value::Null);
-        if let Err(reason) =
-            validator.validate_write(&pub_msg.address, &pub_value, session, ctx.state)
-        {
-            warn!(
-                "Session {} denied PUBLISH to {} by write validator: {}",
-                session.id, pub_msg.address, reason
-            );
-            let error = Message::Error(ErrorMessage {
-                code: 403,
-                message: reason,
-                address: Some(pub_msg.address.clone()),
-                correlation_id: None,
-            });
-            return Some(MessageResult::Send(error));
-        }
     }
 
     // P2P signal and announce addresses take their own route.

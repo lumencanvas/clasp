@@ -652,6 +652,9 @@ mod federation_tests;
 #[cfg(all(test, feature = "federation"))]
 mod federation_scope_tests;
 
+#[cfg(all(test, feature = "federation"))]
+mod federation_write_tests;
+
 #[cfg(test)]
 mod egress_harness;
 

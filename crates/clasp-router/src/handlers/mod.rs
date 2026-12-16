@@ -12,6 +12,7 @@ pub mod hello;
 pub mod publish;
 pub mod set;
 pub mod subscribe;
+mod write_check;
 
 use clasp_core::{Frame, Message, SecurityMode, TokenValidator};
 use dashmap::DashMap;

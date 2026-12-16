@@ -1,8 +1,8 @@
 //! SET message handler -- applies state changes and broadcasts to subscribers.
 
-use clasp_core::{AckMessage, ErrorMessage, Message, SecurityMode, SignalType};
-use tracing::warn;
+use clasp_core::{AckMessage, ErrorMessage, Message, SignalType};
 
+use super::write_check::{check, Kind};
 use super::{HandlerContext, MessageResult};
 
 pub(crate) async fn handle(
@@ -11,65 +11,9 @@ pub(crate) async fn handle(
 ) -> Option<MessageResult> {
     let session = ctx.session.as_ref()?;
 
-    // See pentest PAT-05: Subscription Scope Escape
-    if ctx.security_mode == SecurityMode::Authenticated
-        && !session.has_write_scope(&set.address, SignalType::Param)
-    {
-        warn!(
-            "Session {} denied SET to {} - insufficient scope",
-            session.id, set.address
-        );
-        let error = Message::Error(ErrorMessage {
-            code: 301,
-            message: "Insufficient scope for write operation".to_string(),
-            address: Some(set.address.clone()),
-            correlation_id: None,
-        });
+    if let Err(refusal) = check(ctx, session, &set.address, SignalType::Param, &set.value) {
+        let error = refusal.error(Kind::Set, &set.address, session);
         return Some(MessageResult::Send(error));
-    }
-
-    // SECURITY: Federation namespace enforcement -- prevents a compromised or
-    // misconfigured peer from writing to addresses outside its declared namespaces.
-    // Without this check, a peer could overwrite arbitrary state on the hub router.
-    // See pentest FED-01: Namespace Escape, FED-10: Cross-Namespace Write
-    #[cfg(feature = "federation")]
-    if session.is_federation_peer() {
-        let namespaces = session.federation_namespaces();
-        if !namespaces.is_empty() {
-            let in_scope = namespaces
-                .iter()
-                .any(|ns| clasp_core::address::glob_match(ns, &set.address));
-            if !in_scope {
-                warn!(
-                    "Federation peer {} denied SET to {} - outside declared namespaces",
-                    session.id, set.address
-                );
-                let error = Message::Error(ErrorMessage {
-                    code: 403,
-                    message: "SET outside declared federation namespace".to_string(),
-                    address: Some(set.address.clone()),
-                    correlation_id: None,
-                });
-                return Some(MessageResult::Send(error));
-            }
-        }
-    }
-
-    if let Some(ref validator) = ctx.write_validator {
-        if let Err(reason) = validator.validate_write(&set.address, &set.value, session, ctx.state)
-        {
-            warn!(
-                "Session {} denied SET to {} by write validator: {}",
-                session.id, set.address, reason
-            );
-            let error = Message::Error(ErrorMessage {
-                code: 403,
-                message: reason,
-                address: Some(set.address.clone()),
-                correlation_id: None,
-            });
-            return Some(MessageResult::Send(error));
-        }
     }
 
     // Apply signal transforms if configured (LensVM WASM transforms)

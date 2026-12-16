@@ -1,12 +1,13 @@
 //! BUNDLE message handler -- atomic multi-message operations.
 //!
 //! Validates all inner SET/PUBLISH messages before applying any (two-phase
-//! commit). If any message fails scope or write validation, the entire
-//! bundle is rejected.
+//! commit), with the checks each would pass on its own (scope, federation
+//! namespace, write rules). If any fails, the entire bundle is rejected.
 
-use clasp_core::{AckMessage, ErrorMessage, Message, SecurityMode, SetMessage, SignalType};
-use tracing::{debug, warn};
+use clasp_core::{AckMessage, Message, SetMessage, SignalType};
+use tracing::debug;
 
+use super::write_check::{check, Kind};
 use super::{HandlerContext, MessageResult};
 
 pub(crate) async fn handle(
@@ -22,91 +23,22 @@ pub(crate) async fn handle(
     for inner_msg in &bundle.messages {
         match inner_msg {
             Message::Set(set) => {
-                if ctx.security_mode == SecurityMode::Authenticated
-                    && !session.has_write_scope(&set.address, SignalType::Param)
+                if let Err(refusal) =
+                    check(ctx, session, &set.address, SignalType::Param, &set.value)
                 {
-                    warn!(
-                        "Session {} denied bundled SET to {} - rejecting entire bundle",
-                        session.id, set.address
-                    );
-                    let err = Message::Error(ErrorMessage {
-                        code: 403,
-                        message: format!(
-                            "Bundle rejected: insufficient scope for SET to {}",
-                            set.address
-                        ),
-                        address: Some(set.address.clone()),
-                        correlation_id: None,
-                    });
+                    let err = refusal.bundle_error(Kind::Set, &set.address, session);
                     return Some(MessageResult::Send(err));
                 }
-
-                if let Some(ref validator) = ctx.write_validator {
-                    if let Err(reason) =
-                        validator.validate_write(&set.address, &set.value, session, ctx.state)
-                    {
-                        warn!(
-                            "Session {} denied bundled SET to {} by write validator - rejecting entire bundle: {}",
-                            session.id, set.address, reason
-                        );
-                        let err = Message::Error(ErrorMessage {
-                            code: 403,
-                            message: format!("Bundle rejected: {}", reason),
-                            address: Some(set.address.clone()),
-                            correlation_id: None,
-                        });
-                        return Some(MessageResult::Send(err));
-                    }
-                }
-
                 validated_sets.push(set);
             }
             Message::Publish(pub_msg) => {
-                if ctx.security_mode == SecurityMode::Authenticated
-                    && !session.has_write_scope(
-                        &pub_msg.address,
-                        pub_msg.signal.unwrap_or(SignalType::Event),
-                    )
-                {
-                    warn!(
-                        "Session {} denied bundled PUBLISH to {} - rejecting entire bundle",
-                        session.id, pub_msg.address
-                    );
-                    let err = Message::Error(ErrorMessage {
-                        code: 403,
-                        message: format!(
-                            "Bundle rejected: insufficient scope for PUBLISH to {}",
-                            pub_msg.address
-                        ),
-                        address: Some(pub_msg.address.clone()),
-                        correlation_id: None,
-                    });
+                let null = clasp_core::Value::Null;
+                let value = pub_msg.value.as_ref().unwrap_or(&null);
+                let signal = pub_msg.signal.unwrap_or(SignalType::Event);
+                if let Err(refusal) = check(ctx, session, &pub_msg.address, signal, value) {
+                    let err = refusal.bundle_error(Kind::Publish, &pub_msg.address, session);
                     return Some(MessageResult::Send(err));
                 }
-
-                if let Some(ref validator) = ctx.write_validator {
-                    let pub_value = pub_msg
-                        .value
-                        .as_ref()
-                        .cloned()
-                        .unwrap_or(clasp_core::Value::Null);
-                    if let Err(reason) =
-                        validator.validate_write(&pub_msg.address, &pub_value, session, ctx.state)
-                    {
-                        warn!(
-                            "Session {} denied bundled PUBLISH to {} by write validator - rejecting entire bundle: {}",
-                            session.id, pub_msg.address, reason
-                        );
-                        let err = Message::Error(ErrorMessage {
-                            code: 403,
-                            message: format!("Bundle rejected: {}", reason),
-                            address: Some(pub_msg.address.clone()),
-                            correlation_id: None,
-                        });
-                        return Some(MessageResult::Send(err));
-                    }
-                }
-
                 validated_pubs.push(pub_msg);
             }
             _ => {
