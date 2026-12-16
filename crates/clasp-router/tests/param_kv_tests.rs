@@ -16,8 +16,9 @@
 
 use clasp_bus::{async_nats, KvValue, NatsSignalBus, ParamKv, ParamKvConfig};
 use clasp_client::Clasp;
-use clasp_core::{codec, Message, SetMessage, Value};
-use clasp_router::{Router, RouterConfig};
+use clasp_core::state::StateStoreConfig;
+use clasp_core::{codec, Message, SetMessage, Ttl, Value};
+use clasp_router::{Router, RouterConfig, RouterStateConfig};
 use clasp_test_utils::{wait_for, TestRouter, ValueCollector};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -66,6 +67,10 @@ impl Cluster {
     }
 
     async fn pod(&self, name: &str) -> TestRouter {
+        self.pod_with(name, RouterStateConfig::default()).await
+    }
+
+    async fn pod_with(&self, name: &str, state_config: RouterStateConfig) -> TestRouter {
         let name = format!("{name}-{}", self.tag);
         let (bus, inbound) = NatsSignalBus::connect(&nats_url(), &name)
             .await
@@ -74,6 +79,7 @@ impl Cluster {
             Router::new(RouterConfig {
                 rate_limit_burst: 0,
                 rate_limiting_enabled: false,
+                state_config,
                 ..Default::default()
             })
             .with_pod_id(&name)
@@ -97,6 +103,16 @@ impl Cluster {
                 )
             },
             Duration::from_millis(20),
+            WAIT,
+        )
+        .await
+    }
+
+    /// Wait until the buckets hold nothing for `address`.
+    async fn expired(&self, address: &str) -> bool {
+        wait_for(
+            || async { matches!(self.kv.get(address).await, Ok(None)) },
+            Duration::from_millis(100),
             WAIT,
         )
         .await
@@ -229,5 +245,54 @@ async fn a_value_flushed_just_after_the_first_scan_still_arrives() {
         "the value written to the buckets after the first scan reaches the subscriber"
     );
     assert_eq!(got.values()[0], (x, Value::Int(5)));
+    cluster.remove().await;
+}
+
+/// A param set without a TTL goes to the buckets with the router's param
+/// TTL, so the NATS server removes it as the pods do.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a NATS server with JetStream; set TEST_NATS_URL"]
+async fn the_routers_param_ttl_applies_in_the_buckets() {
+    let cluster = Cluster::new().await;
+    let state_config = RouterStateConfig {
+        param_config: StateStoreConfig {
+            param_ttl: Some(Duration::from_secs(1)),
+            ..StateStoreConfig::default()
+        },
+        ..RouterStateConfig::default()
+    };
+    let a = cluster.pod_with("pod-a", state_config).await;
+    let x = cluster.addr("x");
+    let writer = client(&a).await;
+    writer.set(&x, Value::Int(1)).await.unwrap();
+    assert!(cluster.stored(&x, Value::Int(1)).await);
+    assert!(
+        cluster.expired(&x).await,
+        "gone from the buckets after the param TTL"
+    );
+    cluster.remove().await;
+}
+
+/// A SET without a TTL keeps the TTL an earlier SET gave the param, in the
+/// buckets as on the pod.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a NATS server with JetStream; set TEST_NATS_URL"]
+async fn a_ttl_an_earlier_set_gave_carries_to_the_buckets() {
+    let cluster = Cluster::new().await;
+    let a = cluster
+        .pod_with("pod-a", RouterStateConfig::unlimited())
+        .await;
+    let y = cluster.addr("y");
+    let writer = client(&a).await;
+    writer
+        .set_with_ttl(&y, Value::Int(1), Ttl::Absolute(1))
+        .await
+        .unwrap();
+    writer.set(&y, Value::Int(2)).await.unwrap();
+    assert!(cluster.stored(&y, Value::Int(2)).await);
+    assert!(
+        cluster.expired(&y).await,
+        "the second value keeps the first one's TTL"
+    );
     cluster.remove().await;
 }

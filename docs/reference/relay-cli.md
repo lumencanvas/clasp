@@ -49,7 +49,7 @@ clasp-relay [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--param-ttl` | `3600` | Parameter TTL in seconds (0 = disabled). Parameters not updated within this time are automatically removed. |
+| `--param-ttl` | `3600` | Parameter TTL in seconds (0 = disabled). Parameters not updated within this time are automatically removed. With `--state-backend kv` it is also the TTL of a value in the buckets, counted from its last write. |
 | `--signal-ttl` | `3600` | Signal TTL in seconds (0 = disabled). Signal definitions not accessed within this time are automatically removed. |
 | `--no-ttl` | off | Disable all TTL expiration (parameters and signals persist indefinitely) |
 

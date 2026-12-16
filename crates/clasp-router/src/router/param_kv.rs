@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tracing::{info, warn};
 
 use super::{BackgroundTaskGuard, Router};
-use crate::param_store::ParamStore;
+use crate::param_store::{ParamStore, ParamStoreParts};
 
 impl Router {
     /// Keep this cluster's params in NATS JetStream key-value buckets (see
@@ -33,12 +33,14 @@ impl Router {
             warn!("Param buckets configured without a cross-pod bus: not used");
             return;
         }
-        let store = Arc::new(ParamStore::new(
+        let store = Arc::new(ParamStore::new(ParamStoreParts {
             kv,
-            &self.pod_id,
-            self.bus_interest.root(),
-            self.deliverer(),
-        ));
+            pod_id: self.pod_id.clone(),
+            root: self.bus_interest.root().to_string(),
+            deliverer: self.deliverer(),
+            state: Arc::clone(&self.state),
+            default_ttl: self.config.state_config.param_config.param_ttl,
+        }));
         self.bus_interest.set_param_store(Arc::clone(&store));
         store.spawn_writer(
             self.shutdown.subscribe(),

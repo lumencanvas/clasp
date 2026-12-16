@@ -24,12 +24,14 @@
 //! applies only if newer than what this pod holds, and only then reaches
 //! local subscribers.
 //!
+//! TTL: a value goes to the buckets with its param's TTL as a per-key TTL,
+//! counted from that write: the SET's own, else one an earlier SET gave the
+//! param, else the router's param TTL (see [`bucket_ttl`]). A sliding TTL is
+//! not refreshed by reads, here or on other pods.
+//!
 //! What it does not do: a bucket write is not on the SET's path, so a value
 //! set less than a flush interval before its pod dies may be lost from the
-//! buckets (the pods that got it over the bus still hold it). The relay's
-//! server-wide param TTL does not apply to the buckets; a per-param TTL
-//! does, counted from the last write. A sliding TTL is not refreshed by
-//! reads on other pods.
+//! buckets (the pods that got it over the bus still hold it).
 //!
 //! [`Router::with_param_kv`]: crate::Router::with_param_kv
 
@@ -45,6 +47,7 @@ use futures::StreamExt;
 use tracing::{debug, warn};
 
 use crate::delivery::Deliverer;
+use crate::state::RouterState;
 
 mod fetches;
 
@@ -71,6 +74,10 @@ pub(crate) struct ParamStore {
     pod_id: String,
     root: String,
     deliverer: Deliverer,
+    /// This pod's params, for the TTL an earlier SET gave one.
+    state: Arc<RouterState>,
+    /// The TTL of a param that has none of its own.
+    default_ttl: Option<Duration>,
     pending: parking_lot::Mutex<HashMap<String, Pending>>,
     fetches: parking_lot::Mutex<fetches::Fetches>,
     scans: tokio::sync::Semaphore,
@@ -81,13 +88,53 @@ struct Pending {
     ttl: Option<Duration>,
 }
 
+/// Where a [`ParamStore`] reads and delivers values.
+pub(crate) struct ParamStoreParts {
+    pub kv: Arc<ParamKv>,
+    pub pod_id: String,
+    /// The bus subject root.
+    pub root: String,
+    pub deliverer: Deliverer,
+    pub state: Arc<RouterState>,
+    /// The TTL of a param that has none of its own.
+    pub default_ttl: Option<Duration>,
+}
+
+/// The per-key TTL a value goes to the buckets with: the SET's own `ttl`,
+/// else `held` (one an earlier SET gave the param), else `default`. A param
+/// that never expires has none, and 0 seconds becomes the shortest TTL NATS
+/// takes, one second.
+pub(crate) fn bucket_ttl(
+    ttl: Option<Ttl>,
+    held: Option<Ttl>,
+    default: Option<Duration>,
+) -> Option<Duration> {
+    match ttl.or(held) {
+        Some(Ttl::Never) => None,
+        Some(Ttl::Sliding(secs) | Ttl::Absolute(secs)) => {
+            Some(Duration::from_secs(u64::from(secs).max(1)))
+        }
+        None => default,
+    }
+}
+
 impl ParamStore {
-    pub(crate) fn new(kv: Arc<ParamKv>, pod_id: &str, root: &str, deliverer: Deliverer) -> Self {
+    pub(crate) fn new(parts: ParamStoreParts) -> Self {
+        let ParamStoreParts {
+            kv,
+            pod_id,
+            root,
+            deliverer,
+            state,
+            default_ttl,
+        } = parts;
         Self {
             kv,
-            pod_id: pod_id.to_string(),
-            root: root.to_string(),
+            pod_id,
+            root,
             deliverer,
+            state,
+            default_ttl,
             pending: Default::default(),
             fetches: Default::default(),
             scans: tokio::sync::Semaphore::new(MAX_CONCURRENT_SCANS),
@@ -103,12 +150,11 @@ impl ParamStore {
         let Some(revision) = set.revision else {
             return;
         };
-        let ttl = match set.ttl {
-            Some(Ttl::Sliding(secs) | Ttl::Absolute(secs)) if secs > 0 => {
-                Some(Duration::from_secs(u64::from(secs)))
-            }
-            _ => None,
+        let held = match set.ttl {
+            Some(_) => None,
+            None => self.state.get_state(&set.address).and_then(|p| p.ttl),
         };
+        let ttl = bucket_ttl(set.ttl, held, self.default_ttl);
         let value = KvValue {
             revision,
             origin: self.pod_id.clone(),
@@ -254,3 +300,6 @@ impl ParamStore {
         });
     }
 }
+
+#[cfg(test)]
+mod tests;
