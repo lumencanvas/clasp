@@ -14,6 +14,7 @@ use tracing::{debug, warn};
 
 use super::Outbox;
 use crate::session::{DropOutcome, Session};
+use crate::telemetry::SentTally;
 
 /// Write `data` to the session, waiting for room, and count it as activity.
 pub(super) async fn send(session: &Session, data: Bytes) -> Result<(), TransportError> {
@@ -38,8 +39,11 @@ pub(super) fn try_send_classified(
     data: Bytes,
     policy: DropPolicy,
     key: Option<Arc<str>>,
+    tally: &mut SentTally,
 ) -> Result<PushOutcome, TransportError> {
-    let outcome = session.outbox.try_send_classified(data, policy, key)?;
+    let outcome = session
+        .outbox
+        .try_send_classified(data, policy, key, tally)?;
     session.touch();
     Ok(outcome)
 }
@@ -82,7 +86,19 @@ pub(super) fn queue_tracked(
     signal: SignalType,
     key: Option<Arc<str>>,
 ) -> bool {
-    match try_send_classified(session, data, policy_for(signal), key) {
+    queue_tallied(session, data, signal, key, &mut SentTally::default())
+}
+
+/// [`queue_tracked`], adding a queued frame to `tally` for the caller to
+/// record with others (see [`SentTally`]).
+pub(super) fn queue_tallied(
+    session: &Arc<Session>,
+    data: Bytes,
+    signal: SignalType,
+    key: Option<Arc<str>>,
+    tally: &mut SentTally,
+) -> bool {
+    match try_send_classified(session, data, policy_for(signal), key, tally) {
         Ok(PushOutcome::Queued) => true,
         Ok(PushOutcome::Coalesced) => {
             crate::telemetry::coalesced(signal);
@@ -174,7 +190,13 @@ fn record_drop(session: &Arc<Session>, signal: SignalType) {
 /// full.
 pub(super) fn queue_logged(session: &Session, frame: Bytes) -> bool {
     matches!(
-        try_send_classified(session, frame, policy_for(SignalType::Event), None),
+        try_send_classified(
+            session,
+            frame,
+            policy_for(SignalType::Event),
+            None,
+            &mut SentTally::default()
+        ),
         Ok(PushOutcome::Queued) | Ok(PushOutcome::Coalesced)
     )
 }

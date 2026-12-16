@@ -179,6 +179,7 @@ fn send_each(policy: &Policy, message: &Message, frame: &Bytes, targets: &[Arc<S
     let mut judge = Judge::new(policy, address);
     let mut frames = Frames::new(Some(message), frame.clone());
     let mut queued = 0;
+    let mut tally = crate::telemetry::SentTally::default();
     for session in targets {
         if let Some(bytes) = frames.get(judge.admit(session, message)) {
             if session.throttle.is_active() {
@@ -195,7 +196,13 @@ fn send_each(policy: &Policy, message: &Message, frame: &Bytes, targets: &[Arc<S
                     }
                 }
             }
-            queued += usize::from(raw::queue_tracked(session, bytes, signal, key.clone()));
+            queued += usize::from(raw::queue_tallied(
+                session,
+                bytes,
+                signal,
+                key.clone(),
+                &mut tally,
+            ));
         }
     }
     crate::telemetry::delivered("fanout", queued);

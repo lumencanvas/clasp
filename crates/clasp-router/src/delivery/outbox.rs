@@ -11,6 +11,8 @@ use clasp_transport::{DropPolicy, PushOutcome, Queued, TransportError, Transport
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::telemetry::SentTally;
+
 pub(crate) struct Outbox {
     transport: Arc<dyn TransportSender>,
     #[cfg(any(test, feature = "egress-oracle"))]
@@ -74,11 +76,13 @@ impl Outbox {
         Ok(())
     }
 
+    /// Queue under `policy`, adding the frame to `tally` if it was queued.
     pub(in crate::delivery) fn try_send_classified(
         &self,
         data: Bytes,
         policy: DropPolicy,
         key: Option<Arc<str>>,
+        tally: &mut SentTally,
     ) -> Result<PushOutcome, TransportError> {
         #[cfg(any(test, feature = "egress-oracle"))]
         self.audit(&data);
@@ -88,7 +92,7 @@ impl Outbox {
             outcome,
             PushOutcome::Queued | PushOutcome::Coalesced | PushOutcome::DroppedOldest
         ) {
-            crate::telemetry::sent(bytes);
+            tally.add(bytes);
         }
         Ok(outcome)
     }

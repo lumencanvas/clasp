@@ -63,6 +63,42 @@ pub(crate) fn sent(bytes: usize) {
     let _ = bytes;
 }
 
+/// Frames queued for clients, recorded as `sent` once, when the tally is
+/// dropped. A fan-out queues one frame for many sessions; recording each one
+/// cost two registry lookups per recipient, about 3% of the relay's CPU in a
+/// 1000-subscriber fan-out.
+#[derive(Default)]
+pub(crate) struct SentTally {
+    #[cfg(feature = "metrics")]
+    frames: u64,
+    #[cfg(feature = "metrics")]
+    bytes: u64,
+}
+
+impl SentTally {
+    /// One more frame of `bytes` bytes.
+    #[inline]
+    pub(crate) fn add(&mut self, bytes: usize) {
+        #[cfg(feature = "metrics")]
+        {
+            self.frames += 1;
+            self.bytes += bytes as u64;
+        }
+        #[cfg(not(feature = "metrics"))]
+        let _ = bytes;
+    }
+}
+
+#[cfg(feature = "metrics")]
+impl Drop for SentTally {
+    fn drop(&mut self) {
+        if self.frames > 0 {
+            metrics::counter!("clasp_frames_sent_total").increment(self.frames);
+            metrics::counter!("clasp_bytes_sent_total").increment(self.bytes);
+        }
+    }
+}
+
 /// A queued value replaced by a newer one for the same key.
 #[inline]
 pub(crate) fn coalesced(signal: SignalType) {
