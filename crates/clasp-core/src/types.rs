@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod value_from;
 mod value_size;
 
 /// Message type codes
