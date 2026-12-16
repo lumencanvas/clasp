@@ -291,6 +291,7 @@ Behavior changes to put in the release notes:
 - With `--state-backend kv`, a relay starting no longer brings every param bucket to its own settings. It creates the buckets that do not exist and opens the others as they are, so one pod started without `--kv-replicas 3` cannot scale the cluster's buckets down to one replica, and limits an operator set stay. A bucket without per-key TTLs gets them.
 - `deploy/relay/config/nats-cluster.conf`: the `relay` user may create and update only the sixteen param bucket streams and `CLASP_EVENTS`, instead of any stream in the account, so it can neither make other streams nor shrink another stream's limits. Operators with a copy of the file should take the new lines.
 - New `clasp_core::codec::peek_message_type(frame)`: a frame's message type from its first payload byte, without decoding. The kv write-back uses it to skip every bus frame that is not a SET instead of decoding each one.
+- A relay with `--replay-pattern` on a shared (JetStream) event log started its consumer at the stream's first event on most boots, because `serve_all` started the background tasks before its WebSocket serve had noted where the stream ended. Every retained event was read again and delivered to whoever was subscribed at that moment. The consumer now starts after the events already logged. A pod serving only MQTT or OSC also skipped the event log checks, including the refusal of an in-memory log in a cluster; `serve_all` now runs them first.
 
 Also:
 

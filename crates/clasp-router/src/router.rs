@@ -1217,10 +1217,16 @@ impl Router {
                 return;
             };
             loop {
+                // Where the stream was when the router was first served, if
+                // no serve path noted it yet, so the consumer starts there
+                // and not at the first event. Does nothing once noted.
                 let opened = tokio::select! {
                     biased;
                     _ = shutdown_rx.changed() => return,
-                    opened = shared.live() => opened,
+                    opened = async {
+                        shared.open().await?;
+                        shared.live().await
+                    } => opened,
                 };
                 match opened {
                     Ok(stream) => {
@@ -1561,6 +1567,10 @@ impl Router {
     pub async fn serve_all(&self, config: MultiProtocolConfig) -> Result<()> {
         use futures::future::select_all;
 
+        // The event log check, and a shared log's starting point, before the
+        // background tasks start its consumer below; the WebSocket serve
+        // spawned here does it too late, and the adapters not at all.
+        self.prepare_event_log().await?;
         // The pod's own bus subjects, before an MQTT or OSC client can need
         // them. `serve_on` does the same for WebSocket; this covers a pod that
         // serves only the adapters. Both calls do nothing the second time.
@@ -2257,5 +2267,7 @@ mod presence_heartbeat_tests;
 #[cfg(feature = "nats")]
 mod param_kv;
 mod wait_stopped;
+#[cfg(all(test, feature = "osc-server"))]
+mod event_log_serve_tests;
 #[cfg(test)]
 mod session_id_exposure_tests;
