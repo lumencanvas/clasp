@@ -38,6 +38,8 @@ U. DONE 2026-12-16 (see the release note). Scheduled bundles are never scheduled
 
 W. DONE 2026-12-16 (see the release note). Rust P2P relay fallback sends nothing (found 2026-12-16): `P2PManager::send_to_peer` returns `SendResult::Relay` when there is no P2P link (PreferP2P with `auto_fallback`, or ServerOnly) without sending anything. Plan: send the bytes as a signal to `/clasp/p2p/signal/{peer}` (the router already delivers those to the one target session, across pods), `{type: "data", from, data}`, and have `handle_signal` raise `P2PEvent::Data { reliable: true }` for it. Test with two clients and ServerOnly.
 
+Y. Client API gaps (found 2026-12-16 rewriting the examples; checked in the JS client, not yet in Rust and Python): (1) a callback is not told which signal type arrived (`(value, address, meta?)`; a gesture's phase and id are merged into the value, nothing else says event, stream or timeline); (2) a live SET's callback gets no `meta`, so no revision, though the SET carries one (only snapshot deliveries pass it); (3) no conditional write: `set()` takes no expected revision, though SET has the field and the router answers 400 on a mismatch; (4) no way to cancel a scheduled bundle (protocol has none; documented); (5) no live token refresh, a new token means a new connection; (6) the WELCOME's server name, features and clock are not exposed beyond `time()`; (7) the default HELLO features list only param, event and stream (the router does not filter on them, so nothing is lost today). Each is an API addition, not a bug; decide which go into 5.0.
+
 D. Then: CI on the branch (PR with go-ahead), build matrix, DMX hardware check, release, upgrade the demo relay first.
 
 ## 4. Performance (after the release, measure first)
