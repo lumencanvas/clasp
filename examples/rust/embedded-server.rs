@@ -1,161 +1,116 @@
-//! Example: Embedding CLASP Server in Your Application
+//! Example: Embedding a CLASP Router in Your Application
 //!
-//! This demonstrates how to run a CLASP router alongside your own code.
-//! Useful for:
+//! Runs a CLASP router inside this program, next to its own logic. Useful for:
 //! - Custom servers that need CLASP functionality
 //! - Applications that want to expose state via CLASP
 //! - IoT hubs that collect sensor data
 //!
+//! The application publishes through an ordinary client connected to its own
+//! router, so subscribers get its values the same way they get anyone's.
+//!
 //! # Run
 //!
 //! ```bash
-//! cargo run --example embedded-server
+//! cargo run -p clasp-examples --example embedded-server
 //! ```
 //!
-//! Then connect with:
+//! Then subscribe from another client, for example:
 //! ```bash
-//! wscat -c ws://localhost:7330 -s clasp
+//! clasp sub "/system/**" --url ws://localhost:7330
 //! ```
 
+use clasp_client::Clasp;
 use clasp_core::SecurityMode;
 use clasp_router::{Router, RouterConfig};
-use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const LISTEN: &str = "0.0.0.0:7330";
+const LOCAL_URL: &str = "ws://127.0.0.1:7330";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // Setup logging
-    tracing_subscriber::fmt()
-        .with_env_filter("info,embedded_server=debug")
-        .init();
+    println!("CLASP router embedded in your application");
 
-    println!("╔══════════════════════════════════════════════════════════╗");
-    println!("║      CLASP Server Embedded in Your Application          ║");
-    println!("╚══════════════════════════════════════════════════════════╝");
-
-    // Create router configuration
-    let config = RouterConfig {
+    let router = Router::new(RouterConfig {
         name: "Embedded Server".to_string(),
         security_mode: SecurityMode::Open,
         max_sessions: 100,
-        session_timeout: 60,
-        features: vec!["param".to_string(), "event".to_string()],
-        max_subscriptions_per_session: 50,
+        ..Default::default()
+    });
+    tokio::spawn(async move {
+        if let Err(e) = router.serve_websocket(LISTEN).await {
+            eprintln!("router stopped: {e}");
+        }
+    });
+
+    // The application's own client, once the router is listening.
+    let app = loop {
+        match Clasp::builder(LOCAL_URL)
+            .name("Embedded App")
+            .connect()
+            .await
+        {
+            Ok(client) => break client,
+            Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
     };
 
-    // Create the router
-    let router = Arc::new(Router::new(config));
-    let router_clone = router.clone();
+    // Commands from other clients.
+    app.subscribe("/commands/**", |value, address| {
+        println!("Received command: {} = {:?}", address, value);
+    })
+    .await?;
 
-    // Spawn your application logic that publishes to CLASP
-    tokio::spawn(async move {
-        // Example: Simulate sensor readings
-        let mut tick = 0u64;
-        loop {
-            // Your business logic here
-            let cpu_usage = simulate_cpu_reading();
-            let memory_usage = simulate_memory_reading();
-            let temperature = simulate_temperature();
+    println!("\nServing on ws://localhost:7330");
+    println!("Subscribe to:");
+    println!("  /system/cpu          - CPU usage (0.0-1.0)");
+    println!("  /system/memory       - Memory usage (0.0-1.0)");
+    println!("  /sensors/temperature - Temperature (C)");
+    println!("  /system/uptime       - Uptime (seconds)");
+    println!("Send commands to /commands/**. Ctrl+C to stop.\n");
 
-            // Publish to CLASP - any connected client will receive these
-            router_clone.state().set_value(
-                "/system/cpu",
-                clasp_core::Value::Float(cpu_usage),
-                "server",
-            );
-            router_clone.state().set_value(
-                "/system/memory", 
-                clasp_core::Value::Float(memory_usage),
-                "server",
-            );
-            router_clone.state().set_value(
-                "/sensors/temperature",
-                clasp_core::Value::Float(temperature),
-                "server",
-            );
-            router_clone.state().set_value(
-                "/system/uptime",
-                clasp_core::Value::Int(tick as i64),
-                "server",
-            );
+    // Your business logic: here, simulated sensor readings once a second.
+    let mut rng = Lcg::seeded();
+    for tick in 0i64.. {
+        let cpu = 0.2 + rng.next() * 0.6;
+        let memory = 0.4 + rng.next() * 0.3;
+        let temperature = 20.0 + rng.next() * 15.0;
 
-            tracing::debug!(
-                "Published: cpu={:.1}%, mem={:.1}%, temp={:.1}°C, uptime={}s",
-                cpu_usage * 100.0,
-                memory_usage * 100.0,
-                temperature,
-                tick
-            );
+        app.set("/system/cpu", cpu).await?;
+        app.set("/system/memory", memory).await?;
+        app.set("/sensors/temperature", temperature).await?;
+        app.set("/system/uptime", tick).await?;
 
-            tick += 1;
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    });
-
-    // Spawn a task that responds to external events
-    // (In real app, this might be HTTP webhooks, database changes, etc.)
-    tokio::spawn(async {
-        // Example: React to some external trigger
-        loop {
-            tokio::time::sleep(Duration::from_secs(10)).await;
-            tracing::info!("External event occurred - you could publish this to CLASP");
-        }
-    });
-
-    println!("\nServer starting on ws://localhost:7330");
-    println!("Connect and subscribe to:");
-    println!("  /system/cpu       - CPU usage (0.0-1.0)");
-    println!("  /system/memory    - Memory usage (0.0-1.0)");
-    println!("  /sensors/temperature - Temperature (°C)");
-    println!("  /system/uptime    - Uptime (seconds)");
-    println!("\nExample: wscat -c ws://localhost:7330 -s clasp");
-    println!();
-
-    // Run the WebSocket server (this blocks)
-    router.serve_websocket("0.0.0.0:7330").await?;
-
+        println!(
+            "Published: cpu={:.1}%, mem={:.1}%, temp={:.1} C, uptime={}s",
+            cpu * 100.0,
+            memory * 100.0,
+            temperature,
+            tick
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
     Ok(())
 }
 
-// Simulated sensor readings
-fn simulate_cpu_reading() -> f64 {
-    0.2 + (rand::random::<f64>() * 0.6) // 20-80%
-}
+/// A tiny pseudo-random generator, so the example needs no extra crate.
+struct Lcg(u64);
 
-fn simulate_memory_reading() -> f64 {
-    0.4 + (rand::random::<f64>() * 0.3) // 40-70%
-}
-
-fn simulate_temperature() -> f64 {
-    20.0 + (rand::random::<f64>() * 15.0) // 20-35°C
-}
-
-// Needed for rand::random
-mod rand {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    
-    static mut SEED: u64 = 0;
-    
-    pub fn random<T: RandomValue>() -> T {
-        T::random()
+impl Lcg {
+    fn seeded() -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
+        Self(nanos | 1)
     }
-    
-    pub trait RandomValue {
-        fn random() -> Self;
-    }
-    
-    impl RandomValue for f64 {
-        fn random() -> Self {
-            unsafe {
-                SEED = SEED.wrapping_mul(1103515245).wrapping_add(12345);
-                if SEED == 0 {
-                    SEED = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap()
-                        .as_nanos() as u64;
-                }
-                (SEED as f64) / (u64::MAX as f64)
-            }
-        }
+
+    /// A number in 0.0..1.0.
+    fn next(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
     }
 }

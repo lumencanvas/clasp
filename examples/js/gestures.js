@@ -7,6 +7,13 @@
  * - Gesture coalescing (bandwidth reduction)
  * - Gesture metadata (pressure, tilt, etc.)
  *
+ * A gesture is sent with gesture(address, id, phase, data). The id is a
+ * number that ties the phases of one touch together; give each finger its
+ * own. Subscribers receive the data you sent plus `phase` and `gestureId`.
+ *
+ * The router does not send a client its own gestures, which is why this
+ * example uses two clients: one publishes, one subscribes.
+ *
  * Usage:
  *   node gestures.js
  */
@@ -15,33 +22,39 @@ import { Clasp } from '@clasp-to/core';
 
 const CLASP_URL = process.env.CLASP_URL || 'ws://localhost:7330';
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function main() {
   console.log('=== CLASP Gestures Example ===\n');
 
   // Create publisher (simulates touch input device)
-  const publisher = new Clasp(CLASP_URL);
-  await publisher.connect({ name: 'Touch Input' });
+  const publisher = new Clasp(CLASP_URL, { name: 'Touch Input' });
+  await publisher.connect();
   console.log('Publisher connected');
 
   // Create subscriber (receives gestures)
-  const subscriber = new Clasp(CLASP_URL);
-  await subscriber.connect({ name: 'Gesture Viewer' });
+  const subscriber = new Clasp(CLASP_URL, { name: 'Gesture Viewer' });
+  await subscriber.connect();
   console.log('Subscriber connected');
 
-  // Track active gestures
+  // Track gestures in progress, and how many moves each one delivered
   const activeGestures = new Map();
+  const movesReceived = new Map();
 
   // Subscribe to gesture updates
-  subscriber.onGesture('/touch/**', (gesture) => {
-    const { id, phase, x, y, pressure, timestamp } = gesture;
+  subscriber.on('/touch/**', (gesture) => {
+    const { gestureId: id, phase, x, y, pressure, metadata } = gesture;
 
     switch (phase) {
       case 'start':
         activeGestures.set(id, { startX: x, startY: y, moves: 0 });
         console.log(`[GESTURE START] id=${id} at (${x.toFixed(1)}, ${y.toFixed(1)})`);
+        if (metadata) {
+          console.log(`                metadata: ${JSON.stringify(metadata)}`);
+        }
         break;
 
-      case 'move':
+      case 'move': {
         const g = activeGestures.get(id);
         if (g) {
           g.moves++;
@@ -53,17 +66,20 @@ async function main() {
           }
         }
         break;
+      }
 
-      case 'end':
+      case 'end': {
         const ended = activeGestures.get(id);
         if (ended) {
           const dx = (ended.lastX || x) - ended.startX;
           const dy = (ended.lastY || y) - ended.startY;
           const distance = Math.sqrt(dx * dx + dy * dy);
           console.log(`[GESTURE END] id=${id} total_moves=${ended.moves} distance=${distance.toFixed(1)}px`);
+          movesReceived.set(id, ended.moves);
           activeGestures.delete(id);
         }
         break;
+      }
 
       case 'cancel':
         console.log(`[GESTURE CANCEL] id=${id}`);
@@ -72,54 +88,40 @@ async function main() {
     }
   });
 
-  await new Promise(r => setTimeout(r, 100));
+  await sleep(100);
 
   // =====================
   // 1. Simple Touch Gesture
   // =====================
   console.log('\n--- 1. Simple Touch Gesture ---');
 
-  const gestureId1 = `touch-${Date.now()}`;
+  const gestureId1 = 1;
 
   // Start
-  await publisher.gesture('/touch/finger/1', {
-    id: gestureId1,
-    phase: 'start',
-    x: 100,
-    y: 100
-  });
+  publisher.gesture('/touch/finger/1', gestureId1, 'start', { x: 100, y: 100 });
 
   // Simulate 60Hz movement for 1 second
   for (let i = 0; i < 60; i++) {
-    await publisher.gesture('/touch/finger/1', {
-      id: gestureId1,
-      phase: 'move',
+    publisher.gesture('/touch/finger/1', gestureId1, 'move', {
       x: 100 + i * 3,
       y: 100 + Math.sin(i * 0.2) * 50
     });
-    await new Promise(r => setTimeout(r, 16)); // ~60fps
+    await sleep(16); // ~60fps
   }
 
   // End
-  await publisher.gesture('/touch/finger/1', {
-    id: gestureId1,
-    phase: 'end',
-    x: 280,
-    y: 100
-  });
+  publisher.gesture('/touch/finger/1', gestureId1, 'end', { x: 280, y: 100 });
 
-  await new Promise(r => setTimeout(r, 200));
+  await sleep(200);
 
   // =====================
   // 2. Pressure-Sensitive Pen
   // =====================
   console.log('\n--- 2. Pressure-Sensitive Pen ---');
 
-  const penId = `pen-${Date.now()}`;
+  const penId = 2;
 
-  await publisher.gesture('/touch/pen', {
-    id: penId,
-    phase: 'start',
+  publisher.gesture('/touch/pen', penId, 'start', {
     x: 50,
     y: 50,
     pressure: 0.1,
@@ -130,95 +132,64 @@ async function main() {
   // Draw a stroke with varying pressure
   for (let i = 0; i < 30; i++) {
     const t = i / 30;
-    await publisher.gesture('/touch/pen', {
-      id: penId,
-      phase: 'move',
+    publisher.gesture('/touch/pen', penId, 'move', {
       x: 50 + i * 10,
       y: 50 + Math.sin(t * Math.PI) * 30,
       pressure: 0.1 + Math.sin(t * Math.PI) * 0.7, // 0.1 -> 0.8 -> 0.1
       tiltX: t * 20 - 10,
       tiltY: 45
     });
-    await new Promise(r => setTimeout(r, 33)); // ~30fps
+    await sleep(33); // ~30fps
   }
 
-  await publisher.gesture('/touch/pen', {
-    id: penId,
-    phase: 'end',
-    x: 350,
-    y: 50,
-    pressure: 0
-  });
+  publisher.gesture('/touch/pen', penId, 'end', { x: 350, y: 50, pressure: 0 });
 
-  await new Promise(r => setTimeout(r, 200));
+  await sleep(200);
 
   // =====================
   // 3. Multi-Touch (Pinch Zoom)
   // =====================
   console.log('\n--- 3. Multi-Touch (Pinch Zoom) ---');
 
-  const finger1 = `finger-1-${Date.now()}`;
-  const finger2 = `finger-2-${Date.now()}`;
+  // Each finger has its own gesture id
+  const finger1 = 3;
+  const finger2 = 4;
 
   // Start both fingers
-  await publisher.gesture('/touch/finger/1', {
-    id: finger1,
-    phase: 'start',
-    x: 200,
-    y: 200
-  });
-
-  await publisher.gesture('/touch/finger/2', {
-    id: finger2,
-    phase: 'start',
-    x: 220,
-    y: 200
-  });
+  publisher.gesture('/touch/finger/1', finger1, 'start', { x: 200, y: 200 });
+  publisher.gesture('/touch/finger/2', finger2, 'start', { x: 220, y: 200 });
 
   // Pinch out (spread fingers apart)
   for (let i = 0; i < 20; i++) {
     const spread = i * 5;
 
-    await publisher.gesture('/touch/finger/1', {
-      id: finger1,
-      phase: 'move',
-      x: 200 - spread,
-      y: 200
-    });
+    publisher.gesture('/touch/finger/1', finger1, 'move', { x: 200 - spread, y: 200 });
+    publisher.gesture('/touch/finger/2', finger2, 'move', { x: 220 + spread, y: 200 });
 
-    await publisher.gesture('/touch/finger/2', {
-      id: finger2,
-      phase: 'move',
-      x: 220 + spread,
-      y: 200
-    });
-
-    await new Promise(r => setTimeout(r, 50));
+    await sleep(50);
   }
 
   // End both fingers
-  await publisher.gesture('/touch/finger/1', { id: finger1, phase: 'end', x: 100, y: 200 });
-  await publisher.gesture('/touch/finger/2', { id: finger2, phase: 'end', x: 320, y: 200 });
+  publisher.gesture('/touch/finger/1', finger1, 'end', { x: 100, y: 200 });
+  publisher.gesture('/touch/finger/2', finger2, 'end', { x: 320, y: 200 });
 
-  await new Promise(r => setTimeout(r, 200));
+  await sleep(200);
 
   // =====================
   // 4. High-Frequency Input (Demonstrates Coalescing)
   // =====================
   console.log('\n--- 4. High-Frequency Input (240Hz Pen) ---');
-  console.log('Sending 240 gesture moves (with coalescing, expect ~24 received)...');
+  console.log('Sending 240 gesture moves (a router may coalesce them, so expect fewer received)...');
 
-  const hfId = `hf-${Date.now()}`;
+  const hfId = 5;
   let sentCount = 0;
 
-  await publisher.gesture('/touch/highfreq', { id: hfId, phase: 'start', x: 0, y: 0 });
+  publisher.gesture('/touch/highfreq', hfId, 'start', { x: 0, y: 0 });
 
   // Simulate 240Hz pen input for 1 second
   const startTime = Date.now();
   for (let i = 0; i < 240; i++) {
-    await publisher.gesture('/touch/highfreq', {
-      id: hfId,
-      phase: 'move',
+    publisher.gesture('/touch/highfreq', hfId, 'move', {
       x: i,
       y: Math.sin(i * 0.1) * 50
     });
@@ -228,20 +199,20 @@ async function main() {
     const elapsed = Date.now() - startTime;
     const expected = (i + 1) * (1000 / 240);
     if (expected > elapsed) {
-      await new Promise(r => setTimeout(r, expected - elapsed));
+      await sleep(expected - elapsed);
     }
   }
 
-  await publisher.gesture('/touch/highfreq', { id: hfId, phase: 'end', x: 240, y: 0 });
+  publisher.gesture('/touch/highfreq', hfId, 'end', { x: 240, y: 0 });
 
   console.log(`Sent ${sentCount} moves`);
-  await new Promise(r => setTimeout(r, 500));
+  await sleep(500);
 
-  // Check coalescing stats
-  const hfGesture = activeGestures.get(hfId);
-  if (hfGesture) {
-    const reduction = ((sentCount - hfGesture.moves) / sentCount * 100).toFixed(1);
-    console.log(`Received ${hfGesture.moves} moves (${reduction}% bandwidth reduction)`);
+  // Check coalescing stats (the gesture has ended, so read the saved count)
+  const received = movesReceived.get(hfId);
+  if (received !== undefined) {
+    const reduction = ((sentCount - received) / sentCount * 100).toFixed(1);
+    console.log(`Received ${received} moves (${reduction}% bandwidth reduction)`);
   }
 
   // =====================
@@ -249,46 +220,24 @@ async function main() {
   // =====================
   console.log('\n--- 5. Gesture with Custom Metadata ---');
 
-  const metaId = `meta-${Date.now()}`;
+  const metaId = 6;
 
-  await publisher.gesture('/touch/custom', {
-    id: metaId,
-    phase: 'start',
-    x: 100,
-    y: 100,
-    // Custom metadata
-    metadata: {
-      device: 'wacom-intuos',
-      tool: 'brush',
-      size: 24,
-      color: '#ff5500'
-    }
-  });
+  // Any extra fields in the data come through to the subscriber as they are
+  const brush = {
+    device: 'wacom-intuos',
+    tool: 'brush',
+    size: 24,
+    color: '#ff5500'
+  };
 
-  await publisher.gesture('/touch/custom', {
-    id: metaId,
-    phase: 'move',
-    x: 150,
-    y: 120,
-    metadata: {
-      device: 'wacom-intuos',
-      tool: 'brush',
-      size: 24,
-      color: '#ff5500'
-    }
-  });
+  publisher.gesture('/touch/custom', metaId, 'start', { x: 100, y: 100, metadata: brush });
+  publisher.gesture('/touch/custom', metaId, 'move', { x: 150, y: 120, metadata: brush });
+  publisher.gesture('/touch/custom', metaId, 'end', { x: 200, y: 140 });
 
-  await publisher.gesture('/touch/custom', {
-    id: metaId,
-    phase: 'end',
-    x: 200,
-    y: 140
-  });
+  await sleep(300);
 
-  await new Promise(r => setTimeout(r, 300));
-
-  await publisher.disconnect();
-  await subscriber.disconnect();
+  publisher.close();
+  subscriber.close();
   console.log('\n=== Gesture demos complete ===');
 }
 

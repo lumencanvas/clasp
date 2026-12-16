@@ -1,161 +1,97 @@
 //! CLASP P2P WebRTC Example (Rust)
 //!
-//! Demonstrates peer-to-peer communication using WebRTC DataChannels.
+//! Two peers find each other through the router, open a WebRTC DataChannel,
+//! and send data directly. The router carries only the signaling.
 //!
-//! Usage:
-//!   # Terminal 1
-//!   PEER_ID=peer-a cargo run --example p2p_webrtc
+//! Usage (the same command in two terminals):
+//!   cargo run -p clasp-examples --features p2p --example p2p_webrtc
 //!
-//!   # Terminal 2
-//!   PEER_ID=peer-b CONNECT_TO=peer-a cargo run --example p2p_webrtc
+//! A peer announces itself when it connects. The peer that was already
+//! running sees the announcement and connects to the newcomer.
 
-use clasp_client::Clasp;
-use clasp_transport::p2p::{P2PConfig, P2PManager};
+use bytes::Bytes;
+use clasp_client::{Clasp, P2PEvent, SendResult};
+use clasp_core::P2PConfig;
 use std::env;
-use std::sync::Arc;
-use tokio::sync::RwLock;
+use std::time::Duration;
+use tokio::sync::mpsc;
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("\n=== CLASP P2P WebRTC Example (Rust) ===");
+async fn main() -> anyhow::Result<()> {
+    println!("=== CLASP P2P WebRTC Example (Rust) ===\n");
 
-    let peer_id = env::var("PEER_ID").unwrap_or_else(|_| {
-        format!(
-            "peer-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis()
-        )
+    let url = env::var("CLASP_URL").unwrap_or_else(|_| "ws://localhost:7330".to_string());
+
+    let client = Clasp::builder(&url)
+        .name("P2P Example")
+        .p2p_config(P2PConfig::default())
+        .connect()
+        .await?;
+    println!("Session: {}", client.session_id().unwrap_or_default());
+
+    // P2P events arrive on the client's tasks; handle them here.
+    let (tx, mut events) = mpsc::unbounded_channel();
+    client.on_p2p_event(move |event| {
+        let _ = tx.send(event);
     });
-    let connect_to = env::var("CONNECT_TO").ok();
-    let rendezvous_url =
-        env::var("RENDEZVOUS_URL").unwrap_or_else(|_| "https://relay.clasp.to".to_string());
 
-    println!("Peer ID: {}", peer_id);
+    println!("Waiting for a peer: run this example again in another terminal.\n");
 
-    // Create P2P manager
-    let config = P2PConfig {
-        peer_id: peer_id.clone(),
-        rendezvous_url,
-        ice_servers: vec![
-            "stun:stun.l.google.com:19302".to_string(),
-            "stun:stun1.l.google.com:19302".to_string(),
-        ],
-        use_unreliable_channel: true,
-        ..Default::default()
-    };
-
-    let p2p = Arc::new(P2PManager::new(config).await?);
-
-    // Handle incoming connections
-    let p2p_clone = p2p.clone();
-    tokio::spawn(async move {
-        let mut rx = p2p_clone.connections();
-        while let Some(peer) = rx.recv().await {
-            println!("[P2P] Peer connected: {}", peer.id());
-
-            // Subscribe to messages
-            let peer_id = peer.id().to_string();
-            peer.subscribe("/chat/*", move |value, address| {
-                println!("[{}] {}: {:?}", peer_id, address, value);
-            })
-            .await
-            .ok();
-
-            let peer_id = peer.id().to_string();
-            peer.subscribe("/sensor/accel", move |value, _| {
-                if let Some(obj) = value.as_object() {
-                    let x = obj.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let y = obj.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let z = obj.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    println!(
-                        "[{}] Accelerometer: x={:.2}, y={:.2}, z={:.2}",
-                        peer_id, x, y, z
-                    );
+    let deadline = tokio::time::sleep(Duration::from_secs(60));
+    tokio::pin!(deadline);
+    loop {
+        let event = tokio::select! {
+            _ = &mut deadline => {
+                println!("Stopping after 60 s");
+                break;
+            }
+            _ = tokio::signal::ctrl_c() => break,
+            event = events.recv() => match event {
+                Some(event) => event,
+                None => break,
+            },
+        };
+        match event {
+            P2PEvent::PeerAnnounced { session_id, .. } => {
+                println!("Peer announced: {session_id}, connecting");
+                client.connect_to_peer(&session_id).await?;
+            }
+            P2PEvent::Connected { peer_session_id } => {
+                println!("Connected to {peer_session_id}");
+                let hello = Bytes::from("hello over a DataChannel");
+                let how = client.send_p2p(&peer_session_id, hello, true).await?;
+                let route = match how {
+                    SendResult::P2P => "directly",
+                    SendResult::Relay => "through the router",
+                };
+                println!("  sent a hello {route}");
+                for i in 0..5 {
+                    let sample = Bytes::from(format!("sample {i}"));
+                    client.send_p2p(&peer_session_id, sample, false).await?;
                 }
-            })
-            .await
-            .ok();
-        }
-    });
-
-    // Register with rendezvous
-    println!("\nRegistering with rendezvous server...");
-    p2p.register(
-        vec!["demo".to_string(), "webrtc".to_string(), "rust".to_string()],
-        serde_json::json!({
-            "name": format!("Rust Peer {}", peer_id),
-            "capabilities": ["chat", "sensors"]
-        }),
-    )
-    .await?;
-    println!("Registered successfully!");
-
-    // Connect to peer if specified
-    if let Some(target) = connect_to {
-        println!("\nConnecting to peer: {}...", target);
-
-        match p2p.connect(&target).await {
-            Ok(peer) => {
-                println!("Connected to {}!", peer.id());
-
-                // Send greeting
-                peer.set("/chat/greeting", format!("Hello from Rust {}!", peer_id))
-                    .await?;
-
-                // Stream sensor data
-                let peer = Arc::new(peer);
-                let peer_clone = peer.clone();
-                tokio::spawn(async move {
-                    let mut i = 0u64;
-                    loop {
-                        let t = i as f64 * 0.1;
-                        let _ = peer_clone
-                            .stream(
-                                "/sensor/accel",
-                                serde_json::json!({
-                                    "x": t.sin(),
-                                    "y": t.cos(),
-                                    "z": (t * 0.5).sin()
-                                }),
-                            )
-                            .await;
-                        i += 1;
-                        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-                    }
-                });
+                println!("  sent 5 samples on the unreliable channel");
             }
-            Err(e) => {
-                println!("Failed to connect: {}", e);
+            P2PEvent::Data {
+                peer_session_id,
+                data,
+                reliable,
+            } => {
+                let channel = if reliable { "reliable" } else { "unreliable" };
+                println!(
+                    "From {peer_session_id} ({channel}): {}",
+                    String::from_utf8_lossy(&data)
+                );
             }
+            P2PEvent::ConnectionFailed {
+                peer_session_id,
+                reason,
+            } => println!("No P2P link to {peer_session_id}: {reason}"),
+            P2PEvent::Disconnected {
+                peer_session_id, ..
+            } => println!("{peer_session_id} disconnected"),
         }
-    } else {
-        println!("\nWaiting for incoming connections...");
-        println!(
-            "Run another instance with: CONNECT_TO={} cargo run --example p2p_webrtc",
-            peer_id
-        );
     }
 
-    // Discover peers
-    println!("\nDiscovering peers...");
-    let peers = p2p.discover(Some(vec!["demo".to_string()]), 100).await?;
-    println!("Found {} peer(s):", peers.len());
-    for p in peers {
-        println!(
-            "  - {}: {}",
-            p.id,
-            p.metadata
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Unknown")
-        );
-    }
-
-    // Keep running
-    println!("\nPress Ctrl+C to exit");
-    tokio::signal::ctrl_c().await?;
-
+    client.close().await;
     Ok(())
 }

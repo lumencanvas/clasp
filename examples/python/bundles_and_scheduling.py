@@ -24,7 +24,7 @@ async def main():
     print("Connected to CLASP server")
 
     # Print every change, with the local time it arrived.
-    @client.on("/**")
+    @client.on("/show/**")
     def on_change(value, address):
         time_str = datetime.now().strftime("%H:%M:%S.%f")[:-3]
         print(f"[{time_str}] {address} = {value}")
@@ -39,11 +39,11 @@ async def main():
 
     await client.bundle(
         [
-            {"set": ["/scene/active", "sunset"]},
-            {"set": ["/lights/1/brightness", 0.8]},
-            {"set": ["/lights/1/color", {"r": 255, "g": 180, "b": 100}]},
-            {"set": ["/lights/2/brightness", 0.6]},
-            {"emit": ["/scene/activated", {"name": "sunset"}]},
+            {"set": ["/show/scene/active", "sunset"]},
+            {"set": ["/show/lights/1/brightness", 0.8]},
+            {"set": ["/show/lights/1/color", {"r": 255, "g": 180, "b": 100}]},
+            {"set": ["/show/lights/2/brightness", 0.6]},
+            {"emit": ["/show/scene/activated", {"name": "sunset"}]},
         ]
     )
     print("Atomic bundle sent!")
@@ -60,8 +60,8 @@ async def main():
 
     await client.bundle(
         [
-            {"set": ["/scheduled/counter", 1]},
-            {"emit": ["/scheduled/triggered", {"scheduled": True}]},
+            {"set": ["/show/scheduled/counter", 1]},
+            {"emit": ["/show/scheduled/triggered", {"scheduled": True}]},
         ],
         at=execute_at,
     )
@@ -81,8 +81,8 @@ async def main():
     for i in range(6):
         await client.bundle(
             [
-                {"set": ["/animation/brightness", i / 5]},
-                {"set": ["/animation/step", i]},
+                {"set": ["/show/animation/brightness", i / 5]},
+                {"set": ["/show/animation/step", i]},
             ],
             at=animation_start + i * step_duration,
         )
@@ -97,9 +97,9 @@ async def main():
 
     await client.bundle(
         [
-            {"set": ["/cue/current", "intro"]},
-            {"set": ["/cue/progress", 0]},
-            {"emit": ["/cue/started", {"name": "intro"}]},
+            {"set": ["/show/cue/current", "intro"]},
+            {"set": ["/show/cue/progress", 0]},
+            {"emit": ["/show/cue/started", {"name": "intro"}]},
         ]
     )
     print("Mixed bundle sent!")

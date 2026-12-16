@@ -25,9 +25,9 @@ npm install @clasp-to/core
 | `simple-publisher.js` | Basic publishing: set params, emit events, stream data |
 | `simple-subscriber.js` | Subscribing with wildcards, rate limiting, epsilon filtering |
 | `signal-types.js` | All 5 signal types: Param, Event, Stream, Gesture, Timeline |
-| `bundles-and-scheduling.js` | Atomic bundles, scheduled execution, cancellation |
+| `bundles-and-scheduling.js` | Atomic bundles, scheduled execution, params and events together |
 | `gestures.js` | Touch/pen input, multi-touch, pressure sensitivity, coalescing |
-| `discovery.js` | mDNS discovery, UDP broadcast, manual connection |
+| `discovery.js` | Finding routers through a rendezvous server with `@clasp-to/sdk`, tags, watching |
 | `locks.js` | Exclusive control, lock contention, hierarchical locks |
 | `late-joiner.js` | State synchronization for late-joining clients |
 | `security-tokens.js` | CPSK tokens, scoped permissions, authentication |
@@ -96,31 +96,31 @@ python bundles_and_scheduling.py
 
 ## Rust Examples
 
-Located in `examples/rust/`. These are cargo examples.
+Located in `examples/rust/`, as the examples of the `clasp-examples` workspace crate, so CI keeps them compiling. In your own project:
 
-```bash
-# Add to your Cargo.toml
+```toml
 [dependencies]
-clasp-client = "3.0"
-clasp-router = "3.0"  # If embedding a router
+clasp-client = "5.0"
+clasp-router = "5.0"  # If embedding a router
 ```
 
 | Example | Description |
 |---------|-------------|
 | `basic-client.rs` | Comprehensive client example |
-| `signal_types.rs` | All signal types in Rust |
+| `signal_types.rs` | All 5 signal types, one client sending and one listening |
 | `bundles_and_scheduling.rs` | Atomic and scheduled bundles |
 | `late_joiner.rs` | State synchronization |
-| `security_tokens.rs` | Token authentication |
-| `p2p_webrtc.rs` | WebRTC peer-to-peer |
-| `embedded-server.rs` | Embedding router in your app |
+| `security_tokens.rs` | Token authentication and refused writes |
+| `encrypted-client.rs` | An end-to-end encryption session from `clasp-crypto` |
+| `p2p_webrtc.rs` | Two peers over a WebRTC DataChannel, signaled through the router |
+| `embedded-server.rs` | Embedding a router in your app |
 
 ### Run an Example
 
 ```bash
-cargo run --example basic-client
-cargo run --example signal_types
-cargo run --example bundles_and_scheduling
+cargo run -p clasp-examples --example basic-client
+cargo run -p clasp-examples --example signal_types
+cargo run -p clasp-examples --features p2p --example p2p_webrtc
 # etc.
 ```
 
@@ -138,9 +138,10 @@ cargo run --example bundles_and_scheduling
 | Wildcard Subscriptions | simple-subscriber | signal_types | basic-client |
 | Late Joiner Sync | late-joiner | late_joiner | late_joiner |
 | Locks | locks | - | - |
-| Discovery (mDNS/UDP) | discovery | - | - |
+| Discovery (rendezvous) | discovery | - | - |
 | Security Tokens | security-tokens | security_tokens | security_tokens |
-| P2P WebRTC | p2p-webrtc | p2p_webrtc | p2p_webrtc |
+| P2P WebRTC | video-p2p.html | - | p2p_webrtc |
+| E2E Encryption | easy-client-rooms | - | encrypted-client |
 | Embedded Server | embedded-server | embedded_server | embedded-server |
 | Relay Server SDK | relay-server | - | - |
 | Easy Client SDK | easy-client | - | - |
@@ -163,12 +164,7 @@ docker compose down
 
 ## Environment Variables
 
-All examples support:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `CLASP_URL` | `ws://localhost:7330` | CLASP server URL |
-| `CLASP_TOKEN` | (none) | Authentication token |
+All examples read `CLASP_URL` (default `ws://localhost:7330`) for the router to use. The security examples take their tokens from `READ_TOKEN`, `LIGHTS_TOKEN` and `ADMIN_TOKEN`, and the discovery example its rendezvous server from `RENDEZVOUS_URL`.
 
 ## Running a CLASP Server
 
@@ -178,17 +174,17 @@ Options:
 
 2. **Docker**:
    ```bash
-   docker run -p 7330:7330 lumencanvas/clasp-router
+   docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay
    ```
 
 3. **From Source**:
    ```bash
-   cargo run -p clasp-router-server
+   cargo run -p clasp-router-server -- --listen 0.0.0.0:7330
    ```
 
 ## More Resources
 
-- [Tutorials](../docs/tutorials/) - Step-by-step learning guides
-- [How-To Guides](../docs/how-to/) - Solve specific problems
-- [API Reference](../docs/reference/api/) - Complete API documentation
-- [Integrations](../docs/integrations/) - TouchOSC, Resolume, QLab, etc.
+- [Getting Started](../docs/getting-started/README.md): first connection and the examples in each language
+- [SDKs](../docs/sdk/): JavaScript, Python, Rust and more
+- [Reference](../docs/reference/README.md): API, protocol and CLI reference
+- [Protocols](../docs/protocols/README.md): OSC, MIDI, MQTT, DMX, Art-Net and other bridges

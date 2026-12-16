@@ -398,10 +398,11 @@ Working examples in `examples/rust/`:
 | `embedded-server.rs` | Embedded CLASP router |
 | `encrypted-client.rs` | E2E encrypted client with `clasp-crypto` |
 
-Run any example with:
+They are the examples of the `clasp-examples` workspace crate. Run one with:
 
 ```bash
-cargo run --example basic-client
+cargo run -p clasp-examples --example basic-client
+cargo run -p clasp-examples --features p2p --example p2p_webrtc
 ```
 
 ## E2E Encryption

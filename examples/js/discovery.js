@@ -1,172 +1,251 @@
 /**
  * CLASP Discovery Example
  *
- * Demonstrates automatic service discovery:
- * - mDNS (Bonjour/Avahi) for LAN discovery
- * - UDP broadcast fallback
- * - Manual connection for browsers/WAN
+ * Demonstrates finding CLASP routers from JavaScript:
+ * - Rendezvous discovery: ask a rendezvous server which routers are registered
+ * - Filtering by tag
+ * - Local discovery: probe this machine for routers
+ * - Manual connection with a known URL
+ * - Watching for routers that appear and disappear
+ *
+ * Discovery lives in @clasp-to/sdk (discover, discoverLocal, watch), not in
+ * @clasp-to/core. mDNS and UDP broadcast discovery exist in the Rust
+ * crate clasp-discovery, but the JavaScript packages do not have them, and a
+ * browser cannot do either. From JavaScript you ask a rendezvous server over
+ * HTTP, which works everywhere.
+ *
+ * Routers do not announce themselves to a rendezvous server. Something has
+ * to register them, using the server's HTTP API. This example does that for
+ * you with a few lines of fetch (see register below), so there is something
+ * to find, and removes its entries when it finishes.
  *
  * Usage:
+ *   # A router, and a rendezvous server beside it (the relay has one built in)
+ *   clasp-relay --ws-port 7330 --rendezvous-port 7340
+ *
  *   node discovery.js
+ *
+ * Environment:
+ *   CLASP_URL         the router to register and connect to (ws://localhost:7330)
+ *   RENDEZVOUS_URL    the rendezvous server (http://localhost:7340)
+ *   RENDEZVOUS_TOKEN  only if the rendezvous server asks for a token
  */
 
-import { Clasp, Discovery } from '@clasp-to/core';
+import { Clasp } from '@clasp-to/core';
+import { discover, discoverLocal, watch } from '@clasp-to/sdk';
+
+const CLASP_URL = process.env.CLASP_URL || 'ws://localhost:7330';
+const RENDEZVOUS_URL = (process.env.RENDEZVOUS_URL || 'http://localhost:7340').replace(/\/+$/, '');
+const RENDEZVOUS_TOKEN = process.env.RENDEZVOUS_TOKEN;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Register a router with the rendezvous server. The answer holds the entry's
+// id and a secret that only the registrant has, needed to remove it again.
+async function register(device) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (RENDEZVOUS_TOKEN) headers.Authorization = `Bearer ${RENDEZVOUS_TOKEN}`;
+  const res = await fetch(`${RENDEZVOUS_URL}/api/v1/register`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ features: ['param', 'event', 'stream'], ...device })
+  });
+  if (!res.ok) throw new Error(`Registering ${device.name} failed: HTTP ${res.status}`);
+  return res.json();
+}
+
+async function unregister(entry) {
+  await fetch(`${RENDEZVOUS_URL}/api/v1/unregister/${entry.id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${entry.secret}` }
+  });
+}
+
+// Try the discovered routers in turn and keep the first that answers.
+// Entries can be stale (a router that went away before its entry expired),
+// so a real client has to expect some of them to fail.
+async function connectToFirstAvailable(servers) {
+  for (const server of servers) {
+    const client = new Clasp(server.url, {
+      name: 'Discovery Client',
+      reconnect: false,
+      connectionTimeout: 2000
+    });
+    try {
+      await client.connect();
+      return { client, server };
+    } catch (err) {
+      console.log(`  ${server.name} (${server.url}) did not answer: ${err.message}`);
+      client.close();
+    }
+  }
+  return null;
+}
 
 async function main() {
   console.log('=== CLASP Discovery Example ===\n');
 
-  // =====================
-  // 1. Automatic Discovery (mDNS)
-  // =====================
-  console.log('--- 1. mDNS Discovery ---');
-  console.log('Searching for CLASP servers on the local network...\n');
-
-  const discovery = new Discovery();
-
-  // Listen for discovered servers
-  discovery.on('found', (server) => {
-    console.log(`[FOUND] ${server.name}`);
-    console.log(`        URL: ${server.url}`);
-    console.log(`        Version: ${server.version}`);
-    console.log(`        Features: ${server.features.join(', ')}`);
-    console.log();
-  });
-
-  discovery.on('lost', (server) => {
-    console.log(`[LOST] ${server.name} (${server.url})`);
-  });
-
-  // Start mDNS discovery
-  // Service type: _clasp._tcp.local
-  await discovery.start({
-    mdns: true,
-    udpBroadcast: true,
-    timeout: 5000 // Search for 5 seconds
-  });
-
-  console.log('Waiting for discovery (5 seconds)...\n');
-  await new Promise(r => setTimeout(r, 5000));
-
-  // Get all discovered servers
-  const servers = discovery.servers;
-  console.log(`\nDiscovered ${servers.length} server(s)`);
-
-  // =====================
-  // 2. Connect to First Available
-  // =====================
-  if (servers.length > 0) {
-    console.log('\n--- 2. Connecting to First Available ---');
-
-    const server = servers[0];
-    console.log(`Connecting to: ${server.name} at ${server.url}`);
-
-    const client = new Clasp(server.url);
-    await client.connect({ name: 'Discovery Client' });
-    console.log('Connected successfully!');
-
-    // Do something with the connection
-    client.on('/**', (value, address) => {
-      console.log(`[${server.name}] ${address} = ${JSON.stringify(value)}`);
-    });
-
-    await new Promise(r => setTimeout(r, 2000));
-    await client.disconnect();
+  // Is there a rendezvous server to talk to?
+  try {
+    const health = await fetch(`${RENDEZVOUS_URL}/api/v1/health`);
+    if (!health.ok) throw new Error(`HTTP ${health.status}`);
+  } catch (err) {
+    console.log(`No rendezvous server at ${RENDEZVOUS_URL} (${err.message}).`);
+    console.log('Start one with: clasp-relay --ws-port 7330 --rendezvous-port 7340');
+    return;
   }
+  console.log(`Rendezvous server: ${RENDEZVOUS_URL}`);
 
-  // =====================
-  // 3. Discovery with Filtering
-  // =====================
-  console.log('\n--- 3. Filtered Discovery ---');
-  console.log('Searching for servers with specific features...\n');
-
-  const filteredServers = await Discovery.find({
-    features: ['param', 'event'], // Must support params and events
-    timeout: 3000
-  });
-
-  console.log(`Found ${filteredServers.length} server(s) with required features`);
-  filteredServers.forEach(s => {
-    console.log(`  - ${s.name}: ${s.url}`);
-  });
-
-  // =====================
-  // 4. UDP Broadcast Fallback
-  // =====================
-  console.log('\n--- 4. UDP Broadcast Fallback ---');
-  console.log('Using UDP broadcast when mDNS is unavailable...\n');
-
-  const udpDiscovery = new Discovery();
-
-  await udpDiscovery.start({
-    mdns: false, // Disable mDNS
-    udpBroadcast: true,
-    udpPort: 7331, // CLASP discovery port
-    timeout: 3000
-  });
-
-  await new Promise(r => setTimeout(r, 3000));
-
-  const udpServers = udpDiscovery.servers;
-  console.log(`UDP broadcast found ${udpServers.length} server(s)`);
-
-  // =====================
-  // 5. Manual Connection (for browsers)
-  // =====================
-  console.log('\n--- 5. Manual Connection ---');
-  console.log('Browsers cannot use mDNS/UDP. Use manual URL or QR code.\n');
-
-  // Example: Connect with known URL
-  const manualUrl = process.env.CLASP_URL || 'ws://localhost:7330';
-  console.log(`Manual URL: ${manualUrl}`);
+  // Put two routers on the server so there is something to find.
+  const entries = [];
+  entries.push(await register({
+    name: 'Studio Router',
+    endpoints: { ws: CLASP_URL },
+    tags: ['studio']
+  }));
+  // Nothing listens at this URL, like a router that went away but whose
+  // entry has not expired yet.
+  entries.push(await register({
+    name: 'Stage Router',
+    endpoints: { ws: 'ws://127.0.0.1:1' },
+    tags: ['stage']
+  }));
+  console.log('Registered "Studio Router" and "Stage Router"');
 
   try {
-    const manual = new Clasp(manualUrl);
-    await manual.connect({ name: 'Manual Client' });
-    console.log('Manual connection successful!');
+    // =====================
+    // 1. Rendezvous Discovery
+    // =====================
+    console.log('\n--- 1. Rendezvous Discovery ---');
+    console.log('Asking the rendezvous server for registered routers...\n');
 
-    // Get server info
-    const info = manual.serverInfo;
-    console.log(`Server: ${info.name} v${info.version}`);
-    console.log(`Features: ${info.features.join(', ')}`);
+    const servers = await discover({
+      rendezvousUrl: RENDEZVOUS_URL,
+      token: RENDEZVOUS_TOKEN,
+      timeout: 3000
+    });
 
-    await manual.disconnect();
-  } catch (err) {
-    console.log(`Could not connect to ${manualUrl}: ${err.message}`);
+    servers.forEach((server) => {
+      console.log(`[FOUND] ${server.name}`);
+      console.log(`        URL: ${server.url}`);
+      console.log();
+    });
+    console.log(`Discovered ${servers.length} server(s)`);
+
+    // =====================
+    // 2. Connect to First Available
+    // =====================
+    if (servers.length > 0) {
+      console.log('\n--- 2. Connecting to First Available ---');
+
+      const found = await connectToFirstAvailable(servers);
+      if (found) {
+        const { client, server } = found;
+        console.log(`Connected to: ${server.name} at ${server.url}`);
+        console.log(`Session: ${client.session}`);
+
+        // Do something with the connection
+        client.on('/discovery/**', (value, address) => {
+          console.log(`[${server.name}] ${address} = ${JSON.stringify(value)}`);
+        });
+        await sleep(100);
+        client.set('/discovery/hello', `hello from ${server.name}`);
+
+        await sleep(500);
+        client.close();
+      } else {
+        console.log('No discovered router answered.');
+      }
+    }
+
+    // =====================
+    // 3. Discovery with Filtering
+    // =====================
+    console.log('\n--- 3. Filtered Discovery ---');
+    console.log('Searching for routers tagged "studio"...\n');
+
+    const filteredServers = await discover({
+      rendezvousUrl: RENDEZVOUS_URL,
+      token: RENDEZVOUS_TOKEN,
+      tag: 'studio',
+      timeout: 3000
+    });
+
+    console.log(`Found ${filteredServers.length} server(s) with the tag`);
+    filteredServers.forEach((s) => {
+      console.log(`  - ${s.name}: ${s.url}`);
+    });
+
+    // =====================
+    // 4. Local Discovery
+    // =====================
+    console.log('\n--- 4. Local Discovery ---');
+    console.log('Probing this machine for routers (no rendezvous server needed)...\n');
+
+    // Checks localhost ports 7330-7339, and counts a router there if its
+    // HTTP auth endpoint (20 ports higher, 7350-7359) answers. A router on
+    // other ports, or without an auth port, is not found this way.
+    const local = await discoverLocal({ timeout: 1000 });
+    console.log(`Local probe found ${local.length} server(s)`);
+    local.forEach((s) => {
+      console.log(`  - ${s.name}: ${s.url}`);
+    });
+
+    // =====================
+    // 5. Manual Connection
+    // =====================
+    console.log('\n--- 5. Manual Connection ---');
+    console.log('When you already know the URL, skip discovery. Share it as text or a QR code.\n');
+
+    // Example: Connect with known URL
+    console.log(`Manual URL: ${CLASP_URL}`);
+
+    const manual = new Clasp(CLASP_URL, { name: 'Manual Client', reconnect: false, connectionTimeout: 2000 });
+    try {
+      await manual.connect();
+      console.log('Manual connection successful!');
+      console.log(`Session: ${manual.session}`);
+    } catch (err) {
+      console.log(`Could not connect to ${CLASP_URL}: ${err.message}`);
+    }
+    manual.close();
+
+    // =====================
+    // 6. Continuous Discovery
+    // =====================
+    console.log('\n--- 6. Continuous Discovery ---');
+    console.log('Watching for routers joining/leaving (about 7 seconds)...\n');
+
+    // watch() polls the rendezvous server (every second here) and reports
+    // changes. The first poll reports every router already registered.
+    const stop = watch((event) => {
+      if (event.type === 'found') {
+        console.log(`[+] Router joined: ${event.name} at ${event.url}`);
+      } else if (event.type === 'lost') {
+        console.log(`[-] Router left: ${event.name}`);
+      } else if (event.type === 'error') {
+        console.log(`[!] Discovery error: ${event.error.message}`);
+      }
+    }, { rendezvousUrl: RENDEZVOUS_URL, token: RENDEZVOUS_TOKEN, interval: 1000 });
+
+    await sleep(2000);
+    console.log('(registering "Late Router")');
+    const late = await register({
+      name: 'Late Router',
+      endpoints: { ws: 'ws://127.0.0.1:2' },
+      tags: ['studio']
+    });
+
+    await sleep(2500);
+    console.log('(removing "Late Router")');
+    await unregister(late);
+
+    await sleep(2500);
+    stop();
+  } finally {
+    // Remove what this example registered
+    await Promise.all(entries.map(unregister));
   }
-
-  // =====================
-  // 6. Discovery Events
-  // =====================
-  console.log('\n--- 6. Continuous Discovery ---');
-  console.log('Monitoring for servers joining/leaving (10 seconds)...\n');
-
-  const continuous = new Discovery();
-
-  continuous.on('found', (server) => {
-    console.log(`[+] Server joined: ${server.name} at ${server.url}`);
-  });
-
-  continuous.on('lost', (server) => {
-    console.log(`[-] Server left: ${server.name}`);
-  });
-
-  continuous.on('error', (err) => {
-    console.log(`[!] Discovery error: ${err.message}`);
-  });
-
-  // Start continuous discovery (no timeout)
-  await continuous.start({
-    mdns: true,
-    udpBroadcast: true,
-    continuous: true
-  });
-
-  await new Promise(r => setTimeout(r, 10000));
-
-  // Clean up
-  await continuous.stop();
-  await discovery.stop();
-  await udpDiscovery.stop();
 
   console.log('\n=== Discovery demo complete ===');
 }

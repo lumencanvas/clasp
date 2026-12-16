@@ -1,45 +1,68 @@
 //! CLASP Security & Capability Tokens Example (Rust)
 //!
-//! Demonstrates authentication and authorization using CPSK tokens.
+//! Demonstrates authentication and authorization with CPSK tokens.
 //!
 //! Usage:
-//!   # Start router with security
-//!   cargo run -p clasp-router-server -- --security token
+//!   # A token file: one token per line, then its scopes
+//!   cat > tokens.txt <<'TOKENS'
+//!   cpsk_read_only_demo_token read:/**
+//!   cpsk_lights_control_demo_token read:/**,write:/lights/**
+//!   cpsk_admin_demo_token admin:/**
+//!   TOKENS
 //!
-//!   # Run example
-//!   CLASP_TOKEN=cpsk_xxx cargo run --example security_tokens
+//!   # Start a router that requires a token
+//!   cargo run -p clasp-router-server -- --listen 127.0.0.1:7330 \
+//!     --auth-mode authenticated --token-file tokens.txt
+//!
+//!   # Run the example
+//!   cargo run -p clasp-examples --example security_tokens
 
-use clasp_client::{Clasp, ClaspBuilder};
+use clasp_client::{Clasp, ClientError};
 use std::env;
+use std::time::Duration;
+
+/// Write, then report whether the router refused it. A write does not wait
+/// for an answer: a refusal arrives as ERROR 301, kept as the last error.
+async fn try_write(client: &Clasp, address: &str, value: f64) -> anyhow::Result<()> {
+    client.clear_error();
+    client.set(address, value).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    match client.last_error() {
+        Some(e) => println!("Writing {address}: refused, {} {}", e.code, e.message),
+        None => println!("Set {address} = {value} (allowed)"),
+    }
+    Ok(())
+}
+
+async fn connect(url: &str, name: &str, token: &str) -> Result<Clasp, ClientError> {
+    Clasp::builder(url).name(name).token(token).connect().await
+}
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> anyhow::Result<()> {
     println!("=== CLASP Security & Tokens Example (Rust) ===");
 
-    let clasp_url = env::var("CLASP_URL").unwrap_or_else(|_| "ws://localhost:7330".to_string());
-    println!("Server: {}", clasp_url);
+    let url = env::var("CLASP_URL").unwrap_or_else(|_| "ws://localhost:7330".to_string());
+    println!("Server: {}", url);
 
-    // Example tokens
-    let read_token = env::var("READ_TOKEN").unwrap_or_else(|_| "cpsk_read_only_demo".to_string());
+    let read_token =
+        env::var("READ_TOKEN").unwrap_or_else(|_| "cpsk_read_only_demo_token".to_string());
     let lights_token =
-        env::var("LIGHTS_TOKEN").unwrap_or_else(|_| "cpsk_lights_control_demo".to_string());
-    let admin_token = env::var("ADMIN_TOKEN").unwrap_or_else(|_| "cpsk_admin_demo".to_string());
+        env::var("LIGHTS_TOKEN").unwrap_or_else(|_| "cpsk_lights_control_demo_token".to_string());
+    let admin_token =
+        env::var("ADMIN_TOKEN").unwrap_or_else(|_| "cpsk_admin_demo_token".to_string());
 
-    // Check if server requires auth
-    let test_client = Clasp::connect_to(&clasp_url).await;
-    match test_client {
-        Ok(c) => {
-            println!("\nNote: Server is in OPEN mode (no authentication required)");
-            c.disconnect().await;
+    // Does the router require a token?
+    match Clasp::builder(&url).name("Probe").connect().await {
+        Ok(client) => {
+            println!("\nThe router is in open mode (no token needed); start it with --auth-mode authenticated");
+            client.close().await;
             return Ok(());
         }
-        Err(e) => {
-            if e.to_string().contains("AUTH_REQUIRED") {
-                println!("\nServer requires authentication - proceeding with demos");
-            } else {
-                return Err(e.into());
-            }
+        Err(ClientError::TokenRefused { code, message }) => {
+            println!("\nThe router requires a token ({code}: {message}): running the demos");
         }
+        Err(e) => return Err(e.into()),
     }
 
     // =====================
@@ -48,29 +71,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n=== Read-Only Token Demo ===");
     println!("Scope: read:/**");
 
-    let client = ClaspBuilder::new(&clasp_url)
-        .name("Read-Only Client")
-        .token(&read_token)
-        .build()
-        .await?;
-
+    let client = connect(&url, "Read-Only Client", &read_token).await?;
     println!("Connected with read-only token");
 
-    // Subscribe works
     client
         .subscribe("/lights/**", |value, address| {
             println!("[READ] {} = {:?}", address, value);
         })
         .await?;
-    println!("Subscribed to /lights/** - OK");
+    println!("Subscribed to /lights/** (allowed)");
 
-    // Try to write
-    match client.set("/lights/1/brightness", 0.5).await {
-        Ok(_) => println!("Write succeeded - UNEXPECTED!"),
-        Err(e) => println!("Write denied as expected: {}", e),
-    }
-
-    client.disconnect().await;
+    try_write(&client, "/lights/1/brightness", 0.5).await?;
+    client.close().await;
 
     // =====================
     // Scoped Write Demo
@@ -78,25 +90,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n=== Scoped Write Token Demo ===");
     println!("Scope: read:/**,write:/lights/**");
 
-    let client = ClaspBuilder::new(&clasp_url)
-        .name("Lights Controller")
-        .token(&lights_token)
-        .build()
-        .await?;
-
+    let client = connect(&url, "Lights Controller", &lights_token).await?;
     println!("Connected with lights control token");
 
-    // Write to lights (allowed)
-    client.set("/lights/living-room/brightness", 0.75).await?;
-    println!("Set /lights/living-room/brightness = 0.75 - OK");
-
-    // Try to write outside namespace
-    match client.set("/audio/master/volume", 0.8).await {
-        Ok(_) => println!("Write to /audio succeeded - UNEXPECTED!"),
-        Err(e) => println!("Write to /audio denied as expected: {}", e),
-    }
-
-    client.disconnect().await;
+    try_write(&client, "/lights/living-room/brightness", 0.75).await?;
+    try_write(&client, "/audio/master/volume", 0.8).await?;
+    client.close().await;
 
     // =====================
     // Admin Demo
@@ -104,21 +103,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n=== Admin Token Demo ===");
     println!("Scope: admin:/**");
 
-    let client = ClaspBuilder::new(&clasp_url)
-        .name("Admin Client")
-        .token(&admin_token)
-        .build()
-        .await?;
-
+    let client = connect(&url, "Admin Client", &admin_token).await?;
     println!("Connected with admin token");
 
-    // Admin can write everywhere
-    client.set("/lights/1/brightness", 1.0).await?;
-    client.set("/audio/master/volume", 0.7).await?;
-    client.set("/system/config/debug", true).await?;
-    println!("Admin writes to all namespaces - OK");
+    try_write(&client, "/lights/1/brightness", 1.0).await?;
+    try_write(&client, "/audio/master/volume", 0.7).await?;
+    client.close().await;
 
-    client.disconnect().await;
+    // =====================
+    // Bad Token Demo
+    // =====================
+    println!("\n=== Bad Token Demo ===");
+    match connect(&url, "Bad Client", "cpsk_not_a_real_token").await {
+        Err(ClientError::TokenRefused { code, message }) => {
+            println!("Connection refused as expected: {code} {message}")
+        }
+        Err(e) => println!("Connection failed: {e}"),
+        Ok(client) => {
+            println!("Connected with a bad token: UNEXPECTED");
+            client.close().await;
+        }
+    }
 
     println!("\n=== All security demos complete ===");
     Ok(())

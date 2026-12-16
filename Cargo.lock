@@ -1146,6 +1146,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "clasp-examples"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "clasp-client",
+ "clasp-core",
+ "clasp-crypto",
+ "clasp-router",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "clasp-federation"
 version = "5.0.0"
 dependencies = [

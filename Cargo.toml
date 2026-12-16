@@ -31,6 +31,7 @@ members = [
     "tools/clasp-router",
     "tools/clasp-bench",
     "clasp-e2e",
+    "examples/rust",
 ]
 
 [workspace.package]
