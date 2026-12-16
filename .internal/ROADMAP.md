@@ -292,6 +292,7 @@ Behavior changes to put in the release notes:
 - `deploy/relay/config/nats-cluster.conf`: the `relay` user may create and update only the sixteen param bucket streams and `CLASP_EVENTS`, instead of any stream in the account, so it can neither make other streams nor shrink another stream's limits. Operators with a copy of the file should take the new lines.
 - New `clasp_core::codec::peek_message_type(frame)`: a frame's message type from its first payload byte, without decoding. The kv write-back uses it to skip every bus frame that is not a SET instead of decoding each one.
 - A relay with `--replay-pattern` on a shared (JetStream) event log started its consumer at the stream's first event on most boots, because `serve_all` started the background tasks before its WebSocket serve had noted where the stream ended. Every retained event was read again and delivered to whoever was subscribed at that moment. The consumer now starts after the events already logged. A pod serving only MQTT or OSC also skipped the event log checks, including the refusal of an in-memory log in a cluster; `serve_all` now runs them first.
+- The outbound queue and bus health gauges (`clasp_outbound_queued_*`, `clasp_bus_*`) are sampled whatever the session timeout. The sampler started inside the idle session sweep, so with `--session-timeout 0` those gauges were never set.
 
 Also:
 

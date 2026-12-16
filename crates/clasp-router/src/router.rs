@@ -956,6 +956,10 @@ impl Router {
             self.start_session_cleanup_task();
         }
 
+        // Queue depth and bus health gauges.
+        #[cfg(feature = "metrics")]
+        crate::telemetry::watch(&self.sessions, &self.bus_interest, self.shutdown.subscribe());
+
         // Gesture flush, if coalescing is enabled.
         if let Some(ref registry) = self.gesture_registry {
             self.start_gesture_flush_task(Arc::clone(registry));
@@ -1334,8 +1338,6 @@ impl Router {
         let alive = BackgroundTaskGuard::new(&self.background);
 
         let mut shutdown_rx = self.shutdown.subscribe();
-        #[cfg(feature = "metrics")]
-        crate::telemetry::watch(&sessions, &self.bus_interest, self.shutdown.subscribe());
 
         tokio::spawn(async move {
             let _alive = alive;
