@@ -80,13 +80,13 @@ Pass a pattern to `on()` or `subscribe()` to receive signals matching that patte
 client.on('/lights/room1/brightness', (value) => { /* ... */ });
 
 // All params under a namespace
-client.on('/lights/**', (value, meta) => {
-  console.log(`${meta.address}: ${value}`);
+client.on('/lights/**', (value, address) => {
+  console.log(`${address}: ${value}`);
 });
 
 // One level of rooms, brightness only
-client.on('/lights/*/brightness', (value, meta) => {
-  console.log(`${meta.address}: ${value}`);
+client.on('/lights/*/brightness', (value, address) => {
+  console.log(`${address}: ${value}`);
 });
 ```
 
@@ -95,8 +95,8 @@ client.on('/lights/*/brightness', (value, meta) => {
 ```python
 # All params under a namespace
 @client.on('/lights/**')
-async def on_lights(value, meta):
-    print(f"{meta.address}: {value}")
+def on_lights(value, address):
+    print(f"{address}: {value}")
 ```
 
 When subscribing to a pattern that includes params, the router sends a SNAPSHOT of all currently matching param values before delivering live updates.

@@ -67,7 +67,7 @@ async def main():
 - `subscribe(pattern, callback)` - Subscribe to address pattern
 - `on(pattern)` - Decorator for subscriptions
 - `subscribe_resumable(pattern, callback, after=None)` - Subscribe with a replay cursor on a relay started with `--replay-pattern`; returns a `ResumableSubscription` with `cursor()` and `unsubscribe()`. Save `cursor()` and pass it as `after` to resume.
-- `set(address, value, ttl=None)` - Set parameter value (optional TTL in microseconds)
+- `set(address, value, ttl=None, absolute=False)` - Set parameter value (optional TTL in seconds)
 - `get(address)` - Get parameter value
 - `emit(address, payload)` - Emit event
 - `stream(address, value)` - Send stream sample

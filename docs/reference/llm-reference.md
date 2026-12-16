@@ -30,7 +30,7 @@ const client = await new ClaspBuilder('ws://localhost:7330')
   .connect();
 
 client.set('/lights/brightness', 0.8);
-client.subscribe('/lights/**', (address, value) => {
+client.subscribe('/lights/**', (value, address) => {
   console.log(address, value);
 });
 ```
@@ -57,7 +57,7 @@ await client.connect()
 client.set('/lights/brightness', 0.8)
 
 @client.on('/lights/**')
-async def on_light(address, value):
+def on_light(value, address):
     print(address, value)
 ```
 
@@ -277,12 +277,12 @@ Wire format: SET message flags byte, bit 4 (`has_ttl`). When set, a 4-byte TTL f
 
 ```javascript
 // Returns unsubscribe function
-const unsub = client.subscribe('/sensors/**', (address, value, meta) => {
-  console.log(address, value, meta.timestamp);
+const unsub = client.subscribe('/sensors/**', (value, address) => {
+  console.log(address, value);
 }, { maxRate: 30, epsilon: 0.01 });
 
 // Events
-const unsub2 = client.on('/alerts/**', (address, payload, meta) => {
+const unsub2 = client.on('/alerts/**', (payload, address) => {
   console.log('Alert:', address, payload);
 });
 
@@ -293,7 +293,7 @@ unsub(); // unsubscribe
 
 ```python
 @client.on('/sensors/**', max_rate=30, epsilon=0.01)
-async def on_sensor(address, value):
+async def on_sensor(value, address):  # plain def works too
     print(address, value)
 
 # Or functional

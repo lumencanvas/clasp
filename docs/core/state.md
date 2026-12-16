@@ -44,22 +44,22 @@ value = await client.get('/lights/room1/brightness')
 **Live subscription**: receive updates as they happen:
 
 ```javascript
-client.on('/lights/room1/brightness', (value, meta) => {
-  console.log(`brightness: ${value} (rev ${meta.revision}, writer: ${meta.writer})`);
+client.on('/lights/room1/brightness', (value) => {
+  console.log(`brightness: ${value}`);
 });
 ```
 
 ```python
 @client.on('/lights/room1/brightness')
-async def on_brightness(value, meta):
-    print(f"brightness: {value} (rev {meta.revision})")
+def on_brightness(value, address):
+    print(f"brightness: {value}")
 ```
 
 **Wildcard subscription**: subscribe to multiple params at once:
 
 ```javascript
-client.on('/lights/*/brightness', (value, meta) => {
-  console.log(`${meta.address}: ${value}`);
+client.on('/lights/*/brightness', (value, address) => {
+  console.log(`${address}: ${value}`);
 });
 ```
 

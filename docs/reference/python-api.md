@@ -59,6 +59,7 @@ client = Clasp(
     token=None,
     reconnect=True,
     reconnect_interval=5.0,
+    max_reconnect_attempts=10,
 )
 ```
 
@@ -69,14 +70,15 @@ client = Clasp(
 | `features`           | `list[str] \| None` | `None`                | Feature tags                         |
 | `token`              | `str \| None`     | `None`                   | CPSK authentication token            |
 | `reconnect`          | `bool`            | `True`                   | Whether to auto-reconnect on disconnect |
-| `reconnect_interval` | `float`           | `5.0`                    | Seconds between reconnection attempts|
+| `reconnect_interval` | `float`           | `5.0`                    | Seconds before the first reconnect attempt; each later wait is 1.5 times longer, at most 30 s |
+| `max_reconnect_attempts` | `int`         | `10`                     | Failed attempts in a row before giving up (`0` = never) |
 
 ### Connection
 
 | Member                | Type / Returns   | Description                                     |
 |-----------------------|------------------|-------------------------------------------------|
-| `connect()`           | `Awaitable[None]`| Connect (or reconnect) to the router            |
-| `close()`             | `None`           | Disconnect and release resources                |
+| `connect()`           | `Awaitable[None]`| Connect to the router. Raises `TokenRefusedError` (a `ClaspError` with `code` 300 or 302) when the router refuses the token, `ClaspError` on other failures |
+| `close()`             | `Awaitable[None]`| Disconnect and stop reconnecting                |
 | `connected`           | `bool` (property)| Whether the client is currently connected       |
 | `session_id`          | `str` (property) | The session ID assigned by the router           |
 
@@ -103,7 +105,7 @@ client = Clasp(
 | `on(pattern: str, **opts)`                                                             | `Callable`   | Decorator form of `subscribe()`. |
 | `subscribe_resumable(pattern: str, callback: Callable, after: int \| None = None)`      | `ResumableSubscription` | Subscribe with a replay cursor; see [Event Replay](../core/replay.md). `after=None` starts from now, `0` replays everything the relay holds, a saved cursor replays what came after it. |
 
-**Callback signature**: `def callback(value: Value, address: str) -> None`. The value comes first.
+**Callback signature**: `def callback(value: Value, address: str) -> None`, or the same as `async def`. The value comes first. An async callback runs as a task; what any callback raises goes to `on_error`. Subscriptions made before `connect()` are sent once connected.
 
 **`ResumableSubscription`** (exported from `clasp`): `id`, `cursor()` (the log sequence of the last event delivered, or the position the relay reported when the subscription caught up; `None` before either), and `unsubscribe()`.
 
@@ -111,7 +113,7 @@ client = Clasp(
 
 | Option      | Type    | Description                                         |
 |-------------|---------|-----------------------------------------------------|
-| `maxRate`   | `int`   | Maximum updates per second, sent as the SUBSCRIBE `max_rate` option. The keyword is camelCase; `max_rate` is ignored. |
+| `max_rate` or `maxRate` | `int` | Maximum updates per second for each address |
 | `epsilon`   | `float` | Minimum numeric change, sent as the SUBSCRIBE `epsilon` option |
 
 #### Decorator Example
@@ -168,7 +170,7 @@ def handle_event(value, address):
 
 | Method  | Returns | Description                                                                      |
 |---------|---------|----------------------------------------------------------------------------------|
-| `run()` | `None`  | Block the current thread, keeping the client alive. Useful for script-style usage.|
+| `run()` | `None`  | Connect, then block handling messages until the connection ends for good (`close()`, a drop with `reconnect=False`, a reconnect that gives up or is refused). Starts its own event loop; call it from plain code. |
 
 #### Run Example
 
@@ -176,13 +178,12 @@ def handle_event(value, address):
 from clasp import Clasp
 
 client = Clasp("ws://localhost:7330", name="Sensor Reader")
-client.connect()
 
 @client.on("/sensors/**")
-def on_sensor(address, value, meta):
+def on_sensor(value, address):
     print(f"{address} = {value}")
 
-client.run()  # blocks until interrupted
+client.run()  # connects, then blocks until the connection ends
 ```
 
 ## Types

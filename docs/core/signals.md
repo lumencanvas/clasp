@@ -34,8 +34,8 @@ client.set('/lights/room1/brightness', 0.75);
 const brightness = await client.get('/lights/room1/brightness');
 
 // Subscribe to changes
-client.on('/lights/room1/brightness', (value, meta) => {
-  console.log(`brightness: ${value} (rev ${meta.revision})`);
+client.on('/lights/room1/brightness', (value) => {
+  console.log(`brightness: ${value}`);
 });
 ```
 
@@ -50,8 +50,8 @@ brightness = await client.get('/lights/room1/brightness')
 
 # Subscribe to changes
 @client.on('/lights/room1/brightness')
-async def on_brightness(value, meta):
-    print(f"brightness: {value} (rev {meta.revision})")
+def on_brightness(value, address):
+    print(f"brightness: {value}")
 ```
 
 ## Event
@@ -78,7 +78,7 @@ await client.emit('/cues/go', {'scene': 'intro'})
 
 # Subscribe to events
 @client.on('/cues/go')
-async def on_cue(payload):
+def on_cue(payload, address):
     print(f"cue triggered: {payload['scene']}")
 ```
 
@@ -108,7 +108,7 @@ await client.stream('/sensors/accelerometer', {'x': 0.1, 'y': -0.3, 'z': 9.8})
 
 # Subscribe to stream data
 @client.on('/sensors/accelerometer')
-async def on_accel(value):
+def on_accel(value, address):
     update_visualization(value)
 ```
 
