@@ -130,12 +130,12 @@ def handle_event(value, address):
 |------------------------------------------------------------------------------------|---------|------------------------------------------------|
 | `emit(address: str, payload: Value = None)`                                        | `None`  | Emit a one-shot event signal                   |
 | `stream(address: str, value: Value)`                                               | `None`  | Send a continuous stream value (no state storage)|
-| `gesture(address: str, id: str, phase: str, payload: Value = None)`                | `None`  | Send a gesture signal with phase tracking      |
-| `timeline(address: str, keyframes: list[dict], loop: bool = False, start_time: float = None)` | `None`  | Start a keyframe animation on an address  |
+| `gesture(address: str, gesture_id: int, phase: str, payload: Value = None)`        | `None`  | Send a gesture signal with phase tracking      |
+| `timeline(address: str, keyframes: list[dict], loop: bool = False, start_time: int = None, duration: int = None)` | `None`  | Send keyframe automation; subscribers get it as a dict and play it |
 
-**Gesture phases**: `"begin"`, `"update"`, `"end"`
+**Gesture phases**: `"start"`, `"move"`, `"end"`, `"cancel"`
 
-**Keyframe dict**: `{"time": float, "value": Value, "easing": str}` where easing is `"linear"`, `"ease-in"`, `"ease-out"`, or `"ease-in-out"`.
+**Keyframe dict**: `{"time": int, "value": Value, "easing": str, "bezier": [x1, y1, x2, y2]}`. `time` is microseconds from the start; `easing` is `"linear"` (the default), `"ease-in"`, `"ease-out"`, `"ease-in-out"`, `"step"` or `"cubic-bezier"`; `bezier` is only for `"cubic-bezier"`. `clasp.timeline_from(value)` reads a timeline a subscriber got back into `{"keyframes", "loop", "start_time"?, "duration"?}`, or returns None; `clasp.timeline_value(...)` builds the map.
 
 ### Bundles
 

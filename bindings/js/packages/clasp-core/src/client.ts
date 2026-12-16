@@ -49,6 +49,7 @@ import {
   WelcomeMessage,
   SnapshotMessage,
   PublishMessage,
+  TimelineKeyframe,
   LoggedMessage,
   ParamValue,
   AckMessage,
@@ -62,6 +63,7 @@ import {
 import { ClaspBuilder } from './builder';
 import { matchPattern } from './pattern';
 import { keptCurrent } from './fresh';
+import { timelineValue } from './timeline';
 
 /** ERROR codes that refuse the connection's token: Unauthorized, TokenExpired. */
 const TOKEN_REFUSED = new Set([300, 302]);
@@ -572,50 +574,30 @@ export class Clasp {
   }
 
   /**
-   * Send timeline automation data.
-   *
-   * Timeline messages define keyframe animations that the router can interpolate.
-   * Each keyframe specifies a time offset (in microseconds) and target value.
-   *
-   * @param address - The parameter address to animate
-   * @param keyframes - Array of keyframes with time and value
-   * @param options - Optional timeline options
-   * @param options.loop - Whether the timeline should loop (default: false)
-   * @param options.startTime - Start time in microseconds (defaults to current time)
+   * Send timeline automation: keyframes with times in microseconds from its
+   * start. Subscribers get the timeline as a map value, which
+   * `timelineFrom(value)` reads back; the router does not play it.
    *
    * @example
    * ```typescript
-   * // Fade opacity from 0 to 1 over 1 second
+   * // Fade opacity from 0 to 1 over 1 second, starting in 5 seconds
    * clasp.timeline('/lumen/layer/0/opacity', [
    *   { time: 0, value: 0.0 },
-   *   { time: 1000000, value: 1.0 },  // 1 second = 1,000,000 microseconds
-   * ]);
-   *
-   * // Looping animation
-   * clasp.timeline('/effect/pulse', [
-   *   { time: 0, value: 0.0 },
-   *   { time: 500000, value: 1.0 },
-   *   { time: 1000000, value: 0.0 },
-   * ], { loop: true });
-   *
-   * // Scheduled start
-   * clasp.timeline('/cue/fade', [
-   *   { time: 0, value: 1.0 },
-   *   { time: 2000000, value: 0.0 },
-   * ], { startTime: clasp.time() + 5000000 });  // Start 5 seconds from now
+   *   { time: 1_000_000, value: 1.0, easing: 'ease-out' },
+   * ], { startTime: clasp.time() + 5_000_000 });
    * ```
    */
   timeline(
     address: string,
-    keyframes: Array<{ time: number; value: Value; easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'step' }>,
-    options?: { loop?: boolean; startTime?: number }
+    keyframes: TimelineKeyframe[],
+    options?: { loop?: boolean; startTime?: number; duration?: number }
   ): void {
+    const value = timelineValue({ ...options, keyframes, loop: options?.loop ?? false });
     const msg: PublishMessage = {
       type: 'PUBLISH',
       address,
       signal: 'timeline',
-      keyframes,
-      loop: options?.loop ?? false,
+      value,
       timestamp: options?.startTime ?? this.time(),
     };
     this.send(msg, QoS.Confirm);

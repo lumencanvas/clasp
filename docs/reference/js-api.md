@@ -105,7 +105,7 @@ The object `subscribeResumable()` returns has no exported type name. `cursor()` 
 | `emit(address: string, payload?: Value)`                                        | `void`  | Emit a one-shot event signal                   |
 | `stream(address: string, value: Value)`                                         | `void`  | Send a continuous stream value (no state storage)|
 | `gesture(address: string, id: string, phase: GesturePhase, payload?: Value)`    | `void`  | Send a gesture signal with phase tracking      |
-| `timeline(address: string, keyframes: Keyframe[], options?: TimelineOptions)`   | `void`  | Start a keyframe animation on an address       |
+| `timeline(address: string, keyframes: TimelineKeyframe[], options?: TimelineOptions)` | `void`  | Send keyframe automation; subscribers get it as a map and play it |
 
 ### Bundles
 
@@ -182,18 +182,6 @@ enum GesturePhase {
 }
 ```
 
-### EasingType
-
-Used in timeline keyframes.
-
-```typescript
-enum EasingType {
-  Linear = "linear",
-  EaseIn = "ease-in",
-  EaseOut = "ease-out",
-  EaseInOut = "ease-in-out",
-}
-```
 
 ### SignalDefinition
 
@@ -216,13 +204,14 @@ interface SignalMeta {
 }
 ```
 
-### Keyframe
+### TimelineKeyframe
 
 ```typescript
-interface Keyframe {
-  time: number;
+interface TimelineKeyframe {
+  time: number; // microseconds from the start
   value: Value;
-  easing?: EasingType;
+  easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'step' | 'cubic-bezier'; // default linear
+  bezier?: [number, number, number, number]; // for 'cubic-bezier'
 }
 ```
 
@@ -231,9 +220,12 @@ interface Keyframe {
 ```typescript
 interface TimelineOptions {
   loop?: boolean;
-  startTime?: number;
+  startTime?: number; // router clock (client.time()), microseconds
+  duration?: number; // microseconds, if not the last keyframe's time
 }
 ```
+
+A subscriber gets the timeline as a map value. `timelineFrom(value)` returns `{ keyframes, loop, startTime?, duration? }`, or null for a value that is not a timeline; `timelineValue(timeline)` builds the map.
 
 ### BundleMessage
 

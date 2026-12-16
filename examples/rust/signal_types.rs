@@ -176,8 +176,18 @@ async fn main() -> anyhow::Result<()> {
     println!("\n--- 5. TIMELINE (Automation) ---");
 
     listener
-        .subscribe("/automation/**", |timeline, address| {
-            println!("[TIMELINE] {}: {:?}", address, timeline);
+        .subscribe("/automation/**", |value, address| {
+            // A timeline arrives as a map value; the subscriber plays it.
+            match TimelineData::from_value(&value) {
+                Some(timeline) => println!(
+                    "[TIMELINE] {}: {} keyframes over {} us, loop={}",
+                    address,
+                    timeline.keyframes.len(),
+                    timeline.duration(),
+                    timeline.loop_
+                ),
+                None => println!("[TIMELINE] {}: {:?}", address, value),
+            }
         })
         .await?;
 

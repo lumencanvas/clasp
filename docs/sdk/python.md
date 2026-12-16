@@ -206,15 +206,20 @@ client.gesture('/input/fader', 'fader-1', 'end')
 
 ### Timelines
 
-Keyframe-based animations executed by the router.
+Keyframe automation: times are microseconds from the start, easing is `linear` (the default), `ease-in`, `ease-out`, `ease-in-out`, `step` or `cubic-bezier` (with `bezier: [x1, y1, x2, y2]`). The router delivers a timeline; it does not play it. Subscribers get it as a dict value, and `timeline_from(value)` reads it back.
 
 ```python
-client.timeline('/lights/brightness', [
+from clasp import timeline_from
+
+await client.timeline('/lights/brightness', [
     {'time': 0, 'value': 0.0},
-    {'time': 1000, 'value': 1.0},
-    {'time': 3000, 'value': 1.0},
-    {'time': 4000, 'value': 0.0}
-], loop=False, start_time=client.time())
+    {'time': 1_000_000, 'value': 1.0, 'easing': 'ease-out'},
+    {'time': 4_000_000, 'value': 0.0},
+], loop=False, start_time=client.time() + 500_000)
+
+@client.on('/lights/brightness')
+def on_timeline(value, address):
+    timeline = timeline_from(value)  # {'keyframes', 'loop', 'start_time'?} or None
 ```
 
 ## Bundles

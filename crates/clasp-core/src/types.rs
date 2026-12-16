@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod timeline_value;
 mod value_from;
 mod value_size;
 
@@ -508,7 +509,11 @@ pub struct PublishMessage {
     pub phase: Option<GesturePhase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<u64>,
-    // For timelines
+    /// For a Timeline signal. On the wire a timeline is the PUBLISH value,
+    /// a map (see [`TimelineData::to_value`]): the encoder sends `timeline`
+    /// as the value when `value` and `payload` are `None`, and the decoder
+    /// fills it from a Timeline PUBLISH whose value describes one, keeping
+    /// the map in `value` too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<TimelineData>,
 }

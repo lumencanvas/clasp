@@ -151,9 +151,13 @@ export interface GetMessage {
 
 /** Timeline keyframe */
 export interface TimelineKeyframe {
+  /** Microseconds from the start of the timeline. */
   time: number;
   value: Value;
-  easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'step';
+  /** Easing to the next keyframe; linear when absent. */
+  easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'step' | 'cubic-bezier';
+  /** Control points [x1, y1, x2, y2] for 'cubic-bezier'. */
+  bezier?: [number, number, number, number];
 }
 
 /** PUBLISH message */
@@ -168,10 +172,6 @@ export interface PublishMessage {
   id?: number;
   phase?: 'start' | 'move' | 'end' | 'cancel';
   timestamp?: number;
-  /** Timeline keyframes (for signal='timeline') */
-  keyframes?: TimelineKeyframe[];
-  /** Whether the timeline should loop (for signal='timeline') */
-  loop?: boolean;
 }
 
 /**

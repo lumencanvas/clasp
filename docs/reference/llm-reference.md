@@ -69,7 +69,7 @@ def on_light(value, address):
 | Event | `emit` | No | Confirm (1) | No | Button press, cue trigger |
 | Stream | `stream` | No | Fire (0) | No | Motion capture, audio level |
 | Gesture | `gesture` | Phase only | Fire (0) | No | Touch, pen, multi-touch |
-| Timeline | `timeline` | Full | Commit (2) | Yes | Lighting cue, animation |
+| Timeline | `timeline` | No | Commit (2) | No | Lighting cue, animation |
 
 ### Param
 
@@ -123,20 +123,25 @@ client.gesture('/input/fader', 'fader-1', 'end');
 client.gesture("/input/fader", "fader-1", "begin", Value::from_json(r#"{"value":0.0}"#)?).await?;
 ```
 
-Router coalesces gestures: 240Hz input becomes ~24 delivered updates/sec.
+The router coalesces gesture moves: each flush (every 16 ms by default) sends the latest move of each moving gesture, so 240 Hz input reaches subscribers at about 60 Hz. Start and end always go through.
 
 ### Timeline
 
 ```javascript
+// Keyframe times are microseconds from the start.
 client.timeline('/lights/brightness', [
   { time: 0, value: 0.0 },
-  { time: 1000, value: 1.0, easing: 'ease-in' },
-  { time: 3000, value: 1.0 },
-  { time: 4000, value: 0.0, easing: 'ease-out' }
+  { time: 1_000_000, value: 1.0, easing: 'ease-in' },
+  { time: 4_000_000, value: 0.0, easing: 'ease-out' }
 ], { loop: false });
+
+// Subscribers get a map and play it; the router does not.
+client.on('/lights/brightness', (value) => {
+  const timeline = timelineFrom(value); // { keyframes, loop, startTime? } or null
+});
 ```
 
-Easing types: `linear`, `ease-in`, `ease-out`, `ease-in-out`, `step`, `cubic-bezier`.
+Easing types: `linear` (default), `ease-in`, `ease-out`, `ease-in-out`, `step`, `cubic-bezier` (with `bezier: [x1, y1, x2, y2]`). On the wire the PUBLISH value is `{keyframes: [{time, value, easing, bezier?}], loop, start_time?, duration?}`.
 
 ## Address System
 

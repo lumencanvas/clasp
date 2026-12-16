@@ -104,6 +104,10 @@ Related fixes that may change what a callback sees:
 
 **Should check** if you send bundles with a timestamp (`bundle(..., { at })` in JS, `bundle(..., at=)` in Python, `bundle_at` in Rust). 4.5 ignored the timestamp and applied every bundle when it arrived. A 5.0 router holds a bundle whose timestamp is in the future and applies it then, by the router's clock (`client.time()`). A timestamp computed from the local clock instead of `client.time()` can now land seconds early or late, and a bundle more than an hour ahead is refused with ERROR 101. A session may have 256 bundles (about 1 MiB) waiting, past that ERROR 429, and its waiting bundles are dropped when it disconnects. A bundle that may not be written is refused when it arrives (ERROR 403), as before.
 
+### Timelines carry their keyframes
+
+**Should check** if you send or receive timelines. In 4.5 no client put the keyframes on the wire, so every timeline reached subscribers empty (a null value). In 5.0 a Timeline PUBLISH carries them as its value, a map `{keyframes: [{time, value, easing, bezier?}], loop, start_time?, duration?}`, and subscribers get that map. Read it with `timelineFrom(value)` (JS), `timeline_from(value)` (Python) or `TimelineData::from_value(&value)` (Rust, whose decoder also fills `PublishMessage::timeline`). The router still delivers a timeline without playing or storing it; `TimelinePlayer` in `clasp-core` plays one. A 4.5 router forwards the new form unchanged. Keyframe `time` is microseconds.
+
 ### Other wire-visible changes
 
 **Need do nothing** in most apps.
@@ -220,6 +224,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `@clasp-to/core` 4.4.0: **need do nothing.** After a reconnect a subscription is sent again with its `maxRate` and `epsilon`; before, it came back without them, so the router sent every update.
 - `@clasp-to/core` 4.4.0: **need do nothing.** When `ClaspBuilder.connect()` (and so the SDK's `connect` helpers) fails, it closes the client it made. Before, that client, which the caller never got, went on reconnecting in the background.
 - `@clasp-to/crypto` 5.0.0: **must upgrade all peers together.** See [E2E](#e2e-encryption-wire-v2).
+- `@clasp-to/core` 4.4.0: **should check** if you build PUBLISH messages by hand: `PublishMessage` lost `keyframes` and `loop`, which were never sent. A timeline is the `value`; see [Timelines](#timelines-carry-their-keyframes). `timeline()` takes a `duration` option, and keyframes take `easing: 'cubic-bezier'` with `bezier`.
 - `@clasp-to/sdk` 5.0.0: **should check** `RelayBuilder`. `journal()` takes only a path. The log level goes in `RUST_LOG` (use `toEnvVars()`; `toCommand()` and compose output set it for you). New `noGuest()`, `noRegister()`, `healthHost()`, `mqtt(port, { allowPlaintext })`, `osc(port, { allowUnauthenticated })`. `discover()` now works against the relay's rendezvous server and takes `tag` and `token`.
 
 ## Python

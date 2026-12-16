@@ -21,7 +21,7 @@
  *   node signal-types.js
  */
 
-import { Clasp } from '@clasp-to/core';
+import { Clasp, timelineFrom } from '@clasp-to/core';
 
 const CLASP_URL = process.env.CLASP_URL || 'ws://localhost:7330';
 
@@ -177,10 +177,19 @@ async function main() {
   console.log('\n--- 5. TIMELINE (Automation Lanes) ---');
   console.log('Timelines carry keyframes for automated playback.\n');
 
-  // Subscribe to timelines. The callback gets whatever the router forwards
-  // for the timeline.
+  // Subscribe to timelines. A timeline arrives as a map value; the router
+  // does not play it, the subscriber does.
   listener.on('/automation/**', (value, address) => {
-    console.log(`[TIMELINE] ${address}: ${JSON.stringify(value)}`);
+    const timeline = timelineFrom(value);
+    if (timeline) {
+      const last = timeline.keyframes[timeline.keyframes.length - 1];
+      console.log(
+        `[TIMELINE] ${address}: ${timeline.keyframes.length} keyframes over ` +
+          `${last.time} us, loop=${timeline.loop}`
+      );
+    } else {
+      console.log(`[TIMELINE] ${address}: ${JSON.stringify(value)}`);
+    }
   });
 
   await sleep(100);

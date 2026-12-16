@@ -25,6 +25,7 @@ try:
 except ImportError:
     HAS_MSGPACK = False
 
+from .timeline import timeline_value
 from .fresh import kept_current
 from .pattern import match_pattern
 from .types import (
@@ -719,28 +720,25 @@ class Clasp:
         keyframes: List[Dict[str, Any]],
         loop: bool = False,
         start_time: Optional[int] = None,
+        duration: Optional[int] = None,
     ) -> None:
         """
-        Send timeline automation data.
-
-        Args:
-            address: Signal address (e.g., '/lumen/layer/0/opacity')
-            keyframes: List of keyframes, each with 'time' and 'value'
-            loop: Whether the timeline should loop
-            start_time: Start time in microseconds (defaults to current time)
+        Send timeline automation: keyframes with ``time`` in microseconds from
+        the start, ``value``, and optionally ``easing`` and ``bezier``.
+        Subscribers get the timeline as a map value, which
+        ``clasp.timeline_from(value)`` reads back; the router does not play it.
 
         Example:
             await client.timeline('/lumen/layer/0/opacity', [
                 {'time': 0, 'value': 0.0},
-                {'time': 1000000, 'value': 1.0},  # 1 second
-            ])
+                {'time': 1000000, 'value': 1.0, 'easing': 'ease-out'},
+            ], start_time=client.time() + 5_000_000)
         """
         await self._send({
             "type": "PUBLISH",
             "address": address,
             "signal": "timeline",
-            "keyframes": keyframes,
-            "loop": loop,
+            "value": timeline_value(keyframes, loop, start_time, duration),
             "timestamp": start_time or self.time(),
         })
 

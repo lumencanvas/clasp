@@ -204,15 +204,20 @@ The `id` parameter groups gesture phases. The router tracks active gestures and 
 
 ### Timelines
 
-Keyframe-based animations executed by the router.
+Keyframe automation: times are microseconds from the start, easing is `linear` (the default), `ease-in`, `ease-out`, `ease-in-out`, `step` or `cubic-bezier` (with `bezier: [x1, y1, x2, y2]`). The router delivers a timeline; it does not play it. Subscribers get it as a map value, and `timelineFrom(value)` reads it back.
 
 ```javascript
+import { timelineFrom } from '@clasp-to/core';
+
 client.timeline('/lights/brightness', [
   { time: 0, value: 0.0 },
-  { time: 1000, value: 1.0 },
-  { time: 3000, value: 1.0 },
-  { time: 4000, value: 0.0 }
-], { loop: false, startTime: client.time() });
+  { time: 1_000_000, value: 1.0, easing: 'ease-out' },
+  { time: 4_000_000, value: 0.0 },
+], { loop: false, startTime: client.time() + 500_000 });
+
+client.on('/lights/brightness', (value) => {
+  const timeline = timelineFrom(value); // { keyframes, loop, startTime? } or null
+});
 ```
 
 ## Bundles

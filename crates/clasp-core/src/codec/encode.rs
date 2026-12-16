@@ -124,6 +124,12 @@ pub(super) fn encode_publish_body(buf: &mut BytesMut, msg: &PublishMessage) -> R
         for sample in samples {
             buf.put_f64(*sample);
         }
+    } else if let Some(ref timeline) = msg.timeline {
+        // A timeline travels as the value, a map.
+        let value = timeline.to_value();
+        buf.put_u8(1);
+        buf.put_u8(value_type_code(&value));
+        encode_value_data(buf, &value)?;
     } else {
         buf.put_u8(0); // no value
     }

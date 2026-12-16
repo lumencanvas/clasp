@@ -236,15 +236,35 @@ client.gesture(
 
 ### Timelines
 
-Keyframe-based animations executed by the router.
+Keyframe automation: times are microseconds from the start. The router delivers a timeline; it does not play it. Subscribers get it as a map value; `TimelineData::from_value` reads it back and `TimelinePlayer` plays it.
 
 ```rust
-client.timeline("/lights/brightness", Value::from_json(r#"[
-    {"time": 0, "value": 0.0},
-    {"time": 1000, "value": 1.0},
-    {"time": 3000, "value": 1.0},
-    {"time": 4000, "value": 0.0}
-]"#)?).await?;
+use clasp_core::{EasingType, TimelineData, TimelineKeyframe};
+
+let keyframe = |time, value: f64, easing| TimelineKeyframe {
+    time,
+    value: value.into(),
+    easing,
+    bezier: None,
+};
+client
+    .timeline(
+        "/lights/brightness",
+        TimelineData::new(vec![
+            keyframe(0, 0.0, EasingType::Linear),
+            keyframe(1_000_000, 1.0, EasingType::EaseOut),
+            keyframe(4_000_000, 0.0, EasingType::Linear),
+        ]),
+    )
+    .await?;
+
+client
+    .subscribe("/lights/brightness", |value, _| {
+        if let Some(timeline) = TimelineData::from_value(&value) {
+            println!("{} keyframes", timeline.keyframes.len());
+        }
+    })
+    .await?;
 ```
 
 ## Bundles
@@ -252,16 +272,29 @@ client.timeline("/lights/brightness", Value::from_json(r#"[
 Group multiple operations into a single message. Bundles are delivered atomically.
 
 ```rust
-use clasp_client::BundleMessage;
+use clasp_core::{Message, SetMessage};
 
-client.bundle(vec![
-    BundleMessage::Set("/lights/1/brightness".into(), Value::Float(0.8)),
-    BundleMessage::Set("/lights/2/brightness".into(), Value::Float(0.6)),
-    BundleMessage::Emit("/cues/scene-change".into(), Value::from_json(
-        r#"{"scene":"Act 2"}"#
-    )?),
-]).await?;
+let set = |address: &str, value: f64| {
+    Message::Set(SetMessage {
+        address: address.into(),
+        value: value.into(),
+        revision: None,
+        lock: false,
+        unlock: false,
+        ttl: None,
+    })
+};
+client
+    .bundle(vec![set("/lights/1/brightness", 0.8), set("/lights/2/brightness", 0.6)])
+    .await?;
+
+// Applied by the router at a time on its clock (microseconds)
+client
+    .bundle_at(vec![set("/lights/1/brightness", 0.0)], client.time() + 2_000_000)
+    .await?;
 ```
+
+See `examples/rust/bundles_and_scheduling.rs` for events in a bundle.
 
 ## Connection State and Errors
 

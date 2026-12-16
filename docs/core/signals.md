@@ -256,7 +256,13 @@ Keyframe `time` values are offsets in microseconds from the timeline start. Avai
 | `step` | Instant change at next keyframe |
 | `cubic-bezier` | Custom curve with 4 control points `[x1, y1, x2, y2]` |
 
-The router interpolates between keyframes using the specified easing. Float and integer values interpolate numerically. Arrays of equal length interpolate element-wise. All other value types use step interpolation at the midpoint.
+The router delivers a timeline as it is; it does not play it, store it, or send it to a late joiner. A subscriber gets it as a map value and plays it:
+
+```text
+{ keyframes: [{ time, value, easing, bezier? }, ...], loop, start_time?, duration? }
+```
+
+`timelineFrom(value)` (JS) and `timeline_from(value)` (Python) read it back, or return null for a value that is not a timeline. In Rust, `TimelineData::from_value(&value)` reads it and `TimelinePlayer` plays it: `start_at(start_time)`, then `sample(now)` for the value at a moment, all in microseconds on the router's clock (`client.time()`). The player interpolates floats and integers numerically and arrays of equal length element by element; other values change at the midpoint between keyframes.
 
 ## QoS Levels
 

@@ -19,7 +19,7 @@ import asyncio
 import math
 import os
 
-from clasp import Clasp
+from clasp import Clasp, timeline_from
 
 CLASP_URL = os.environ.get("CLASP_URL", "ws://localhost:7330")
 
@@ -122,9 +122,16 @@ async def main():
     # =====================
     print("\n--- 5. TIMELINE (Automation) ---")
 
+    # A timeline arrives as a dict value; the subscriber plays it.
     @listener.on("/automation/**")
-    def on_timeline(timeline, address):
-        print(f"[TIMELINE] {address}: {timeline}")
+    def on_timeline(value, address):
+        timeline = timeline_from(value)
+        if timeline:
+            frames = timeline["keyframes"]
+            print(f"[TIMELINE] {address}: {len(frames)} keyframes over "
+                  f"{frames[-1]['time']} us, loop={timeline['loop']}")
+        else:
+            print(f"[TIMELINE] {address}: {value}")
 
     await asyncio.sleep(0.1)
 

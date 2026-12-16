@@ -143,6 +143,12 @@ pub(super) fn decode_publish(buf: &mut &[u8]) -> Result<Message> {
 
     let signal = Some(signal_type_from_code(sig_code));
     let phase = Some(gesture_phase_from_code(phase_code));
+    // A timeline travels as the value; it stays there for code that reads
+    // the value, as clients' callbacks do.
+    let timeline = match signal {
+        Some(SignalType::Timeline) => value.as_ref().and_then(TimelineData::from_value),
+        _ => None,
+    };
 
     Ok(Message::Publish(PublishMessage {
         address,
@@ -154,7 +160,7 @@ pub(super) fn decode_publish(buf: &mut &[u8]) -> Result<Message> {
         id,
         phase,
         timestamp,
-        timeline: None, // Timeline data is encoded separately when signal is Timeline
+        timeline,
     }))
 }
 

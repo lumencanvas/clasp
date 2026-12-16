@@ -384,7 +384,7 @@ CLASP distinguishes signal types at the protocol level. This isn't metadata - it
 | **Event** | Triggers | Confirm | No | Never |
 | **Stream** | High-rate data | Fire | No | Recent values |
 | **Gesture** | Phased input | Fire | Phase only | By ID |
-| **Timeline** | Time-indexed automation | Commit | Full | Never |
+| **Timeline** | Time-indexed automation | Commit | No | Never |
 
 ## 4.2 Param (State with Conflict Resolution)
 
@@ -499,20 +499,20 @@ Gestures are streams with semantic phases, designed for touch/pen/motion input.
 
 Timelines are time-indexed sequences for automation, cues, and scheduling.
 
+A timeline is a PUBLISH with signal type Timeline whose value is a map:
+
 ```javascript
 {
-  address: "/lumen/scene/0/layer/3/opacity",
-  type: "timeline",
   keyframes: [
     { time: 0, value: 1.0, easing: "linear" },
     { time: 1000000, value: 0.0, easing: "ease-out" }  // 1 second
   ],
   loop: false,
-  startTime: 1704067200  // When to begin playback
+  start_time: 1704067200000000  // optional: router clock, microseconds
 }
 ```
 
-Timelines are immutable once published. To modify, publish a new timeline.
+Timelines are immutable once published. To modify, publish a new timeline. The router forwards a timeline and does not store it; subscribers play it.
 
 ---
 

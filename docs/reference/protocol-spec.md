@@ -116,7 +116,7 @@ Default QoS by signal type:
 | `1` | Event | Ephemeral trigger event. Sent via PUBLISH. |
 | `2` | Stream | High-rate continuous data (e.g., audio samples). Sent via PUBLISH with samples array. |
 | `3` | Gesture | Phased input (touch/pen/motion). Sent via PUBLISH with phase (Start/Move/End/Cancel) and gesture ID. |
-| `4` | Timeline | Time-indexed automation with keyframes and easing. Sent via PUBLISH with timeline data. |
+| `4` | Timeline | Time-indexed automation with keyframes and easing. A PUBLISH whose value is a map: `{keyframes: [{time, value, easing, bezier?}], loop, start_time?, duration?}` (see [Timeline value](#timeline-value)). |
 
 ## Connection Handshake
 
@@ -220,6 +220,19 @@ A value of `0` means "never expires": the param is exempt from TTL eviction. Whe
 [gesture_id:u32]      (if has_id)
 [rate:u32]            (if remaining bytes)
 ```
+
+#### Timeline value
+
+A Timeline PUBLISH (signal type 4) carries its automation as the value (indicator 1), a map:
+
+| Key | Type | |
+|-----|------|-|
+| `keyframes` | array of maps | In time order. Each has `time` (microseconds from the start), `value`, `easing` (`linear`, `ease-in`, `ease-out`, `ease-in-out`, `step` or `cubic-bezier`; `linear` when absent) and, for `cubic-bezier`, `bezier` (four numbers `x1, y1, x2, y2`). |
+| `loop` | bool | Whether it repeats. `false` when absent. |
+| `start_time` | int | Optional. When it starts, router clock, microseconds. |
+| `duration` | int | Optional. Its length in microseconds, if not the last keyframe's time. |
+
+Times may be sent as floats with no fraction (the JavaScript client sends every number as one). The router forwards a timeline as it is and does not store it; subscribers play it.
 
 ### Subscribe (0x10)
 

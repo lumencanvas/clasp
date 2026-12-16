@@ -35,6 +35,7 @@ from .client import (
     TokenRefusedError,
     RESUME_FROM_PRESENT,
 )
+from .timeline import timeline_from, timeline_value
 from .types import (
     Value,
     SignalType,
@@ -54,6 +55,8 @@ __all__ = [
     "TokenRefusedError",
     "ResumableSubscription",
     "RESUME_FROM_PRESENT",
+    "timeline_from",
+    "timeline_value",
     "Value",
     "SignalType",
     "QoS",
