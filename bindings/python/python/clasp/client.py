@@ -62,6 +62,12 @@ MSG_RESULT = 0x61
 # from the present (the largest u64).
 RESUME_FROM_PRESENT = 2**64 - 1
 
+# ERROR codes that refuse the connection's token: Unauthorized, TokenExpired.
+TOKEN_REFUSED = (300, 302)
+
+# Longest wait between reconnect attempts, in seconds.
+MAX_RECONNECT_DELAY = 30.0
+
 # Value type codes (binary format)
 VAL_NULL = 0x00
 VAL_BOOL = 0x01
@@ -102,6 +108,16 @@ def _same_value(a: Any, b: Any) -> bool:
 class ClaspError(Exception):
     """CLASP client error"""
     pass
+
+
+class TokenRefusedError(ClaspError):
+    """The router refused the token before WELCOME: ERROR 300 (unauthorized)
+    or 302 (expired). Connecting again with the same token cannot succeed,
+    so the client stops reconnecting; get a new token and connect again."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(f"CLASP error {code}: {message}")
+        self.code = code
 
 
 class NotFoundError(ClaspError):
@@ -204,6 +220,7 @@ class Clasp:
         token: Optional[str] = None,
         reconnect: bool = True,
         reconnect_interval: float = 5.0,
+        max_reconnect_attempts: int = 10,
     ):
         if not HAS_WEBSOCKETS:
             raise ImportError("websockets package required: pip install websockets")
@@ -216,6 +233,8 @@ class Clasp:
         self.token = token
         self.reconnect = reconnect
         self.reconnect_interval = reconnect_interval
+        # Failed attempts in a row before giving up (0 = never give up).
+        self.max_reconnect_attempts = max_reconnect_attempts
 
         self._ws: Optional[websockets.WebSocketClientProtocol] = None
         self._session_id: Optional[str] = None
@@ -302,6 +321,9 @@ class Clasp:
                 data = await self._ws.recv()
                 msg = self._decode(data)
 
+                if msg.get("type") == "ERROR" and msg.get("code") in TOKEN_REFUSED:
+                    raise TokenRefusedError(msg["code"], msg.get("message", ""))
+
                 if msg.get("type") == "WELCOME":
                     self._session_id = msg["session"]
                     self._server_time_offset = msg["time"] - int(time.time() * 1_000_000)
@@ -321,6 +343,8 @@ class Clasp:
                     await self._ws.close()
                 except Exception:
                     pass
+            if isinstance(e, TokenRefusedError):
+                raise
             raise ClaspError(f"Connection failed: {e}") from e
 
         self._call_each(self._on_connect)
@@ -1241,11 +1265,35 @@ class Clasp:
         self._connected = False
         self._call_each(self._on_disconnect, reason)
 
-        # Reconnect if enabled
         if self.reconnect:
-            await asyncio.sleep(self.reconnect_interval)
+            await self._reconnect()
+
+    async def _reconnect(self) -> None:
+        """Connect again after the connection dropped. Before each attempt it
+        waits reconnect_interval times 1.5 to the power of the attempts made,
+        at most 30 s. It stops once connected, on close(), when the router
+        refuses the token, or after max_reconnect_attempts failures in a row;
+        the last two are reported to on_error."""
+        attempts = 0
+        while self.reconnect:
+            if self.max_reconnect_attempts and attempts >= self.max_reconnect_attempts:
+                self._call_each(
+                    self._on_error,
+                    ClaspError(f"Max reconnect attempts ({self.max_reconnect_attempts}) reached"),
+                )
+                return
+            await asyncio.sleep(
+                min(self.reconnect_interval * 1.5 ** min(attempts, 20), MAX_RECONNECT_DELAY)
+            )
+            if not self.reconnect:
+                return
+            attempts += 1
             try:
                 await self.connect()
+                return
+            except TokenRefusedError as e:
+                self._call_each(self._on_error, e)
+                return
             except Exception:
                 pass
 

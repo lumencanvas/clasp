@@ -83,7 +83,7 @@ window.addEventListener('beforeunload', () => {
 });
 ```
 
-**Python.** The client resubscribes with the cursor after a reconnect (it makes one reconnect attempt).
+**Python.** The client resubscribes with the cursor after a reconnect.
 
 ```python
 sub = client.subscribe_resumable("/chat/**", on_message, after=saved_cursor)

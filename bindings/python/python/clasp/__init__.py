@@ -31,6 +31,7 @@ from .client import (
     ClaspError,
     NotFoundError,
     ResumableSubscription,
+    TokenRefusedError,
     RESUME_FROM_PRESENT,
 )
 from .types import (
@@ -48,6 +49,7 @@ __all__ = [
     "ClaspBuilder",
     "ClaspError",
     "NotFoundError",
+    "TokenRefusedError",
     "ResumableSubscription",
     "RESUME_FROM_PRESENT",
     "Value",

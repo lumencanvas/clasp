@@ -34,7 +34,7 @@ Things a 5.0 router now refuses or answers differently are listed below; most on
 | `@clasp-to/crypto` | 4.3.0 | 5.0.0 | Breaking (wire v2) |
 | `@clasp-to/sdk` | 4.5.0 | 5.0.0 | Breaking (crypto v2, `RelayBuilder`) |
 | `@clasp-to/relay` | 0.1.0 | 0.2.0 | Follows the SDK |
-| Python `clasp-to` | 4.2.0 | 4.3.0 | Fixes |
+| Python `clasp-to` | 4.2.0 | 4.3.0 | Additions and fixes |
 | Arduino library | 1.0.0 | 1.1.0 | Fixes |
 
 Minimum Rust version is now **1.89** (SQLite and NATS dependencies need it).
@@ -212,7 +212,12 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 ## Python
 
-**Need do nothing.** 4.3.0 carries reconnect and matching fixes. Lists and maps compare by type at every depth (`[1]` and `[1.0]` differ).
+`clasp-to` 4.3.0 (4.2.0 is the last release on PyPI).
+
+- **Should check** if you catch connection errors by message: a token the router refuses (ERROR 300, or 302 when it has expired) now raises `TokenRefusedError`, a `ClaspError` with the `code`, instead of `ClaspError("Connection failed: ...")`, and stops the reconnect. Code that catches `ClaspError` still catches it.
+- **Need do nothing.** After a drop the client keeps trying to reconnect, with a growing delay, up to `max_reconnect_attempts` (default 10, 0 for no limit); 4.2 made one attempt and then stayed disconnected. After a reconnect it subscribes again, which 4.2 did not.
+- **Need do nothing.** Lists and maps compare by type at every depth (`[1]` and `[1.0]` differ).
+- New: resumable subscriptions (`subscribe_resumable`) and LOGGED events, `NotFoundError` for a GET miss, no ACK per SET.
 
 ## Bridges
 

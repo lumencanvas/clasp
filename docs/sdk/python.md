@@ -49,7 +49,8 @@ await client.connect()
 |---|---|---|
 | `.with_name(name)` | `name` | Client display name (default: `'CLASP Python Client'`) |
 | `.with_token(token)` | `token` | CPSK auth token |
-| `.with_reconnect(bool)` | `reconnect` | Enable auto-reconnect (default: `True`) |
+| `.with_reconnect(bool, interval)` | `reconnect`, `reconnect_interval` | Enable auto-reconnect (default: `True`, first wait 5.0 s) |
+| | `max_reconnect_attempts` | Failed attempts in a row before giving up (default 10, 0 = never) |
 | `.with_features(list)` | `features` | Requested feature set |
 
 `connect()` returns a `Clasp` instance (builder) or `None` (direct), and resolves once the WebSocket handshake and CLASP HELLO exchange complete.
@@ -353,14 +354,17 @@ The Python client manages reconnection automatically when `reconnect=True` (the 
 
 ### Auto-Reconnect Behavior
 
-When the WebSocket drops, the client waits `reconnect_interval` (default: 5.0s) and makes one reconnect attempt; if that attempt fails it does not try again, so watch `on_disconnect` and call `connect()` yourself if you need more. On a successful reconnect, all subscriptions are re-established (resumable ones with their cursor) and the router sends a fresh SNAPSHOT.
+When the WebSocket drops, the client tries to connect again. Before each attempt it waits `reconnect_interval` (default 5.0 s) times 1.5 to the power of the attempts made so far, at most 30 s. It gives up after `max_reconnect_attempts` failures in a row (default 10, 0 for no limit) and reports `Max reconnect attempts (10) reached` to `on_error`. On a successful reconnect, all subscriptions are re-established (resumable ones with their cursor), the router sends a fresh SNAPSHOT, and `on_connect` callbacks run again.
+
+If the router refuses the token (ERROR 300, or 302 when it has expired), the client stops at once: `connect()` raises `TokenRefusedError` (a `ClaspError` with the `code`), and during a reconnect the same error goes to `on_error`. Get a new token and connect again. A 5.0 router also closes a session when its token expires or is revoked, so a long-lived client ends up here when its token runs out.
 
 ```python
 client = Clasp(
     'ws://localhost:7330',
     name='Resilient App',
     reconnect=True,
-    reconnect_interval=3.0
+    reconnect_interval=3.0,
+    max_reconnect_attempts=0,  # keep trying
 )
 
 @client.on_connect
