@@ -105,7 +105,9 @@ await client.set('/lights/brightness', 0.8, ttl=0)
 
 ## Subscriptions
 
-Subscribe to addresses or wildcard patterns. CLASP Python supports both a decorator pattern and a function-call pattern.
+Subscribe to addresses or wildcard patterns. CLASP Python supports both a decorator pattern and a function-call pattern. A callback is called with `(value, address)` for every signal type: params, events, streams, gestures and timelines. It can be a plain function or an `async def`; an async callback runs as a task, so a slow one does not hold up other messages. What a callback raises goes to `on_error`.
+
+You can subscribe before `connect()`: the subscriptions are sent once the client is connected, and again after each reconnect.
 
 ### Decorator Pattern
 
@@ -114,9 +116,9 @@ Subscribe to addresses or wildcard patterns. CLASP Python supports both a decora
 def on_sensor(value, address):
     print(f'{address}: {value}')
 
-@client.on('/sensors/temperature', maxRate=10, epsilon=0.1)
-def on_temp(value, address):
-    update_display(value)
+@client.on('/sensors/temperature', max_rate=10, epsilon=0.1)
+async def on_temp(value, address):
+    await update_display(value)
 ```
 
 ### Function Pattern
@@ -145,7 +147,7 @@ Pass options as keyword arguments to throttle or filter updates:
 
 | Option | Type | Description |
 |---|---|---|
-| `maxRate` | `int` | Maximum updates per second, sent as the SUBSCRIBE `max_rate` option. The keyword is camelCase; `max_rate` is ignored. |
+| `max_rate` (or `maxRate`) | `int` | Maximum updates per second for each address |
 | `epsilon` | `float` | Minimum change threshold for numeric values |
 
 ### Resumable Subscriptions
@@ -257,7 +259,7 @@ def error(err):
 
 ## Running
 
-For long-lived applications, use `run()` to block the main thread on the CLASP event loop:
+For a script, `run()` connects and then handles messages until the connection ends for good: `close()` from a callback, a drop with `reconnect=False`, or a reconnect that gives up or has its token refused. It reconnects as usual in between. It starts its own event loop, so call it from plain code, not from inside `asyncio`:
 
 ```python
 from clasp import Clasp
@@ -268,7 +270,7 @@ client = Clasp('ws://localhost:7330', name='Worker')
 def on_task(value, address):
     print(f'Task: {address} = {value}')
 
-client.run()  # blocks forever, handles connect/reconnect internally
+client.run()  # blocks until the connection ends for good
 ```
 
 For integration with existing async code, use `asyncio` directly:

@@ -221,6 +221,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - **Should check** if you catch connection errors by message: a token the router refuses (ERROR 300, or 302 when it has expired) now raises `TokenRefusedError`, a `ClaspError` with the `code`, instead of `ClaspError("Connection failed: ...")`, and stops the reconnect. Code that catches `ClaspError` still catches it.
 - **Need do nothing.** After a drop the client keeps trying to reconnect, with a growing delay, up to `max_reconnect_attempts` (default 10, 0 for no limit); 4.2 made one attempt and then stayed disconnected. After a reconnect it subscribes again, which 4.2 did not.
 - **Need do nothing.** Lists and maps compare by type at every depth (`[1]` and `[1.0]` differ).
+- **Need do nothing.** An `async def` callback is now awaited (4.2 never ran it), `run()` connects before it handles messages (4.2 never connected), you can subscribe before `connect()` outside asyncio, and `max_rate` works as a keyword as well as `maxRate`.
 - New: resumable subscriptions (`subscribe_resumable`) and LOGGED events, `NotFoundError` for a GET miss, no ACK per SET.
 
 ## Bridges

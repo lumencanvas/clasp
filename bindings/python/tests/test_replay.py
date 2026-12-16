@@ -20,6 +20,7 @@ async def client():
         c.sent.append(msg)
 
     c._send = send
+    c._connected = True
     return c
 
 

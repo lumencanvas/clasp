@@ -6,10 +6,11 @@ Backward compatible: can decode MessagePack frames (legacy).
 """
 
 import asyncio
+import inspect
 import logging
 import struct
 import time
-from typing import Any, Callable, Dict, List, Optional, Union, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Union, Tuple
 from dataclasses import dataclass, field
 
 try:
@@ -260,6 +261,9 @@ class Clasp:
         self._pending_gets: Dict[str, asyncio.Future] = {}
         self._pending_queries: Dict[str, asyncio.Future] = {}
         self._receive_task: Optional[asyncio.Task] = None
+        # Tasks running async callbacks and sends made from sync methods,
+        # held so they are not collected before they finish.
+        self._tasks: Set[asyncio.Task] = set()
 
         # Callbacks
         self._on_connect: List[Callable] = []
@@ -354,9 +358,42 @@ class Clasp:
         the others, the receive loop or a reconnect."""
         for cb in list(callbacks):
             try:
-                cb(*args)
+                result = cb(*args)
             except Exception:
                 logger.exception("CLASP callback %r raised", cb)
+                continue
+            if inspect.isawaitable(result):
+                self._spawn(result, lambda e, cb=cb: logger.error("CLASP callback %r raised", cb, exc_info=e))
+
+    def _deliver(self, callback: Callable, value: Value, address: str) -> None:
+        """Give a subscription callback a value. What it raises, at once or
+        as an async callback, goes to on_error."""
+        try:
+            result = callback(value, address)
+        except Exception as e:
+            self._call_each(self._on_error, e)
+            return
+        if inspect.isawaitable(result):
+            self._spawn(result, lambda e: self._call_each(self._on_error, e))
+
+    def _spawn(self, awaitable: Any, failed: Callable[[BaseException], None]) -> None:
+        """Run an async callback or a send as a task, held until it ends.
+        What it raises goes to ``failed``."""
+        task = asyncio.ensure_future(awaitable)
+        self._tasks.add(task)
+
+        def done(t: asyncio.Task) -> None:
+            self._tasks.discard(t)
+            if not t.cancelled() and t.exception() is not None:
+                failed(t.exception())
+
+        task.add_done_callback(done)
+
+    def _send_soon(self, msg: Dict[str, Any]) -> None:
+        """Send from a sync method, while connected. A message that cannot be
+        sent now needs no retry: connect() sends every subscription again."""
+        if self._connected:
+            self._spawn(self._send(msg), lambda e: logger.debug("CLASP send failed: %s", e))
 
     def _subscribe_message(self, sub_id: int) -> Dict[str, Any]:
         pattern = self._subscriptions[sub_id][0]
@@ -410,11 +447,13 @@ class Clasp:
         Args:
             pattern: Address pattern (e.g., '/lumen/layer/*/opacity')
             callback: Function called with (value, address)
-            **options: maxRate, epsilon, history
+            **options: maxRate (or max_rate), epsilon, history
 
         Returns:
             Unsubscribe function
         """
+        if "max_rate" in options:
+            options.setdefault("maxRate", options.pop("max_rate"))
         sub_id = self._next_sub_id
         self._next_sub_id += 1
 
@@ -423,23 +462,19 @@ class Clasp:
         if options:
             self._sub_options[sub_id] = options
 
-        # Send subscribe message
-        asyncio.create_task(self._send({
+        self._send_soon({
             "type": "SUBSCRIBE",
             "id": sub_id,
             "pattern": pattern,
             "options": options if options else None,
-        }))
+        })
 
         def unsubscribe():
             self._sub_options.pop(sub_id, None)
             self._sub_since.pop(sub_id, None)
             if sub_id in self._subscriptions:
                 del self._subscriptions[sub_id]
-                asyncio.create_task(self._send({
-                    "type": "UNSUBSCRIBE",
-                    "id": sub_id,
-                }))
+                self._send_soon({"type": "UNSUBSCRIBE", "id": sub_id})
 
         return unsubscribe
 
@@ -475,19 +510,19 @@ class Clasp:
         self._subscriptions[sub_id] = (pattern, callback)
         self._sub_since[sub_id] = self._arrivals
         self._cursors[sub_id] = after
-        asyncio.create_task(self._send({
+        self._send_soon({
             "type": "SUBSCRIBE",
             "id": sub_id,
             "pattern": pattern,
             "options": {"resume": RESUME_FROM_PRESENT if after is None else after},
-        }))
+        })
 
         def unsubscribe():
             self._cursors.pop(sub_id, None)
             self._sub_since.pop(sub_id, None)
             if sub_id in self._subscriptions:
                 del self._subscriptions[sub_id]
-                asyncio.create_task(self._send({"type": "UNSUBSCRIBE", "id": sub_id}))
+                self._send_soon({"type": "UNSUBSCRIBE", "id": sub_id})
 
         return ResumableSubscription(sub_id, lambda: self._cursors.get(sub_id), unsubscribe)
 
@@ -538,7 +573,7 @@ class Clasp:
             return self._params[address]
 
         # Request from server
-        future = asyncio.get_event_loop().create_future()
+        future = asyncio.get_running_loop().create_future()
         self._pending_gets[address] = future
 
         await self._send({"type": "GET", "address": address})
@@ -608,7 +643,7 @@ class Clasp:
         Returns:
             List of signal definitions with address, type, datatype, etc.
         """
-        future = asyncio.get_event_loop().create_future()
+        future = asyncio.get_running_loop().create_future()
         self._pending_queries[pattern] = future
 
         await self._send({
@@ -701,8 +736,25 @@ class Clasp:
         self._on_error.append(callback)
 
     def run(self) -> None:
-        """Run event loop (blocking)"""
-        asyncio.get_event_loop().run_forever()
+        """Connect, then handle messages until the connection ends for good:
+        close() from a callback, a drop with reconnect off, or a reconnect
+        that gives up. Blocks; for scripts. Inside asyncio code, await
+        connect() instead."""
+        asyncio.run(self._run())
+
+    async def _run(self) -> None:
+        await self.connect()
+        while True:
+            task = self._receive_task
+            if task is None:
+                return
+            try:
+                await task
+            except asyncio.CancelledError:
+                return
+            # A reconnect starts a new receive task before the old one ends.
+            if self._receive_task is task:
+                return
 
     # Private methods
 
@@ -1354,10 +1406,7 @@ class Clasp:
                 else:
                     deliver = new_to_plain
                 if deliver:
-                    try:
-                        callback(value, address)
-                    except Exception as e:
-                        self._call_each(self._on_error, e)
+                    self._deliver(callback, value, address)
             self._logged_high = max(self._logged_high, seq)
 
         elif msg_type == "ACK":
@@ -1372,7 +1421,7 @@ class Clasp:
                     self._cursors[sub_id] = position
 
         elif msg_type == "PING":
-            asyncio.create_task(self._send({"type": "PONG"}))
+            self._send_soon({"type": "PONG"})
 
         elif msg_type == "RESULT":
             # Handle signal query results
@@ -1411,10 +1460,7 @@ class Clasp:
             if arrived_at is not None and self._sub_since.get(sub_id, 0) < arrived_at:
                 continue
             if self._match_pattern(pattern, address):
-                try:
-                    callback(value, address)
-                except Exception as e:
-                    self._call_each(self._on_error, e)
+                self._deliver(callback, value, address)
 
     def _match_pattern(self, pattern: str, address: str) -> bool:
         """Whether ``address`` matches ``pattern``; see :func:`match_pattern`."""
