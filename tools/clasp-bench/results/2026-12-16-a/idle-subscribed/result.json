@@ -1,0 +1,68 @@
+{
+  "scenario": {
+    "name": "idle-subscribed",
+    "kind": "idle",
+    "url": "ws://10.124.0.5:7330",
+    "token": null,
+    "tls_accept_invalid_certs": true,
+    "connections": 10000,
+    "room_size": 50,
+    "rate": 10.0,
+    "signal": "event",
+    "payload_bytes": 0,
+    "duration_secs": 60.0,
+    "warmup_secs": 5.0,
+    "drain_secs": 2.0,
+    "connect_rate": 1000.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-16-a/idle-subscribed/intervals.jsonl"
+  },
+  "started_unix": 1797460296,
+  "elapsed_secs": 84.772610115,
+  "connects": {
+    "attempted": 10000,
+    "ok": 7690,
+    "failed": 2310,
+    "failures": {
+      "timeout": 2310
+    },
+    "latency_us": {
+      "count": 7690,
+      "mean": 5313147.1,
+      "p50": 5623807,
+      "p90": 8790015,
+      "p99": 9846783,
+      "p999": 9969663,
+      "max": 9986047
+    }
+  },
+  "idle": {
+    "open": 7690,
+    "alive_at_end": 7690,
+    "ping_rtt_us": {
+      "count": 7690,
+      "mean": 934278.6,
+      "p50": 834047,
+      "p90": 1954815,
+      "p99": 2197503,
+      "p999": 3524607,
+      "max": 3713023
+    }
+  },
+  "client": {
+    "user_cpu_secs": 1.641327,
+    "sys_cpu_secs": 2.366155,
+    "cpu_per_sec": 0.04727331144533085,
+    "max_rss_kb": 1154296
+  }
+}

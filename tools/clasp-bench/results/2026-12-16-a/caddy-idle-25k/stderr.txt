@@ -1,0 +1,1 @@
+idle-subscribed: 1936 of 25000 connected (connect p99 9797631 us); 1936 of 1936 alive at the end; client CPU 0.25/s

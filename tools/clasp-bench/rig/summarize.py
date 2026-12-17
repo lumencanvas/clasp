@@ -6,7 +6,9 @@
 Each run directory holds result.json (clasp-bench), intervals.jsonl (a line
 per second) and, on a single target, target.jsonl (the monitor's samples).
 CPU and steal are averaged over the measured window; memory per connection
-is (peak - first sample) / open connections.
+is (peak - first sample) / open connections. Samples outside the run (from
+a monitor left running, or an earlier try) are ignored; `--trim` also
+removes them from each target.jsonl.
 """
 
 import json
@@ -35,6 +37,14 @@ def window(result, intervals):
         begin = start + run[0]["t_secs"] - 1 + s.get("warmup_secs", 0)
         return begin, begin + s["duration_secs"]
     return start, start + result["elapsed_secs"]
+
+
+def own_samples(result, samples, slack=15.0):
+    """The monitor's samples from this run alone. A monitor that was not
+    stopped kept appending, and a retried run appended to the same file."""
+    start = result["started_unix"]
+    end = start + result["elapsed_secs"]
+    return [x for x in samples if start - slack <= float(x["t"]) <= end + slack]
 
 
 def target_stats(samples, begin, end):
@@ -141,7 +151,8 @@ COLUMNS = [
 
 
 def main():
-    stage = Path(sys.argv[1])
+    trim = "--trim" in sys.argv
+    stage = Path([a for a in sys.argv[1:] if a != "--trim"][0])
     rows = []
     for run in sorted(p for p in stage.iterdir() if p.is_dir()):
         result_path = run / "result.json"
@@ -149,9 +160,12 @@ def main():
             rows.append({"run": run.name, "conns": "no result"})
             continue
         result = json.loads(result_path.read_text())
+        if trim and (run / "target.jsonl").exists():
+            keep = own_samples(result, lines(run / "target.jsonl"))
+            (run / "target.jsonl").write_text("".join(json.dumps(x) + "\n" for x in keep))
         intervals = lines(run / "intervals.jsonl")
         begin, end = window(result, intervals)
-        t = target_stats(lines(run / "target.jsonl"), begin, end)
+        t = target_stats(own_samples(result, lines(run / "target.jsonl")), begin, end)
         rows.append(row(run.name, result, t))
     used = [c for c in COLUMNS if any(c in r for r in rows)]
     print("| " + " | ".join(used) + " |")

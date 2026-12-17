@@ -5,6 +5,7 @@
 #                  presence), as docs/deployment/cluster.md describes
 #   cb-load        the load droplet of stage A: clasp-bench, HAProxy, Redis
 #
+#   stage-d.sh build        rebuild the bench and relay on cb-load at HEAD
 #   stage-d.sh setup        create the NATS servers and pods, start them all
 #   stage-d.sh runs [NAME]  scaling runs and every fault test (or one)
 #   stage-d.sh fetch        copy results here
@@ -27,6 +28,20 @@ pods() { seq -f 'cb-pod-%g' 1 "$PODS"; }
 priv() { "$RIG" ip "$1" private; }
 pod_url() { echo "ws://$(priv "$1"):7330"; }
 on() { local host=$1; shift; "$RIG" ssh "$host" "$@"; }
+
+# build: the bench and relay at this checkout's HEAD, built on cb-load.
+build() {
+  local src
+  "$RIG" extend cb-load "$HOURS"
+  src=$(mktemp -d)
+  git -C "$ROOT" archive --format=tar HEAD | gzip >"$src/src.tar.gz"
+  git -C "$ROOT" rev-parse HEAD >"$src/COMMIT"
+  (cd "$src" && gzip -dc src.tar.gz >src.tar && tar -rf src.tar COMMIT && gzip -f src.tar)
+  "$RIG" put cb-load "$src/src.tar.gz" /root/src.tar.gz
+  rm -rf "$src"
+  for f in "$HERE"/remote/*.sh; do "$RIG" put cb-load "$f" "/root/rig/$(basename "$f")"; done
+  on cb-load 'bash /root/rig/build.sh' 2>&1 | tail -3
+}
 
 setup() {
   [ -f "$STATE/nats-password" ] || openssl rand -hex 24 >"$STATE/nats-password"
@@ -289,6 +304,7 @@ fetch() {
 
 case "${1:-}" in
   setup) setup ;;
+  build) build ;;
   runs) shift; runs "${1:-}" ;;
   fetch) fetch ;;
   *) sed -n '2,16p' "$0"; exit 2 ;;

@@ -1,0 +1,86 @@
+{
+  "scenario": {
+    "name": "fanout-50k",
+    "kind": "fanout",
+    "url": "ws://10.124.0.5:7330",
+    "token": null,
+    "tls_accept_invalid_certs": true,
+    "connections": 1000,
+    "room_size": 50,
+    "rate": 25.0,
+    "signal": "event",
+    "payload_bytes": 0,
+    "duration_secs": 60.0,
+    "warmup_secs": 10.0,
+    "drain_secs": 2.0,
+    "connect_rate": 500.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-16-a/fanout-25k/intervals.jsonl"
+  },
+  "started_unix": 1797466672,
+  "elapsed_secs": 75.529585772,
+  "connects": {
+    "attempted": 1001,
+    "ok": 1001,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 1001,
+      "mean": 695090.8,
+      "p50": 482815,
+      "p90": 1530879,
+      "p99": 1759231,
+      "p999": 1815551,
+      "max": 1815551
+    }
+  },
+  "traffic": {
+    "publishers": 1,
+    "reading_subscribers": 1000,
+    "slow_subscribers": 0,
+    "sent": 1500,
+    "expected": 1500000,
+    "delivered": 1500000,
+    "delivery_ratio": 1.0,
+    "sent_per_sec": 25.0,
+    "delivered_per_sec": 25000.0,
+    "latency_us": {
+      "count": 1500000,
+      "mean": 88043.2,
+      "p50": 68543,
+      "p90": 176255,
+      "p99": 349183,
+      "p999": 558591,
+      "max": 739839
+    },
+    "send_lag_us": {
+      "count": 1500,
+      "mean": 872.5,
+      "p50": 831,
+      "p90": 1351,
+      "p99": 1486,
+      "p999": 1516,
+      "max": 2611
+    },
+    "gaps": 0,
+    "reordered": 0,
+    "dropped_publishers": 0,
+    "dropped_subscribers": 0
+  },
+  "client": {
+    "user_cpu_secs": 16.087509,
+    "sys_cpu_secs": 12.203467,
+    "cpu_per_sec": 0.37456813394159916,
+    "max_rss_kb": 161304
+  }
+}

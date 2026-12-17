@@ -1,0 +1,1 @@
+fanout-50k: 1001 of 1001 connected (connect p99 1053695 us); sent 50/s, delivered 50000/s (100.00%), latency p50 126143 p99 387839 max 559615 us, 0 lost, 0 publishers and 0 subscribers dropped; client CPU 0.38/s

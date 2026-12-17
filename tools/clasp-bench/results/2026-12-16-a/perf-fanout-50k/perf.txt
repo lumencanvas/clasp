@@ -1,0 +1,400 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 2K of event 'task-clock:ppp'
+# Event count (approx.): 12999998375
+#
+# Overhead  Command          Shared Object      Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                       
+# ........  ...............  .................  .............................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+     4.91%  tokio-rt-worker  [kernel.kallsyms]  [k] iowrite16
+            |
+            ---iowrite16
+               virtqueue_notify
+               |          
+                --4.79%--start_xmit
+                          dev_hard_start_xmit
+                          sch_direct_xmit
+                          |          
+                           --4.60%--__dev_xmit_skb
+                                     __dev_queue_xmit
+                                     neigh_hh_output
+                                     ip_finish_output2
+                                     __ip_finish_output
+                                     ip_finish_output
+                                     ip_output
+                                     ip_local_out
+                                     __ip_queue_xmit
+                                     ip_queue_xmit
+                                     __tcp_transmit_skb
+                                     |          
+                                      --4.21%--tcp_write_xmit
+                                                __tcp_push_pending_frames
+                                                tcp_push
+                                                tcp_sendmsg_locked
+                                                tcp_sendmsg
+                                                inet_sendmsg
+                                                __sys_sendto
+                                                __x64_sys_sendto
+                                                x64_sys_call
+                                                do_syscall_64
+                                                entry_SYSCALL_64_after_hwframe
+                                                __send
+                                                _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     4.79%  tokio-rt-worker  clasp-relay        [.] _RNvXs6_NtCs4ig0GVrUa1L_15clasp_transport9websocketNtB5_15WebSocketSenderNtNtB7_6traits15TransportSender19try_send_classified
+            |
+            ---_RNvXs6_NtCs4ig0GVrUa1L_15clasp_transport9websocketNtB5_15WebSocketSenderNtNtB7_6traits15TransportSender19try_send_classified
+
+     4.48%  tokio-rt-worker  clasp-relay        [.] _RNCINvNtCs4ig0GVrUa1L_15clasp_transport9websocket16write_drain_loopINtNtNtNtCs1xFacPaKp7x_12futures_util6stream6stream5split9SplitSinkINtCsf78JbwLpl5m_17tokio_tungstenite15WebSocketStreamNtNtNtNtCse4sqX7VPBwd_5tokio3net3tcp6stream9TcpStreamENtNtNtCsg5YMr5T0iCl_11tungstenite8protocol7message7MessageEE0B6_
+            |
+            ---_RNCINvNtCs4ig0GVrUa1L_15clasp_transport9websocket16write_drain_loopINtNtNtNtCs1xFacPaKp7x_12futures_util6stream6stream5split9SplitSinkINtCsf78JbwLpl5m_17tokio_tungstenite15WebSocketStreamNtNtNtNtCse4sqX7VPBwd_5tokio3net3tcp6stream9TcpStreamENtNtNtCsg5YMr5T0iCl_11tungstenite8protocol7message7MessageEE0B6_
+               |          
+               |--1.51%--_RNvXs_NtNtCsiNekjdl96nZ_4core6future6futureINtNtB8_3pin3PinINtNtCs5SeityxpVkl_5alloc5boxed3BoxNCNvMNtNtCsfToHjY7omcw_12clasp_router6router10connectionNtB1z_10Connection7on_data0EENtB4_6Future4pollCsaukHAgjdKg0_11clasp_relay
+               |          
+                --0.97%--0x4b41cfa06f8
+
+     3.63%  tokio-rt-worker  clasp-relay        [.] _RNvMs0_NtNtCsfToHjY7omcw_12clasp_router8delivery6fanoutNtB7_9Deliverer6fanout
+            |
+            ---_RNvMs0_NtNtCsfToHjY7omcw_12clasp_router8delivery6fanoutNtB7_9Deliverer6fanout
+               _RNCNvNtNtCsfToHjY7omcw_12clasp_router8handlers7publish7deliver0CsaukHAgjdKg0_11clasp_relay
+
+     2.20%  tokio-rt-worker  [kernel.kallsyms]  [k] __fdget
+            |
+            ---__fdget
+               sockfd_lookup_light
+               __sys_sendto
+               __x64_sys_sendto
+               x64_sys_call
+               do_syscall_64
+               entry_SYSCALL_64_after_hwframe
+               __send
+               _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     2.13%  tokio-rt-worker  libc.so.6          [.] __send
+            |
+            ---__send
+               |          
+                --2.01%--_RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     2.01%  tokio-rt-worker  clasp-relay        [.] _RNvNtCs6aMkliu19kK_5bytes5bytes11shared_drop
+            |
+            ---_RNvNtCs6aMkliu19kK_5bytes5bytes11shared_drop
+
+     1.74%  tokio-rt-worker  clasp-relay        [.] _RNvNtNtCsfToHjY7omcw_12clasp_router8delivery3raw13queue_tallied
+            |
+            ---_RNvNtNtCsfToHjY7omcw_12clasp_router8delivery3raw13queue_tallied
+
+     1.70%  tokio-rt-worker  clasp-relay        [.] _RNvMNtCs4ig0GVrUa1L_15clasp_transport8outboundINtB2_13OutboundQueueNtNtNtCsg5YMr5T0iCl_11tungstenite8protocol7message7MessageE8take_allB4_
+            |
+            ---_RNvMNtCs4ig0GVrUa1L_15clasp_transport8outboundINtB2_13OutboundQueueNtNtNtCsg5YMr5T0iCl_11tungstenite8protocol7message7MessageE8take_allB4_
+               |          
+                --0.54%--0x4b41cfa06f8
+
+     1.66%  tokio-rt-worker  clasp-relay        [.] _RNvMs0_NtNtCs1xFacPaKp7x_12futures_util4lock6bilockINtB5_6BiLockINtCsf78JbwLpl5m_17tokio_tungstenite15WebSocketStreamINtNtB13_6stream14MaybeTlsStreamNtNtNtNtCse4sqX7VPBwd_5tokio3net3tcp6stream9TcpStreamEEE9poll_lockCs4ig0GVrUa1L_15clasp_transport
+            |
+            ---_RNvMs0_NtNtCs1xFacPaKp7x_12futures_util4lock6bilockINtB5_6BiLockINtCsf78JbwLpl5m_17tokio_tungstenite15WebSocketStreamINtNtB13_6stream14MaybeTlsStreamNtNtNtNtCse4sqX7VPBwd_5tokio3net3tcp6stream9TcpStreamEEE9poll_lockCs4ig0GVrUa1L_15clasp_transport
+
+     1.43%  tokio-rt-worker  [kernel.kallsyms]  [k] tcp_clean_rtx_queue.constprop.0
+            |
+            ---tcp_clean_rtx_queue.constprop.0
+               tcp_ack
+               tcp_rcv_established
+               tcp_v4_do_rcv
+               tcp_v4_rcv
+               ip_protocol_deliver_rcu
+               ip_local_deliver_finish
+               ip_local_deliver
+               ip_sublist_rcv_finish
+               ip_sublist_rcv
+               ip_list_rcv
+               __netif_receive_skb_list_core
+               netif_receive_skb_list_internal
+               |          
+                --1.16%--napi_gro_receive
+                          receive_buf
+                          virtnet_receive.constprop.0
+                          virtnet_poll
+                          __napi_poll
+                          net_rx_action
+                          handle_softirqs
+                          |          
+                           --1.01%--__irq_exit_rcu
+                                     irq_exit_rcu
+                                     |          
+                                      --0.81%--common_interrupt
+                                                asm_common_interrupt
+
+     1.35%  tokio-rt-worker  [kernel.kallsyms]  [k] __sys_sendto
+            |
+            ---__sys_sendto
+               |          
+                --1.31%--__x64_sys_sendto
+                          x64_sys_call
+                          do_syscall_64
+                          entry_SYSCALL_64_after_hwframe
+                          __send
+                          _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     1.31%  tokio-rt-worker  [kernel.kallsyms]  [k] clear_page_erms
+            |
+            ---clear_page_erms
+               get_page_from_freelist
+               __alloc_pages
+               |          
+                --0.89%--alloc_pages_mpol
+                          alloc_pages
+                          skb_page_frag_refill
+                          |          
+                           --0.73%--add_recvbuf_mergeable
+                                     try_fill_recv
+                                     virtnet_receive.constprop.0
+                                     virtnet_poll
+                                     __napi_poll
+                                     net_rx_action
+                                     handle_softirqs
+                                     |          
+                                      --0.58%--__irq_exit_rcu
+                                                irq_exit_rcu
+                                                common_interrupt
+                                                asm_common_interrupt
+
+     1.31%  tokio-rt-worker  libc.so.6          [.] 0x0000000000188632
+            |
+            ---0x71036a188632
+               _RNCNvNtNtCsfToHjY7omcw_12clasp_router8handlers7publish7deliver0CsaukHAgjdKg0_11clasp_relay
+
+     1.28%  tokio-rt-worker  clasp-relay        [.] _RNvXs0_NtNtCs1xFacPaKp7x_12futures_util4sink5flushINtB5_5FlushINtNtNtNtB9_6stream6stream5split9SplitSinkINtCsf78JbwLpl5m_17tokio_tungstenite15WebSocketStreamNtNtNtNtCse4sqX7VPBwd_5tokio3net3tcp6stream9TcpStreamENtNtNtCsg5YMr5T0iCl_11tungstenite8protocol7message7MessageEB3n_ENtNtNtCsiNekjdl96nZ_4core6future6future6Future4pollCs4ig0GVrUa1L_15clasp_transport
+            |
+            ---_RNvXs0_NtNtCs1xFacPaKp7x_12futures_util4sink5flushINtB5_5FlushINtNtNtNtB9_6stream6stream5split9SplitSinkINtCsf78JbwLpl5m_17tokio_tungstenite15WebSocketStreamNtNtNtNtCse4sqX7VPBwd_5tokio3net3tcp6stream9TcpStreamENtNtNtCsg5YMr5T0iCl_11tungstenite8protocol7message7MessageEB3n_ENtNtNtCsiNekjdl96nZ_4core6future6future6Future4pollCs4ig0GVrUa1L_15clasp_transport
+               |          
+                --0.93%--0x1
+
+     1.16%  tokio-rt-worker  [kernel.kallsyms]  [k] apparmor_socket_sendmsg
+            |
+            ---apparmor_socket_sendmsg
+               |          
+                --0.93%--security_socket_sendmsg
+                          __sys_sendto
+                          __x64_sys_sendto
+                          x64_sys_call
+                          do_syscall_64
+                          entry_SYSCALL_64_after_hwframe
+                          __send
+                          _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     1.12%  tokio-rt-worker  [kernel.kallsyms]  [k] do_syscall_64
+            |
+            ---do_syscall_64
+               entry_SYSCALL_64_after_hwframe
+               __send
+               _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     1.08%  tokio-rt-worker  [kernel.kallsyms]  [k] __inet_lookup_established
+            |
+            ---__inet_lookup_established
+               |          
+                --0.85%--__inet_lookup_skb
+                          tcp_v4_rcv
+                          ip_protocol_deliver_rcu
+                          ip_local_deliver_finish
+                          ip_local_deliver
+                          ip_sublist_rcv_finish
+                          ip_sublist_rcv
+                          ip_list_rcv
+                          __netif_receive_skb_list_core
+                          netif_receive_skb_list_internal
+                          |          
+                           --0.70%--napi_gro_receive
+                                     receive_buf
+                                     virtnet_receive.constprop.0
+                                     virtnet_poll
+                                     __napi_poll
+                                     net_rx_action
+                                     handle_softirqs
+                                     |          
+                                      --0.58%--__irq_exit_rcu
+                                                irq_exit_rcu
+                                                |          
+                                                 --0.54%--common_interrupt
+                                                           asm_common_interrupt
+
+     1.04%  tokio-rt-worker  [kernel.kallsyms]  [k] aa_inet_msg_perm
+            |
+            ---aa_inet_msg_perm
+               apparmor_socket_sendmsg
+               security_socket_sendmsg
+               __sys_sendto
+               __x64_sys_sendto
+               x64_sys_call
+               do_syscall_64
+               entry_SYSCALL_64_after_hwframe
+               __send
+               _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     1.01%  tokio-rt-worker  [kernel.kallsyms]  [k] _raw_spin_unlock_irqrestore
+            |
+            ---_raw_spin_unlock_irqrestore
+               |          
+                --0.70%--__mod_timer
+                          mod_timer
+                          sk_reset_timer
+                          tcp_rearm_rto.part.0
+                          tcp_rearm_rto
+                          tcp_event_new_data_sent
+                          tcp_write_xmit
+                          __tcp_push_pending_frames
+                          tcp_push
+                          tcp_sendmsg_locked
+                          tcp_sendmsg
+                          inet_sendmsg
+                          __sys_sendto
+                          __x64_sys_sendto
+                          x64_sys_call
+                          do_syscall_64
+                          entry_SYSCALL_64_after_hwframe
+                          __send
+                          _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     1.01%  tokio-rt-worker  clasp-relay        [.] _RNvMs_NtNtNtNtCse4sqX7VPBwd_5tokio7runtime9scheduler12multi_thread6workerNtB4_7Context8run_task
+            |
+            ---_RNvMs_NtNtNtNtCse4sqX7VPBwd_5tokio7runtime9scheduler12multi_thread6workerNtB4_7Context8run_task
+
+     0.93%  tokio-rt-worker  clasp-relay        [.] _RNvNtNtNtNtCse4sqX7VPBwd_5tokio7runtime9scheduler12multi_thread6worker3run
+            |
+            ---_RNvNtNtNtNtCse4sqX7VPBwd_5tokio7runtime9scheduler12multi_thread6worker3run
+
+     0.93%  tokio-rt-worker  clasp-relay        [.] _RNvXs3_NtNtCsiNekjdl96nZ_4core4hash3sipINtB5_6HasherNtB5_11Sip13RoundsENtB7_6Hasher5writeCs1ZXeqd6SBYp_11clasp_rules
+            |
+            ---_RNvXs3_NtNtCsiNekjdl96nZ_4core4hash3sipINtB5_6HasherNtB5_11Sip13RoundsENtB7_6Hasher5writeCs1ZXeqd6SBYp_11clasp_rules
+
+     0.85%  tokio-rt-worker  [kernel.kallsyms]  [k] handle_softirqs
+            |
+            ---handle_softirqs
+               __irq_exit_rcu
+               irq_exit_rcu
+               |          
+                --0.66%--common_interrupt
+                          asm_common_interrupt
+
+     0.85%  tokio-rt-worker  [kernel.kallsyms]  [k] memset_orig
+            |
+            ---memset_orig
+               |          
+                --0.54%--kmalloc_reserve
+                          __alloc_skb
+                          tcp_stream_alloc_skb
+                          tcp_sendmsg_locked
+                          tcp_sendmsg
+                          inet_sendmsg
+                          __sys_sendto
+                          __x64_sys_sendto
+                          x64_sys_call
+                          do_syscall_64
+                          entry_SYSCALL_64_after_hwframe
+                          __send
+                          _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     0.85%  tokio-rt-worker  [kernel.kallsyms]  [k] sk_forced_mem_schedule
+            |
+            ---sk_forced_mem_schedule
+               tcp_sendmsg_locked
+               tcp_sendmsg
+               inet_sendmsg
+               __sys_sendto
+               __x64_sys_sendto
+               x64_sys_call
+               do_syscall_64
+               entry_SYSCALL_64_after_hwframe
+               __send
+               _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     0.85%  tokio-rt-worker  [kernel.kallsyms]  [k] tcp_check_space
+            |
+            ---tcp_check_space
+
+     0.85%  tokio-rt-worker  [kernel.kallsyms]  [k] tcp_sendmsg_locked
+            |
+            ---tcp_sendmsg_locked
+               |          
+                --0.81%--tcp_sendmsg
+                          inet_sendmsg
+                          __sys_sendto
+                          __x64_sys_sendto
+                          x64_sys_call
+                          do_syscall_64
+                          entry_SYSCALL_64_after_hwframe
+                          __send
+                          _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     0.85%  tokio-rt-worker  [vdso]             [.] 0x0000000000000c6a
+            |
+            ---0x7ffea4febc6a
+               clock_gettime
+               _RNvMNtNtNtNtCs6dJFaLZZr4u_3std3sys3pal4unix4timeNtB2_8Timespec3now
+               |          
+                --0.58%--_RNCINvNtCs4ig0GVrUa1L_15clasp_transport9websocket16write_drain_loopINtNtNtNtCs1xFacPaKp7x_12futures_util6stream6stream5split9SplitSinkINtCsf78JbwLpl5m_17tokio_tungstenite15WebSocketStreamNtNtNtNtCse4sqX7VPBwd_5tokio3net3tcp6stream9TcpStreamENtNtNtCsg5YMr5T0iCl_11tungstenite8protocol7message7MessageEE0B6_
+
+     0.85%  tokio-rt-worker  clasp-relay        [.] _RNvMs2_NtNtNtCsg5YMr5T0iCl_11tungstenite8protocol5frame5frameNtB5_5Frame15format_into_buf
+            |
+            ---_RNvMs2_NtNtNtCsg5YMr5T0iCl_11tungstenite8protocol5frame5frameNtB5_5Frame15format_into_buf
+
+     0.77%  tokio-rt-worker  libc.so.6          [.] 0x0000000000188d91
+            |
+            ---0x71036a188d91
+
+     0.73%  tokio-rt-worker  clasp-relay        [.] _RNvNtNtNtCse4sqX7VPBwd_5tokio7runtime4task5waker11wake_by_val
+            |
+            ---_RNvNtNtNtCse4sqX7VPBwd_5tokio7runtime4task5waker11wake_by_val
+
+     0.70%  tokio-rt-worker  [kernel.kallsyms]  [k] __ip_queue_xmit
+            |
+            ---__ip_queue_xmit
+               ip_queue_xmit
+               __tcp_transmit_skb
+               tcp_write_xmit
+               __tcp_push_pending_frames
+               tcp_push
+               tcp_sendmsg_locked
+               tcp_sendmsg
+               inet_sendmsg
+               __sys_sendto
+               __x64_sys_sendto
+               x64_sys_call
+               do_syscall_64
+               entry_SYSCALL_64_after_hwframe
+               __send
+               _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     0.70%  tokio-rt-worker  clasp-relay        [.] _RNvMs_NtNtCsfToHjY7omcw_12clasp_router8delivery6policyNtB4_6Policy5admit
+            |
+            ---_RNvMs_NtNtCsfToHjY7omcw_12clasp_router8delivery6policyNtB4_6Policy5admit
+               |          
+                --0.62%--0x4
+
+     0.66%  tokio-rt-worker  [kernel.kallsyms]  [k] kmem_cache_alloc_node
+            |
+            ---kmem_cache_alloc_node
+
+     0.66%  tokio-rt-worker  [kernel.kallsyms]  [k] rep_movs_alternative
+            |
+            ---rep_movs_alternative
+               skb_do_copy_data_nocache
+               tcp_sendmsg_locked
+               tcp_sendmsg
+               inet_sendmsg
+               __sys_sendto
+               __x64_sys_sendto
+               x64_sys_call
+               do_syscall_64
+               entry_SYSCALL_64_after_hwframe
+               __send
+               _RNvXs1_NtNtNtCse4sqX7VPBwd_5tokio3net3tcp6streamNtB5_9TcpStreamNtNtNtBb_2io11async_write10AsyncWrite10poll_write
+
+     0.62%  tokio-rt-worker  [kernel.kallsyms]  [k] __tcp_transmit_skb
+            |
+            ---__tcp_transmit_skb
+               tcp_write_xmit
+               __tcp_push_pending_frames
