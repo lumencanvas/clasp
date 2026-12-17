@@ -22,6 +22,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(git -C "$HERE" rev-parse --show-toplevel)
 RIG=$HERE/rig.sh
+STAGE_GIVEN=${STAGE:-}
 STAGE=${STAGE:-$(date +%Y-%m-%d)-c}
 LOCAL=$ROOT/tools/clasp-bench/results/$STAGE
 SOAK_HOURS=${SOAK_HOURS:-72}
@@ -101,6 +102,9 @@ setup() {
 }
 
 peek() {
+  # A soak outlives the day it started on: without STAGE, the newest one.
+  [ -n "$STAGE_GIVEN" ] ||
+    STAGE=$(on cb-soak-load 'ls -t /root/results | grep -- "-c$" | head -n 1')
   local dir=/root/results/$STAGE
   on cb-soak-load "tail -n 1 $dir/rooms-intervals.jsonl; tail -n 1 $dir/fanin-intervals.jsonl"
   on cb-soak "tail -n 1 $dir/target.jsonl"

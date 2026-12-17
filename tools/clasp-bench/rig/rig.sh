@@ -13,6 +13,7 @@
 #   rig.sh status                 droplets, age, time left, cost so far
 #   rig.sh down [NAME]            fetch results and destroy one, or all
 #   rig.sh guard                  (started by up) destroys what has expired
+#   rig.sh start-guard            start it in the background if it is not
 #
 # Every create and destroy goes to the ledger, .internal/rig/ledger.tsv.
 # DigitalOcean bills per second (at least 60 s or $0.01) from create to
@@ -285,5 +286,6 @@ case "${1:-}" in
   status) cmd_status ;;
   down) shift; cmd_down "${1:-}" ;;
   guard) cmd_guard ;;
+  start-guard) start_guard ;;
   *) sed -n '2,20p' "$0"; exit 2 ;;
 esac
