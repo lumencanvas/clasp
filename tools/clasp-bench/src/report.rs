@@ -143,6 +143,15 @@ fn expected(s: &Scenario, roles: &[Role], results: &[crate::run::TaskResult]) ->
     }
 }
 
+/// The scenario as the report records it: a token is replaced, so result
+/// files can be shared and committed.
+pub fn redacted(mut scenario: Scenario) -> Scenario {
+    if scenario.token.is_some() {
+        scenario.token = Some("(redacted)".into());
+    }
+    scenario
+}
+
 pub fn build(inputs: Inputs<'_>) -> Report {
     let Inputs {
         scenario,
@@ -232,7 +241,7 @@ pub fn build(inputs: Inputs<'_>) -> Report {
         open_at_end: ctx.live.open_now(),
     });
     Report {
-        scenario,
+        scenario: redacted(scenario),
         started_unix,
         elapsed_secs,
         connects,
@@ -297,4 +306,20 @@ pub fn headline(r: &Report) -> String {
     }
     line += &format!("; client CPU {:.2}/s", r.client.cpu_per_sec);
     line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_is_not_written_to_the_report() {
+        let mut s = Scenario::example(Kind::Idle);
+        s.token = Some("cpsk_secret".into());
+        let json = serde_json::to_string(&redacted(s)).unwrap();
+        assert!(!json.contains("cpsk_secret"), "{json}");
+        assert!(json.contains("(redacted)"));
+        let none = redacted(Scenario::example(Kind::Idle));
+        assert!(none.token.is_none());
+    }
 }
