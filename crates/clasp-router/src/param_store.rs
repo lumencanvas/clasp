@@ -60,6 +60,7 @@ use crate::state::RouterState;
 
 mod fetches;
 mod leases;
+mod scan_warnings;
 pub(crate) mod strict;
 mod sweep;
 
@@ -95,6 +96,8 @@ pub(crate) struct ParamStore {
     pending: parking_lot::Mutex<HashMap<String, Pending>>,
     fetches: parking_lot::Mutex<fetches::Fetches>,
     scans: tokio::sync::Semaphore,
+    /// Scans that missed a bucket, logged a line per window.
+    scan_warnings: parking_lot::Mutex<scan_warnings::ScanWarnings>,
     /// The subjects this pod holds, for the sweep. Weak: the bus interest
     /// holds this store.
     interest: std::sync::Weak<crate::bus_interest::BusInterest>,
@@ -201,6 +204,7 @@ impl ParamStore {
             pending: Default::default(),
             fetches: Default::default(),
             scans: tokio::sync::Semaphore::new(MAX_CONCURRENT_SCANS),
+            scan_warnings: Default::default(),
             interest,
             keep,
         }
@@ -331,12 +335,17 @@ impl ParamStore {
         }
         if let Some(e) = scan.errors.first() {
             crate::telemetry::param_kv("scan", "error");
-            warn!(
-                "Param fetch for {} missed {} bucket(s): {}",
+            // After a reconnect every held subject is fetched again: one
+            // line for the first failure, then one per window.
+            let line = self.scan_warnings.lock().record(
                 subject,
                 scan.errors.len(),
-                e
+                &e.to_string(),
+                std::time::Instant::now(),
             );
+            if let Some(line) = line {
+                warn!("{}", line);
+            }
             return false;
         }
         crate::telemetry::param_kv("scan", "ok");
@@ -404,6 +413,10 @@ impl ParamStore {
                     _ = shutdown.changed() => break,
                     _ = tick.tick() => {
                         self.flush().await;
+                        let due = self.scan_warnings.lock().due(std::time::Instant::now());
+                        if let Some(line) = due {
+                            warn!("{}", line);
+                        }
                         ticks += 1;
                         if sweep_every.is_some_and(|every| ticks >= every) {
                             ticks = 0;
