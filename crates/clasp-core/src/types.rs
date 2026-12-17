@@ -117,7 +117,7 @@ impl SignalType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ConflictStrategy {
-    /// Last write wins (by timestamp)
+    /// Last write wins: the last write to reach the router
     #[default]
     Lww,
     /// Keep maximum value

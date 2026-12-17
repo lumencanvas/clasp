@@ -7,10 +7,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod errors;
 mod index;
 mod locks;
 mod retain;
 mod usage;
+
+pub use errors::{CapacityError, UpdateError};
 use usage::{param_bytes, Usage};
 
 /// Eviction strategy when the state store reaches capacity
@@ -301,7 +304,9 @@ impl ParamState {
         ttl: Option<Ttl>,
         cluster: Option<&ClusterRevisions>,
     ) -> Result<u64, UpdateError> {
-        let timestamp = current_timestamp();
+        // Never before the stored time: a clock that stepped back would
+        // otherwise date this write earlier than the one it replaces.
+        let timestamp = current_timestamp().max(self.timestamp);
 
         // Check optimistic lock (if revision specified)
         if let Some(expected) = expected_revision {
@@ -330,7 +335,9 @@ impl ParamState {
 
         // Apply conflict resolution
         let should_update = match self.strategy {
-            ConflictStrategy::Lww => timestamp >= self.timestamp,
+            // Writes reach this param one at a time, so the last to arrive
+            // is the last write.
+            ConflictStrategy::Lww => true,
             ConflictStrategy::Max => {
                 match (&new_value, &self.value) {
                     (Value::Float(new), Value::Float(old)) => new > old,
@@ -465,56 +472,6 @@ impl ParamState {
         true
     }
 }
-
-/// Errors that can occur during state updates
-#[derive(Debug, Clone)]
-pub enum UpdateError {
-    RevisionConflict { expected: u64, actual: u64 },
-    LockHeld { holder: String },
-    ConflictRejected,
-    OutOfRange,
-    AtCapacity,
-}
-
-impl std::fmt::Display for UpdateError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::RevisionConflict { expected, actual } => {
-                write!(
-                    f,
-                    "Revision conflict: expected {}, got {}",
-                    expected, actual
-                )
-            }
-            Self::LockHeld { holder } => {
-                write!(f, "Parameter locked by {}", holder)
-            }
-            Self::ConflictRejected => {
-                write!(f, "Update rejected by conflict strategy")
-            }
-            Self::OutOfRange => {
-                write!(f, "Value out of allowed range")
-            }
-            Self::AtCapacity => {
-                write!(f, "State store at capacity")
-            }
-        }
-    }
-}
-
-impl std::error::Error for UpdateError {}
-
-/// Error returned when state store is at capacity
-#[derive(Debug, Clone)]
-pub struct CapacityError;
-
-impl std::fmt::Display for CapacityError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "State store at capacity")
-    }
-}
-
-impl std::error::Error for CapacityError {}
 
 /// State store for multiple params
 #[derive(Debug)]

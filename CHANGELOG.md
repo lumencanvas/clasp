@@ -81,6 +81,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Fixed
 
+- A param write is no longer refused after the router's clock steps back (an NTP correction, a VM restore). Last write wins compared the router's own clock at each write, so after a step back of N seconds every write to an existing param was refused for N seconds. A write now wins by arrival, and the stored time never goes back. In 4.5 too.
 - A client's GET ends only with its own reply (Rust, JS, Python against a 5.0 router). The SNAPSHOT sent after WELCOME or after a SUBSCRIBE could answer it with a value older than one the client had just written, and two GETs of one address could end each other. A refused GET now fails at once instead of timing out, and a GET waiting when the connection drops is asked again after the reconnect.
 - The Rust client connects to a URL with a query and no path (`ws://host:7330?ns=a`); the handshake was refused.
 - A federation leaf applies every write the hub sends it. It checked the hub's revision against its own copy's, so only the first write to each param applied and later ones were dropped with a revision conflict.

@@ -568,3 +568,22 @@ fn store_apply_remote_records_the_origin_of_a_new_param() {
     assert!(store.apply_remote("/n/x", Value::Int(1), 7, Some("pod-b"), "remote", None));
     assert_eq!(store.get("/n/x").unwrap().origin.as_deref(), Some("pod-b"));
 }
+
+/// A clock that steps back (an NTP correction, a VM restore) must not make
+/// the router refuse its own writes: they arrive one at a time, so the last
+/// to arrive is the last write. Before, every write was refused until the
+/// clock passed the stored timestamp again.
+#[test]
+fn a_clock_stepping_back_does_not_refuse_writes() {
+    let mut state = ParamState::new(Value::Int(0), "a".to_string());
+    // Written while the clock was 30 s ahead.
+    state.timestamp += 30_000_000;
+    let ahead = state.timestamp;
+
+    let result = state.try_update(Value::Int(1), "a", None, false, false, None);
+
+    assert!(matches!(result, Ok(2)), "{result:?}");
+    assert_eq!(state.value, Value::Int(1));
+    // The stored time does not go back, so a TTL is never cut short.
+    assert!(state.timestamp >= ahead);
+}
