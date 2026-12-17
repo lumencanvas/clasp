@@ -96,6 +96,8 @@ pub struct Sequence {
     pub repeated_cross: u64,
     /// Of `repeated`: the most microseconds since it was sent.
     pub repeat_age_max_us: u64,
+    /// Sent by an earlier run (a value the router kept); not counted.
+    pub from_earlier_runs: u64,
 }
 
 impl Sequence {
@@ -142,6 +144,7 @@ impl Sequence {
         self.repeated += other.repeated;
         self.repeated_cross += other.repeated_cross;
         self.repeat_age_max_us = self.repeat_age_max_us.max(other.repeat_age_max_us);
+        self.from_earlier_runs += other.from_earlier_runs;
     }
 }
 
@@ -219,6 +222,7 @@ mod tests {
             seq,
             sent_ns: 0,
             router: 0,
+            run: 0,
         }
     }
 

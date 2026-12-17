@@ -15,6 +15,10 @@ pub struct Stamp {
     /// The router (index into the scenario's routers) the publisher was
     /// connected to when it sent this.
     pub router: u32,
+    /// The run that sent it. A router that keeps params (in the cluster's
+    /// buckets, across restarts) can hand a subscriber a value an earlier
+    /// run left at the same address, with that run's sequence numbers.
+    pub run: u32,
 }
 
 /// The message `publisher` sends as number `seq` at `sent_ns`, with `pad`
@@ -25,6 +29,7 @@ pub fn message(signal: Signal, address: &str, stamp: Stamp, pad: usize) -> Messa
         Value::Int(stamp.seq as i64),
         Value::Int(stamp.sent_ns as i64),
         Value::Int(i64::from(stamp.router)),
+        Value::Int(i64::from(stamp.run)),
     ];
     if pad > 0 {
         fields.push(Value::Bytes(vec![0x5a; pad]));
@@ -70,6 +75,7 @@ pub fn stamp_of(message: &Message) -> Option<Stamp> {
         seq: u64::try_from(int(1)?).ok()?,
         sent_ns: u64::try_from(int(2)?).ok()?,
         router: u32::try_from(int(3)?).ok()?,
+        run: u32::try_from(int(4)?).ok()?,
     })
 }
 
@@ -85,6 +91,7 @@ mod tests {
             seq: 123_456,
             sent_ns: 9_876_543_210,
             router: 2,
+            run: 0xdead_beef,
         };
         for signal in [Signal::Param, Signal::Event] {
             let frame = codec::encode(&message(signal, "/bench/a", stamp, 32)).unwrap();

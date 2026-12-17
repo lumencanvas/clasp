@@ -129,3 +129,38 @@ async fn an_unreachable_router_is_counted_as_failures() {
         r.connects.failures
     );
 }
+
+/// In a cluster a pod reads kept params in from the buckets after a client
+/// subscribes, and sends them as live SETs: a value an earlier run left at
+/// the address, with that run's (higher) sequence numbers. It is counted
+/// apart, or every later message from that publisher would look reordered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_value_from_an_earlier_run_is_not_counted_as_reordered() {
+    let url = router().await;
+    let mut s = scenario(&url, Kind::Rooms, 20);
+    s.room_size = 5;
+    s.signal = Signal::Param;
+    s.duration_secs = 2.0;
+    // Publisher 1 of room 0, as an earlier run (id 7) left it at seq 10^6.
+    let left = clasp_core::Value::Array(vec![
+        clasp_core::Value::Int(1),
+        clasp_core::Value::Int(1_000_000),
+        clasp_core::Value::Int(0),
+        clasp_core::Value::Int(0),
+        clasp_core::Value::Int(7),
+    ]);
+    let inject = {
+        let url = url.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            clasp_bench::probe::set(&url, None, "/bench/rooms/0/1", left)
+                .await
+                .unwrap();
+        })
+    };
+    let r = run::run(s).await.unwrap();
+    inject.await.unwrap();
+    assert_all_delivered(&r);
+    // The other four members of room 0 got it.
+    assert_eq!(r.traffic.as_ref().unwrap().from_earlier_runs, 4);
+}

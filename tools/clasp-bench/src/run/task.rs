@@ -194,6 +194,10 @@ fn note(ctx: &Ctx, me: Me, own: Option<u32>, message: &Message, result: &mut Tas
     if Some(stamp.publisher) == own {
         return;
     }
+    if stamp.run != ctx.run {
+        result.seq.from_earlier_runs += 1;
+        return;
+    }
     let micros = ctx.now_ns().saturating_sub(stamp.sent_ns) / 1000;
     let cross = ctx.routers() > 1 && stamp.router as usize != me.router;
     let counted = ctx.in_window(stamp.sent_ns);
@@ -268,6 +272,7 @@ async fn publish(
                     seq: schedule.seq,
                     sent_ns: now_ns,
                     router: me.router as u32,
+                    run: ctx.run,
                 };
                 let message = payload::message(s.signal, to.address, stamp, s.payload_bytes);
                 conn::send(ws, &message).await?;

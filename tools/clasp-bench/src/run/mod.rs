@@ -60,6 +60,8 @@ pub struct Ctx {
     pub connect_latency: Shards,
     /// The measured window, set once before the traffic starts.
     window: std::sync::OnceLock<(u64, u64)>,
+    /// This run's id, in every stamp it sends.
+    pub run: u32,
 }
 
 impl Ctx {
@@ -214,6 +216,7 @@ pub async fn run(scenario: Scenario) -> Result<Report> {
         send_lag: Shards::new(shards),
         connect_latency: Shards::new(shards),
         window: std::sync::OnceLock::new(),
+        run: run_id(),
     });
     let intervals = live::spawn(&ctx)?;
     let sampler = scenario.relay_pid.map(RelaySampler::start);
@@ -285,4 +288,13 @@ pub async fn run(scenario: Scenario) -> Result<Report> {
         storm,
         relay,
     }))
+}
+
+/// An id for this run: the low bits of the time it started, in nanoseconds,
+/// mixed with the process id, so two runs started together differ too.
+fn run_id() -> u32 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    (nanos as u32) ^ std::process::id().rotate_left(16)
 }

@@ -58,6 +58,9 @@ pub struct Traffic {
     pub repeated_cross_router: u64,
     /// Of `repeated`: the longest since the message was sent.
     pub repeat_age_max_us: u64,
+    /// Values an earlier run left in the router's state, received when
+    /// subscribing; not in the other counts.
+    pub from_earlier_runs: u64,
     /// Connections the router closed during the run: publishers, and
     /// subscribers that were reading. A slow subscriber the router drops
     /// does not notice, as it never reads.
@@ -234,6 +237,7 @@ pub fn build(inputs: Inputs<'_>) -> Report {
                 repeated: seq.repeated,
                 repeated_cross_router: seq.repeated_cross,
                 repeat_age_max_us: seq.repeat_age_max_us,
+                from_earlier_runs: seq.from_earlier_runs,
                 dropped_publishers: dropped(&|r| matches!(r, Role::Publisher { .. })),
                 dropped_subscribers: dropped(&|r| matches!(r, Role::Subscriber { .. })),
             });

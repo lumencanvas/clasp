@@ -94,8 +94,12 @@ exits 1 if it never did. Both take `--token`.
 - `traffic`: `sent` and `delivered` in the measured window, `expected`
   deliveries (each reading subscriber, a client's own messages excepted),
   delivery latency (one way, sender and receiver share a clock), `send_lag_us`
-  (how late publishers sent against their schedule), `gaps`, `reordered`, and
-  connections the router closed during the run.
+  (how late publishers sent against their schedule), `gaps`, `reordered`
+  (arrived after a later message from its publisher), `repeated` (the same
+  message again; not counted as delivered), `from_earlier_runs` (values a
+  router kept from an earlier run, such as a cluster reading params back in
+  from its buckets; each message carries its run's id, so these are kept out
+  of every other count), and connections the router closed during the run.
 - `client.cpu_per_sec`: CPU seconds this process used per second. Near the
   number of cores, or a growing `send_lag_us`, means the load generator is
   the limit, not the router.
