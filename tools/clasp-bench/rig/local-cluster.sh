@@ -12,7 +12,9 @@
 # CONNS, ROOM, RATE: clients, room size, SETs per second per client.
 # RUNS: run lengths in seconds, run one after another on the same NATS, so
 # a later run meets what earlier ones left in the buckets; GAP: seconds
-# between them. Ports 14221-14223, 16221-16223, 17331-17332, 17361-17362.
+# between them. KEEP=1 keeps $WORK (logs, NATS data). Ports 14221-14223, 16221-16223, 17331-17332, 17361-17362;
+# the first NATS server serves monitoring on 8222
+# (`curl -s 'localhost:8222/jsz?streams=true'`).
 set -uo pipefail
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 WORK=${WORK:-$(mktemp -d)}
@@ -23,13 +25,14 @@ NATS=()
 if [ "${CLUSTER:-0}" = 1 ]; then
   routes=nats://127.0.0.1:16221,nats://127.0.0.1:16222,nats://127.0.0.1:16223
   for n in 1 2 3; do
-    nats-server -js -p $((14220 + n)) -sd "$WORK/js$n" -n "n$n" --cluster_name bench \
+    mon=(); [ "$n" = 1 ] && mon=(-m 8222)
+    nats-server -js -p $((14220 + n)) ${mon[@]+"${mon[@]}"} -sd "$WORK/js$n" -n "n$n" --cluster_name bench \
       --cluster nats://127.0.0.1:$((16220 + n)) --routes "$routes" >"$WORK/nats$n.log" 2>&1 &
     NATS+=($!)
   done
   sleep 4
 else
-  nats-server -js -p 14221 -sd "$WORK/js" >"$WORK/nats.log" 2>&1 &
+  nats-server -js -p 14221 -m 8222 -sd "$WORK/js" >"$WORK/nats.log" 2>&1 &
   NATS+=($!)
   sleep 1
 fi
@@ -55,4 +58,4 @@ print('secs', $SECS, 'expected', t['expected'], 'delivered', t['delivered'], 're
 done
 kill "${pids[@]}" "${NATS[@]}" 2>/dev/null
 wait 2>/dev/null
-rm -rf "$WORK"
+if [ "${KEEP:-0}" = 1 ]; then echo "kept $WORK"; else rm -rf "$WORK"; fi
