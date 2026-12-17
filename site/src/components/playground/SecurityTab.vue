@@ -262,7 +262,7 @@ client.set('${lockAddress}', value, {
             <div class="strategy-name">{{ s.toUpperCase() }}</div>
             <div class="strategy-desc">
               {{ {
-                lww: 'Last Write Wins (timestamp)',
+                lww: 'Last Write Wins',
                 max: 'Keep highest value',
                 min: 'Keep lowest value',
                 lock: 'Exclusive access required',

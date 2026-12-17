@@ -88,7 +88,7 @@ When multiple clients write to the same param concurrently, the router applies a
 
 | Strategy | Behavior | Use Case |
 |----------|----------|----------|
-| `lww` | Last Write Wins: highest timestamp wins (default) | General-purpose params |
+| `lww` | Last Write Wins: the last write to reach the router wins (default) | General-purpose params |
 | `max` | Keep the maximum numeric value, reject lower | Bidding, high-score |
 | `min` | Keep the minimum numeric value, reject higher | Auction floor, threshold |
 | `lock` | Only the lock holder can write | Exclusive device control |

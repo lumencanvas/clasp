@@ -303,7 +303,7 @@ impl NatsSignalBus {
         Self::connect_with_options(
             url,
             origin,
-            async_nats::ConnectOptions::new(),
+            async_nats::ConnectOptions::new().ping_interval(Self::PING_INTERVAL),
             inbound_capacity,
         )
         .await
@@ -316,6 +316,8 @@ impl NatsSignalBus {
     /// with the credentials and TLS settings the server requires, for example
     /// `user_and_password`, `token`, `nkey`, `credentials_file`,
     /// `require_tls`, `add_root_certificates`, and `name`, and pass it here.
+    /// Set `ping_interval` to [`PING_INTERVAL`](Self::PING_INTERVAL), as
+    /// `connect` does, or a silent connection takes minutes to notice.
     /// [`DEFAULT_INBOUND_CAPACITY`](Self::DEFAULT_INBOUND_CAPACITY) is the
     /// capacity `connect` uses.
     ///
@@ -377,6 +379,16 @@ impl NatsSignalBus {
 
     /// The inbound channel capacity [`connect`](Self::connect) uses.
     pub const DEFAULT_INBOUND_CAPACITY: usize = DEFAULT_INBOUND_CAPACITY;
+
+    /// How often [`connect`](Self::connect) has the client ping the server;
+    /// set it on options passed to
+    /// [`connect_with_options`](Self::connect_with_options) too. With two
+    /// pings unanswered the client drops the connection and reconnects, so
+    /// a connection that went silent (packets dropped, not refused) is found
+    /// in 10 to 15 s. The client's default of 60 s took nearly two minutes,
+    /// and until then the pod took the bus for up and missed every cross-pod
+    /// signal.
+    pub const PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
     /// The NATS connection this bus uses, for other NATS work on the same
     /// connection (the JetStream event log).
