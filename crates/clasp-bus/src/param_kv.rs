@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use async_nats::jetstream::{
     self,
-    consumer::{pull, AckPolicy, DeliverPolicy},
+    consumer::{pull, pull::MessagesErrorKind, AckPolicy, DeliverPolicy},
     context::PublishErrorKind,
     kv::{self, Operation},
     stream::StorageType,
@@ -46,6 +46,11 @@ const CAS_ATTEMPTS: usize = 5;
 
 /// Longest a scan of one bucket may take.
 const SCAN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a scan waits before pulling again when its pull found no
+/// responder: the consumer was just made, and in a cluster the server it
+/// lives on may not have told the client's server about it yet.
+const NO_RESPONDERS_BACKOFF: Duration = Duration::from_millis(25);
 
 /// How long the server keeps the marker it leaves when a value's TTL runs
 /// out, so a watcher learns the value is gone.
@@ -332,7 +337,7 @@ impl ParamKv {
                 ..Default::default()
             })
             .await
-            .map_err(|e| failed(e.to_string()))?;
+            .map_err(|e| failed(format!("consumer: {e}")))?;
         let name = consumer.cached_info().name.clone();
         let pending = consumer.cached_info().num_pending;
 
@@ -341,27 +346,39 @@ impl ParamKv {
             if pending == 0 {
                 return Ok(values);
             }
-            let mut messages = consumer
-                .messages()
-                .await
-                .map_err(|e| failed(e.to_string()))?;
-            while let Some(message) = messages.next().await {
-                let message = message.map_err(|e| failed(e.to_string()))?;
-                let remaining = message.info().map(|i| i.pending).unwrap_or(0);
-                let marker = message
-                    .headers
-                    .as_ref()
-                    .is_some_and(|h| h.get(KV_OPERATION_HEADER).is_some());
-                if !marker {
-                    if let Some(value) = KvValue::decode(&message.payload) {
-                        values.push(value);
+            // A pull that finds no responder is made again until the scan
+            // times out. The consumer does not take acks, so a message read
+            // before stays read and the next pull goes on from there.
+            'pull: loop {
+                let mut messages = consumer
+                    .messages()
+                    .await
+                    .map_err(|e| failed(format!("pull: {e}")))?;
+                while let Some(message) = messages.next().await {
+                    let message = match message {
+                        Ok(message) => message,
+                        Err(e) if e.kind() == MessagesErrorKind::NoResponders => {
+                            tokio::time::sleep(NO_RESPONDERS_BACKOFF).await;
+                            continue 'pull;
+                        }
+                        Err(e) => return Err(failed(format!("message: {e}"))),
+                    };
+                    let remaining = message.info().map(|i| i.pending).unwrap_or(0);
+                    let marker = message
+                        .headers
+                        .as_ref()
+                        .is_some_and(|h| h.get(KV_OPERATION_HEADER).is_some());
+                    if !marker {
+                        if let Some(value) = KvValue::decode(&message.payload) {
+                            values.push(value);
+                        }
+                    }
+                    if remaining == 0 {
+                        break;
                     }
                 }
-                if remaining == 0 {
-                    break;
-                }
+                return Ok(values);
             }
-            Ok(values)
         };
         let result = tokio::time::timeout(SCAN_TIMEOUT, read)
             .await
