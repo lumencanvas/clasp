@@ -204,7 +204,7 @@ fn note(ctx: &Ctx, me: Me, own: Option<u32>, message: &Message, result: &mut Tas
         }
     }
     ctx.live.delivered(me.router, me.index, micros, cross);
-    result.seq.note(stamp, counted);
+    result.seq.note(stamp, counted, cross, micros);
 }
 
 /// Read and note deliveries until the run closes.

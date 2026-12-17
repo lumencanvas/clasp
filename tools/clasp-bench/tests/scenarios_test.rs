@@ -44,6 +44,7 @@ fn assert_all_delivered(r: &Report) {
     assert_eq!(t.delivered, t.expected, "{t:?}");
     assert_eq!(t.gaps, 0);
     assert_eq!(t.reordered, 0);
+    assert_eq!(t.repeated, 0);
     assert_eq!(t.dropped_publishers + t.dropped_subscribers, 0);
     assert!(t.latency_us.count == t.delivered);
 }

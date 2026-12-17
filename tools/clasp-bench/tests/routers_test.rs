@@ -110,6 +110,7 @@ async fn a_killed_routers_clients_rejoin_the_other_and_carry_on() {
     // Publishers carry on with their sequence, so nothing reads as
     // reordered, and traffic kept flowing after the kill.
     assert_eq!(t.reordered, 0, "{t:?}");
+    assert_eq!(t.repeated, 0, "{t:?}");
     assert!(t.delivered > t.expected / 2, "{t:?}");
 }
 

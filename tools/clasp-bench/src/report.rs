@@ -50,7 +50,14 @@ pub struct Traffic {
     /// Missing sequence numbers between deliveries: coalesced updates for
     /// params, lost messages for events.
     pub gaps: u64,
+    /// Arrived after a later one from the same publisher.
     pub reordered: u64,
+    /// Arrived again: the same sequence number twice in a row.
+    pub repeated: u64,
+    /// Of `repeated`: from a publisher on another router.
+    pub repeated_cross_router: u64,
+    /// Of `repeated`: the longest since the message was sent.
+    pub repeat_age_max_us: u64,
     /// Connections the router closed during the run: publishers, and
     /// subscribers that were reading. A slow subscriber the router drops
     /// does not notice, as it never reads.
@@ -224,6 +231,9 @@ pub fn build(inputs: Inputs<'_>) -> Report {
                 send_lag_us: Summary::of(&ctx.send_lag.merged()),
                 gaps: seq.gaps,
                 reordered: seq.reordered,
+                repeated: seq.repeated,
+                repeated_cross_router: seq.repeated_cross,
+                repeat_age_max_us: seq.repeat_age_max_us,
                 dropped_publishers: dropped(&|r| matches!(r, Role::Publisher { .. })),
                 dropped_subscribers: dropped(&|r| matches!(r, Role::Subscriber { .. })),
             });

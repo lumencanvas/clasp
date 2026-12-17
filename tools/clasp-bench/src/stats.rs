@@ -88,18 +88,36 @@ pub struct Sequence {
     last: HashMap<u32, u64>,
     pub delivered: u64,
     pub gaps: u64,
+    /// Arrived after a later one from the same publisher.
     pub reordered: u64,
+    /// The same message again (the sequence number last seen).
+    pub repeated: u64,
+    /// Of `repeated`: from a publisher on another router.
+    pub repeated_cross: u64,
+    /// Of `repeated`: the most microseconds since it was sent.
+    pub repeat_age_max_us: u64,
 }
 
 impl Sequence {
     /// Note `stamp`; `counted` says whether it was sent in the measured
     /// window. Gaps and reorders are checked on every message.
-    pub fn note(&mut self, stamp: Stamp, counted: bool) {
+    /// `age_us` is how long ago it was sent, `cross` whether its publisher
+    /// was on another router.
+    pub fn note(&mut self, stamp: Stamp, counted: bool, cross: bool, age_us: u64) {
+        let last = self.last.get(&stamp.publisher).copied();
+        // A repeat is counted apart, not as a delivery, so the delivery
+        // ratio stays at most 1.
+        if last == Some(stamp.seq) {
+            self.repeated += 1;
+            self.repeated_cross += u64::from(cross);
+            self.repeat_age_max_us = self.repeat_age_max_us.max(age_us);
+            return;
+        }
         if counted {
             self.delivered += 1;
         }
-        match self.last.get(&stamp.publisher).copied() {
-            Some(last) if stamp.seq <= last => self.reordered += 1,
+        match last {
+            Some(last) if stamp.seq < last => self.reordered += 1,
             Some(last) => {
                 self.gaps += stamp.seq - last - 1;
                 self.last.insert(stamp.publisher, stamp.seq);
@@ -121,6 +139,9 @@ impl Sequence {
         self.delivered += other.delivered;
         self.gaps += other.gaps;
         self.reordered += other.reordered;
+        self.repeated += other.repeated;
+        self.repeated_cross += other.repeated_cross;
+        self.repeat_age_max_us = self.repeat_age_max_us.max(other.repeat_age_max_us);
     }
 }
 
@@ -205,12 +226,21 @@ mod tests {
     fn gaps_and_reorders_are_counted_per_publisher() {
         let mut s = Sequence::default();
         for (p, q) in [(1, 0), (1, 1), (2, 5), (1, 4), (2, 6), (1, 3), (1, 5)] {
-            s.note(stamp(p, q), true);
+            s.note(stamp(p, q), true, false, 0);
         }
         // Publisher 1: 0, 1, 4 (gap of 2), 3 (late), 5.
         assert_eq!(s.gaps, 2);
         assert_eq!(s.reordered, 1);
+        assert_eq!(s.repeated, 0);
         assert_eq!(s.delivered, 7);
+        // Publisher 2's 6 again, from another router, 40 us after sending.
+        s.note(stamp(2, 6), false, true, 40);
+        s.note(stamp(2, 6), false, false, 7);
+        assert_eq!((s.repeated, s.repeated_cross), (2, 1));
+        s.note(stamp(2, 6), true, false, 1);
+        assert_eq!(s.delivered, 7, "a repeat is not a delivery");
+        assert_eq!(s.repeat_age_max_us, 40);
+        assert_eq!(s.reordered, 1);
     }
 
     #[test]
