@@ -461,6 +461,16 @@ this is a non-issue. A server accepting inbound on one port is not
 ephemeral-port-limited by connection count (the ~64K limit is per
 client-IP/server-port pair, not per server).
 
+### State sent on connect
+
+By default a single relay sends every new session a snapshot of every param
+it may read, and each snapshot is queued for that session before the client
+reads it. With 500 params in state, 20,000 clients connecting within a minute
+took a 1 GB relay past its memory and it was killed. If clients get their
+values through subscriptions (each SUBSCRIBE is answered with a snapshot of
+what it matches), start the relay with `--welcome-snapshot empty`; a cluster
+does this by default.
+
 Example `/etc/sysctl.d/99-clasp.conf`:
 
 ```
