@@ -31,7 +31,9 @@ case "$1" in
     echo "pod: $name not ready after 60 s" >&2
     exit 1
     ;;
-  kill) systemctl kill -s KILL clasp-relay ;;
+  # systemctl kill fails when it cannot signal helper processes, after
+  # killing the relay; signal the relay alone.
+  kill) pkill -KILL -x clasp-relay || true ;;
   term) systemctl stop clasp-relay ;;
   cut)
     iptables -I OUTPUT -p tcp --dport 4222 -j DROP

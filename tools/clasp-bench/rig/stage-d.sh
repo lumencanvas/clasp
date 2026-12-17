@@ -6,6 +6,7 @@
 #   cb-load        the load droplet of stage A: clasp-bench, HAProxy, Redis
 #
 #   stage-d.sh build        rebuild the bench and relay on cb-load at HEAD
+#   stage-d.sh deploy       put that relay on every pod and restart them
 #   stage-d.sh setup        create the NATS servers and pods, start them all
 #   stage-d.sh runs [NAME]  scaling runs and every fault test (or one)
 #   stage-d.sh fetch        copy results here
@@ -41,6 +42,17 @@ build() {
   rm -rf "$src"
   for f in "$HERE"/remote/*.sh; do "$RIG" put cb-load "$f" "/root/rig/$(basename "$f")"; done
   on cb-load 'bash /root/rig/build.sh' 2>&1 | tail -3
+}
+
+# deploy: the relay built on cb-load onto every pod, restarting each.
+deploy() {
+  local host
+  for host in $(pods); do
+    on cb-load 'cat /root/bin/clasp-relay' | on "$host" 'cat >/root/bin/clasp-relay.new && chmod +x /root/bin/clasp-relay.new && mv /root/bin/clasp-relay.new /root/bin/clasp-relay'
+    "$RIG" put "$host" "$HERE/remote/pod.sh" /root/rig/pod.sh
+    on "$host" "/root/rig/pod.sh start $host" >/dev/null
+  done
+  on cb-pod-1 '/root/bin/clasp-relay --version'
 }
 
 setup() {
@@ -125,7 +137,8 @@ urls_of() {  # urls_of HOST...: a JSON list of their relay URLs
 
 lb_urls() { echo '["ws://127.0.0.1:8080"]'; }
 
-skip() { [ -n "${ONLY:-}" ] && [ "$ONLY" != "$1" ]; }
+# ONLY is one run name or several separated by spaces.
+skip() { [ -n "${ONLY:-}" ] && [[ " $ONLY " != *" $1 "* ]]; }
 
 scaling() {
   local k list
@@ -275,7 +288,7 @@ storm() {
 }
 
 runs() {
-  ONLY=${1:-}
+  ONLY=${1:-${ONLY:-}}
   local all lb
   all=$(urls_of $(pods))
   lb=$(lb_urls)
@@ -305,6 +318,7 @@ fetch() {
 case "${1:-}" in
   setup) setup ;;
   build) build ;;
+  deploy) deploy ;;
   runs) shift; runs "${1:-}" ;;
   fetch) fetch ;;
   *) sed -n '2,16p' "$0"; exit 2 ;;

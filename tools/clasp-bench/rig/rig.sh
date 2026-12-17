@@ -81,19 +81,36 @@ sys.exit(1)" || { echo "rig: no droplet $1 tagged $TAG" >&2; return 1; }
 
 expires() { awk -F'\t' -v n="$1" '$1 == n { e = $2 } END { print e }' "$EXPIRY"; }
 
+# Several `up`s run at once and each rewrites the file, so changes to it
+# hold a lock (mkdir is atomic; macOS has no flock). Without it one
+# droplet's record was lost.
+lock_expiry() {
+  local tries=0
+  until mkdir "$EXPIRY.lock" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 300 ] || { echo "rig: $EXPIRY.lock held for 30 s; remove it" >&2; exit 1; }
+    sleep 0.1
+  done
+}
+unlock_expiry() { rmdir "$EXPIRY.lock"; }
+
 set_expiry() {  # set_expiry NAME UNIX
   local tmp
+  lock_expiry
   tmp=$(mktemp)
   awk -F'\t' -v n="$1" '$1 != n' "$EXPIRY" >"$tmp"
   printf '%s\t%s\n' "$1" "$2" >>"$tmp"
   mv "$tmp" "$EXPIRY"
+  unlock_expiry
 }
 
 forget() {
   local tmp
+  lock_expiry
   tmp=$(mktemp)
   awk -F'\t' -v n="$1" '$1 != n' "$EXPIRY" >"$tmp"
   mv "$tmp" "$EXPIRY"
+  unlock_expiry
 }
 
 SSH_OPTS=(-i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KNOWN_HOSTS"
