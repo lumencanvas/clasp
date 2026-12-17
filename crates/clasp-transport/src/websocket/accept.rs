@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::handshake::server::{
     Request as HsRequest, Response as HsResponse,
 };
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
 use super::{server_connection, tungstenite_config, WebSocketConfig};
 use super::{WebSocketReceiver, WebSocketSender};
@@ -173,7 +173,7 @@ async fn handshake(
         }
         Ok(n) => {
             if is_plain_http(&peek_buf[..n]) {
-                info!("Plain HTTP probe from {addr}, responding 200");
+                debug!("Plain HTTP probe from {addr}, responding 200");
                 let resp = "HTTP/1.1 200 OK\r\n\
                             Content-Type: text/plain\r\n\
                             Content-Length: 3\r\n\
@@ -216,7 +216,7 @@ async fn handshake(
     .await;
     match ws_stream {
         Ok(ws) => {
-            info!("WebSocket client connected from {addr}");
+            debug!("WebSocket client connected from {addr}");
             let (sender, receiver) = server_connection(ws, config);
             Ok((sender, receiver, addr))
         }

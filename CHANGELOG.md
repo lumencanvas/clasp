@@ -81,6 +81,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Fixed
 
+- Clusters: a pod whose NATS connection goes silent (packets dropped, not refused) notices in 10 to 15 s and reconnects; it took nearly two minutes, and until then it missed every cross-pod signal. A failed param write-back logs one warning per flush, not one per param.
 - A param write is no longer refused after the router's clock steps back (an NTP correction, a VM restore). Last write wins compared the router's own clock at each write, so after a step back of N seconds every write to an existing param was refused for N seconds. A write now wins by arrival, and the stored time never goes back. In 4.5 too.
 - A client's GET ends only with its own reply (Rust, JS, Python against a 5.0 router). The SNAPSHOT sent after WELCOME or after a SUBSCRIBE could answer it with a value older than one the client had just written, and two GETs of one address could end each other. A refused GET now fails at once instead of timing out, and a GET waiting when the connection drops is asked again after the reconnect.
 - The Rust client connects to a URL with a query and no path (`ws://host:7330?ns=a`); the handshake was refused.
@@ -136,7 +137,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - WebSocket connections read on the session task and frames are shared across subscribers without copies (tokio-tungstenite 0.30); an idle connection costs about half the memory it did. The relay uses mimalloc and a fat-LTO release build.
 - MQTT connections are held to `--max-subscriptions`; state-sync answers run at most 2 at a time per pod; each NATS subscription buffers 4096 messages.
 - A slow client logs one warning per notification window instead of one per dropped message.
-- Connection logs (connect, session created, disconnect) are at `debug`, and the relay writes logs through a bounded queue on its own thread, dropping lines with a warning instead of blocking a worker when its output is slow. At `info`, 10,000 connections took a third of a 1 GB droplet's CPU in journald and rsyslog.
+- Connection logs (WebSocket accept, session created, disconnect, plain HTTP probes) are at `debug`, and the relay writes logs through a bounded queue on its own thread, dropping lines with a warning instead of blocking a worker when its output is slow. At `info`, 10,000 connections took a third of a 1 GB droplet's CPU in journald and rsyslog.
 - The relay's HTTP connections are closed at a deadline.
 - DigitalOcean marketplace image: the conntrack table is raised to 131072 entries and loaded at boot. Docker's published ports track every connection, and on a 1 GB droplet the kernel's default of 8192 entries stopped new connections at about 8000 clients, 4000 through Caddy (found by the benchmark rig, `tools/clasp-bench/rig`).
 - In a cluster with `--replay-pattern`, each pod reads from the event log only the namespaces its subscriptions can match, so with namespace affinity at the load balancer (cluster guide) a pod reads its share of the logged events. `clasp-bus` adds `JetStreamLog::live_on` and `end_live`.

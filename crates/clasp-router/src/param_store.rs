@@ -259,26 +259,41 @@ impl ParamStore {
         if batch.is_empty() {
             return;
         }
+        let failed = parking_lot::Mutex::new((0usize, None::<String>));
         futures::stream::iter(batch)
-            .for_each_concurrent(MAX_CONCURRENT_WRITES, |(address, queued)| async move {
-                match self
-                    .kv
-                    .put_if_newer(&address, &queued.value, queued.ttl)
-                    .await
-                {
-                    Ok(PutOutcome::Stored) => crate::telemetry::param_kv("write", "stored"),
-                    Ok(PutOutcome::Newer(stored)) => {
-                        crate::telemetry::param_kv("write", "newer");
-                        self.apply(&stored);
-                    }
-                    Err(e) => {
-                        crate::telemetry::param_kv("write", "error");
-                        warn!("Param write-back for {} failed: {}", address, e);
-                        self.pending.lock().entry(address).or_insert(queued);
+            .for_each_concurrent(MAX_CONCURRENT_WRITES, |(address, queued)| {
+                let failed = &failed;
+                async move {
+                    match self
+                        .kv
+                        .put_if_newer(&address, &queued.value, queued.ttl)
+                        .await
+                    {
+                        Ok(PutOutcome::Stored) => crate::telemetry::param_kv("write", "stored"),
+                        Ok(PutOutcome::Newer(stored)) => {
+                            crate::telemetry::param_kv("write", "newer");
+                            self.apply(&stored);
+                        }
+                        Err(e) => {
+                            crate::telemetry::param_kv("write", "error");
+                            let mut failed = failed.lock();
+                            failed.0 += 1;
+                            failed.1.get_or_insert_with(|| format!("{address}: {e}"));
+                            drop(failed);
+                            self.pending.lock().entry(address).or_insert(queued);
+                        }
                     }
                 }
             })
             .await;
+        // One line a flush, not one per param: when NATS is unreachable
+        // every queued param fails at once, thousands a second.
+        if let (count @ 1.., Some(first)) = failed.into_inner() {
+            warn!(
+                "Param write-back failed for {} param(s), queued again (first: {})",
+                count, first
+            );
+        }
     }
 
     /// Apply the values the buckets hold under the bus `subject`, now and

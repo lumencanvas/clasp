@@ -16,6 +16,13 @@ pub const FIRST_CONNECT_WAIT: Duration = Duration::from_secs(60);
 /// Longest pause between two connect attempts.
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(5);
 
+/// How often the NATS client pings the server. Two pings unanswered and it
+/// drops the connection and reconnects, so a connection that went silent
+/// (packets dropped, not refused) is found in 10 to 15 s. The client's own
+/// default of 60 s took nearly two minutes, and until then the pod took the
+/// bus for up and missed every cross-pod signal.
+const PING_INTERVAL: Duration = Duration::from_secs(5);
+
 /// Connect the signal bus to `url` (one server or a comma-separated seed
 /// list), trying again with growing pauses until `wait` has passed. A bad
 /// flag, such as a missing credentials file, fails at once.
@@ -61,7 +68,9 @@ async fn connect_options(
     config: &RelayConfig,
     pod_id: &str,
 ) -> Result<clasp_bus::async_nats::ConnectOptions> {
-    let mut options = clasp_bus::async_nats::ConnectOptions::new().name(pod_id);
+    let mut options = clasp_bus::async_nats::ConnectOptions::new()
+        .name(pod_id)
+        .ping_interval(PING_INTERVAL);
 
     // The NATS client ignores credentials written into the URL, so they are
     // passed on here. Validation has already refused them next to a flag.
