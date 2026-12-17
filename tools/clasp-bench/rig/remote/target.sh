@@ -10,7 +10,8 @@
 #   target.sh stop
 #   target.sh perf SECONDS OUT      profile the relay (perf, call graphs)
 #
-# Logging is as in the marketplace image: RUST_LOG=info, LOG_FORMAT=json.
+# Logging is as in the marketplace image (RUST_LOG=info, LOG_FORMAT=json)
+# unless RUST_LOG is set.
 set -euo pipefail
 BIN=/root/bin/clasp-relay
 COMMON=(--host 0.0.0.0 --ws-port 7330 --max-sessions 0 --name bench
@@ -72,7 +73,7 @@ SYS
     case "$mode" in
       native)
         systemd-run --unit clasp-relay --property LimitNOFILE=1048576 \
-          --setenv RUST_LOG=info --setenv LOG_FORMAT=json \
+          --setenv RUST_LOG="${RUST_LOG:-info}" --setenv LOG_FORMAT=json \
           "$BIN" "${COMMON[@]}" "$@" >/dev/null
         ;;
       docker | caddy)
@@ -80,7 +81,7 @@ SYS
         publish=(-p 7330:7330)
         [ "$mode" = caddy ] && publish=()
         docker run -d --name relay --network clasp --ulimit nofile=1048576:1048576 \
-          -e RUST_LOG=info -e LOG_FORMAT=json -v "$BIN:/usr/local/bin/clasp-relay:ro" \
+          -e RUST_LOG="${RUST_LOG:-info}" -e LOG_FORMAT=json -v "$BIN:/usr/local/bin/clasp-relay:ro" \
           -v /root/cfg:/root/cfg:ro -p 7360:7360 -p 7350:7350 "${publish[@]}" \
           ubuntu:24.04 clasp-relay "${COMMON[@]}" "$@" >/dev/null
         if [ "$mode" = caddy ]; then

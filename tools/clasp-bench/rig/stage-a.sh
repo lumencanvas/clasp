@@ -65,7 +65,7 @@ run() {
   esac
   echo "== $name ($mode)"
   # shellcheck disable=SC2086
-  on_target "/root/rig/target.sh start $mode $relay_args" || { echo "   relay did not start"; return 0; }
+  on_target "${RELAY_ENV:-} /root/rig/target.sh start $mode $relay_args" || { echo "   relay did not start"; return 0; }
   on_target "mkdir -p $dir; nohup /root/rig/monitor.sh $dir/target.jsonl 1 </dev/null >/dev/null 2>&1 & echo \$! >/root/monitor.pid"
   local token_set=()
   if [[ $relay_args == *--auth-port* ]]; then
@@ -130,6 +130,23 @@ runs() {
   on_target '/root/rig/target.sh stop'
 }
 
+# Follow-ups to the first pass: the log level's cost, and the conntrack
+# table the marketplace image runs into (8192 entries on a 1 GB droplet).
+followups() {
+  ONLY=${1:-}
+  # Docker loaded conntrack in the first pass; it stays in the path of
+  # native runs too.
+  on_target 'sysctl -w net.netfilter.nf_conntrack_max=262144 >/dev/null'
+  RELAY_ENV=RUST_LOG=warn run warn-idle-subscribed native "" idle-subscribed
+  RELAY_ENV=RUST_LOG=warn run warn-fanout-50k native "" fanout
+  RELAY_ENV=RUST_LOG=warn run warn-fanin-12k native "" fanin --set rate=12.5
+  RELAY_ENV=RUST_LOG=warn run warn-rooms native "" rooms
+  run fanout-25k native "" fanout --set rate=25
+  run ct-docker-idle-subscribed docker "" idle-subscribed
+  run ct-caddy-idle-subscribed caddy "" idle-subscribed
+  on_target '/root/rig/target.sh stop'
+}
+
 fetch() {
   mkdir -p "$LOCAL"
   "$RIG" fetch cb-load "$LOCAL/.."
@@ -139,6 +156,7 @@ fetch() {
 case "${1:-}" in
   setup) setup ;;
   runs) shift; runs "${1:-}" ;;
+  followups) shift; followups "${1:-}" ;;
   fetch) fetch ;;
   *) sed -n '2,15p' "$0"; exit 2 ;;
 esac

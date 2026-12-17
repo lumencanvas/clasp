@@ -62,7 +62,8 @@ tagged() {
   doctl compute droplet list --tag-name "$TAG" -o json | python3 -c '
 import json, sys
 for d in json.load(sys.stdin) or []:
-    nets = d["networks"]["v4"]
+    # A droplet still being created has no addresses yet.
+    nets = d.get("networks", {}).get("v4") or []
     ip = lambda kind: next((n["ip_address"] for n in nets if n["type"] == kind), "")
     print(json.dumps({"id": d["id"], "name": d["name"], "size": d["size_slug"],
                       "created": d["created_at"], "public": ip("public"), "private": ip("private")}))'

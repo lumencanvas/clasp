@@ -14,7 +14,10 @@
 #   rooms: ROOMS_CONNS clients in rooms of 50, each publishing events at
 #          ROOMS_RATE/s (every event should arrive: a gap is a loss)
 #   fanin: FANIN_PUBS publishers of params at FANIN_RATE/s to one reader
-# Both write a line per minute; the target is sampled every 10 s.
+# Both write a line per minute; the target is sampled every 10 s. The
+# fan-in starts once the rooms clients are in: with its params in state,
+# every new client's WELCOME snapshot carries them all, and 20,000 clients
+# connecting at once then OOM the relay (see the 2026-12-16 results).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(git -C "$HERE" rev-parse --show-toplevel)
@@ -30,6 +33,42 @@ FANIN_PUBS=${FANIN_PUBS:-500}
 FANIN_RATE=${FANIN_RATE:-20}
 
 on() { local host=$1; shift; "$RIG" ssh "$host" "$@"; }
+
+launch() {
+  local url=$1
+  local dir=/root/results/$STAGE
+  local secs
+  secs=$(python3 -c "print(int($SOAK_HOURS * 3600))")
+  on cb-soak "mkdir -p $dir && /root/rig/sysinfo.sh >$dir/target-sysinfo.json; nohup /root/rig/monitor.sh $dir/target.jsonl 10 </dev/null >/dev/null 2>&1 &"
+  on cb-soak-load "mkdir -p $dir && /root/rig/sysinfo.sh >$dir/load-sysinfo.json; ulimit -n 1048576;
+    nohup /root/bin/clasp-bench run /root/clasp/tools/clasp-bench/scenarios/rooms.json \
+      --set url=$url --set tls_accept_invalid_certs=true --set connections=$ROOMS_CONNS \
+      --set rate=$ROOMS_RATE --set signal=event --set connect_rate=1000 --set warmup_secs=60 \
+      --set duration_secs=$secs --set report_every_secs=60 \
+      --set intervals_path=$dir/rooms-intervals.jsonl --set address_prefix=/soak \
+      --out $dir/rooms-result.json </dev/null >$dir/rooms-stderr.txt 2>&1 &
+    sleep 60
+    nohup /root/bin/clasp-bench run /root/clasp/tools/clasp-bench/scenarios/fanin.json \
+      --set url=$url --set tls_accept_invalid_certs=true --set connections=$FANIN_PUBS \
+      --set rate=$FANIN_RATE --set signal=param --set warmup_secs=60 \
+      --set duration_secs=$secs --set report_every_secs=60 \
+      --set intervals_path=$dir/fanin-intervals.jsonl \
+      --out $dir/fanin-result.json </dev/null >$dir/fanin-stderr.txt 2>&1 &
+    sleep 2; pgrep -c clasp-bench"
+}
+
+# start: the relay, monitor and load on droplets that exist.
+start() {
+  local tpriv url dir=/root/results/$STAGE
+  tpriv=$("$RIG" ip cb-soak private)
+  case "$MODE" in
+    caddy) url=wss://bench.test:443 ;;
+    *) url=ws://$tpriv:7330 ;;
+  esac
+  on cb-soak-load 'pkill clasp-bench; true'
+  on cb-soak "pkill -f '[r]ig/monitor'; rm -rf $dir; /root/rig/target.sh start $MODE"
+  launch "$url"
+}
 
 setup() {
   # Two more hours than the soak, for setup and fetching; the guard
@@ -57,24 +96,7 @@ setup() {
     *) url=ws://$tpriv:7330 ;;
   esac
   on cb-soak "/root/rig/target.sh start $MODE"
-  local dir=/root/results/$STAGE
-  local secs
-  secs=$(python3 -c "print(int($SOAK_HOURS * 3600))")
-  on cb-soak "mkdir -p $dir && /root/rig/sysinfo.sh >$dir/target-sysinfo.json; nohup /root/rig/monitor.sh $dir/target.jsonl 10 </dev/null >/dev/null 2>&1 &"
-  on cb-soak-load "mkdir -p $dir && /root/rig/sysinfo.sh >$dir/load-sysinfo.json; ulimit -n 1048576;
-    nohup /root/bin/clasp-bench run /root/clasp/tools/clasp-bench/scenarios/rooms.json \
-      --set url=$url --set tls_accept_invalid_certs=true --set connections=$ROOMS_CONNS \
-      --set rate=$ROOMS_RATE --set signal=event --set connect_rate=1000 --set warmup_secs=60 \
-      --set duration_secs=$secs --set report_every_secs=60 \
-      --set intervals_path=$dir/rooms-intervals.jsonl --set address_prefix=/soak \
-      --out $dir/rooms-result.json </dev/null >$dir/rooms-stderr.txt 2>&1 &
-    nohup /root/bin/clasp-bench run /root/clasp/tools/clasp-bench/scenarios/fanin.json \
-      --set url=$url --set tls_accept_invalid_certs=true --set connections=$FANIN_PUBS \
-      --set rate=$FANIN_RATE --set signal=param --set warmup_secs=60 \
-      --set duration_secs=$secs --set report_every_secs=60 \
-      --set intervals_path=$dir/fanin-intervals.jsonl \
-      --out $dir/fanin-result.json </dev/null >$dir/fanin-stderr.txt 2>&1 &
-    sleep 2; pgrep -c clasp-bench"
+  launch "$url"
   echo "soak running for $SOAK_HOURS h ($MODE); droplets expire $life h from creation"
 }
 
@@ -92,6 +114,7 @@ fetch() {
 
 case "${1:-}" in
   setup) setup ;;
+  start) start ;;
   peek) peek ;;
   fetch) fetch ;;
   *) sed -n '2,19p' "$0"; exit 2 ;;
