@@ -196,6 +196,8 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 **Logs:** a slow client no longer writes one warning per dropped message. It gets one warning per notification window (`Session ... is not keeping up: N messages dropped in the last 10 seconds`), and the single drops are at debug. If you alerted on the old `Dropping ... message` warning, alert on the `clasp_signal_drops_total` metric instead. A write to a client that has already disconnected is logged at debug, not error.
 
+**Connection logs:** connecting, session creation and disconnecting are logged at `debug`, not `info` ("New connection from", "Session created", "Client ... disconnected", "Removing session", and the MQTT and OSC equivalents). A tool that counted connections from the log needs `RUST_LOG=info,clasp_router=debug`, or better, the `clasp_sessions_active` metric. Log lines now go out through a bounded queue: when whatever reads the relay's output falls behind, lines are dropped and the relay warns how many, instead of the relay stalling.
+
 **Metrics:** `/metrics` exports histograms with buckets instead of as summaries. A query on `clasp_message_latency_seconds{quantile="0.99"}` (or on `clasp_broadcast_fanout`) finds nothing now; use `histogram_quantile(0.99, sum by (le) (rate(clasp_message_latency_seconds_bucket[5m])))`, which also works across pods. New: handshakes, bytes and frames in and out, deliveries by path, coalescing, queue depths, and bus and state-sync counters. All names are in [Metrics](metrics.md).
 
 ## Rust API

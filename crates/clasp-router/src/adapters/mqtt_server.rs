@@ -208,7 +208,7 @@ impl MqttServerAdapter {
                         None => None,
                     };
 
-                    info!("MQTT connection from {}", peer_addr);
+                    debug!("MQTT connection from {}", peer_addr);
                     // Copy without the `mqtts` feature, a TLS acceptor with it.
                     #[allow(clippy::clone_on_copy)]
                     let acceptor = acceptor.clone();
@@ -390,7 +390,7 @@ async fn handle_mqtt_connection(
     };
 
     let client_id = connect.client_id.clone();
-    info!("MQTT CONNECT from {} (client_id: {})", peer_addr, client_id);
+    debug!("MQTT CONNECT from {} (client_id: {})", peer_addr, client_id);
 
     // Validate credentials if required. A valid token's scopes and expiry
     // are kept on the session, so MQTT traffic is held to the same scopes as
@@ -508,7 +508,7 @@ async fn handle_mqtt_connection(
             result = stream.read_buf(&mut read_buf) => {
                 match result {
                     Ok(0) => {
-                        info!("MQTT client {} disconnected", client_id);
+                        debug!("MQTT client {} disconnected", client_id);
                         break;
                     }
                     Ok(_) => {
@@ -542,7 +542,7 @@ async fn handle_mqtt_connection(
 
                                     // Check for DISCONNECT
                                     if matches!(packet, Packet::Disconnect) {
-                                        info!("MQTT client {} sent DISCONNECT", client_id);
+                                        debug!("MQTT client {} sent DISCONNECT", client_id);
                                         close = true;
                                         break;
                                     }
@@ -587,7 +587,7 @@ async fn handle_mqtt_connection(
         bus.remove_session(&clasp_session_id).await;
     }
 
-    info!("MQTT session {} cleaned up", client_id);
+    debug!("MQTT session {} cleaned up", client_id);
     Ok(())
 }
 
@@ -888,7 +888,7 @@ async fn handle_mqtt_packet(
         }
 
         Packet::Disconnect => {
-            info!("MQTT DISCONNECT from {}", mqtt_session.client_id);
+            debug!("MQTT DISCONNECT from {}", mqtt_session.client_id);
             // Handled in main loop
         }
 

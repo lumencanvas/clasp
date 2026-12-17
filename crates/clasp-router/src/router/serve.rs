@@ -94,7 +94,7 @@ impl Router {
                 continue;
             };
 
-            info!("New connection from {}", addr);
+            debug!("New connection from {}", addr);
             #[cfg(feature = "metrics")]
             metrics::gauge!("clasp_sessions_active").increment(1.0);
             self.handle_connection(Arc::new(sender), receiver, addr, slot);

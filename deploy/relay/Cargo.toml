@@ -95,6 +95,8 @@ clap = { version = "4", features = ["derive", "env"] }
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+# Logs go out through a bounded queue on their own thread (src/logging.rs).
+tracing-appender = "0.2"
 
 # Error handling
 anyhow = "1.0"

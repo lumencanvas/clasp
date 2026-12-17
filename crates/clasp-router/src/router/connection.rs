@@ -102,7 +102,7 @@ impl Connection {
         while *self.running.read() {
             let event = tokio::select! {
                 _ = self.shutdown_rx.changed() => {
-                    info!("Closing connection {} due to router shutdown", addr);
+                    debug!("Closing connection {} due to router shutdown", addr);
                     close_transport = true;
                     break;
                 }
@@ -130,11 +130,11 @@ impl Connection {
                     }
                 }
                 Some(TransportEvent::Disconnected { reason }) => {
-                    info!("Client {} disconnected: {:?}", addr, reason);
+                    debug!("Client {} disconnected: {:?}", addr, reason);
                     break;
                 }
                 Some(TransportEvent::Error(e)) => {
-                    error!("Transport error from {}: {}", addr, e);
+                    debug!("Transport error from {}: {}", addr, e);
                     break;
                 }
                 None => {
@@ -153,7 +153,7 @@ impl Connection {
         }
 
         // Cleanup session. A no-op if the idle sweep got here first.
-        info!("Removing session {}", conn_session.id);
+        debug!("Removing session {}", conn_session.id);
         let holdings = SessionHoldings {
             sessions: &self.sessions,
             subscriptions: &self.subscriptions,

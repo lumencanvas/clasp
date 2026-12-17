@@ -53,14 +53,9 @@ async fn main() -> Result<()> {
         .map(|v| v.eq_ignore_ascii_case("json"))
         .unwrap_or(false);
 
-    if use_json {
-        tracing_subscriber::fmt()
-            .json()
-            .with_env_filter(filter)
-            .init();
-    } else {
-        tracing_subscriber::fmt().with_env_filter(filter).init();
-    }
+    // Kept until exit: dropping it flushes the queued log lines.
+    let (_log_guard, dropped_lines) = clasp_relay::logging::init(filter, use_json);
+    clasp_relay::logging::report_dropped(dropped_lines);
     tracing::debug!("Log filter: {}", filter_text);
 
     // Convert CLI args to RelayConfig (loads --app-config if specified)

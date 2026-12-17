@@ -135,6 +135,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - WebSocket connections read on the session task and frames are shared across subscribers without copies (tokio-tungstenite 0.30); an idle connection costs about half the memory it did. The relay uses mimalloc and a fat-LTO release build.
 - MQTT connections are held to `--max-subscriptions`; state-sync answers run at most 2 at a time per pod; each NATS subscription buffers 4096 messages.
 - A slow client logs one warning per notification window instead of one per dropped message.
+- Connection logs (connect, session created, disconnect) are at `debug`, and the relay writes logs through a bounded queue on its own thread, dropping lines with a warning instead of blocking a worker when its output is slow. At `info`, 10,000 connections took a third of a 1 GB droplet's CPU in journald and rsyslog.
 - The relay's HTTP connections are closed at a deadline.
 - DigitalOcean marketplace image: the conntrack table is raised to 131072 entries and loaded at boot. Docker's published ports track every connection, and on a 1 GB droplet the kernel's default of 8192 entries stopped new connections at about 8000 clients, 4000 through Caddy (found by the benchmark rig, `tools/clasp-bench/rig`).
 - In a cluster with `--replay-pattern`, each pod reads from the event log only the namespaces its subscriptions can match, so with namespace affinity at the load balancer (cluster guide) a pod reads its share of the logged events. `clasp-bus` adds `JetStreamLog::live_on` and `end_live`.

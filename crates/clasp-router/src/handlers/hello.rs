@@ -5,7 +5,7 @@
 
 use clasp_core::{ErrorMessage, Message, SecurityMode, ValidationResult};
 use std::sync::Arc;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use super::{HandlerContext, MessageResult};
 use crate::delivery::Deliverer;
@@ -170,7 +170,7 @@ pub(crate) async fn handle(
     let session_id = new_session.id.clone();
     ctx.sessions.insert(session_id.clone(), new_session.clone());
 
-    info!(
+    debug!(
         "Session created: {} ({}) authenticated={}",
         hello.name, session_id, new_session.authenticated
     );

@@ -352,7 +352,7 @@ impl OscServerAdapter {
 
         self.osc_sessions
             .insert(peer_addr, Arc::clone(&osc_session));
-        info!("New OSC session from {} -> {}", peer_addr, clasp_session_id);
+        debug!("New OSC session from {} -> {}", peer_addr, clasp_session_id);
 
         Some(osc_session)
     }
