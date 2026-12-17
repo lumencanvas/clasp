@@ -448,10 +448,16 @@ for connection count. For many small-message connections, size them down rather
 than up: `net.core.rmem_max`, `net.core.wmem_max`, `net.ipv4.tcp_rmem`,
 `net.ipv4.tcp_wmem`.
 
-### Conntrack (only behind NAT or a stateful firewall)
+### Conntrack (behind Docker, NAT or a stateful firewall)
 
-Raise `net.netfilter.nf_conntrack_max` only if conntrack is in the path;
-otherwise it is a non-issue. A server accepting inbound on one port is not
+Docker's published ports and firewalls such as ufw put conntrack in the path
+of every connection, and the kernel sizes its table by memory: 8192 entries
+on a 1 GB machine. A client behind Caddy in Docker takes two entries, so such
+a host stops accepting new connections at about 4000 clients, with
+`nf_conntrack: table full` in the kernel log. Raise
+`net.netfilter.nf_conntrack_max` (131072 costs at most about 40 MB) and load
+`nf_conntrack` at boot so the setting applies. Without conntrack in the path
+this is a non-issue. A server accepting inbound on one port is not
 ephemeral-port-limited by connection count (the ~64K limit is per
 client-IP/server-port pair, not per server).
 
@@ -461,6 +467,8 @@ Example `/etc/sysctl.d/99-clasp.conf`:
 net.core.somaxconn = 4096
 net.core.rmem_max = 262144
 net.core.wmem_max = 262144
+# with Docker or a firewall (load nf_conntrack in /etc/modules-load.d/)
+net.netfilter.nf_conntrack_max = 131072
 ```
 
 ## Backpressure and limits
