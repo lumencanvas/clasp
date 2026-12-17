@@ -78,7 +78,7 @@ run() {
     --set url=$url --set tls_accept_invalid_certs=true --set report_every_secs=1 \
     --set intervals_path=$dir/intervals.jsonl $* ${token_set[*]:-} \
     --out $dir/result.json 2>$dir/stderr.txt; tail -1 $dir/stderr.txt" || echo "   bench failed"
-  on_target "kill \$(cat /root/monitor.pid) 2>/dev/null; journalctl -u clasp-relay --since '-10min' -p warning --no-pager 2>/dev/null | tail -50 >$dir/relay-warnings.txt; true"
+  on_target "kill \$(cat /root/monitor.pid) 2>/dev/null; journalctl -u clasp-relay --since '-10min' --no-pager -o cat 2>/dev/null | grep -E 'WARN|ERROR' | tail -50 >$dir/relay-warnings.txt; true"
 }
 
 # perf_run NAME MODE "RELAY ARGS" SCENARIO [--set ...]: the run, profiled

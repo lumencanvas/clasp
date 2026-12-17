@@ -310,7 +310,9 @@ fetch() {
   "$RIG" fetch cb-load "$LOCAL/.."
   local host
   for host in $(pods); do
-    on "$host" "journalctl -u clasp-relay --no-pager -p warning | tail -300" >"$LOCAL/$host-warnings.txt" 2>/dev/null || true
+    # The relay logs to stdout, which journald files at info whatever the
+    # line's level, so `journalctl -p warning` finds nothing: match the level.
+    on "$host" "journalctl -u clasp-relay --no-pager -o cat | grep -E 'WARN|ERROR' | tail -300" >"$LOCAL/$host-warnings.txt" 2>/dev/null || true
   done
   on cb-nats-1 'curl -s localhost:8222/jsz' >"$LOCAL/jsz-at-end.json" || true
 }

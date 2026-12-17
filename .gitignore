@@ -76,3 +76,6 @@ ENV/
 # Rust specific
 *.pdb
 apps/docs/.vite/
+
+# Benchmark rig state: droplet expiry records, guard, NATS test password
+.internal/rig/

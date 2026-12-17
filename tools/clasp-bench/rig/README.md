@@ -36,6 +36,14 @@ clasp-bench on `cb-load` from `git archive HEAD`, so results name the
 commit they measured (`COMMIT` in the build). The other stages copy those
 binaries.
 
+`stage-d.sh` also takes `build` (rebuild both on `cb-load` at HEAD) and
+`deploy` (that relay onto every pod, restarting each), and `runs` takes
+one run name or several (`ONLY="scale-2 cut-60s"` works too).
+
+`local-cluster.sh` runs two relays on a local NATS (three servers with
+`CLUSTER=1`) with the rooms scenario across both: the cheap way to try a
+cluster question before paying for droplets.
+
 Publishers and subscribers of a run share one clasp-bench process, so
 latency is measured on one clock; no clock sync between machines is needed.
 
