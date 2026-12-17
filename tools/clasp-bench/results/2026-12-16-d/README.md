@@ -78,10 +78,16 @@ batches predate the run id too.
   writes a second) went to one JetStream stream, one Raft group. Its scans
   timed out or found no leader for minutes after setup and after faults,
   and one replica was 491,127 operations behind at the end
-  (`jsz-at-end.json` in d2). An app with one namespace puts every param
-  write through one stream. Needs a measured limit, and a decision on
-  sharding below the namespace (which would make a read of `/room/**`
-  touch every bucket).
+  (`jsz-at-end.json` in d2). Settled 2026-12-17: measured locally with
+  `crates/clasp-bus/examples/kv_load.rs` (three NATS servers, three
+  replicas, five pods with 32 writes in flight each, alternated three
+  times), one bucket took 19,000 to 30,000 writes a second and 16 buckets
+  14,000 to 22,000, also with one CPU per NATS server. A single stream is
+  not the limit at this load; the small shared-CPU NATS servers are. Part
+  of the scan failures was a race, fixed in a8983b5: a scan's first pull
+  could find no responder in a cluster (1 scan in 200 at 2,000 writes a
+  second locally, now none). The user kept sharding by namespace; the
+  cluster guide states the per-bucket figure.
 - **Warnings.** The rig's warning files were empty for every run:
   `journalctl -p warning` filters on syslog priority, and the relay's JSON
   lines on stdout are all filed at info. Fixed in the rig; the empty files
