@@ -68,6 +68,10 @@ short of 10,000 (3,568 and 542, connect timeouts), but those runs had 18 to
 
 ## Known gaps in this data
 
+- The rig's `relay-warnings.txt` files were all empty: it asked journald
+  for warning priority, and the relay's lines on stdout are all filed at
+  info. They were removed; the rig now matches the level in the line.
+
 - `fanin-25k`: its monitor file held samples from earlier tries, so its
   memory figures are wrong; the delivery figures are right.
 - Monitors left running by a `pkill` that matched itself appended to some

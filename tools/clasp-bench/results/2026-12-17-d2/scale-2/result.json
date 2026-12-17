@@ -1,0 +1,102 @@
+{
+  "scenario": {
+    "name": "rooms-of-50",
+    "kind": "rooms",
+    "url": "ws://127.0.0.1:7330",
+    "urls": [
+      "ws://10.124.0.10:7330",
+      "ws://10.124.0.14:7330"
+    ],
+    "token": null,
+    "tls_accept_invalid_certs": false,
+    "connections": 4000,
+    "room_size": 50,
+    "rate": 0.2,
+    "signal": "param",
+    "payload_bytes": 0,
+    "duration_secs": 60.0,
+    "warmup_secs": 10.0,
+    "drain_secs": 2.0,
+    "connect_rate": 2000.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-17-d2/scale-2/intervals.jsonl"
+  },
+  "started_unix": 1797478637,
+  "elapsed_secs": 74.16318013,
+  "connects": {
+    "attempted": 4000,
+    "ok": 4000,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 4000,
+      "mean": 2903.9,
+      "p50": 2527,
+      "p90": 4183,
+      "p99": 8051,
+      "p999": 14463,
+      "max": 15391
+    }
+  },
+  "traffic": {
+    "publishers": 4000,
+    "reading_subscribers": 4000,
+    "slow_subscribers": 0,
+    "sent": 47999,
+    "expected": 2351951,
+    "delivered": 2351951,
+    "delivery_ratio": 1.0,
+    "sent_per_sec": 799.9833333333333,
+    "delivered_per_sec": 39199.183333333334,
+    "latency_us": {
+      "count": 2351951,
+      "mean": 1975.5,
+      "p50": 1565,
+      "p90": 3317,
+      "p99": 11407,
+      "p999": 27823,
+      "max": 53439
+    },
+    "cross_router_latency_us": {
+      "count": 1199975,
+      "mean": 2777.3,
+      "p50": 2103,
+      "p90": 4239,
+      "p99": 14543,
+      "p999": 32255,
+      "max": 53439
+    },
+    "send_lag_us": {
+      "count": 47999,
+      "mean": 774.6,
+      "p50": 758,
+      "p90": 1364,
+      "p99": 1857,
+      "p999": 2024,
+      "max": 2331
+    },
+    "gaps": 0,
+    "reordered": 1603804,
+    "repeated": 0,
+    "repeated_cross_router": 0,
+    "repeat_age_max_us": 0,
+    "dropped_publishers": 0,
+    "dropped_subscribers": 0
+  },
+  "client": {
+    "user_cpu_secs": 49.014501,
+    "sys_cpu_secs": 38.089842,
+    "cpu_per_sec": 1.1744957922154302,
+    "max_rss_kb": 574808
+  }
+}

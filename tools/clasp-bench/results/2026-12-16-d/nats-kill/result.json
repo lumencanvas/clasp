@@ -1,0 +1,124 @@
+{
+  "scenario": {
+    "name": "rooms-of-50",
+    "kind": "rooms",
+    "url": "ws://127.0.0.1:7330",
+    "urls": [
+      "ws://10.124.0.10:7330",
+      "ws://10.124.0.14:7330",
+      "ws://10.124.0.11:7330",
+      "ws://10.124.0.15:7330",
+      "ws://10.124.0.9:7330"
+    ],
+    "token": null,
+    "tls_accept_invalid_certs": false,
+    "connections": 10000,
+    "room_size": 50,
+    "rate": 0.2,
+    "signal": "param",
+    "payload_bytes": 0,
+    "duration_secs": 120.0,
+    "warmup_secs": 10.0,
+    "drain_secs": 2.0,
+    "connect_rate": 2000.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 1.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": true,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-16-d/nats-kill/intervals.jsonl"
+  },
+  "started_unix": 1797476196,
+  "elapsed_secs": 137.259260408,
+  "connects": {
+    "attempted": 10000,
+    "ok": 10000,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 10000,
+      "mean": 2378.1,
+      "p50": 2231,
+      "p90": 2999,
+      "p99": 7099,
+      "p999": 13991,
+      "max": 15367
+    }
+  },
+  "traffic": {
+    "publishers": 10000,
+    "reading_subscribers": 10000,
+    "slow_subscribers": 0,
+    "sent": 240000,
+    "expected": 11760000,
+    "delivered": 11745853,
+    "delivery_ratio": 0.9987970238095238,
+    "sent_per_sec": 2000.0,
+    "delivered_per_sec": 97882.10833333334,
+    "latency_us": {
+      "count": 11745853,
+      "mean": 28627.1,
+      "p50": 1680,
+      "p90": 3681,
+      "p99": 52095,
+      "p999": 5455871,
+      "max": 6172671
+    },
+    "cross_router_latency_us": {
+      "count": 9585853,
+      "mean": 34836.9,
+      "p50": 1851,
+      "p90": 4001,
+      "p99": 249215,
+      "p999": 5599231,
+      "max": 6172671
+    },
+    "send_lag_us": {
+      "count": 240000,
+      "mean": 903.9,
+      "p50": 793,
+      "p90": 1507,
+      "p99": 3137,
+      "p999": 8303,
+      "max": 108863
+    },
+    "gaps": 99708,
+    "reordered": 2231069,
+    "dropped_publishers": 0,
+    "dropped_subscribers": 0
+  },
+  "rejoin": {
+    "dropped_connections": 0,
+    "drops": 0,
+    "rejoins": 0,
+    "not_back": 0,
+    "rejoin_us": {
+      "count": 0,
+      "mean": 0.0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "p999": 0,
+      "max": 0
+    },
+    "open_at_end": [
+      2000,
+      2000,
+      2000,
+      2000,
+      2000
+    ]
+  },
+  "client": {
+    "user_cpu_secs": 196.557845,
+    "sys_cpu_secs": 164.155211,
+    "cpu_per_sec": 2.6279688155668968,
+    "max_rss_kb": 1387284
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "scenario": {
+    "name": "rooms-of-50",
+    "kind": "rooms",
+    "url": "ws://127.0.0.1:7330",
+    "urls": [
+      "ws://10.124.0.10:7330",
+      "ws://10.124.0.14:7330",
+      "ws://10.124.0.11:7330",
+      "ws://10.124.0.15:7330",
+      "ws://10.124.0.9:7330"
+    ],
+    "token": null,
+    "tls_accept_invalid_certs": false,
+    "connections": 10000,
+    "room_size": 50,
+    "rate": 0.2,
+    "signal": "param",
+    "payload_bytes": 0,
+    "duration_secs": 60.0,
+    "warmup_secs": 10.0,
+    "drain_secs": 2.0,
+    "connect_rate": 2000.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-16-d/scale-5/intervals.jsonl"
+  },
+  "started_unix": 1797475839,
+  "elapsed_secs": 77.275426913,
+  "connects": {
+    "attempted": 10000,
+    "ok": 10000,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 10000,
+      "mean": 2343.3,
+      "p50": 2231,
+      "p90": 2979,
+      "p99": 4651,
+      "p999": 8591,
+      "max": 12775
+    }
+  },
+  "traffic": {
+    "publishers": 10000,
+    "reading_subscribers": 10000,
+    "slow_subscribers": 0,
+    "sent": 119999,
+    "expected": 5879951,
+    "delivered": 5959968,
+    "delivery_ratio": 1.013608446737056,
+    "sent_per_sec": 1999.9833333333333,
+    "delivered_per_sec": 99332.8,
+    "latency_us": {
+      "count": 5959968,
+      "mean": 2920.4,
+      "p50": 2117,
+      "p90": 5215,
+      "p99": 16271,
+      "p999": 54047,
+      "max": 100799
+    },
+    "cross_router_latency_us": {
+      "count": 4879977,
+      "mean": 3280.0,
+      "p50": 2389,
+      "p90": 5587,
+      "p99": 18223,
+      "p999": 56191,
+      "max": 99327
+    },
+    "send_lag_us": {
+      "count": 119999,
+      "mean": 1073.2,
+      "p50": 911,
+      "p90": 1972,
+      "p99": 4087,
+      "p999": 6671,
+      "max": 15879
+    },
+    "gaps": 0,
+    "reordered": 4039576,
+    "dropped_publishers": 0,
+    "dropped_subscribers": 0
+  },
+  "client": {
+    "user_cpu_secs": 133.78053,
+    "sys_cpu_secs": 95.972561,
+    "cpu_per_sec": 2.9731714230277353,
+    "max_rss_kb": 1387160
+  }
+}
