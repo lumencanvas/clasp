@@ -37,12 +37,29 @@ fn scenario(url: &str, kind: Kind, connections: usize) -> Scenario {
     s
 }
 
+/// Everything sent arrived once, in order. Events must all arrive. A param
+/// still queued for a subscriber is replaced by a newer value of the same
+/// address (by design: the latest value, not every step), which happens
+/// whenever a writer falls 20 ms behind, as on a busy test machine; such a
+/// coalesced value shows as a gap, so for params gaps cover what is missing.
 fn assert_all_delivered(r: &Report) {
     let t = r.traffic.as_ref().expect("traffic");
+    let signal = r.scenario.signal;
     assert_eq!(r.connects.failed, 0, "{:?}", r.connects.failures);
     assert!(t.sent > 0);
-    assert_eq!(t.delivered, t.expected, "{t:?}");
-    assert_eq!(t.gaps, 0);
+    match signal {
+        Signal::Event => {
+            assert_eq!(t.delivered, t.expected, "{signal:?} {t:?}");
+            assert_eq!(t.gaps, 0, "{signal:?} {t:?}");
+        }
+        // Gaps are counted on every message, deliveries only in the
+        // measured window, so a value coalesced at its edge adds a gap
+        // and no expected delivery.
+        Signal::Param => {
+            assert!(t.delivered <= t.expected, "{signal:?} {t:?}");
+            assert!(t.delivered + t.gaps >= t.expected, "{signal:?} {t:?}");
+        }
+    }
     assert_eq!(t.reordered, 0);
     assert_eq!(t.repeated, 0);
     assert_eq!(t.dropped_publishers + t.dropped_subscribers, 0);
@@ -86,7 +103,7 @@ async fn params_and_slow_subscribers_are_counted_apart() {
     assert_eq!(t.slow_subscribers, 5);
     assert_eq!(t.reading_subscribers, 5);
     assert_eq!(t.expected, t.sent * 5);
-    assert_eq!(t.delivered, t.expected, "{t:?}");
+    assert_all_delivered(&r);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
