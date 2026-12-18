@@ -68,7 +68,9 @@ async fn a_value_set_on_one_relay_is_read_on_another_and_outlives_it() {
 
     let relay1 = RelayProcess::start(&args);
     assert!(
-        relay1.log().contains("NATS key-value buckets"),
+        relay1
+            .log_with("NATS key-value buckets")
+            .contains("NATS key-value buckets"),
         "log:\n{}",
         relay1.log()
     );
@@ -173,7 +175,7 @@ async fn a_strict_lock_holds_across_relays() {
     let relay1 = RelayProcess::start(&args);
     let relay2 = RelayProcess::start(&args);
     assert!(
-        relay1.log().contains("Strict params"),
+        relay1.log_with("Strict params").contains("Strict params"),
         "log:\n{}",
         relay1.log()
     );

@@ -101,6 +101,20 @@ impl RelayProcess {
         std::fs::read_to_string(&self.log_path).unwrap_or_default()
     }
 
+    /// The log once it holds `line`, or after 5 s whatever it holds. The
+    /// relay writes its log from a thread of its own, so a line it logs at
+    /// startup can reach the file after the port is open.
+    pub fn log_with(&self, line: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let log = self.log();
+            if log.contains(line) || Instant::now() >= deadline {
+                return log;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
     fn wait_until_listening(&self, timeout: Duration) {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {

@@ -8,7 +8,7 @@ use std::time::Duration;
 #[test]
 fn single_node_startup_reports_no_bus() {
     let relay = RelayProcess::start(&[]);
-    let log = relay.log();
+    let log = relay.log_with("Signal bus: in-process");
 
     assert!(log.contains("Pod id: relay-"), "log:\n{log}");
     assert!(log.contains("Signal bus: in-process"), "log:\n{log}");
@@ -18,7 +18,7 @@ fn single_node_startup_reports_no_bus() {
 #[test]
 fn pod_id_flag_gets_a_boot_suffix() {
     let relay = RelayProcess::start(&["--pod-id", "clasp-relay-0"]);
-    let log = relay.log();
+    let log = relay.log_with("Pod id: ");
 
     let id = log
         .lines()

@@ -57,7 +57,7 @@ fn start_pod(env: &Env, name: &str) -> RelayProcess {
 }
 
 fn pod_id(relay: &RelayProcess) -> String {
-    let log = relay.log();
+    let log = relay.log_with("Pod id: ");
     log.lines()
         .find_map(|line| line.split("Pod id: ").nth(1))
         .unwrap_or_else(|| panic!("no pod id in log:\n{log}"))
@@ -119,7 +119,7 @@ async fn phase4_gates_with_two_relays() {
     let mut relay2 = start_pod(&env, "gate2");
     let (pod1, pod2) = (pod_id(&relay1), pod_id(&relay2));
     for relay in [&relay1, &relay2] {
-        let log = relay.log();
+        let log = relay.log_with("Presence: Redis at");
         assert!(log.contains("Presence: Redis at"), "log:\n{log}");
     }
     eprintln!("pods: {pod1} and {pod2}");

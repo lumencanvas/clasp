@@ -120,7 +120,7 @@ async fn resume_across(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_single_relay_replays_from_memory() {
     let relay = RelayProcess::start(&["--replay-pattern", "/replay/**"]);
-    let log = relay.log();
+    let log = relay.log_with("Event log: in memory");
     assert!(log.contains("Event log: in memory"), "log:\n{log}");
     resume_across(&relay, &relay, &relay, "/replay/single").await;
 }
@@ -148,7 +148,7 @@ async fn a_client_resumes_on_another_relay() {
     let relay1 = RelayProcess::start(&args);
     let relay2 = RelayProcess::start(&args);
     for relay in [&relay1, &relay2] {
-        let log = relay.log();
+        let log = relay.log_with("Event log: JetStream stream CLASP_EVENTS");
         assert!(
             log.contains("Event log: JetStream stream CLASP_EVENTS"),
             "log:\n{log}"
