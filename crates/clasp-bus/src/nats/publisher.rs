@@ -199,12 +199,7 @@ impl Publisher {
     /// Queue a publish. Returns false, dropping it, if the queue is full.
     pub(super) fn push(&self, origin: &str, subject: String, payload: Bytes, kind: Kind) -> bool {
         let size = subject.len() + payload.len();
-        let admitted = self
-            .queued_bytes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
-                (queued + size <= self.max_bytes).then_some(queued + size)
-            })
-            .is_ok();
+        let admitted = reserve(&self.queued_bytes, size, self.max_bytes);
         if !admitted {
             let dropped = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
             if dropped.is_power_of_two() {
@@ -244,5 +239,26 @@ impl Publisher {
     pub(super) fn set_max_event_age(&self, age: Duration) {
         self.max_event_age_ms
             .store(age.as_millis() as u64, Ordering::Relaxed);
+    }
+}
+
+/// Add `size` to `queued` if the total stays within `max`. A compare-exchange
+/// loop: `fetch_update` is deprecated in current Rust and its replacement is
+/// newer than the MSRV.
+fn reserve(queued: &AtomicUsize, size: usize, max: usize) -> bool {
+    let mut current = queued.load(Ordering::Acquire);
+    loop {
+        if current + size > max {
+            return false;
+        }
+        match queued.compare_exchange_weak(
+            current,
+            current + size,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return true,
+            Err(actual) => current = actual,
+        }
     }
 }

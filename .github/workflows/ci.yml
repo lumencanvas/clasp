@@ -107,6 +107,7 @@ jobs:
         run: cargo build --locked --workspace
 
       - name: Relay lockfile is current
+        shell: bash
         run: cargo metadata --locked --format-version 1 --manifest-path deploy/relay/Cargo.toml > /dev/null
 
       - name: Run unit tests

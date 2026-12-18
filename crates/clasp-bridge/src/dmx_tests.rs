@@ -298,20 +298,27 @@ fn pty() -> (serialport::TTYPort, serialport::TTYPort) {
 /// Send `frame` on a thread: draining a pty waits until the other end
 /// has read the bytes.
 #[cfg(unix)]
-fn send_on_thread(
-    mut out: Box<dyn DmxOutput>,
-    frame: DmxFrame,
-) -> std::thread::JoinHandle<io::Result<()>> {
-    std::thread::spawn(move || out.send(&frame))
+fn send_on_thread(mut out: Box<dyn DmxOutput>, frame: DmxFrame) -> Sending {
+    // The port comes back with the result, so it stays open until the test
+    // has read the bytes: on Linux, closing one end of a pty early makes
+    // the other end's read fail with EPIPE (seen on CI).
+    std::thread::spawn(move || {
+        let result = out.send(&frame);
+        (result, out)
+    })
 }
+
+#[cfg(unix)]
+type Sending = std::thread::JoinHandle<(io::Result<()>, Box<dyn DmxOutput>)>;
 
 /// The sender's result, once the bytes have been read and checked. On
 /// Linux a pty's drain can report EPIPE after the other end has read
 /// everything (seen on CI); a USB adapter does not, and the bytes were
 /// already compared, so only that error is let through.
 #[cfg(unix)]
-fn drained(sent: std::thread::JoinHandle<io::Result<()>>) {
-    match sent.join().expect("sender thread") {
+fn drained(sent: Sending) {
+    let (result, _port) = sent.join().expect("sender thread");
+    match result {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
             eprintln!("pty drain reported {e} after the bytes arrived");

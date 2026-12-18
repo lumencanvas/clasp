@@ -111,6 +111,3 @@ criterion = { workspace = true }
 name = "outbound_queue"
 harness = false
 
-[[test]]
-name = "websocket_tls"
-required-features = ["websocket-tls"]

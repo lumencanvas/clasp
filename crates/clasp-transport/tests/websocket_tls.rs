@@ -1,6 +1,11 @@
 //! The WebSocket server over TLS (`wss://`): a client that trusts the
 //! certificate exchanges messages, a plain HTTP probe still gets its 200,
 //! and a client speaking plain WebSocket to the TLS port gets nothing.
+//!
+//! Gated here rather than with `required-features`: CI runs
+//! `cargo test --workspace --test '*'`, and a named test whose features are
+//! off is an error, not a skip.
+#![cfg(feature = "websocket-tls")]
 
 use std::sync::Arc;
 use std::time::Duration;
