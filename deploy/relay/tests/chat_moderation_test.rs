@@ -1,11 +1,12 @@
 //! Chat room moderation in `config/chat.json`: a ban recorded at
 //! `/chat/room/{roomId}/bans/{userId}` refuses the member's writes under the
 //! room (clearing their own presence still works) and hides the room's data
-//! from them; a kick record may be written by the creator or an admin only.
+//! from them; a kick record may be written by the creator or an admin only,
+//! and a banned admin moderates no one.
 
 use clasp_core::{ParamValue, Value};
 use clasp_relay::app_config::{AppConfig, RuleSnapshotFilter, RuleWriteValidator};
-use clasp_router::{RouterState, Session, SnapshotFilter, WriteValidator};
+use clasp_router::{RouterState, Session, SnapshotFilter, Visibility, WriteValidator};
 use std::collections::HashMap;
 
 fn config() -> AppConfig {
@@ -182,4 +183,72 @@ fn no_one_bans_or_kicks_the_creator() {
     ));
     // Admins still act on everyone else.
     assert!(may_write("/chat/room/r1/bans/eve", &record, "bob", &state));
+}
+
+#[test]
+fn a_banned_admin_cannot_unban_themselves_or_moderate() {
+    let state = room();
+    store(&state, "/chat/room/r1/admin/bob", map(&[("role", "admin")]));
+    ban(&state, "bob");
+    let record = map(&[("by", "bob")]);
+    assert!(!may_write(
+        "/chat/room/r1/bans/bob",
+        &Value::Null,
+        "bob",
+        &state
+    ));
+    assert!(!may_write("/chat/room/r1/bans/eve", &record, "bob", &state));
+    assert!(!may_write(
+        "/chat/room/r1/kicks/eve",
+        &record,
+        "bob",
+        &state
+    ));
+    // The creator still unbans.
+    assert!(may_write(
+        "/chat/room/r1/bans/bob",
+        &Value::Null,
+        "alice",
+        &state
+    ));
+}
+
+#[test]
+fn a_banned_member_sends_nothing_valueless_except_leaving() {
+    let state = room();
+    ban(&state, "eve");
+    // A stream sample or an event without a value reaches the rules as null.
+    for address in [
+        "/chat/room/r1/messages",
+        "/chat/room/r1/reactions/m1/eve",
+        "/chat/room/r1/video/eve/offer",
+        "/chat/room/r1/_e2e/keyex/bob",
+    ] {
+        assert!(
+            !may_write(address, &Value::Null, "eve", &state),
+            "{address}"
+        );
+    }
+    assert!(may_write(
+        "/chat/room/r1/typing/eve",
+        &Value::Null,
+        "eve",
+        &state
+    ));
+    assert!(may_write(
+        "/chat/room/r1/messages",
+        &Value::Null,
+        "bob",
+        &state
+    ));
+}
+
+#[test]
+fn unless_set_is_decided_per_recipient_even_when_visible() {
+    let config: AppConfig = serde_json::from_str(
+        r#"{"snapshot_visibility": [{"path": "/app/{r}/**", "visible": true, "unless_set": "/app/{r}/bans/{session}"}]}"#,
+    )
+    .expect("parses");
+    let filter = RuleSnapshotFilter::new(config.snapshot_transforms, config.snapshot_visibility);
+    assert_eq!(filter.classify("/app/r1/x"), Visibility::PerRecipient);
 }

@@ -43,6 +43,10 @@
       "mode": "any",
       "pre_checks": [
         {
+          "type": "state_null",
+          "lookup": "/chat/room/{roomId}/bans/{session}"
+        },
+        {
           "type": "segment_not_state_field",
           "segment": "targetId",
           "lookup": "/chat/room/{roomId}/meta",
@@ -81,6 +85,10 @@
       "mode": "any",
       "pre_checks": [
         {
+          "type": "state_null",
+          "lookup": "/chat/room/{roomId}/bans/{session}"
+        },
+        {
           "type": "segment_not_state_field",
           "segment": "targetId",
           "lookup": "/chat/room/{roomId}/meta",
@@ -100,8 +108,27 @@
       ]
     },
     {
-      "path": "/chat/room/{roomId}/**",
+      "path": "/chat/room/{roomId}/presence/{userId}",
       "allow_null_write": true,
+      "checks": [
+        {
+          "type": "state_null",
+          "lookup": "/chat/room/{roomId}/bans/{session}"
+        }
+      ]
+    },
+    {
+      "path": "/chat/room/{roomId}/typing/{userId}",
+      "allow_null_write": true,
+      "checks": [
+        {
+          "type": "state_null",
+          "lookup": "/chat/room/{roomId}/bans/{session}"
+        }
+      ]
+    },
+    {
+      "path": "/chat/room/{roomId}/**",
       "checks": [
         {
           "type": "state_null",

@@ -162,10 +162,14 @@ impl SnapshotFilter for RuleSnapshotFilter {
 
     /// Decided once per message for every recipient: a rule of `true` or
     /// `false` does not depend on the session, an `owner` or state rule
-    /// does, and a redaction is the same for everyone.
+    /// does, as does any rule with `unless_set`, and a redaction is the
+    /// same for everyone.
     fn classify(&self, address: &str) -> Visibility {
-        match self.first_rule(address).map(|rule| &rule.visible) {
+        let rule = self.first_rule(address);
+        match rule.map(|rule| &rule.visible) {
             Some(VisibilityMode::Bool(false)) => Visibility::Hidden,
+            // `unless_set` depends on who is reading, whatever `visible` says.
+            _ if rule.is_some_and(|rule| rule.unless_set.is_some()) => Visibility::PerRecipient,
             Some(VisibilityMode::Dynamic(_)) => Visibility::PerRecipient,
             None | Some(VisibilityMode::Bool(true)) => {
                 if self

@@ -23,7 +23,7 @@ journal queries) has no UI and is used with `curl`; see
 | Namespace | Assign to | Files the room under a channel group the user has pinned | Creator or an admin |
 | Member management | Promote / Demote | Writes or clears `/chat/room/{id}/admin/{userId}` | Creator only, enforced by the relay |
 | | Kick | Writes `/chat/room/{id}/kicks/{userId}`; the member's app leaves the room. They may join again | Creator or an admin, enforced by the relay |
-| | Ban / Unban | Kicks, then writes `/chat/room/{id}/bans/{userId}`. While banned, the relay refuses the member's writes under the room (except clearing their own entries) and stops sending them its messages. An encrypted room also rotates its key | Creator or an admin, enforced by the relay |
+| | Ban / Unban | Kicks, then writes `/chat/room/{id}/bans/{userId}`. While banned, the relay refuses the member's writes under the room (except clearing their own presence and typing) and stops sending them its messages. An encrypted room also rotates its key | Creator or an admin, enforced by the relay |
 | Danger zone | Delete Room | Removes the room from the public and group listings and leaves it; members already in it keep their copy | Creator |
 
 The relay enforces "creator only" with the write rules in
@@ -32,11 +32,14 @@ accepted only when `creatorId` in that room's meta names the writer, and a
 meta write must itself keep naming the writer as `creatorId` (so a client
 bug cannot drop it and lock the creator out). The app sends no meta write
 before the room's meta has arrived, and builds each one on the stored meta.
-No one, admins included, can kick or ban the room's creator.
+No one, admins included, can kick or ban the room's creator. A banned
+admin can no longer kick, ban or unban anyone, themselves included.
 
 A ban uses two relay checks: the write rule for `/chat/room/{id}/**` has a
-`state_null` check on the writer's ban record (with `allow_null_write`, so
-a banned member can still leave), and the room's visibility rule has
+`state_null` check on the writer's ban record, which also covers values
+that arrive empty (stream samples, events without a value); two rules
+before it let a banned member still clear their own presence and typing,
+so they can leave; and the room's visibility rule has
 `unless_set` on the same record, so the relay stops sending them the
 room's messages and other data on every path. Like anyone outside the room,
 they still see its name, member list and typing (those are public so the
