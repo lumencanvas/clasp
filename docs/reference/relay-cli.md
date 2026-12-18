@@ -40,8 +40,9 @@ clasp-relay [OPTIONS]
 | `--mqtt-namespace` | `/mqtt` | MQTT namespace prefix for CLASP address mapping |
 | `--osc-port` | none | OSC listen port (enables OSC server adapter; requires `--features osc-server`). OSC has no authentication: anyone who can reach the port can read and write the OSC namespace, so an authenticated relay refuses to start with it unless given `--allow-unauthenticated-osc`. |
 | `--osc-namespace` | `/osc` | OSC namespace prefix for CLASP address mapping |
-| `--cert` | none | TLS certificate file (PEM format, for QUIC and MQTTS). With `--mqtt-port`, MQTT is served over TLS only. |
-| `--key` | none | TLS private key file (PEM format, for QUIC and MQTTS) |
+| `--cert` | none | TLS certificate file (PEM format, for QUIC, MQTTS and `--ws-tls`): the certificate, then any intermediates. With `--mqtt-port`, MQTT is served over TLS only. |
+| `--key` | none | TLS private key file (PEM format, for QUIC, MQTTS and `--ws-tls`) |
+| `--ws-tls` | off | Serve WebSocket over TLS (`wss://`) on `--ws-port` with `--cert` and `--key`, without a reverse proxy. TLS 1.2 and 1.3 (rustls, aws-lc-rs), session tickets on. A plain HTTP request to the port (a load balancer's probe) is still answered with 200. The relay checks the files once a minute and serves a renewed certificate to new connections without a restart; a renewal that does not load (a key that does not match) is logged and the old certificate kept. |
 | `--allow-plaintext-mqtt` | off | Let an authenticated relay serve MQTT without TLS. Clients send their token as the password, so it crosses the network in the clear. |
 | `--allow-unauthenticated-osc` | off | Let an authenticated relay serve OSC, which has no authentication. |
 

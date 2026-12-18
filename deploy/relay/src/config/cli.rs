@@ -55,13 +55,19 @@ pub struct Cli {
     #[arg(long, default_value = "/osc")]
     pub osc_namespace: String,
 
-    /// TLS certificate file (PEM format, for QUIC and MQTTS)
+    /// TLS certificate file (PEM format, for QUIC, MQTTS and --ws-tls)
     #[arg(long)]
     pub cert: Option<PathBuf>,
 
-    /// TLS private key file (PEM format, for QUIC and MQTTS)
+    /// TLS private key file (PEM format, for QUIC, MQTTS and --ws-tls)
     #[arg(long)]
     pub key: Option<PathBuf>,
+
+    /// Serve WebSocket over TLS (wss://) on --ws-port with --cert and --key,
+    /// without a proxy in front. A plain HTTP request to the port (a load
+    /// balancer's probe) is still answered with 200.
+    #[arg(long = "ws-tls")]
+    pub ws_tls: bool,
 
     /// Maximum clients (0 = unlimited)
     #[arg(long, default_value = "1000")]

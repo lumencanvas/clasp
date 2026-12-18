@@ -25,7 +25,7 @@ path = "src/main.rs"
 [features]
 default = ["websocket", "rendezvous"]
 # WebSocket (default, works everywhere)
-websocket = ["clasp-router/websocket"]
+websocket = ["clasp-router/websocket", "clasp-router/websocket-tls", "rustls-pemfile"]
 # QUIC (high-performance, requires UDP and TLS certificates)
 quic = ["clasp-router/quic", "rustls-pemfile"]
 # Full protocol support

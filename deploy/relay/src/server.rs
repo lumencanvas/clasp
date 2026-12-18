@@ -13,6 +13,8 @@ mod protocols;
 mod router_setup;
 mod shutdown;
 mod tasks;
+#[cfg(feature = "websocket")]
+mod ws_tls;
 
 use crate::config::{boot_pod_id, RelayConfig};
 

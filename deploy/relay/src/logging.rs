@@ -18,6 +18,25 @@ const QUEUE_LINES: usize = 65_536;
 /// How often dropped lines are reported.
 const REPORT_EVERY: Duration = Duration::from_secs(30);
 
+/// Dependencies whose warnings are about one client each, so a line per
+/// connection: rustls warns about a client that sends an IP address as its
+/// server name, as many tools do. Errors still show. A `RUST_LOG` that names
+/// one of them keeps its own level.
+const QUIET: &[(&str, &str)] = &[("rustls", "rustls=error")];
+
+/// `filter` with [`QUIET`]'s directives added, except for those `filter`
+/// already names.
+pub fn quiet_dependencies(filter: EnvFilter) -> EnvFilter {
+    let text = filter.to_string();
+    QUIET
+        .iter()
+        .filter(|(target, _)| !text.contains(target))
+        .fold(filter, |filter, (_, directive)| match directive.parse() {
+            Ok(directive) => filter.add_directive(directive),
+            Err(_) => filter,
+        })
+}
+
 /// Set up the global subscriber. Keep the guard until exit: dropping it
 /// flushes what is queued.
 pub fn init(filter: EnvFilter, json: bool) -> (WorkerGuard, ErrorCounter) {
@@ -54,3 +73,7 @@ pub fn report_dropped(dropped: ErrorCounter) {
         }
     });
 }
+
+#[cfg(test)]
+#[path = "logging_tests.rs"]
+mod tests;

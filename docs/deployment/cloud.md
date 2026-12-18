@@ -183,7 +183,7 @@ App Platform handles TLS and container management. Point your spec at the `deplo
 The relay runs on any host with Docker or a Rust toolchain. Key requirements for any provider:
 
 - **Persistent storage**: the journal, auth database, and state snapshots must survive restarts. Use a persistent volume or managed database.
-- **TLS termination**: via a reverse proxy (Caddy, nginx, cloud load balancer). The relay's `--cert` and `--key` apply to QUIC and MQTTS only; its WebSocket listener is plain `ws://`.
+- **TLS termination**: via a reverse proxy (Caddy, nginx, cloud load balancer), or in the relay with `--ws-tls --cert cert.pem --key key.pem`, which serves `wss://` on `--ws-port` itself. The relay does not obtain certificates (use certbot or acme.sh); it picks up a renewed one within a minute, without a restart. Per idle connection, TLS in the relay costs about 9 KB of memory against 110 to 230 KB through Caddy.
 - **WebSocket support**: load balancers and reverse proxies must support WebSocket upgrades. Most do by default, but verify connection upgrade headers are forwarded.
 - **Sticky sessions**: not required. A single relay process receives every connection. Several relays behind one load balancer need a shared NATS server to act as one relay; see [Running a Cluster](cluster.md).
 

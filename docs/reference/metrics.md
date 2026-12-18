@@ -14,7 +14,7 @@ Histograms are exported with buckets (`_bucket`, `_sum`, `_count`), so the serie
 
 | Name | Type | Labels | Meaning |
 |---|---|---|---|
-| `clasp_ws_handshakes_total` | counter | `outcome` | WebSocket connections by how the handshake ended: `upgraded`, `timeout`, `failed`, `http_probe` (a health check answered with 200), `empty` (a TCP probe that sent nothing). |
+| `clasp_ws_handshakes_total` | counter | `outcome` | WebSocket connections by how the handshake ended: `upgraded`, `timeout`, `failed`, `tls_failed` (with `--ws-tls`: the TLS handshake failed), `http_probe` (a health check answered with 200), `empty` (a TCP probe that sent nothing). |
 | `clasp_ws_handshake_seconds` | histogram | | From TCP accept to a finished WebSocket upgrade. |
 | `clasp_ws_handshakes_pending` | gauge | | Handshakes in progress. At the `max_pending_handshakes` cap, new connections wait in the listen backlog. |
 | `clasp_sessions_active` | gauge | | Sessions (after HELLO). |

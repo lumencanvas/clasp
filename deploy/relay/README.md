@@ -118,8 +118,9 @@ Protocols:
       --mqtt-namespace <NS>    MQTT namespace prefix [default: /mqtt]
       --osc-port <PORT>        Enable OSC server (requires --features osc-server)
       --osc-namespace <NS>     OSC namespace prefix [default: /osc]
-      --cert <PATH>            TLS certificate file (PEM), for QUIC and MQTT
-      --key <PATH>             TLS private key file (PEM), for QUIC and MQTT
+      --cert <PATH>            TLS certificate file (PEM), for QUIC, MQTT and --ws-tls
+      --key <PATH>             TLS private key file (PEM), for QUIC, MQTT and --ws-tls
+      --ws-tls                 Serve WebSocket over TLS (wss://) with --cert and --key
       --allow-plaintext-mqtt   Serve MQTT without TLS on an authenticated relay
       --allow-unauthenticated-osc  Serve OSC on an authenticated relay
 

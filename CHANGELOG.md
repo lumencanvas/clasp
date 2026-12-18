@@ -71,6 +71,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Python `max_reconnect_attempts`.
 - Rust `Value` converts from `serde_json::Value`, `Vec<T>` and `HashMap<String, T>`.
 - `clasp-bench`, a load generator for routers and clusters.
+- `--ws-tls`: the relay serves WebSocket over TLS (`wss://`) with `--cert` and `--key` (rustls, aws-lc-rs, session tickets), reloads a renewed certificate without a restart, and still answers a plain HTTP probe. About 9 KB per idle connection, against 110 to 230 KB through Caddy. `WebSocketServer::with_tls` and `Router::serve_websocket_tls` behind the `websocket-tls` feature of `clasp-transport` and `clasp-router`.
 - `--rate-limit` and `--rate-burst` (token bucket, open mode too); `--max-params`, `--max-state-bytes`; `--journal-max-entries` with automatic compaction; `--max-sessions` on `clasp-router`.
 - `--rules` reads the documented file format.
 - `clasp pub` and `clasp sub`; `clasp token entity mint --audience`.

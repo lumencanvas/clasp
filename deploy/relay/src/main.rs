@@ -45,7 +45,8 @@ async fn main() -> Result<()> {
     let filter = if cli.verbose {
         EnvFilter::new("debug,clasp=trace")
     } else {
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))
+        let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+        clasp_relay::logging::quiet_dependencies(filter)
     };
     let filter_text = filter.to_string();
 

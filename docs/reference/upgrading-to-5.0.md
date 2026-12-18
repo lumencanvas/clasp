@@ -297,6 +297,8 @@ Running several relay pods on a NATS bus (`--nats-url`) is new in 5.0; 4.5 had n
 
 **Need do nothing:** lockfiles are committed and builds use `--locked`; images, actions and releases are pinned and signed.
 
+**Can use:** `--ws-tls` serves `wss://` from the relay itself with `--cert` and `--key`, no reverse proxy in front. A renewed certificate is picked up within a minute without a restart, and a plain HTTP probe on the port still gets 200. Per idle connection it costs about 9 KB of memory, against 110 to 230 KB through Caddy, so a relay behind Caddy that runs out of memory before CPU holds far more clients this way. Caddy and load balancers keep working as before.
+
 ## Chat reference app
 
 If you run the chat app (`apps/chat` with `deploy/relay/config/chat.json`):

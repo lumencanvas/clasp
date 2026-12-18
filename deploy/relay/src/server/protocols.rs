@@ -21,11 +21,22 @@ pub(super) fn multi_protocol_config(
     #[cfg(feature = "websocket")]
     let websocket_addr = if !config.no_websocket {
         let addr = format!("{}:{}", config.host, config.ws_port);
-        tracing::info!("WebSocket: ws://{}", addr);
+        let scheme = if config.ws_tls { "wss" } else { "ws" };
+        tracing::info!("WebSocket: {}://{}", scheme, addr);
         protocols.push("WebSocket");
         Some(addr)
     } else {
         None
+    };
+    #[cfg(feature = "websocket")]
+    let websocket_tls = match (config.ws_tls, config.no_websocket) {
+        (true, true) => anyhow::bail!("--ws-tls with --no-websocket: nothing to serve over TLS"),
+        (true, false) => {
+            let (tls, files) = super::ws_tls::server_config(config)?;
+            super::ws_tls::spawn_reload(files);
+            Some(tls)
+        }
+        (false, _) => None,
     };
 
     #[cfg(feature = "quic")]
@@ -99,6 +110,8 @@ pub(super) fn multi_protocol_config(
     let multi_config = MultiProtocolConfig {
         #[cfg(feature = "websocket")]
         websocket_addr,
+        #[cfg(feature = "websocket")]
+        websocket_tls,
         #[cfg(feature = "quic")]
         quic: quic_config,
         #[cfg(feature = "mqtt-server")]

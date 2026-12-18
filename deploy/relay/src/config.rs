@@ -69,6 +69,8 @@ pub struct RelayConfig {
     pub quic_port: Option<u16>,
     pub cert: Option<PathBuf>,
     pub key: Option<PathBuf>,
+    /// Serve WebSocket over TLS with `cert` and `key`.
+    pub ws_tls: bool,
 
     // -- MQTT --
     pub mqtt_port: Option<u16>,
@@ -210,6 +212,7 @@ impl Default for RelayConfig {
             quic_port: None,
             cert: None,
             key: None,
+            ws_tls: false,
             mqtt_port: None,
             mqtt_namespace: "/mqtt".into(),
             osc_port: None,
@@ -305,6 +308,7 @@ impl TryFrom<Cli> for RelayConfig {
             quic_port: cli.quic_port,
             cert: cli.cert,
             key: cli.key,
+            ws_tls: cli.ws_tls,
             mqtt_port: cli.mqtt_port,
             mqtt_namespace: cli.mqtt_namespace,
             osc_port: cli.osc_port,
