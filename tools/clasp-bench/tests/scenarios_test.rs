@@ -136,7 +136,9 @@ async fn an_unreachable_router_is_counted_as_failures() {
         .port();
     let mut s = scenario(&format!("ws://127.0.0.1:{port}"), Kind::Idle, 5);
     s.duration_secs = 0.1;
-    s.connect_timeout_secs = 1.0;
+    // Windows retries a refused SYN for about 2 s before reporting it, so a
+    // 1 s timeout would count these as timeouts there.
+    s.connect_timeout_secs = if cfg!(windows) { 5.0 } else { 1.0 };
     let r = run::run(s).await.unwrap();
     assert_eq!(r.connects.ok, 0);
     assert_eq!(r.connects.failed, 5);
