@@ -53,6 +53,12 @@ const MESSAGES = `${BASE}/messages`
 
 const settle = () => new Promise((r) => setTimeout(r, 80))
 
+// Wait for a key exchange to land: a fixed sleep was flaky under load.
+async function until(condition, ms = 3000) {
+  const end = Date.now() + ms
+  while (!condition() && Date.now() < end) await new Promise((r) => setTimeout(r, 10))
+}
+
 function peerClient() {
   return { connected: true, set: publish, emit: publish, subscribe }
 }
@@ -86,7 +92,7 @@ describe('useCrypto (wire v2)', () => {
 
     const bob = await peer('bob')
     await bob.requestGroupKey()
-    await settle()
+    await until(() => bob.encrypted)
     expect(bob.encrypted).toBe(true)
 
     const envelope = await encrypt(ROOM, MESSAGES, { text: 'hi bob', fromId: 's1' })
@@ -101,7 +107,7 @@ describe('useCrypto (wire v2)', () => {
     const { loadRoomKey, requestRoomKey, hasKey, decrypt, keyedRooms } = useCrypto()
     expect(await loadRoomKey(ROOM)).toBe(false)
     await requestRoomKey(ROOM)
-    await settle()
+    await until(() => hasKey(ROOM) && keyedRooms.value.has(ROOM))
     expect(hasKey(ROOM)).toBe(true)
     expect(keyedRooms.value.has(ROOM)).toBe(true)
 

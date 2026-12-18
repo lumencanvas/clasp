@@ -162,8 +162,15 @@ async function verifyMessage(payload) {
       timestamp: payload.timestamp,
     })
 
-    const valid = await verifySignature(peerKey, canonical, payload.signature)
-    return valid ? 'verified' : 'failed'
+    if (await verifySignature(peerKey, canonical, payload.signature)) return 'verified'
+
+    // A peer makes a new key each session (the private key is not
+    // extractable), so after they reload the cached key is stale: fetch
+    // their current one once and try again.
+    peerSigningKeys.delete(senderId)
+    const freshKey = await getPeerSigningKey(senderId)
+    if (!freshKey || freshKey === peerKey) return 'failed'
+    return (await verifySignature(freshKey, canonical, payload.signature)) ? 'verified' : 'failed'
   } catch (e) {
     console.warn('[signing] Verification error:', e)
     return 'unknown'
