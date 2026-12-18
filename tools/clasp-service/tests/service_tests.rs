@@ -505,8 +505,16 @@ async fn test_http_server_startup() {
 #[tokio::test]
 async fn test_multiple_bridges() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
-    let port1 = find_available_port().await;
-    let port2 = find_available_port().await;
+    // Both listeners are held while the ports are read: one after the other,
+    // the second could be handed the port the first just freed.
+    let (port1, port2) = {
+        let a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        (
+            a.local_addr().unwrap().port(),
+            b.local_addr().unwrap().port(),
+        )
+    };
 
     // Create two WebSocket servers
     let req1 = format!(
