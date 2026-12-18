@@ -85,6 +85,9 @@ async fn a_connection_carries_one_request() {
 /// the connection: the server gives up on the write. The answer (about
 /// 7 MB) is larger than Linux lets the kernel buffer for one connection
 /// (send buffers grow to 4 MB), so the write cannot finish on its own.
+/// Not on Windows: its loopback buffered all 7 MB on CI, so a reader that
+/// never reads cannot stall the write there.
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_client_that_never_reads_its_answer_is_dropped() {
     use clasp_discovery::rendezvous::{DeviceRegistration, RendezvousClient};
