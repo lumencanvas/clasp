@@ -63,6 +63,7 @@ mod leases;
 mod scan_warnings;
 pub(crate) mod strict;
 mod sweep;
+mod write_warnings;
 
 pub(crate) use sweep::DEFAULT_CACHE_KEEP;
 
@@ -98,6 +99,8 @@ pub(crate) struct ParamStore {
     scans: tokio::sync::Semaphore,
     /// Scans that missed a bucket, logged a line per window.
     scan_warnings: parking_lot::Mutex<scan_warnings::ScanWarnings>,
+    /// Failed write-backs, logged a line per window.
+    write_warnings: parking_lot::Mutex<write_warnings::WriteWarnings>,
     /// The subjects this pod holds, for the sweep. Weak: the bus interest
     /// holds this store.
     interest: std::sync::Weak<crate::bus_interest::BusInterest>,
@@ -205,6 +208,7 @@ impl ParamStore {
             fetches: Default::default(),
             scans: tokio::sync::Semaphore::new(MAX_CONCURRENT_SCANS),
             scan_warnings: Default::default(),
+            write_warnings: Default::default(),
             interest,
             keep,
         }
@@ -290,13 +294,17 @@ impl ParamStore {
                 }
             })
             .await;
-        // One line a flush, not one per param: when NATS is unreachable
-        // every queued param fails at once, thousands a second.
+        // Not one line per param: when NATS is unreachable every queued
+        // param fails at once, thousands a second. And not one per flush
+        // either, 20 a second: the first, then one per window.
         if let (count @ 1.., Some(first)) = failed.into_inner() {
-            warn!(
-                "Param write-back failed for {} param(s), queued again (first: {})",
-                count, first
-            );
+            let line = self
+                .write_warnings
+                .lock()
+                .record(count, first, std::time::Instant::now());
+            if let Some(line) = line {
+                warn!("{}", line);
+            }
         }
     }
 
@@ -413,8 +421,10 @@ impl ParamStore {
                     _ = shutdown.changed() => break,
                     _ = tick.tick() => {
                         self.flush().await;
-                        let due = self.scan_warnings.lock().due(std::time::Instant::now());
-                        if let Some(line) = due {
+                        let now = std::time::Instant::now();
+                        let scans = self.scan_warnings.lock().due(now);
+                        let writes = self.write_warnings.lock().due(now);
+                        for line in scans.into_iter().chain(writes) {
                             warn!("{}", line);
                         }
                         ticks += 1;
