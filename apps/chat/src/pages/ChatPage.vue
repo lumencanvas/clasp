@@ -309,6 +309,12 @@ async function handleImportFile(e) {
 let unsubDMInbox = null
 
 onMounted(() => {
+  // After a full reload the socket is down and the watch above is already
+  // sending us to the welcome screen with ?join kept. Running the invite join
+  // now would fail to read the room and replace that route with a bare /chat,
+  // losing the invite.
+  if (!connected.value) return
+
   announceProfile()
   requestPermission()
   initFriends()
