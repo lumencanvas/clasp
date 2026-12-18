@@ -67,6 +67,11 @@ pub struct MultiProtocolConfig {
     #[cfg(feature = "websocket-tls")]
     pub websocket_tls: Option<std::sync::Arc<clasp_transport::rustls::ServerConfig>>,
 
+    /// WebSocket settings (queue bounds, timeouts) for the WebSocket
+    /// listener, plain or TLS. `None` keeps `WebSocketConfig::default()`.
+    #[cfg(feature = "websocket")]
+    pub websocket_config: Option<clasp_transport::WebSocketConfig>,
+
     /// QUIC configuration
     #[cfg(feature = "quic")]
     pub quic: Option<QuicServerConfig>,

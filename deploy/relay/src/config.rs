@@ -82,6 +82,7 @@ pub struct RelayConfig {
 
     // -- Sessions --
     pub max_sessions: usize,
+    pub max_queued_bytes: usize,
     pub max_subscriptions: usize,
     pub session_timeout: u64,
 
@@ -218,6 +219,7 @@ impl Default for RelayConfig {
             osc_port: None,
             osc_namespace: "/osc".into(),
             max_sessions: 1000,
+            max_queued_bytes: 1024 * 1024,
             max_subscriptions: 1000,
             session_timeout: 300,
             no_ttl: false,
@@ -314,6 +316,7 @@ impl TryFrom<Cli> for RelayConfig {
             osc_port: cli.osc_port,
             osc_namespace: cli.osc_namespace,
             max_sessions: cli.max_sessions,
+            max_queued_bytes: cli.max_queued_bytes,
             max_subscriptions: cli.max_subscriptions,
             session_timeout: cli.session_timeout,
             no_ttl: cli.no_ttl,

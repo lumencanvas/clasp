@@ -9,6 +9,27 @@ use clasp_router::{MultiProtocolConfig, Router};
 
 use crate::config::{redact_url, RelayConfig};
 
+/// Smallest `--max-queued-bytes`: below it one large snapshot chunk would
+/// not fit.
+#[cfg(feature = "websocket")]
+const MIN_QUEUED_BYTES: usize = 64 * 1024;
+
+/// WebSocket settings for `--max-queued-bytes`. The bound on everything
+/// queued (reliable messages included) stays at least the default and is
+/// never below the droppable one.
+#[cfg(feature = "websocket")]
+pub(super) fn websocket_config(max_queued_bytes: usize) -> Result<clasp_router::WebSocketConfig> {
+    if max_queued_bytes < MIN_QUEUED_BYTES {
+        anyhow::bail!("--max-queued-bytes must be at least {MIN_QUEUED_BYTES}");
+    }
+    let defaults = clasp_router::WebSocketConfig::default();
+    Ok(clasp_router::WebSocketConfig {
+        max_queued_bytes,
+        max_reliable_bytes: defaults.max_reliable_bytes.max(max_queued_bytes),
+        ..defaults
+    })
+}
+
 /// The listeners `config` turns on, and their names for the banner. Fails
 /// if none is on.
 pub(super) fn multi_protocol_config(
@@ -38,6 +59,9 @@ pub(super) fn multi_protocol_config(
         }
         (false, _) => None,
     };
+
+    #[cfg(feature = "websocket")]
+    let websocket_config = Some(websocket_config(config.max_queued_bytes)?);
 
     #[cfg(feature = "quic")]
     let quic_config = match config.quic_port {
@@ -112,6 +136,8 @@ pub(super) fn multi_protocol_config(
         websocket_addr,
         #[cfg(feature = "websocket")]
         websocket_tls,
+        #[cfg(feature = "websocket")]
+        websocket_config,
         #[cfg(feature = "quic")]
         quic: quic_config,
         #[cfg(feature = "mqtt-server")]
@@ -206,3 +232,7 @@ pub(super) fn log_banner(config: &RelayConfig, router: &Router, protocols: &[&st
     }
     tracing::info!("────────────────────────────────────────────────────────────────");
 }
+
+#[cfg(all(test, feature = "websocket"))]
+#[path = "protocols_tests.rs"]
+mod tests;

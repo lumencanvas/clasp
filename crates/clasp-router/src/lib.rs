@@ -127,6 +127,9 @@ pub use clasp_state_defra::DefraStateConfig;
 /// `Router::serve_websocket_tls` take a `ServerConfig` from.
 #[cfg(feature = "websocket-tls")]
 pub use clasp_transport::rustls;
+/// The settings `MultiProtocolConfig::websocket_config` takes.
+#[cfg(feature = "websocket")]
+pub use clasp_transport::WebSocketConfig;
 pub use delivery::{Deliverer, WelcomeSnapshot};
 pub use error::{Result, RouterError};
 pub use event_log::{EventLog, ReplayConfig};

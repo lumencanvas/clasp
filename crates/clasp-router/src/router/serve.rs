@@ -113,7 +113,19 @@ impl Router {
     /// Default port: 7330
     #[cfg(feature = "websocket")]
     pub async fn serve_websocket(&self, addr: &str) -> Result<()> {
-        let server = WebSocketServer::bind(addr).await?;
+        self.serve_websocket_with(addr, clasp_transport::WebSocketConfig::default())
+            .await
+    }
+
+    /// Start the router on WebSocket with `config` (queue bounds, timeouts,
+    /// frame limits).
+    #[cfg(feature = "websocket")]
+    pub async fn serve_websocket_with(
+        &self,
+        addr: &str,
+        config: clasp_transport::WebSocketConfig,
+    ) -> Result<()> {
+        let server = WebSocketServer::bind(addr).await?.with_config(config);
         info!("WebSocket server listening on {}", addr);
         self.serve_on(server).await
     }
@@ -127,7 +139,22 @@ impl Router {
         addr: &str,
         tls: std::sync::Arc<clasp_transport::rustls::ServerConfig>,
     ) -> Result<()> {
-        let server = WebSocketServer::bind(addr).await?.with_tls(tls);
+        self.serve_websocket_tls_with(addr, tls, clasp_transport::WebSocketConfig::default())
+            .await
+    }
+
+    /// [`Self::serve_websocket_tls`] with WebSocket settings.
+    #[cfg(feature = "websocket-tls")]
+    pub async fn serve_websocket_tls_with(
+        &self,
+        addr: &str,
+        tls: std::sync::Arc<clasp_transport::rustls::ServerConfig>,
+        config: clasp_transport::WebSocketConfig,
+    ) -> Result<()> {
+        let server = WebSocketServer::bind(addr)
+            .await?
+            .with_config(config)
+            .with_tls(tls);
         info!("WebSocket server listening on {} (TLS)", addr);
         self.serve_on(server).await
     }
@@ -272,20 +299,21 @@ impl Router {
             protocol_names.push("WebSocket");
             let router = self.clone_internal();
             let addr = addr.clone();
+            let ws = config.websocket_config.clone().unwrap_or_default();
             #[cfg(feature = "websocket-tls")]
             if let Some(tls) = config.websocket_tls.clone() {
                 handles.push(tokio::spawn(async move {
-                    router.serve_websocket_tls(&addr, tls).await
+                    router.serve_websocket_tls_with(&addr, tls, ws).await
                 }));
             } else {
-                handles.push(tokio::spawn(
-                    async move { router.serve_websocket(&addr).await },
-                ));
+                handles.push(tokio::spawn(async move {
+                    router.serve_websocket_with(&addr, ws).await
+                }));
             }
             #[cfg(not(feature = "websocket-tls"))]
-            handles.push(tokio::spawn(
-                async move { router.serve_websocket(&addr).await },
-            ));
+            handles.push(tokio::spawn(async move {
+                router.serve_websocket_with(&addr, ws).await
+            }));
         }
 
         // QUIC server

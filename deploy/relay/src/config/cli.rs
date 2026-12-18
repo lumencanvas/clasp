@@ -73,6 +73,15 @@ pub struct Cli {
     #[arg(long, default_value = "1000")]
     pub max_sessions: usize,
 
+    /// Bytes of droppable messages (params, events, streams) queued for one
+    /// WebSocket client before its drop policy applies. A client reading
+    /// slower than it is sent loses best-effort messages past this and is
+    /// told so with ERROR 503. Raise it for a few heavy subscribers (a
+    /// collector of many publishers); memory per slow client grows with it.
+    /// At least 65536.
+    #[arg(long, default_value = "1048576")]
+    pub max_queued_bytes: usize,
+
     /// Maximum subscriptions per client (0 = unlimited). Past it, SUBSCRIBE
     /// is answered with ERROR 429.
     #[arg(long, default_value = "1000")]
