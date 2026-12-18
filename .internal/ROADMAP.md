@@ -344,8 +344,8 @@ Also:
 
 - Pre-existing, found 2026-12-18: `cargo check --no-default-features` in `deploy/relay` fails (missing `websocket_addr` in `MultiProtocolConfig`): the relay takes `clasp-router` with its default features, which include `websocket`, so the field exists when the relay's own `websocket` feature is off. Either take clasp-router with `default-features = false` and forward the features, or drop the claim that the relay builds without WebSocket. Not CI-gated.
 - Open (E10 follow-up): the marketplace image still puts Caddy in front of the relay. With `--ws-tls` it could run certbot (or acme.sh) and the relay alone, about 100 KB less per connection. Changes the shipped setup scripts and the image, so it waits for a release decision.
-- The workspace says `rust-version = "1.75"`, but the code needs 1.82 (`Option::is_none_or` in clasp-router and clasp-rules) and the relay 1.88. Raise it (or drop it) in the release.
+- DONE (checked 2026-12-18: workspace and relay say 1.89): the workspace said `rust-version = "1.75"`, but the code needs 1.82 (`Option::is_none_or` in clasp-router and clasp-rules) and the relay 1.88. Raise it (or drop it) in the release.
 - DONE: live delivery and the snapshot disagreed on a trailing `**`; see the release note. DONE: glob-match 0.2 replaced as the whole-pattern matcher by `clasp_core::address::glob_match`, a segment matcher that follows the router; see the release note.
-- Pre-existing, not CI-gated: `cargo clippy -p clasp-router --features quic -- -D warnings` fails (unused `QuicConfig` import, a redundant closure in `serve_quic`).
+- DONE (checked 2026-12-18, clean): `cargo clippy -p clasp-router --features quic -- -D warnings` failed (unused `QuicConfig` import, a redundant closure in `serve_quic`).
 - DONE ee05475: the repo-root `Dockerfile` builds the relay (default target, carries the cluster crates) and the `clasp` CLI (`--target cli`) from the checkout. Publishing a `clasp-cli` image, the name the SDK's `BridgeCommand.toDockerCompose()` defaults to, is part of the release.
 - DO marketplace deploy button uses a private snapshot ID.
