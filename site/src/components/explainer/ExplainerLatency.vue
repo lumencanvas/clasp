@@ -1,13 +1,16 @@
 <script setup>
 import { ref } from 'vue'
 import { useScrollAnimation } from '../../composables/useScrollAnimation.js'
+import { serverStats, versus, resultsLink } from '../../lib/benchmarks.js'
 
 const sectionRef = ref(null)
 useScrollAnimation(sectionRef)
 
-const activeTab = ref('latency')
+const activeTab = ref('servers')
 
 const tabs = [
+  { id: 'servers', label: 'On a $6 Server' },
+  { id: 'versus', label: 'Versus Others' },
   { id: 'latency', label: 'Latency' },
   { id: 'throughput', label: 'Throughput' },
   { id: 'bandwidth', label: 'Bandwidth' },
@@ -60,7 +63,7 @@ const comparison = {
     <div class="explainer-inner">
       <h2 class="fade-in">Performance</h2>
       <p class="subtitle fade-in">
-        Measured with the clasp-e2e test suite. All numbers from real benchmarks, not estimates.
+        Measured on DigitalOcean droplets with the bench rig in the repository, and on one machine with the clasp-e2e suite. Every number is from a run you can repeat, not an estimate.
       </p>
 
       <div class="perf-tabs fade-in">
@@ -73,6 +76,31 @@ const comparison = {
         >
           {{ tab.label }}
         </button>
+      </div>
+
+      <!-- Servers tab -->
+      <div v-show="activeTab === 'servers'" class="tab-content">
+        <div class="stat-grid">
+          <div v-for="stat in serverStats" :key="stat.label" class="stat-card stagger">
+            <div class="stat-value">{{ stat.value }}</div>
+            <div class="stat-label">{{ stat.label }}</div>
+            <div class="stat-detail">{{ stat.detail }}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Versus tab -->
+      <div v-show="activeTab === 'versus'" class="tab-content">
+        <p class="tab-intro">The same load against each server on one 2 vCPU, 4 GB droplet, each with its defaults. Share of messages delivered and p99 latency. CLASP was the only one to deliver everything; Mosquitto needs far less memory per client.</p>
+        <div class="compare-table">
+          <div class="table-header four-col">
+            <div v-for="h in versus.headers" :key="h" class="th">{{ h }}</div>
+          </div>
+          <div v-for="row in versus.rows" :key="row.server" class="table-row four-col stagger">
+            <div class="td label-cell">{{ row.server }}</div>
+            <div v-for="(val, i) in row.values" :key="i" class="td mono-cell" :class="{ accent: row.best }">{{ val }}</div>
+          </div>
+        </div>
       </div>
 
       <!-- Latency tab -->
@@ -149,7 +177,7 @@ const comparison = {
       </div>
 
       <p class="caveat fade-in">
-        Measured on localhost, M-series Mac, n=10,000 samples. Real-world network latency adds to these numbers.<br>
+        Servers: DigitalOcean droplets, <a :href="resultsLink" target="_blank" rel="noopener">results and method</a>. Latency, throughput and bandwidth tabs: localhost, M-series Mac, n=10,000 samples; real networks add to them.<br>
         <code class="bench-cmd">cargo run --release -p clasp-e2e --bin latency_benchmarks</code>
       </p>
     </div>

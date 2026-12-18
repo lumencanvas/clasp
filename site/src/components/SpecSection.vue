@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import CodeBlock from './CodeBlock.vue'
+import { versus } from '../lib/benchmarks.js'
 
 const activeSection = ref('quickstart')
 
@@ -505,7 +506,8 @@ const signalTypes = [
   { name: 'Timeline', qos: 'Commit', persist: 'Yes', desc: 'Automation lanes. Time-indexed keyframes for playback.' }
 ]
 
-// Benchmark data (from clasp-e2e test suite - real measured data)
+// Benchmark data: codec and gestures from the clasp-e2e suite; servers from
+// tools/clasp-bench (lib/benchmarks.js)
 const benchmarks = {
   encoding: [
     { proto: 'MQTT', rate: '11.4M', winner: true },
@@ -531,14 +533,6 @@ const benchmarks = {
     { feature: 'Multi-protocol bridging', clasp: true, osc: false, mqtt: false },
     { feature: 'Clock sync', clasp: true, osc: true, mqtt: false },
     { feature: 'Wildcard subscriptions', clasp: true, osc: false, mqtt: true }
-  ],
-  // End-to-end latency (real measured, n=10000)
-  latency: [
-    { name: 'SET (fire-and-forget)', p50: '35', p99: '125' },
-    { name: 'Single-hop (pub→router→sub)', p50: '48', p99: '198' },
-    { name: 'Fanout to 10 subscribers', p50: '0.4ms', p99: '1.2ms' },
-    { name: 'Fanout to 100 subscribers', p50: '3.6ms', p99: '7.2ms' },
-    { name: 'Wildcard pattern match', p50: '58', p99: '245' }
   ],
   // Gesture coalescing (bandwidth reduction)
   gestures: [
@@ -1000,20 +994,15 @@ const benchmarks = {
               </div>
             </div>
 
-            <p style="margin-top: 1.5rem;"><b>End-to-End Latency (real measured, n=10,000):</b></p>
+            <p style="margin-top: 1.5rem;"><b>Against other servers (one 2 vCPU droplet, same load, delivered and p99):</b></p>
 
             <div class="feature-table">
               <div class="feature-row header">
-                <span>Operation</span>
-                <span>p50</span>
-                <span>p99</span>
-                <span></span>
+                <span v-for="h in versus.headers" :key="h">{{ h }}</span>
               </div>
-              <div class="feature-row" v-for="l in benchmarks.latency" :key="l.name">
-                <span>{{ l.name }}</span>
-                <span class="yes">{{ l.p50 }}{{ l.p50.includes('ms') ? '' : 'µs' }}</span>
-                <span>{{ l.p99 }}{{ l.p99.includes('ms') ? '' : 'µs' }}</span>
-                <span></span>
+              <div class="feature-row" v-for="r in versus.rows" :key="r.server">
+                <span>{{ r.server }}</span>
+                <span v-for="(v, i) in r.values" :key="i" :class="{ yes: r.best }">{{ v }}</span>
               </div>
             </div>
 
@@ -1067,11 +1056,11 @@ const benchmarks = {
             </div>
 
             <p class="bench-note">
-              <b>Bottom line:</b> CLASP achieves sub-millisecond latency for single-hop delivery with 80-98% bandwidth reduction from gesture coalescing. Discovery handles 5,000+ devices/second.
+              <b>Bottom line:</b> one relay on a $6 droplet holds 25,000 clients and delivers 49,000 room messages a second at p99 38 ms; at 245,000 deliveries a second on 2 vCPUs it was the only server tested to deliver everything. Gesture coalescing cuts 80 to 98% of high-rate input. <a :href="versus.link" target="_blank" rel="noopener">Results</a>
             </p>
 
             <p class="bench-run">
-              Run benchmarks yourself: <code>cargo run --release -p clasp-e2e --bin latency_benchmarks</code>
+              Run them yourself: <code>tools/clasp-bench/rig/stage-v2.sh</code> on droplets, or <code>cargo run --release -p clasp-e2e --bin latency_benchmarks</code> on one machine
             </p>
           </div>
         </section>
