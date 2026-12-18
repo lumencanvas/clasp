@@ -205,24 +205,16 @@ export function useAdmin(roomId) {
   }
 
   /**
-   * Kick a user from the room (clear their presence).
+   * Kick a user: record the kick, which their app honors by leaving the
+   * room (kickWatch.js); everyone then sees them leave. Only the creator or
+   * an admin may write it (chat.json). They may join again; a ban keeps
+   * them out.
    */
   function kickUser(targetUserId) {
     if (!connected.value || !roomId.value || !isAdmin.value) return
-    const rid = roomId.value
-
-    // Clear their presence
-    set(`${ADDR.ROOM}/${rid}/presence/${targetUserId}`, null)
-
-    // Emit kick notice
-    claspEmit(`${ADDR.ROOM}/${rid}/messages`, {
-      type: 'text',
-      fromId: userId.value,
-      from: 'System',
-      msgId: `kick-${Date.now()}`,
-      text: `User was kicked from the room.`,
+    set(`${ADDR.ROOM}/${roomId.value}/kicks/${targetUserId}`, {
+      by: userId.value,
       timestamp: Date.now(),
-      avatarColor: '#6b7280',
     })
   }
 
@@ -239,11 +231,12 @@ export function useAdmin(roomId) {
       name: targetName || 'Unknown',
     }
 
+    // Kick first: once the ban is set the relay hides the room, the kick
+    // record included, from them.
+    kickUser(targetUserId)
+
     // Set ban record
     set(`${ADDR.ROOM}/${rid}/bans/${targetUserId}`, banRecord)
-
-    // Also kick them
-    kickUser(targetUserId)
 
     bannedUsers.value.set(targetUserId, { id: targetUserId, ...banRecord })
     bannedUsers.value = new Map(bannedUsers.value)

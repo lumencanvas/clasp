@@ -72,10 +72,15 @@ describe('useAdmin', () => {
     expect(isAdmin.value).toBe(false)
   })
 
-  it('kickUser calls set to clear presence', () => {
+  it('kickUser records a kick and does not touch their presence', () => {
     const { kickUser } = useAdmin(roomId)
     kickUser('user-2')
-    expect(mockSet).toHaveBeenCalledWith('/chat/room/room-1/presence/user-2', null)
+    expect(mockSet).toHaveBeenCalledWith(
+      '/chat/room/room-1/kicks/user-2',
+      expect.objectContaining({ by: 'user-1' })
+    )
+    expect(mockSet).not.toHaveBeenCalledWith('/chat/room/room-1/presence/user-2', null)
+    expect(mockEmit).not.toHaveBeenCalled()
   })
 
   it('banUser sets ban record and kicks', () => {
@@ -87,8 +92,10 @@ describe('useAdmin', () => {
       '/chat/room/room-1/bans/user-2',
       expect.objectContaining({ bannedBy: 'user-1' })
     )
-    // Should also clear presence (kick)
-    expect(mockSet).toHaveBeenCalledWith('/chat/room/room-1/presence/user-2', null)
+    // The kick goes first, while the room is still visible to them
+    const paths = mockSet.mock.calls.map(c => c[0])
+    expect(paths.indexOf('/chat/room/room-1/kicks/user-2'))
+      .toBeLessThan(paths.indexOf('/chat/room/room-1/bans/user-2'))
   })
 
   it('subscribeBans returns unsubscribe function', () => {

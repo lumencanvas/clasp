@@ -19,6 +19,7 @@
     "write:/chat/room/*/_e2e/keyex/*",
     "write:/chat/room/*/admin/*",
     "write:/chat/room/*/bans/*",
+    "write:/chat/room/*/kicks/*",
     "write:/chat/room/*/meta",
     "write:/chat/registry/rooms/*",
     "write:/chat/registry/ns/**",
@@ -40,6 +41,14 @@
     {
       "path": "/chat/room/{roomId}/bans/{targetId}",
       "mode": "any",
+      "pre_checks": [
+        {
+          "type": "segment_not_state_field",
+          "segment": "targetId",
+          "lookup": "/chat/room/{roomId}/meta",
+          "field": "creatorId"
+        }
+      ],
       "checks": [
         {
           "type": "state_field_equals_session",
@@ -64,6 +73,39 @@
         {
           "type": "value_field_equals_session",
           "field": "creatorId"
+        }
+      ]
+    },
+    {
+      "path": "/chat/room/{roomId}/kicks/{targetId}",
+      "mode": "any",
+      "pre_checks": [
+        {
+          "type": "segment_not_state_field",
+          "segment": "targetId",
+          "lookup": "/chat/room/{roomId}/meta",
+          "field": "creatorId"
+        }
+      ],
+      "checks": [
+        {
+          "type": "state_field_equals_session",
+          "lookup": "/chat/room/{roomId}/meta",
+          "field": "creatorId"
+        },
+        {
+          "type": "state_not_null",
+          "lookup": "/chat/room/{roomId}/admin/{session}"
+        }
+      ]
+    },
+    {
+      "path": "/chat/room/{roomId}/**",
+      "allow_null_write": true,
+      "checks": [
+        {
+          "type": "state_null",
+          "lookup": "/chat/room/{roomId}/bans/{session}"
         }
       ]
     },
@@ -178,7 +220,8 @@
     {
       "path": "/chat/room/{roomId}/**",
       "visible": "require_state_not_null",
-      "lookup": "/chat/room/{roomId}/presence/{session}"
+      "lookup": "/chat/room/{roomId}/presence/{session}",
+      "unless_set": "/chat/room/{roomId}/bans/{session}"
     },
     {
       "visible": true

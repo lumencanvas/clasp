@@ -8,6 +8,7 @@ import { executeCommand, initBuiltinPlugins, getRegisteredCommands } from '../li
 import { useStorage } from './useStorage.js'
 import { useCrypto } from './useCrypto.js'
 import { useSigning } from './useSigning.js'
+import { watchKick } from './kickWatch.js'
 
 /**
  * Per-room chat composable
@@ -19,7 +20,7 @@ export function useChat(roomId, isActive) {
   const { userId, displayName, avatarColor } = useIdentity()
   const { incrementUnread, notifyMessage } = useNotifications()
   const { loadCachedMessages, persistMessage } = useStorage()
-  const { rooms, updateRoomData } = useRooms()
+  const { rooms, updateRoomData, leaveRoom } = useRooms()
   const { encrypt, decrypt, isEnvelope, isEncrypted, hasKey, markEncrypted, loadRoomKey, requestRoomKey, subscribeKeyExchange, keyedRooms } = useCrypto()
   const { initSigning, signMessage, verifyMessage } = useSigning()
 
@@ -41,6 +42,7 @@ export function useChat(roomId, isActive) {
   let unsubPresence = null
   let unsubTyping = null
   let unsubCrypto = null
+  let unsubKick = null
   let presenceInterval = null
   let typingTimeout = null
   let pruneInterval = null
@@ -155,6 +157,18 @@ export function useChat(roomId, isActive) {
     // Subscribe to messages (EMIT)
     unsubMessages = subscribe(`${ADDR.ROOM}/${rid}/messages`, handleIncomingMessage)
 
+    // Leave when the creator or an admin kicks us (see kickWatch.js)
+    unsubKick = watchKick({
+      subscribe,
+      roomAddress: `${ADDR.ROOM}/${rid}`,
+      userId: userId.value,
+      joinedAt: Date.now(),
+      onKicked: () => {
+        leaveChat()
+        leaveRoom(rid)
+      },
+    })
+
     // Subscribe to presence (SET with wildcard)
     unsubPresence = subscribe(`${ADDR.ROOM}/${rid}/presence/*`, (data, address) => {
       const uid = address.split('/').pop()
@@ -259,6 +273,7 @@ export function useChat(roomId, isActive) {
     if (unsubPresence) { unsubPresence(); unsubPresence = null }
     if (unsubTyping) { unsubTyping(); unsubTyping = null }
     if (unsubCrypto) { unsubCrypto(); unsubCrypto = null }
+    if (unsubKick) { unsubKick(); unsubKick = null }
     if (presenceInterval) { clearInterval(presenceInterval); presenceInterval = null }
     if (pruneInterval) { clearInterval(pruneInterval); pruneInterval = null }
     if (typingTimeout) { clearTimeout(typingTimeout); typingTimeout = null }

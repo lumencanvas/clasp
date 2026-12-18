@@ -22,8 +22,8 @@ journal queries) has no UI and is used with `curl`; see
 | | Password | Stores a salt and a check value in the room meta (never the password); joiners must type it | Creator |
 | Namespace | Assign to | Files the room under a channel group the user has pinned | Creator or an admin |
 | Member management | Promote / Demote | Writes or clears `/chat/room/{id}/admin/{userId}` | Creator only, enforced by the relay |
-| | Kick | Clears the member's presence and posts a notice | Creator or an admin (note 1) |
-| | Ban / Unban | Writes `/chat/room/{id}/bans/{userId}`; in an encrypted room it also rotates the room key | Creator or an admin, enforced by the relay |
+| | Kick | Writes `/chat/room/{id}/kicks/{userId}`; the member's app leaves the room. They may join again | Creator or an admin, enforced by the relay |
+| | Ban / Unban | Kicks, then writes `/chat/room/{id}/bans/{userId}`. While banned, the relay refuses the member's writes under the room (except clearing their own entries) and stops sending them its messages. An encrypted room also rotates its key | Creator or an admin, enforced by the relay |
 | Danger zone | Delete Room | Removes the room from the public and group listings and leaves it; members already in it keep their copy | Creator |
 
 The relay enforces "creator only" with the write rules in
@@ -32,22 +32,28 @@ accepted only when `creatorId` in that room's meta names the writer, and a
 meta write must itself keep naming the writer as `creatorId` (so a client
 bug cannot drop it and lock the creator out). The app sends no meta write
 before the room's meta has arrived, and builds each one on the stored meta.
+No one, admins included, can kick or ban the room's creator.
+
+A ban uses two relay checks: the write rule for `/chat/room/{id}/**` has a
+`state_null` check on the writer's ban record (with `allow_null_write`, so
+a banned member can still leave), and the room's visibility rule has
+`unless_set` on the same record, so the relay stops sending them the
+room's messages and other data on every path. Like anyone outside the room,
+they still see its name, member list and typing (those are public so the
+room can be browsed).
 
 ## Known limits
 
-1. **Kick does not work.** A member's presence can be written only by that
-   member (scope `write:/chat/room/*/presence/{userId}`), so the relay refuses
-   the kick with ERROR 301. The "User was kicked" notice still goes out.
+1. **A kick is a request.** The kicked member's own app leaves the room; a
+   modified client could ignore it. Use Ban to keep someone out.
 2. **Direct message rooms can be claimed first.** A DM's room id is built
    from the two user ids, so someone who knows both can write its meta
    before either user and become its creator. They cannot read the DM
    unless they also join it, but they can block its meta. This predates
    5.0.
-3. **A ban is recorded, not enforced.** The ban list is stored and shown, and
-   an encrypted room rotates its key so the banned member cannot read new
-   messages. A banned member can still rejoin and post in a plain room. Real
-   enforcement needs a relay check that refuses a write when a state entry
-   exists (the ban), applied to that member's presence.
+3. **A banned member's last presence stays listed** until it expires
+   (`--param-ttl`) or their app clears it on leaving; other members' apps
+   drop it as stale within half a minute.
 4. **Rooms created before 2026-12-18 have no `creatorId` in their meta.**
    Their creator gets ERROR 403 on Promote, rename, visibility and password,
    and cannot repair it from the app, because changing the meta is itself

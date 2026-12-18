@@ -128,12 +128,13 @@ fn a_session_without_a_subject_keeps_paths_no_rule_covers() {
     )
     .unwrap();
     let session = session_for(&token);
+    let hi = Value::String("hi".to_string());
     assert!(rules()
-        .validate_write(
-            "/chat/room/r1/messages",
-            &Value::String("hi".to_string()),
-            &session,
-            &RouterState::new(),
-        )
+        .validate_write("/chat/lobby/notice", &hi, &session, &RouterState::new())
         .is_ok());
+    // Every path under a room is covered (the ban check), and a writer
+    // with no identity could never be banned.
+    assert!(rules()
+        .validate_write("/chat/room/r1/messages", &hi, &session, &RouterState::new())
+        .is_err());
 }
