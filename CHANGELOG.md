@@ -80,11 +80,15 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - JS SDK: `discover()` against the relay's rendezvous server; `RelayBuilder` `noGuest()`, `noRegister()`, `healthHost()`, `toEnvVars()`.
 - `@clasp-to/crypto`: `onGroupKey` callback.
 - `clasp_embedded::pattern::matches`.
+- Relay app config: write check `state_null` (passes while nothing is stored at the lookup), write check `segment_not_state_field` (a path segment must not equal a field of a stored map), and `unless_set` on a visibility rule (hidden while the named state is set).
 
 ### Fixed
 
 - Demos app: when the relay refuses its token (expired, revoked, or unknown after a restart), a signed-in user is asked to sign in again and a guest gets a fresh token, instead of the client retrying the same token forever, including when the page opens with an expired saved token.
 - Chat app: the room creator can promote and demote admins, rename the room, and change its visibility and password. New rooms and DMs now carry `creatorId` in their meta, which the relay's chat rules check; before, the relay refused all of these with ERROR 403. Rooms created earlier keep the old behavior. A meta write must name its writer as `creatorId` (`chat.json`), the app waits for the room meta before writing it, and turning on encryption no longer drops the room password.
+- Chat app: Kick works (the relay refused it before) by writing a kick record the member's app honors; Ban is enforced by the relay, which refuses a banned member's writes under the room and stops sending them the room. No one can kick or ban the room's creator.
+- Chat app: after someone reloaded the page, their messages showed "Signature verification failed" to members who had seen them before; the app now fetches the sender's current signing key and checks again.
+- `clasp-relay --cors-origin '*'` no longer panics at startup; it allows any origin.
 - MQTT server: with a `--mqtt-namespace` other than `/mqtt`, messages to MQTT subscribers carried the namespace in their topic, so no subscriber's filter matched them. A message fanned out to many MQTT subscribers is now converted to an MQTT packet once, not once per subscriber.
 - Clusters: after a NATS outage a pod sends the latest value of each param set meanwhile and only recent events (`--nats-max-event-age`, default 5 s), and drops stream samples and gesture starts and moves, instead of its whole backlog in order up to a minute late; with 8 MiB waiting it kept the oldest and dropped the newest. Counted in `clasp_bus_stale_publishes_total`.
 - Clusters: a param scan no longer misses a bucket when its first pull finds no responder (a race in a JetStream cluster). After a reconnect, scan failures are logged one line per 10 s instead of one per subject.
