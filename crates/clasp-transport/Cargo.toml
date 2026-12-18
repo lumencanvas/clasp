@@ -15,6 +15,8 @@ full = ["websocket", "tcp", "udp", "quic", "serial", "ble", "webrtc"]
 
 # WebSocket - native uses tokio-tungstenite, WASM uses web-sys
 websocket = ["tokio-tungstenite", "futures-util", "url", "socket2"]
+# The WebSocket server over TLS (wss://), with rustls on aws-lc-rs.
+websocket-tls = ["websocket", "tokio-rustls", "rustls"]
 wasm-websocket = ["wasm-bindgen", "wasm-bindgen-futures", "web-sys", "js-sys"]
 
 # Native-only transports (not available in WASM)
@@ -62,6 +64,7 @@ url = { version = "2.5", optional = true }
 quinn = { workspace = true, optional = true }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["aws_lc_rs", "std"] }
 rustls-native-certs = { version = "0.8", optional = true }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 
 # Serial (optional)
 tokio-serial = { version = "5.4", optional = true }
@@ -107,3 +110,7 @@ criterion = { workspace = true }
 [[bench]]
 name = "outbound_queue"
 harness = false
+
+[[test]]
+name = "websocket_tls"
+required-features = ["websocket-tls"]

@@ -62,6 +62,11 @@ pub struct MultiProtocolConfig {
     #[cfg(feature = "websocket")]
     pub websocket_addr: Option<String>,
 
+    /// Serve the WebSocket listener over TLS (`wss://`) with this rustls
+    /// config (`clasp_transport::rustls`).
+    #[cfg(feature = "websocket-tls")]
+    pub websocket_tls: Option<std::sync::Arc<clasp_transport::rustls::ServerConfig>>,
+
     /// QUIC configuration
     #[cfg(feature = "quic")]
     pub quic: Option<QuicServerConfig>,

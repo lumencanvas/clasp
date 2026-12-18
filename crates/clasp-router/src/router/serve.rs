@@ -118,6 +118,20 @@ impl Router {
         self.serve_on(server).await
     }
 
+    /// Start the router on WebSocket over TLS (`wss://`), with `tls` built by
+    /// the caller (`clasp_transport::rustls`). A plain HTTP request to the
+    /// port is still answered with 200 for load balancer probes.
+    #[cfg(feature = "websocket-tls")]
+    pub async fn serve_websocket_tls(
+        &self,
+        addr: &str,
+        tls: std::sync::Arc<clasp_transport::rustls::ServerConfig>,
+    ) -> Result<()> {
+        let server = WebSocketServer::bind(addr).await?.with_tls(tls);
+        info!("WebSocket server listening on {} (TLS)", addr);
+        self.serve_on(server).await
+    }
+
     /// Backward-compatible alias for `serve_websocket`.
     #[cfg(feature = "websocket")]
     pub async fn serve(&self, addr: &str) -> Result<()> {
@@ -258,6 +272,17 @@ impl Router {
             protocol_names.push("WebSocket");
             let router = self.clone_internal();
             let addr = addr.clone();
+            #[cfg(feature = "websocket-tls")]
+            if let Some(tls) = config.websocket_tls.clone() {
+                handles.push(tokio::spawn(async move {
+                    router.serve_websocket_tls(&addr, tls).await
+                }));
+            } else {
+                handles.push(tokio::spawn(
+                    async move { router.serve_websocket(&addr).await },
+                ));
+            }
+            #[cfg(not(feature = "websocket-tls"))]
             handles.push(tokio::spawn(
                 async move { router.serve_websocket(&addr).await },
             ));

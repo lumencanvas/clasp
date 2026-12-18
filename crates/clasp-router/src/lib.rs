@@ -123,6 +123,10 @@ pub use clasp_bus::{InboundSignal, LocalSignalBus, SignalBus};
 pub use clasp_presence::{InMemoryPresence, NoopPresence, PresenceStore};
 #[cfg(feature = "defra-state")]
 pub use clasp_state_defra::DefraStateConfig;
+/// The rustls `MultiProtocolConfig::websocket_tls` and
+/// `Router::serve_websocket_tls` take a `ServerConfig` from.
+#[cfg(feature = "websocket-tls")]
+pub use clasp_transport::rustls;
 pub use delivery::{Deliverer, WelcomeSnapshot};
 pub use error::{Result, RouterError};
 pub use event_log::{EventLog, ReplayConfig};

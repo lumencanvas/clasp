@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::{mpsc, Semaphore};
 use tokio::task::JoinHandle;
@@ -37,6 +37,12 @@ const TCP_KEEPALIVE: Duration = Duration::from_secs(60);
 const READY_QUEUE: usize = 64;
 
 pub(super) type Accepted = (WebSocketSender, WebSocketReceiver, SocketAddr);
+
+/// The TLS a server's connections are wrapped in, if any.
+#[derive(Clone, Default)]
+pub(super) struct Tls(
+    #[cfg(feature = "websocket-tls")] pub(super) Option<tokio_rustls::TlsAcceptor>,
+);
 
 /// Bind a listener with [`LISTEN_BACKLOG`].
 pub(super) async fn bind(addr: &str) -> Result<TcpListener> {
@@ -77,9 +83,9 @@ pub(super) struct Acceptor {
 }
 
 impl Acceptor {
-    pub(super) fn start(listener: TcpListener, config: WebSocketConfig) -> Self {
+    pub(super) fn start(listener: TcpListener, config: WebSocketConfig, tls: Tls) -> Self {
         let (tx, ready) = mpsc::channel(READY_QUEUE);
-        let task = tokio::spawn(run(listener, Arc::new(config), tx));
+        let task = tokio::spawn(run(listener, Arc::new(config), tls, tx));
         Self { ready, task }
     }
 }
@@ -92,7 +98,12 @@ impl Drop for Acceptor {
     }
 }
 
-async fn run(listener: TcpListener, config: Arc<WebSocketConfig>, ready: mpsc::Sender<Accepted>) {
+async fn run(
+    listener: TcpListener,
+    config: Arc<WebSocketConfig>,
+    tls: Tls,
+    ready: mpsc::Sender<Accepted>,
+) {
     let slots = Arc::new(Semaphore::new(config.max_pending_handshakes.max(1)));
     loop {
         let Ok(slot) = Arc::clone(&slots).acquire_owned().await else {
@@ -111,11 +122,14 @@ async fn run(listener: TcpListener, config: Arc<WebSocketConfig>, ready: mpsc::S
         tune(&stream, addr);
         let config = Arc::clone(&config);
         let ready = ready.clone();
+        let tls = tls.clone();
         let accepted = stats::started();
         tokio::spawn(async move {
-            let upgraded =
-                tokio::time::timeout(config.handshake_timeout, handshake(stream, addr, &config))
-                    .await;
+            let upgraded = tokio::time::timeout(
+                config.handshake_timeout,
+                handshake(stream, addr, &config, tls),
+            )
+            .await;
             drop(slot);
             match upgraded {
                 Ok(Ok(conn)) => {
@@ -147,15 +161,14 @@ fn tune(stream: &TcpStream, addr: SocketAddr) {
     }
 }
 
-/// Read the request, answer a plain HTTP probe, or upgrade to WebSocket.
-/// Without a connection, the outcome for the metrics.
-// The tungstenite handshake callback returns a Result whose Err variant (an
-// HTTP error response) is large; this is tungstenite's API shape, not ours.
-#[allow(clippy::result_large_err)]
+/// Read the request, answer a plain HTTP probe, or upgrade to WebSocket
+/// (over TLS first, with `tls`). Without a connection, the outcome for the
+/// metrics.
 async fn handshake(
     mut stream: TcpStream,
     addr: SocketAddr,
     config: &WebSocketConfig,
+    tls: Tls,
 ) -> std::result::Result<Accepted, &'static str> {
     // Peek at incoming bytes to detect plain HTTP requests. Load balancers,
     // health checkers, and platform routers may probe the WS port with
@@ -174,6 +187,10 @@ async fn handshake(
         Ok(n) => {
             if is_plain_http(&peek_buf[..n]) {
                 debug!("Plain HTTP probe from {addr}, responding 200");
+                // Take the request off the socket first: closing one with
+                // unread bytes sends a reset, which can reach the client
+                // before the answer does.
+                let _ = stream.read(&mut peek_buf[..n]).await;
                 let resp = "HTTP/1.1 200 OK\r\n\
                             Content-Type: text/plain\r\n\
                             Content-Length: 3\r\n\
@@ -189,8 +206,35 @@ async fn handshake(
         }
     }
 
-    // Upgrade to WebSocket with subprotocol negotiation, enforcing the
-    // configured message and frame size limits.
+    #[cfg(feature = "websocket-tls")]
+    if let Some(acceptor) = tls.0 {
+        let stream = match acceptor.accept(stream).await {
+            Ok(stream) => stream,
+            Err(e) => {
+                debug!("TLS handshake from {addr} failed: {e}");
+                return Err("tls_failed");
+            }
+        };
+        return upgrade(stream, addr, config).await;
+    }
+    #[cfg(not(feature = "websocket-tls"))]
+    let _ = tls;
+    upgrade(stream, addr, config).await
+}
+
+/// Upgrade to WebSocket with subprotocol negotiation, enforcing the
+/// configured message and frame size limits.
+// The tungstenite handshake callback returns a Result whose Err variant (an
+// HTTP error response) is large; this is tungstenite's API shape, not ours.
+#[allow(clippy::result_large_err)]
+async fn upgrade<S>(
+    stream: S,
+    addr: SocketAddr,
+    config: &WebSocketConfig,
+) -> std::result::Result<Accepted, &'static str>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let subprotocol = config.subprotocol.clone();
     let ws_stream = tokio_tungstenite::accept_hdr_async_with_config(
         stream,
@@ -228,7 +272,8 @@ async fn handshake(
 }
 
 /// Handshake metrics (feature `metrics`): handshakes in flight, how each
-/// ended (`upgraded`, `timeout`, `failed`, `http_probe`, `empty`), and the
+/// ended (`upgraded`, `timeout`, `failed`, `tls_failed`, `http_probe`,
+/// `empty`), and the
 /// time from TCP accept to a finished upgrade.
 mod stats {
     use std::time::Instant;

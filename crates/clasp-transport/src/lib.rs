@@ -53,6 +53,10 @@ pub use outbound::{DropPolicy, OutboundQueue, PushOutcome, Queued};
 pub use traits::{Transport, TransportEvent, TransportReceiver, TransportSender, TransportServer};
 
 // Native WebSocket exports
+/// The rustls the WebSocket server's TLS is built on, for its
+/// `ServerConfig` (see [`WebSocketServer::with_tls`]).
+#[cfg(feature = "websocket-tls")]
+pub use tokio_rustls::rustls;
 #[cfg(all(feature = "websocket", not(target_arch = "wasm32")))]
 pub use websocket::{WebSocketConfig, WebSocketServer, WebSocketTransport};
 

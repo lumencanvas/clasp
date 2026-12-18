@@ -626,6 +626,7 @@ pub struct WebSocketServer {
     listener: Option<tokio::net::TcpListener>,
     local: SocketAddr,
     config: WebSocketConfig,
+    tls: accept::Tls,
     acceptor: Option<accept::Acceptor>,
 }
 
@@ -640,12 +641,23 @@ impl WebSocketServer {
             listener: Some(listener),
             local,
             config: WebSocketConfig::default(),
+            tls: Default::default(),
             acceptor: None,
         })
     }
 
     pub fn with_config(mut self, config: WebSocketConfig) -> Self {
         self.config = config;
+        self
+    }
+
+    /// Serve WebSocket over TLS (`wss://`) with `config`. The TLS handshake
+    /// runs inside the WebSocket handshake's deadline. A plain HTTP request
+    /// to the port (a load balancer's probe) is still answered with 200
+    /// without TLS.
+    #[cfg(feature = "websocket-tls")]
+    pub fn with_tls(mut self, config: Arc<tokio_rustls::rustls::ServerConfig>) -> Self {
+        self.tls = accept::Tls(Some(tokio_rustls::TlsAcceptor::from(config)));
         self
     }
 }
@@ -660,7 +672,11 @@ impl TransportServer for WebSocketServer {
             let listener = self.listener.take().ok_or_else(|| {
                 TransportError::ConnectionFailed("WebSocket listener is gone".to_string())
             })?;
-            self.acceptor = Some(accept::Acceptor::start(listener, self.config.clone()));
+            self.acceptor = Some(accept::Acceptor::start(
+                listener,
+                self.config.clone(),
+                self.tls.clone(),
+            ));
         }
         let acceptor = self.acceptor.as_mut().expect("started above");
         acceptor.ready.recv().await.ok_or_else(|| {
