@@ -28,7 +28,7 @@ mod value;
 use decode::decode_v3_binary;
 use encode::encode_message_to_buf;
 use msgpack::{decode_v2_msgpack, is_msgpack_map};
-pub use peek::peek_message_type;
+pub use peek::{peek_message_type, peek_publish_signal};
 #[cfg(test)]
 use {msgpack::msgpack_exceeds_depth, value::MAX_DECODE_DEPTH};
 

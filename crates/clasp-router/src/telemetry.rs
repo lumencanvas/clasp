@@ -32,7 +32,9 @@
 //!   `clasp_bus_reconnects_total`, `clasp_bus_slow_consumer_events_total`
 //!   (signals the server dropped because this pod was behind) and
 //!   `clasp_bus_dropped_publishes_total` (signals this pod could not hand
-//!   to a slow server). Only with a cross-pod bus.
+//!   to a slow server) and `clasp_bus_stale_publishes_total` (signals held
+//!   while the server was away and dropped as stale). Only with a cross-pod
+//!   bus.
 //!
 //! - `clasp_param_kv_total{op, result}`: the param buckets (feature
 //!   `nats`): `write` (`stored`, `newer`: the buckets held a newer value,
@@ -263,6 +265,7 @@ mod queues {
         metrics::counter!("clasp_bus_slow_consumer_events_total")
             .absolute(health.slow_consumer_events);
         metrics::counter!("clasp_bus_dropped_publishes_total").absolute(health.dropped_publishes);
+        metrics::counter!("clasp_bus_stale_publishes_total").absolute(health.stale_publishes);
         metrics::gauge!("clasp_bus_peers")
             .set(bus.liveness().count(std::time::Instant::now()) as f64);
     }

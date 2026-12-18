@@ -1,7 +1,9 @@
 //! Reading a frame's message type without decoding the message.
 
+use super::msg;
+use super::value::{gesture_phase_from_code, signal_type_from_code};
 use crate::frame::{FrameFlags, HEADER_SIZE, HEADER_SIZE_WITH_TS};
-use crate::MAGIC_BYTE;
+use crate::{GesturePhase, SignalType, MAGIC_BYTE};
 
 /// The message type code ([`super::msg`]) of an encoded frame, from the
 /// first payload byte, without decoding the message: a caller that wants
@@ -24,6 +26,27 @@ pub fn peek_message_type(frame: &[u8]) -> Option<u8> {
         HEADER_SIZE
     };
     frame.get(header).copied()
+}
+
+/// The signal type and gesture phase of an encoded PUBLISH, read from its
+/// flags byte without decoding it. `None` when the frame is not a PUBLISH
+/// whose type [`peek_message_type`] can read. A PUBLISH that is not a
+/// gesture still carries a phase code, `Start` by default.
+pub fn peek_publish_signal(frame: &[u8]) -> Option<(SignalType, GesturePhase)> {
+    if peek_message_type(frame)? != msg::PUBLISH {
+        return None;
+    }
+    let flags = FrameFlags::from_byte(frame[1]);
+    let header = if flags.has_timestamp {
+        HEADER_SIZE_WITH_TS
+    } else {
+        HEADER_SIZE
+    };
+    let publish_flags = *frame.get(header + 1)?;
+    Some((
+        signal_type_from_code((publish_flags >> 5) & 0x07),
+        gesture_phase_from_code(publish_flags & 0x07),
+    ))
 }
 
 #[cfg(test)]
@@ -84,5 +107,41 @@ mod tests {
         encrypted[1] |= 0x10;
         assert_eq!(peek_message_type(&encrypted), None);
         assert_eq!(peek_message_type(b"S\x01\x00\x00"), None, "no payload");
+    }
+
+    fn publish(signal: SignalType, phase: Option<GesturePhase>) -> Message {
+        Message::Publish(PublishMessage {
+            address: "/a/b".into(),
+            signal: Some(signal),
+            value: Some(Value::Int(1)),
+            payload: None,
+            samples: None,
+            rate: None,
+            id: Some(7),
+            phase,
+            timestamp: None,
+            timeline: None,
+        })
+    }
+
+    #[test]
+    fn reads_a_publishs_signal_and_phase() {
+        use crate::GesturePhase::*;
+        for (signal, phase) in [
+            (SignalType::Event, Start),
+            (SignalType::Stream, Start),
+            (SignalType::Gesture, Move),
+            (SignalType::Gesture, End),
+            (SignalType::Gesture, Cancel),
+            (SignalType::Timeline, Start),
+        ] {
+            let frame = encode(&publish(signal, Some(phase))).unwrap();
+            assert_eq!(peek_publish_signal(&frame), Some((signal, phase)));
+            let stamped =
+                encode_with_options(&publish(signal, Some(phase)), None, Some(99)).unwrap();
+            assert_eq!(peek_publish_signal(&stamped), Some((signal, phase)));
+        }
+        assert_eq!(peek_publish_signal(&encode(&set()).unwrap()), None);
+        assert_eq!(peek_publish_signal(b"S\x01\x00"), None);
     }
 }

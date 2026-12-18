@@ -194,6 +194,10 @@ Cluster:
       --nats-creds <PATH>      NATS credentials file (.creds) [env: NATS_CREDS]
       --nats-tls-ca <PATH>     CA certificate (PEM) for the NATS server
       --nats-require-tls       Refuse to talk to NATS without TLS
+      --nats-max-event-age <SECS>
+                               While NATS is down, how long an event may wait;
+                               older ones are dropped (params are sent as their
+                               latest value, samples dropped) [default: 5]
       --max-bus-subjects <N>   Most NATS subjects this pod subscribes to for its
                                clients, 0 = no limit; past it a SUBSCRIBE to a
                                new pattern gets ERROR 429 [default: 0]

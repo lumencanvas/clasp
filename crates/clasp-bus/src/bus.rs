@@ -116,6 +116,10 @@ pub struct BusHealth {
     /// Signals this pod dropped instead of publishing, because too many were
     /// waiting for a slow or unreachable server.
     pub dropped_publishes: u64,
+    /// Signals held while the server was away or slow and then dropped as
+    /// stale: a SET replaced by a later one to the same address, stream and
+    /// gesture samples, events past the max event age.
+    pub stale_publishes: u64,
 }
 
 /// The default in-process bus: a no-op null object.

@@ -115,7 +115,15 @@ What it does not cover:
 
 ## NATS outages
 
-A pod never makes its clients wait for NATS. Publishes queue for the NATS connection; while NATS is slow or away, up to 8 MiB of them wait, and past that they are dropped (counted by the bus) rather than holding up the client. Bus subscribe and unsubscribe calls also run on their own task, so SUBSCRIBE, UNSUBSCRIBE and disconnects complete at once.
+A pod never makes its clients wait for NATS. Publishes queue for the NATS connection; while NATS is slow or away, up to 8 MiB of them wait, and past that they are dropped (counted in `clasp_bus_dropped_publishes_total`) rather than holding up the client. Bus subscribe and unsubscribe calls also run on their own task, so SUBSCRIBE, UNSUBSCRIBE and disconnects complete at once.
+
+While the connection is down, or NATS has not taken a publish for a quarter of a second, the pod holds what its clients publish by signal type, and sends only what is still worth having once NATS takes publishes again:
+
+- Params: the latest value of each address. Other pods apply a SET only if it is newer than what they hold, so the older ones would only replay old values to their subscribers, a fader's whole minute of moves in a burst.
+- Events, timelines, a gesture's end or cancel, and the pod's own cluster messages: kept in order, but dropped once older than `--nats-max-event-age` seconds (default 5).
+- Stream samples and a gesture's start and moves: dropped.
+
+Dropped ones are counted in `clasp_bus_stale_publishes_total`, and the pod logs one line with the counts when it is back. A pod finds a dead connection within 10 to 15 s (5 s pings); the up to 256 publishes the NATS client took in that time go out when it reconnects.
 
 When the connection comes back, the pod subscribes every subject it holds again and fetches their values from the other pods, as it does for a new subject, since writes published during the outage never reached it. Events published during the outage are lost unless their addresses are logged with `--replay-pattern`.
 

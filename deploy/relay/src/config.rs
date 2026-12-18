@@ -128,6 +128,9 @@ pub struct RelayConfig {
     pub nats_creds: Option<PathBuf>,
     pub nats_tls_ca: Option<PathBuf>,
     pub nats_require_tls: bool,
+    /// Seconds an event may wait while the NATS connection is down; `None`
+    /// keeps the bus's default (5).
+    pub nats_max_event_age: Option<u64>,
     pub max_bus_subjects: usize,
     pub no_bus_state_sync: bool,
 
@@ -245,6 +248,7 @@ impl Default for RelayConfig {
             no_bus_state_sync: false,
             nats_tls_ca: None,
             nats_require_tls: false,
+            nats_max_event_age: None,
             redis_url: None,
             presence_ttl: 30,
             presence_heartbeat: 15,
@@ -339,6 +343,7 @@ impl TryFrom<Cli> for RelayConfig {
             max_bus_subjects: cli.max_bus_subjects,
             no_bus_state_sync: cli.no_bus_state_sync,
             nats_require_tls: cli.nats_require_tls,
+            nats_max_event_age: cli.nats_max_event_age,
             redis_url: cli.redis_url,
             presence_ttl: cli.presence_ttl,
             presence_heartbeat: cli.presence_heartbeat,
@@ -408,3 +413,7 @@ pub fn boot_pod_id(base: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "config/nats_args_tests.rs"]
+mod nats_args_tests;

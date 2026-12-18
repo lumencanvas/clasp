@@ -81,6 +81,8 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Fixed
 
+- Clusters: after a NATS outage a pod sends the latest value of each param set meanwhile and only recent events (`--nats-max-event-age`, default 5 s), and drops stream samples and gesture starts and moves, instead of its whole backlog in order up to a minute late; with 8 MiB waiting it kept the oldest and dropped the newest. Counted in `clasp_bus_stale_publishes_total`.
+- Clusters: a param scan no longer misses a bucket when its first pull finds no responder (a race in a JetStream cluster). After a reconnect, scan failures are logged one line per 10 s instead of one per subject.
 - Clusters: a pod whose NATS connection goes silent (packets dropped, not refused) notices in 10 to 15 s and reconnects; it took nearly two minutes, and until then it missed every cross-pod signal. A failed param write-back logs one warning per flush, not one per param.
 - A param write is no longer refused after the router's clock steps back (an NTP correction, a VM restore). Last write wins compared the router's own clock at each write, so after a step back of N seconds every write to an existing param was refused for N seconds. A write now wins by arrival, and the stored time never goes back. In 4.5 too.
 - A client's GET ends only with its own reply (Rust, JS, Python against a 5.0 router). The SNAPSHOT sent after WELCOME or after a SUBSCRIBE could answer it with a value older than one the client had just written, and two GETs of one address could end each other. A refused GET now fails at once instead of timing out, and a GET waiting when the connection drops is asked again after the reconnect.

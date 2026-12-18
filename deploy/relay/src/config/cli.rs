@@ -206,6 +206,17 @@ pub struct Cli {
     #[arg(long = "nats-require-tls")]
     pub nats_require_tls: bool,
 
+    /// While this pod's NATS connection is down, how many seconds an event
+    /// may wait to be sent once it is back; older ones are dropped. Params
+    /// are sent as their latest value per address, and stream and gesture
+    /// samples are dropped. Default 5.
+    #[arg(
+        long = "nats-max-event-age",
+        value_name = "SECS",
+        value_parser = clap::value_parser!(u64).range(1..=3600)
+    )]
+    pub nats_max_event_age: Option<u64>,
+
     /// Most distinct NATS subjects this pod subscribes to for its clients'
     /// subscriptions (0 = unlimited). Past it, a SUBSCRIBE to a pattern no
     /// client on this pod holds yet gets ERROR 429.

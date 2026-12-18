@@ -27,6 +27,7 @@ impl SignalBus for CountingBus {
             reconnects: 2,
             slow_consumer_events: 7,
             dropped_publishes: 3,
+            stale_publishes: 5,
         }
     }
 }
@@ -45,6 +46,7 @@ async fn health_carries_the_bus_counts_and_the_subjects_held() {
         reconnects: 2,
         slow_consumer_events: 7,
         dropped_publishes: 3,
+        stale_publishes: 5,
     };
     assert_eq!(interest.health(), Some((expected, 0)));
 

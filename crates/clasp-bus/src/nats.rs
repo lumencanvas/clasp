@@ -43,6 +43,13 @@ const DEFAULT_INBOUND_CAPACITY: usize = 1024;
 /// many per subject instead of a backlog that takes minutes to drain.
 const SUBSCRIPTION_CAPACITY: usize = 4096;
 
+/// Commands the NATS client buffers between the bus and its connection (the
+/// client's default is 2048). While the client reconnects it takes no more,
+/// and once it is back it sends what it buffered, however old. The bus
+/// holds publishes itself while the client does not take them (see
+/// `nats/held.rs`), so this bounds how many go out late.
+const CLIENT_CAPACITY: usize = 256;
+
 /// Loop-prevention and dedup envelope: wraps each signal with its originating
 /// pod id and that pod's publish sequence number.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,6 +357,7 @@ impl NatsSignalBus {
             options
                 .no_echo()
                 .subscription_capacity(SUBSCRIPTION_CAPACITY)
+                .client_capacity(CLIENT_CAPACITY)
                 .event_callback(move |event| {
                     // Counting and logging are synchronous, so do them before the
                     // returned future rather than inside it.
@@ -415,6 +423,27 @@ impl NatsSignalBus {
     pub fn dropped_publishes(&self) -> u64 {
         self.publisher.dropped()
     }
+
+    /// Publishes held while the NATS client was not taking them (the server
+    /// away or slow) and then dropped as stale: a SET replaced by a later
+    /// SET to the same address, a stream sample or a gesture's start or
+    /// move, an event or other publish older than the max event age.
+    pub fn stale_publishes(&self) -> u64 {
+        self.publisher.discarded()
+    }
+
+    /// How long an event, or any publish other than a SET or a stream or
+    /// gesture sample, may wait while the NATS client is not taking
+    /// publishes; older ones are dropped. 5 seconds unless set; at least 1
+    /// second (a shorter age is taken as 1 s), since a publish waits in the
+    /// queue a moment even with the server up.
+    pub fn set_max_event_age(&self, age: std::time::Duration) {
+        self.publisher
+            .set_max_event_age(age.max(std::time::Duration::from_secs(1)));
+    }
+
+    /// The max event age a bus starts with.
+    pub const DEFAULT_MAX_EVENT_AGE: std::time::Duration = publisher::DEFAULT_MAX_EVENT_AGE;
 }
 
 #[async_trait]
@@ -428,9 +457,10 @@ impl SignalBus for NatsSignalBus {
             seq: self.next_seq.fetch_add(1, Ordering::Relaxed),
         };
         let bytes = rmp_serde::to_vec(&envelope).map_err(|e| BusError::Publish(e.to_string()))?;
+        let kind = Kind::of(&payload);
         if self
             .publisher
-            .push(&self.origin, subject.to_string(), Bytes::from(bytes))
+            .push(&self.origin, subject.to_string(), Bytes::from(bytes), kind)
         {
             Ok(())
         } else {
@@ -510,6 +540,7 @@ impl SignalBus for NatsSignalBus {
             reconnects: self.reconnects(),
             slow_consumer_events: self.slow_consumer_events(),
             dropped_publishes: self.dropped_publishes(),
+            stale_publishes: self.stale_publishes(),
         }
     }
 }
@@ -523,11 +554,19 @@ impl Drop for NatsSignalBus {
     }
 }
 
+mod held;
 mod publisher;
+use held::Kind;
 use publisher::{Publisher, PUBLISH_QUEUE_BYTES};
 
 #[cfg(test)]
+mod test_server;
+
+#[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod outage_tests;
 
 #[cfg(test)]
 mod health_tests;

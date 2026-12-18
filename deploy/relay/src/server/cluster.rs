@@ -87,6 +87,9 @@ async fn attach_bus(
                 crate::nats_connect::FIRST_CONNECT_WAIT,
             )
             .await?;
+            if let Some(secs) = config.nats_max_event_age {
+                bus.set_max_event_age(std::time::Duration::from_secs(secs));
+            }
             let bus = Arc::new(bus);
             router = router.with_signal_bus(
                 Arc::clone(&bus) as Arc<dyn clasp_router::SignalBus>,

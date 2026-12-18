@@ -41,7 +41,10 @@ impl RelayConfig {
         }
 
         if self.nats_url.is_none()
-            && (!methods.is_empty() || self.nats_tls_ca.is_some() || self.nats_require_tls)
+            && (!methods.is_empty()
+                || self.nats_tls_ca.is_some()
+                || self.nats_require_tls
+                || self.nats_max_event_age.is_some())
         {
             return Err("--nats-* options were given without --nats-url".into());
         }

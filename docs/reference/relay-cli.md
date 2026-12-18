@@ -126,6 +126,7 @@ Requires: `--features nats` for the `--nats-*` flags. `--pod-id` works in every 
 | `--nats-creds` | `NATS_CREDS` | none | Path to a NATS credentials file (`.creds`, JWT and NKey seed). |
 | `--nats-tls-ca` | none | none | PEM file with the CA certificate(s) that signed the NATS server certificate. |
 | `--nats-require-tls` | none | off | Refuse to talk to NATS without TLS. |
+| `--nats-max-event-age` | none | `5` | While the pod's NATS connection is down, how many seconds an event (or a timeline, or a gesture's end) may wait to be sent once it is back; older ones are dropped. Params are sent as the latest value per address, stream and gesture samples are dropped. 1 to 3600. See [NATS outages](../deployment/cluster.md#nats-outages). |
 | `--max-bus-subjects` | none | `0` | Most distinct NATS subjects this pod subscribes to for its clients (0 = unlimited). Each distinct subscription pattern costs one or two. Past the limit, a SUBSCRIBE to a pattern no client on the pod holds yet gets ERROR 429; patterns already held still work. |
 | `--no-bus-state-sync` | none | off | Do not fetch parameter values from other pods when this pod starts to need a NATS subject. Without the fetch, a client subscribing on this pod gets only values written while some client here was subscribed. The fetch is always off with `--state-backend defra` or `kv`. See [Late joiners](../deployment/cluster.md#late-joiners). |
 

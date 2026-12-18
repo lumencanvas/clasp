@@ -1,6 +1,7 @@
 //! Tests for the NATS signal bus. Those that need a NATS server are
 //! ignored by default.
 
+use super::test_server::Server;
 use super::*;
 
 #[test]
@@ -650,51 +651,6 @@ async fn publish_never_waits_on_an_unreachable_server() {
     .expect("publish waited on the server");
     assert!(all >= count / 2 - 1, "only {all} of {count} refused");
     assert_eq!(bus.dropped_publishes(), all as u64);
-}
-
-/// A nats-server this test starts and stops, from `NATS_SERVER_BIN`.
-struct Server {
-    bin: String,
-    port: u16,
-    child: std::process::Child,
-}
-
-impl Server {
-    fn start(bin: &str, port: u16) -> Self {
-        let child = std::process::Command::new(bin)
-            .args(["-a", "127.0.0.1", "-p", &port.to_string()])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .expect("start nats-server");
-        for _ in 0..100 {
-            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        Self {
-            bin: bin.to_string(),
-            port,
-            child,
-        }
-    }
-
-    fn restart(&mut self) {
-        self.stop();
-        *self = Self::start(&self.bin.clone(), self.port);
-    }
-
-    fn stop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.stop();
-    }
 }
 
 #[tokio::test]
