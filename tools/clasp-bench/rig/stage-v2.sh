@@ -80,9 +80,12 @@ run() {
   local samples=$out/$name.samples.jsonl
   : >"$samples"
   on_target "bash /root/rig/servers.sh sample $server" >>"$samples"
-  on_load "mkdir -p $dir && ulimit -n 1048576 && nohup $COMPARE --proto $(proto_of "$server") \
+  # The load runs in the foreground of an ssh that runs in the background
+  # here (a detached remote process still holds the ssh open).
+  on_load "mkdir -p $dir && ulimit -n 1048576 && $COMPARE --proto $(proto_of "$server") \
     --url $(url_of "$tpriv" "$server") --connections $conns --connect-rate $crate \
-    --warmup-secs $warm --secs $secs $* --out $dir/$name.json >$dir/$name.txt 2>&1 </dev/null & echo \$! >/root/compare.pid"
+    --warmup-secs $warm --secs $secs $* --out $dir/$name.json >$dir/$name.txt 2>&1" </dev/null &
+  local load=$!
   # The window starts after connecting, 2 s for subscriptions and the
   # warmup; sample at its start, middle and end.
   local start
@@ -93,7 +96,7 @@ run() {
   on_target "bash /root/rig/servers.sh sample $server" >>"$samples"
   sleep "$(python3 -c "print($secs / 2)")"
   on_target "bash /root/rig/servers.sh sample $server" >>"$samples"
-  on_load 'while kill -0 $(cat /root/compare.pid) 2>/dev/null; do sleep 1; done'
+  wait "$load" || true
   on_load "cat $dir/$name.json" >"$out/$name.json" 2>/dev/null || true
   on_load "tail -1 $dir/$name.txt" | sed "s/^/   $server $name: /"
   python3 - "$samples" <<'PY'
@@ -112,13 +115,18 @@ scenarios() {
   while read -r name conns crate warm secs args; do
     [ -z "$name" ] && continue
     echo "== $server $name"
+    if [ -s "$LOCAL/$server/$name.json" ]; then
+      echo "   done before, kept"
+      continue
+    fi
     local rc=0
+    # ssh reads stdin, which is this list: give the run none.
     # shellcheck disable=SC2086
-    run "$server" "$name$again" "$conns" "$crate" "$warm" "$secs" $args || rc=$?
+    run "$server" "$name$again" "$conns" "$crate" "$warm" "$secs" $args </dev/null || rc=$?
     if [ "$rc" -eq 3 ] && [ -z "$again" ]; then
       echo "   steal over 10%: once more"
       # shellcheck disable=SC2086
-      run "$server" "$name-again" "$conns" "$crate" "$warm" "$secs" $args || true
+      run "$server" "$name-again" "$conns" "$crate" "$warm" "$secs" $args </dev/null || true
     fi
   done <<'LIST'
 idle-20k     20000 1000 5 20 --kind idle --rate 0

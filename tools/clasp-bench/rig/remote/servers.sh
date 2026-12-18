@@ -80,10 +80,12 @@ allow_anonymous true
 max_connections -1
 log_dest stdout
 CONF
-    # Anonymous clients may connect, subscribe and publish anywhere.
+    # Anonymous clients may connect, subscribe and publish anywhere. No
+    # wildcards in Centrifugo: the fan-in collector subscribes to each
+    # publisher's channel, past the default limit of 128 per client.
     cat >/root/cfg/centrifugo.json <<'CONF'
 {
-  "client": { "insecure": true, "allowed_origins": ["*"] },
+  "client": { "insecure": true, "allowed_origins": ["*"], "channel_limit": 2048 },
   "log": { "level": "info" }
 }
 CONF

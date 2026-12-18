@@ -1,0 +1,47 @@
+{
+  "options": {
+    "proto": "clasp",
+    "url": "ws://10.124.0.5:7330",
+    "kind": "rooms",
+    "connections": 5000,
+    "room": 50,
+    "rate": 1.0,
+    "warmup_secs": 5.0,
+    "secs": 30.0,
+    "connect_rate": 1000.0,
+    "connect_timeout_secs": 10.0
+  },
+  "connected": 5000,
+  "failures": {},
+  "connect_us": {
+    "count": 5000,
+    "mean": 1871.1,
+    "p50": 1314,
+    "p90": 3239,
+    "p99": 10887,
+    "p999": 17695,
+    "max": 19327
+  },
+  "open_at_end": 5000,
+  "sent": 149995,
+  "not_sent": 0,
+  "expected": 7349755,
+  "delivered": 7349755,
+  "delivery_ratio": 1.0,
+  "delivered_per_sec": 244991.83333333334,
+  "latency_us": {
+    "count": 7349755,
+    "mean": 133119.5,
+    "p50": 111807,
+    "p90": 272127,
+    "p99": 564223,
+    "p999": 855039,
+    "max": 995839
+  },
+  "client": {
+    "user_cpu_secs": 46.957504,
+    "sys_cpu_secs": 35.281567,
+    "cpu_per_sec": 1.818943647010663,
+    "max_rss_kb": 1458432
+  }
+}

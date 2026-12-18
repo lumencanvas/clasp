@@ -1,0 +1,4 @@
+{"t":1797571626.861241903,"rss_kb":253808,"proc_ticks":755,"hz":100,"host_total":1193650,"host_idle":849877,"host_steal":33291,"mem_available_kb":3314620}
+{"t":1797571636.368232392,"rss_kb":291924,"proc_ticks":1718,"hz":100,"host_total":1195548,"host_idle":850756,"host_steal":33336,"mem_available_kb":3274984}
+{"t":1797571654.059348854,"rss_kb":299156,"proc_ticks":5074,"hz":100,"host_total":1199084,"host_idle":850769,"host_steal":33449,"mem_available_kb":3233748}
+{"t":1797571670.857395981,"rss_kb":298724,"proc_ticks":8230,"hz":100,"host_total":1202437,"host_idle":850888,"host_steal":33511,"mem_available_kb":3283784}

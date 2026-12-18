@@ -1,0 +1,47 @@
+{
+  "options": {
+    "proto": "clasp",
+    "url": "ws://10.124.0.5:7330",
+    "kind": "fanin",
+    "connections": 1001,
+    "room": 50,
+    "rate": 25.0,
+    "warmup_secs": 5.0,
+    "secs": 30.0,
+    "connect_rate": 1000.0,
+    "connect_timeout_secs": 10.0
+  },
+  "connected": 1001,
+  "failures": {},
+  "connect_us": {
+    "count": 1001,
+    "mean": 1322.2,
+    "p50": 1086,
+    "p90": 1669,
+    "p99": 7027,
+    "p999": 11927,
+    "max": 13215
+  },
+  "open_at_end": 1001,
+  "sent": 750019,
+  "not_sent": 0,
+  "expected": 750019,
+  "delivered": 749627,
+  "delivery_ratio": 0.9994773465738868,
+  "delivered_per_sec": 24987.566666666666,
+  "latency_us": {
+    "count": 749627,
+    "mean": 1880.3,
+    "p50": 1162,
+    "p90": 3039,
+    "p99": 15823,
+    "p999": 37919,
+    "max": 55871
+  },
+  "client": {
+    "user_cpu_secs": 6.544528,
+    "sys_cpu_secs": 12.888109,
+    "cpu_per_sec": 0.47388230951872795,
+    "max_rss_kb": 297088
+  }
+}

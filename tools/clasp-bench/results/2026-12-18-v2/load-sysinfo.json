@@ -1,0 +1,25 @@
+{
+ "hostname": "cb-load",
+ "kernel": "6.8.0-155-generic",
+ "os": "Ubuntu 24.04.5 LTS",
+ "cpu": "Intel(R) Xeon(R) Platinum 8358 CPU @ 2.60GHz",
+ "vcpus": 4,
+ "mem_mb": 7941,
+ "sysctl": {
+  "net.core.somaxconn": "65535",
+  "net.ipv4.tcp_max_syn_backlog": "65535",
+  "net.ipv4.tcp_mem": "93648\t124867\t187296",
+  "net.ipv4.tcp_rmem": "4096\t131072\t6291456",
+  "net.ipv4.tcp_wmem": "4096\t16384\t4194304",
+  "net.core.rmem_max": "212992",
+  "net.core.wmem_max": "212992",
+  "net.ipv4.ip_local_port_range": "1024\t65535",
+  "fs.file-max": "4194304",
+  "fs.nr_open": "4194304",
+  "net.netfilter.nf_conntrack_max": ""
+ },
+ "nofile_root": "2097152",
+ "relay_nofile": "",
+ "clock": "yes",
+ "docker": ""
+}

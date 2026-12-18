@@ -1,0 +1,2 @@
+[ 2878.443183] Out of memory: Killed process 14136 (beam.smp) total-vm:9426520kB, anon-rss:3614408kB, file-rss:0kB, shmem-rss:83840kB, UID:1000 pgtables:14668kB oom_score_adj:0
+[ 6220.124466] Out of memory: Killed process 31957 (beam.smp) total-vm:9296268kB, anon-rss:3603736kB, file-rss:0kB, shmem-rss:83712kB, UID:1000 pgtables:14404kB oom_score_adj:0
