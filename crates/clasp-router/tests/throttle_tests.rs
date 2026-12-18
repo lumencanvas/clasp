@@ -83,15 +83,25 @@ async fn max_rate_thins_updates_and_ends_on_the_latest() {
 
     // 100 updates in about half a second.
     let writer = Clasp::connect_to(&router.url()).await.unwrap();
+    let started = std::time::Instant::now();
     for i in 0..100 {
         writer.set("/fader/1", f64::from(i)).await.unwrap();
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+    // Windows sleeps in 15.6 ms ticks, so the loop can take three times as
+    // long there: the bound follows the time it took.
+    let writing = started.elapsed().as_secs_f64();
     let got = values(&mut receiver, "/fader/1", Duration::from_millis(800)).await;
     assert_eq!(got.first(), Some(&0.0), "the first update goes out at once");
     assert_eq!(got.last(), Some(&99.0), "the held update goes out last");
-    // 5 per second over about 0.5 s of updates, plus the held one.
-    assert!(got.len() <= 6, "{} updates: {got:?}", got.len());
+    // 5 per second over the time the updates took, plus the first and the
+    // held one.
+    let most = (writing * 5.0).ceil() as usize + 2;
+    assert!(
+        got.len() <= most,
+        "{} updates in {writing:.2} s: {got:?}",
+        got.len()
+    );
     assert!(got.windows(2).all(|w| w[0] < w[1]), "in order: {got:?}");
 }
 
