@@ -883,6 +883,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn an_enttec_pro_opened_by_path_gets_the_packet() {
+        use serialport::SerialPort;
         let (mut leader, follower) = pty();
         let path = follower.name().expect("pty path");
         let out = open_output(DmxInterfaceType::EnttecPro, Some(&path)).unwrap();

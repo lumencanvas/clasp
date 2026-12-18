@@ -1254,7 +1254,7 @@ pub mod server {
             let msg = decode_message(payload)?;
 
             match msg {
-                Message::Hello { name: _, .. } => {
+                Message::Hello { .. } => {
                     self.create_session(client_id);
                     Some(self.prepare_welcome(client_id))
                 }
