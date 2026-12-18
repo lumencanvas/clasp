@@ -14,7 +14,7 @@ p2p = ["clasp-client/p2p", "clasp-transport/webrtc"]
 # CLASP crates (workspace)
 clasp-core.workspace = true
 clasp-transport.workspace = true
-clasp-bridge.workspace = true
+clasp-bridge = { workspace = true, features = ["default"] }
 clasp-router.workspace = true
 clasp-client.workspace = true
 clasp-discovery = { workspace = true, features = ["rendezvous"] }
@@ -50,7 +50,6 @@ serde_json.workspace = true
 rmp-serde = "1.1"
 
 # Testing utilities
-criterion.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
@@ -65,10 +64,8 @@ jsonwebtoken = "9.2"
 # Error handling
 anyhow = "1.0"
 
-# Certificate generation for QUIC tests
-rcgen = "0.13"
-
 [dev-dependencies]
+criterion.workspace = true
 tempfile = "3.10"
 
 [[bin]]

@@ -8,6 +8,20 @@ use crate::error::{BridgeError, Result};
 /// (the app's forms show `artnet` as the example); a trailing one is
 /// dropped. Refused: wildcards, empty segments and `/` alone, since every
 /// address the bridge makes is the namespace plus more segments.
+#[cfg_attr(
+    not(any(
+        feature = "osc",
+        feature = "midi",
+        feature = "artnet",
+        feature = "dmx",
+        feature = "websocket",
+        feature = "http",
+        feature = "socketio",
+        feature = "sacn",
+        feature = "mqtt"
+    )),
+    allow(dead_code)
+)]
 pub(super) fn namespace(options: Options, default: &str) -> Result<String> {
     let Some(raw) = options.text("namespace")? else {
         return Ok(default.to_string());
@@ -34,6 +48,7 @@ pub(super) fn namespace(options: Options, default: &str) -> Result<String> {
 /// as the app's form and Art-Net consoles show it, and the port address is
 /// net (0 to 127), subnet (0 to 15) and universe combined. Without them,
 /// `universe` is the whole 15-bit port address, as before.
+#[cfg_attr(not(feature = "artnet"), allow(dead_code))]
 pub(super) fn artnet_universes(options: Options) -> Result<Vec<u16>> {
     let universe = options.u16("universe")?;
     let subnet = options.u16("subnet")?;

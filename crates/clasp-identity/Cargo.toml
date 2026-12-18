@@ -17,9 +17,7 @@ rand = "0.8"
 bs58 = "0.5"
 thiserror = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
 sha2 = "0.10"
-unsigned-varint = "0.8"
 zeroize = { version = "1", features = ["derive"] }
 k256 = { version = "0.14", features = ["ecdsa", "getrandom"], optional = true }
 

@@ -161,4 +161,5 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - `cargo publish --workspace` publishes every crate in one step.
 - tokio-tungstenite 0.30; webrtc 0.14; QUIC and MQTT over TLS on aws-lc-rs, preferring post-quantum hybrid key exchange.
 - CI runs `cargo deny` (licenses, bans, sources) on both workspaces with every feature.
+- Unused dependencies removed (clasp-bridge `tower`, clasp-cli `ctrlc` and `toml`, clasp-identity `serde_json` and `unsigned-varint`, clasp-rules `tokio` and `tracing`); `clasp-wasm` pulls `serde-wasm-bindgen` only with `p2p`. `clasp-service --no-default-features` now builds without the default bridges (the workspace entry ignored its `default-features = false`).
 - Bridge app: vite 8 and vitest 5; its page loads from `app://bridge` and settings saved by 4.x are copied over on first start.

@@ -16,7 +16,6 @@ clasp-core.workspace = true
 clasp-router.workspace = true
 clasp-transport.workspace = true
 clasp-discovery.workspace = true
-clasp-bridge = { workspace = true, optional = true }
 
 tokio.workspace = true
 futures.workspace = true
@@ -26,8 +25,8 @@ tracing-subscriber.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 anyhow.workspace = true
-toml = "0.8"
-rcgen = "0.13"
+# Self-signed certificate for --transport quic
+rcgen = { version = "0.13", optional = true }
 
 # Journal (optional)
 clasp-journal = { workspace = true, optional = true }
@@ -35,11 +34,12 @@ clasp-journal-defra = { workspace = true, optional = true }
 
 [features]
 default = ["bridges", "websocket"]
-bridges = ["clasp-bridge"]
+# mDNS announcement (clasp-discovery); no bridge code is used.
+bridges = []
 # WebSocket - works everywhere including DO App Platform
 websocket = ["clasp-router/websocket"]
 # QUIC - high-performance, requires UDP (NOT supported on DO App Platform)
-quic = ["clasp-router/quic", "clasp-transport/quic"]
+quic = ["clasp-router/quic", "clasp-transport/quic", "dep:rcgen"]
 # TCP - raw TCP transport for embedded/IoT clients (Arduino, ESP32)
 tcp = ["clasp-router/tcp", "clasp-transport/tcp"]
 # Full transport support - for VPS/Droplet deployments
