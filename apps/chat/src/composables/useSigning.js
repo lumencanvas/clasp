@@ -169,7 +169,7 @@ async function verifyMessage(payload) {
     // their current one once and try again.
     peerSigningKeys.delete(senderId)
     const freshKey = await getPeerSigningKey(senderId)
-    if (!freshKey || freshKey === peerKey) return 'failed'
+    if (!freshKey) return 'failed'
     return (await verifySignature(freshKey, canonical, payload.signature)) ? 'verified' : 'failed'
   } catch (e) {
     console.warn('[signing] Verification error:', e)
