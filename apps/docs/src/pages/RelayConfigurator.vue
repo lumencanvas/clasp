@@ -11,6 +11,9 @@ import VisibilityBuilder from '../components/configurator/VisibilityBuilder.vue'
 import TransformBuilder from '../components/configurator/TransformBuilder.vue'
 import RuleBuilder from '../components/configurator/RuleBuilder.vue'
 import { rulesFile } from '../components/configurator/rulesFile.js'
+import { PRODUCTION_DEFAULTS, relayCli, relayProblems } from '../components/configurator/relayCli.js'
+import ProductionSection from '../components/configurator/ProductionSection.vue'
+import ClusterSection from '../components/configurator/ClusterSection.vue'
 
 // ---------- Defaults ----------
 const DEFAULTS = {
@@ -47,7 +50,10 @@ const DEFAULTS = {
   httpBridgeEnabled: false, httpBridgePort: 3000, httpBridgeBind: '0.0.0.0',
   httpBridgeCors: true,
 
-  wsBridgeEnabled: false, wsBridgePort: 8080, wsBridgeBind: '0.0.0.0'
+  wsBridgeEnabled: false, wsBridgePort: 8080, wsBridgeBind: '0.0.0.0',
+
+  // 5.0: limits, security, cluster
+  ...PRODUCTION_DEFAULTS
 }
 
 // ---------- State ----------
@@ -125,106 +131,8 @@ function applyPreset(presetConfig) {
 }
 
 // ---------- Output: CLI Command ----------
-const cliOutput = computed(() => {
-  const lines = ['clasp-relay']
-  const f = (flag, val, def) => {
-    if (val !== def && val !== '' && val !== false) lines.push(`  ${flag} ${val}`)
-  }
-  const b = (flag, val) => { if (val) lines.push(`  ${flag}`) }
-
-  f('--ws-port', config.wsPort, 7330)
-  f('--host', config.host, '0.0.0.0')
-  f('--name', `"${config.name}"`, `"CLASP Relay"`)
-  b('--no-websocket', config.noWebsocket)
-  f('--max-sessions', config.maxSessions, 1000)
-  f('--session-timeout', config.sessionTimeout, 300)
-
-  // A listener is turned on by giving its port; there are no on/off flags.
-  if (config.authEnabled) {
-    lines.push(`  --auth-port ${config.authPort}`)
-    f('--auth-db', config.authDb, 'relay-auth.db')
-    if (config.adminTokenPath) f('--admin-token', config.adminTokenPath, '')
-    f('--token-ttl', config.tokenTtl, 86400)
-    if (config.corsOrigin) f('--cors-origin', config.corsOrigin, '')
-  }
-
-  const tlsFiles = Boolean(config.quicEnabled && config.certPath && config.keyPath)
-
-  if (config.quicEnabled) {
-    lines.push(`  --quic-port ${config.quicPort}`)
-    if (config.certPath) f('--cert', config.certPath, '')
-    if (config.keyPath) f('--key', config.keyPath, '')
-  }
-
-  if (config.mqttEnabled) {
-    lines.push(`  --mqtt-port ${config.mqttPort}`)
-    f('--mqtt-namespace', config.mqttNamespace, '/mqtt')
-    // With --cert and --key MQTT is served over TLS. Without them an
-    // authenticated relay only starts if plaintext tokens are accepted.
-    if (config.authEnabled && !tlsFiles) lines.push('  --allow-plaintext-mqtt')
-  }
-
-  if (config.oscEnabled) {
-    lines.push(`  --osc-port ${config.oscPort}`)
-    f('--osc-namespace', config.oscNamespace, '/osc')
-    // OSC has no authentication; an authenticated relay must accept that.
-    if (config.authEnabled) lines.push('  --allow-unauthenticated-osc')
-  }
-
-  f('--param-ttl', config.paramTtl, 3600)
-  f('--signal-ttl', config.signalTtl, 3600)
-  b('--no-ttl', config.noTtl)
-
-  if (config.persistEnabled) {
-    f('--persist', config.persistPath || 'relay-state.json', '')
-    f('--persist-interval', config.persistInterval, 30)
-  }
-
-  if (config.journalEnabled) {
-    if (config.journalMemory) lines.push('  --journal-memory')
-    else f('--journal', config.journalPath || 'relay-journal.db', '')
-  }
-
-  if (config.appConfigEnabled) {
-    lines.push('  --app-config app-config.json')
-  } else if (config.authEnabled) {
-    // Guest and register need app config scope templates
-    lines.push('  --no-guest')
-    lines.push('  --no-register')
-  }
-
-  if (config.rulesEnabled) {
-    f('--rules', config.rulesPath, '')
-  }
-
-  if (config.federationEnabled) {
-    if (config.federationHub) f('--federation-hub', config.federationHub, '')
-    if (config.federationId) f('--federation-id', config.federationId, '')
-    for (const ns of Array.isArray(config.federationNamespaces) ? config.federationNamespaces : []) {
-      if (ns) f('--federation-namespace', ns, '')
-    }
-    if (config.federationToken) f('--federation-token', config.federationToken, '')
-  }
-
-  if (config.healthEnabled) {
-    lines.push(`  --health-port ${config.healthPort}`)
-    f('--health-host', config.healthHost, '127.0.0.1')
-  }
-
-  if (config.metricsEnabled) {
-    lines.push(`  --metrics-port ${config.metricsPort}`)
-    f('--metrics-host', config.metricsHost, '127.0.0.1')
-  }
-
-  f('--drain-timeout', config.drainTimeout, 30)
-  if (config.rendezvousPort) {
-    f('--rendezvous-port', config.rendezvousPort, 0)
-    f('--rendezvous-ttl', config.rendezvousTtl, 300)
-  }
-
-  if (lines.length === 1) return lines[0]
-  return lines.join(' \\\n')
-})
+const cliOutput = computed(() => relayCli(config))
+const problems = computed(() => relayProblems(config))
 
 // ---------- Output: app-config.json ----------
 const appConfigOutput = computed(() => {
@@ -375,7 +283,17 @@ curl -X POST ${base}/login \\
 # Guest token
 curl -X POST ${base}/guest \\
   -H "Content-Type: application/json" \\
-  -d '{"name": "Visitor"}'`
+  -d '{"name": "Visitor"}'${config.adminPort ? `
+
+# Admin API (on the relay host only: it listens on 127.0.0.1).
+# Revoke every token of a user, then read the journal (needs --journal)
+curl -X POST http://127.0.0.1:${config.adminPort}/auth/revoke \\
+  -H "Authorization: Bearer $ADMIN_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{"subject": "u-1733400000000-a1b2c3d4"}'
+
+curl "http://127.0.0.1:${config.adminPort}/api/journal/query?pattern=/chat/**&limit=100" \\
+  -H "Authorization: Bearer $ADMIN_TOKEN"` : ''}`
 })
 
 // ---------- Output: Standalone Bridges ----------
@@ -454,6 +372,7 @@ const portConflicts = computed(() => {
   }
   add(config.wsPort, 'WebSocket')
   if (config.authEnabled) add(config.authPort, 'Auth')
+  if (config.authEnabled) add(config.adminPort, 'Admin API')
   if (config.quicEnabled) add(config.quicPort, 'QUIC')
   if (config.mqttEnabled) add(config.mqttPort, 'MQTT (embedded)')
   if (config.oscEnabled) add(config.oscPort, 'OSC (embedded)')
@@ -486,6 +405,9 @@ const portConflicts = computed(() => {
       <div v-if="portConflicts.length" class="rc-warnings">
         <div v-for="w in portConflicts" :key="w" class="rc-warning">Port conflict: {{ w }}</div>
       </div>
+      <div v-if="problems.length" class="rc-warnings">
+        <div v-for="w in problems" :key="w" class="rc-warning">{{ w }}</div>
+      </div>
 
       <!-- CORE -->
       <ConfigSection title="Core" default-open>
@@ -513,16 +435,21 @@ const portConflicts = computed(() => {
         </template>
       </ConfigSection>
 
+      <ProductionSection :config="config" />
+
       <!-- TRANSPORTS & EMBEDDED BRIDGES -->
-      <ConfigSection title="Transports & Embedded Bridges" :badge="[config.quicEnabled && 'QUIC', config.mqttEnabled && 'MQTT', config.oscEnabled && 'OSC'].filter(Boolean).join('+') || ''">
+      <ConfigSection title="Transports & Embedded Bridges" :badge="[config.wsTls && 'WSS', config.quicEnabled && 'QUIC', config.mqttEnabled && 'MQTT', config.oscEnabled && 'OSC'].filter(Boolean).join('+') || ''">
         <div class="rc-subsection">
-          <FieldRow label="QUIC / TLS">
+          <FieldRow label="WSS (native TLS)" hint="wss:// on the WS port, no proxy">
+            <ToggleSwitch v-model="config.wsTls" />
+          </FieldRow>
+          <FieldRow label="QUIC">
             <ToggleSwitch v-model="config.quicEnabled" />
           </FieldRow>
-          <template v-if="config.quicEnabled">
-            <FieldRow label="QUIC Port" type="number" v-model="config.quicPort" hint="default: 7331" />
-            <FieldRow label="Cert Path" v-model="config.certPath" placeholder="/path/to/cert.pem" />
-            <FieldRow label="Key Path" v-model="config.keyPath" placeholder="/path/to/key.pem" />
+          <FieldRow v-if="config.quicEnabled" label="QUIC Port" type="number" v-model="config.quicPort" hint="default: 7331" />
+          <template v-if="config.quicEnabled || config.wsTls">
+            <FieldRow label="Cert Path" v-model="config.certPath" placeholder="/path/to/fullchain.pem" hint="reloaded when renewed" />
+            <FieldRow label="Key Path" v-model="config.keyPath" placeholder="/path/to/privkey.pem" />
           </template>
         </div>
         <div class="rc-subsection">
@@ -719,6 +646,8 @@ const portConflicts = computed(() => {
           <FieldRow label="Federation Token" v-model="config.federationToken" placeholder="shared-secret" />
         </template>
       </ConfigSection>
+
+      <ClusterSection :config="config" />
 
       <!-- OPERATIONS -->
       <ConfigSection title="Operations">
