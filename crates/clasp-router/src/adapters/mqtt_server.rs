@@ -442,7 +442,7 @@ async fn handle_mqtt_connection(
     }
 
     // Create CLASP session (using a transport sender that writes to our channel)
-    let mqtt_sender = MqttTransportSender::new(tx.clone());
+    let mqtt_sender = MqttTransportSender::new(tx.clone(), Arc::from(config.namespace.as_str()));
     let mut clasp_session = Session::new(
         Arc::new(mqtt_sender),
         format!("mqtt:{}", client_id),
