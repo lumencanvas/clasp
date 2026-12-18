@@ -8,7 +8,7 @@
 //! still waiting for it ends without applying its bundle.
 
 use parking_lot::Mutex;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// Bundles a session may have waiting at once.
@@ -37,41 +37,38 @@ struct Counts {
     bytes: usize,
 }
 
-/// A session's scheduled bundles.
+/// A session's scheduled bundles. Both parts are made on first use: most
+/// sessions never schedule a bundle, and every idle connection paid for
+/// them (about 400 bytes).
+#[derive(Default)]
 pub(crate) struct ScheduledBundles {
-    counts: Arc<Mutex<Counts>>,
+    counts: OnceLock<Arc<Mutex<Counts>>>,
     /// Never sent on: dropped with the session, which closes the channel.
-    ended: tokio::sync::watch::Sender<()>,
-}
-
-impl Default for ScheduledBundles {
-    fn default() -> Self {
-        Self {
-            counts: Arc::default(),
-            ended: tokio::sync::watch::Sender::new(()),
-        }
-    }
+    ended: OnceLock<tokio::sync::watch::Sender<()>>,
 }
 
 impl ScheduledBundles {
     /// Count a bundle of about `bytes` as waiting, if the session has room
     /// for it. The count is released when the returned hold is dropped.
     pub(crate) fn hold(&self, bytes: usize) -> Option<Hold> {
-        let mut counts = self.counts.lock();
+        let shared = self.counts.get_or_init(Arc::default);
+        let mut counts = shared.lock();
         if counts.bundles >= MAX_PENDING || counts.bytes + bytes > MAX_PENDING_BYTES {
             return None;
         }
         counts.bundles += 1;
         counts.bytes += bytes;
         Some(Hold {
-            counts: Arc::clone(&self.counts),
+            counts: Arc::clone(shared),
             bytes,
         })
     }
 
     /// Resolves (with an error) once the session is gone.
     pub(crate) fn ended(&self) -> tokio::sync::watch::Receiver<()> {
-        self.ended.subscribe()
+        self.ended
+            .get_or_init(|| tokio::sync::watch::Sender::new(()))
+            .subscribe()
     }
 }
 
@@ -102,15 +99,15 @@ mod tests {
         assert_eq!(held.len(), MAX_PENDING);
         assert!(scheduled.hold(10).is_none());
         drop(held);
-        assert_eq!(scheduled.counts.lock().bundles, 0);
-        assert_eq!(scheduled.counts.lock().bytes, 0);
+        assert_eq!(scheduled.counts.get().unwrap().lock().bundles, 0);
+        assert_eq!(scheduled.counts.get().unwrap().lock().bytes, 0);
 
         let big = scheduled.hold(MAX_PENDING_BYTES).unwrap();
         assert!(scheduled.hold(1).is_none());
         drop(big);
         assert!(scheduled.hold(1).is_some());
-        assert_eq!(scheduled.counts.lock().bundles, 0);
-        assert_eq!(scheduled.counts.lock().bytes, 0);
+        assert_eq!(scheduled.counts.get().unwrap().lock().bundles, 0);
+        assert_eq!(scheduled.counts.get().unwrap().lock().bytes, 0);
     }
 
     #[tokio::test]

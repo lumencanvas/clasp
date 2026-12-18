@@ -121,7 +121,7 @@ fn tungstenite_config(
 }
 
 /// Read buffer per connection, as tungstenite 0.21 read in 4 KiB chunks.
-const READ_BUFFER_SIZE: usize = 4 * 1024;
+const READ_BUFFER_SIZE: usize = 2 * 1024;
 
 /// Drain the outbound channel and write every currently-queued frame before
 /// flushing once. Batching the flush across the drained frames amortizes the

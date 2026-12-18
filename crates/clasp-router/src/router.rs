@@ -81,7 +81,9 @@ pub use token_recheck::DEFAULT_TOKEN_RECHECK_INTERVAL;
 
 /// Clasp router
 pub struct Router {
-    config: RouterConfig,
+    /// Shared: every connection task holds it, so a clone is one pointer
+    /// rather than a copy of the config's strings for each client.
+    config: Arc<RouterConfig>,
     /// Identity of this process incarnation in the cluster. See
     /// [`Router::pod_id`].
     pod_id: String,
@@ -168,7 +170,7 @@ impl Router {
         let presence = Arc::new(SessionPresence::noop(&pod_id));
 
         Self {
-            config,
+            config: Arc::new(config),
             pod_id,
             sessions: Arc::new(DashMap::new()),
             subscriptions: Arc::new(SubscriptionManager::new()),

@@ -34,7 +34,7 @@ pub(super) struct Connection {
     pub(super) sessions: Arc<DashMap<SessionId, Arc<Session>>>,
     pub(super) subscriptions: Arc<SubscriptionManager>,
     pub(super) state: Arc<RouterState>,
-    pub(super) config: RouterConfig,
+    pub(super) config: Arc<RouterConfig>,
     pub(super) running: Arc<RwLock<bool>>,
     pub(super) shutdown_rx: tokio::sync::watch::Receiver<bool>,
     pub(super) token_validator: Option<Arc<dyn TokenValidator>>,

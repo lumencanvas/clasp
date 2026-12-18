@@ -146,6 +146,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - REPLAY and the admin journal API return at most 1000 entries a request.
 - Outbound coalescing finds a queued param in O(1); the state store indexes addresses in order, so a snapshot of one namespace reads only that namespace (16 ms to 11 µs at 100,000 params).
 - WebSocket connections read on the session task and frames are shared across subscribers without copies (tokio-tungstenite 0.30); an idle connection costs about half the memory it did. The relay uses mimalloc and a fat-LTO release build.
+- A further 2 KB or so off each idle connection (about 20%: 10.7 to 8.3 KB bare, 12.3 to 10.1 KB subscribed, measured locally): a 2 KiB WebSocket read buffer instead of 4 KiB, one shared router config instead of a copy per connection, and scheduled-bundle state made only for sessions that schedule.
 - MQTT connections are held to `--max-subscriptions`; state-sync answers run at most 2 at a time per pod; each NATS subscription buffers 4096 messages.
 - A slow client logs one warning per notification window instead of one per dropped message.
 - Connection logs (WebSocket accept, session created, disconnect, plain HTTP probes) are at `debug`, and the relay writes logs through a bounded queue on its own thread, dropping lines with a warning instead of blocking a worker when its output is slow. At `info`, 10,000 connections took a third of a 1 GB droplet's CPU in journald and rsyslog.
