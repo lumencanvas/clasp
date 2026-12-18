@@ -80,6 +80,17 @@ fn the_same_frame_is_encoded_once_and_shared() {
 }
 
 #[test]
+fn clients_with_their_own_namespace_arc_share_the_packet() {
+    // The adapter makes one Arc per connection, so equal names must match.
+    let a: Arc<str> = Arc::from("/mqtt");
+    let b: Arc<str> = Arc::from("/mqtt");
+    let shared = frame(&set("/mqtt/two/clients", 3.0));
+    let first = packet_for(&shared, &a).unwrap();
+    let second = packet_for(&shared, &b).unwrap();
+    assert_eq!(first.as_ptr(), second.as_ptr());
+}
+
+#[test]
 fn a_new_frame_of_the_same_length_is_not_confused_with_the_last() {
     let ns: Arc<str> = Arc::from("/mqtt");
     let a = frame(&set("/mqtt/x/a", 1.0));

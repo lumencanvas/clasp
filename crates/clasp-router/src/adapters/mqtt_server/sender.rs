@@ -87,7 +87,8 @@ fn packet_for(frame: &Bytes, namespace: &Arc<str>) -> Option<Bytes> {
         if let Some(hit) = last.as_ref() {
             if hit.frame.as_ptr() == frame.as_ptr()
                 && hit.frame.len() == frame.len()
-                && Arc::ptr_eq(&hit.namespace, namespace)
+                // By value: each connection holds its own Arc of the name.
+                && *hit.namespace == **namespace
             {
                 return hit.packet.clone();
             }
