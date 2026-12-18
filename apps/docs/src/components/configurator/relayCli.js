@@ -167,5 +167,8 @@ export function relayProblems(config) {
   }
   if (config.clusterEnabled && !config.natsUrl) problems.push('a cluster needs a NATS URL')
   if (config.adminPort && !config.authEnabled) problems.push('--admin-port needs auth')
+  if (config.clusterEnabled && config.stateBackend === 'kv' && config.persistEnabled) {
+    problems.push('--state-backend kv keeps params in NATS: turn off --persist')
+  }
   return problems
 }
