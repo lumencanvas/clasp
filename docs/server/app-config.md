@@ -84,11 +84,11 @@ Rules apply to every write a client makes: SET, PUBLISH, each part of a BUNDLE, 
     {
       "path": "/app/room/{roomId}/messages/{msgId}",
       "checks": [
-        {"check": "value_field_equals_session", "field": "fromId"},
-        {"check": "require_value_field", "field": "content"}
+        {"type": "value_field_equals_session", "field": "fromId"},
+        {"type": "require_value_field", "field": "content"}
       ],
       "pre_checks": [
-        {"check": "state_not_null", "lookup": "/app/room/{roomId}/meta"}
+        {"type": "state_not_null", "lookup": "/app/room/{roomId}/meta"}
       ],
       "mode": "all",
       "allow_null_write": false
@@ -122,7 +122,7 @@ Looks up existing state at a path and verifies that a specific field equals the 
 
 ```json
 {
-  "check": "state_field_equals_session",
+  "type": "state_field_equals_session",
   "lookup": "/app/room/{roomId}/meta",
   "field": "creatorId"
 }
@@ -136,12 +136,38 @@ Verifies that state exists at a lookup path. Use this to enforce that a prerequi
 
 ```json
 {
-  "check": "state_not_null",
+  "type": "state_not_null",
   "lookup": "/app/room/{roomId}/presence/{session}"
 }
 ```
 
 The `{session}` placeholder is replaced with the writing session's userId. This check ensures the user has a presence entry in the room before allowing the write.
+
+#### state_null
+
+The opposite: passes when nothing (or null) is stored at the lookup path. Use it to refuse writes while a record exists, such as a ban.
+
+```json
+{
+  "type": "state_null",
+  "lookup": "/app/room/{roomId}/bans/{session}"
+}
+```
+
+With `"allow_null_write": true` on the rule, a banned user can still clear their own entries (leave the room) but write nothing else.
+
+#### segment_not_state_field
+
+Refuses the write when a path segment equals a field of a stored map. In a `pre_checks` list it stops admins from banning the room's creator:
+
+```json
+{
+  "type": "segment_not_state_field",
+  "segment": "targetId",
+  "lookup": "/app/room/{roomId}/meta",
+  "field": "creatorId"
+}
+```
 
 #### value_field_equals_session
 
@@ -149,7 +175,7 @@ Checks that a field in the value being written matches the session's userId. Use
 
 ```json
 {
-  "check": "value_field_equals_session",
+  "type": "value_field_equals_session",
   "field": "fromId"
 }
 ```
@@ -162,7 +188,7 @@ Checks that a named path segment from the write address matches the session's us
 
 ```json
 {
-  "check": "segment_equals_session",
+  "type": "segment_equals_session",
   "segment": "userId"
 }
 ```
@@ -175,7 +201,7 @@ Passes if state exists at either of two lookup paths. Use this for bidirectional
 
 ```json
 {
-  "check": "either_state_not_null",
+  "type": "either_state_not_null",
   "lookup_a": "/app/friends/{session}/{targetId}",
   "lookup_b": "/app/friends/{targetId}/{session}"
 }
@@ -189,7 +215,7 @@ Ensures the written value contains a specific field. Use this for schema enforce
 
 ```json
 {
-  "check": "require_value_field",
+  "type": "require_value_field",
   "field": "content"
 }
 ```
@@ -202,7 +228,7 @@ Rejects the write unless the address matches an additional sub-pattern. Use this
 
 ```json
 {
-  "check": "reject_unless_path_matches",
+  "type": "reject_unless_path_matches",
   "pattern": "/app/requests/{targetId}/{fromId}"
 }
 ```
@@ -283,6 +309,21 @@ State is visible only if a related piece of state exists.
 
 Room state is visible only to clients who have a presence entry in that room. `{session}` is replaced with the requesting session's userId.
 
+### unless_set
+
+Any visibility rule with a `path` can also name `unless_set`: the state is hidden from a session while that address holds a value (not null), whatever `visible` says.
+
+```json
+{
+  "path": "/app/room/{roomId}/**",
+  "visible": "require_state_not_null",
+  "lookup": "/app/room/{roomId}/presence/{session}",
+  "unless_set": "/app/room/{roomId}/bans/{session}"
+}
+```
+
+A banned member stops receiving the room's state and messages at once, on every send path. The relay refuses `unless_set` on a rule without `path`.
+
 ## Rate Limits
 
 Throttle authentication endpoints to prevent brute-force attacks.
@@ -323,17 +364,17 @@ A minimal app config for a chat application:
     {
       "path": "/chat/room/{roomId}/messages/{msgId}",
       "checks": [
-        {"check": "value_field_equals_session", "field": "fromId"},
-        {"check": "require_value_field", "field": "content"}
+        {"type": "value_field_equals_session", "field": "fromId"},
+        {"type": "require_value_field", "field": "content"}
       ],
       "pre_checks": [
-        {"check": "state_not_null", "lookup": "/chat/room/{roomId}/meta"}
+        {"type": "state_not_null", "lookup": "/chat/room/{roomId}/meta"}
       ]
     },
     {
       "path": "/chat/user/{userId}/profile",
       "checks": [
-        {"check": "segment_equals_session", "segment": "userId"}
+        {"type": "segment_equals_session", "segment": "userId"}
       ]
     }
   ],

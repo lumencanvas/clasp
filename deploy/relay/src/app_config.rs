@@ -97,6 +97,11 @@ pub enum WriteCheck {
     #[serde(rename = "state_not_null")]
     StateNotNull { lookup: String },
 
+    /// Look up `lookup` in state, pass if it is missing or null (for
+    /// example: no ban recorded for the writer).
+    #[serde(rename = "state_null")]
+    StateNull { lookup: String },
+
     /// Extract `field` from the written value, compare to session subject.
     #[serde(rename = "value_field_equals_session")]
     ValueFieldEqualsSession { field: String },
@@ -104,6 +109,16 @@ pub enum WriteCheck {
     /// A named segment from the path pattern must equal the session subject.
     #[serde(rename = "segment_equals_session")]
     SegmentEqualsSession { segment: String },
+
+    /// A named segment must NOT equal `field` of the Map at `lookup` (for
+    /// example: no one may ban the room's creator). Passes when the state
+    /// or the field is missing.
+    #[serde(rename = "segment_not_state_field")]
+    SegmentNotStateField {
+        segment: String,
+        lookup: String,
+        field: String,
+    },
 
     /// Pass if either `lookup_a` or `lookup_b` exists and is not null in state.
     #[serde(rename = "either_state_not_null")]
@@ -155,6 +170,12 @@ pub struct VisibilityRule {
     /// For `"owner"` mode: sub-path that is publicly visible even for non-owners.
     #[serde(default)]
     pub public_sub: Option<String>,
+
+    /// Hidden, whatever `visible` says, while this state is set (not null),
+    /// for example a ban recorded for the session. Takes the rule's path
+    /// captures and `{session}`; needs `path`.
+    #[serde(default)]
+    pub unless_set: Option<String>,
 }
 
 /// How visibility is determined.
@@ -452,6 +473,14 @@ fn evaluate_single_check(
             }
         }
 
+        WriteCheck::StateNull { lookup } => {
+            let addr = substitute(lookup, captures, session_id);
+            match state.get(&addr) {
+                Some(Value::Null) | None => Ok(()),
+                Some(_) => state_denied(format_args!("state is set at '{}'", addr)),
+            }
+        }
+
         WriteCheck::ValueFieldEqualsSession { field } => {
             let field_val = match value {
                 Value::Map(map) => map.get(field.as_str()).and_then(|v| v.as_str()),
@@ -475,6 +504,29 @@ fn evaluate_single_check(
                     segment, val, session_id
                 )),
                 None => Err(format!("Path segment '{}' not found in pattern", segment)),
+            }
+        }
+
+        WriteCheck::SegmentNotStateField {
+            segment,
+            lookup,
+            field,
+        } => {
+            let Some(val) = captures.get(segment.as_str()) else {
+                return Err(format!("Path segment '{}' not found in pattern", segment));
+            };
+            let addr = substitute(lookup, captures, session_id);
+            let stored = match state.get(&addr) {
+                Some(Value::Map(map)) => map.get(field.as_str()).and_then(|v| v.as_str().map(String::from)),
+                _ => None,
+            };
+            if stored.as_deref() == Some(*val) {
+                state_denied(format_args!(
+                    "path segment '{}' equals field '{}' at '{}'",
+                    segment, field, addr
+                ))
+            } else {
+                Ok(())
             }
         }
 

@@ -3,7 +3,8 @@
 use super::{AppConfig, WriteCheck};
 
 impl AppConfig {
-    /// Refuse a rule path with `**` before its last segment. The rule
+    /// Refuse a rule path with `**` before its last segment, and an
+    /// `unless_set` visibility rule without a path. The rule
     /// matcher ([`super::match_address`]) reads `**` as every remaining
     /// segment and ignores what follows it, so `/app/**/admin` would apply
     /// its rule to everything under `/app`.
@@ -23,6 +24,11 @@ impl AppConfig {
         for rule in &self.snapshot_visibility {
             if let Some(path) = &rule.path {
                 paths.push(("snapshot_visibility", path));
+            } else if let Some(unless) = &rule.unless_set {
+                return Err(format!(
+                    "app config snapshot_visibility: `unless_set` (`{unless}`) needs a `path` \
+                     to take its captures from"
+                ));
             }
         }
         match paths

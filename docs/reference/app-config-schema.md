@@ -93,7 +93,7 @@ Rules cover SET, PUBLISH, BUNDLE and MQTT publishes. On an authenticated relay, 
 
 Each check is a JSON object with a `type` field that determines the check kind. Below is the complete reference for all 7 check types.
 
-A write refused by a check that looks at state (`state_field_equals_session`, `state_not_null`, `either_state_not_null`) gets the error `Not allowed by the app's write rules`, the same whether the looked-up state exists or not and without the looked-up address, so a refused write does not reveal state the writer cannot read. The relay logs the detail at debug level. Checks on the written value or path report what failed.
+A write refused by a check that looks at state (`state_field_equals_session`, `state_not_null`, `state_null`, `either_state_not_null`) gets the error `Not allowed by the app's write rules`, the same whether the looked-up state exists or not and without the looked-up address, so a refused write does not reveal state the writer cannot read. The relay logs the detail at debug level. Checks on the written value or path report what failed.
 
 ### state_field_equals_session
 
@@ -132,6 +132,44 @@ Look up a value in state and require that it exists and is not null.
 | `lookup` | string | yes | State address to check. Supports `{captures}` and `{session}`. |
 
 **Behavior:** Passes if the state at `lookup` exists and is not null. Fails otherwise.
+
+### state_null
+
+Look up a value in state and require that it is missing or null.
+
+```json
+{
+  "type": "state_null",
+  "lookup": "/app/room/{roomId}/bans/{session}"
+}
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `lookup` | string | yes | State address to check. Supports `{captures}` and `{session}`. |
+
+**Behavior:** Passes if nothing, or null, is stored at `lookup`. Fails otherwise, with the same `Not allowed by the app's write rules` error as the other state checks.
+
+### segment_not_state_field
+
+Require that a path segment does not equal a field of a stored map.
+
+```json
+{
+  "type": "segment_not_state_field",
+  "segment": "targetId",
+  "lookup": "/app/room/{roomId}/meta",
+  "field": "creatorId"
+}
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `segment` | string | yes | Capture name from the rule path |
+| `lookup` | string | yes | State address of a map. Supports `{captures}` and `{session}`. |
+| `field` | string | yes | Field of that map to compare with the segment |
+
+**Behavior:** Fails if the map at `lookup` has `field` equal to the segment (for example, banning the room's creator). Passes when the state or field is missing.
 
 ### value_field_equals_session
 
@@ -314,6 +352,7 @@ Only show the parameter if a related state entry exists and is not null (e.g., p
 | `owner_segment` | string | for owner | Path capture name that must equal the session subject |
 | `lookup` | string | for require_state_not_null | State address template to check |
 | `public_sub` | string | no | For owner mode: sub-path visible to non-owners |
+| `unless_set` | string | no | Hidden while this state address holds a value (not null), whatever `visible` says; supports `{captures}` and `{session}`; needs `path`. Example: `/app/room/{roomId}/bans/{session}` |
 
 If neither `path_contains` nor `path` is set, the rule matches all addresses (catch-all).
 

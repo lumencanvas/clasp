@@ -52,6 +52,14 @@ impl RuleSnapshotFilter {
     /// Check if a path is visible to the session (first-match rule wins).
     fn is_visible(&self, address: &str, session_id: &str, state: &RouterState) -> bool {
         if let Some(rule) = self.first_rule(address) {
+            if let (Some(unless), Some(pattern)) = (&rule.unless_set, &rule.path) {
+                if let Some(captures) = match_address(pattern, address) {
+                    let addr = substitute(unless, &captures, session_id);
+                    if matches!(state.get(&addr), Some(v) if !matches!(v, Value::Null)) {
+                        return false;
+                    }
+                }
+            }
             return match &rule.visible {
                 VisibilityMode::Bool(b) => *b,
                 VisibilityMode::Dynamic(mode) => match mode.as_str() {
