@@ -33,7 +33,8 @@ pub(super) fn websocket_config(max_queued_bytes: usize) -> Result<clasp_router::
 /// The listeners `config` turns on, and their names for the banner. Fails
 /// if none is on.
 pub(super) fn multi_protocol_config(
-    config: &RelayConfig,
+    // Unused only in a build with no listener feature.
+    #[allow(unused_variables)] config: &RelayConfig,
 ) -> Result<(MultiProtocolConfig, Vec<&'static str>)> {
     #[allow(unused_mut)]
     let mut protocols = Vec::new();

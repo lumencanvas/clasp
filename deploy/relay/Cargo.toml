@@ -73,7 +73,7 @@ egress-oracle = ["clasp-router/egress-oracle"]
 mimalloc = { version = "0.1", default-features = false }
 # Published crates from crates.io
 clasp-core = "5.0"
-clasp-router = "5.0"
+clasp-router = { version = "5.0", default-features = false }
 clasp-discovery = { version = "5.0", features = ["rendezvous"], optional = true }
 clasp-journal = { version = "5.0", features = ["sqlite"], optional = true }
 clasp-caps = { version = "5.0", optional = true }

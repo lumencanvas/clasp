@@ -224,6 +224,8 @@ impl Router {
         let mut handles = vec![];
 
         for config in transports {
+            // Unused only in a build with no transport feature.
+            #[allow(unused_variables)]
             let router = self.clone_internal();
             let handle = tokio::spawn(async move {
                 match config {
@@ -276,7 +278,11 @@ impl Router {
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn serve_all(&self, config: MultiProtocolConfig) -> Result<()> {
+    pub async fn serve_all(
+        &self,
+        // Unused only in a build with no transport feature.
+        #[allow(unused_variables)] config: MultiProtocolConfig,
+    ) -> Result<()> {
         use futures::future::select_all;
 
         // The event log check, and a shared log's starting point, before the
@@ -290,6 +296,7 @@ impl Router {
         self.bus_interest.ensure_state_sync(&self.pod_id).await;
 
         let mut handles: Vec<tokio::task::JoinHandle<Result<()>>> = vec![];
+        #[allow(unused_mut)]
         let mut protocol_names: Vec<&str> = vec![];
 
         // WebSocket server
