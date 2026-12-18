@@ -1,0 +1,54 @@
+{
+  "memory": 0,
+  "storage": 0,
+  "reserved_memory": 0,
+  "reserved_storage": 0,
+  "accounts": 1,
+  "ha_assets": 17,
+  "api": {
+    "level": 1,
+    "total": 72,
+    "errors": 16
+  },
+  "server_id": "NCGFGJHOXSTKWCTOU5IP7HE5PLX4PG24BOWL2JM45A3QCLPZPWN6EINA",
+  "now": "2026-12-18T01:11:27.106024593Z",
+  "config": {
+    "max_memory": 3079560192,
+    "max_storage": 59797493760,
+    "store_dir": "/data/jetstream/jetstream",
+    "sync_interval": 120000000000
+  },
+  "limits": {},
+  "streams": 16,
+  "consumers": 0,
+  "messages": 0,
+  "bytes": 0,
+  "meta_cluster": {
+    "name": "clasp",
+    "leader": "n1",
+    "peer": "fjFyEjc1",
+    "replicas": [
+      {
+        "name": "n2",
+        "current": true,
+        "active": 252989510,
+        "peer": "44jzkV9D"
+      },
+      {
+        "name": "n3",
+        "current": true,
+        "active": 253035923,
+        "peer": "BXScrY9i"
+      }
+    ],
+    "cluster_size": 3,
+    "pending": 0,
+    "snapshot": {
+      "pending_entries": 0,
+      "pending_size": 0,
+      "last_time": "2026-12-18T01:11:25.595582199Z",
+      "last_duration": 564079
+    }
+  },
+  "total": 1
+}

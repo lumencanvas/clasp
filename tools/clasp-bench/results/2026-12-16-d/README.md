@@ -7,13 +7,14 @@ droplet), HAProxy and the bench on `cb-load` (`c-4-intel`). Every run is the
 rooms scenario with params: rooms of 50, a SET every 5 s from each client,
 2,000 clients per pod. `stage-d.sh` lists every run and its fault.
 
-Three batches:
+Four batches:
 
 | directory | relay | bench | what |
 |---|---|---|---|
 | `2026-12-16-d` | 8a2a3ee | 8a2a3ee | every run; scaling twice (once on a fresh cluster) |
 | `2026-12-17-d2` | f8e76d8 (fixes below) | f8e76d8 (repeats counted apart) | scale-2, scale-5, cut-60s, clock-skew again |
 | `2026-12-17-d3` | f8e76d8, `--param-cache-keep 0` on two pods | f8e76d8 | scale-2, to rule the cache out |
+| `2026-12-18-d4` | 260e776 (scan retry, outage sends) | 260e776 | scaling, nats-kill, cut-60s; see its README |
 
 ## Against the C6 criteria
 

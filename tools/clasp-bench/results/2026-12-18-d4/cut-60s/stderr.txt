@@ -1,0 +1,1 @@
+rooms-of-50: 10000 of 10000 connected (connect p99 8131 us); sent 2000/s, delivered 83037/s (84.73%), latency p50 1627 p99 2213887 max 59047935 us, 1795738 coalesced, 0 publishers and 0 subscribers dropped; across routers p99 2942975 us; 0 dropped, 0 not back, rejoin p99 0 us; client CPU 2.63/s
