@@ -67,6 +67,7 @@ function logout() {
   userName.value = ''
   authMode.value = ''
   activeToken = null
+  sessionExpired.value = false
   localStorage.removeItem('clasp_demo_token')
   localStorage.removeItem('clasp_demo_name')
   localStorage.removeItem('clasp_demo_auth')
@@ -117,6 +118,9 @@ function onTokenRefused() {
 async function ensureAuth(fallbackName) {
   // Registered users keep their token -- only guests need a fresh one
   if (authMode.value === 'user' && authToken.value) return
+  // A user whose session expired signs in again; a demo page mounting
+  // meanwhile must not quietly turn them into a guest.
+  if (sessionExpired.value) throw new Error('Your session expired. Sign in again.')
 
   // Get a fresh guest token. Avoids stale CPSK tokens after relay restart.
   // If the name conflicts with a registered user (409), use a generic name.
@@ -148,17 +152,20 @@ async function connect() {
     connected.value = false
   }
 
-  const { ClaspBuilder } = await import('@clasp-to/core')
-  const builder = new ClaspBuilder(RELAY_URL)
-    .withName(userName.value || 'demo-user')
-    .withReconnect(true)
-  if (token) builder.withToken(token)
-
-  let c
+  // Built by hand rather than with ClaspBuilder.connect(), so a first
+  // connect that fails still leaves a handle: core 4.3 keeps reconnecting
+  // that client, and only its last ERROR says the token was refused (the
+  // rejection itself reads "Connection closed before WELCOME").
+  const { Clasp } = await import('@clasp-to/core')
+  const options = { name: userName.value || 'demo-user', reconnect: true }
+  if (token) options.token = token
+  const c = new Clasp(RELAY_URL, options)
   try {
-    c = await builder.connect()
+    await c.connect()
   } catch (e) {
-    if (isRefusalError(e)) onTokenRefused()
+    const refused = isRefusalError(e) || lastErrorRefused(c)
+    try { c.close() } catch {}
+    if (refused) onTokenRefused()
     throw e
   }
 
