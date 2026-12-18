@@ -47,15 +47,12 @@ impl AddressMapping {
 
             for (i, part) in from_parts.iter().enumerate() {
                 if !part.is_empty() {
-                    if let Some(pos) = remaining.find(part) {
-                        if i > 0 {
-                            let captured = &remaining[..pos];
-                            result = result.replacen('*', captured, 1);
-                        }
-                        remaining = &remaining[pos + part.len()..];
-                    } else {
-                        return None;
+                    let pos = remaining.find(part)?;
+                    if i > 0 {
+                        let captured = &remaining[..pos];
+                        result = result.replacen('*', captured, 1);
                     }
+                    remaining = &remaining[pos + part.len()..];
                 }
             }
 

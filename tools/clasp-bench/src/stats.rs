@@ -184,6 +184,18 @@ pub struct ClientUsage {
 }
 
 impl ClientUsage {
+    /// Not measured on Windows (no `getrusage`): all zero there.
+    #[cfg(not(unix))]
+    pub fn now(_elapsed_secs: f64) -> Self {
+        Self {
+            user_cpu_secs: 0.0,
+            sys_cpu_secs: 0.0,
+            cpu_per_sec: 0.0,
+            max_rss_kb: 0,
+        }
+    }
+
+    #[cfg(unix)]
     pub fn now(elapsed_secs: f64) -> Self {
         // SAFETY: getrusage writes into the struct it is given.
         let usage = unsafe {

@@ -44,6 +44,8 @@ pub(crate) async fn handle(
 /// [`crate::write_path::write_param`]); the writer gets its own update
 /// through its subscription, if any. The revision and the encoded SET for
 /// the bus, or the ERROR for the client.
+// The ERROR is sent as is; boxing it would only move the allocation.
+#[allow(clippy::result_large_err)]
 pub(super) async fn store(
     set: &clasp_core::SetMessage,
     session: &crate::session::Session,

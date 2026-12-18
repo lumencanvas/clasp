@@ -71,11 +71,18 @@ impl ClientSubscription {
 
     /// Advance the cursor to `seq` if it is new. Returns whether it was.
     fn advance(cursor: &AtomicU64, seq: u64) -> bool {
-        cursor
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
-                (current == CURSOR_UNKNOWN || seq > current).then_some(seq)
-            })
-            .is_ok()
+        // A compare-exchange loop: `fetch_update` is deprecated on newer
+        // Rust and its replacement is newer than the MSRV.
+        let mut current = cursor.load(Ordering::SeqCst);
+        loop {
+            if !(current == CURSOR_UNKNOWN || seq > current) {
+                return false;
+            }
+            match cursor.compare_exchange_weak(current, seq, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return true,
+                Err(actual) => current = actual,
+            }
+        }
     }
 }
 

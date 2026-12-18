@@ -153,7 +153,13 @@ fn main() -> Result<()> {
 }
 
 /// Raise the open-file limit to its hard maximum: every connection is a
+/// descriptor. Windows has no such limit to raise.
+#[cfg(not(unix))]
+fn raise_fd_limit() {}
+
+/// Raise the open-file limit to its hard maximum: every connection is a
 /// descriptor.
+#[cfg(unix)]
 fn raise_fd_limit() {
     // SAFETY: getrlimit and setrlimit read and write the struct given.
     unsafe {

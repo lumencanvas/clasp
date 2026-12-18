@@ -22,12 +22,23 @@ pub(crate) struct ConnectionSlot(Arc<ConnectionSlots>);
 impl ConnectionSlots {
     /// Take a slot, unless `max` (non-zero) are taken. Zero is no cap.
     pub(crate) fn try_take(self: &Arc<Self>, max: usize) -> Option<ConnectionSlot> {
-        self.open
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |open| {
-                (max == 0 || open < max).then_some(open + 1)
-            })
-            .ok()
-            .map(|_| ConnectionSlot(Arc::clone(self)))
+        // A compare-exchange loop: `fetch_update` is deprecated on newer
+        // Rust and its replacement is newer than the MSRV.
+        let mut open = self.open.load(Ordering::Acquire);
+        loop {
+            if max != 0 && open >= max {
+                return None;
+            }
+            match self.open.compare_exchange_weak(
+                open,
+                open + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(ConnectionSlot(Arc::clone(self))),
+                Err(actual) => open = actual,
+            }
+        }
     }
 
     /// Connections holding a slot now.
