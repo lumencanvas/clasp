@@ -565,10 +565,14 @@ async fn guest(
 }
 
 /// Build the auth HTTP router.
-/// `cors_origins`: comma-separated allowed origins, or empty/None for permissive (dev only).
+/// `cors_origins`: comma-separated allowed origins, or empty/None/`*` for
+/// permissive (dev only).
 pub fn auth_router(state: Arc<AuthState>, cors_origins: Option<&str>) -> Router {
+    // `*` among the origins means any origin; passed to `AllowOrigin::list`
+    // it panicked at startup.
+    let any = |origins: &str| origins.split(',').any(|o| o.trim() == "*");
     let cors = match cors_origins {
-        Some(origins) if !origins.trim().is_empty() => {
+        Some(origins) if !origins.trim().is_empty() && !any(origins) => {
             let allowed: Vec<HeaderValue> = origins
                 .split(',')
                 .filter_map(|o| o.trim().parse().ok())
