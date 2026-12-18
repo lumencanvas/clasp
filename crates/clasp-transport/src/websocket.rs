@@ -120,7 +120,10 @@ fn tungstenite_config(
     ws_config
 }
 
-/// Read buffer per connection, as tungstenite 0.21 read in 4 KiB chunks.
+/// Read buffer per connection. Every idle connection holds it, so it is
+/// kept small: 2 KiB holds a typical CLASP frame in one read (4 KiB cost
+/// 2 KB more per connection; 1 KiB saved another 1 KB, but its tail latency
+/// looked slightly worse).
 const READ_BUFFER_SIZE: usize = 2 * 1024;
 
 /// Drain the outbound channel and write every currently-queued frame before
