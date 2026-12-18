@@ -58,6 +58,16 @@ Five things set it apart from generic pub/sub:
 └─────────────┘     └─────────────┘     └─────────────┘
 ```
 
+## New in 5.0
+
+- **Clusters.** Several relays act as one over NATS: delivery across relays, shared state in JetStream KV, strict params with cluster-wide locks, event replay, and recovery from NATS outages. [Running a cluster](docs/deployment/cluster.md)
+- **Native TLS.** `clasp-relay --ws-tls --cert ... --key ...` serves `wss://` with no proxy in front and picks up renewed certificates without a restart, at about 9 KB per client against 110 to 230 KB through Caddy.
+- **Security.** Read scopes and visibility apply to every message a client is sent, sessions end with their token, MQTT clients of an authenticated relay need tokens, capability chains are verified link by link, admin APIs moved to their own local port. [Upgrading to 5.0](docs/reference/upgrading-to-5.0.md)
+- **Performance.** Half the memory per connection, no ACK per SET, ordered fan-out to many subscribers, bounded queues and handshakes. Measured on droplets: see [Performance](#performance).
+- **Clients.** GET replies matched to their requests, fast misses, resumable subscriptions, `max_rate` and `epsilon` applied, scheduled bundles that wait, timelines on the wire.
+
+Clients from 4.x keep working against a 5.0 relay and 5.0 clients against a 4.x relay (checked with [`tools/compat`](tools/compat/)); the [upgrade guide](docs/reference/upgrading-to-5.0.md) lists what an app or an operator has to change, and [CHANGELOG.md](CHANGELOG.md) everything else.
+
 ## Install
 
 ### CLI
@@ -383,7 +393,10 @@ CLASP clients in different languages can seamlessly communicate:
 
 - **Protocol Connections**: OSC, MIDI, Art-Net, DMX, MQTT, WebSocket, Socket.IO, HTTP/REST
 - **Signal Routing**: Wildcard patterns (`*`, `**`), 18 built-in transforms, custom WASM transforms via LensVM
-- **Low Latency**: WebSocket transport with sub-millisecond overhead
+- **Low Latency**: WebSocket transport with sub-millisecond overhead; p99 31 ms at 100,000 deliveries a second on a $24 droplet
+- **Clusters**: several relays as one over NATS, shared state in JetStream KV, strict params and cluster-wide locks
+- **Native TLS**: `wss://` from the relay itself with certificate reload, MQTT over TLS, QUIC
+- **Bounded and observable**: per-client rate limits, bounded queues with per-signal drop policies, Prometheus metrics
 - **State Sync**: Automatic state synchronization between clients
 - **E2E Encryption**: Client-side AES-256-GCM encryption with ECDH key exchange, TOFU, auto-rotation
 - **Delegatable Auth**: Ed25519 capability tokens with UCAN-style delegation chains
@@ -398,38 +411,47 @@ CLASP clients in different languages can seamlessly communicate:
 
 ## Performance
 
-We believe in transparent benchmarking with honest methodology.
+Measured on DigitalOcean droplets with the [bench rig](tools/clasp-bench/rig/), CLASP 5.0, plain WebSocket unless noted. Each figure links to its run; [Capacity and Sizing](docs/deployment/capacity.md) has the per-size table and how to estimate your own.
 
-### Codec Benchmarks (In-Memory, Single Core)
+### One relay on a $6 droplet (1 shared vCPU, 1 GB)
 
-These measure raw encode/decode speed, the **theoretical ceiling**, not system throughput:
+| Test | Result |
+|------|--------|
+| Idle clients held | 25,000 (12.9 KB each in the relay, 3.8 KB in the kernel) |
+| Rooms of 50, 5,000 clients | 49,000 deliveries/s, all delivered, p50 5.4 ms, p99 38 ms |
+| Fan-out to 1,000 subscribers | 100,000 deliveries/s, all delivered |
+| Reconnect storm, 10,000 clients | all back in 9.1 s |
+| Soak, 20,501 clients with traffic | 30+ hours, nothing dropped, 333 MB flat, 62% CPU |
 
-| Protocol | Encode | Decode | Size | Notes |
-|----------|--------|--------|------|-------|
-| MQTT | 11.4M/s | 11.4M/s | 19 B | Minimal protocol |
-| **CLASP** | **8M/s** | **11M/s** | **31 B** | Rich semantics |
-| OSC | 4.5M/s | 5.7M/s | 24 B | UDP only |
-| JSON-WS | ~2M/s | ~2M/s | ~80 B | Typical JSON overhead |
+[Results](tools/clasp-bench/results/2026-12-16-a/README.md)
 
-⚠️ **Important**: These are codec-only numbers (no network, no routing, no state). Real system throughput is 10-100x lower depending on features enabled.
+### Against other servers on the same droplet (2 vCPU, 4 GB)
 
-### System Throughput (End-to-End)
+One server at a time, the same load from the same tool, 64-byte messages, each server with its defaults.
 
-Actual measured performance on localhost (macOS, M-series):
+| | CLASP | Centrifugo | Mosquitto | NanoMQ | EMQX |
+|---|---|---|---|---|---|
+| Fan-out, 100,000 deliveries/s | 100%, p99 31 ms | 100%, p99 40 ms | 45% | 58% | 26% |
+| Rooms, 245,000 deliveries/s | 100%, p99 0.56 s | 98.9%, p99 5.1 s | 26% | 9% | 4% |
+| Fan-in, 25,000/s into one client | 99.95%, p99 16 ms | 100%, p99 51 ms | 100%, p99 13 ms | 59% | 0% |
+| Memory per idle client | 13.6 KB | 35.7 KB | 1.0 KB | 13.0 KB | 36.9 KB |
 
-| Metric | P50 | P95 | P99 | Notes |
-|--------|-----|-----|-----|-------|
-| **SET (fire-and-forget)** | <1µs | 1µs | 39µs | Client → Router |
-| **Single-hop** | 34µs | 52µs | 82µs | Pub → Router → Sub |
-| **Fanout (10 subs)** | 1.3ms | 1.4ms | 1.4ms | Time until ALL receive |
-| **Fanout (100 subs)** | 2.0ms | 2.2ms | 2.6ms | Time until ALL receive |
-| **Throughput** | 74k msg/s | - | - | Single client, sustained |
+CLASP was the only server to deliver everything at every load (its MQTT port too). It loses on memory: Mosquitto holds an idle client in a fourteenth of it. [Results and method](tools/clasp-bench/results/2026-12-18-v2/README.md)
 
-Run benchmarks yourself:
-```bash
-cargo run --release -p clasp-e2e --bin latency-benchmarks
-cargo run --release -p clasp-e2e --bin chaos-tests
-```
+### A cluster of five relays over NATS
+
+10,000 clients in rooms across five relays: everything delivered, cross-relay p99 5.6 to 27 ms. A killed relay's clients all back with p99 2.4 s; a rolling upgrade loses no client; state converges in milliseconds after a NATS server is killed. [Results](tools/clasp-bench/results/2026-12-18-d4/README.md)
+
+### Codec (in memory, one core)
+
+| Protocol | Encode | Decode | Size |
+|----------|--------|--------|------|
+| MQTT | 11.4M/s | 11.4M/s | 19 B |
+| **CLASP** | **8M/s** | **11M/s** | **31 B** |
+| OSC | 4.5M/s | 5.7M/s | 24 B |
+| JSON over WebSocket | ~2M/s | ~2M/s | ~80 B |
+
+Codec only: no network, no routing, no state. The droplet figures above are what a relay does.
 
 ### Why Binary Encoding?
 
@@ -444,18 +466,18 @@ CLASP: [SET][flags][len][addr][value][rev]             → 31 bytes
 
 | Feature | CLASP | OSC | MQTT |
 |---------|-------|-----|------|
-| State synchronization | ✅ | ❌ | ❌ |
-| Late-joiner support | ✅ | ❌ | ✅ |
-| Typed signals (Param/Event/Stream) | ✅ | ❌ | ❌ |
-| Wildcard subscriptions | ✅ | ❌ | ✅ |
-| Clock sync | ✅ | ✅ | ❌ |
-| E2E encryption | ✅ | ❌ | ❌ |
-| Multi-protocol bridging | ✅ | ❌ | ❌ |
-| Delegatable auth (Ed25519) | ✅ | ❌ | ❌ |
-| Router-to-router federation | ✅ | ❌ | ❌ |
-| Server-side rules engine | ✅ | ❌ | ❌ |
-| Programmable transforms (WASM) | ✅ | ❌ | ❌ |
-| P2P state persistence (CRDTs) | ✅ | ❌ | ❌ |
+| State synchronization | yes | no | no |
+| Late-joiner support | yes | no | yes |
+| Typed signals (Param/Event/Stream) | yes | no | no |
+| Wildcard subscriptions | yes | no | yes |
+| Clock sync | yes | yes | no |
+| E2E encryption | yes | no | no |
+| Multi-protocol bridging | yes | no | no |
+| Delegatable auth (Ed25519) | yes | no | no |
+| Router-to-router federation | yes | no | no |
+| Server-side rules engine | yes | no | no |
+| Programmable transforms (WASM) | yes | no | no |
+| P2P state persistence (CRDTs) | yes | no | no |
 
 ### Timing Guarantees
 
