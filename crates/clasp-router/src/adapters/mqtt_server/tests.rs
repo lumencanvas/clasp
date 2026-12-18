@@ -432,7 +432,9 @@ async fn the_client_cap_counts_connections() {
 /// The MQTT connection ends when its token expires.
 #[tokio::test]
 async fn mqtt_connection_ends_when_its_token_expires() {
-    let h = auth_harness("read:/**,write:/**", Some(Duration::from_millis(300))).await;
+    // Long enough for a slow runner to connect before expiry (300 ms was
+    // not on Windows CI), short enough to land inside the 2 s close wait.
+    let h = auth_harness("read:/**,write:/**", Some(Duration::from_millis(1500))).await;
     let (mut stream, mut read) = connect(&h.addr).await;
     assert_eq!(h.sessions.len(), 1);
     let closed = closed_by_server(&mut stream, &mut read).await;
