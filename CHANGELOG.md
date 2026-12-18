@@ -158,7 +158,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 ### Dependencies and build
 
 - Rust 1.89 minimum (rusqlite 0.44, async-nats 0.53); CI builds on 1.89.
-- RustSec fixes across both lockfiles; wasmtime 36 LTS; rumqttc 0.25; p256 and k256 0.14.
+- RustSec fixes across both lockfiles; wasmtime 36 LTS (clasp-lens needs 36.0.25 or later, for RUSTSEC-2026-0691 and -0693); rumqttc 0.25; p256 and k256 0.14.
 - Lockfiles committed, builds `--locked`; images and actions pinned; relay images run as uid 999.
 - `cargo publish --workspace` publishes every crate in one step.
 - tokio-tungstenite 0.30; webrtc 0.14; QUIC and MQTT over TLS on aws-lc-rs, preferring post-quantum hybrid key exchange.
