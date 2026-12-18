@@ -70,7 +70,9 @@ function createRoom({ name, type, isPublic, encrypted = false, passwordSalt, pas
   }
 
   // Set room meta
-  const meta = { name, type, description: '', isPublic, encrypted }
+  // creatorId in meta is what the relay's write rules check for the
+  // creator-only writes (admins, bans, meta itself).
+  const meta = { name, type, description: '', isPublic, encrypted, creatorId: userId.value }
   if (passwordCheck) {
     meta.passwordSalt = passwordSalt
     meta.passwordCheck = passwordCheck
@@ -179,6 +181,7 @@ function createDM(targetUserId, targetName) {
     name: targetName,
     type: ROOM_TYPES.DM,
     isPublic: false,
+    creatorId: userId.value,
     dmUsers: roomData.dmUsers,
   })
 

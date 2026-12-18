@@ -80,6 +80,15 @@ describe('useRooms', () => {
     )
   })
 
+  it('createRoom names the creator in the meta the relay checks', () => {
+    const { createRoom } = useRooms()
+    createRoom({ name: 'Test', type: 'text', isPublic: false })
+    const meta = mockSet.mock.calls.find(c => c[0].endsWith('/meta'))[1]
+    expect(meta.creatorId).toBeTruthy()
+    const registry = mockSet.mock.calls.find(c => c[0].includes('/chat/registry/'))
+    expect(registry).toBeUndefined()
+  })
+
   it('createRoom with password stores hasPassword flag', () => {
     const { createRoom } = useRooms()
     createRoom({

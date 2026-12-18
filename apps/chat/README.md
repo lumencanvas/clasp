@@ -2,6 +2,8 @@
 
 Real-time chat app built on the CLASP protocol. Vue 3 SPA with text channels, video calls, friend system, and end-to-end encryption.
 
+Each room has a settings panel (gear button) for its creator and admins: invite link, name, visibility, password, channel group, promote, kick, ban. See [docs/room-admin.md](docs/room-admin.md) for screenshots and its known limits.
+
 ## Requirements
 
 - Node.js 20+

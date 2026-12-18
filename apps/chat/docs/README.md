@@ -10,6 +10,7 @@ Technical documentation for CLASP Chat, a real-time encrypted chat application b
 | [CLASP Protocol](./clasp-protocol.md) | How CLASP is used: operations, addressing, subscriptions, binary codec |
 | [Security Model](./security.md) | Authentication, authorization scopes, E2E encryption, key exchange, threat model |
 | [State & Lifecycle Diagrams](./state-diagrams.md) | Mermaid diagrams for auth flow, room lifecycle, key exchange, presence |
+| [Room Admin Panel](./room-admin.md) | What the room settings panel does, with screenshots, and its known limits |
 | [Deployment](./deployment.md) | Docker, Caddy, production infrastructure, environment variables |
 
 ## Quick Reference
