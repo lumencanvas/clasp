@@ -82,7 +82,9 @@ async fn a_connection_carries_one_request() {
 }
 
 /// A client that asks for a large answer and never reads it cannot hold
-/// the connection: the server gives up on the write.
+/// the connection: the server gives up on the write. The answer (about
+/// 7 MB) is larger than Linux lets the kernel buffer for one connection
+/// (send buffers grow to 4 MB), so the write cannot finish on its own.
 #[tokio::test]
 async fn a_client_that_never_reads_its_answer_is_dropped() {
     use clasp_discovery::rendezvous::{DeviceRegistration, RendezvousClient};
@@ -96,14 +98,14 @@ async fn a_client_that_never_reads_its_answer_is_dropped() {
     })
     .await;
     let client = RendezvousClient::new(&format!("http://{addr}"));
-    for i in 0..300 {
+    for i in 0..1000 {
         let mut registration = DeviceRegistration {
             name: format!("device {i}"),
             ..Default::default()
         };
         registration
             .metadata
-            .insert("pad".to_string(), "x".repeat(3000));
+            .insert("pad".to_string(), "x".repeat(7000));
         client.register(registration).await.unwrap();
     }
     let ask = b"GET /api/v1/discover?limit=1000 HTTP/1.1\r\nHost: x\r\n\r\n";
@@ -114,7 +116,7 @@ async fn a_client_that_never_reads_its_answer_is_dropped() {
     let full = closed_within(&mut reader, Duration::from_secs(5))
         .await
         .len();
-    assert!(full > 800_000, "answer of {full} bytes");
+    assert!(full > 6_000_000, "answer of {full} bytes");
 
     // Not read until long after every timeout.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();

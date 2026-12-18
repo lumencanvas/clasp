@@ -75,6 +75,8 @@ impl Drop for RelaySampler {
 
 #[cfg(test)]
 mod tests {
+    // `rss_kb` asks `ps`, which Windows does not have.
+    #[cfg(unix)]
     #[tokio::test]
     async fn this_process_has_a_resident_size() {
         let kb = super::rss_kb(std::process::id()).await;
