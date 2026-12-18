@@ -7,6 +7,7 @@
 //! tell a saturated client from a saturated router) and, for a local
 //! router, its memory per connection.
 
+pub mod compare;
 pub mod conn;
 pub mod payload;
 pub mod probe;
