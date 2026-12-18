@@ -1,12 +1,12 @@
 ---
 title: Scaling and Tuning
 description: Host tuning and backpressure behavior for high-connection relay deployments
-order: 7
+order: 8
 ---
 
 # Scaling and Tuning
 
-A single tuned relay handles low thousands to low tens of thousands of well-behaved WebSocket connections. Past that, run several relays as a [cluster](cluster.md). The binary alone does not get you there. An untuned host caps out near 1000 connections on file descriptors regardless of the code, so state these tuning assumptions next to any capacity figure you publish.
+A tuned relay holds 25,000 WebSocket clients on a 1 GB droplet and about 17 KB per idle client in all; [Capacity and Sizing](capacity.md) has the measured figures per server size. Past one server, run several relays as a [cluster](cluster.md). The binary alone does not get you there. An untuned host caps out near 1000 connections on file descriptors regardless of the code, so state these tuning assumptions next to any capacity figure you publish.
 
 The [DigitalOcean 1-Click Deploy](digitalocean-marketplace.md) image and the `bootstrap.sh` installer apply the file-descriptor limit and the host sysctls below for you. Apply them by hand on any other host.
 
@@ -49,10 +49,10 @@ net.core.wmem_max = 262144
 The relay applies per-connection backpressure so one slow consumer cannot stall the others. This is transparent on upgrade.
 
 - **Message size.** WebSocket messages are bounded at one CLASP frame, 65,547 bytes. The relay binary has no flag for this; only code that embeds the router and builds its own `WebSocketServer` with a `WebSocketConfig` can change it. An oversized message is rejected with a defined error and the connection is closed, not silently dropped.
-- **Outbound queue and drop policy.** Each connection has a bounded outbound queue (256 messages or 1 MiB by default). When it fills, behavior depends on signal type:
+- **Outbound queue and drop policy.** Each connection has a bounded outbound queue (256 messages or 1 MiB by default; `--max-queued-bytes` sets the bytes for WebSocket clients). When it fills, behavior depends on signal type:
   - Parameters coalesce to their latest value per address. You never lose the current value, only superseded intermediates.
   - Streams, gestures, and timelines drop the oldest queued message to keep the real-time tail.
-  - Events are never silently coalesced. A persistently slow event consumer is disconnected with a 503 reason so it reconnects and resyncs rather than leaking events.
+  - Events are never silently coalesced. An event that does not fit is refused and counted, and the client is told with ERROR 503; a persistently slow event consumer is disconnected with a 503 reason so it reconnects and resyncs rather than leaking events. A client that takes bursts from many publishers (a collector) can lose a few events this way at the default bound: raise `--max-queued-bytes` for it.
 - **Stalled peers.** Replies and snapshots are never dropped, but once 8 MiB is queued for one connection, or a write makes no progress for 30 s, the connection is closed. A WebSocket upgrade must finish within 10 s.
 - **Low latency.** `TCP_NODELAY` is set on all connections.
 - **Graceful shutdown.** On stop the relay stops accepting and closes connections cleanly, draining queued writes. See `--drain-timeout` on the [Relay Server](relay.md) page.
@@ -67,6 +67,7 @@ Two backpressure defaults changed and are worth noting when upgrading an existin
 
 ## Next Steps
 
+- [Capacity and Sizing](capacity.md): measured clients and messages per server size
 - [Running a Cluster](cluster.md): add capacity with more relay processes
 - [Relay Server](relay.md): configuration flags and graceful shutdown
 - [Production Checklist](production-checklist.md): verify your deployment

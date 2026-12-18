@@ -1,7 +1,7 @@
 ---
 title: Running a Cluster
 description: Run several relays as one cluster over NATS, with optional Redis presence and DefraDB state
-order: 8
+order: 9
 ---
 
 # Running a Cluster

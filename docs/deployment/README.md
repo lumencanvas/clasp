@@ -52,6 +52,7 @@ The default build includes `websocket` and `rendezvous` support. The relay needs
 - [Relay Server](relay.md): what the relay is, how to configure it
 - [Docker Deployment](docker.md): building and running containers
 - [Cloud Deployment](cloud.md): DigitalOcean walkthrough
+- [Capacity and Sizing](capacity.md): clients and messages per server size, measured
 - [Scaling and Tuning](scaling.md): host limits and backpressure for many connections
 - [Running a Cluster](cluster.md): several relays acting as one over NATS
 - [Production Checklist](production-checklist.md): TLS, auth, persistence, monitoring

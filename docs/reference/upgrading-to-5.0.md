@@ -1,6 +1,12 @@
+---
+title: Upgrading to 5.0
+description: What an app, device or deployment on CLASP 4.x has to change for 5.0, and what it can now use
+order: 12
+---
+
 # Upgrading to 5.0
 
-What changes for an app, device or deployment that already uses CLASP 4.x, and what you have to do about it. The full list of changes is in [CHANGELOG.md](../../CHANGELOG.md). Each item says whether you **must change something**, **should check something**, or **need do nothing**.
+What changes for an app, device or deployment that already uses CLASP 4.x, and what you have to do about it. The full list of changes is in [CHANGELOG.md](https://github.com/lumencanvas/clasp/blob/main/CHANGELOG.md). Each item says whether you **must change something**, **should check something**, or **need do nothing**.
 
 ## Who has to do what
 
@@ -299,6 +305,8 @@ Running several relay pods on a NATS bus (`--nats-url`) is new in 5.0; 4.5 had n
 
 **Can use:** `--ws-tls` serves `wss://` from the relay itself with `--cert` and `--key`, no reverse proxy in front. A renewed certificate is picked up within a minute without a restart, and a plain HTTP probe on the port still gets 200. Per idle connection it costs about 9 KB of memory, against 110 to 230 KB through Caddy, so a relay behind Caddy that runs out of memory before CPU holds far more clients this way. Caddy and load balancers keep working as before.
 
+**Can use:** `--max-queued-bytes` raises the 1 MiB of droppable messages queued for one WebSocket client before its drop policy applies. A client subscribed to many publishers takes bursts that can fill the default (0.05% of events refused at 25,000 a second in a test); raise it for such a relay. An MQTT server with a `--mqtt-namespace` other than `/mqtt` now delivers to its MQTT subscribers (their topics carried the namespace before, so nothing matched).
+
 ## Chat reference app
 
 If you run the chat app (`apps/chat` with `deploy/relay/config/chat.json`):
@@ -306,6 +314,7 @@ If you run the chat app (`apps/chat` with `deploy/relay/config/chat.json`):
 - **Must deploy the app and `chat.json` together.** Room encryption moved to `@clasp-to/crypto` wire v2 on `/chat/room/{id}/_e2e/...`; the old `/crypto/` scopes are gone from `chat.json`. 4.x and 5.0 chat clients cannot share an encrypted room.
 - **Encrypted history from 4.x does not open** in the 5.0 app (the old room keys are not migrated).
 - **Password rooms and namespaces:** their meta now carries `passwordSalt` and `passwordCheck` instead of `passwordHash` (namespaces kept theirs at `__auth`). Rooms and namespaces created on 4.x open without a password until their creator sets one again.
+- **Room admin works for new rooms only.** The app now writes `creatorId` into each new room's meta, which the `chat.json` rules check before Promote, Demote, rename, visibility and password changes. Rooms created before keep getting ERROR 403 for these. There is no way yet to repair such a room, because the write rules apply to every token; its creator can make a new room.
 - In an encrypted room, a message is never sent in the clear; without the room key the app says so and sends nothing.
 - If you keep your own copy of `chat.json`, add the `read:/chat/user/*/signingKey` scope and a `"visible": true` snapshot rule for `/chat/user/{userId}/signingKey` ahead of the owner-only `/chat/user/{userId}/**` rule. Without them the 5.0 relay keeps each user's message-signing key from everyone else: no message shows as verified, and the first message from each sender is held 2 seconds while the app waits for the key.
 

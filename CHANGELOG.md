@@ -57,6 +57,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Added
 
+- `clasp-relay --max-queued-bytes`: the bytes of droppable messages queued for one WebSocket client before its drop policy applies (1 MiB as before). For clients that take bursts from many publishers. Router: `MultiProtocolConfig::websocket_config`, `Router::serve_websocket_with`, `clasp_router::WebSocketConfig`.
 - Resumable subscriptions and LOGGED events (`@clasp-to/core` 4.4.0, Rust, Python).
 - GET of a missing address fails at once against a 5.0 router (HELLO feature `notfound`).
 - The router's WELCOME in the clients: Rust `Clasp::server()` (`ServerInfo`), JS `client.server`, Python `client.server` (`ServerInfo`), with its name, version and features (`resume` says it has an event log). JS: a live SET's callback gets `meta` with its revision, as snapshot values did.
@@ -82,6 +83,9 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Fixed
 
+- Demos app: when the relay refuses its token (expired, revoked, or unknown after a restart), a signed-in user is asked to sign in again and a guest gets a fresh token, instead of the client retrying the same token forever.
+- Chat app: the room creator can promote and demote admins, rename the room, and change its visibility and password. New rooms and DMs now carry `creatorId` in their meta, which the relay's chat rules check; before, the relay refused all of these with ERROR 403. Rooms created earlier keep the old behavior.
+- MQTT server: with a `--mqtt-namespace` other than `/mqtt`, messages to MQTT subscribers carried the namespace in their topic, so no subscriber's filter matched them. A message fanned out to many MQTT subscribers is now converted to an MQTT packet once, not once per subscriber.
 - Clusters: after a NATS outage a pod sends the latest value of each param set meanwhile and only recent events (`--nats-max-event-age`, default 5 s), and drops stream samples and gesture starts and moves, instead of its whole backlog in order up to a minute late; with 8 MiB waiting it kept the oldest and dropped the newest. Counted in `clasp_bus_stale_publishes_total`.
 - Clusters: a param scan no longer misses a bucket when its first pull finds no responder (a race in a JetStream cluster). After a reconnect, scan failures are logged one line per 10 s instead of one per subject.
 - Clusters: a pod whose NATS connection goes silent (packets dropped, not refused) notices in 10 to 15 s and reconnects; it took nearly two minutes, and until then it missed every cross-pod signal. A failed param write-back logs one warning per flush, not one per param.

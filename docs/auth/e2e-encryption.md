@@ -256,7 +256,7 @@ session.enable_encryption().await?;
 crypto.set_encrypted("/myapp/signals/fader", "/myapp/signals", "0.75").await?;
 ```
 
-See the [Rust crate README](../../crates/clasp-crypto/README.md) and [JS package README](../../bindings/js/packages/clasp-crypto/README.md) for full API details.
+See the [Rust crate README](https://github.com/lumencanvas/clasp/blob/main/crates/clasp-crypto/README.md) and [JS package README](https://github.com/lumencanvas/clasp/blob/main/bindings/js/packages/clasp-crypto/README.md) for full API details.
 
 ## Cross-Platform Interop
 
