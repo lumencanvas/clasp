@@ -60,6 +60,10 @@
           "lookup": "/chat/room/{roomId}/meta",
           "field": "creatorId",
           "allow_if_missing": true
+        },
+        {
+          "type": "value_field_equals_session",
+          "field": "creatorId"
         }
       ]
     },

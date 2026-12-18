@@ -189,7 +189,7 @@ function handleRemovePassword() {
         <div class="section-label">Room Settings</div>
 
         <!-- Room name -->
-        <div class="setting-row">
+        <div v-if="isRoomCreator" class="setting-row">
           <label class="setting-label">Room Name</label>
           <div class="setting-input-row">
             <input

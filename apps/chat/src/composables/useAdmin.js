@@ -11,7 +11,7 @@ import { ADDR } from '../lib/constants.js'
  * Only the creator can promote/demote admins and delete the room.
  */
 export function useAdmin(roomId) {
-  const { connected, set, emit: claspEmit, subscribe } = useClasp()
+  const { connected, set, get, emit: claspEmit, subscribe } = useClasp()
   const { userId } = useIdentity()
   const { currentRoom, updateRoomData } = useRooms()
   const { isEncrypted, rotateRoomKey, removePeerKey } = useCrypto()
@@ -43,12 +43,36 @@ export function useAdmin(roomId) {
   }
 
   /**
+   * The room meta to build a write on, or null while it has not arrived.
+   * Writing a partial meta would drop creatorId (and the password fields),
+   * and the relay then refuses the creator's later writes.
+   */
+  function loadedMeta() {
+    const meta = roomMeta.value
+    return meta && typeof meta === 'object' ? meta : null
+  }
+
+  /**
+   * Mark the room encrypted in its meta (creator only, one way). Reads the
+   * current meta first so the password fields and creatorId are kept.
+   */
+  async function markEncrypted() {
+    if (!connected.value || !roomId.value || !isRoomCreator.value) return
+    const rid = roomId.value
+    const meta = loadedMeta() || (await get(`${ADDR.ROOM}/${rid}/meta`))
+    if (!meta || typeof meta !== 'object' || meta.encrypted) return
+    set(`${ADDR.ROOM}/${rid}/meta`, { ...meta, encrypted: true })
+  }
+
+  /**
    * Update room name (admin). Also updates registry if public.
    */
   function updateRoomName(newName) {
-    if (!connected.value || !roomId.value || !isAdmin.value || !newName?.trim()) return
+    // Creator only: the relay's meta rule accepts no one else.
+    if (!connected.value || !roomId.value || !isRoomCreator.value || !newName?.trim()) return
     const rid = roomId.value
-    const meta = roomMeta.value || {}
+    const meta = loadedMeta()
+    if (!meta) return
     const updatedMeta = { ...meta, name: newName.trim() }
     set(`${ADDR.ROOM}/${rid}/meta`, updatedMeta)
 
@@ -70,7 +94,8 @@ export function useAdmin(roomId) {
   function togglePublic(makePublic) {
     if (!connected.value || !roomId.value || !isRoomCreator.value) return
     const rid = roomId.value
-    const meta = roomMeta.value || {}
+    const meta = loadedMeta()
+    if (!meta) return
     const updatedMeta = { ...meta, isPublic: makePublic }
     set(`${ADDR.ROOM}/${rid}/meta`, updatedMeta)
 
@@ -102,7 +127,8 @@ export function useAdmin(roomId) {
   function updatePassword(password) {
     if (!connected.value || !roomId.value || !isRoomCreator.value) return
     const rid = roomId.value
-    const meta = roomMeta.value || {}
+    const meta = loadedMeta()
+    if (!meta) return
     const updatedMeta = { ...meta }
     // Rooms from before 5.0 published the hash itself
     delete updatedMeta.passwordHash
@@ -282,6 +308,7 @@ export function useAdmin(roomId) {
     subscribeBans,
     isUserBanned,
     updateRoomName,
+    markEncrypted,
     togglePublic,
     updatePassword,
     unbanUser,
