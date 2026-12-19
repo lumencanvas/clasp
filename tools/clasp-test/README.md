@@ -6,11 +6,17 @@ CLASP Test Utility - Integration tests and stress testing for CLASP servers.
 
 `clasp-test` is a command-line tool for testing CLASP server implementations. It provides various test modes for verifying connectivity, parameter handling, pub/sub functionality, and performance characteristics.
 
-## Building
+## Status: does not build
 
-```bash
-cargo build -p clasp-test --release
-```
+This tool is not a member of the workspace, so `cargo build -p clasp-test` does not find it, and its source still uses builder methods that `clasp-client` no longer has (`with_name` is now `name`). To bring it back, add `tools/clasp-test` to `members` in the root `Cargo.toml` and update `src/main.rs`.
+
+Until then:
+
+- `cargo test -p clasp-e2e` and the binaries of the `clasp-e2e` crate test a relay end to end
+- [`clasp-bench`](../clasp-bench) measures throughput and latency
+- `clasp pub` and `clasp sub` (from `clasp-cli`) check a connection by hand
+
+The rest of this page describes the tool as it was written.
 
 ## Usage
 

@@ -21,10 +21,11 @@ struct HostState {
     input_pos: usize,
 }
 
-/// A compiled and instantiated LensVM WASM module.
+/// A compiled LensVM WASM module.
 ///
 /// Reuse this struct across multiple transform calls to avoid re-compilation.
-/// The WASM module is compiled once and can be instantiated per-call or reused.
+/// Each call runs in a new instance of the module, so a lens keeps no state
+/// from one value to the next.
 pub struct LensHost {
     engine: Engine,
     module: Module,

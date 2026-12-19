@@ -4,7 +4,7 @@ All notable changes to CLASP. Older entries are in `docs-archive/appendix/change
 
 ## [5.0.0] - Unreleased
 
-Rust crates and `clasp-relay` 5.0.0, `@clasp-to/core` 4.4.0, `@clasp-to/crypto` 5.0.0, `@clasp-to/sdk` 5.0.0, `@clasp-to/relay` 0.2.0, Python 4.3.0, Arduino library 1.1.0. Minimum Rust 1.89.
+Rust crates and `clasp-relay` 5.0.0, `@clasp-to/core` 4.4.0, `@clasp-to/crypto` 5.0.0, `@clasp-to/sdk` 5.0.0, `@clasp-to/relay` 0.2.0, Python 4.3.0, Arduino library 1.2.0. Minimum Rust 1.89.
 
 The wire protocol stays compatible with 4.5 in both directions, except E2E encryption (wire v2). What an existing app or deployment has to change is in [Upgrading to 5.0](docs/reference/upgrading-to-5.0.md).
 
@@ -50,6 +50,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - The JS, Python and Rust clients stop reconnecting when the router refuses their token (ERROR 300 or 302 before WELCOME). Python raises `TokenRefusedError`; Rust fails `connect()` with `ClientError::TokenRefused`.
 - Python router errors (a refused write, a rate limit) go to `on_error` as `RouterError` instead of stdout.
 - Relay flags: see the upgrade guide (`--app-config`, `--admin-port`, health and metrics hosts, MQTT and OSC on authenticated relays, rendezvous, federation token scopes). App config rule paths with `**` before the last segment are refused.
+- `clasp-embedded`: subscribe encoders take an id, and `Message::Set` carries a `ValueRef`.
 - `clasp http --cors` removed; `clasp bridge` binds 127.0.0.1.
 - sACN channels move by one (start code handled per the standard).
 - Lock refusals are ERROR 401 (was 400).
@@ -145,6 +146,8 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - A damaged `--persist` file is kept under another name. It was overwritten by the next snapshot.
 - Bridge app: it only received. Values now go from the router out through a connection, signal routes and presets work, OSC bundles arrive, and a failed test signal shows the real error.
 - Bridge app: a connection uses the router it was given, remote ones included, instead of the first local one. Direct links, which never worked, become signal routes. The CLI export prints commands `clasp bridge` accepts, without secrets.
+- Arduino library: buffer sizes cannot disagree between files, subscriptions come back after a reconnect, an oversized frame no longer breaks the stream, and it builds for ESP8266.
+- `clasp-embedded` checks every length before it reads, and decodes snapshots.
 - `@clasp-to/relay`: port 0 picks a free port, and a relay with TLS reports a `wss://` URL.
 
 ### Performance and limits

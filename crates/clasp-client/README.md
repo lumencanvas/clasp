@@ -2,10 +2,21 @@
 
 Async client library for CLASP (Creative Low-Latency Application Streaming Protocol).
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Usage
 
-```rust
-use clasp_client::{Clasp, ClaspBuilder};
+```toml
+[dependencies]
+clasp-client = "5.0"
+clasp-core = "5.0"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+```
+
+```rust,no_run
+use clasp_client::ClaspBuilder;
+use clasp_core::Ttl;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -16,17 +27,17 @@ async fn main() -> anyhow::Result<()> {
         .await?;
 
     // Set a parameter
-    client.set("/lights/front/brightness", 0.75.into()).await?;
+    client.set("/lights/front/brightness", 0.75).await?;
 
-    // Set with a per-message TTL (value expires after 5 seconds)
-    client.set_with_ttl("/lights/front/brightness", 0.75.into(), 5_000_000).await?;
+    // Set with a per-message TTL (expires 5 seconds after the last write)
+    client.set_with_ttl("/lights/front/brightness", 0.75, Ttl::Sliding(5)).await?;
 
     // Get a parameter
     let value = client.get("/lights/front/brightness").await?;
     println!("Brightness: {:?}", value);
 
     // Subscribe to changes; returns a subscription id for unsubscribe()
-    let sub_id = client.subscribe("/lights/*", |value, addr| {
+    let sub_id = client.subscribe("/lights/**", |value, addr| {
         println!("{} = {:?}", addr, value);
     }).await?;
     client.unsubscribe(sub_id).await?;
@@ -56,7 +67,8 @@ async fn main() -> anyhow::Result<()> {
 
 ## P2P Example
 
-```rust
+```rust,ignore
+// Needs the `p2p` feature
 use clasp_client::{Clasp, RoutingMode, SendResult};
 use clasp_core::P2PConfig;
 use bytes::Bytes;
@@ -108,7 +120,7 @@ async fn main() -> anyhow::Result<()> {
 
 ## Documentation
 
-Visit **[clasp.to](https://clasp.to)** for full documentation.
+Full documentation: [docs.clasp.to/sdk/rust](https://docs.clasp.to/sdk/rust).
 
 ## License
 

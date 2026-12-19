@@ -2,6 +2,8 @@
 
 Protocol bridges for CLASP, enabling communication with external protocols like OSC, MIDI, MQTT, WebSocket, HTTP, Art-Net, and DMX.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Supported Protocols
 
 | Protocol | Feature Flag | Transport | Direction |
@@ -13,7 +15,7 @@ Protocol bridges for CLASP, enabling communication with external protocols like 
 | HTTP | `http` | TCP | Bidirectional |
 | Art-Net | `artnet` | UDP | Bidirectional |
 | DMX | `dmx` | Serial | Output |
-| sACN | `sacn` | UDP Multicast | Output |
+| sACN | `sacn` | UDP | Bidirectional (`SacnMode`: `Receiver` by default, `Sender` or `Bidirectional`) |
 | Socket.IO | `socketio` | TCP | Bidirectional |
 
 ## Usage
@@ -64,11 +66,11 @@ pub trait Bridge: Send + Sync {
 
 ## Feature Flags
 
-Enable only the protocols you need:
+`osc`, `midi`, `artnet`, `dmx`, `mqtt`, `websocket` and `http` are on by default; `sacn` and `socketio` are not. Enable only the protocols you need:
 
 ```toml
 [dependencies]
-clasp-bridge = { version = "0.1", default-features = false, features = ["osc", "mqtt"] }
+clasp-bridge = { version = "5.0", default-features = false, features = ["osc", "mqtt"] }
 ```
 
 ## License

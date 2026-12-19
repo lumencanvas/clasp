@@ -122,3 +122,9 @@ pub mod prelude {
 
 // Re-export types for convenience
 pub use clasp_core::{EasingType, GesturePhase, TimelineData, TimelineKeyframe};
+
+/// Compiles the samples in the README, except the `ignore`d ones that need
+/// features.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

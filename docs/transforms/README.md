@@ -27,15 +27,9 @@ These cover the vast majority of signal processing needs for creative applicatio
 
 For operations too complex for the built-in types, CLASP supports custom transforms written as WebAssembly modules using the LensVM protocol.
 
-WASM transforms run in a sandboxed runtime and cannot crash the bridge or access the filesystem. They are loaded at runtime without restarting the bridge.
+WASM transforms run in a sandbox and cannot access the filesystem. Each value is transformed in a new instance of the module, so a lens keeps no state between values.
 
-Three bundled lenses ship with CLASP:
-
-| Lens | Parameters | Use Case |
-|------|-----------|----------|
-| lowpass | `alpha: 0.0-1.0` | Smooth noisy sensor data |
-| hysteresis | `low, high` | Debounce jittery signals near a threshold |
-| moving-average | `window: N` | Average over N recent samples |
+The source of three example lenses (`lowpass`, `hysteresis`, `moving-average`) is in `lenses/`. They need earlier values, so under the current host they do not filter: see `lenses/README.md`. To smooth a signal, use the built-in `smooth` transform.
 
 See [WASM Transforms](wasm-transforms.md) for usage details and [Authoring Lenses](authoring-lenses.md) for writing your own.
 
@@ -45,7 +39,7 @@ In the bridge UI, select a transform type when creating or editing a signal rout
 
 ## Transforms in Rust
 
-The `clasp-bridge` crate provides the `Transform` enum with all built-in types. Enable the `lens` feature for WASM support:
+The `clasp-bridge` crate provides the `Transform` enum with all built-in types. Its `lens` feature adds the `Transform::Wasm` variant, which your code runs with a `LensHost`; `Transform::apply` passes the value through unchanged:
 
 ```toml
 clasp-bridge = { version = "5.0", features = ["lens"] }

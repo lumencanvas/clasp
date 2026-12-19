@@ -2,6 +2,8 @@
 
 Message router and server for CLASP (Creative Low-Latency Application Streaming Protocol).
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
 - **Message Routing** - Route messages between connected clients
@@ -22,6 +24,8 @@ clasp-router = "5.0"
 # Optional: Enable protocol adapters
 clasp-router = { version = "5.0", features = ["mqtt-server", "osc-server"] }
 ```
+
+To run a server rather than embed one, use [`clasp-relay`](https://docs.clasp.to/sdk/relay-server).
 
 Requires Rust 1.89 or newer.
 
@@ -46,7 +50,7 @@ Requires Rust 1.89 or newer.
 
 ## Basic Usage
 
-```rust
+```rust,no_run
 use clasp_router::{Router, RouterConfig};
 use clasp_core::SecurityMode;
 
@@ -73,7 +77,7 @@ async fn main() -> anyhow::Result<()> {
 
 Serve multiple protocols simultaneously with shared state:
 
-```rust
+```rust,no_run
 use clasp_router::{Router, RouterConfig, MultiProtocolConfig};
 
 #[tokio::main]
@@ -109,7 +113,8 @@ async fn main() -> anyhow::Result<()> {
 
 Accept MQTT clients directly without an external broker:
 
-```rust
+```rust,ignore
+// Needs the `mqtt-server` feature
 use clasp_router::MqttServerConfig;
 
 let mqtt_config = MqttServerConfig {
@@ -136,7 +141,8 @@ MQTT to CLASP mapping:
 
 Accept OSC clients via UDP with automatic session tracking:
 
-```rust
+```rust,ignore
+// Needs the `osc-server` feature
 use clasp_router::OscServerConfig;
 
 let osc_config = OscServerConfig {
@@ -158,7 +164,7 @@ let osc_config = OscServerConfig {
 | `max_sessions` | usize | 100 | Maximum concurrent connections |
 | `session_timeout` | u64 | 300 | Idle time in seconds before the router checks a session is alive (0 = never). See [Idle sessions](#idle-sessions) |
 | `security_mode` | SecurityMode | Open | Authentication mode |
-| `max_subscriptions_per_session` | usize | 1000 | Not read by the router. The subscription limit is fixed at 1000 per session; past it a SUBSCRIBE gets ERROR 429 |
+| `max_subscriptions_per_session` | usize | 1000 | Most subscriptions one session may hold (0 = unlimited); past it a SUBSCRIBE gets ERROR 429 |
 | `gesture_coalescing` | bool | true | Enable gesture move coalescing |
 | `gesture_coalesce_interval_ms` | u64 | 16 | Coalesce interval: each flush sends the latest move of each moving gesture (16 ms is about 60 a second; 0 turns coalescing off) |
 | `max_messages_per_second` | u32 | 1000 | Rate limit per client (0 = unlimited) |
@@ -202,9 +208,11 @@ let config = RouterConfig {
             max_params: Some(100_000),
             param_ttl: Some(Duration::from_secs(3600)), // 1 hour
             eviction: clasp_core::state::EvictionStrategy::Lru,
+            ..Default::default()
         },
         signal_ttl: Some(Duration::from_secs(3600)), // 1 hour
         max_signals: Some(100_000),
+        ..Default::default()
     },
     ..Default::default()
 };
@@ -221,6 +229,8 @@ let unlimited_config = RouterConfig {
 Rate limiting prevents clients from overwhelming the router:
 
 ```rust
+use clasp_router::RouterConfig;
+
 let config = RouterConfig {
     rate_limiting_enabled: true,
     max_messages_per_second: 500,  // 500 msg/s per client
@@ -238,22 +248,31 @@ When a client's receive buffer fills and messages are dropped, the router sends 
 
 Enable state persistence with the `journal` feature. The router records all SET and PUBLISH operations to an append-only journal for crash recovery and replay:
 
-```rust
+```rust,ignore
+// Needs the `journal` feature, and `sqlite` on clasp-journal. Inside an async fn.
 use clasp_journal::SqliteJournal;
+use clasp_router::{Router, RouterConfig};
 use std::sync::Arc;
 
 let journal = Arc::new(SqliteJournal::new("state.db")?);
-let router = Router::new(config).with_journal(journal);
+let router = Router::new(RouterConfig::default()).with_journal(journal);
+// Before serving: load what the journal holds. This is not automatic.
+let recovered = router.state().recover_from_journal().await?;
 ```
 
-On restart, state can be replayed from the journal. Clients can request replay of missed messages using the Replay handler.
+The router reads the journal only when you call `recover_from_journal`; it does not follow changes another process makes to it. Clients can request replay of missed messages using the Replay handler.
 
 ## Rules Engine
 
 Enable server-side automation with the `rules` feature. Rules are evaluated after state changes:
 
-```rust
-use clasp_rules::{Rule, Trigger, RuleAction, RulesEngine};
+```rust,ignore
+// Needs the `rules` feature
+use clasp_router::{Router, RouterConfig};
+use clasp_rules::RulesEngine;
+
+let engine = RulesEngine::new();
+let router = Router::new(RouterConfig::default()).with_rules(engine);
 ```
 
 The router evaluates matching rules on each SET/PUBLISH, executing actions like setting values, publishing events, or copying values with transforms. See [`clasp-rules`](../clasp-rules/) for rule definition syntax.
@@ -277,7 +296,7 @@ Non-federation sessions that attempt `FederationSync` receive a 403 error.
 
 ## Architecture
 
-```
+```text
                     ┌─────────────────────────────────────────────────┐
                     │                  CLASP Router                   │
                     │  ┌─────────────────────────────────────────┐    │

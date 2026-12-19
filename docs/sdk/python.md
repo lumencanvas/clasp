@@ -6,7 +6,7 @@ order: 2
 
 # Python SDK
 
-The `clasp-to` package provides an async WebSocket client for connecting to a CLASP router from Python 3.9+. It supports the builder pattern, decorator-based subscriptions, all five signal types, and automatic reconnection.
+The `clasp-to` package provides an async WebSocket client for connecting to a CLASP router from Python 3.8+. It supports the builder pattern, decorator-based subscriptions, all five signal types, and automatic reconnection.
 
 ## Installation
 
@@ -24,7 +24,7 @@ from clasp import Clasp
 client = await Clasp.builder('ws://localhost:7330') \
     .with_name('Sensor Hub') \
     .with_reconnect(True) \
-    .with_features(['state', 'events']) \
+    .with_features(['param', 'event', 'stream']) \
     .connect()
 
 print('Connected, session:', client.session_id)
@@ -38,7 +38,7 @@ from clasp import Clasp
 client = Clasp(
     'ws://localhost:7330',
     name='Sensor Hub',
-    features=['state', 'events'],
+    features=['param', 'event', 'stream'],
     reconnect=True,
     reconnect_interval=5.0
 )
@@ -51,7 +51,7 @@ await client.connect()
 | `.with_token(token)` | `token` | CPSK auth token |
 | `.with_reconnect(bool, interval)` | `reconnect`, `reconnect_interval` | Enable auto-reconnect (default: `True`, first wait 5.0 s) |
 | | `max_reconnect_attempts` | Failed attempts in a row before giving up (default 10, 0 = never) |
-| `.with_features(list)` | `features` | Requested feature set |
+| `.with_features(list)` | `features` | Signal types the client handles: `param`, `event`, `stream`, `gesture`, `timeline` (default: the first three). Other names are ignored |
 
 `connect()` returns a `Clasp` instance (builder) or `None` (direct), and resolves once the WebSocket handshake and CLASP HELLO exchange complete.
 
@@ -59,12 +59,14 @@ await client.connect()
 
 ## Setting and Getting State
 
+`set()`, `get()`, `emit()`, `stream()`, `gesture()`, `timeline()` and `bundle()` are coroutines: without `await` nothing is sent.
+
 State is the primary data model in CLASP. Values set at an address persist on the router and are delivered to late joiners.
 
 ```python
 # Write state
-client.set('/lights/brightness', 0.8)
-client.set('/lights/color', {'r': 255, 'g': 100, 'b': 0})
+await client.set('/lights/brightness', 0.8)
+await client.set('/lights/color', {'r': 255, 'g': 100, 'b': 0})
 
 # Read state from the router (async round-trip, 5s default timeout)
 brightness = await client.get('/lights/brightness')
@@ -174,8 +176,8 @@ CLASP defines five signal types. `set()` handles persistent state (Param signals
 Fire-and-forget notifications. Not stored as state, not delivered to late joiners.
 
 ```python
-client.emit('/alerts/motion-detected', {'zone': 'lobby', 'confidence': 0.95})
-client.emit('/cues/go')  # payload is optional
+await client.emit('/alerts/motion-detected', {'zone': 'lobby', 'confidence': 0.95})
+await client.emit('/cues/go')  # payload is optional
 ```
 
 ### Streams
@@ -183,28 +185,30 @@ client.emit('/cues/go')  # payload is optional
 High-rate continuous data.
 
 ```python
-import time
+import asyncio
 
 while True:
     level = read_audio_level()
-    client.stream('/audio/level', level)
-    time.sleep(1 / 60)
+    await client.stream('/audio/level', level)
+    await asyncio.sleep(1 / 60)
 ```
 
 ### Gestures
 
-Phased interaction signals with a lifecycle: `begin`, `update`, `end`.
+Phased interaction signals with a lifecycle: `start`, `move`, then `end` or `cancel`. The second argument is an integer id that ties the phases of one gesture together, such as a finger or a pointer.
 
 ```python
 # Start a gesture
-client.gesture('/input/fader', 'fader-1', 'begin', {'value': 0.0})
+await client.gesture('/input/fader', 1, 'start', {'value': 0.0})
 
 # Update as the user drags
-client.gesture('/input/fader', 'fader-1', 'update', {'value': 0.5})
+await client.gesture('/input/fader', 1, 'move', {'value': 0.5})
 
 # End the gesture
-client.gesture('/input/fader', 'fader-1', 'end')
+await client.gesture('/input/fader', 1, 'end')
 ```
+
+Any other phase name is sent as `start`.
 
 ### Timelines
 
@@ -339,15 +343,17 @@ CLASP value types map to Python types:
 
 ## Query
 
-Inspect the router's current signal state:
+List the signals that clients have announced to the router (with ANNOUNCE), as their definitions:
 
 ```python
-# Query signals matching a pattern (5s default timeout)
+# Announced signals matching a pattern (5s default timeout)
 sensors = await client.query_signals('/sensors/**')
 
 # With custom timeout
 all_signals = await client.get_signals('/sensors/**', timeout=10.0)
 ```
+
+This does not list params that were only `set()`, and the Python client has no method to announce signals, so the list is empty unless another client announces some. To read the current values under a pattern, subscribe to it: the router answers with a snapshot.
 
 ## Cleanup
 

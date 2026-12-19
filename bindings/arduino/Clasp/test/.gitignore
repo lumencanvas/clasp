@@ -3,4 +3,7 @@ test_codec
 test_framing
 test_client
 test_integration
+test_reconnect
+test_sizes_large
+test_sizes_small
 *.dSYM/

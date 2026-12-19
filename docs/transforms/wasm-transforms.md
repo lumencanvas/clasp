@@ -10,14 +10,17 @@ CLASP supports custom signal transforms written as WebAssembly modules using the
 
 ## Why WASM Transforms
 
-CLASP ships 18+ built-in transform types (scale, clamp, expression, curve, quantize, etc.). These cover common use cases, but some signal processing needs are domain-specific:
+CLASP ships 18+ built-in transform types (scale, clamp, expression, curve, quantize, etc.). These cover common use cases, but some needs are domain-specific:
 
-- Butterworth filters for sensor data
-- PID controllers for motor feedback loops
-- Custom easing functions for lighting automation
-- Domain-specific normalization for medical devices
+- Custom easing or response curves for lighting
+- Lookup tables and calibration for a particular sensor
+- Normalization or unit conversion in a domain of your own
 
-WASM transforms give you unlimited extensibility with sandboxed execution. A WASM module cannot crash the bridge, access the filesystem, or interfere with other transforms.
+A WASM module runs in a sandbox: it cannot access the filesystem or interfere with other transforms. It has no time limit, so a module that never returns blocks whatever called it.
+
+### No state between values
+
+Every call runs in a new instance of the module, so a lens keeps nothing from one value to the next. Filters, PID controllers, debouncing and averages need earlier values and do not work as lenses. For smoothing, use the built-in `smooth` transform.
 
 ## How It Works
 
@@ -39,7 +42,7 @@ Each module can optionally implement an `inverse()` function for bidirectional t
 
 1. Create or edit a signal route
 2. Set the transform type to "WASM"
-3. Upload a `.wasm` file or select from the built-in library
+3. Upload a `.wasm` file
 4. Configure parameters (JSON) for the module
 5. Use the preview to verify the transform works
 
@@ -52,7 +55,7 @@ Enable the `lens` feature on `clasp-bridge`:
 clasp-bridge = { version = "5.0", features = ["lens"] }
 ```
 
-Then use the `Transform::Wasm` variant:
+This adds the `Transform::Wasm` variant, which names a module and its parameters. It is only a description: `Transform::apply` logs a warning and passes the value through, so your code loads the module and runs it with a `LensHost`:
 
 ```rust
 use clasp_bridge::Transform;
@@ -64,7 +67,7 @@ let transform = Transform::Wasm {
 };
 ```
 
-Or use `clasp-lens` directly for lower-level control:
+Run a module with `clasp-lens`:
 
 ```rust
 use clasp_lens::LensHost;
@@ -88,6 +91,10 @@ if host.has_inverse() {
     // restored = {"value": 0.25}
 }
 ```
+
+### In the Relay
+
+`clasp-relay` built with the `lens` feature runs lenses on writes: see `--lenses` in the [relay CLI reference](../reference/relay-cli.md). It passes the value itself, such as `0.5`, not `{"value": 0.5}`, and takes the result as the new value. If the lens fails or returns end of stream, the value is stored as sent.
 
 ## LensVM Protocol
 

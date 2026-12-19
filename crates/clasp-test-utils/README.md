@@ -2,6 +2,8 @@
 
 Common test helpers and utilities for CLASP (Creative Low-Latency Application Streaming Protocol) test suites.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
 - **TestRouter** - RAII-wrapped test router with automatic cleanup

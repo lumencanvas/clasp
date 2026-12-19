@@ -2,6 +2,8 @@
 
 Router-to-router state sharing for multi-site CLASP deployments.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
 - **Hub/Leaf Topology** - Central hub with connecting leaf routers
@@ -16,7 +18,7 @@ Router-to-router state sharing for multi-site CLASP deployments.
 
 ```toml
 [dependencies]
-clasp-federation = "3.5"
+clasp-federation = "5.0"
 ```
 
 ## Usage
@@ -55,18 +57,23 @@ let router = Router::new(RouterConfig {
 
 Inbound peers are auto-detected when they advertise `"federation"` in their HELLO features. The router handles `DeclareNamespaces`, `RequestSync`, `RevisionVector`, and `SyncComplete` operations.
 
-### CLI Usage
+### Relay Usage
 
 ```bash
+# Both need a clasp-relay built with the `federation` feature
+cd deploy/relay && cargo build --release --features federation
+
 # Start as hub (accepts inbound federation peers)
-clasp server --port 7330 --features federation
+clasp-relay --ws-port 7330
 
 # Start as leaf (connects to hub)
-clasp server --port 7331 \
-    --federation-mode leaf \
+clasp-relay --ws-port 7331 \
     --federation-hub ws://hub:7330 \
-    --federation-namespaces "/site-a/**"
+    --federation-id site-a \
+    --federation-namespace "/site-a/**"
 ```
+
+See [Federation](https://docs.clasp.to/server/federation) for tokens and TLS.
 
 ### Working with the Manager
 

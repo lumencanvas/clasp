@@ -2,6 +2,8 @@
 
 DefraDB backend for the CLASP entity registry. Implements the `EntityStore` trait from `clasp-registry`, enabling P2P-synced device, user, and service identities.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Usage
 
 ```rust

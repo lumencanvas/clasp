@@ -2,6 +2,8 @@
 
 Session presence for a CLASP cluster: which pod holds a session's connection.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 Each pod registers the sessions it accepts under its pod id with a TTL, refreshes them with a heartbeat, and removes them when they end. An entry that is not refreshed expires, so a crashed pod's sessions disappear on their own.
 
 - `PresenceStore`: the trait.

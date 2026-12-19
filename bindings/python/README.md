@@ -35,9 +35,23 @@ async def main():
     await sf.emit('/lumen/cue/fire', {'cue': 1})
 
     # Keep running
-    sf.run()
+    await asyncio.Event().wait()
 
 asyncio.run(main())
+```
+
+In a plain script without `asyncio`, `run()` connects and blocks instead. It starts its own event loop, so it raises `RuntimeError` inside `async` code:
+
+```python
+from clasp import Clasp
+
+sf = Clasp('ws://localhost:7330')
+
+@sf.on('/lumen/layer/*/opacity')
+def on_opacity(value, address):
+    print(f'{address} = {value}')
+
+sf.run()
 ```
 
 ## Builder Pattern
@@ -61,6 +75,8 @@ async def main():
 ## API Reference
 
 ### Clasp
+
+`connect`, `close`, `set`, `get`, `emit`, `stream` and `bundle` are coroutines: `await` them.
 
 - `connect()` - Connect to server
 - `close()` - Close connection
@@ -99,7 +115,7 @@ Examples:
 
 ## Documentation
 
-Visit **[clasp.to](https://clasp.to)** for full documentation.
+Full documentation: [docs.clasp.to/sdk/python](https://docs.clasp.to/sdk/python).
 
 ## License
 

@@ -6,7 +6,7 @@ order: 2
 
 # Authoring Lenses
 
-This guide walks through creating a custom WASM transform module from scratch in Rust. The resulting `.wasm` file can be loaded into any CLASP bridge.
+This guide walks through creating a custom WASM transform module from scratch in Rust. The resulting `.wasm` file runs in any LensVM host: `clasp-lens`, the bridge app and `clasp-relay --lenses`. A lens sees one value at a time: every call runs in a new instance, so nothing you store in a `static` or `thread_local` is there for the next value (parameters are set again before each call).
 
 ## Prerequisites
 
@@ -283,13 +283,16 @@ fn test_my_lens() {
 
 ## Signal Value Format
 
-CLASP signal values are JSON objects with a `value` field. Your lens should expect and return this format:
+The host passes JSON, and its shape depends on the host:
 
-```json
-{"value": 0.5}
-```
+| Host | Input and result |
+|------|------------------|
+| `clasp-relay --lenses` | The value itself, for example `0.5` |
+| Your own code with `LensHost` | Whatever you pass |
 
-The `value` field is typically `f64`, but can be any JSON type depending on the signal. Your lens should handle unexpected types gracefully (return the input unchanged or return an end-of-stream marker).
+The examples on this page use an object, `{"value": 0.5}`. For the relay, read and return the bare value instead: deserialize an `f64` (or a `serde_json::Value`) where the examples use `SignalValue`.
+
+A value can be any JSON type. Return an end-of-stream marker for one the lens cannot handle: the relay then stores the value as sent.
 
 ## Size Optimization
 

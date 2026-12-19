@@ -8,12 +8,25 @@ order: 3
 
 The `clasp-client` crate provides an async CLASP client built on tokio. It supports the builder pattern, closure-based subscriptions, all five signal types, automatic reconnection, and optional P2P connectivity.
 
+## Which crate do I need?
+
+| You want to | Use |
+|---|---|
+| Connect an app to a router (most apps) | `clasp-client`, and `clasp-core` for `Value`, `Ttl` and the message types |
+| Run a server | [`clasp-relay`](relay-server.md), a program, not a library |
+| Embed a router in your own program | `clasp-router` |
+| Run on a microcontroller | [`clasp-embedded`](embedded.md) |
+| Connect OSC, MIDI, MQTT, DMX and others | the `clasp bridge` command from `clasp-cli`, or `clasp-bridge` as a library |
+| Encrypt end to end | `clasp-crypto` |
+
+The other crates (`clasp-transport`, `clasp-journal`, `clasp-rules`, `clasp-registry`, `clasp-caps`, `clasp-federation` and more) are parts of the router and relay. Add one directly only to extend those. All are listed in [Rust Crates](../reference/rust-crates.md).
+
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+Add the crates to your `Cargo.toml`:
 
 ```bash
-cargo add clasp-client
+cargo add clasp-client clasp-core
 ```
 
 Or manually:
@@ -21,6 +34,7 @@ Or manually:
 ```toml
 [dependencies]
 clasp-client = "5.0"
+clasp-core = "5.0"
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -37,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .name("Sensor Hub")
         .reconnect(true)
         .reconnect_interval(3000)
-        .features(vec!["state".into(), "events".into()])
+        .features(vec!["param".into(), "event".into(), "stream".into()])
         .connect()
         .await?;
 
@@ -65,7 +79,7 @@ let client = Clasp::connect_to("ws://localhost:7330").await?;
 | `.token(s)` | CPSK auth token |
 | `.reconnect(bool)` | Allow auto-reconnect (default `true`). It takes effect only once `start_reconnect_loop()` runs; see [Reconnection](#reconnection-and-connection-lifecycle) |
 | `.reconnect_interval(ms)` | Delay between reconnect attempts (milliseconds) |
-| `.features(vec)` | Requested feature set |
+| `.features(vec)` | Signal types the client handles: `param`, `event`, `stream`, `gesture`, `timeline`. Other names are ignored |
 | `.connect()` | Connect and return `Result<Clasp>` |
 
 ## Setting and Getting State
@@ -73,11 +87,12 @@ let client = Clasp::connect_to("ws://localhost:7330").await?;
 State is the primary data model in CLASP. Values set at an address persist on the router and are delivered to late joiners.
 
 ```rust
-use clasp_client::Value;
+use clasp_core::Value;
+use serde_json::json; // cargo add serde_json
 
 // Write state
-client.set("/lights/brightness", Value::Float(0.8)).await?;
-client.set("/lights/color", Value::from_json(r#"{"r":255,"g":100,"b":0}"#)?).await?;
+client.set("/lights/brightness", 0.8).await?;
+client.set("/lights/color", Value::from(json!({"r": 255, "g": 100, "b": 0}))).await?;
 
 // Read state from the router (async round-trip)
 let brightness = client.get("/lights/brightness").await?;
@@ -98,7 +113,7 @@ if let Some(cached) = client.cached("/lights/brightness") {
 Use `set_with_ttl()` to make values expire automatically on the router:
 
 ```rust
-use clasp_client::Ttl;
+use clasp_core::{Ttl, Value};
 
 // Sliding TTL: resets countdown on every new set to the same address
 client.set_with_ttl("/lights/brightness", Value::Float(0.8), Ttl::Sliding(60)).await?;
@@ -194,9 +209,9 @@ CLASP defines five signal types. `set()` handles persistent state (Param signals
 Fire-and-forget notifications. Not stored as state, not delivered to late joiners.
 
 ```rust
-client.emit("/alerts/motion-detected", Value::from_json(
-    r#"{"zone":"lobby","confidence":0.95}"#
-)?).await?;
+client.emit("/alerts/motion-detected", Value::from(
+    json!({"zone": "lobby", "confidence": 0.95})
+)).await?;
 
 client.emit("/cues/go", Value::Null).await?;
 ```
@@ -206,6 +221,8 @@ client.emit("/cues/go", Value::Null).await?;
 High-rate continuous data.
 
 ```rust
+use std::time::Duration;
+
 loop {
     let level = read_audio_level();
     client.stream("/audio/level", Value::Float(level)).await?;
@@ -215,23 +232,14 @@ loop {
 
 ### Gestures
 
-Phased interaction signals with a lifecycle: `begin`, `update`, `end`.
+Phased interaction signals with a lifecycle: `Start`, `Move`, then `End` or `Cancel`. The second argument is a `u32` id that ties the phases of one gesture together, such as a finger or a pointer.
 
 ```rust
-client.gesture(
-    "/input/fader", "fader-1", "begin",
-    Value::from_json(r#"{"value":0.0}"#)?
-).await?;
+use clasp_client::GesturePhase;
 
-client.gesture(
-    "/input/fader", "fader-1", "update",
-    Value::from_json(r#"{"value":0.5}"#)?
-).await?;
-
-client.gesture(
-    "/input/fader", "fader-1", "end",
-    Value::Null
-).await?;
+client.gesture("/input/fader", 1, GesturePhase::Start, 0.0).await?;
+client.gesture("/input/fader", 1, GesturePhase::Move, 0.5).await?;
+client.gesture("/input/fader", 1, GesturePhase::End, Value::Null).await?;
 ```
 
 ### Timelines
@@ -346,16 +354,30 @@ clasp-client = { version = "5.0", features = ["p2p"] }
 
 | Feature | Description |
 |---|---|
-| `p2p` | Enable peer-to-peer WebRTC connectivity via `p2p_manager()` |
+| `p2p` | Enable peer-to-peer WebRTC connectivity (`connect_to_peer`, `send_p2p`, `on_p2p_event`) |
 
 ### P2P
 
-When the `p2p` feature is enabled, access the P2P manager for direct peer connections:
+When the `p2p` feature is enabled, the client can connect to another client directly:
 
 ```rust
-let p2p = client.p2p_manager();
-// Use p2p for direct peer-to-peer communication
+use clasp_client::{P2PEvent, SendResult};
+
+client.on_p2p_event(|event| {
+    if let P2PEvent::Data { peer_session_id, data, .. } = event {
+        println!("{} bytes from {}", data.len(), peer_session_id);
+    }
+});
+
+// The other client's session_id()
+client.connect_to_peer(&peer_session_id).await?;
+match client.send_p2p(&peer_session_id, "hello".into(), true).await? {
+    SendResult::P2P => println!("sent directly"),
+    SendResult::Relay => println!("sent through the router"),
+}
 ```
+
+See [P2P & WebRTC](../core/p2p.md) and `examples/rust/p2p_webrtc.rs`.
 
 ## Error Handling
 
@@ -453,7 +475,7 @@ The `clasp-crypto` crate adds client-side AES-256-GCM encryption. The router nev
 
 ```rust
 use clasp_crypto::{E2ESession, E2ESessionConfig, MemoryKeyStore};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 let store = Arc::new(MemoryKeyStore::new());
 let mut session = E2ESession::new(E2ESessionConfig {
@@ -483,9 +505,9 @@ The `clasp-lens` crate provides a LensVM host for loading custom signal transfor
 use clasp_lens::LensHost;
 use serde_json::json;
 
-let wasm_bytes = std::fs::read("lowpass-filter.wasm")?;
+let wasm_bytes = std::fs::read("scale.wasm")?;
 let mut host = LensHost::new(&wasm_bytes)?;
-host.set_params(json!({"alpha": 0.8}));
+host.set_params(json!({"scale_factor": 2.0, "offset": 0.0}));
 
 let output = host.transform(&json!({"value": 0.5}))?;
 ```

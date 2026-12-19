@@ -12,17 +12,14 @@
 //!
 //! # Memory Budget
 //!
-//! | Component | ESP32 (320KB) | RP2040 (264KB) | Notes |
-//! |-----------|---------------|----------------|-------|
-//! | Client | ~2KB | ~2KB | State cache, subscriptions |
-//! | Server | ~4KB | ~4KB | + session management |
-//! | Buffers | ~1KB | ~1KB | TX/RX configurable |
+//! `Client` is about 3 KB and the server's `MiniRouter` about 5.5 KB on a 32-bit
+//! target, all inline: nothing is allocated. The README has the figures.
 //!
 //! # Features
 //!
-//! - `alloc` - Enable heap allocation for dynamic strings (recommended for ESP32)
-//! - `server` - Enable mini-router/server mode
-//! - `client` - Enable client mode (default)
+//! - `server` - the mini-router (`server::MiniRouter`)
+//! - `alloc` - `ValueExt`, an owned value with strings and bytes
+//! - `client` - on by default; `Client` is compiled in either way
 
 #![no_std]
 #![allow(dead_code)]
@@ -43,7 +40,12 @@ pub const MAGIC: u8 = 0x53; // 'S' for Stream
 /// Protocol version (used in HELLO messages)
 pub const VERSION: u8 = 1;
 
+mod message;
 pub mod pattern;
+mod wire;
+
+pub use message::{decode_message, Message, Snapshot, SnapshotParam};
+pub use wire::{frame_payload, ValueRef};
 
 /// Message type codes (standard CLASP binary format)
 pub mod msg {
@@ -70,6 +72,8 @@ pub mod msg {
 pub mod val {
     pub const NULL: u8 = 0x00;
     pub const BOOL: u8 = 0x01;
+    pub const I8: u8 = 0x02;
+    pub const I16: u8 = 0x03;
     pub const I32: u8 = 0x04;
     pub const I64: u8 = 0x05;
     pub const F32: u8 = 0x06;
@@ -438,7 +442,7 @@ pub fn encode_value_ext(buf: &mut [u8], value: &ValueExt) -> usize {
         }
         ValueExt::String(s) => {
             let bytes = s.as_bytes();
-            if buf.len() < 3 + bytes.len() {
+            if buf.len() < 3 + bytes.len() || bytes.len() > u16::MAX as usize {
                 return 0;
             }
             buf[0] = val::STRING;
@@ -449,7 +453,7 @@ pub fn encode_value_ext(buf: &mut [u8], value: &ValueExt) -> usize {
             3 + bytes.len()
         }
         ValueExt::Bytes(b) => {
-            if buf.len() < 3 + b.len() {
+            if buf.len() < 3 + b.len() || b.len() > u16::MAX as usize {
                 return 0;
             }
             buf[0] = val::BYTES;
@@ -469,7 +473,7 @@ pub fn encode_value_ext(buf: &mut [u8], value: &ValueExt) -> usize {
 /// Encode a string (u16 length prefix)
 pub fn encode_string(buf: &mut [u8], s: &str) -> usize {
     let bytes = s.as_bytes();
-    if buf.len() < 2 + bytes.len() {
+    if buf.len() < 2 + bytes.len() || bytes.len() > u16::MAX as usize {
         return 0;
     }
     let len = (bytes.len() as u16).to_be_bytes();
@@ -496,170 +500,61 @@ pub fn decode_string(buf: &[u8]) -> Option<(&str, usize)> {
 // Message Encoding (compact binary format)
 // ============================================================================
 
-/// Get value type code for flags byte
-fn value_type_code(value: &Value) -> u8 {
-    match value {
-        Value::Null => val::NULL,
-        Value::Bool(_) => val::BOOL,
-        Value::Int(_) => val::I64,
-        Value::Float(_) => val::F64,
-    }
-}
-
-/// Encode value data only (without type byte, for SET messages)
-fn encode_value_data(buf: &mut [u8], value: &Value) -> usize {
-    match value {
-        Value::Null => 0,
-        Value::Bool(b) => {
-            if buf.is_empty() {
-                return 0;
-            }
-            buf[0] = if *b { 1 } else { 0 };
-            1
-        }
-        Value::Int(i) => {
-            if buf.len() < 8 {
-                return 0;
-            }
-            buf[..8].copy_from_slice(&i.to_be_bytes());
-            8
-        }
-        Value::Float(f) => {
-            if buf.len() < 8 {
-                return 0;
-            }
-            buf[..8].copy_from_slice(&f.to_be_bytes());
-            8
-        }
-    }
-}
-
 /// Encode a SET message payload (without frame header)
 /// Format: msg_type(1) + flags(1) + addr_len(2) + addr + value_data
 /// Flags: [has_rev:1][lock:1][unlock:1][has_ttl:1][vtype:4]
-pub fn encode_set(buf: &mut [u8], address: &str, value: &Value) -> usize {
-    if buf.len() < 2 {
-        return 0;
-    }
-
-    // Message type
-    buf[0] = msg::SET;
-
-    // Flags: value type in lower 4 bits, no revision/lock/unlock
-    let vtype = value_type_code(value);
-    buf[1] = vtype & 0x0F;
-
-    let mut offset = 2;
-
-    // Address (length-prefixed)
-    offset += encode_string(&mut buf[offset..], address);
-
-    // Value data only (type is in flags)
-    offset += encode_value_data(&mut buf[offset..], value);
-
-    offset
+///
+/// Like every encoder here, returns 0 if the message does not fit.
+pub fn encode_set<'v>(buf: &mut [u8], address: &str, value: impl Into<ValueRef<'v>>) -> usize {
+    let value = value.into();
+    wire::Writer::new(buf)
+        .put(&[msg::SET, wire::type_code(&value)])
+        .bytes(address.as_bytes())
+        .value(&value)
+        .finish()
 }
 
 /// Encode a complete SET frame (header + payload)
-pub fn encode_set_frame(buf: &mut [u8], address: &str, value: &Value) -> usize {
-    let header_size = HEADER_SIZE;
-    let payload_start = header_size;
-
-    let payload_len = encode_set(&mut buf[payload_start..], address, value);
-    if payload_len == 0 {
-        return 0;
-    }
-
-    encode_header(buf, 0, payload_len);
-    header_size + payload_len
+pub fn encode_set_frame<'v>(
+    buf: &mut [u8],
+    address: &str,
+    value: impl Into<ValueRef<'v>>,
+) -> usize {
+    wire::frame(buf, |payload| encode_set(payload, address, value))
 }
 
-/// Encode a SUBSCRIBE message
+/// Encode a SUBSCRIBE message. `id` is the caller's: a router keeps one
+/// subscription per id, so a second one with the same id replaces the first.
 /// Format: msg_type(1) + id(4) + pattern + type_mask(1) + opt_flags(1)
-pub fn encode_subscribe(buf: &mut [u8], pattern: &str) -> usize {
-    if buf.is_empty() {
-        return 0;
-    }
-    buf[0] = msg::SUBSCRIBE;
-    let mut offset = 1;
-
-    // subscription id (u32)
-    if buf.len() < offset + 4 {
-        return 0;
-    }
-    buf[offset..offset + 4].copy_from_slice(&0u32.to_be_bytes());
-    offset += 4;
-
-    // pattern
-    offset += encode_string(&mut buf[offset..], pattern);
-
-    // Type mask (0xFF = all types)
-    if buf.len() > offset {
-        buf[offset] = 0xFF;
-        offset += 1;
-    }
-
-    // Option flags (0 = no options)
-    if buf.len() > offset {
-        buf[offset] = 0;
-        offset += 1;
-    }
-
-    offset
+pub fn encode_subscribe(buf: &mut [u8], id: u32, pattern: &str) -> usize {
+    wire::Writer::new(buf)
+        .put(&[msg::SUBSCRIBE])
+        .put(&id.to_be_bytes())
+        .bytes(pattern.as_bytes())
+        .put(&[0xFF, 0]) // all signal types, no options
+        .finish()
 }
 
 /// Encode a SUBSCRIBE frame
-pub fn encode_subscribe_frame(buf: &mut [u8], pattern: &str) -> usize {
-    let header_size = HEADER_SIZE;
-    let payload_len = encode_subscribe(&mut buf[header_size..], pattern);
-    if payload_len == 0 {
-        return 0;
-    }
-    encode_header(buf, 0, payload_len);
-    header_size + payload_len
+pub fn encode_subscribe_frame(buf: &mut [u8], id: u32, pattern: &str) -> usize {
+    wire::frame(buf, |payload| encode_subscribe(payload, id, pattern))
 }
 
 /// Encode a HELLO message (binary format)
 /// Format: msg_type(1) + version(1) + features(1) + name + token
 pub fn encode_hello(buf: &mut [u8], name: &str) -> usize {
-    if buf.len() < 6 {
-        return 0;
-    }
-
-    // Message type
-    buf[0] = msg::HELLO;
-
-    // Protocol version
-    buf[1] = VERSION;
-
-    // Feature flags: param|event|stream|gesture|timeline, and noack (0x02):
-    // no ACK for a SET, which this client never reads.
-    buf[2] = 0xFA;
-
-    let mut offset = 3;
-
-    // Name
-    offset += encode_string(&mut buf[offset..], name);
-
-    // Token (none)
-    if buf.len() >= offset + 2 {
-        buf[offset] = 0;
-        buf[offset + 1] = 0;
-        offset += 2;
-    }
-
-    offset
+    wire::Writer::new(buf)
+        // Feature flags: param|event|stream|gesture|timeline, and noack
+        // (0x02): no ACK for a SET, which this client never reads.
+        .put(&[msg::HELLO, VERSION, 0xFA])
+        .bytes(name.as_bytes())
+        .bytes(&[]) // no token
+        .finish()
 }
 
 /// Encode a HELLO frame
 pub fn encode_hello_frame(buf: &mut [u8], name: &str) -> usize {
-    let header_size = HEADER_SIZE;
-    let payload_len = encode_hello(&mut buf[header_size..], name);
-    if payload_len == 0 {
-        return 0;
-    }
-    encode_header(buf, 0, payload_len);
-    header_size + payload_len
+    wire::frame(buf, |payload| encode_hello(payload, name))
 }
 
 /// Encode a PING frame
@@ -680,203 +575,6 @@ pub fn encode_pong_frame(buf: &mut [u8]) -> usize {
     encode_header(buf, 0, 1);
     buf[HEADER_SIZE] = msg::PONG;
     HEADER_SIZE + 1
-}
-
-// ============================================================================
-// Message Decoding
-// ============================================================================
-
-/// Decoded message (zero-copy where possible)
-#[derive(Debug)]
-pub enum Message<'a> {
-    Hello { name: &'a str, version: u8 },
-    Welcome { session: &'a str },
-    Announce { signal_count: u16 },
-    Set { address: &'a str, value: Value },
-    Subscribe { id: u32, pattern: &'a str },
-    Unsubscribe { id: u32 },
-    Publish { address: &'a str },
-    Bundle { message_count: u16 },
-    Sync { timestamp: u64 },
-    Ping,
-    Pong,
-    Query { pattern: &'a str },
-    Result { signal_count: u16 },
-    Error { code: u16, message: &'a str },
-    Unknown(u8),
-}
-
-/// Decode a message from a frame payload
-pub fn decode_message(payload: &[u8]) -> Option<Message<'_>> {
-    if payload.is_empty() {
-        return None;
-    }
-
-    let msg_type = payload[0];
-    let data = &payload[1..];
-
-    match msg_type {
-        msg::HELLO => {
-            // HELLO format: version(1) + features(1) + name + token
-            if data.len() < 2 {
-                return None;
-            }
-            let version = data[0];
-            let _features = data[1];
-            let (name, _) = decode_string(&data[2..])?;
-            Some(Message::Hello { name, version })
-        }
-        msg::WELCOME => {
-            // WELCOME format: version(1) + features(1) + time(8) + session + name
-            if data.len() < 10 {
-                return None;
-            }
-            let _version = data[0];
-            let _features = data[1];
-            let _time = u64::from_be_bytes([
-                data[2], data[3], data[4], data[5], data[6], data[7], data[8], data[9],
-            ]);
-            let (session, _) = decode_string(&data[10..])?;
-            Some(Message::Welcome { session })
-        }
-        msg::SET => {
-            // SET format: flags(1) + address + value_data
-            // Flags: [has_rev:1][lock:1][unlock:1][has_ttl:1][vtype:4]
-            if data.is_empty() {
-                return None;
-            }
-            let flags = data[0];
-            let vtype = flags & 0x0F;
-            let _has_rev = (flags & 0x80) != 0;
-
-            let (address, offset) = decode_string(&data[1..])?;
-            let value_data = &data[1 + offset..];
-
-            let value = match vtype {
-                val::NULL => Value::Null,
-                val::BOOL => {
-                    if value_data.is_empty() {
-                        return None;
-                    }
-                    Value::Bool(value_data[0] != 0)
-                }
-                val::I64 => {
-                    if value_data.len() < 8 {
-                        return None;
-                    }
-                    let i = i64::from_be_bytes([
-                        value_data[0],
-                        value_data[1],
-                        value_data[2],
-                        value_data[3],
-                        value_data[4],
-                        value_data[5],
-                        value_data[6],
-                        value_data[7],
-                    ]);
-                    Value::Int(i)
-                }
-                val::F64 => {
-                    if value_data.len() < 8 {
-                        return None;
-                    }
-                    let f = f64::from_be_bytes([
-                        value_data[0],
-                        value_data[1],
-                        value_data[2],
-                        value_data[3],
-                        value_data[4],
-                        value_data[5],
-                        value_data[6],
-                        value_data[7],
-                    ]);
-                    Value::Float(f)
-                }
-                _ => return None, // Unsupported type
-            };
-
-            Some(Message::Set { address, value })
-        }
-        msg::SUBSCRIBE => {
-            // SUBSCRIBE format: id(4) + pattern
-            if data.len() < 4 {
-                return None;
-            }
-            let id = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-            let (pattern, _) = decode_string(&data[4..])?;
-            Some(Message::Subscribe { id, pattern })
-        }
-        msg::UNSUBSCRIBE => {
-            // UNSUBSCRIBE format: id(4)
-            if data.len() < 4 {
-                return None;
-            }
-            let id = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-            Some(Message::Unsubscribe { id })
-        }
-        msg::PING => Some(Message::Ping),
-        msg::PONG => Some(Message::Pong),
-        msg::ERROR => {
-            if data.len() < 2 {
-                return None;
-            }
-            let code = u16::from_be_bytes([data[0], data[1]]);
-            let (message, _) = decode_string(&data[2..]).unwrap_or(("", 0));
-            Some(Message::Error { code, message })
-        }
-        msg::ANNOUNCE => {
-            // ANNOUNCE format: signal_count(2) + signals...
-            // We just extract the count for minimal embedded support
-            if data.len() < 2 {
-                return None;
-            }
-            let signal_count = u16::from_be_bytes([data[0], data[1]]);
-            Some(Message::Announce { signal_count })
-        }
-        msg::PUBLISH => {
-            // PUBLISH format: flags(1) + address + payload
-            // Extract just the address for minimal embedded support
-            if data.is_empty() {
-                return None;
-            }
-            let _flags = data[0];
-            let (address, _) = decode_string(&data[1..])?;
-            Some(Message::Publish { address })
-        }
-        msg::BUNDLE => {
-            // BUNDLE format: flags(1) + message_count(2) + messages...
-            if data.len() < 3 {
-                return None;
-            }
-            let _flags = data[0];
-            let message_count = u16::from_be_bytes([data[1], data[2]]);
-            Some(Message::Bundle { message_count })
-        }
-        msg::SYNC => {
-            // SYNC format: timestamp(8) + optional snapshot
-            if data.len() < 8 {
-                return None;
-            }
-            let timestamp = u64::from_be_bytes([
-                data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
-            ]);
-            Some(Message::Sync { timestamp })
-        }
-        msg::QUERY => {
-            // QUERY format: pattern
-            let (pattern, _) = decode_string(data)?;
-            Some(Message::Query { pattern })
-        }
-        msg::RESULT => {
-            // RESULT format: signal_count(2) + signals...
-            if data.len() < 2 {
-                return None;
-            }
-            let signal_count = u16::from_be_bytes([data[0], data[1]]);
-            Some(Message::Result { signal_count })
-        }
-        _ => Some(Message::Unknown(msg_type)),
-    }
 }
 
 // ============================================================================
@@ -953,8 +651,13 @@ impl StateCache {
         None
     }
 
-    /// Set a cached value
+    /// Set a cached value. Returns false if the cache is full or the address
+    /// is longer than `MAX_ADDRESS_LEN`.
     pub fn set(&mut self, address: &str, value: Value) -> bool {
+        if address.len() > MAX_ADDRESS_LEN {
+            return false;
+        }
+
         // Update existing
         for entry in &mut self.entries[..self.count] {
             if entry.valid && entry.address() == address {
@@ -973,6 +676,28 @@ impl StateCache {
         }
 
         false
+    }
+
+    /// Cache a received value. The cache holds no strings, bytes, arrays or
+    /// maps: one of those drops the value cached before, which is now wrong.
+    pub fn store(&mut self, address: &str, value: &ValueRef<'_>) -> bool {
+        match value.to_value() {
+            Some(value) => self.set(address, value),
+            None => {
+                self.remove(address);
+                false
+            }
+        }
+    }
+
+    /// Forget a cached value
+    pub fn remove(&mut self, address: &str) {
+        let used = &mut self.entries[..self.count];
+        if let Some(i) = used.iter().position(|e| e.address() == address) {
+            used.swap(i, self.count - 1);
+            self.count -= 1;
+            self.entries[self.count].valid = false;
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -1009,19 +734,19 @@ pub enum ClientState {
     Connected,
 }
 
-/// Buffer size for messages
+/// Size of the send buffer in `Client` and in the server's `MiniRouter`
 pub const TX_BUF_SIZE: usize = 256;
+/// A suggested size for the caller's receive buffer
 pub const RX_BUF_SIZE: usize = 512;
 
 /// Embedded CLASP client (compact binary protocol)
 ///
-/// # Memory Usage
-/// ~3KB total (cache + buffers + state)
+/// Holds no receive buffer: `process` reads the frame where the transport put it.
 pub struct Client {
     pub state: ClientState,
     pub cache: StateCache,
     tx_buf: [u8; TX_BUF_SIZE],
-    rx_buf: [u8; RX_BUF_SIZE],
+    next_sub_id: u32,
 }
 
 impl Client {
@@ -1030,7 +755,7 @@ impl Client {
             state: ClientState::Disconnected,
             cache: StateCache::new(),
             tx_buf: [0; TX_BUF_SIZE],
-            rx_buf: [0; RX_BUF_SIZE],
+            next_sub_id: 1,
         }
     }
 
@@ -1040,15 +765,19 @@ impl Client {
         &self.tx_buf[..n]
     }
 
-    /// Prepare SET frame
-    pub fn prepare_set(&mut self, address: &str, value: Value) -> &[u8] {
-        let n = encode_set_frame(&mut self.tx_buf, address, &value);
+    /// Prepare SET frame. `value` is a `Value` or a `&str`. Like every
+    /// `prepare_` method, returns an empty slice if the frame does not fit in
+    /// `TX_BUF_SIZE`.
+    pub fn prepare_set<'v>(&mut self, address: &str, value: impl Into<ValueRef<'v>>) -> &[u8] {
+        let n = encode_set_frame(&mut self.tx_buf, address, value);
         &self.tx_buf[..n]
     }
 
-    /// Prepare SUBSCRIBE frame
+    /// Prepare SUBSCRIBE frame, with an id of its own
     pub fn prepare_subscribe(&mut self, pattern: &str) -> &[u8] {
-        let n = encode_subscribe_frame(&mut self.tx_buf, pattern);
+        let id = self.next_sub_id;
+        self.next_sub_id = id.wrapping_add(1);
+        let n = encode_subscribe_frame(&mut self.tx_buf, id, pattern);
         &self.tx_buf[..n]
     }
 
@@ -1058,18 +787,22 @@ impl Client {
         &self.tx_buf[..n]
     }
 
-    /// Process received frame data
+    /// Process one received frame, and cache the values in it. `None` if the
+    /// frame is cut short or cannot be read.
     pub fn process<'a>(&mut self, data: &'a [u8]) -> Option<Message<'a>> {
-        let (_, payload_len) = decode_header(data)?;
-        let payload = &data[HEADER_SIZE..HEADER_SIZE + payload_len];
-        let msg = decode_message(payload)?;
+        let msg = decode_message(frame_payload(data)?)?;
 
         match &msg {
             Message::Welcome { .. } => {
                 self.state = ClientState::Connected;
             }
             Message::Set { address, value } => {
-                self.cache.set(address, *value);
+                self.cache.store(address, value);
+            }
+            Message::Snapshot { params } => {
+                for param in params.clone() {
+                    self.cache.store(param.address, &param.value);
+                }
             }
             _ => {}
         }
@@ -1249,9 +982,7 @@ pub mod server {
         ///
         /// Returns a response frame to send back to the client (if any)
         pub fn process(&mut self, client_id: u8, data: &[u8]) -> Option<&[u8]> {
-            let (_, payload_len) = decode_header(data)?;
-            let payload = &data[HEADER_SIZE..HEADER_SIZE + payload_len];
-            let msg = decode_message(payload)?;
+            let msg = decode_message(frame_payload(data)?)?;
 
             match msg {
                 Message::Hello { .. } => {
@@ -1267,7 +998,7 @@ pub mod server {
                     None
                 }
                 Message::Set { address, value } => {
-                    self.state.set(address, value);
+                    self.state.store(address, &value);
                     None // Broadcast handled separately via get_broadcast_targets
                 }
                 Message::Ping => Some(self.prepare_pong()),
@@ -1295,8 +1026,12 @@ pub mod server {
         /// Prepare a SET frame for broadcasting to subscribers
         ///
         /// Returns the frame bytes to send to each matching client
-        pub fn prepare_broadcast(&mut self, address: &str, value: Value) -> &[u8] {
-            let n = encode_set_frame(&mut self.tx_buf, address, &value);
+        pub fn prepare_broadcast<'v>(
+            &mut self,
+            address: &str,
+            value: impl Into<ValueRef<'v>>,
+        ) -> &[u8] {
+            let n = encode_set_frame(&mut self.tx_buf, address, value);
             &self.tx_buf[..n]
         }
 
@@ -1318,13 +1053,15 @@ pub mod server {
 
         fn create_session(&mut self, client_id: u8) {
             if (client_id as usize) < MAX_CLIENTS {
+                if !self.sessions[client_id as usize].active {
+                    self.session_count += 1;
+                }
                 self.sessions[client_id as usize] = Session {
                     active: true,
                     id: client_id,
                     subscriptions: [const { Subscription::empty() }; MAX_SUBS_PER_CLIENT],
                     sub_count: 0,
                 };
-                self.session_count += 1;
             }
         }
 
@@ -1339,29 +1076,19 @@ pub mod server {
             }
         }
 
+        /// Format: msg_type(1) + version(1) + features(1) + time(8) + session +
+        /// name + token. The token may be empty but not absent.
         fn prepare_welcome(&mut self, _client_id: u8) -> &[u8] {
-            let payload_start = HEADER_SIZE;
-            let mut offset = payload_start;
-
-            self.tx_buf[offset] = msg::WELCOME;
-            offset += 1;
-
-            self.tx_buf[offset] = VERSION;
-            offset += 1;
-
-            self.tx_buf[offset] = 0xF8; // param|event|stream|gesture|timeline
-            offset += 1;
-
-            self.tx_buf[offset..offset + 8].copy_from_slice(&0u64.to_be_bytes());
-            offset += 8;
-
-            offset += encode_string(&mut self.tx_buf[offset..], "embedded");
-            offset += encode_string(&mut self.tx_buf[offset..], "MiniRouter");
-
-            let payload_len = offset - payload_start;
-            encode_header(&mut self.tx_buf, 0, payload_len);
-
-            &self.tx_buf[..offset]
+            let n = wire::frame(&mut self.tx_buf, |payload| {
+                wire::Writer::new(payload)
+                    .put(&[msg::WELCOME, VERSION, 0xF8]) // every signal type
+                    .put(&0u64.to_be_bytes())
+                    .bytes(b"embedded")
+                    .bytes(b"MiniRouter")
+                    .bytes(&[])
+                    .finish()
+            });
+            &self.tx_buf[..n]
         }
 
         fn prepare_pong(&mut self) -> &[u8] {
@@ -1423,7 +1150,7 @@ mod tests {
     #[test]
     fn test_encode_decode_set() {
         let mut buf = [0u8; 64];
-        let n = encode_set_frame(&mut buf, "/test/value", &Value::Float(1.5));
+        let n = encode_set_frame(&mut buf, "/test/value", Value::Float(1.5));
         assert!(n > HEADER_SIZE);
 
         let (_, payload_len) = decode_header(&buf).unwrap();
@@ -1617,7 +1344,7 @@ mod tests {
     #[test]
     fn test_new_message_types() {
         // Test ANNOUNCE message decoding
-        let announce_payload = [msg::ANNOUNCE, 0x00, 0x03]; // 3 signals
+        let announce_payload = [msg::ANNOUNCE, 0, 2, b'/', b'a', 0x00, 0x03]; // 3 signals
         let msg = decode_message(&announce_payload).unwrap();
         match msg {
             Message::Announce { signal_count } => assert_eq!(signal_count, 3),
@@ -1627,6 +1354,7 @@ mod tests {
         // Test SYNC message decoding
         let sync_payload = [
             msg::SYNC,
+            0x00, // flags
             0x00,
             0x00,
             0x01,
@@ -1727,3 +1455,8 @@ mod tests {
         assert!(ve.to_value().is_none());
     }
 }
+
+/// Compiles the samples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

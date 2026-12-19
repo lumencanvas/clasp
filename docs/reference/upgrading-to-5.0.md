@@ -153,7 +153,7 @@ Things a 5.0 router now refuses or answers differently are listed below; most on
 | `@clasp-to/sdk` | 4.5.0 | 5.0.0 | Breaking (crypto v2, `RelayBuilder`) |
 | `@clasp-to/relay` | 0.1.0 | 0.2.0 | Follows the SDK |
 | Python `clasp-to` | 4.2.0 | 4.3.0 | Additions and fixes |
-| Arduino library | 1.0.0 | 1.1.0 | Fixes |
+| Arduino library | 1.0.0 | 1.2.0 | See [Arduino and embedded](#arduino-and-embedded) |
 
 Minimum Rust version is now **1.89** (SQLite and NATS dependencies need it).
 
@@ -383,6 +383,24 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - **Need do nothing.** An `async def` callback is now awaited (4.2 never ran it), `run()` connects before it handles messages (4.2 never connected), you can subscribe before `connect()` outside asyncio, and `max_rate` works as a keyword as well as `maxRate`.
 - **Need do nothing.** A GET ends with its own reply, and one the router refuses raises `RouterError` at once instead of `ClaspError("Get timeout")` after the timeout; see [A GET ends with its own reply](#a-get-ends-with-its-own-reply). `RouterError` is a `ClaspError`, so code that catches `ClaspError` still catches it.
 - New: resumable subscriptions (`subscribe_resumable`) and LOGGED events, `NotFoundError` for a GET miss, no ACK per SET, `client.server` (the router's WELCOME as a `ServerInfo`).
+
+## Arduino and embedded
+
+Neither was tested on real boards for 5.0: the examples compile for ESP32, ESP8266, Pico W and Mega, and the library was tested on a computer against a real router.
+
+Arduino library 1.2.0:
+
+- **Must change** a forward declaration `class ClaspClient;`: `ClaspClient` is now a typedef. Include `Clasp.h` instead.
+- **Must change** code that copies a client. Pass it by reference.
+- **Should check** buffer size defines: they now work when they come before the include, and a packet size under 96 does not compile.
+- **Should check** patterns: one of 64 or more characters is refused.
+- **Need do nothing:** after a reconnect, `connect()` sends the subscriptions again. Subscribing twice to the same pattern returns true and does not add a second one.
+
+`clasp-embedded` 5.0.0:
+
+- **Must change** `encode_subscribe` and `encode_subscribe_frame`: they take an `id: u32` after the buffer. Every subscription used to be sent with id 0.
+- **Must change** matches on `Message::Set`: its `value` is a `ValueRef`, which can also hold strings, bytes and nested values. The encoders take anything that converts to one, so `Value`, `&Value` and `&str` all work.
+- **Should check** the result of an encoder: 0, or an empty slice from `prepare_*`, means the message did not fit.
 
 ## Bridges
 

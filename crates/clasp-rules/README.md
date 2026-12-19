@@ -2,6 +2,8 @@
 
 Server-side reactive automation engine for CLASP routers.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
 - **Reactive Triggers** - Fire on state change, threshold crossing, events, or intervals
@@ -15,7 +17,7 @@ Server-side reactive automation engine for CLASP routers.
 
 ```toml
 [dependencies]
-clasp-rules = "3.5"
+clasp-rules = "5.0"
 ```
 
 ## Usage
@@ -210,7 +212,7 @@ Rules are fully serializable for runtime configuration:
 | `Set` | `address`, `value` | Set a parameter to a fixed value |
 | `Publish` | `address`, `signal`, `value?` | Publish an event |
 | `SetFromTrigger` | `address`, `transform` | Copy trigger's value with optional transform |
-| `Delay` | `milliseconds` | Delay before the next action |
+| `Delay` | `milliseconds` | Accepted, but does nothing yet: the router skips it and runs the next action at once |
 
 ### Transform Variants
 

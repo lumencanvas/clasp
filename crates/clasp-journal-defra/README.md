@@ -2,6 +2,8 @@
 
 DefraDB backend for the CLASP journal. Implements the `Journal` trait from `clasp-journal` using DefraDB's HTTP/GraphQL API, enabling:
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 - **P2P state sync**: Journal entries replicate automatically via DefraDB's Merkle CRDTs
 - **GraphQL queries**: Query signal history with filters, time ranges, and pattern matching
 - **Content-addressable audit**: Every entry gets a CID (content identifier) for tamper-proof verification

@@ -2,6 +2,8 @@
 
 Command-line interface for CLASP protocol routers and connections.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Installation
 
 ```bash
@@ -165,7 +167,7 @@ Generate entity keypairs and mint entity tokens (requires `registry` feature):
 
 ```bash
 # Generate an entity keypair with metadata
-clasp token entity keygen --out sensor.key --name "Sensor A" --type device
+clasp token entity keygen --out sensor.key --name "Sensor A" --entity-type device
 
 # Mint an entity token from a keypair
 clasp token entity mint --key sensor.key

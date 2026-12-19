@@ -3,6 +3,8 @@
 [![crates.io](https://img.shields.io/crates/v/clasp-crypto.svg)](https://crates.io/crates/clasp-crypto)
 [![docs.rs](https://docs.rs/clasp-crypto/badge.svg)](https://docs.rs/clasp-crypto)
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 E2E encryption add-on for the [CLASP](https://clasp.to) protocol. Provides client-side encryption that is transparent to the router: the router never holds keys or decrypts data.
 
 ## Features
@@ -57,7 +59,7 @@ let plaintext = session.decrypt("/myapp/signals/fader", &envelope).await?;
 
 ## Documentation
 
-See the [E2E Encryption Guide](https://clasp.to/docs/auth/e2e-encryption) for the full protocol description, key exchange flow, and security properties.
+See the [E2E Encryption Guide](https://github.com/lumencanvas/clasp/blob/main/docs/auth/e2e-encryption.md) for the full protocol description, key exchange flow, and security properties.
 
 ## License
 

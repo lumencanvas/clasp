@@ -36,7 +36,7 @@ fn test_encoding_compatibility() {
 
     // Test SET message encoding
     let mut embedded_buf = [0u8; 256];
-    let embedded_len = encode_set_frame(&mut embedded_buf, "/test/value", &Value::Float(1.25));
+    let embedded_len = encode_set_frame(&mut embedded_buf, "/test/value", Value::Float(1.25));
 
     // Decode with full codec
     let result = codec::decode(&embedded_buf[..embedded_len]);
@@ -59,7 +59,7 @@ fn test_encoding_compatibility() {
     }
 
     // Test with integer
-    let embedded_len = encode_set_frame(&mut embedded_buf, "/test/int", &Value::Int(-42));
+    let embedded_len = encode_set_frame(&mut embedded_buf, "/test/int", Value::Int(-42));
     let (msg, _) = codec::decode(&embedded_buf[..embedded_len]).unwrap();
     if let Message::Set(set) = msg {
         assert_eq!(set.value.as_i64(), Some(-42));
@@ -67,7 +67,7 @@ fn test_encoding_compatibility() {
     }
 
     // Test with bool
-    let embedded_len = encode_set_frame(&mut embedded_buf, "/test/bool", &Value::Bool(true));
+    let embedded_len = encode_set_frame(&mut embedded_buf, "/test/bool", Value::Bool(true));
     let (msg, _) = codec::decode(&embedded_buf[..embedded_len]).unwrap();
     if let Message::Set(set) = msg {
         assert_eq!(set.value.as_bool(), Some(true));
@@ -310,7 +310,7 @@ fn test_mini_router() {
 
     // Simulate client SET
     let mut set_buf = [0u8; 64];
-    let set_len = encode_set_frame(&mut set_buf, "/sensor/temp", &Value::Float(22.5));
+    let set_len = encode_set_frame(&mut set_buf, "/sensor/temp", Value::Float(22.5));
 
     let _response = router.process(0, &set_buf[..set_len]);
     assert_eq!(router.get("/sensor/temp").unwrap().as_float(), Some(22.5));

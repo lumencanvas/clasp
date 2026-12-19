@@ -81,3 +81,8 @@ pub use quic::{QuicConfig, QuicConnection, QuicReceiver, QuicSender, QuicTranspo
 
 #[cfg(all(feature = "serial", not(target_arch = "wasm32")))]
 pub use serial::{SerialConfig, SerialTransport};
+
+/// Compiles the samples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

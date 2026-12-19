@@ -2,6 +2,8 @@
 
 Tunnel DefraDB P2P sync traffic over CLASP transports (WebSocket, WebRTC, QUIC).
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Why
 
 DefraDB uses libp2p for P2P networking, which has limited browser support. CLASP has production WebSocket, WebRTC, and WASM clients. This crate bridges the gap, enabling browser-native DefraDB P2P via CLASP's transport layer.

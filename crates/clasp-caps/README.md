@@ -2,6 +2,8 @@
 
 Delegatable capability tokens with Ed25519 signatures for CLASP.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
 - **Ed25519 Signatures** - Tokens are cryptographically signed, no shared secrets needed

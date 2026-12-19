@@ -55,6 +55,7 @@ Parameter state then survives relay restarts. In a [cluster](../deployment/clust
 ```rust
 use clasp_state_defra::{DefraStateStore, DefraStateConfig};
 use clasp_core::Value;
+use std::time::Duration;
 
 let config = DefraStateConfig {
     max_cache_size: Some(10_000),
@@ -66,8 +67,14 @@ let config = DefraStateConfig {
 let store = DefraStateStore::new("http://localhost:9181", config).await?;
 let _writer = store.start_writer();
 
+// Pull changes other nodes made, every `sync_interval`. Without this the store
+// sees them only at startup. Stops when `stop` is dropped or set to true.
+let (stop, stopped) = tokio::sync::watch::channel(false);
+let _sync = store.start_sync(stopped);
+
 // Synchronous hot path
-store.set("/synth/osc1/freq", Value::Float(440.0), "session-1", None, false, false, None)?;
+store.set("/synth/osc1/freq", Value::Float(440.0), "session-1", None, false, false, None)
+    .expect("not locked by another writer");
 let freq = store.get("/synth/osc1/freq"); // Some(Float(440.0))
 
 // Pattern matching

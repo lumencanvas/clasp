@@ -2,6 +2,8 @@
 
 Core types and encoding for the CLASP (Creative Low-Latency Application Streaming Protocol).
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
 - **Message Types**: Set, Publish, Subscribe, Bundle, Snapshot, etc.
@@ -13,7 +15,7 @@ Core types and encoding for the CLASP (Creative Low-Latency Application Streamin
 ## Usage
 
 ```rust
-use clasp_core::{Message, SetMessage, Value, codec};
+use clasp_core::{codec, Message, SetMessage, Ttl, Value};
 
 // Create a set message
 let msg = Message::Set(SetMessage {
@@ -30,6 +32,7 @@ let encoded = codec::encode(&msg).unwrap();
 
 // Decode (auto-detects v2/v3)
 let (decoded, _frame) = codec::decode(&encoded).unwrap();
+assert!(matches!(decoded, Message::Set(set) if set.value == Value::Float(0.75)));
 ```
 
 ## Binary Encoding

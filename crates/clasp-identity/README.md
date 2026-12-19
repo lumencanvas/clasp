@@ -2,6 +2,8 @@
 
 Unified Ed25519 identity for CLASP, DID, and libp2p. One keypair produces three interoperable identity formats:
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 - **CLASP EntityId**: `clasp:<base58>` (compatible with clasp-registry)
 - **DID**: `did:key:z6Mk...` (W3C Decentralized Identifier, Ed25519 multicodec)
 - **libp2p PeerID**: `12D3KooW...` (protobuf-encoded, identity multihash)

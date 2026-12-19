@@ -17,7 +17,7 @@ Example:
     ...         print(f'{address} = {value}')
     ...
     ...     await sf.set('/lumen/layer/0/opacity', 0.75)
-    ...     sf.run()
+    ...     await asyncio.Event().wait()  # keep running
     >>>
     >>> asyncio.run(main())
 """

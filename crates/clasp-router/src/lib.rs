@@ -159,3 +159,9 @@ pub use router::execute_rule_actions;
 pub use adapters::{MqttServerAdapter, MqttServerConfig};
 #[cfg(feature = "osc-server")]
 pub use adapters::{OscServerAdapter, OscServerConfig};
+
+/// Compiles the samples in the README, except the `ignore`d ones that need
+/// features.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

@@ -5,7 +5,7 @@ Comprehensive examples demonstrating how to use CLASP in various scenarios acros
 ## Quick Start
 
 ```bash
-# Start a CLASP router first
+# Start a CLASP router first (or clasp-relay: see Running a CLASP Server)
 cargo run -p clasp-router-server -- --listen 0.0.0.0:7330
 
 # Then run any example
@@ -13,11 +13,11 @@ cargo run -p clasp-router-server -- --listen 0.0.0.0:7330
 
 ## JavaScript Examples
 
-Located in `examples/js/`. Run with Node.js 18+.
+Located in `examples/js/`. Run with Node.js 22 or later.
 
 ```bash
 cd examples/js
-npm install @clasp-to/core
+npm install @clasp-to/core @clasp-to/crypto @clasp-to/sdk @clasp-to/relay
 ```
 
 | Example | Description |
@@ -28,15 +28,16 @@ npm install @clasp-to/core
 | `bundles-and-scheduling.js` | Atomic bundles, scheduled execution, params and events together |
 | `gestures.js` | Touch/pen input, multi-touch, pressure sensitivity, coalescing |
 | `discovery.js` | Finding routers through a rendezvous server with `@clasp-to/sdk`, tags, watching |
-| `locks.js` | Exclusive control, lock contention, hierarchical locks |
+| `locks.js` | Exclusive control, lock contention, writing only at a known revision |
 | `late-joiner.js` | State synchronization for late-joining clients |
+| `encrypted-signals.js` | End-to-end encryption with `@clasp-to/crypto` |
 | `security-tokens.js` | CPSK tokens, scoped permissions, authentication |
 | `embedded-server.js` | Integrating CLASP into your Node.js app |
 | `relay-server.js` | Programmatic relay server with `@clasp-to/relay` |
 | `relay-test-harness.js` | Integration test harness with ephemeral relays |
-| `easy-client.js` | `@clasp-to/sdk` connect, pub/sub, devices, rules, bridges |
-| `easy-client-devices.js` | Device registration, children, provisioning with SDK |
-| `easy-client-rooms.js` | Encrypted rooms, passwords, key rotation, TOFU with SDK |
+| `easy-client.js` | `@clasp-to/sdk` connect, pub/sub, rule JSON, bridge commands |
+| `easy-client-devices.js` | Accounts, guests and tokens on a relay with auth |
+| `easy-client-rooms.js` | Encrypted rooms, key rotation, TOFU with SDK |
 | `video-relay.html` | Video streaming via CLASP relay (WebCodecs H.264) |
 | `video-p2p.html` | Video calling via WebRTC with CLASP signaling |
 
@@ -50,15 +51,16 @@ node bundles-and-scheduling.js
 
 ### Video Examples (Browser)
 
-The video examples are standalone HTML files. Serve them over localhost (camera requires secure context):
+Serve them over localhost (camera requires secure context):
 
 ```bash
-# Using Python
-python3 -m http.server 8000 --directory examples/js
+# From the repository root: the pages load the client built there
+(cd bindings/js && npm install && npm run build --workspace=packages/clasp-core)
+python3 -m http.server 8000
 
-# Or any static file server, then open:
-# http://localhost:8000/video-relay.html
-# http://localhost:8000/video-p2p.html
+# Then open:
+# http://localhost:8000/examples/js/video-relay.html
+# http://localhost:8000/examples/js/video-p2p.html
 ```
 
 **video-relay.html** - Demonstrates CLASP relay mode video streaming:
@@ -72,7 +74,7 @@ via CLASP params. Works in any modern browser with WebRTC support.
 
 ## Python Examples
 
-Located in `examples/python/`. Requires Python 3.9+.
+Located in `examples/python/`. Requires Python 3.8+.
 
 ```bash
 pip install clasp-to
@@ -101,6 +103,7 @@ Located in `examples/rust/`, as the examples of the `clasp-examples` workspace c
 ```toml
 [dependencies]
 clasp-client = "5.0"
+clasp-core = "5.0"
 clasp-router = "5.0"  # If embedding a router
 ```
 
@@ -141,11 +144,11 @@ cargo run -p clasp-examples --features p2p --example p2p_webrtc
 | Discovery (rendezvous) | discovery | - | - |
 | Security Tokens | security-tokens | security_tokens | security_tokens |
 | P2P WebRTC | video-p2p.html | - | p2p_webrtc |
-| E2E Encryption | easy-client-rooms | - | encrypted-client |
+| E2E Encryption | encrypted-signals, easy-client-rooms | - | encrypted-client |
 | Embedded Server | embedded-server | embedded_server | embedded-server |
 | Relay Server SDK | relay-server | - | - |
 | Easy Client SDK | easy-client | - | - |
-| SDK Devices | easy-client-devices | - | - |
+| SDK Accounts | easy-client-devices | - | - |
 | SDK Encrypted Rooms | easy-client-rooms | - | - |
 | Video Relay (WebCodecs) | video-relay.html | - | - |
 | Video P2P (WebRTC) | video-p2p.html | - | - |

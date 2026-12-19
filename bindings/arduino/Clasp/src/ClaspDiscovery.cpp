@@ -1,8 +1,11 @@
 #include "ClaspDiscovery.h"
 
-#ifdef ARDUINO
+#ifdef CLASP_HAS_DISCOVERY
 
 #include <IPAddress.h>
+#ifdef ESP8266
+#include <ESP8266WiFi.h>
+#endif
 
 // mDNS multicast address and port
 static const IPAddress MDNS_ADDR(224, 0, 0, 251);
@@ -31,7 +34,11 @@ ClaspDiscovery::ClaspDiscovery() {}
 bool ClaspDiscovery::find(ClaspDiscoveryResult& result, unsigned long timeoutMs) {
   memset(&result, 0, sizeof(result));
 
+#ifdef ESP8266
+  _udp.beginMulticast(WiFi.localIP(), MDNS_ADDR, MDNS_PORT);
+#else
   _udp.beginMulticast(MDNS_ADDR, MDNS_PORT);
+#endif
 
   if (!sendQuery()) {
     _udp.stop();
@@ -57,7 +64,11 @@ bool ClaspDiscovery::find(ClaspDiscoveryResult& result, unsigned long timeoutMs)
 }
 
 bool ClaspDiscovery::sendQuery() {
+#ifdef ESP8266
+  _udp.beginPacketMulticast(MDNS_ADDR, MDNS_PORT, WiFi.localIP());
+#else
   _udp.beginPacket(MDNS_ADDR, MDNS_PORT);
+#endif
   _udp.write(MDNS_QUERY, sizeof(MDNS_QUERY));
   return _udp.endPacket() == 1;
 }
@@ -149,4 +160,4 @@ bool ClaspDiscovery::parseResponse(const uint8_t* buf, size_t len,
   return foundPort && foundIP;
 }
 
-#endif // ARDUINO
+#endif // CLASP_HAS_DISCOVERY

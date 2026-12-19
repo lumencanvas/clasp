@@ -2,6 +2,8 @@
 
 Append-only event journal for crash recovery and state persistence in CLASP.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
 - **Append-Only Log** - Immutable, ordered record of SET and PUBLISH operations
@@ -16,10 +18,10 @@ Append-only event journal for crash recovery and state persistence in CLASP.
 
 ```toml
 [dependencies]
-clasp-journal = "3.5"
+clasp-journal = "5.0"
 
 # With SQLite persistence
-clasp-journal = { version = "3.5", features = ["sqlite"] }
+clasp-journal = { version = "5.0", features = ["sqlite"] }
 ```
 
 ## Feature Flags
@@ -130,7 +132,7 @@ let router = Router::new(RouterConfig::default())
     .with_journal(journal); // requires `journal` feature on clasp-router
 ```
 
-The router automatically records all SET and PUBLISH operations to the journal and supports replay for crash recovery.
+The router records all SET and PUBLISH operations to the journal. To restore state after a restart, call `router.state().recover_from_journal().await` before serving: the router does not read the journal otherwise, or follow changes another process makes to it.
 
 ## Configuration Reference
 

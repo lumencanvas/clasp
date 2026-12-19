@@ -9,7 +9,17 @@ struct ClaspDiscoveryResult {
   char name[32];
 };
 
-#ifdef ARDUINO
+// Discovery needs WiFiUDP. Boards without it (an Uno with an Ethernet shield)
+// compile the rest of the library, without ClaspDiscovery.
+#if defined(ESP32) || defined(ESP8266) || defined(ARDUINO_ARCH_RP2040)
+#define CLASP_HAS_DISCOVERY 1
+#elif defined(ARDUINO) && defined(__has_include)
+#if __has_include(<WiFiUdp.h>)
+#define CLASP_HAS_DISCOVERY 1
+#endif
+#endif
+
+#ifdef CLASP_HAS_DISCOVERY
 #include <Arduino.h>
 #include <WiFiUdp.h>
 
@@ -27,6 +37,6 @@ private:
   bool parseResponse(const uint8_t* buf, size_t len, ClaspDiscoveryResult& result);
 };
 
-#endif // ARDUINO
+#endif // CLASP_HAS_DISCOVERY
 
 #endif // CLASP_DISCOVERY_H

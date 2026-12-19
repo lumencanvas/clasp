@@ -2,6 +2,8 @@
 
 DefraDB-backed state store for CLASP routers with write-through caching.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Architecture
 
 ```

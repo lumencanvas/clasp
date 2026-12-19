@@ -7,7 +7,11 @@
  * Hardware: Any board with WiFi (ESP32, ESP8266, etc.)
  */
 
+#ifdef ESP8266
+#include <ESP8266WiFi.h>
+#else
 #include <WiFi.h>
+#endif
 #include <Clasp.h>
 
 const char* WIFI_SSID = "YourNetwork";

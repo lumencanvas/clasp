@@ -2,6 +2,8 @@
 
 Bidirectional bridge between DefraDB document mutations and CLASP real-time signals.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## What it does
 
 - **DefraDB -> CLASP**: Watches DefraDB collections for changes, emits CLASP signals

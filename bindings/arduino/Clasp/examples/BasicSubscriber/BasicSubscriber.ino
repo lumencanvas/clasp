@@ -7,7 +7,11 @@
  * Hardware: Any board with WiFi + LED on pin 2 (ESP32 built-in)
  */
 
+#ifdef ESP8266
+#include <ESP8266WiFi.h>
+#else
 #include <WiFi.h>
+#endif
 #include <Clasp.h>
 
 const char* WIFI_SSID = "YourNetwork";

@@ -74,3 +74,8 @@ pub const WS_SUBPROTOCOL: &str = "clasp";
 
 /// mDNS service type
 pub const MDNS_SERVICE_TYPE: &str = "_clasp._tcp.local.";
+
+/// Compiles the samples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

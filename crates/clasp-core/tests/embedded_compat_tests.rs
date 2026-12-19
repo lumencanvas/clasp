@@ -12,7 +12,7 @@ fn test_embedded_set_to_core_decode() {
     let mut buf = [0u8; 128];
 
     // Encode a SET message using embedded
-    let len = embedded::encode_set_frame(&mut buf, "/test/value", &embedded::Value::Float(1.25));
+    let len = embedded::encode_set_frame(&mut buf, "/test/value", embedded::Value::Float(1.25));
     assert!(len > 0);
 
     // Decode using core
@@ -91,7 +91,7 @@ fn test_value_types_roundtrip() {
     for (address, embedded_value) in test_cases {
         // Encode with embedded
         let mut buf = [0u8; 128];
-        let len = embedded::encode_set_frame(&mut buf, address, &embedded_value);
+        let len = embedded::encode_set_frame(&mut buf, address, embedded_value);
         assert!(len > 0, "Failed to encode {}", address);
 
         // Decode with core
@@ -179,12 +179,13 @@ fn test_ping_pong_compatibility() {
 #[test]
 fn test_subscribe_compatibility() {
     let mut buf = [0u8; 64];
-    let len = embedded::encode_subscribe_frame(&mut buf, "/lumen/scene/*/layer/**");
+    let len = embedded::encode_subscribe_frame(&mut buf, 7, "/lumen/scene/*/layer/**");
     assert!(len > 0);
 
     let (msg, _) = codec::decode(&buf[..len]).expect("Core failed to decode SUBSCRIBE");
     match msg {
         Message::Subscribe(sub) => {
+            assert_eq!(sub.id, 7);
             assert_eq!(sub.pattern, "/lumen/scene/*/layer/**");
         }
         _ => panic!("Expected SUBSCRIBE message, got {:?}", msg),
@@ -227,7 +228,7 @@ fn test_long_address_compatibility() {
     let long_address = "/very/long/path/with/many/segments/to/test/encoding/and/decoding/behavior";
 
     let mut buf = [0u8; 256];
-    let len = embedded::encode_set_frame(&mut buf, long_address, &embedded::Value::Int(1));
+    let len = embedded::encode_set_frame(&mut buf, long_address, embedded::Value::Int(1));
     assert!(len > 0);
 
     let (msg, _) = codec::decode(&buf[..len]).expect("Failed to decode long address");
@@ -253,7 +254,7 @@ fn test_edge_case_values() {
     for (name, value) in test_cases {
         let address = format!("/edge/{}", name);
         let mut buf = [0u8; 128];
-        let len = embedded::encode_set_frame(&mut buf, &address, &value);
+        let len = embedded::encode_set_frame(&mut buf, &address, value);
 
         if len > 0 {
             let result = codec::decode(&buf[..len]);

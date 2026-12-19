@@ -74,7 +74,12 @@ clasp-router --listen 0.0.0.0:7331 --journal --journal-backend defra \
   --journal-defra-url http://localhost:9182
 ```
 
-A client setting `/lights/brightness` on Router A will see the value appear on Router B after DefraDB syncs (typically 1-5 seconds on a local network).
+DefraDB copies Router A's journal entries to node 2 within seconds. Router B does **not** pick them up while it runs: a router reads its journal only once, at startup. Set `/lights/brightness` on Router A, wait for the sync, then restart Router B, and it recovers the value.
+
+For values that appear on the other router while both run, use one of these:
+
+- the [state store](state-store.md), `clasp-relay --state-backend defra`, which polls DefraDB for remote changes (every 5 seconds by default)
+- a [cluster](../deployment/cluster.md) over NATS, which carries each write to the other pods at once
 
 ## Available Journal Backends
 
@@ -82,4 +87,4 @@ A client setting `/lights/brightness` on Router A will see the value appear on R
 |---------|------|----------|
 | Memory | `--journal-backend memory` | Development, no persistence |
 | SQLite | `--journal-backend sqlite --journal-path ./journal.db` | Single node, persistent |
-| DefraDB | `--journal-backend defra --journal-defra-url URL` | Multi-node, P2P sync |
+| DefraDB | `--journal-backend defra --journal-defra-url URL` | Entries copied to other nodes; a router reads them at startup |

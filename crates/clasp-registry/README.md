@@ -2,6 +2,8 @@
 
 Persistent Ed25519 identity registry for devices, users, services, and routers in CLASP.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
 - **Entity Identity** - Ed25519 keypairs with globally unique `clasp:` IDs
@@ -16,10 +18,10 @@ Persistent Ed25519 identity registry for devices, users, services, and routers i
 
 ```toml
 [dependencies]
-clasp-registry = "3.5"
+clasp-registry = "5.0"
 
 # With SQLite persistence
-clasp-registry = { version = "3.5", features = ["sqlite"] }
+clasp-registry = { version = "5.0", features = ["sqlite"] }
 ```
 
 ## Feature Flags
