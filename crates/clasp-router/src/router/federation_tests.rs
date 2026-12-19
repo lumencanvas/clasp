@@ -66,7 +66,7 @@ fn test_wildcard_in_request_wider_than_literal() {
 
 #[test]
 fn test_declared_single_wildcard() {
-    // Declared /sensors/*, request /sensors/temp — covered
+    // Declared /sensors/*, request /sensors/temp: covered
     assert!(federation_pattern_covered_by("/sensors/temp", "/sensors/*"));
 }
 
@@ -208,7 +208,7 @@ fn test_single_wildcard_depth_mismatch() {
 
 #[test]
 fn test_wildcard_request_vs_literal_declared() {
-    // Request with wildcard is wider than literal — should be rejected
+    // Request with wildcard is wider than literal: should be rejected
     assert!(!federation_pattern_covered_by("/a/*", "/a/b"));
     assert!(!federation_pattern_covered_by("/a/**", "/a/b"));
     assert!(!federation_pattern_covered_by("/a/**", "/a/b/c"));
@@ -216,7 +216,7 @@ fn test_wildcard_request_vs_literal_declared() {
 
 #[test]
 fn test_request_globstar_vs_declared_single_wildcard() {
-    // /a/** is wider than /a/* — should be rejected
+    // /a/** is wider than /a/*: should be rejected
     assert!(!federation_pattern_covered_by("/a/**", "/a/*"));
 }
 
@@ -262,7 +262,7 @@ fn test_single_segment_patterns() {
 
 #[test]
 fn test_declared_shorter_than_request_no_wildcard() {
-    // Declared /a/b does not cover /a/b/c — no wildcard means exact depth only
+    // Declared /a/b does not cover /a/b/c: no wildcard means exact depth only
     assert!(!federation_pattern_covered_by("/a/b/c", "/a/b"));
 }
 

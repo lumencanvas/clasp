@@ -230,7 +230,7 @@ impl Default for RateLimitConfig {
 /// - `**` matches everything remaining, none included. It must be the last
 ///   segment: [`AppConfig::validate`] refuses a config with one in the middle,
 ///   which this function would read as the end of the pattern
-/// - `{session}` is reserved — it's substituted before matching
+/// - `{session}` is reserved: it's substituted before matching
 pub fn match_address<'a>(pattern: &'a str, address: &'a str) -> Option<HashMap<&'a str, &'a str>> {
     let pat_segments: Vec<&str> = pattern.split('/').collect();
     let addr_segments: Vec<&str> = address.split('/').collect();
@@ -243,7 +243,7 @@ pub fn match_address<'a>(pattern: &'a str, address: &'a str) -> Option<HashMap<&
         let ps = pat_segments[pi];
 
         if ps == "**" {
-            // ** matches everything remaining — collect the rest
+            // ** matches everything remaining: collect the rest
             // Join remaining address segments
             // We need to return the rest as a single capture if needed
             return Some(captures);

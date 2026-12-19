@@ -152,8 +152,8 @@ pub struct BatchingSqliteJournal {
 impl BatchingSqliteJournal {
     /// Create a new batching journal wrapping a `SqliteJournal`.
     ///
-    /// `batch_size` — max entries per batch (default 100).
-    /// `batch_timeout_ms` — max wait time before flushing a partial batch (default 10ms).
+    /// `batch_size`: max entries per batch (default 100).
+    /// `batch_timeout_ms`: max wait time before flushing a partial batch (default 10ms).
     pub fn new(inner: SqliteJournal, batch_size: usize, batch_timeout_ms: u64) -> Self {
         let (tx, rx) = mpsc::channel::<BatchCommand>(4096);
 
@@ -210,7 +210,7 @@ impl BatchingSqliteJournal {
                         Self::flush_batch(&inner, &mut batch).await;
                         return;
                     }
-                    Err(_) => break, // Timeout — flush what we have
+                    Err(_) => break, // Timeout: flush what we have
                 }
             }
 
@@ -410,21 +410,21 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].address, "/sensors/temp");
 
-        // Globstar — /sensors/**
+        // Globstar: /sensors/**
         let results = journal
             .query("/sensors/**", None, None, None, &[])
             .await
             .unwrap();
         assert_eq!(results.len(), 4);
 
-        // Single wildcard — /sensors/*
+        // Single wildcard: /sensors/*
         let results = journal
             .query("/sensors/*", None, None, None, &[])
             .await
             .unwrap();
         assert_eq!(results.len(), 2); // temp, humidity (not temp/room1, temp/room2)
 
-        // Match all — /**
+        // Match all: /**
         let results = journal.query("/**", None, None, None, &[]).await.unwrap();
         assert_eq!(results.len(), 5);
 
@@ -501,7 +501,7 @@ mod tests {
         );
         journal.append(entry).await.unwrap();
 
-        // Query should succeed — HMAC is valid
+        // Query should succeed: HMAC is valid
         let results = journal.query("/**", None, None, None, &[]).await.unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].address, "/test/hmac");
@@ -561,7 +561,7 @@ mod tests {
             .unwrap();
         }
 
-        // Query should succeed — NULL HMAC entries are accepted
+        // Query should succeed: NULL HMAC entries are accepted
         let results = journal.query("/**", None, None, None, &[]).await.unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].address, "/test/old");

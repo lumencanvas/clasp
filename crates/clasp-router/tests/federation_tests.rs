@@ -247,7 +247,7 @@ async fn test_request_sync_outside_declared_namespaces() {
     // Declare only /sensors/**
     declare_and_ack(&sender, &mut receiver, vec!["/sensors/**".to_string()]).await;
 
-    // Request sync for /audio/** — NOT in declared namespaces
+    // Request sync for /audio/**: NOT in declared namespaces
     let sync = Message::FederationSync(FederationSyncMessage {
         op: FederationOp::RequestSync,
         patterns: vec!["/audio/**".to_string()],
@@ -282,7 +282,7 @@ async fn test_request_sync_within_declared_namespaces() {
 
     declare_and_ack(&sender, &mut receiver, vec!["/sensors/**".to_string()]).await;
 
-    // Request sync for /sensors/temp/** — within declared namespace
+    // Request sync for /sensors/temp/**: within declared namespace
     let sync = Message::FederationSync(FederationSyncMessage {
         op: FederationOp::RequestSync,
         patterns: vec!["/sensors/temp/**".to_string()],
@@ -360,7 +360,7 @@ async fn test_revision_vector_filters_out_of_scope_addresses() {
     });
     fed.send(codec::encode(&rev_vec).unwrap()).await.unwrap();
 
-    // Wait briefly — server should NOT send any Snapshot data
+    // Wait briefly: server should NOT send any Snapshot data
     let snapshot = timeout(Duration::from_millis(500), async {
         loop {
             if let Some(TransportEvent::Data(data)) = fed_rx.recv().await {

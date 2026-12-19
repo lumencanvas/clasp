@@ -4,7 +4,7 @@
 //!
 //! ## Layers
 //!
-//! - **Primitives** (`primitives`): Pure crypto operations — AES-256-GCM,
+//! - **Primitives** (`primitives`): Pure crypto operations: AES-256-GCM,
 //!   ECDH P-256, HKDF-SHA256, ECDSA P-256. No CLASP dependency.
 //! - **Protocol** (`protocol`): E2ESession state machine for key exchange
 //!   over CLASP paths.

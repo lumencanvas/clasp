@@ -246,7 +246,7 @@ fn generate_user_id() -> String {
     format!("u-{}-{}", ts, rand_part)
 }
 
-/// Register a new user (with IP rate limiting — M6).
+/// Register a new user (with IP rate limiting: M6).
 async fn register(
     State(state): State<Arc<AuthState>>,
     request: axum::extract::Request,
@@ -366,7 +366,7 @@ async fn register(
 }
 
 
-/// Login an existing user (with brute-force protection — H7).
+/// Login an existing user (with brute-force protection: H7).
 async fn login(
     State(state): State<Arc<AuthState>>,
     request: axum::extract::Request,
@@ -465,7 +465,7 @@ pub struct GuestRequest {
     guest_secret: Option<String>,
 }
 
-/// Issue a guest token (anonymous access, with IP rate limiting — M6).
+/// Issue a guest token (anonymous access, with IP rate limiting: M6).
 async fn guest(
     State(state): State<Arc<AuthState>>,
     request: axum::extract::Request,

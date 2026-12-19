@@ -1,8 +1,8 @@
 //! Health check HTTP server for liveness and readiness probes.
 //!
 //! Exposes:
-//! - `GET /healthz` — Liveness: returns 200 if the process is running
-//! - `GET /readyz`  — Readiness: returns 200 if the router is accepting connections
+//! - `GET /healthz`: Liveness: returns 200 if the process is running
+//! - `GET /readyz`: Readiness: returns 200 if the router is accepting connections
 
 use axum::extract::State;
 use axum::http::StatusCode;

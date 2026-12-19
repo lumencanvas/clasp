@@ -354,7 +354,7 @@ fn test_cpsk_default_ttl() {
     let token = CpskValidator::generate_token();
     let scopes = vec![Scope::parse("read:/**").unwrap()];
 
-    // Register without explicit expiry — default TTL should be applied
+    // Register without explicit expiry: default TTL should be applied
     let info = TokenInfo::new(token.clone(), scopes);
     assert!(info.expires_at.is_none());
     validator.register(token.clone(), info);
@@ -372,7 +372,7 @@ fn test_cpsk_default_ttl_no_override() {
     let token = CpskValidator::generate_token();
     let scopes = vec![Scope::parse("read:/**").unwrap()];
 
-    // Register with explicit expiry — default TTL should NOT override
+    // Register with explicit expiry: default TTL should NOT override
     let explicit_expiry = SystemTime::now() + Duration::from_secs(7200);
     let info = TokenInfo::new(token.clone(), scopes).with_expires_at(explicit_expiry);
     validator.register(token.clone(), info);

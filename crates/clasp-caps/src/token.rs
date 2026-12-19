@@ -693,7 +693,7 @@ mod tests {
         )
         .unwrap();
 
-        // Delegate with empty scopes — should succeed (empty is a subset of anything)
+        // Delegate with empty scopes: should succeed (empty is a subset of anything)
         let child = root
             .delegate(&child_key, vec![], future_timestamp(), None)
             .unwrap();

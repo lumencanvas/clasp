@@ -1,4 +1,4 @@
-//! CLASP Relay — embeddable multi-protocol relay server.
+//! CLASP Relay: embeddable multi-protocol relay server.
 //!
 //! # Library usage
 //!

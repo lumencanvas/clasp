@@ -1,4 +1,4 @@
-//! E2E encryption session — manages key exchange for one group/room/channel.
+//! E2E encryption session: manages key exchange for one group/room/channel.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

@@ -12,4 +12,4 @@ echo "Paste your Droplet SSH private key (then Ctrl+D):"
 gh secret set DROPLET_SSH_KEY
 
 echo "Done. Secrets configured for deploy-relay workflow."
-echo "GITHUB_TOKEN is automatic — no setup needed for GHCR push."
+echo "GITHUB_TOKEN is automatic: no setup needed for GHCR push."
