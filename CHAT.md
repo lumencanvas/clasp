@@ -1,6 +1,6 @@
 # CLASP Chat
 
-[CLASP Chat](apps/chat/) is a production chat application built entirely on top of CLASP. It demonstrates what happens when you push the protocol to its limits: real-time chat with E2E encryption, video calling, namespaces, and a plugin system running on a **generic CLASP relay that has zero knowledge of chat**.
+[CLASP Chat](apps/chat/) is a chat application built entirely on top of CLASP: real-time chat with E2E encryption, video calling, namespaces, and a plugin system running on a **generic CLASP relay that knows nothing about chat**. The rules about who may write what are in one config file, [`chat.json`](deploy/relay/config/chat.json), which the relay loads with `--app-config`.
 
 ## No Chat Server
 
@@ -53,4 +53,4 @@ Wildcard subscriptions (`/chat/registry/ns/gaming/**`) let clients discover all 
 
 ## Why This Matters
 
-The relay never needs to be updated for new chat features. Admin controls, friend requests, typing indicators, key rotation: all client-side logic over generic pub/sub paths. Scaling the chat means scaling the relay, which knows nothing about chat. Any CLASP relay can serve any CLASP Chat instance out of the box.
+The relay never needs to be updated for new chat features. Friend requests, typing indicators and key rotation are client-side logic over generic pub/sub paths. Kicks and bans are enforced by the relay, from the rules in `chat.json`. Scaling the chat means scaling the relay, which knows nothing about chat. Any CLASP relay started with that config can serve a CLASP Chat instance.

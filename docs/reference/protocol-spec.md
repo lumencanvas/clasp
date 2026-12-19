@@ -92,11 +92,13 @@ In the Rust SDK, `Value::Int(i64)` maps to type code `0x05` (i64) on encode. Dec
 
 ## QoS Levels
 
-| Level | Code | Behavior |
+The QoS bits label a message. While a client is connected, its messages arrive in order for each sender. The router does not send a message again and does not remove duplicates, at any level. What a slow client loses depends on the signal type ([Backpressure](../deployment/scaling.md#backpressure-and-limits)). For events that must not be missed, use [Event Replay](../core/replay.md).
+
+| Level | Code | Used for |
 |-------|------|----------|
-| Fire | `0` | Best-effort delivery. No ACK. Suitable for high-rate streams. |
-| Confirm | `1` | At-least-once delivery. Used for Set, Subscribe, and Events. The router acknowledges a SET with an ACK, unless the client's Hello carried `noack`; it does not acknowledge a SUBSCRIBE (see [Connection Handshake](#connection-handshake)). |
-| Commit | `2` | Exactly-once, ordered delivery. Server sends ACK with ordering guarantees. Used for Bundles and Timelines. |
+| Fire | `0` | Streams and gestures. Never acknowledged. |
+| Confirm | `1` | SET, SUBSCRIBE and events. The router acknowledges a SET with an ACK, unless the client's Hello carried `noack`; it does not acknowledge a SUBSCRIBE (see [Connection Handshake](#connection-handshake)). |
+| Commit | `2` | Bundles and timelines. A bundle is applied as a whole, and acknowledged like a SET. |
 
 Default QoS by signal type:
 

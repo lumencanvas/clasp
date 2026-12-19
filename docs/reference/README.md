@@ -12,6 +12,10 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 
 - [Upgrading to 5.0](upgrading-to-5.0.md): what changes for apps, devices and deployments on 4.x, and what to do
 
+## For coding assistants
+
+- [LLM Reference](llm-reference.md): the whole API on one page, with the common mistakes listed first
+
 ## CLIs
 
 - [Relay CLI Reference](relay-cli.md): complete `clasp-relay` command-line reference
@@ -30,6 +34,7 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [App Config Schema](app-config-schema.md): JSON schema for scopes, write rules, snapshot transforms, and rate limits
 - [Rules Schema](rules-schema.md): complete JSON schema for the rules engine
 - [Router Config](router-config.md): `RouterConfig` reference for embedding routers in Rust
+
 ## Transforms
 
 - [WASM Transforms](../transforms/wasm-transforms.md): custom signal transforms via LensVM WebAssembly modules

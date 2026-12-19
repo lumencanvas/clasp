@@ -176,7 +176,7 @@ clasp sub '/sensors/temperature/*'
 
 ## clasp bridge
 
-Run a protocol bridge connected to a CLASP router. What the bridge receives from its protocol is sent to the router under the protocol's namespace; SETs the router delivers under that namespace are sent out through the bridge. The bridge is built the same way as in the Bridge app, so a protocol takes the same options in both.
+Run a protocol bridge connected to a CLASP router. What the bridge receives from its protocol is sent to the router under the protocol's namespace; SETs the router delivers under that namespace are sent out through the bridge. Every protocol also takes `-o namespace=/stage/osc` to use another prefix. The bridge is built the same way as in the Bridge app, so a protocol takes the same options in both.
 
 ```
 clasp bridge -b <PROTOCOL> [OPTIONS]
@@ -195,12 +195,12 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 |----------|-----------|--------------------|---------|
 | `osc` | `/osc` | UDP bind address (`0.0.0.0:9000`) | none |
 | `midi` | `/midi/default` | Part of the input port's name (first input) | none |
-| `artnet` | `/artnet` | UDP bind address (`0.0.0.0:6454`) | `universe` |
-| `sacn` | `/sacn` | Bind address (all interfaces) | `mode` (`receiver`, `sender`, `bidirectional`; default `receiver`), `universes` (default `[1]`), `priority` (100), `source_name`, `multicast` (true), `unicast_destinations` (each as `ip:port`, for example `"10.0.0.20:5568"`; an entry without a port is skipped) |
+| `artnet` | `/artnet` | UDP bind address (`0.0.0.0:6454`) | `universe`, `subnet`, `net` (each 0 unless set) |
+| `sacn` | `/sacn` | Bind address (all interfaces, port 5568) | `mode` (`receiver`, `sender`, `bidirectional`; default `receiver`), `universes` (default `[1]`), `priority` (100), `source_name`, `multicast` (true), `unicast_destinations` (each `ip` or `ip:port`; the port is 5568 if left out) |
 | `dmx` | `/dmx` | Serial port (required) | `interface` (`enttec-pro`, `open-dmx`, `ftdi`, `virtual`; default `virtual`, which drives no hardware and reports no error, so set it for real output), `universe` (0), `refresh_rate` (40) |
-| `mqtt` | `/mqtt` | Broker `host:port` (`localhost:1883`) | `topics` (default `["#"]`), `username` and `password` (used only when both are set; quote a numeric password as JSON, `-o 'password="12345"'`), `client_id` (`clasp-bridge-cli-<pid>`), `qos` (0), `keep_alive` (60 seconds) |
+| `mqtt` | `/mqtt` | Broker `host:port` (`localhost:1883`) | `topics` (default `["#"]`), `username`, `password`, `tls_ca` (a CA file, with a broker address starting `mqtts://`), `client_id` (`clasp-bridge-cli-<pid>`), `qos` (0), `keep_alive` (60 seconds) |
 | `websocket` | `/ws` | Bind address, or URL in client mode (`127.0.0.1:8080`; pass `-a 0.0.0.0:8080` to accept connections from other hosts) | `mode` (`server` or `client`) |
-| `http` | `/http` | Bind address (`127.0.0.1:3000`; pass `-a 0.0.0.0:3000` to accept connections from other hosts) | `base_path` (`/api`), `cors` (true) |
+| `http` | `/http` | Bind address (`127.0.0.1:3000`). An address other hosts can reach needs a `token` | `token` (clients send it as a bearer token), `allow_unauthenticated` (false), `base_path` (`/api`), `cors` (true), `cors_origins` |
 | `socketio` | `/socketio` | Socket.IO server URL (required) | `sio_namespace` (`/`), `events` (`["message"]`), `auth` |
 
 ```bash

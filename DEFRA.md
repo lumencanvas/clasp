@@ -8,7 +8,7 @@ Six crates connect them. CLASP gets persistent, distributed state. DefraDB gets 
 
 This is primarily a CLASP feature. It solves three real problems:
 
-**State survives restarts.** The write-through cache (`clasp-state-defra`) keeps the sub-100us hot path intact. Writes flush to DefraDB asynchronously. On restart, state loads from DefraDB. No data loss.
+**State survives restarts.** The write-through cache (`clasp-state-defra`) keeps the sub-100us hot path intact. Writes flush to DefraDB asynchronously. On restart, state loads from DefraDB. Writes still waiting in the queue when a relay is killed are lost.
 
 **Multi-router sync without custom federation.** Two CLASP routers backed by peered DefraDB nodes converge state automatically through Merkle CRDTs. DefraDB handles the replication. CLASP handles the real-time routing.
 
@@ -100,7 +100,7 @@ Uses trait injection (`SignalSender`, `SignalReceiver`) instead of depending on 
 
 ### clasp-defra-transport
 
-Tunnels DefraDB P2P sync over CLASP transports. DefraDB uses LibP2P, which has limited browser support. CLASP has production WebSocket, WebRTC, and WASM clients.
+Tunnels DefraDB P2P sync over CLASP transports. DefraDB uses LibP2P, which has limited browser support. CLASP has WebSocket, WebRTC and WASM clients.
 
 This crate wraps DefraDB sync messages as `TunnelMessage` variants:
 

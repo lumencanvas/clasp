@@ -1,5 +1,8 @@
 # CLASP Protocol Specification
 
+> [!IMPORTANT]
+> This is the original design document, kept for its reasoning. Parts of it were never built or have changed. The protocol as implemented is in the [Wire Protocol Specification](docs/reference/protocol-spec.md).
+
 **Creative Low-Latency Application Streaming Protocol**
 
 **Status**: Working Specification  

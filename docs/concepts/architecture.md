@@ -6,7 +6,7 @@ order: 2
 
 # Architecture
 
-CLASP is organized as a set of Rust crates that layer from protocol primitives up to a full production server. Each layer depends only on the layers below it, so you can use as much or as little of the stack as your application requires: from the zero-dependency core types in an embedded device to a fully-featured relay with federation, persistence, and authentication.
+CLASP is organized as a set of Rust crates that layer from protocol primitives up to a full production server. Each layer depends only on the layers below it, so you can use as much or as little of the stack as your application requires: from the core types on their own to a full relay with federation, persistence, and authentication.
 
 This page explains how the pieces fit together, how messages flow through the system, and where the extension points are.
 
@@ -14,13 +14,13 @@ This page explains how the pieces fit together, how messages flow through the sy
 
 A CLASP deployment has four kinds of components:
 
-**Router**: The central hub. It routes signals between clients, manages the state store, enforces authentication and authorization, runs the rules engine, and handles federation with other routers. A single router process can serve thousands of concurrent clients. Most deployments have exactly one router (or one per site in federated setups).
+**Router**: The central hub. It routes signals between clients, manages the state store, enforces authentication and authorization, runs the rules engine, and handles federation with other routers. One relay on a small server holds thousands of clients ([measurements](../deployment/capacity.md)). Most deployments have exactly one router (or one per site in federated setups).
 
 **Client**: Any application that connects to a router. Clients send signals, subscribe to address patterns, and receive state. Client libraries exist for JavaScript (browser and Node.js), Python, and Rust. A client does not need to know about other clients or their protocols.
 
-**Bridge**: A specialized client that translates between CLASP and an external protocol. The OSC bridge converts OSC messages to CLASP signals and vice versa. The MIDI bridge does the same for MIDI. Bridges are bidirectional: external devices can both read and write CLASP state through their native protocol. Available bridges: OSC, MIDI, Art-Net, DMX, sACN, MQTT, HTTP, WebSocket.
+**Bridge**: A specialized client that translates between CLASP and an external protocol. The OSC bridge converts OSC messages to CLASP signals and vice versa. The MIDI bridge does the same for MIDI. Most bridges work in both directions; DMX only sends. A bridge uses addresses under its own prefix, and rules connect one prefix to another. Available bridges: OSC, MIDI, Art-Net, DMX, sACN, MQTT, HTTP, WebSocket, Socket.IO.
 
-**Transport**: The wire-level carrier for CLASP frames. Transports are interchangeable: a client on WebSocket and a client on QUIC can communicate through the same router. Available transports: WebSocket, QUIC, UDP, Serial, BLE. See [Transports](../core/transports.md).
+**Transport**: The wire-level carrier for CLASP frames. A client on WebSocket and a client on QUIC can communicate through the same router. `clasp-relay` serves WebSocket and QUIC. TCP, UDP, Serial, BLE and WebRTC exist in the Rust crates. See [Transports](../core/transports.md).
 
 ## Crate Layers
 
@@ -49,18 +49,18 @@ The Rust implementation is split into crates with explicit dependency boundaries
 ├─────────────────────────┴─────────────────────────┤
 │  Core: clasp-core                                  │
 │  Types, codec, addressing, state, signals          │
-│  Zero external dependencies                        │
+│                                                    │
 ├───────────────────────────────────────────────────┤
 │  Embedded: clasp-embedded                          │
-│  no_std compatible, ~3KB binary, Serial/UDP only   │
+│  no_std, no allocation, bring your own link        │
 └───────────────────────────────────────────────────┘
 ```
 
-**clasp-core** is the foundation. It defines the five signal types, the binary codec, the address scheme, and the state primitives (values, revisions, conflict resolution). It has zero external dependencies, which is what allows `clasp-embedded` to compile for bare-metal targets.
+**clasp-core** is the foundation. It defines the five signal types, the binary codec, the address scheme, and the state primitives (values, revisions, conflict resolution).
 
 **clasp-transport** provides async transport implementations. Each transport exposes the same `Transport` trait, so higher layers do not care whether frames arrive over WebSocket or Serial.
 
-**clasp-discovery** handles finding routers on the network. mDNS for local networks, UDP broadcast for simple LANs, and rendezvous for NAT traversal.
+**clasp-discovery** handles finding routers on the network. mDNS for local networks, UDP broadcast for simple LANs, and an HTTP rendezvous server for finding relays across networks.
 
 **clasp-client** is the async Rust client. It uses a builder pattern for configuration, supports subscriptions with pattern matching, and manages reconnection. The JavaScript and Python clients are separate packages that implement the same protocol.
 
@@ -70,7 +70,7 @@ The Rust implementation is split into crates with explicit dependency boundaries
 
 The **extension crates** add opt-in features to the router: capability tokens, entity registry, reactive rules, journal persistence, and federation. Each extension is a separate crate so the router can be compiled with only the features needed.
 
-**clasp-embedded** is a standalone crate for microcontrollers. It implements the CLASP protocol with `no_std` and `no_alloc` support, compiling to approximately 3KB. It supports Serial and UDP transports only.
+**clasp-embedded** is a standalone crate for microcontrollers. It implements a subset of the protocol without the standard library or an allocator, and depends on none of the other crates. You pass it bytes from whatever link the device has. See [Embedded](../sdk/embedded.md).
 
 ## Message Flow
 
@@ -108,7 +108,7 @@ Client                    Transport         Router
   │       ACK received       │                 │
 ```
 
-Steps 4-10 happen synchronously within the router. If any step fails (auth denied, write rule rejected), the router sends an error response instead of an ACK and the state is not modified.
+If the scope check or a write rule refuses the SET, the router sends an ERROR and the state does not change. The ACK in step 11 goes only to clients that want one; the 5.0 clients ask for none.
 
 Steps 5, 7, and 8 are conditional: they only execute if the corresponding feature is enabled (app config, journal, rules). Without those features, the message flow is: decode, auth, state update, pattern match, forward, ACK.
 
@@ -124,13 +124,13 @@ These two terms appear throughout the documentation, and the distinction matters
 - **Auth HTTP server**: REST endpoints for CPSK register/login/guest
 - **App config loader**: reads declarative write rules and visibility from JSON (`--app-config`)
 - **Docker support**: Dockerfile, health checks, graceful shutdown
-- **Feature flag system**: enable/disable extensions via CLI flags
+- **Optional features**: each is chosen when the relay is built, then turned on with a flag. The Docker image has all of them
 
 Most users should deploy the relay. Embed the router directly only if you are building a custom Rust application and need fine-grained control over the routing engine.
 
 ## Feature Flag Matrix
 
-The relay exposes extension features through CLI flags. Each feature corresponds to a crate and adds specific capabilities:
+The relay refuses to start if you pass a flag for a feature it was not built with:
 
 | Feature | Crate | Relay Flag | What It Adds |
 |---|---|---|---|
