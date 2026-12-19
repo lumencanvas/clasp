@@ -69,14 +69,15 @@ With `clasp bridge -b websocket`:
 |---|---|---|
 | `-a`, `--addr` | `127.0.0.1:8080` | Bind address in server mode (pass `0.0.0.0:PORT` to accept other machines); the URL to connect to in client mode |
 | `-o mode=` | `server` | `server` or `client` |
+| `-o namespace=` | `/ws` | Address prefix, for example `-o namespace=/web` |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
 | `--token` | `$CLASP_TOKEN` | Token for the router |
 
-The bridge uses the `/ws` namespace and pings every 30 seconds. In client mode it reconnects 5 seconds after a disconnect. The Bridge app's WebSocket connection listens on the address in its form, `0.0.0.0:8080` if none is given.
+The namespace decides which SETs go out to clients, and where messages without an address are put. The bridge pings every 30 seconds. In client mode it reconnects 5 seconds after a disconnect. The Bridge app's WebSocket connection listens on the address in its form, `0.0.0.0:8080` if none is given.
 
 The bridge does not authenticate its clients, and a browser page from any site may open a WebSocket to it (browsers do not apply CORS to WebSockets). Anyone who can reach its port can write any address the bridge's router token allows.
 
-From Rust, `WebSocketBridgeConfig` in the `clasp-bridge` crate (`websocket` feature) also sets the message format (`Json`, `MsgPack` or `Raw`), headers for client mode and the namespace.
+From Rust, `WebSocketBridgeConfig` in the `clasp-bridge` crate (`websocket` feature) also sets the message format (`Json`, `MsgPack` or `Raw`), and headers for client mode.
 
 ## Use Cases
 

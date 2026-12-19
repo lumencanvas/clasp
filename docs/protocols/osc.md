@@ -71,10 +71,11 @@ With `clasp bridge -b osc`:
 |---|---|---|
 | `-a`, `--addr` | `0.0.0.0:9000` | UDP address to listen on |
 | `--output` | none | UDP address to send OSC to |
+| `-o namespace=` | `/osc` | Address prefix, for example `-o namespace=/stage` |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
 | `--token` | `$CLASP_TOKEN` | Token for the router |
 
-The standalone bridge uses UDP and the `/osc` namespace. From Rust, `OscBridgeConfig` in the `clasp-bridge` crate (`osc` feature) sets the namespace. The relay's embedded adapter takes `--osc-namespace`.
+The standalone bridge uses UDP. With `-o namespace=/stage`, `/fader1` arrives at `/stage/fader1`, and values set under `/stage` go out. In the Bridge app these are the Output Address and Namespace fields. From Rust, use `OscBridgeConfig` in the `clasp-bridge` crate (`osc` feature). The relay's embedded adapter takes `--osc-namespace`.
 
 ## Embedded Mode
 
@@ -109,5 +110,6 @@ Each UDP source address (IP and port) is one session. The embedded server keeps 
 
 ## Next Steps
 
+- [TouchOSC to lights](touchosc-to-lights.md): a walkthrough from a fader to a fixture
 - [MIDI Bridge](midi.md): bridge MIDI controllers and instruments
 - [Protocol Bridges Overview](../protocols/README.md)

@@ -55,7 +55,7 @@ MQTT wildcard subscriptions (`+` and `#`) are translated to CLASP glob patterns 
 
 As in MQTT, `sensors/#` also matches `sensors` itself. A CLASP `**` at the end of a pattern needs at least one more segment, so the relay's embedded broker gives `sensors/#` a second subscription, to `/mqtt/sensors`, when the client's token may read it.
 
-The standalone bridge uses the `/mqtt` namespace; the relay's embedded broker takes `--mqtt-namespace`.
+To use another namespace, give the standalone bridge `-o namespace=/home`, or the relay's embedded broker `--mqtt-namespace /home`.
 
 ## Signal Type Mapping
 

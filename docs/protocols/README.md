@@ -18,6 +18,16 @@ A bridge sits between an external protocol and a CLASP router. It performs two t
 
 This bidirectional translation means any CLASP client can control an OSC synthesizer, any MQTT sensor can feed data to a web dashboard, and any Art-Net lighting fixture can be driven from a Python script, all without those devices knowing CLASP exists.
 
+## Bridges Do Not Talk to Each Other
+
+Each bridge only talks to the router. An OSC bridge puts what it receives under `/osc`, and an Art-Net bridge sends out what is set under `/artnet`, so running both does not make a fader move a light. Something has to copy the value from one address to the other, usually scaling it on the way:
+
+- **A rule in the relay**: needs no extra program. The relay must be built with the `rules` feature; its Docker image is, a plain `cargo build` is not.
+- **A signal route in the Bridge app**: works while the app is open.
+- **Your own client**: subscribes to one address and sets the other.
+
+[TouchOSC to lights](touchosc-to-lights.md) shows the first two.
+
 ## Two Modes
 
 Bridges run in one of two modes depending on your deployment needs.
@@ -32,6 +42,8 @@ clasp bridge -b midi -a "IAC Driver Bus 1" -r ws://localhost:7330
 clasp bridge -b mqtt -a localhost:1883 -r ws://localhost:7330
 clasp bridge -b http -a 127.0.0.1:8080 -r ws://localhost:7330
 ```
+
+For a first setup, follow [TouchOSC to lights](touchosc-to-lights.md) step by step.
 
 See the [CLI reference](../reference/clasp-cli.md#clasp-bridge) for each protocol's address and options. (`clasp osc`, `clasp mqtt`, `clasp http` and `clasp websocket` only print what they receive; they do not connect to a router.)
 
@@ -65,7 +77,7 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | HTTP | PUT `/api/lights/on` | `/http/lights/on` |
 | WebSocket | `{"address": "/app/status", "value": 1}` | `/app/status`, the address as given |
 
-`clasp bridge` and the Bridge app use these namespaces as they are; neither can change a bridge's namespace. From Rust, each bridge's config sets its namespace, so several bridges of one protocol can use different ones (for example `/osc/stage` and `/osc/foh`). The relay's embedded MQTT and OSC adapters take `--mqtt-namespace` and `--osc-namespace`.
+These are the default namespaces. Every bridge can use another: `-o namespace=/stage` with `clasp bridge`, the Namespace field in the Bridge app (Socket.IO has none there), or the bridge's config from Rust. Give two bridges of one protocol different namespaces (for example `/stage` and `/foh`), so that each sends only its own addresses. The relay's embedded MQTT and OSC adapters take `--mqtt-namespace` and `--osc-namespace`.
 
 ## Signal Type Mapping
 

@@ -47,11 +47,16 @@ With `--output`, setting `/artnet/0/100` to `200` in CLASP makes the bridge send
 |---|---|---|
 | `-a`, `--addr` | `0.0.0.0:6454` | UDP address to listen on |
 | `--output` | none | Address to send Art-Net to. Without it the bridge only receives. |
-| `-o universe=` | all | Bridge only this universe |
+| `-o universe=` | all | Bridge only this universe. Alone, it is the whole port address (0 to 32767); with `subnet` or `net`, the universe within the subnet (0 to 15) |
+| `-o subnet=` | 0 | Art-Net subnet, 0 to 15 |
+| `-o net=` | 0 | Art-Net net, 0 to 127 |
+| `-o namespace=` | `/artnet` | Address prefix, for example `-o namespace=/stage` |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
 | `--token` | `$CLASP_TOKEN` | Token for the router |
 
-From Rust, `ArtNetBridgeConfig` in the `clasp-bridge` crate (`artnet` feature) takes a list of universes and the namespace.
+The universe in an address is the whole port address, `net * 256 + subnet * 16 + universe`. With `-o subnet=1 -o universe=2` the bridge carries `/artnet/18/1` to `/artnet/18/512`. Consoles that number universes from 1 call `/artnet/0` universe 1.
+
+In the Bridge app, set the Output Address field to send. From Rust, `ArtNetBridgeConfig` in the `clasp-bridge` crate (`artnet` feature) takes a list of universes and the namespace.
 
 ## Performance
 
@@ -67,10 +72,11 @@ Art-Net sends full 512-channel frames at up to 44 Hz per universe. Because the b
 - Bridge only the universe you need with `-o universe=`.
 
 **Value range mismatch**
-- Values are levels 0 to 255. Sources such as OSC faders send 0.0 to 1.0, which the bridge reads as levels 0 and 1; scale them by 255 in a rule or in the client.
+- Values are levels 0 to 255. Sources such as OSC faders send 0.0 to 1.0, which the bridge reads as levels 0 and 1; scale them by 255 in a [relay rule](touchosc-to-lights.md) (the relay must be built with the `rules` feature, as its Docker image is), a Bridge app route or the client.
 
 ## Next Steps
 
+- [TouchOSC to lights](touchosc-to-lights.md): a walkthrough from a fader to a fixture
 - [DMX Bridge](dmx.md): DMX-512 out of a USB interface
 - [sACN Bridge](sacn.md): multicast alternative to Art-Net
 - [Protocol Bridges Overview](../protocols/README.md)

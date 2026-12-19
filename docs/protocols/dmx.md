@@ -20,6 +20,17 @@ For DMX over a network, use the [Art-Net](artnet.md) or [sACN](sacn.md) bridge i
 
 RDM and DMX input are not supported.
 
+## Quick Start
+
+Start a CLASP router, then the bridge with the interface's serial port and type:
+
+```bash
+clasp bridge -b dmx -a /dev/tty.usbserial-EN123456 -o interface=enttec-pro -r ws://localhost:7330
+clasp pub /dmx/0/1 255
+```
+
+`-a` is required. Without `-o interface=`, `clasp bridge` uses `virtual`, which opens no hardware: the bridge starts and reports no error, but no light comes on. Other options are `-o universe=`, `-o refresh_rate=` and `-o namespace=`.
+
 ## In the Bridge app
 
 Add a connection, choose **DMX**, then pick the serial port, the interface and the universe. The app lists the serial ports it finds, and a new connection starts on the ENTTEC DMX USB Pro. If the interface is not plugged in, or the port is wrong, the connection shows the port's error instead of running. If the interface is unplugged while running, the bridge reports an error and keeps trying to reopen it every second.
@@ -81,6 +92,7 @@ bridge.set_channel(1, 255);
 - The host sets the frame timing for these cables, so a busy machine can disturb it. The bridge waits at least a frame's wire time after each frame, even when the driver reports the write done early, but cannot correct a host that falls behind. Lower the refresh rate, or use an ENTTEC DMX USB Pro style widget, which times the signal itself.
 
 **Nothing happens**
+- With `clasp bridge`, check you gave `-o interface=enttec-pro` (or `open-dmx`). The default is `virtual`, which lights nothing.
 - Check the universe in the addresses matches the bridge's universe.
 - Check the DMX cable and the fixtures' start addresses.
 

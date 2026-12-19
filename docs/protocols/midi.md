@@ -37,7 +37,7 @@ Addresses are under `/midi/default` (the namespace, then the device segment). Ch
 | Clock | `/midi/default/clock` | Event | none |
 | Start, Continue, Stop | `/midi/default/transport` | Event | `"start"`, `"continue"`, `"stop"` |
 
-Values are the raw MIDI numbers. Sources such as OSC faders send 0.0 to 1.0; scale them in a rule or in the client.
+Values are the raw MIDI numbers. Sources such as OSC faders send 0.0 to 1.0; scale them in a [relay rule](touchosc-to-lights.md) (the relay must be built with the `rules` feature, as its Docker image is), a Bridge app route or the client.
 
 A Note On with velocity 0 arrives with `on: false`, as MIDI treats it as a Note Off.
 
@@ -60,12 +60,13 @@ The device segment is optional on output: `/midi/ch/0/cc/7` and `/midi/default/c
 |---|---|---|
 | `-a`, `--addr` | first input | Input port: part of its name |
 | `--output` | first output | Output port: part of its name |
+| `-o namespace=` | `/midi` | Address prefix, for example `-o namespace=/synth` |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
 | `--token` | `$CLASP_TOKEN` | Token for the router |
 
-`clasp bridge` and the Bridge app always use `/midi` and the device segment `default`, so two MIDI bridges started from them write the same addresses, and each sends every value under `/midi` to its output.
+Two MIDI bridges with the same namespace write the same addresses, and each sends every value under it to its output. To drive two devices separately, give each bridge its own namespace, for example `-o namespace=/launchpad` and `-o namespace=/synth`. The device segment is always `default` from `clasp bridge` and the Bridge app.
 
-From Rust, `MidiBridgeConfig` in the `clasp-bridge` crate (`midi` feature) also sets the namespace and the device segment; `MidiBridge::list_input_ports()` and `list_output_ports()` list the ports. The device segment only tells inputs apart: output ignores it, so a bridge sends every value under its namespace. To drive two devices separately, give each bridge its own namespace (for example `/midi/launchpad` and `/midi/synth`).
+From Rust, `MidiBridgeConfig` in the `clasp-bridge` crate (`midi` feature) also sets the device segment; `MidiBridge::list_input_ports()` and `list_output_ports()` list the ports. The device segment only tells inputs apart: output ignores it, so a bridge sends every value under its namespace.
 
 ## Troubleshooting
 
