@@ -189,7 +189,7 @@ clasp-journal = { version = "5.0", features = ["sqlite"] }
 
 ### clasp-federation
 
-Multi-router federation for scaling CLASP across multiple nodes. Handles state synchronization, conflict resolution, and link management between routers.
+Links routers at separate sites, with each sharing the namespaces it declares. To serve more clients at one site, use a [cluster](../deployment/cluster.md) instead.
 
 ```toml
 [dependencies]

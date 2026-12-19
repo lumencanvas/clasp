@@ -28,7 +28,7 @@ VITE_RELAY_URL=ws://localhost:7330 VITE_AUTH_API_URL=http://localhost:7350 npm r
 npm run build
 ```
 
-Output goes to `dist/`. It's a static SPA — serve it from anywhere.
+Output goes to `dist/`. It's a static SPA: serve it from anywhere.
 
 To build with custom relay URLs:
 
@@ -63,7 +63,7 @@ The chat app needs a CLASP relay server to connect to. The relay handles WebSock
 
 ### Use the public relay
 
-By default the app connects to `relay.clasp.chat`. No setup needed — just build and deploy the SPA.
+By default the app connects to `relay.clasp.chat`. No setup needed: build and deploy the SPA.
 
 ### Self-host a relay
 

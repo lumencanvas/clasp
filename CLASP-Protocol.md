@@ -178,7 +178,7 @@ For maximum interoperability, implementations SHOULD support WebSocket as a comm
 - Any two CLASP devices to communicate
 - Easy debugging with standard tools
 
-However, **WebSocket is NOT architecturally required**. An embedded device speaking only UDP is a valid CLASP implementation. A BLE controller is a valid CLASP implementation. The protocol doesn't care how bytes arrive—only that they're valid CLASP frames.
+However, **WebSocket is NOT architecturally required**. An embedded device speaking only UDP is a valid CLASP implementation. A BLE controller is a valid CLASP implementation. The protocol doesn't care how bytes arrive, only that they're valid CLASP frames.
 
 ## 2.2 Frame Format (Revised for Simplicity)
 
@@ -205,7 +205,7 @@ CLASP uses a minimal binary frame format optimized for parsing efficiency:
 
 ### 2.2.1 Payload Encoding
 
-**Compact Binary (Default)** — Encoding bits `001`:
+**Compact Binary (Default)**: encoding bits `001`:
 
 CLASP uses positional binary encoding for maximum efficiency:
 
@@ -220,7 +220,7 @@ Flags byte: [7] has_revision [6] lock [5] unlock [3:0] value_type
 Value types: 0x00=null, 0x07=f64, 0x08=string, 0x09=bytes, 0x0A=array, 0x0B=map
 ```
 
-**MessagePack (Legacy)** — Encoding bits `000`:
+**MessagePack (Legacy)**: encoding bits `000`:
 
 Still supported for backward compatibility. Decoders auto-detect based on
 first payload byte: MessagePack map prefix (0x80-0x8F, 0xDE, 0xDF) indicates MessagePack encoding.

@@ -92,7 +92,7 @@ ChatPage.vue
 │           │   ├── VideoGrid.vue
 │           │   │   └── VideoTile.vue (per participant)
 │           │   └── VideoControls.vue
-│           ├── [Chat section — inlined, not ChatView]
+│           ├── [Chat section: inlined, not ChatView]
 │           │   ├── MessageList.vue
 │           │   ├── MessageComposer.vue
 │           │   └── TypingIndicator.vue
