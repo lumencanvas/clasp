@@ -54,6 +54,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Lock refusals are ERROR 401 (was 400).
 - `@clasp-to/sdk`: `RelayBuilder.journal()` takes only a path; the log level goes in `RUST_LOG`.
 - Chat app: room E2E on `@clasp-to/crypto` v2 with new `chat.json` scopes; room and namespace meta carry `passwordSalt` and `passwordCheck`.
+- The relay refuses to start with options it used to ignore: a flag whose feature it was built without, `--cert`/`--key` that nothing uses, `--trust-anchor` or `--registry-db` without `--auth-port`, `--persist-interval 0`, and an `--admin-token` file that does not hold a `cpsk_` token.
 
 ### Added
 
@@ -81,6 +82,8 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - `@clasp-to/crypto`: `onGroupKey` callback.
 - `clasp_embedded::pattern::matches`.
 - Relay app config: write check `state_null` (passes while nothing is stored at the lookup), write check `segment_not_state_field` (a path segment must not equal a field of a stored map), and `unless_set` on a visibility rule (hidden while the named state is set).
+- `@clasp-to/core`: `set()` takes `lock`, `unlock` and `revision`.
+- Docs: [Limits](docs/concepts/limits.md), [Operations](docs/deployment/operations.md), [TouchOSC to lights](docs/protocols/touchosc-to-lights.md), a [security policy](SECURITY.md), and `llms.txt` on both sites.
 
 ### Fixed
 
@@ -134,6 +137,10 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Federation RequestSync answers with one snapshot holding each param once.
 - Bridges: Art-Net output under a namespace of more than one segment; Socket.IO namespaces; the Bridge app's x64 macOS build bundled arm64 binaries.
 - Release builds of `clasp-router`, `clasp` and the Bridge app's service unwind on panic instead of aborting.
+- `@clasp-to/core` on Node stopped reconnecting after one refused attempt.
+- `@clasp-to/core` from esm.sh and bundlers that use the `browser` condition was an empty module.
+- A damaged `--persist` file is kept under another name. It was overwritten by the next snapshot.
+- Bridge app: it only received. Values now go from the router out through a connection, signal routes and presets work, OSC bundles arrive, and a failed test signal shows the real error.
 
 ### Performance and limits
 

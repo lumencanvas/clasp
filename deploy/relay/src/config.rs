@@ -21,6 +21,7 @@ mod nats_url;
 mod rate;
 mod state_args;
 mod state_backend;
+mod startup_checks;
 mod validate;
 pub use auth_args::AuthArgs;
 pub use cli::Cli;

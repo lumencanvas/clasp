@@ -70,6 +70,7 @@ A 5.0 relay exits at startup, with the reason as the last log line, when:
 | `--persist-interval 0` | Give at least 1. |
 | `--cert` and `--key` that nothing uses | Add `--ws-tls` if you meant `wss://`, or remove them. 4.5 ignored them without a word, so such a relay has been serving plaintext. |
 | An `--admin-token` file without a `cpsk_` token | Delete the file; the relay writes a new token. Files made by the 4.5 `clasp-setup` are like this: 4.5 loaded them but never accepted the token. |
+| `--trust-anchor` or `--registry-db` without `--auth-port` | Add `--auth-port`. 4.5 ignored them, so such a relay has been open to everyone. |
 | A flag for a feature your binary was built without (`--journal`, `--trust-anchor`, `--metrics-port` and others) | Build with that feature or `--features full`, or use the Docker image, which has them all. 4.5 ignored such a flag. |
 
 These do not stop the relay, but change what works: health and metrics now listen on 127.0.0.1 (`--health-host`, `--metrics-host`), the registry and journal APIs moved to `--admin-port`, and rendezvous is off unless `--rendezvous-port` is set. Behind a proxy, add `--trusted-proxy`. The full list is in [Relay operators](#relay-operators).
@@ -391,6 +392,8 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - An option of the wrong type in the bridge factory is an error naming it (4.x used the default silently).
 - MQTT `mqtts://`, `ssl://` and `tls://` connect over TLS; `ws://` and `wss://` are an error.
 - Art-Net and DMX round floats instead of truncating.
+- Bridge app: connections now send. A value set under a connection's namespace goes out to the device, where 4.x only received. Check connections you do not want to send from. OSC and Art-Net send only once their new Output Address is filled in.
+- Bridge app: presets changed. Apply them again instead of keeping connections made from the 4.x ones.
 - Bridge app: sACN, Art-Net and MIDI connections now use their saved form values (some were ignored before).
 - Every bridge takes a `namespace` option (the Bridge app's advanced Namespace field, now sent): its signals move from `/artnet/...`, `/dmx/...` and so on to that namespace. Saved app connections with a Namespace filled in start using it; clear the field (or leave `/` alone in it) to keep the default. A namespace with wildcards or empty segments is refused.
 - Art-Net with `subnet` (or `net`) set, as the Bridge app always sends: `universe` is the universe within the subnet (0 to 15) and the bridge listens to that port address. Before, the subnet was ignored and the universe alone was the port address, so a connection with subnet 1 and universe 2 listened to universe 2 instead of 0x12. `universe` without `subnet` or `net` is still the whole port address.

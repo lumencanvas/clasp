@@ -37,6 +37,8 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
     tracing::info!("║           CLASP Multi-Protocol Relay Server                  ║");
     tracing::info!("╚══════════════════════════════════════════════════════════════╝");
 
+    config.validate_startup().map_err(anyhow::Error::msg)?;
+
     // Start Prometheus metrics exporter if configured
     #[cfg(feature = "metrics")]
     if let Some(metrics_port) = config.metrics_port {
@@ -70,7 +72,7 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
     let write_validator = config.write_validator.take();
     let snapshot_filter = config.snapshot_filter.take();
     app_rules::attach_validators(&mut router, &config, write_validator, snapshot_filter);
-    persist::restore(&router, &config);
+    persist::restore(&router, &config)?;
 
     // The relay's token validator once auth is on, for other servers that
     // check tokens (rendezvous).

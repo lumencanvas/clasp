@@ -1,54 +1,74 @@
 //! `--persist`: the param snapshot file, read at startup and written on an
 //! interval and at shutdown.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::{Context, Result};
 use clasp_core::types::SnapshotMessage;
 use clasp_router::{Router, RouterState};
 
 use crate::config::RelayConfig;
 
 /// Restore the params in the snapshot file, if `--persist` names one that
-/// exists. A file that cannot be read or parsed is logged and skipped.
-pub(super) fn restore(router: &Router, config: &RelayConfig) {
+/// exists. The next snapshot would replace a file that does not parse, so
+/// it is renamed aside first; one that cannot be read or renamed stops the
+/// relay.
+pub(super) fn restore(router: &Router, config: &RelayConfig) -> Result<()> {
     let Some(ref persist_path) = config.persist else {
-        return;
+        return Ok(());
     };
     if !persist_path.exists() {
         tracing::info!(
             "No existing snapshot at {}, starting fresh",
             persist_path.display()
         );
-        return;
+        return Ok(());
     }
-    match std::fs::read_to_string(persist_path) {
-        Ok(json) => match serde_json::from_str::<SnapshotMessage>(&json) {
-            Ok(snapshot) => {
-                let count = snapshot.params.len();
-                let writer = "restore".to_string();
-                for pv in snapshot.params {
-                    let _ = router.state().set(
-                        &pv.address,
-                        pv.value,
-                        &writer,
-                        Some(pv.revision),
-                        false,
-                        false,
-                        None,
-                    );
-                }
-                tracing::info!("Restored {} params from {}", count, persist_path.display());
+    let bytes = std::fs::read(persist_path)
+        .with_context(|| format!("Failed to read snapshot {}", persist_path.display()))?;
+    match serde_json::from_slice::<SnapshotMessage>(&bytes) {
+        Ok(snapshot) => {
+            let count = snapshot.params.len();
+            let writer = "restore".to_string();
+            for pv in snapshot.params {
+                let _ = router.state().set(
+                    &pv.address,
+                    pv.value,
+                    &writer,
+                    Some(pv.revision),
+                    false,
+                    false,
+                    None,
+                );
             }
-            Err(e) => {
-                tracing::warn!("Failed to parse snapshot {}: {}", persist_path.display(), e);
-            }
-        },
+            tracing::info!("Restored {} params from {}", count, persist_path.display());
+        }
         Err(e) => {
-            tracing::warn!("Failed to read snapshot {}: {}", persist_path.display(), e);
+            let aside = set_aside(persist_path)?;
+            tracing::error!(
+                "Snapshot {} does not parse ({}). Kept it as {} and starting with no params",
+                persist_path.display(),
+                e,
+                aside.display()
+            );
         }
     }
+    Ok(())
+}
+
+/// Rename a damaged snapshot to `<name>.corrupt-<unix seconds>`.
+fn set_aside(path: &Path) -> Result<PathBuf> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".corrupt-{now}"));
+    let aside = PathBuf::from(name);
+    std::fs::rename(path, &aside)
+        .with_context(|| format!("Failed to set aside damaged snapshot {}", path.display()))?;
+    Ok(aside)
 }
 
 /// Log where the snapshot goes, if anywhere.

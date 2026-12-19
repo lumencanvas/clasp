@@ -29,13 +29,15 @@ clasp-relay --persist ./state.json --persist-interval 30
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--persist` | none | Path of the JSON snapshot file (created if missing) |
-| `--persist-interval` | `30` | Seconds between snapshot writes |
+| `--persist-interval` | `30` | Seconds between snapshot writes (at least 1) |
 
 How it works:
 
 1. On startup, if the file exists, its params are loaded into memory. Their revisions are not kept: each starts again as a new param's would.
-2. Every `persist-interval` seconds, the relay writes a full snapshot of current state to the database.
+2. Every `persist-interval` seconds, the relay writes a full snapshot of current state to the file.
 3. On graceful shutdown, a final snapshot is written.
+
+If the file does not parse at startup, the relay renames it to `<file>.corrupt-<seconds>`, logs an error and starts empty, so nothing overwrites it. See [Operations](../deployment/operations.md#restore) for going back to a backup.
 
 Snapshots do not provide historical queries. Only the latest value of each param is stored. If the relay crashes between intervals, changes since the last snapshot are lost.
 

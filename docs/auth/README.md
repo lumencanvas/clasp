@@ -17,7 +17,7 @@ CLASP supports four token types for authentication and TLS for transport encrypt
 | Capability | `cap_` | Ed25519 | Delegatable access, offline issuance | `--auth-port 7350 --trust-anchor root.pub` | `caps` |
 | Entity | `ent_` | Ed25519 | Device/service persistent identity | `--auth-port 7350 --registry-db registry.db` | `registry` |
 
-Every token type needs `--auth-port`. Without it the relay runs in open mode: it ignores `--trust-anchor` and `--registry-db` without a warning, and refuses to start with `--token-signing-key`. The relay's default build has neither the `caps` nor the `registry` feature; build it with `--features caps,registry` (or `full`) to use those token types.
+Every token type needs `--auth-port`. Without it the relay runs in open mode, so it refuses to start with `--trust-anchor`, `--registry-db` or `--token-signing-key`. The relay's default build has neither the `caps` nor the `registry` feature; build it with `--features caps,registry` (or `full`) to use those token types.
 
 `--auth-port` serves `/auth/register`, `/auth/login` and `/auth/guest`; `--no-register` and `--no-guest` turn the first and last off. The scopes of the tokens they issue come from the [app config](../server/app-config.md#scope-templates) scope templates, with `{userId}` filled in; clients cannot ask for scopes. The relay does not start with `--auth-port` and without `--app-config` unless both `--no-guest` and `--no-register` are given, since those endpoints give a token to anyone. A relay that should only accept capability, signed or entity tokens runs with both off.
 
