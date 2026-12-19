@@ -9,10 +9,9 @@
  * This is a key differentiator from OSC, which has no state sync.
  *
  * When you subscribe, the router sends the current value of every matching
- * param. Those values reach your callback with a third argument, `meta`,
- * that holds the param's `revision`. Changes that arrive later (live) come
- * without `meta`, so `meta` is also how you tell the snapshot from live
- * updates.
+ * param. Each value reaches your callback with a third argument, `meta`,
+ * that holds the param's `revision`. So do the changes that arrive later.
+ * Only a value from a snapshot also has `meta.timestamp`.
  *
  * All addresses here are under /home, so the counts below stay the same even
  * when the router holds other state.
@@ -149,10 +148,7 @@ async function main() {
   const revisions = new Map();
 
   revisionTracker.on('/home/lights/**', (value, address, meta) => {
-    // Only the snapshot carries a revision
-    if (meta) {
-      revisions.set(address, { value, revision: meta.revision });
-    }
+    revisions.set(address, { value, revision: meta.revision });
   });
 
   await sleep(200);
@@ -162,8 +158,8 @@ async function main() {
     console.log(`  ${address}: rev=${data.revision}`);
   });
 
-  // The client has no conditional write ("set only if still at revision N"),
-  // but a revision still shows whether a value moved since you last looked.
+  // A write can say which revision it is based on. If someone else wrote in
+  // between, the router refuses it instead of overwriting their value.
   console.log('\nAnother client changes the living room brightness...');
 
   const livingRoom = '/home/lights/living-room/brightness';
@@ -174,19 +170,11 @@ async function main() {
   otherWriter.set(livingRoom, 0.5);
   await sleep(200);
 
-  // Subscribing again gets a fresh snapshot with the current revision
-  let after;
-  revisionTracker.on(livingRoom, (value, address, meta) => {
-    if (meta) after = meta.revision;
-  });
-  await sleep(200);
+  console.log(`  ${livingRoom}: rev=${before} -> rev=${revisions.get(livingRoom).revision}`);
 
-  console.log(`  ${livingRoom}: rev=${before} -> rev=${after}`);
-  if (after > before) {
-    console.log('Revision moved - someone else modified it, so our copy was stale');
-  } else {
-    console.log('Revision unchanged - our copy is still current');
-  }
+  revisionTracker.set(livingRoom, 0.9, { revision: before });
+  await sleep(200);
+  console.log(`Writing with the old revision: ${revisionTracker.getLastError()?.message ?? 'accepted'}`);
 
   otherWriter.close();
   revisionTracker.close();

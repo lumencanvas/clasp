@@ -419,7 +419,8 @@ export class Clasp {
    * @param options - `ttl` in seconds (0: never expires) and `absolute`;
    *   `lock` holds the address so that only this client can write it, until
    *   `unlock` or it disconnects; `revision` writes only if the param is
-   *   still at that revision. A refused write arrives at `onError`.
+   *   still at that revision. A refused write is logged and kept for
+   *   `getLastError()`; `onError` is not called.
    *
    * @example
    * ```typescript
@@ -776,7 +777,7 @@ export class Clasp {
       return;
     }
 
-    // Exponential backoff: base interval * 2^attempts, max 30 seconds
+    // Exponential backoff: base interval * 1.5^attempts, max 30 seconds
     const baseInterval = this.options.reconnectInterval || 5000;
     const delay = Math.min(baseInterval * Math.pow(1.5, this.reconnectAttempts), 30000);
 

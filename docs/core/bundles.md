@@ -6,7 +6,7 @@ order: 4
 
 # Bundles
 
-Bundles group multiple signals into a single unit. They can be atomic (all signals delivered together) or scheduled (signals execute at a future time). Bundles are the mechanism for coordinated, transactional updates in CLASP.
+Bundles group multiple signals into a single unit. They can be atomic (all signals delivered together) or scheduled (signals execute at a future time). Use them for updates that belong together.
 
 ## Atomic Bundles
 
@@ -38,7 +38,7 @@ The router applies the entries in order as it handles the bundle, so subscribers
 
 ## Mixing Signal Types
 
-Bundles can contain any combination of signal types: SETs, events, streams, and more:
+A bundle can mix params and events. The JavaScript and Python clients take `set` and `emit` entries; streams, gestures and timelines are sent on their own.
 
 ```javascript
 client.bundle([
@@ -48,11 +48,11 @@ client.bundle([
 ]);
 ```
 
-This sets the stage brightness and color, then fires a cue trigger, all in one atomic operation.
+This sets the stage brightness and color, then fires a cue trigger, all in one message.
 
 ## Scheduled Bundles
 
-A scheduled bundle includes a timestamp that tells the router when to execute the operations. The timestamp is in microseconds of server time, obtained via clock synchronization. This allows precise coordination across multiple clients: everyone executes the same bundle at the same moment.
+A scheduled bundle includes a timestamp that tells the router when to execute the operations. The timestamp is in microseconds of server time, obtained via clock synchronization. The router holds the bundle and applies it at that time, so one client can prepare a change for everyone.
 
 **JavaScript:**
 
@@ -76,7 +76,7 @@ await client.bundle([
 ], at=future)
 ```
 
-The `client.time()` method returns the current synchronized server time in microseconds. Adding an offset gives you a future execution time. All clients that have synchronized their clocks with the router will see the bundle execute at the same wall-clock moment.
+The `client.time()` method returns the current synchronized server time in microseconds. Adding an offset gives you a future execution time. Subscribers get the result when the router applies it, plus their own network delay.
 
 The router checks a scheduled bundle when it arrives, so one it would refuse is refused at once, and checks it again when it applies it. A timestamp that is now or past applies at once. Limits:
 
@@ -87,7 +87,7 @@ The router checks a scheduled bundle when it arrives, so one it would refuse is 
 
 ## Bundle QoS
 
-Bundles use **Commit** (QoS 2). A bundle travels in one frame, so it arrives whole or not at all, and:
+Bundles are labelled **Commit** (QoS 2), which does not make the router send one again if a client misses it (see [Limits](../concepts/limits.md#delivery)). A bundle travels in one frame, so it arrives whole or not at all, and:
 
 - Its entries are applied in order.
 - Either every entry passes the router's checks (scopes, write rules, namespaces) or none is applied.

@@ -59,7 +59,7 @@ describe('resolveBinary', () => {
     vi.mocked(accessSync).mockImplementation(() => { throw new Error('EACCES') })
     vi.mocked(execFileSync).mockImplementation(() => { throw new Error('not found') })
     expect(() => resolveBinary()).toThrow('Could not find clasp-relay')
-    expect(() => resolveBinary()).toThrow('cargo install')
+    expect(() => resolveBinary()).toThrow('cargo build --release')
   })
 
   it('explicit path takes priority over env var', () => {

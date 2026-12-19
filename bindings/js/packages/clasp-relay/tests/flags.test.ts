@@ -28,7 +28,7 @@ describeWithBinary('relay: builder flags', () => {
     const help = execFileSync(RELAY_BIN!, ['--help'], { encoding: 'utf8' })
     const known = new Set(help.match(/--[a-z0-9-]+/g))
     const everything = new RelayBuilder()
-      .port(7330).host('0.0.0.0').name('n').authPort(7350).noGuest().noRegister()
+      .port(7330).host('0.0.0.0').name('n').authPort(7350).adminPort(7370).noGuest().noRegister()
       .corsOrigin('*').adminTokenPath('t').tokenTtl(1).maxSessions(1).sessionTimeout(1)
       .paramTtl(1).signalTtl(1).noTtl().verbose()
       .persist('p', { interval: 1 }).journal('j').tls('c', 'k')

@@ -6,7 +6,7 @@ order: 1
 
 # Signal Types
 
-CLASP uses 5 signal types instead of generic messages. Each type has distinct semantics for storage, delivery, and routing. Choosing the right signal type gives you correct default behavior for QoS, persistence, and late-joiner sync without extra configuration.
+CLASP uses 5 signal types instead of generic messages. Each type has distinct semantics for storage, delivery, and routing. Choosing the right signal type gives you the right behavior for storage, drops, and late-joiner sync without extra configuration.
 
 ## Overview
 
@@ -118,7 +118,7 @@ When to use streams: sensor data, motion capture, audio levels, video frames, an
 
 ## Gesture
 
-A gesture models phased user input with four phases: `start`, `move`, `end`, and `cancel`. The router tracks only the current phase, not the full history. Each gesture is identified by a numeric ID so multiple simultaneous gestures (e.g., multi-touch) can be tracked independently.
+A gesture models phased user input with four phases: `start`, `move`, `end`, and `cancel`. The router tracks only the current phase, not the full history. Each gesture is identified by an integer ID so multiple simultaneous gestures (e.g., multi-touch) can be tracked independently.
 
 **JavaScript:**
 
@@ -131,7 +131,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  client.gesture('/input/touch', e.pointerId, 'move', {
+  if (e.buttons) client.gesture('/input/touch', e.pointerId, 'move', {
     x: e.clientX, y: e.clientY
   });
 });
@@ -159,63 +159,56 @@ The phased model maps directly to how physical input devices work: a pen touches
 **Pressure and metadata**: Gesture payloads can include arbitrary metadata alongside position. Pressure-sensitive pens pass `pressure` (0.0-1.0) and `tiltX`/`tiltY` values:
 
 ```javascript
-await publisher.gesture('/touch/pen', {
-  id: penId,
-  phase: 'start',
+// gesture(address, id, phase, payload)
+client.gesture('/touch/pen', penId, 'start', {
   x: 50,
   y: 50,
   pressure: 0.1,
   tiltX: 0,
   tiltY: 45,
-  metadata: {
-    device: 'wacom-intuos',
-    tool: 'brush',
-    size: 24,
-    color: '#ff5500'
-  }
+  tool: 'brush',
 });
 ```
 
-**Multi-touch**: Track multiple simultaneous gestures by giving each a unique ID. For a pinch-zoom, two fingers each get their own gesture stream:
+**Multi-touch**: Track multiple simultaneous gestures by giving each a unique ID. For a pinch-zoom, two fingers each get their own:
 
 ```javascript
-// Two fingers start simultaneously
-client.gesture('/touch/finger/1', { id: finger1Id, phase: 'start', x: 200, y: 200 });
-client.gesture('/touch/finger/2', { id: finger2Id, phase: 'start', x: 220, y: 200 });
+// Two fingers start
+client.gesture('/touch', 1, 'start', { x: 200, y: 200 });
+client.gesture('/touch', 2, 'start', { x: 220, y: 200 });
 
 // Fingers spread apart
 for (let i = 0; i < 20; i++) {
   const spread = i * 5;
-  client.gesture('/touch/finger/1', { id: finger1Id, phase: 'move', x: 200 - spread, y: 200 });
-  client.gesture('/touch/finger/2', { id: finger2Id, phase: 'move', x: 220 + spread, y: 200 });
+  client.gesture('/touch', 1, 'move', { x: 200 - spread, y: 200 });
+  client.gesture('/touch', 2, 'move', { x: 220 + spread, y: 200 });
 }
 
 // Both fingers lift
-client.gesture('/touch/finger/1', { id: finger1Id, phase: 'end', x: 100, y: 200 });
-client.gesture('/touch/finger/2', { id: finger2Id, phase: 'end', x: 320, y: 200 });
+client.gesture('/touch', 1, 'end', { x: 100, y: 200 });
+client.gesture('/touch', 2, 'end', { x: 320, y: 200 });
 ```
 
 **Coalescing**: The router forwards a gesture's `move`s at most once every `gesture_coalesce_interval_ms` (16 ms by default, about 60 a second), sending the latest position each time, so a 240 Hz pen tablet reaches subscribers at about 60 Hz and a 60 Hz one nearly in full. A move waits at most one interval. `start` goes out at once, and `end` or `cancel` goes out at once after the last pending move, so subscribers always see where the gesture ended. A 0 interval turns coalescing off.
 
 A gesture belongs to the client that started it: another client sending the same address and gesture `id` has a gesture of its own. A client may have 64 gestures in progress at once, and the router 16,384 in all; past that, new gestures are not coalesced and their moves are forwarded as they arrive. A client does not receive its own coalesced moves back, and its gestures end when it disconnects.
 
-**Receiving gestures**: Subscribe with `onGesture` (or `on` with a gesture address pattern) to receive the full lifecycle:
+**Receiving gestures**: Subscribe with `on`. In JavaScript the callback gets the payload's fields plus `phase` and `gestureId`:
 
 ```javascript
-subscriber.onGesture('/touch/**', (gesture) => {
-  const { id, phase, x, y, pressure } = gesture;
+subscriber.on('/touch/**', ({ gestureId, phase, x, y, pressure }) => {
   switch (phase) {
     case 'start':
-      beginStroke(id, x, y);
+      beginStroke(gestureId, x, y);
       break;
     case 'move':
-      extendStroke(id, x, y, pressure);
+      extendStroke(gestureId, x, y, pressure);
       break;
     case 'end':
-      finishStroke(id);
+      finishStroke(gestureId);
       break;
     case 'cancel':
-      discardStroke(id);
+      discardStroke(gestureId);
       break;
   }
 });
@@ -223,7 +216,7 @@ subscriber.onGesture('/touch/**', (gesture) => {
 
 ## Timeline
 
-A timeline carries keyframe automation data: a sequence of timed values with easing curves. Timelines use Commit QoS (exactly-once, ordered) because they represent precise automation that must not be duplicated or reordered. A subscriber too slow to keep up still loses its oldest queued timelines, as with streams (see [Backpressure](../deployment/scaling.md#backpressure-and-limits)).
+A timeline carries keyframe automation data: a sequence of timed values with easing curves. A subscriber too slow to keep up still loses its oldest queued timelines, as with streams (see [Backpressure](../deployment/scaling.md#backpressure-and-limits)).
 
 Timelines are immutable once published. To modify automation, publish a new timeline to the same address.
 
@@ -266,13 +259,13 @@ The router delivers a timeline as it is; it does not play it, store it, or send 
 
 ## QoS Levels
 
-Every signal has a default Quality of Service level. You can override QoS per-message if needed.
+Every message carries a Quality of Service level, set by its signal type. It is a label: the router does not send a message again if a client misses it, at any level, and nothing is delivered twice to make up for a loss. See [Limits](../concepts/limits.md#delivery) for what happens to a slow or disconnected client.
 
-| Level | Name | Delivery Guarantee | Use Case |
-|-------|------|--------------------|----------|
-| 0 | Fire | Best effort, no confirmation | High-rate data where drops are acceptable |
-| 1 | Confirm | At least once delivery | State changes that must arrive |
-| 2 | Commit | Exactly once, ordered | Transactions and automation that must not duplicate |
+| Level | Name | Used for |
+|-------|------|----------|
+| 0 | Fire | High-rate data. The first to be dropped for a client that reads too slowly |
+| 1 | Confirm | Params and events. The router answers an accepted SET with an ACK |
+| 2 | Commit | Bundles and timelines |
 
 ## Choosing a Signal Type
 
@@ -280,7 +273,7 @@ Every signal has a default Quality of Service level. You can override QoS per-me
 - **One-shot trigger?** Use **Event**. No state stored. Delivered to current subscribers, unless the relay logs the address for [replay](./replay.md).
 - **High-rate continuous data?** Use **Stream**. Best-effort delivery, no storage, supports downsampling.
 - **User input with phases?** Use **Gesture**. Tracks start/move/end/cancel lifecycle.
-- **Timed automation?** Use **Timeline**. Keyframes with easing, exactly-once delivery.
+- **Timed automation?** Use **Timeline**. Keyframes with easing, played by the subscriber.
 
 ## Bridge Translation
 

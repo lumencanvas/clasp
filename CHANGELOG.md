@@ -37,6 +37,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - HTTP bridge: loopback by default, bearer token, CORS only for listed origins.
 - Bridge app: log text rendered as text, no navigation or new windows, file access limited to picked files, Electron 43 with fuses.
 - CI and release: actions pinned to SHAs, `cargo audit` gate, signed checksums and images, demo deploy checks the SSH host key.
+- `@clasp-to/sdk` and `@clasp-to/crypto`: `encrypted: true` and `CryptoClient` sent plaintext when no encrypted session covered the address or the group key had not arrived. They now refuse to send.
 
 ### Breaking
 
@@ -55,6 +56,8 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - `@clasp-to/sdk`: `RelayBuilder.journal()` takes only a path; the log level goes in `RUST_LOG`.
 - Chat app: room E2E on `@clasp-to/crypto` v2 with new `chat.json` scopes; room and namespace meta carry `passwordSalt` and `passwordCheck`.
 - The relay refuses to start with options it used to ignore: a flag whose feature it was built without, `--cert`/`--key` that nothing uses, `--trust-anchor` or `--registry-db` without `--auth-port`, `--persist-interval 0`, and an `--admin-token` file that does not hold a `cpsk_` token.
+- `@clasp-to/sdk`: device calls match the relay. `Device.createChild`, `provision`, `provisionBatch`, `children` and `revoke` are gone (the relay never had them), and `RegistryClient` uses the registry's field names.
+- `@clasp-to/sdk`: `RelayBuilder.tls()` also serves `wss://`, and `toKubernetes()` passes flags.
 
 ### Added
 
@@ -141,6 +144,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - `@clasp-to/core` from esm.sh and bundlers that use the `browser` condition was an empty module.
 - A damaged `--persist` file is kept under another name. It was overwritten by the next snapshot.
 - Bridge app: it only received. Values now go from the router out through a connection, signal routes and presets work, OSC bundles arrive, and a failed test signal shows the real error.
+- `@clasp-to/relay`: port 0 picks a free port, and a relay with TLS reports a `wss://` URL.
 
 ### Performance and limits
 

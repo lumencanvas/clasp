@@ -78,8 +78,7 @@ JavaScript:
 ```javascript
 import { ClaspBuilder } from '@clasp-to/core';
 
-const clasp = new ClaspBuilder('ws://localhost:7330').build();
-await clasp.connect();
+const clasp = await new ClaspBuilder('ws://localhost:7330').connect();
 ```
 
 Python:

@@ -1,8 +1,8 @@
 export { default, default as clasp, EasyClient, inferAuthUrl } from './easy'
-export { Device, CredentialBundle } from './device'
+export { Device } from './device'
 export { Room } from './room'
 export { BridgeCommand } from './bridge'
-export { RelayBuilder } from './relay'
+export { RelayBuilder, servesWss } from './relay'
 export { buildRuleJSON } from './rules'
 export { discover, discoverLocal, watch } from './discovery'
 export type { RendezvousOptions } from './discovery'
@@ -12,9 +12,6 @@ export type {
   RegisterOptions,
   GuestOptions,
   LoginOptions,
-  ProvisionOptions,
-  Credentials,
-  ChildDeviceOptions,
   RoomOptions,
   RuleDefinition,
   RuleAction,
@@ -42,7 +39,7 @@ export type {
 } from './types'
 export { QoS } from './types'
 export { RegistryClient } from './registry'
-export type { Entity, RegistryClientOptions } from './registry'
+export type { Entity, EntityType, EntityStatus, NewEntity, RegistryClientOptions } from './registry'
 export { JournalClient } from './journal'
 export type { JournalEntry, ParamSnapshot, JournalQueryOptions, JournalClientOptions } from './journal'
 export { toEntityId, toDid } from './identity'

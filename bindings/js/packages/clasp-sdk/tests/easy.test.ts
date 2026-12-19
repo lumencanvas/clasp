@@ -88,13 +88,6 @@ describe('EasyClient', () => {
       expect(mock.set).toHaveBeenCalledWith('/test', 42)
     })
 
-    it('set() in encrypted mode delegates to crypto', async () => {
-      const mock = mockClasp()
-      const easy = new EasyClient(mock as any, 'ws://localhost:7330', { encrypted: true })
-      // CryptoClient.set is async — the important thing is no error thrown
-      await easy.set('/test', 'encrypted-data')
-    })
-
     it('set() returns a promise (async)', () => {
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')
@@ -207,16 +200,6 @@ describe('EasyClient', () => {
       expect(result).toBeInstanceOf(Promise)
     })
 
-    it('emit() in encrypted mode routes through crypto client', async () => {
-      const mock = mockClasp()
-      const easy = new EasyClient(mock as any, 'ws://localhost:7330', { encrypted: true })
-      // CryptoClient falls through to inner client when no E2E session is active,
-      // but the call path goes through CryptoClient.emit (which is async)
-      await easy.emit('/events/go', { data: 1 })
-      // inner.emit is still called (fallthrough), confirming async path was taken
-      expect(mock.emit).toHaveBeenCalledWith('/events/go', { data: 1 })
-    })
-
     it('stream() delegates to client.stream', () => {
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')
@@ -290,45 +273,32 @@ describe('EasyClient', () => {
     })
 
     it('register() sends correct request body', async () => {
-      globalThis.fetch = mockFetch(200, { session_id: 'id1', token: 'cpsk_abc', scopes: ['read:/**'] }) as any
+      globalThis.fetch = mockFetch(200, { user_id: 'id1', token: 'cpsk_abc', username: 'alice' }) as any
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')
 
-      await easy.register({ name: 'Test', scopes: ['read:/**'] })
+      await easy.register({ username: 'alice', password: 'secret' })
 
       const call = (globalThis.fetch as any).mock.calls[0]
       expect(call[0]).toContain('/auth/register')
       const body = JSON.parse(call[1].body)
-      expect(body.name).toBe('Test')
-      expect(body.scopes).toEqual(['read:/**'])
-    })
-
-    it('register() with username/password', async () => {
-      globalThis.fetch = mockFetch(200, { session_id: 'id1', token: 'cpsk_abc' }) as any
-      const mock = mockClasp()
-      const easy = new EasyClient(mock as any, 'ws://localhost:7330')
-
-      await easy.register({ name: 'Test', username: 'alice', password: 'secret' })
-
-      const body = JSON.parse((globalThis.fetch as any).mock.calls[0][1].body)
-      expect(body.username).toBe('alice')
-      expect(body.password).toBe('secret')
+      expect(body).toEqual({ username: 'alice', password: 'secret' })
     })
 
     it('register() returns Device with correct fields', async () => {
       globalThis.fetch = mockFetch(200, {
-        session_id: 'device-123',
+        user_id: 'device-123',
         token: 'cpsk_test',
-        scopes: ['read:/**'],
+        username: 'alice',
       }) as any
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')
 
-      const device = await easy.register({ name: 'MyDevice', scopes: ['read:/**'] })
+      const device = await easy.register({ username: 'alice', password: 'secret' })
       expect(device.id).toBe('device-123')
       expect(device.token).toBe('cpsk_test')
-      expect(device.name).toBe('MyDevice')
-      expect(device.scopes).toEqual(['read:/**'])
+      expect(device.name).toBe('alice')
+      expect(device.scopes).toBeUndefined()
     })
 
     it('register() throws on 409 Conflict', async () => {
@@ -336,7 +306,7 @@ describe('EasyClient', () => {
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')
 
-      await expect(easy.register({ name: 'Dup' })).rejects.toThrow('Registration failed (409)')
+      await expect(easy.register({ username: 'alice', password: 'secret' })).rejects.toThrow('Registration failed (409)')
     })
 
     it('register() throws on 500 with error body', async () => {
@@ -344,7 +314,7 @@ describe('EasyClient', () => {
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')
 
-      await expect(easy.register({ name: 'Err' })).rejects.toThrow('Registration failed (500)')
+      await expect(easy.register({ username: 'alice', password: 'secret' })).rejects.toThrow('Registration failed (500)')
     })
 
     it('register() throws on non-JSON success response', async () => {
@@ -357,11 +327,11 @@ describe('EasyClient', () => {
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')
 
-      await expect(easy.register({ name: 'Test' })).rejects.toThrow('Expected JSON')
+      await expect(easy.register({ username: 'alice', password: 'secret' })).rejects.toThrow('Expected JSON')
     })
 
     it('login() sends credentials', async () => {
-      globalThis.fetch = mockFetch(200, { session_id: 'id1', token: 'cpsk_abc' }) as any
+      globalThis.fetch = mockFetch(200, { user_id: 'id1', token: 'cpsk_abc' }) as any
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')
 
@@ -373,7 +343,7 @@ describe('EasyClient', () => {
     })
 
     it('login() returns Device with token', async () => {
-      globalThis.fetch = mockFetch(200, { session_id: 'id1', token: 'cpsk_login' }) as any
+      globalThis.fetch = mockFetch(200, { user_id: 'id1', token: 'cpsk_login' }) as any
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')
 
@@ -390,22 +360,13 @@ describe('EasyClient', () => {
     })
 
     it('guest() with no options', async () => {
-      globalThis.fetch = mockFetch(200, { session_id: 'g1', token: 'cpsk_guest' }) as any
+      globalThis.fetch = mockFetch(200, { user_id: 'g1', token: 'cpsk_guest', username: 'guest-1' }) as any
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')
 
       const device = await easy.guest()
       expect(device.token).toBe('cpsk_guest')
-      expect(device.name).toBe('guest')
-    })
-
-    it('guest() with scopes', async () => {
-      globalThis.fetch = mockFetch(200, { session_id: 'g1', token: 'cpsk_guest', scopes: ['read:/**'] }) as any
-      const mock = mockClasp()
-      const easy = new EasyClient(mock as any, 'ws://localhost:7330')
-
-      const device = await easy.guest({ scopes: ['read:/**'] })
-      expect(device.scopes).toEqual(['read:/**'])
+      expect(device.name).toBe('guest-1')
     })
 
     it('guest() throws on 403 Forbidden', async () => {
@@ -418,16 +379,6 @@ describe('EasyClient', () => {
   })
 
   describe('Rooms', () => {
-    it('room() creates new room (mocked crypto)', async () => {
-      // Room creation requires CryptoClient internals — test that it returns a Room
-      // This tests the control flow, not actual encryption
-      const mock = mockClasp()
-      const easy = new EasyClient(mock as any, 'ws://localhost:7330')
-      // Without CryptoClient properly configured, this may throw
-      // We're testing that the method exists and has the right signature
-      expect(typeof easy.room).toBe('function')
-    })
-
     it('destroyRoom() removes room from map', () => {
       const mock = mockClasp()
       const easy = new EasyClient(mock as any, 'ws://localhost:7330')

@@ -6,6 +6,8 @@ order: 1
 
 # Installation
 
+New to CLASP? Start with [Two Browser Tabs](two-browser-tabs.md): one Docker command and one HTML file, nothing to install. This page covers the client libraries and the relay.
+
 CLASP provides client libraries for JavaScript, Python, and Rust, plus a standalone relay server for production deployment. Install the client library for your language and optionally run a local router for development.
 
 ## Client Libraries
@@ -16,7 +18,9 @@ CLASP provides client libraries for JavaScript, Python, and Rust, plus a standal
 npm install @clasp-to/core
 ```
 
-Requires Node.js 18+ or any modern browser.
+Requires Node.js 22 or later, or any modern browser. Older Node.js versions have no `WebSocket`: install `ws` and set it before you connect, with `import { WebSocket } from 'ws'` and `globalThis.WebSocket ??= WebSocket`.
+
+Use `@clasp-to/core` unless you need what [`@clasp-to/sdk`](../sdk/easy-client.md) adds: encrypted rooms, accounts on a relay with auth, and config builders. It contains core.
 
 Verify the installation:
 
@@ -25,6 +29,8 @@ import { ClaspBuilder } from '@clasp-to/core';
 
 const client = await new ClaspBuilder('ws://localhost:7330').withName('test').connect();
 client.set('/hello', 'world');
+console.log(await client.get('/hello')); // world
+client.close();
 ```
 
 ### Python
@@ -150,4 +156,5 @@ All examples are in the [`examples/`](https://github.com/lumencanvas/clasp/tree/
 
 ## Next Steps
 
+- [Two Browser Tabs](two-browser-tabs.md): shared cursors, the shortest start
 - [First Connection](first-connection.md): send your first signal through CLASP in 5 minutes

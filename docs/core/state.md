@@ -96,36 +96,51 @@ When multiple clients write to the same param concurrently, the router applies a
 
 For `max` and `min`, non-numeric values fall back to LWW behavior.
 
-**Optimistic concurrency**: you can include an expected revision in a SET to detect conflicts:
+**Optimistic concurrency**: a SET can say which revision it is based on. If another write came first, the router refuses it instead of overwriting:
 
 ```javascript
-// Only update if the param is still at revision 5
-client.set('/lights/room1/brightness', 0.8, { revision: 5 });
-// If another write happened first, the router returns a RevisionConflict error
+let revision;
+client.on('/lights/room1/brightness', (value, address, meta) => {
+  revision = meta?.revision; // needs a 5.0 relay
+});
+
+// Later: write only if the param is still at the revision we saw
+client.set('/lights/room1/brightness', 0.8, { revision });
 ```
+
+A refused write gets ERROR 400 (`Revision conflict`). `set()` does not wait for the answer, so it does not throw: the JavaScript client logs the error and keeps it for `client.getLastError()`. `onError` is not called for it.
 
 ## Locks
 
 Locks provide exclusive write access to a param. When a lock is held, only the lock holder can update the value or release the lock. Other writers, with `unlock` or without, receive a `LockHeld` error (ERROR 401), which does not say which session holds the lock.
 
 ```javascript
-// Acquire lock
+// Take the lock
 client.set('/lights/room1/brightness', 0.5, { lock: true });
 
 // Only this client can write now
 client.set('/lights/room1/brightness', 0.8);
 
-// Release lock
+// Release it
 client.set('/lights/room1/brightness', 0.8, { unlock: true });
 ```
 
-```python
-# Acquire lock
-await client.set('/lights/room1/brightness', 0.5, lock=True)
+To know whether you got the lock, look for an error after a moment:
 
-# Release lock
-await client.set('/lights/room1/brightness', 0.8, unlock=True)
+```javascript
+client.clearError();
+client.set('/lights/room1/brightness', 0.5, { lock: true });
+setTimeout(() => {
+  const refused = client.getLastError()?.code === 401;
+}, 200);
 ```
+
+```rust
+client.set_locked("/lights/room1/brightness", 0.5).await?;
+client.set_unlocked("/lights/room1/brightness", 0.8).await?;
+```
+
+The Python client has no lock or revision option. A lock covers one address, not what is under it. [`locks.js`](https://github.com/lumencanvas/clasp/blob/main/examples/js/locks.js) is a working example.
 
 A lock ends when its holder sets the param with `unlock`, or when the holder's session ends: it disconnects, times out, or is closed by the router. A client that reconnects has a new session, so it must take the lock again. (With the DefraDB state backend a lock lasts until the param expires.)
 
@@ -136,6 +151,8 @@ Use locks when a single controller needs exclusive access to a device: for examp
 ## TTL and Eviction
 
 Params expire after a configurable Time-To-Live (TTL) based on their `last_accessed` timestamp. The default TTL is 1 hour (3600 seconds).
+
+The router looks for expired params once a minute, so one can stay up to a minute longer than its TTL, and `get` still returns it until then. Subscribers are not told when a param expires: their last value stays what it was. If others must know, set the param to `null`, or send a heartbeat as in [Two Browser Tabs](../getting-started/two-browser-tabs.md#noticing-that-a-player-left).
 
 **Router configuration:**
 
@@ -157,7 +174,7 @@ The TTL field encodes both the duration and the expiry mode in a single u32:
 | Mode | Bit 31 | Behavior |
 |------|--------|----------|
 | Sliding | `0` | TTL resets on every read or write. The param expires only after it has been idle for the given duration. |
-| Absolute | `1` | TTL counts down from the write time. The param expires after the given duration regardless of access. |
+| Absolute | `1` | TTL counts down from the last write. The param expires after the given duration however often it is read. |
 
 Bits 30-0 hold the duration in seconds. A value of `0` means "never expires": the param is exempt from TTL eviction entirely.
 
@@ -167,8 +184,8 @@ When the `has_ttl` flag is not set, the router applies its default TTL (`--param
 // Sliding TTL: expire after 30 seconds of inactivity
 client.set('/session/cursor', { x: 100, y: 200 }, { ttl: 30 });
 
-// Absolute TTL: expire exactly 60 seconds from now
-client.set('/alerts/temp-warning', 'high', { ttl: 60, ttlMode: 'absolute' });
+// Absolute TTL: expire 60 seconds after this write, even if it is read
+client.set('/alerts/temp-warning', 'high', { ttl: 60, absolute: true });
 
 // Never expire
 client.set('/config/version', '2.1.0', { ttl: 0 });
@@ -179,7 +196,7 @@ client.set('/config/version', '2.1.0', { ttl: 0 });
 await client.set('/session/cursor', {'x': 100, 'y': 200}, ttl=30)
 
 # Absolute TTL
-await client.set('/alerts/temp-warning', 'high', ttl=60, ttl_mode='absolute')
+await client.set('/alerts/temp-warning', 'high', ttl=60, absolute=True)
 ```
 
 When a write would take the store past either limit, the router evicts params to make room. It evicts from the namespace (the address's first segment, `/chat` for `/chat/room/1`) holding the most bytes, so a client writing many or large values to its own namespace evicts its own params before anyone else's. Within that namespace the configured strategy picks the param:

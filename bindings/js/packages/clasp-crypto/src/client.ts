@@ -1,5 +1,5 @@
 import type { CryptoClientConfig, E2EConfig, E2EEnvelope } from './types'
-import { E2ESession, type ClaspLike } from './protocol'
+import { E2ESession, type ClaspLike, type SubscribeLimits } from './protocol'
 
 /** Check if a value is an E2E encrypted envelope. */
 function isE2EEnvelope(value: unknown): value is E2EEnvelope {
@@ -22,8 +22,9 @@ function isE2EEnvelope(value: unknown): value is E2EEnvelope {
  *   crypto.emit('/myapp/room/general/messages', { text: 'hello' })
  *   crypto.subscribe('/myapp/room/general/messages', (data) => { ... })
  *
- * The `inner` property provides direct access to the wrapped Clasp client
- * for operations that should not be encrypted.
+ * `set()` and `emit()` fail rather than send plaintext: an address under no
+ * session, or under one that has no group key yet, is an error. `inner` is the
+ * wrapped Clasp client, for what should not be encrypted.
  */
 export class CryptoClient {
   /** Direct access to the underlying Clasp client for unencrypted operations. */
@@ -43,7 +44,8 @@ export class CryptoClient {
    */
   session(basePath: string, options?: Partial<E2EConfig>): E2ESession {
     let s = this.sessions.get(basePath)
-    if (!s) {
+    // A destroyed session cannot be started again.
+    if (!s || s.isDestroyed) {
       s = new E2ESession(this.inner, {
         identityId: this.config.identityId,
         basePath,
@@ -57,47 +59,39 @@ export class CryptoClient {
   }
 
   /**
-   * Set a value, encrypting it if a session exists for the address's base path.
-   * Falls through to unencrypted set if no matching session or no group key.
+   * Set a value, encrypted with the group key of the session whose base path
+   * covers `address`.
+   *
+   * Nothing is sent in plaintext unless asked for: this rejects when no
+   * session covers the address (unless `allowPlaintext` is set) and when the
+   * session has no group key yet. Use `inner` to send plaintext on purpose.
    */
   async set(address: string, value: unknown): Promise<void> {
-    const s = this.findSession(address)
-    if (s?.encrypted && value !== undefined) {
-      const text = typeof value === 'string' ? value : JSON.stringify(value)
-      const envelope = await s.encrypt(address, text)
-      if (envelope) {
-        this.inner.set(address, envelope)
-        return
-      }
-    }
-    this.inner.set(address, value)
+    this.inner.set(address, await this.seal(address, value))
   }
 
   /**
-   * Emit an event, encrypting the payload if a session exists.
-   * Object payloads are JSON-stringified before encryption.
+   * Emit an event with its payload encrypted, under the same rules as
+   * `set()`. An event without a payload has nothing to encrypt; the router
+   * sees that it happened, as it does for any event.
    */
   async emit(address: string, payload?: unknown): Promise<void> {
-    const s = this.findSession(address)
-    if (s?.encrypted && payload !== undefined) {
-      const text = typeof payload === 'string' ? payload : JSON.stringify(payload)
-      const envelope = await s.encrypt(address, text)
-      if (envelope) {
-        this.inner.emit(address, envelope)
-        return
-      }
-    }
-    this.inner.emit(address, payload)
+    this.inner.emit(address, await this.seal(address, payload))
   }
 
   /**
    * Subscribe to a pattern with automatic decryption of E2E envelopes.
    * If the received value is an E2EEnvelope, it is decrypted before
-   * calling the callback. Non-envelope values pass through unchanged.
+   * calling the callback. Two kinds of value arrive as they are: a value that
+   * is not an envelope (someone wrote plaintext, and nothing vouches for it),
+   * and an envelope this client cannot decrypt.
+   *
+   * `options` go to the wrapped client's `subscribe()`.
    */
   subscribe(
     pattern: string,
-    callback: (data: unknown, address: string) => void
+    callback: (data: unknown, address: string) => void,
+    options?: SubscribeLimits
   ): () => void {
     return this.inner.subscribe(pattern, async (data: unknown, address: string) => {
       try {
@@ -115,24 +109,49 @@ export class CryptoClient {
               return
             }
           }
-          // Couldn't decrypt — pass envelope as-is
+          // Couldn't decrypt: pass envelope as-is
           callback(data, address)
         } else {
           callback(data, address)
         }
       } catch {
-        // Decryption failed — pass data as-is
+        // Decryption failed: pass data as-is
         callback(data, address)
       }
-    })
+    }, options)
   }
 
-  /** Close all sessions and the underlying client. */
+  /** Destroy all sessions. The wrapped client stays open. */
   close(): void {
     for (const s of this.sessions.values()) {
       s.destroy()
     }
     this.sessions.clear()
+  }
+
+  /**
+   * The value to send for `address`: an envelope, or the value itself where
+   * plaintext is allowed or there is nothing to encrypt.
+   */
+  private async seal(address: string, value: unknown): Promise<unknown> {
+    const s = this.findSession(address)
+    if (!s) {
+      if (this.config.allowPlaintext) return value
+      throw new Error(
+        `Not sent: no encrypted session covers "${address}". Start one with session(basePath), ` +
+        `or send plaintext on purpose with inner, or with allowPlaintext: true.`
+      )
+    }
+    if (value === undefined) return value
+    const text = typeof value === 'string' ? value : JSON.stringify(value)
+    const envelope = s.encrypted ? await s.encrypt(address, text) : null
+    if (!envelope) {
+      throw new Error(
+        `Not sent: the encrypted session "${s.basePath}" has no group key yet. ` +
+        `Call enableEncryption(), or requestGroupKey() and wait for onGroupKey.`
+      )
+    }
+    return envelope
   }
 
   /**

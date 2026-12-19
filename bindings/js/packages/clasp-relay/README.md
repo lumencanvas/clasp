@@ -8,11 +8,14 @@ Programmatic CLASP relay server for Node.js. Spawn and manage `clasp-relay` proc
 npm install @clasp-to/relay
 ```
 
-Requires `clasp-relay` binary on PATH, or install a platform package:
-```bash
-npm install @clasp-to/relay-darwin-arm64  # macOS Apple Silicon
-npm install @clasp-to/relay-linux-x64     # Linux x64
-```
+The package starts the `clasp-relay` program, which it finds in one of these:
+
+- A platform package (`@clasp-to/relay-darwin-arm64`, `-darwin-x64`, `-linux-x64`, `-linux-arm64`). These are not published yet: until they are, use one of the other ways.
+- A binary you built: `cargo build --release` in [`deploy/relay`](https://github.com/lumencanvas/clasp/tree/main/deploy/relay). Put it on your PATH or set `CLASP_RELAY_BIN` to its path.
+
+Until 5.0 is out, build from source, or run the relay with Docker without this package: `docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay`.
+
+Needs Node.js 22 or later.
 
 ## Quick Start
 
@@ -35,20 +38,25 @@ Use the full `RelayBuilder` fluent API via callback:
 const relay = await createRelay(r => r
   .port(7330)
   .authPort(7350)
+  .appConfig({ scopes: ['read:/**', 'write:/users/{userId}/**'] })
   .name('My Relay')
-  .persist('./state.db')
+  .persist('./state.json')
   .verbose()
 )
 ```
 
+A relay with an auth port issues tokens, and needs to know what they may do. Give it an `appConfig` with `scopes`, or turn off guests and registration with `.noGuest().noRegister()` (`noGuest: true, noRegister: true`). Otherwise it refuses to start, and `createRelay()` rejects with its message.
+
+Port `0` picks a free port for `port`, `authPort` and `healthPort`. Read it from `relay.url`, `relay.authUrl` and `relay.healthUrl`.
+
 ## Server API
 
 ```typescript
-relay.url        // ws://localhost:7330
+relay.url        // ws://localhost:7330, or wss:// with .tls(cert, key)
 relay.authUrl    // http://localhost:7350 (or null)
 relay.pid        // OS process ID
 relay.stopped    // boolean
-relay.logs       // recent log lines (up to 200)
+relay.logs       // recent log lines (up to 500)
 
 relay.on('log', line => console.log(line))
 relay.on('error', err => console.error(err))
@@ -77,3 +85,7 @@ The binary is found in this order:
 2. `CLASP_RELAY_BIN` environment variable
 3. Platform-specific npm package (`@clasp-to/relay-<platform>`)
 4. PATH lookup (`which clasp-relay`)
+
+## Documentation
+
+See the [Relay Server SDK guide](https://docs.clasp.to/sdk/relay-server).

@@ -164,7 +164,7 @@ Two clients synchronize their clocks with the server, then schedule a lighting c
 
 ```javascript
 // Client A (venue 1)
-const client = await new ClaspBuilder('ws://relay.clasp.to')
+const client = await new ClaspBuilder('wss://relay.example.com')
   .withName('Venue 1')
   .connect();
 
@@ -182,7 +182,7 @@ console.log(`Cue scheduled at server time ${cueTime}`);
 
 ```javascript
 // Client B (venue 2): receives the same cue time
-const client = await new ClaspBuilder('ws://relay.clasp.to')
+const client = await new ClaspBuilder('wss://relay.example.com')
   .withName('Venue 2')
   .connect();
 
@@ -196,7 +196,7 @@ client.on('/show/next-cue-time', (cueTime) => {
 });
 ```
 
-Both bundles execute at the same server time, regardless of network latency differences between the two venues.
+The router applies both bundles at the same server time. Each venue then gets the result after its own network delay.
 
 ## Next Steps
 

@@ -6,15 +6,15 @@ order: 2
 
 # Easy Client SDK
 
-The `@clasp-to/sdk` package wraps `@clasp-to/core` with a human-friendly API. Devices, rooms, rules, bridges, and discovery, all in 1-5 lines.
-
-If `@clasp-to/core` is the driver, `@clasp-to/sdk` is the car.
+The `@clasp-to/sdk` package wraps `@clasp-to/core`: encrypted rooms, accounts on a relay with auth, discovery, and builders for relay, bridge and rule configs. If you only need to send and receive signals, use [`@clasp-to/core`](javascript.md).
 
 ## Installation
 
 ```bash
 npm install @clasp-to/sdk
 ```
+
+Needs a browser or Node.js 22 or later. On an older Node.js, see [WebSocket in Node.js](javascript.md#browser-vs-nodejs).
 
 ## Connect
 
@@ -25,13 +25,13 @@ import clasp from '@clasp-to/sdk'
 const c = await clasp('ws://localhost:7330')
 
 // Named with auth
-const c = await clasp('ws://localhost:7330', {
+const named = await clasp('ws://localhost:7330', {
   name: 'Light Controller',
   token: 'cpsk_...',
 })
 
-// With E2E encryption on everything
-const c = await clasp('ws://localhost:7330', { encrypted: true })
+// Refuse to send anything unencrypted (see Encrypted Rooms)
+const strict = await clasp('ws://localhost:7330', { encrypted: true })
 ```
 
 ## Pub/Sub
@@ -50,7 +50,7 @@ await c.emit('/cues/go', { scene: 'Act 2' })
 c.stream('/sensors/accel', { x: 0.1, y: 0.2, z: 9.8 })
 ```
 
-Both `set()` and `emit()` return `Promise<void>`. In encrypted mode the value is encrypted before sending. Always `await` these calls to catch encryption errors.
+Both `set()` and `emit()` return `Promise<void>`. In an [encrypted room](#encrypted-rooms) the value is encrypted before sending, so `await` these calls to catch encryption errors. A write the relay refuses does not reject: the client logs it and keeps it for `getLastError()`.
 
 ### `get()` vs `cached()`
 
@@ -66,71 +66,84 @@ c.bundle([
 ])
 ```
 
-## Devices
+## Accounts and Devices
 
-Register devices, create child credentials, and provision firmware:
+A relay started with `--auth-port` has accounts. `register()`, `login()` and `guest()` return a `Device`: an id, a token, and `connect()`.
 
 ```typescript
-const device = await c.register({
-  name: 'Living Room Lights',
-  scopes: ['write:/lights/living-room/**', 'read:/**'],
-})
+import { Clasp } from '@clasp-to/core'
+import { EasyClient } from '@clasp-to/sdk'
 
-// Create a child with narrower scopes
-const child = await device.createChild({
-  name: 'Dimmer Switch',
-  scopes: ['write:/lights/living-room/dimmer'],
-})
+// A relay with auth refuses a connection without a token, so ask for one
+// on a client that has not connected
+const url = 'ws://localhost:7330'
+const accounts = new EasyClient(new Clasp(url), url)
 
-// Connect as that device
-const dimmer = await child.connect()
-await dimmer.set('/lights/living-room/dimmer', 0.5)
+const hub = await accounts.register({ username: 'living-room', password: 'a long password' })
+// or: await accounts.login({ username: 'living-room', password: 'a long password' })
 
-// Provision credentials for firmware
-const creds = await device.provision({
-  name: 'Kitchen Sensor',
-  scopes: ['write:/sensors/kitchen/**'],
-  expires: '30d',
-})
-creds.toJSON()   // for QR code or config file
-creds.toEnv()    // CLASP_URL=... CLASP_TOKEN=...
-creds.connect()  // connect immediately
+const client = await hub.connect()
+await client.set(`/users/${hub.id}/lamp`, 0.5)
 
-// Bulk provision
-const batch = await device.provisionBatch([
-  { name: 'Sensor 1', scopes: ['write:/sensors/1/**'] },
-  { name: 'Sensor 2', scopes: ['write:/sensors/2/**'] },
-])
+// A guest has a token but no password. Keep the id and the secret to be the
+// same guest next time.
+const guest = await accounts.guest({ name: 'Visitor' })
+const again = await accounts.guest({ name: 'Visitor', userId: guest.id, guestSecret: guest.guestSecret })
+
+await hub.logout() // ends the token
 ```
+
+The relay decides what a token may do, with the `scopes` in its [app config](../reference/app-config-schema.md). `{userId}` there stands for `device.id`:
+
+```json
+{ "scopes": ["read:/**", "write:/users/{userId}/**"] }
+```
+
+A client cannot ask for scopes. `device.scopes` is what the relay granted when its tokens are signed (`--token-signing-key`), and `undefined` otherwise. `logout()` cannot end a signed token, which lasts until it expires.
+
+The auth server is expected 20 ports above the WebSocket port; pass `authUrl` if it is elsewhere.
+
+There are no child devices, per-device scopes or device provisioning. For those, issue [capability tokens](../auth/capability-tokens.md) with `clasp token cap`.
 
 ## Encrypted Rooms
 
-Create E2E encrypted rooms with optional password protection, key rotation, and TOFU verification:
+Values in a room are encrypted in your client, with a key only the members have.
 
 ```typescript
-const room = await c.room('/chat/private')
+const room = await c.room('/chat/private', { password: roomSecret })
 await room.set('/chat/private/messages/1', { text: 'hello', from: 'alice' })
 room.on('/chat/private/messages/**', (msg) => console.log(msg))
 
-// Password-protected
-const room = await c.room('/chat/secret', { password: 'shhh' })
+// Make a new key every hour
+await c.room('/chat/secure', { password: roomSecret, rotateKeys: '1h' })
 
-// Auto-rotating keys
-const room = await c.room('/chat/secure', { rotateKeys: '1h' })
-
-// TOFU key change callback
-const room = await c.room('/chat/verified', {
+// Decide what happens when a member's identity key changes
+await c.room('/chat/verified', {
+  password: roomSecret,
   onKeyChange: (peerId, oldFP, newFP) => {
     console.warn(`Key changed for ${peerId}`)
-    return true // accept the new key
+    return false // true accepts the new key
   },
 })
 
-// Cleanup
+// Leave
 c.destroyRoom('/chat/private')
 ```
 
-See [E2E Encryption](../auth/e2e-encryption.md) for the full protocol description, key exchange flow, and TOFU verification.
+**Always set a password.** Without one, anyone who can write under the room's path joins and reads everything. Use a long random secret: the relay can try guesses against what members publish.
+
+What is encrypted:
+
+| Call | Under a room | Elsewhere | Elsewhere with `encrypted: true` |
+|------|--------------|-----------|----------------------------------|
+| `set()`, `emit()` with a payload | Encrypted | Plaintext | Rejects |
+| `stream()`, `gesture()`, `timeline()`, `bundle()` | Throws | Plaintext | Throws |
+
+`encrypted: true` encrypts nothing by itself: it makes every send outside a room fail, so nothing goes out readable by mistake. The relay always sees addresses, sizes and timing.
+
+A member that joins later cannot read what was sent before it joined. Such values arrive as their envelope, an object with `_e2e: 1`. The same happens for a moment after a key rotation, until the new key arrives.
+
+See [E2E Encryption](../auth/e2e-encryption.md) for the protocol, key exchange and key changes.
 
 ## Bridges
 
@@ -158,14 +171,16 @@ const dmx = c.bridge('dmx', { serial: '/dev/ttyUSB0', universe: 1, extra: { inte
 const artnet = c.bridge('artnet', { universe: 3, output: '10.0.0.50:6454' })
 ```
 
-The commands run [`clasp bridge`](../reference/clasp-cli.md#clasp-bridge) from the `clasp-cli` crate (`cargo install clasp-cli`). For Docker, use an image that contains it and pass it as `image`. `namespace`, `reconnect` and `subnet` are not supported by `clasp bridge` and are ignored.
+The commands run [`clasp bridge`](../reference/clasp-cli.md#clasp-bridge) from the `clasp-cli` crate (`cargo install clasp-cli`, version 5.0 or later). For Docker, use an image that contains it and pass it as `image`. `namespace`, `reconnect` and `subnet` are not supported by `clasp bridge` and are ignored.
 
 ## Rules
 
-Define server-side reactive automation:
+`c.rule()` and `buildRuleJSON()` only build JSON: nothing is sent to the relay. Put the rules in a file and start a relay that has the `rules` feature with `--rules rules.json`.
 
 ```typescript
-c.rule('high-temp-alert', {
+import { writeFileSync } from 'fs'
+
+const highTemp = c.rule('high-temp-alert', {
   when: '/sensors/temp',
   above: 30,
   if: { '/system/alerts-enabled': true },
@@ -176,16 +191,18 @@ c.rule('high-temp-alert', {
   cooldown: '60s',
 })
 
-c.rule('heartbeat', {
+const heartbeat = c.rule('heartbeat', {
   every: '30s',
   then: { emit: ['/system/heartbeat', { alive: true }] },
 })
 
 // Session lifecycle triggers
-c.rule('welcome', {
+const welcome = c.rule('welcome', {
   onSessionJoin: '/room/**',
   then: { emit: ['/room/welcome', { msg: 'Hello!' }] },
 })
+
+writeFileSync('rules.json', JSON.stringify({ rules: [highTemp, heartbeat, welcome] }))
 ```
 
 ### Condition Operators
@@ -242,29 +259,20 @@ import { RelayBuilder } from '@clasp-to/sdk'
 const relay = new RelayBuilder()
   .port(7330)
   .authPort(7350)
+  .appConfig({ scopes: ['read:/**', 'write:/users/{userId}/**'] })
   .corsOrigin('https://app.example.com')
+  .tls('./cert.pem', './key.pem')
   .persist('./state.json', { interval: 30 })
-  .mqtt(1883)
-  .appConfig({ scopes: ['read:/**'] })
+  .mqtt(8883)
   .logLevel('info')
 
 relay.toCommand()         // CLI command string
 relay.toDockerCompose()   // Docker Compose YAML
-relay.toEnv()             // env var format
 relay.toKubernetes()      // K8s Deployment + Service YAML
 relay.toSystemd()         // systemd unit file
 ```
 
 See the [RelayBuilder API](../sdk/relay-server.md) for full builder method reference.
-
-## Auth Helpers
-
-```typescript
-const me = await c.login({ username: 'alice', password: 'secret' })
-const guest = await c.guest({ scopes: ['read:/**'] })
-await device.revoke(child.id)
-const children = await device.children()
-```
 
 ## Type Exports
 
@@ -288,13 +296,13 @@ Working examples in [`examples/js/`](https://github.com/lumencanvas/clasp/tree/m
 
 | File | Description |
 |------|-------------|
-| `easy-client.js` | Connect, pub/sub, devices, rooms, rules, bridges |
-| `easy-client-devices.js` | Device registration, children, provisioning |
-| `easy-client-rooms.js` | Encrypted rooms, passwords, key rotation, TOFU |
+| `easy-client.js` | Connect, pub/sub, rule JSON, bridge commands |
+| `easy-client-devices.js` | Register, log in, guests, log out |
+| `easy-client-rooms.js` | Encrypted rooms, key rotation, TOFU |
 
 ## Next Steps
 
 - [JavaScript SDK (Core)](javascript.md): lower-level `@clasp-to/core` API
 - [Relay Server SDK](relay-server.md): manage relay servers from Node.js
 - [E2E Encryption](../auth/e2e-encryption.md): encryption protocol details
-- [Auth](../auth/README.md): CPSK tokens and capability delegation
+- [Auth](../auth/README.md): tokens, scopes and capability delegation

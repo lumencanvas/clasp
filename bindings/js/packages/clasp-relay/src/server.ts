@@ -1,6 +1,7 @@
-import { RelayBuilder } from '@clasp-to/sdk'
+import { RelayBuilder, servesWss } from '@clasp-to/sdk'
 import { resolveBinary } from './binary'
-import { waitForReady, parsePortFromOutput } from './health'
+import { waitForReady } from './health'
+import { assignFreePorts } from './ports'
 import type { RelayServerOptions, ConfigInput } from './types'
 import { spawn, type ChildProcess } from 'child_process'
 import { EventEmitter } from 'events'
@@ -138,11 +139,6 @@ export class RelayServer extends EventEmitter {
     this._process.kill('SIGKILL')
   }
 
-  /** @internal */
-  _setUrl(url: string): void {
-    this._url = url
-  }
-
   private async _cleanup(): Promise<void> {
     for (const f of this._tempFiles) {
       try { await unlink(f) } catch { /* ignore */ }
@@ -158,6 +154,9 @@ export class RelayServer extends EventEmitter {
 /**
  * Create and start a CLASP relay server.
  *
+ * Port 0 (`port`, `authPort`, `healthPort`) means a free port, picked here:
+ * read it from `relay.url`, `relay.authUrl` and `relay.healthUrl`.
+ *
  * @example
  * ```typescript
  * // Simple -- starts on a specific port
@@ -167,6 +166,7 @@ export class RelayServer extends EventEmitter {
  * const relay = await createRelay(r => r
  *   .port(7330)
  *   .authPort(7350)
+ *   .appConfig({ scopes: ['read:/**', 'write:/app/**'] })
  *   .name('My Relay')
  *   .verbose()
  * )
@@ -179,18 +179,19 @@ export async function createRelay(
   config: ConfigInput = {},
   options: RelayServerOptions = {},
 ): Promise<RelayServer> {
-  const builder = typeof config === 'function'
+  const given = typeof config === 'function'
     ? config(new RelayBuilder())
     : RelayBuilder.fromConfig(config)
 
-  if (!(builder instanceof RelayBuilder)) {
+  if (!(given instanceof RelayBuilder)) {
     throw new TypeError(
       'Config callback must return a RelayBuilder (return the builder from the callback)'
     )
   }
 
   const binary = resolveBinary(options.binary)
-  const relayConfig = builder.getConfig()
+  const relayConfig = await assignFreePorts(given.getConfig())
+  const builder = RelayBuilder.fromConfig(relayConfig)
 
   // Write inline appConfig/rules to temp files
   let tempDir: string | null = null
@@ -219,7 +220,6 @@ export async function createRelay(
   const urlHost = !host || host === '0.0.0.0' || host === '127.0.0.1' ? 'localhost' : host
   const authPort = relayConfig.authPort
   const healthPort = relayConfig.healthPort
-  const usePort0 = wsPort === 0
 
   const proc = spawn(binary, args, {
     cwd: options.cwd,
@@ -231,7 +231,7 @@ export async function createRelay(
     throw new Error(`Failed to spawn clasp-relay: process has no PID`)
   }
 
-  const wsUrl = usePort0 ? 'ws://localhost:0' : `ws://${urlHost}:${wsPort}`
+  const wsUrl = `${servesWss(relayConfig) ? 'wss' : 'ws'}://${urlHost}:${wsPort}`
   const authUrl = authPort ? `http://${urlHost}:${authPort}` : null
   const healthUrl = healthPort ? `http://${urlHost}:${healthPort}` : null
 
@@ -242,73 +242,35 @@ export async function createRelay(
     return server
   }
 
-  // For port 0, detect actual port from output
-  if (usePort0) {
-    const portDetected = new Promise<number>((resolve, reject) => {
-      const onLog = (line: string) => {
-        const port = parsePortFromOutput(line)
-        if (port) {
-          server.removeListener('log', onLog)
-          resolve(port)
-        }
-      }
-      const onExit = (code: number | null) => {
-        server.removeListener('log', onLog)
-        reject(new Error(`Relay exited with code ${code} before becoming ready`))
-      }
-      server.on('log', onLog)
-      server.once('exit', onExit)
-    })
-
-    try {
-      const actualPort = await Promise.race([
-        portDetected,
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Timed out detecting port')), options.readyTimeout ?? 10_000)
-        ),
-      ])
-      server._setUrl(`ws://localhost:${actualPort}`)
-    } catch (err) {
-      server.kill()
-      throw err
-    }
-  }
-
   // Wait for readiness using the best available probe
-  const effectiveWsPort = usePort0
-    ? parseInt(server.url.split(':').pop()!, 10)
-    : wsPort
+  const readyPromise = waitForReady(
+    wsPort,
+    healthPort,
+    authPort,
+    'localhost',
+    options.readyTimeout ?? 10_000,
+  )
 
-  if (effectiveWsPort) {
-    const readyPromise = waitForReady(
-      effectiveWsPort,
-      healthPort,
-      authPort,
-      'localhost',
-      options.readyTimeout ?? 10_000,
-    )
-
-    const earlyExit = new Promise<never>((_, reject) => {
-      const onExit = (code: number | null) => {
-        reject(new Error(
-          `Relay exited with code ${code} before becoming ready.\n` +
-          `Last logs:\n${server.logs.slice(-10).join('\n')}`
-        ))
-      }
-      server.once('exit', onExit)
-      // Clean up listener if readiness succeeds
-      readyPromise.then(() => server.removeListener('exit', onExit), () => {})
-    })
-
-    try {
-      await Promise.race([readyPromise, earlyExit])
-    } catch (err) {
-      server.kill()
-      throw err
+  const earlyExit = new Promise<never>((_, reject) => {
+    const onExit = (code: number | null) => {
+      reject(new Error(
+        `Relay exited with code ${code} before becoming ready.\n` +
+        `Last logs:\n${server.logs.slice(-10).join('\n')}`
+      ))
     }
+    server.once('exit', onExit)
+    // Clean up listener if readiness succeeds
+    readyPromise.then(() => server.removeListener('exit', onExit), () => {})
+  })
 
-    server.emit('ready')
+  try {
+    await Promise.race([readyPromise, earlyExit])
+  } catch (err) {
+    server.kill()
+    throw err
   }
+
+  server.emit('ready')
 
   return server
 }

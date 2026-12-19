@@ -1,32 +1,38 @@
 ---
 title: E2E Encryption
-description: End-to-end encryption for CLASP signals, router-transparent, no server trust required
+description: End-to-end encryption for CLASP values, so the router passes on what it cannot read
 order: 6
 ---
 
 # E2E Encryption
 
-CLASP's E2E encryption module (`clasp-crypto` / `@clasp-to/crypto`) provides client-side encryption that is transparent to the router. The router never holds keys and never decrypts data. This is a separate layer from TLS transport encryption and token-based authentication.
+CLASP's E2E encryption module (`clasp-crypto` / `@clasp-to/crypto`) encrypts values in your client. The router never holds keys and never decrypts data; it passes on what it cannot read, and still sees addresses, sizes and timing. This is a separate layer from TLS transport encryption and token-based authentication.
 
 ## Quick Start
 
-### JavaScript (5 lines)
+### JavaScript
 
 ```js
 import { Clasp } from '@clasp-to/core'
 import { CryptoClient, MemoryKeyStore } from '@clasp-to/crypto'
 
-const clasp = new Clasp('ws://localhost:7330')
+const clasp = await Clasp.builder('ws://localhost:7330').connect()
 const crypto = new CryptoClient(clasp, {
-  identityId: 'device-1',
+  identityId: 'device-1', // unique per member
   store: new MemoryKeyStore(),
 })
-const session = crypto.session('/myapp/signals', { rotationInterval: 3600000 })
+const session = crypto.session('/myapp/signals', { passwordHash: roomSecret })
 await session.start()
-await session.enableEncryption()
+await session.enableEncryption() // the first member; the others call requestGroupKey()
+
+await crypto.set('/myapp/signals/fader', 0.75)
 ```
 
-### Rust (5 lines)
+Every member uses the same secret. Without one, anyone who can write under the path gets the key. [`encrypted-signals.js`](https://github.com/lumencanvas/clasp/blob/main/examples/js/encrypted-signals.js) is a working example with two members and an outsider.
+
+[`@clasp-to/sdk`](../sdk/easy-client.md#encrypted-rooms) does this in one call: `await c.room('/myapp/signals', { password })`.
+
+### Rust
 
 ```rust
 use clasp_crypto::{E2ESession, E2ESessionConfig, MemoryKeyStore};
@@ -55,11 +61,11 @@ session.enable_encryption().await?;
 Alice (has group key)                   Router                    Bob (joining)
        |                                  |                           |
        | 1. publish signed announcement   |                           |
-       |  SET /_e2e/pubkey/alice          |                           |
+       |  SET {base}/_e2e/pubkey/alice    |                           |
        |--------------------------------->|                           |
        |                                  |                           |
        |                                  |  2. Bob announces (signed)|
-       |                                  |  SET /_e2e/pubkey/bob     |
+       |                                  |  SET {base}/_e2e/pubkey/bob
        |                                  |<--------------------------|
        |                                  |                           |
        | 3. Alice checks Bob's signature, |                           |
@@ -68,7 +74,7 @@ Alice (has group key)                   Router                    Bob (joining)
        |                                  |                           |
        | 4. ECDH shared secret            |                           |
        | 5. Seal group key for Bob, sign  |                           |
-       | 6. EMIT /_e2e/keyex/bob          |                           |
+       | 6. EMIT {base}/_e2e/keyex/bob    |                           |
        |--------------------------------->|                           |
        |                                  | 7. Deliver to Bob         |
        |                                  |-------------------------->|
@@ -79,6 +85,10 @@ Alice (has group key)                   Router                    Bob (joining)
        |                                  |                           |
        |          10. Both encrypt/decrypt with shared group key      |
 ```
+
+`{base}` is the session's path, for example `/myapp/signals/_e2e/pubkey/alice`. Every member needs read access to `{base}/_e2e/**` and write access to `{base}/_e2e/pubkey/{its id}` and `{base}/_e2e/keyex/*`.
+
+A subscription to `{base}/**` matches everything under `{base}`, not `{base}` itself, and it includes the `_e2e` messages. Put your values at a fixed depth and subscribe to that (`{base}/*`), or ignore addresses that contain `/_e2e/`.
 
 ### Cryptographic Primitives
 
@@ -150,7 +160,7 @@ Call `rotateKey()` (JS) or `rotate_key()` (Rust) at any time. The new key is dis
 Trust On First Use: the first identity key seen from a peer is pinned, per room and peer id. If it changes, the `onKeyChange` callback is invoked:
 
 - If the callback returns `true`, the new key is accepted and the TOFU record is updated.
-- If it returns `false` or is absent, the key change is rejected with a `TofuViolation` error.
+- If it returns `false` or is absent, the key change is refused, and that peer gets no key and cannot replace yours. The Rust crate reports it as a `TofuViolation` error.
 
 ### UX Guidance
 
@@ -180,7 +190,7 @@ Uses atomic writes (temp file + rename) for crash safety.
 
 ## Password-Gated Groups
 
-Set `passwordHash` (JS) or `password_hash` (Rust) to the same secret on every member, for example a hash of the room password. In a gated room each announcement and key exchange message carries a proof: an HMAC-SHA256 over that message's signed fields, keyed from the secret with HKDF. The key holder sends the group key only to an announcement with a valid proof, and a joining peer takes a group key only from a message with one. The secret is never published, and a proof copied from one message does not pass for another (new time, new ECDH key).
+Set `passwordHash` (JS) or `password_hash` (Rust) to the same secret on every member, for example a hash of the room password. In a gated room each announcement and key exchange message carries a proof: an HMAC-SHA256 over that message's signed fields, keyed from the secret with HKDF. The key holder sends the group key only to an announcement with a valid proof, and a joining peer takes a group key only from a message with one. The secret is never published, but the relay, and anyone who can read `{base}/_e2e/**`, can try guesses against a proof offline. Use a long random secret, not a short password. A proof copied from one message does not pass for another (new time, new ECDH key).
 
 ## Timestamp Validation and Replay Protection
 
@@ -204,6 +214,7 @@ Key exchange messages include a unique IV (nonce). The session tracks seen `{fro
 
 **What E2E encryption does NOT provide:**
 - Metadata privacy: the router sees addresses, timing, and message sizes.
+- History for new members: a member that joins later cannot read values written before the current key.
 - Authentication of the sender of a message: any participant with the group key can encrypt, and the envelope's `from` is bound against outsiders only. Key exchange is signed; messages are not.
 - Membership control in an open room: anyone who can write to `{base}/_e2e/pubkey/` gets the key and becomes a pinned member. Gate with a password, or with relay write scopes on the `_e2e` paths.
 - Protection against a compromised participant: a peer with the group key can share it.
@@ -215,23 +226,19 @@ For convenience, both platforms provide a `CryptoClient` wrapper that handles en
 
 ### JavaScript CryptoClient
 
-```js
-import { Clasp } from '@clasp-to/core'
-import { CryptoClient, MemoryKeyStore } from '@clasp-to/crypto'
+The quick start above uses it. `set()`, `emit()` and `subscribe()` encrypt and decrypt for addresses under a session.
 
-const clasp = new Clasp('ws://localhost:7330')
-const crypto = new CryptoClient(clasp, {
-  identityId: 'device-1',
-  store: new MemoryKeyStore(),
-})
-const session = crypto.session('/myapp/signals')
-await session.start()
-await session.enableEncryption()
+#### What is encrypted
 
-// Transparent encrypt/decrypt
-await crypto.set('/myapp/signals/fader', 0.75)
-crypto.subscribe('/myapp/signals/**', (data, addr) => console.log(addr, data))
-```
+| Call | Under a session with a key | Under a session without a key | Elsewhere |
+|------|----------------------------|-------------------------------|-----------|
+| `crypto.set()`, `crypto.emit()` with a payload | Encrypted | Rejects | Rejects, or plaintext with `allowPlaintext: true` |
+| `crypto.emit()` without a payload | Sent as it is | Sent as it is | Sent as it is |
+| Anything on the `Clasp` client itself | Plaintext | Plaintext | Plaintext |
+
+Streams, gestures, timelines and bundles are never encrypted. The rooms of `@clasp-to/sdk` throw for them instead of sending plaintext.
+
+`crypto.subscribe()` passes on a value that was written in plaintext as it is, and one it cannot decrypt as its envelope (an object with `_e2e: 1`), so check for that.
 
 ### Rust CryptoClient
 
@@ -277,6 +284,7 @@ Rust and JS implementations use the same algorithms and wire formats, enabling i
 | TOFU violation | Peer's identity key changed (new device, lost key store) | Verify out-of-band, then accept via `onKeyChange` callback |
 | Rotation not taken by a peer | Sender not pinned by that peer, or its clock is behind the held key's time | Check the sender announced to the peer; sync clocks |
 | Messages from a 4.x peer do not decrypt | Wire v1 | Upgrade every peer of the room |
-| Key exchange never completes | Peer not connected or wrong base path | Check both peers use the same `basePath` |
+| Key exchange never completes | Peer not connected, different `basePath`, or different passwords | Check that both peers use the same `basePath` and secret, and that one of them has a key |
+| `Not sent: ...` from `CryptoClient` (JS) | The address is outside every session, or the session has no key yet | See [What is encrypted](#what-is-encrypted) |
 | Old messages fail after rotation | Expected behavior | Rotation invalidates old keys by design |
 | `maxAnnouncementAge` rejections | Clock skew between peers | Increase the age tolerance or sync clocks |

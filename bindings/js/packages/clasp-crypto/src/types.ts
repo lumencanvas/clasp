@@ -64,6 +64,12 @@ export interface CryptoClientConfig {
   /** Called when a peer's public key changes (TOFU violation).
    *  Must return true to accept the new key, or false to reject. */
   onKeyChange?: (peerId: string, oldFingerprint: string, newFingerprint: string) => boolean | Promise<boolean>
+  /**
+   * Let `set()` and `emit()` send plaintext to addresses no session covers.
+   * Off by default: they reject instead. A session without a group key
+   * rejects either way.
+   */
+  allowPlaintext?: boolean
 }
 
 /** Stored key material in JWK format with metadata. */

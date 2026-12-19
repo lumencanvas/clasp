@@ -105,13 +105,15 @@ function createMarkdownRenderer() {
       if (!/^(https?:|mailto:|#)/.test(href)) {
         const [linkPath, anchor] = href.split('#')
         if (linkPath.endsWith('.md') || (linkPath.includes('/') && !linkPath.startsWith('/'))) {
-          let resolved = linkPath.replace(/\.md$/, '').replace(/\/README$/, '')
+          let resolved = linkPath.replace(/\.md$/, '')
           // Resolve any relative path (including bare filenames) against the current file's directory
           if (!resolved.startsWith('/')) {
             const currentDir = path.posix.dirname(env.filePath || env.docPath || '')
             resolved = path.posix.normalize(path.posix.join(currentDir, resolved))
           }
           if (!resolved.startsWith('/')) resolved = '/' + resolved
+          // A README is its folder's page; a bare README.md is this folder's.
+          resolved = resolved.replace(/\/README$/, '') || '/'
           resolved = resolved.replace(/\/+/g, '/')
           if (anchor) resolved += '#' + anchor
           tokens[idx].attrs[hrefIdx][1] = resolved

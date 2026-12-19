@@ -14,6 +14,8 @@ The `@clasp-to/core` package provides a WebSocket client for connecting to a CLA
 npm install @clasp-to/core
 ```
 
+Needs a browser or Node.js 22 or later; see [below](#browser-vs-nodejs) for older versions. For encrypted rooms, accounts and config builders, see the [Easy Client SDK](easy-client.md). For the shortest start, see [Two Browser Tabs](../getting-started/two-browser-tabs.md).
+
 ## Connecting
 
 Use `ClaspBuilder` to configure and connect a client:
@@ -24,7 +26,6 @@ import { ClaspBuilder } from '@clasp-to/core';
 const client = await new ClaspBuilder('ws://localhost:7330')
   .withName('My App')
   .withReconnect(true, 3000)   // enabled, interval in ms
-  .withFeatures(['state', 'events'])
   .connect();
 
 console.log('Connected, session:', client.session);
@@ -35,10 +36,10 @@ All builder methods are chainable. The builder also supports short-form aliases:
 | Builder Method | Alias | Description |
 |---|---|---|
 | `.withName(name)` | `.name(name)` | Client display name |
-| `.withToken(token)` | `.token(token)` | CPSK auth token |
+| `.withToken(token)` | `.token(token)` | Auth token |
 | `.withReconnect(bool, ms?)` | `.reconnect(bool)` | Enable auto-reconnect; the optional second argument sets the interval |
 | (none) | `.reconnectInterval(ms)` | Delay between reconnect attempts |
-| `.withFeatures(list)` | `.features(list)` | Requested feature set |
+| `.withFeatures(list)` | `.features(list)` | Signal types to announce in HELLO; the default is all of them |
 
 `connect()` returns a `Promise<Clasp>` that resolves once the WebSocket handshake and CLASP HELLO exchange complete.
 
@@ -72,27 +73,40 @@ const maybe = await client.getOptional('/lights/unset');
 const cached = client.cached('/lights/brightness');
 ```
 
-`set()` is fire-and-forget. `get()` returns a `Promise` that resolves with the current value stored on the router. `cached()` returns the most recent value this client has seen for the address, or `undefined` if none.
+`set()` does not wait for an answer. If the router refuses the write, the client logs the error and keeps it for `getLastError()`; `onError` is not called. `get()` returns a `Promise` that resolves with the current value stored on the router. `cached()` returns the most recent value this client has seen for the address, or `undefined` if none.
 
 ### Per-Message TTL
 
 Pass a `ttl` option to `set()` to make values expire automatically on the router. TTL is specified in seconds.
 
 ```javascript
-// Sliding TTL: resets countdown on every new set() to the same address
+// Sliding TTL: expires after 60 s in which nobody read or wrote it
 client.set('/lights/brightness', 0.8, { ttl: 60 });
 
-// Absolute TTL: expires 60s after the first set(), ignoring later updates
+// Absolute TTL: expires 60 s after this write, even if it is read
 client.set('/lights/brightness', 0.8, { ttl: 60, absolute: true });
 
-// Explicit no-expiry (default behavior)
+// Never expires
 client.set('/lights/brightness', 0.8, { ttl: 0 });
 ```
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `ttl` | `number` | `0` | Time-to-live in seconds. `0` means never expire. |
-| `absolute` | `boolean` | `false` | When `true`, TTL counts from the first set and is not reset by subsequent writes. |
+| `ttl` | `number` | relay's default (1 hour) | Time-to-live in seconds. `0` means never expire. |
+| `absolute` | `boolean` | `false` | With `ttl`: count from this write, instead of from the last read or write. |
+
+The router removes expired params once a minute and tells nobody: subscribers get no update. See [TTL and Eviction](../core/state.md#ttl-and-eviction).
+
+### Locks and Revisions
+
+```javascript
+client.set('/stage/spot', 0.8, { lock: true });    // only this client can write it now
+client.set('/stage/spot', 0.8, { unlock: true });  // release it
+
+client.set('/show/scene', 'act 2', { revision });  // only if nobody wrote since `revision`
+```
+
+A lock ends when its holder unlocks or disconnects. Refused writes are in `client.getLastError()`: code 401 for a lock, 400 for a revision. The current revision is in the callback's `meta`. See [State Management](../core/state.md#locks).
 
 ## Subscriptions
 
@@ -120,6 +134,8 @@ unsub();
 
 `on()` and `subscribe()` are equivalent. Both return an unsubscribe function.
 
+A client gets its own params back, but not the events, streams and gestures it sent.
+
 For a param, the callback gets a third argument, `meta`, with `address`, `value` and the router's `revision`. A value from a snapshot also has `timestamp`, and `writer` when this client wrote it. Events and streams have no `meta`.
 
 ### Subscription Options
@@ -130,14 +146,14 @@ Throttle high-frequency updates or filter insignificant changes:
 client.on('/sensors/accelerometer', (value, address) => {
   updateUI(value);
 }, {
-  maxRate: 30,    // max 30 callbacks per second
+  maxRate: 30,    // at most 30 updates per second
   epsilon: 0.01   // ignore changes smaller than 0.01
 });
 ```
 
 | Option | Type | Description |
 |---|---|---|
-| `maxRate` | `number` | Maximum callback invocations per second |
+| `maxRate` | `number` | Maximum updates per second |
 | `epsilon` | `number` | Minimum change threshold for numeric values |
 
 Only params and streams are thinned, and the last value always arrives. The router applies limits per connection: when several of your subscriptions match an address, it uses the least restrictive (one without limits means every update to that address is sent), and each matching callback gets the same updates.
@@ -193,16 +209,16 @@ setInterval(() => {
 
 ### Gestures
 
-Phased interaction signals with a lifecycle: `begin`, `update`, `end`.
+Phased interaction signals with a lifecycle: `start`, `move`, then `end` or `cancel`.
 
 ```javascript
 // Touch/drag interaction
 canvas.addEventListener('pointerdown', (e) => {
-  client.gesture('/input/drag', e.pointerId, 'begin', { x: e.clientX, y: e.clientY });
+  client.gesture('/input/drag', e.pointerId, 'start', { x: e.clientX, y: e.clientY });
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  client.gesture('/input/drag', e.pointerId, 'update', { x: e.clientX, y: e.clientY });
+  if (e.buttons) client.gesture('/input/drag', e.pointerId, 'move', { x: e.clientX, y: e.clientY });
 });
 
 canvas.addEventListener('pointerup', (e) => {
@@ -210,7 +226,7 @@ canvas.addEventListener('pointerup', (e) => {
 });
 ```
 
-The `id` parameter groups gesture phases. The router tracks active gestures and delivers all phases to subscribers.
+The second argument is an integer id that groups the phases of one gesture; a `pointerId` is one. Subscribers get the payload's fields plus `phase` and `gestureId`. The router merges `move`s that come faster than about 60 a second; see [Gestures](../core/signals.md#gesture).
 
 ### Timelines
 
@@ -232,10 +248,10 @@ client.on('/lights/brightness', (value) => {
 
 ## Bundles
 
-Group multiple operations into a single message. Bundles are delivered atomically.
+Group sets and emits into a single message, which the router checks as a whole before it applies any of it.
 
 ```javascript
-// Atomic bundle: all values arrive together
+// All values arrive together
 client.bundle([
   { set: ['/lights/1/brightness', 0.8] },
   { set: ['/lights/2/brightness', 0.6] },
@@ -257,26 +273,17 @@ client.bundle([
 Register callbacks for connection lifecycle events:
 
 ```javascript
-client.onConnect(() => {
-  console.log('Connected');
-});
-
-client.onDisconnect(() => {
-  console.log('Disconnected');
-});
-
-client.onError((err) => {
-  console.error('Error:', err);
-});
-
-client.onReconnect(() => {
-  console.log('Reconnected');
-});
+client.onConnect(() => console.log('Connected, or connected again'));
+client.onDisconnect((reason) => console.log('Disconnected:', reason));
+client.onReconnect((attempt) => console.log('Trying to reconnect, attempt', attempt));
+client.onError((err) => console.error('Connection error:', err.message));
 ```
+
+`onReconnect` is called before each attempt, which may fail. `onConnect` is called when one works. The builder's `connect()` has already connected when you register `onConnect`, so it fires from the first reconnect on.
 
 ## Auth
 
-Pass a CPSK token to authenticate with the router:
+Pass a token to authenticate with the router:
 
 ```javascript
 const client = await new ClaspBuilder('ws://localhost:7330')
@@ -285,16 +292,24 @@ const client = await new ClaspBuilder('ws://localhost:7330')
   .connect();
 ```
 
-The router validates the token during the HELLO handshake. If the token is invalid or lacks required scopes, `connect()` rejects. See [Auth](../auth/README.md) for token generation and scope configuration.
+The router validates the token during the HELLO handshake. If the token is invalid, `connect()` rejects. A token without the scope for an address connects, and the router refuses the write or subscription (`getLastError()`, code 301). See [Auth](../auth/README.md) for token generation and scope configuration.
 
 ## Browser vs Node.js
 
-The API is identical in both environments. The only difference is the underlying WebSocket implementation:
+The API is the same in both. The client uses the global `WebSocket`:
 
 | Environment | WebSocket Provider |
 |---|---|
 | Browser | Native `WebSocket` API |
-| Node.js | `ws` package (peer dependency) |
+| Node.js 22 and later | Built in |
+| Older Node.js | None. Install the `ws` package and set the global |
+
+```javascript
+import { WebSocket } from 'ws';
+globalThis.WebSocket ??= WebSocket;
+```
+
+Without it, `connect()` fails with `WebSocket is not defined`.
 
 In the browser, use a CDN script tag (no build step needed):
 
@@ -381,15 +396,13 @@ All CLASP value types are mapped to JavaScript types:
 
 ## Query
 
-Inspect the router's current signal state:
+To find which params exist, subscribe to a pattern. The router answers with every match:
 
 ```javascript
-// Get all signals
-const all = await client.getSignals();
-
-// Query signals matching a pattern
-const sensors = await client.querySignals('/sensors/**');
+client.on('/sensors/**', (value, address) => console.log(address, value));
 ```
+
+`client.getSignals()` and `client.querySignals(pattern)` are something else: they list signal definitions that other clients announced, such as a unit or a range. They return an array at once and ask the router nothing, so most of the time it is empty.
 
 ## Cleanup
 
@@ -403,7 +416,7 @@ After calling `close()`, the `connected` getter returns `false` and no further c
 
 ## Reconnection & Connection Lifecycle
 
-The client manages reconnection automatically when `reconnect` is enabled (the default).
+The client reconnects by itself when `reconnect` is enabled (the default).
 
 ### Connection States
 
@@ -419,7 +432,7 @@ connecting --> connected --> disconnecting --> disconnected
 
 ### Auto-Reconnect Behavior
 
-Auto-reconnect uses exponential backoff starting from the configured `reconnectInterval` (default: 5000ms), scaling by 1.5x per attempt up to a 30-second cap. After 10 failed attempts, reconnection stops and an error callback fires.
+Auto-reconnect uses exponential backoff starting from the configured `reconnectInterval` (default: 5000ms), scaling by 1.5x per attempt up to a 30-second cap. After 10 failed attempts it stops and calls `onError`.
 
 On successful reconnect, all existing subscriptions are automatically re-established and the router sends a fresh SNAPSHOT for matched params (late-joiner sync). A callback is called only for values that changed while the client was away: a value the client already holds, at the same revision, is not passed again to a subscription that had it. The same holds for the snapshot of a new subscription that overlaps an older one.
 
@@ -431,7 +444,6 @@ const client = await new ClaspBuilder('ws://localhost:7330')
 
 client.onDisconnect((reason) => {
   console.log('Lost connection:', reason);
-  // Auto-reconnect kicks in automatically
 });
 
 client.onReconnect((attempt) => {
@@ -439,7 +451,7 @@ client.onReconnect((attempt) => {
 });
 
 client.onConnect(() => {
-  console.log('Connected (or reconnected)');
+  console.log('Connected again');
 });
 
 client.onError((err) => {
@@ -466,24 +478,23 @@ Working examples in `examples/js/`:
 | `signal-types.js` | All five signal types in action |
 | `bundles-and-scheduling.js` | Atomic and scheduled bundles |
 | `gestures.js` | Touch, pen, and multi-touch input |
-| `p2p-webrtc.js` | Peer-to-peer communication via WebRTC |
 | `video-p2p.html` | P2P video with WebRTC PeerConnection |
 | `video-relay.html` | Broadcast video via CLASP relay streams |
 | `late-joiner.js` | Late-joiner state synchronization |
-| `locks.js` | Distributed locking |
-| `discovery.js` | Service discovery |
+| `locks.js` | Locks, and writing only at a known revision |
+| `discovery.js` | Finding relays through a rendezvous server |
 | `security-tokens.js` | CPSK token authentication |
-| `embedded-server.js` | Embedded CLASP router in Node.js |
+| `embedded-server.js` | A Node.js app that publishes data and takes commands |
 | `encrypted-signals.js` | E2E encrypted signals with `@clasp-to/crypto` |
 | `relay-server.js` | Programmatic relay server with `@clasp-to/relay` |
 | `relay-test-harness.js` | Integration test harness with ephemeral relays |
-| `easy-client.js` | `@clasp-to/sdk` connect, pub/sub, devices, rules, bridges |
-| `easy-client-devices.js` | Device registration, children, provisioning |
-| `easy-client-rooms.js` | Encrypted rooms, passwords, key rotation, TOFU |
+| `easy-client.js` | `@clasp-to/sdk` connect, pub/sub, rule JSON, bridge commands |
+| `easy-client-devices.js` | Accounts and guests on a relay with auth |
+| `easy-client-rooms.js` | Encrypted rooms, key rotation, TOFU |
 
 ## E2E Encryption
 
-The `@clasp-to/crypto` package adds client-side AES-256-GCM encryption. The router never sees plaintext.
+The `@clasp-to/crypto` package adds client-side AES-256-GCM encryption. The router sees addresses, but not the values sent with `CryptoClient`.
 
 ```javascript
 import { CryptoClient, MemoryKeyStore } from '@clasp-to/crypto'
@@ -492,11 +503,11 @@ const crypto = new CryptoClient(client, {
   identityId: 'device-1',
   store: new MemoryKeyStore(),
 })
-const session = crypto.session('/myapp/signals')
+const session = crypto.session('/myapp/signals', { passwordHash: roomSecret })
 await session.start()
 await session.enableEncryption()
 
-// Transparent encrypt/decrypt
+// Encrypted. Outside the session's path these reject instead of sending plaintext
 await crypto.set('/myapp/signals/fader', 0.75)
 crypto.subscribe('/myapp/signals/**', (data, addr) => console.log(addr, data))
 ```
@@ -505,10 +516,10 @@ See [E2E Encryption](../auth/e2e-encryption.md) for the full protocol descriptio
 
 ## Next Steps
 
-- [Easy Client SDK](easy-client.md): `@clasp-to/sdk` wraps `@clasp-to/core` with higher-level APIs for devices, rooms, rules, bridges, and discovery
+- [Easy Client SDK](easy-client.md): `@clasp-to/sdk` wraps `@clasp-to/core` with encrypted rooms, accounts, discovery and config builders
 - [Core Concepts](../concepts/architecture.md): understand signals, state, and the router model
 - [Protocol Bridges](../protocols/README.md): connect CLASP to OSC, MIDI, MQTT, and more
-- [Auth & E2E Encryption](../auth/README.md): CPSK tokens, capability delegation, and E2E encryption
+- [Auth & E2E Encryption](../auth/README.md): tokens, capability delegation, and E2E encryption
 - [P2P & WebRTC](../core/p2p.md): direct peer-to-peer connections
 - [Relay Server SDK](relay-server.md): manage relay servers from Node.js
 - [Python SDK](python.md): build CLASP clients with Python

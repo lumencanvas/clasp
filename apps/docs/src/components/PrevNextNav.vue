@@ -10,6 +10,7 @@ const props = defineProps({
 const PAGE_ORDER = [
   'index',
   'getting-started',
+  'getting-started/two-browser-tabs',
   'getting-started/first-connection',
 ]
 

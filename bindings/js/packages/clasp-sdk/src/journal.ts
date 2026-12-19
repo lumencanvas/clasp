@@ -1,5 +1,6 @@
 /**
- * Journal query client for CLASP relay REST API.
+ * Journal query client for the relay's admin API. Needs a relay started with
+ * a journal, `--auth-port` and `--admin-port`, and an admin token.
  */
 export interface JournalEntry {
   seq: number
@@ -29,6 +30,7 @@ export interface JournalQueryOptions {
 }
 
 export interface JournalClientOptions {
+  /** The relay's admin URL (`--admin-port`), e.g. http://localhost:7370 */
   url: string
   token: string
 }

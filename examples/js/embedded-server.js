@@ -1,30 +1,15 @@
 /**
- * Example: Embedding CLASP Server in Your Node.js Application
- * 
- * This demonstrates how to run a CLASP router alongside your own code.
- * 
- * NOTE: This example uses @clasp-to/core as a client to connect to an existing
- * router. A full Node.js server package (@clasp-to/server) is planned but not
- * yet available. For now, run the Rust router (clasp-router) separately.
- * 
- * To run a CLASP server from Node.js in the future:
- * 
- *   const { createServer } = require('@clasp-to/server');
- *   const server = createServer({ port: 7330 });
- *   server.start();
- * 
- * For now, this example shows how to build an application that:
- * 1. Connects to a CLASP router
- * 2. Publishes data from your business logic
- * 3. Subscribes to external events
- * 
+ * Example: a Node.js application with CLASP integration
+ *
+ * Publishes data from your business logic and takes commands from other
+ * clients. To start a relay from the same program, see relay-server.js.
+ *
  * Usage:
- *   # Start a router first
- *   cargo run -p clasp-router-server -- --listen 0.0.0.0:7330
- *   
- *   # Then run this script
- *   node examples/js/embedded-server.js
+ *   npm install @clasp-to/core
+ *   node embedded-server.js
  */
+
+const CLASP_URL = process.env.CLASP_URL || 'ws://localhost:7330';
 
 const { ClaspBuilder } = require('@clasp-to/core');
 
@@ -34,7 +19,7 @@ async function main() {
   console.log('╚══════════════════════════════════════════════════════════╝');
 
   // Connect to CLASP router
-  const clasp = await new ClaspBuilder('ws://localhost:7330')
+  const clasp = await new ClaspBuilder(CLASP_URL)
     .name('Node.js Sensor Hub')
     .connect();
 
@@ -43,7 +28,7 @@ async function main() {
   // Subscribe to commands from other clients
   clasp.on('/commands/**', (value, address) => {
     console.log(`Received command: ${address} = ${JSON.stringify(value)}`);
-    
+
     // Handle commands
     if (address === '/commands/reset') {
       console.log('Resetting sensors...');
@@ -71,9 +56,9 @@ async function main() {
   }, 1000);
 
   // Handle shutdown
-  process.on('SIGINT', async () => {
+  process.on('SIGINT', () => {
     console.log('\nShutting down...');
-    await clasp.close();
+    clasp.close();
     process.exit(0);
   });
 

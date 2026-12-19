@@ -17,7 +17,10 @@ export interface ClaspOptions {
   name?: string
   /** Authentication token (cpsk_, cap_, or ent_ prefix) */
   token?: string
-  /** Enable E2E encryption for all set/emit operations */
+  /**
+   * Refuse to send plaintext: every send outside an encrypted room fails.
+   * It encrypts nothing by itself; join a room with `c.room()`.
+   */
   encrypted?: boolean
   /** Auto-reconnect on disconnect (default: true) */
   reconnect?: boolean
@@ -25,18 +28,26 @@ export interface ClaspOptions {
   authUrl?: string
 }
 
-/** Options for device registration. */
+/** Options for creating an account on the relay's auth server. */
 export interface RegisterOptions {
-  name: string
-  scopes?: string[]
-  username?: string
-  password?: string
+  /** 2 to 32 characters */
+  username: string
+  /** 6 characters or more */
+  password: string
+  /** A guest's `Device.id`, to keep it when the guest signs up. Needs `guestSecret`. */
+  userId?: string
+  /** The `Device.guestSecret` that came with `userId` */
+  guestSecret?: string
 }
 
 /** Options for guest access. */
 export interface GuestOptions {
-  scopes?: string[]
+  /** Display name; refused if a registered user has it */
   name?: string
+  /** A guest id issued earlier, to be the same guest again. Needs `guestSecret`. */
+  userId?: string
+  /** The `Device.guestSecret` that came with `userId` */
+  guestSecret?: string
 }
 
 /** Options for login. */
@@ -45,35 +56,12 @@ export interface LoginOptions {
   password: string
 }
 
-/** Options for provisioning a child device. */
-export interface ProvisionOptions {
-  name: string
-  scopes: string[]
-  type?: 'cpsk' | 'capability'
-  expires?: string
-  delegatable?: boolean
-}
-
-/** Credential bundle returned by provision(). */
-export interface Credentials {
-  token: string
-  url: string
-  name: string
-  scopes: string[]
-  expires?: string
-  toJSON(): string
-  toEnv(): string
-}
-
-/** Options for creating a child device. */
-export interface ChildDeviceOptions {
-  name: string
-  scopes: string[]
-}
-
 /** Options for creating/joining an encrypted room. */
 export interface RoomOptions {
-  /** Password to gate room access */
+  /**
+   * Secret every member must know to get the key. Use a long random one: the
+   * relay can try guesses against the proofs members publish.
+   */
   password?: string
   /** Auto-rotate encryption keys on this interval (e.g. '1h', '5m') */
   rotateKeys?: string
@@ -81,11 +69,11 @@ export interface RoomOptions {
   onKeyChange?: (peerId: string, oldFingerprint: string, newFingerprint: string) => boolean | Promise<boolean>
   /** Callback on key rotation events */
   onRotation?: () => void
-  /** Max age (ms) for stale announcements. Default: 300000 (5 min) */
+  /** Refuse members' announcements older than this (ms). Off by default. */
   maxAnnouncementAge?: number
 }
 
-/** Programmatic rule definition. */
+/** A rule for `buildRuleJSON()` and `c.rule()`, which build JSON for the relay's `--rules` file. */
 export interface RuleDefinition {
   /** Human-readable name (defaults to id) */
   name?: string
@@ -275,8 +263,12 @@ export interface RelayConfig {
   logLevel?: 'error' | 'warn' | 'info' | 'debug' | 'trace'
   persist?: { path: string; interval?: number }
   journal?: { path: string } | 'memory'
+  /** Admin API port (`--admin-port`): entity registry, journal queries, token revocation. Needs `authPort`. */
+  adminPort?: number
   cert?: string
   key?: string
+  /** Serve `wss://` with `cert` and `key` (`--ws-tls`; default true when both are set) */
+  wsTls?: boolean
   appConfig?: AppConfig | string
   rules?: Record<string, unknown> | string
   trustAnchors?: string[]

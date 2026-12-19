@@ -1,5 +1,10 @@
 import type { RelayConfig, AppConfig } from './types'
 
+/** Whether the relay serves `wss://` with this config. */
+export function servesWss(c: RelayConfig): boolean {
+  return !!c.cert && !!c.key && c.wsTls !== false
+}
+
 /** Validate that a port number is in the valid range. */
 function validatePort(port: number, label: string): void {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
@@ -8,8 +13,8 @@ function validatePort(port: number, label: string): void {
 }
 
 /**
- * Fluent builder for generating relay CLI commands, Docker Compose configs,
- * and environment variables for CLASP relay deployment.
+ * Fluent builder for generating relay CLI commands and Docker Compose,
+ * Kubernetes and systemd configs for CLASP relay deployment.
  *
  * Does not run the relay -- generates the configuration artifacts.
  *
@@ -24,7 +29,6 @@ function validatePort(port: number, label: string): void {
  *
  * relay.toCommand()         // CLI command string
  * relay.toDockerCompose()   // Docker Compose YAML
- * relay.toEnv()             // env var format
  * relay.toAppConfigJSON()   // app config as JSON string
  * relay.toRulesJSON()       // rules as JSON string
  * ```
@@ -156,10 +160,26 @@ export class RelayBuilder {
     return this
   }
 
-  /** TLS certificate and key paths. */
-  tls(cert: string, key: string): this {
+  /**
+   * Admin API port: entity registry, journal queries and token revocation.
+   * Needs an auth port. The relay listens on 127.0.0.1 for it.
+   */
+  adminPort(port: number): this {
+    validatePort(port, 'adminPort')
+    this.config.adminPort = port
+    return this
+  }
+
+  /**
+   * TLS certificate and key paths. Clients then connect with `wss://`
+   * (`--ws-tls`), and MQTT and QUIC use the same certificate. With
+   * `websocket: false`, such as behind a TLS proxy, the WebSocket port stays
+   * plain; the relay refuses a certificate that nothing uses.
+   */
+  tls(cert: string, key: string, options?: { websocket?: boolean }): this {
     this.config.cert = cert
     this.config.key = key
+    this.config.wsTls = options?.websocket ?? true
     return this
   }
 
@@ -279,10 +299,11 @@ export class RelayBuilder {
     const c = this.config
     const args: string[] = []
 
-    if (c.port) args.push('--ws-port', String(c.port))
+    if (c.port !== undefined) args.push('--ws-port', String(c.port))
     if (c.host) args.push('--host', c.host)
     if (c.name) args.push('--name', c.name)
     if (c.authPort) args.push('--auth-port', String(c.authPort))
+    if (c.adminPort) args.push('--admin-port', String(c.adminPort))
     if (c.noGuest) args.push('--no-guest')
     if (c.noRegister) args.push('--no-register')
     if (c.corsOrigin) {
@@ -312,6 +333,7 @@ export class RelayBuilder {
 
     if (c.cert) args.push('--cert', c.cert)
     if (c.key) args.push('--key', c.key)
+    if (servesWss(c)) args.push('--ws-tls')
 
     if (typeof c.appConfig === 'string') {
       args.push('--app-config', c.appConfig)
@@ -452,7 +474,10 @@ export class RelayBuilder {
     return lines.join('\n')
   }
 
-  /** Generate environment variable format. */
+  /**
+   * Some settings as `CLASP_*` lines, for your own scripts to read. The relay
+   * reads only `RUST_LOG` of them: start it with `toCommand()`.
+   */
   toEnv(): string {
     const c = this.config
     const lines: string[] = []
@@ -489,7 +514,10 @@ export class RelayBuilder {
     return JSON.stringify(this.config.rules, null, 2)
   }
 
-  /** Generate Kubernetes Deployment + Service YAML. */
+  /**
+   * Generate Kubernetes Deployment + Service YAML. Files the flags name (app
+   * config, rules, certificates) are yours to mount.
+   */
   toKubernetes(options?: { name?: string; image?: string; namespace?: string }): string {
     const c = this.config
     const name = options?.name || 'clasp-relay'
@@ -505,12 +533,8 @@ export class RelayBuilder {
     if (c.osc) ports.push({ name: 'osc', port: c.osc.port, protocol: 'UDP' })
     if (c.quic) ports.push({ name: 'quic', port: c.quic.port, protocol: 'UDP' })
 
-    const envLines: string[] = []
-    if (c.port) envLines.push(`        - name: CLASP_WS_PORT\n          value: "${c.port}"`)
-    if (c.authPort) envLines.push(`        - name: CLASP_AUTH_PORT\n          value: "${c.authPort}"`)
-    if (c.name) envLines.push(`        - name: CLASP_NAME\n          value: "${c.name}"`)
-    if (c.logLevel) envLines.push(`        - name: RUST_LOG\n          value: "${c.logLevel}"`)
-    else if (c.verbose) envLines.push(`        - name: RUST_LOG\n          value: "debug"`)
+    const env = this.toEnvVars()
+    const args = this.toArgs({ inlinePaths: true })
 
     const containerPorts = ports.map(p =>
       `        - name: ${p.name}\n          containerPort: ${p.port}\n          protocol: ${p.protocol}`
@@ -543,9 +567,12 @@ export class RelayBuilder {
       containerPorts,
     ]
 
-    if (envLines.length > 0) {
-      lines.push(`        env:`)
-      lines.push(envLines.join('\n'))
+    // The relay takes its settings as flags; it reads no CLASP_* variables.
+    if (args.length > 0) {
+      lines.push(`        args:`, ...args.map((arg) => `        - ${JSON.stringify(arg)}`))
+    }
+    for (const [name, value] of Object.entries(env)) {
+      lines.push(`        env:`, `        - name: ${name}`, `          value: ${JSON.stringify(value)}`)
     }
 
     lines.push(`---`)

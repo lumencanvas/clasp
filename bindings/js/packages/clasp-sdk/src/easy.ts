@@ -7,6 +7,7 @@ import { Room } from './room'
 import { BridgeCommand } from './bridge'
 import { buildRuleJSON } from './rules'
 import { parseDuration } from './duration'
+import { authPost, authReply } from './auth'
 import type {
   ClaspOptions,
   RegisterOptions,
@@ -20,9 +21,6 @@ import type {
 
 /** Default auth port offset from WebSocket port. */
 const AUTH_PORT_OFFSET = 20 // 7330 -> 7350
-
-/** Default HTTP request timeout in milliseconds. */
-const DEFAULT_HTTP_TIMEOUT = 10_000
 
 /**
  * Infer the auth server URL from the router WebSocket URL.
@@ -39,48 +37,17 @@ export function inferAuthUrl(wsUrl: string): string {
 }
 
 /**
- * Create an AbortController with a timeout. Returns the controller
- * and a cleanup function to clear the timer.
- */
-function withTimeout(ms: number): { signal: AbortSignal; clear: () => void } {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), ms)
-  return { signal: controller.signal, clear: () => clearTimeout(timer) }
-}
-
-/**
- * Perform a fetch with timeout and proper error handling for non-JSON responses.
- */
-async function safeFetch(url: string, init?: RequestInit & { timeout?: number }): Promise<Response> {
-  const timeout = init?.timeout ?? DEFAULT_HTTP_TIMEOUT
-  const { signal, clear } = withTimeout(timeout)
-  try {
-    const res = await fetch(url, { ...init, signal, timeout: undefined } as RequestInit)
-    return res
-  } finally {
-    clear()
-  }
-}
-
-/**
- * Parse a JSON response body, throwing a descriptive error on failure.
- */
-async function safeJSON(res: Response): Promise<Record<string, unknown>> {
-  const text = await res.text()
-  try {
-    return JSON.parse(text)
-  } catch {
-    throw new Error(`Expected JSON response from ${res.url}, got: ${text.slice(0, 200)}`)
-  }
-}
-
-/**
- * The main SDK client. Wraps Clasp and optionally CryptoClient
- * to provide a human-friendly API.
+ * The main SDK client. Wraps Clasp, and CryptoClient once it has encrypted
+ * rooms, to provide a human-friendly API.
+ *
+ * What is encrypted: the values and payloads sent to addresses under a room
+ * made with `room()`. With `encrypted: true`, anything else refuses to send.
  */
 export class EasyClient {
   private client: Clasp
   private crypto: CryptoClient | null = null
+  /** `encrypted: true`: refuse to send anything in plaintext. */
+  private encryptedOnly: boolean
   private url: string
   private authUrl: string
   private rooms = new Map<string, Room>()
@@ -90,37 +57,29 @@ export class EasyClient {
     this.client = client
     this.url = url
     this.authUrl = options.authUrl || inferAuthUrl(url)
-
-    if (options.encrypted) {
-      const identityId = options.name || `sdk-${Date.now()}`
-      this.crypto = new CryptoClient(client as unknown as ClaspLike, {
-        identityId,
-        store: new MemoryKeyStore(),
-      })
-    }
+    this.encryptedOnly = options.encrypted === true
   }
 
-  /** Direct access to the underlying Clasp client. */
+  /** Direct access to the underlying Clasp client. It sends plaintext, also with `encrypted: true`. */
   get inner(): Clasp {
     return this.client
   }
 
   /**
-   * Set a persistent parameter value.
-   * If encrypted mode is enabled, encrypts the value before sending.
+   * Set a persistent parameter value. Encrypted when the address is under a
+   * room; otherwise sent in plaintext, or refused with `encrypted: true`.
    */
   async set(address: string, value: Value): Promise<void> {
-    if (this.crypto) {
-      await this.crypto.set(address, value)
-      return
-    }
+    if (this.inRoom(address)) return this.cryptoClient().set(address, value)
+    this.requirePlaintext(address)
     this.client.set(address, value)
   }
 
   /**
    * Get current value (from cache or server). Rejects with "No value at ..."
    * for an address with no value (routers 5.0 and later), or "Timeout" from
-   * older routers.
+   * older routers. A value set in a room comes back as its encrypted
+   * envelope: read it with the room's `on()`.
    */
   async get(address: string): Promise<Value> {
     return this.client.get(address)
@@ -136,12 +95,17 @@ export class EasyClient {
   }
 
   /**
-   * Subscribe to an address pattern. Auto-decrypts if encrypted mode.
-   * Accepts optional subscribe options (maxRate, epsilon, etc.).
+   * Subscribe to an address pattern, with optional limits (maxRate, epsilon).
+   * Once this client has a room, or with `encrypted: true`, values from its
+   * rooms are decrypted; plaintext from others arrives as it is.
    */
   on(pattern: string, callback: SubscriptionCallback, options?: SubscribeOptions): Unsubscribe {
-    if (this.crypto) {
-      return this.crypto.subscribe(pattern, callback as (data: unknown, address: string) => void)
+    if (this.crypto || this.encryptedOnly) {
+      return this.cryptoClient().subscribe(
+        pattern,
+        callback as (data: unknown, address: string) => void,
+        options,
+      )
     }
     return this.client.on(pattern, callback, options)
   }
@@ -155,46 +119,54 @@ export class EasyClient {
   }
 
   /**
-   * Emit a one-shot event.
-   * If encrypted mode is enabled, encrypts the payload before sending.
+   * Emit a one-shot event. The payload is encrypted when the address is under
+   * a room; otherwise sent in plaintext, or refused with `encrypted: true`.
    */
   async emit(address: string, payload?: Value): Promise<void> {
-    if (this.crypto) {
-      await this.crypto.emit(address, payload)
-      return
-    }
+    if (this.inRoom(address)) return this.cryptoClient().emit(address, payload)
+    this.requirePlaintext(address)
     this.client.emit(address, payload)
   }
 
-  /** Send a high-rate stream sample. */
+  /** Send a high-rate stream sample. Never encrypted: throws for an address in a room, or with `encrypted: true`. */
   stream(address: string, value: Value): void {
+    this.requirePlaintext(address, 'stream()')
     this.client.stream(address, value)
   }
 
-  /** Send gesture input. */
+  /**
+   * Send gesture input. `gestureId` is an integer that ties the phases of one
+   * touch together. Never encrypted: throws as `stream()` does.
+   */
   gesture(
     address: string,
     gestureId: number,
     phase: 'start' | 'move' | 'end' | 'cancel',
     payload?: Value
   ): void {
+    this.requirePlaintext(address, 'gesture()')
     this.client.gesture(address, gestureId, phase, payload)
   }
 
-  /** Send timeline automation. */
+  /** Send timeline automation. Never encrypted: throws as `stream()` does. */
   timeline(
     address: string,
     keyframes: TimelineKeyframe[],
     options?: { loop?: boolean; startTime?: number }
   ): void {
+    this.requirePlaintext(address, 'timeline()')
     this.client.timeline(address, keyframes, options)
   }
 
-  /** Send an atomic bundle. */
+  /** Send an atomic bundle. Never encrypted: throws, sending nothing, as `stream()` does. */
   bundle(
     messages: Array<{ set?: [string, Value]; emit?: [string, Value] }>,
     options?: { at?: number }
   ): void {
+    for (const m of messages) {
+      const address = (m.set ?? m.emit)?.[0]
+      if (address !== undefined) this.requirePlaintext(address, 'bundle()')
+    }
     this.client.bundle(messages, options)
   }
 
@@ -218,7 +190,7 @@ export class EasyClient {
     return this.client.cached(address)
   }
 
-  /** Get all announced signals. */
+  /** Signals a client announced to the router. Not a list of the params that exist. */
   getSignals(): SignalDefinition[] {
     return this.client.getSignals()
   }
@@ -241,89 +213,59 @@ export class EasyClient {
   // --- Device management ---
 
   /**
-   * Register a new device on the auth server.
-   * Returns a Device object with the assigned token.
+   * Create an account on the relay's auth server and get its token. The
+   * relay needs a username (2 to 32 characters) and a password (6 or more),
+   * and its app config decides the scopes: a client cannot ask for any.
    */
   async register(options: RegisterOptions): Promise<Device> {
-    const body: Record<string, unknown> = { scopes: options.scopes }
-    if (options.username) body.username = options.username
-    if (options.password) body.password = options.password
-    if (options.name) body.name = options.name
-
-    const res = await safeFetch(`${this.authUrl}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    if (!res.ok) {
-      const text = await res.text()
-      throw new Error(`Registration failed (${res.status}): ${text}`)
+    if (!options.username || !options.password) {
+      throw new Error('register() needs a username and a password')
     }
-    const data = await safeJSON(res)
-    return new Device({
-      id: (data.session_id || data.user_id) as string,
-      token: data.token as string,
-      name: options.name,
-      scopes: (data.scopes || options.scopes || []) as string[],
-      url: this.url,
-      authUrl: this.authUrl,
+    return this.authenticate('register', 'Registration', {
+      username: options.username,
+      password: options.password,
+      user_id: options.userId,
+      guest_secret: options.guestSecret,
     })
   }
 
   /** Login with existing credentials. */
   async login(options: LoginOptions): Promise<Device> {
-    const res = await safeFetch(`${this.authUrl}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(options),
-    })
-    if (!res.ok) {
-      const text = await res.text()
-      throw new Error(`Login failed (${res.status}): ${text}`)
-    }
-    const data = await safeJSON(res)
-    return new Device({
-      id: (data.session_id || data.user_id) as string,
-      token: data.token as string,
-      name: options.username,
-      scopes: (data.scopes || []) as string[],
-      url: this.url,
-      authUrl: this.authUrl,
+    return this.authenticate('login', 'Login', {
+      username: options.username,
+      password: options.password,
     })
   }
 
-  /** Create a guest session. */
+  /** Get a guest token. Keep the device's `id` and `guestSecret` to be the same guest again. */
   async guest(options: GuestOptions = {}): Promise<Device> {
-    const res = await safeFetch(`${this.authUrl}/auth/guest`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(options),
+    return this.authenticate('guest', 'Guest access', {
+      name: options.name,
+      user_id: options.userId,
+      guest_secret: options.guestSecret,
     })
-    if (!res.ok) {
-      const text = await res.text()
-      throw new Error(`Guest access failed (${res.status}): ${text}`)
-    }
-    const data = await safeJSON(res)
-    return new Device({
-      id: (data.session_id || data.user_id) as string,
-      token: data.token as string,
-      name: options.name || 'guest',
-      scopes: (data.scopes || options.scopes || []) as string[],
-      url: this.url,
-      authUrl: this.authUrl,
-    })
+  }
+
+  private async authenticate(path: string, what: string, body: Record<string, unknown>): Promise<Device> {
+    const { username, ...reply } = authReply(await authPost(`${this.authUrl}/auth/${path}`, what, body))
+    return new Device({ ...reply, name: username, url: this.url, authUrl: this.authUrl })
   }
 
   // --- Encrypted rooms ---
 
   /**
-   * Create or join an encrypted room.
-   * All set/emit/on calls through the Room are automatically encrypted.
+   * Create or join an encrypted room: values and payloads sent to addresses
+   * under `basePath` are encrypted with a key the members share. Addresses,
+   * timing and sizes stay visible to the relay.
+   *
+   * Give a `password`. Without one, anyone who may write under `basePath`,
+   * the relay's operator included, can join and get the key.
+   *
    * Concurrent calls with the same basePath return the same Room.
    */
   async room(basePath: string, options: RoomOptions = {}): Promise<Room> {
     const existing = this.rooms.get(basePath)
-    if (existing) return existing
+    if (existing && !existing.destroyed) return existing
 
     // Prevent concurrent room creation for same basePath
     const pending = this.roomPending.get(basePath)
@@ -352,14 +294,7 @@ export class EasyClient {
   }
 
   private async createRoom(basePath: string, options: RoomOptions): Promise<Room> {
-    const cryptoClient = this.crypto || new CryptoClient(
-      this.client as unknown as ClaspLike,
-      {
-        identityId: this.client.session || `sdk-${Date.now()}`,
-        store: new MemoryKeyStore(),
-      }
-    )
-
+    const cryptoClient = this.cryptoClient()
     let rotationInterval: number | undefined
     if (options.rotateKeys) {
       rotationInterval = parseDuration(options.rotateKeys)
@@ -380,6 +315,35 @@ export class EasyClient {
     return r
   }
 
+  /** The encryption wrapper, made on first use. Each connection is its own identity. */
+  private cryptoClient(): CryptoClient {
+    this.crypto ??= new CryptoClient(this.client as unknown as ClaspLike, {
+      identityId: this.client.session || `sdk-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      store: new MemoryKeyStore(),
+    })
+    return this.crypto
+  }
+
+  /** Whether a room of this client, or one being joined, covers `address`. */
+  private inRoom(address: string): boolean {
+    return [...this.rooms.keys(), ...this.roomPending.keys()].some(
+      (base) => address === base || address.startsWith(base + '/')
+    )
+  }
+
+  /** Throw unless `address` may be sent to in plaintext. `call` names a call that cannot encrypt. */
+  private requirePlaintext(address: string, call?: string): void {
+    if (call && this.inRoom(address)) {
+      throw new Error(`Not sent: "${address}" is in an encrypted room and ${call} does not encrypt. Use the room's set() or emit().`)
+    }
+    if (this.encryptedOnly) {
+      throw new Error(
+        `Not sent: this client has encrypted: true, and "${address}" would go out in plaintext. ` +
+        `Join a room first, const room = await c.room(basePath, { password }), and send with set() or emit() under its basePath.`
+      )
+    }
+  }
+
   // --- Bridge helpers ---
 
   /**
@@ -393,8 +357,9 @@ export class EasyClient {
   // --- Rules ---
 
   /**
-   * Define a rule in code. Returns the JSON schema object
-   * in the format expected by clasp-rules.
+   * Build a rule in the JSON format the relay reads. It only returns the
+   * object: nothing is sent to the router, and the rule does not run until
+   * you put it in the `rules` list of the file given to `--rules`.
    */
   rule(id: string, definition: RuleDefinition): Record<string, unknown> {
     return buildRuleJSON(id, definition)
@@ -402,7 +367,7 @@ export class EasyClient {
 
   // --- Lifecycle ---
 
-  /** Register connect callback. */
+  /** Register a callback for each connection after this one, so for a successful reconnect. */
   onConnect(callback: () => void): void {
     this.client.onConnect(callback)
   }
@@ -417,7 +382,7 @@ export class EasyClient {
     this.client.onError(callback)
   }
 
-  /** Register reconnect callback. */
+  /** Register a callback for each reconnect attempt, before it is known to succeed (see `onConnect`). */
   onReconnect(callback: (attempt: number) => void): void {
     this.client.onReconnect(callback)
   }
@@ -443,7 +408,10 @@ export class EasyClient {
  *
  * const c = await clasp('ws://localhost:7330')
  * const c = await clasp('ws://localhost:7330', { name: 'My App', token: 'cpsk_...' })
+ *
+ * // Refuse to send plaintext: everything goes through encrypted rooms
  * const c = await clasp('ws://localhost:7330', { encrypted: true })
+ * const room = await c.room('/chat/private', { password: 'a long shared secret' })
  * ```
  */
 export default async function clasp(url: string, options: ClaspOptions = {}): Promise<EasyClient> {

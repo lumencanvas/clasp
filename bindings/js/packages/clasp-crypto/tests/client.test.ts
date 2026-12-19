@@ -115,30 +115,6 @@ describe('CryptoClient', () => {
     expect(value.iv).toBeDefined()
   })
 
-  it('set() passes through when no session', async () => {
-    const crypto = new CryptoClient(client, config)
-
-    const setsBefore = client._sets.length
-    await crypto.set('/other/path', 42)
-
-    const newSets = client._sets.slice(setsBefore)
-    expect(newSets.length).toBe(1)
-    expect(newSets[0].value).toBe(42)
-  })
-
-  it('set() passes through when session has no key', async () => {
-    const crypto = new CryptoClient(client, config)
-    crypto.session('/room/1') // create session but don't enable encryption
-    await crypto.session('/room/1').start()
-
-    const setsBefore = client._sets.length
-    await crypto.set('/room/1/fader', 0.5)
-
-    const newSets = client._sets.slice(setsBefore)
-    expect(newSets.length).toBe(1)
-    expect(newSets[0].value).toBe(0.5)
-  })
-
   it('emit() encrypts when session active', async () => {
     const crypto = new CryptoClient(client, config)
     const session = crypto.session('/room/1')
@@ -154,16 +130,6 @@ describe('CryptoClient', () => {
     expect(triggerEmits.length).toBe(1)
     const payload = triggerEmits[0].payload as Record<string, unknown>
     expect(payload._e2e).toBe(1)
-  })
-
-  it('emit() passes through when no session', async () => {
-    const crypto = new CryptoClient(client, config)
-
-    await crypto.emit('/other/path', 'hello')
-
-    const emits = client._emits.filter(e => e.address === '/other/path')
-    expect(emits.length).toBe(1)
-    expect(emits[0].payload).toBe('hello')
   })
 
   it('subscribe() auto-decrypts E2E envelopes', async () => {

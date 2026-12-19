@@ -7,7 +7,7 @@ import type { Value } from '@clasp-to/core'
  *
  * @example
  * ```typescript
- * const room = await c.room('/chat/private')
+ * const room = await c.room('/chat/private', { password: 'a long shared secret' })
  * room.set('/chat/private/messages/1', { text: 'hello' })
  * room.on('/chat/private/messages/**', (msg) => console.log(msg))
  * ```
@@ -16,6 +16,7 @@ export class Room {
   readonly basePath: string
   private crypto: CryptoClient
   private session: E2ESession
+  private _destroyed = false
 
   constructor(basePath: string, crypto: CryptoClient, session: E2ESession) {
     this.basePath = basePath
@@ -58,7 +59,9 @@ export class Room {
 
   /**
    * Subscribe to addresses in the room. Automatically decrypted.
-   * Pattern must be under the room's basePath.
+   * A value written in plaintext by someone outside the room arrives as it
+   * is, and one that cannot be decrypted arrives as its envelope. A pattern
+   * that covers `{basePath}/_e2e/**` also gets the key exchange messages.
    */
   on(pattern: string, callback: (data: unknown, address: string) => void): () => void {
     return this.crypto.subscribe(pattern, callback)
@@ -74,8 +77,14 @@ export class Room {
     this.session.removePeer(peerId)
   }
 
+  /** Whether `destroy()` was called. `c.room()` then joins again. */
+  get destroyed(): boolean {
+    return this._destroyed
+  }
+
   /** Clean up this room's session. */
   destroy(): void {
+    this._destroyed = true
     this.session.destroy()
   }
 

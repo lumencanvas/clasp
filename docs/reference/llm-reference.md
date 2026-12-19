@@ -27,7 +27,7 @@ CLASP (Creative Low-Latency Application Streaming Protocol) shares live state an
 - A SET is also delivered to the sender's own matching subscriptions. Events, streams, gestures and timelines are not sent back to their sender.
 - Gesture ids are integers and the phases are `start`, `move`, `end`, `cancel`.
 - `write` scope does not include reading. Give both `read:` and `write:`.
-- Refused writes are not exceptions. They arrive at `onError` and `getLastError()` (JS), `on_error` (Python), `last_error()` (Rust).
+- Refused writes are not exceptions. Read them from `getLastError()` (JS; also logged, but `onError` is not called), `on_error` (Python), `last_error()` (Rust).
 - Use `clasp-relay`, not `clasp server`, which is a debug listener.
 - Bridges only use addresses under their own prefix. To let one protocol control another, add a rule that copies the value.
 - `clasp.set` is never encrypted. Only a `CryptoClient` encrypts, under a session's base path.
@@ -311,8 +311,8 @@ let client = Clasp::connect_to("ws://localhost:7330").await?;
 client.onConnect(() => {});              // connected, also after a reconnect
 client.onDisconnect((reason) => {});
 client.onReconnect((attempt) => {});     // an attempt starts; it may fail
-client.onError((error) => {});           // includes refused writes
-client.getLastError();                   // { code, message, address? } or null
+client.onError((error) => {});           // connection errors, not refused writes
+client.getLastError();                   // last refusal: { code, message, address? } or null
 client.connected; client.session; client.server; client.time();
 client.close();                          // stops reconnecting too
 ```

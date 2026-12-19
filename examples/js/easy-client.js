@@ -51,17 +51,22 @@ c.bundle([
 
 // --- Rules ------------------------------------------------------------------
 
-c.rule('demo-threshold', {
+// rule() only builds JSON. To run the rules, put them in a file and start the
+// relay with --rules rules.json (a relay with the rules feature).
+
+const threshold = c.rule('demo-threshold', {
   when: '/demo/brightness',
   above: 0.9,
   then: { emit: ['/demo/alert', { msg: 'Too bright!' }] },
   cooldown: '10s',
 })
 
-c.rule('demo-heartbeat', {
+const heartbeat = c.rule('demo-heartbeat', {
   every: '30s',
   then: { emit: ['/demo/heartbeat', { ts: Date.now() }] },
 })
+
+console.log('rules.json:', JSON.stringify({ rules: [threshold, heartbeat] }, null, 2))
 
 // --- Bridges ----------------------------------------------------------------
 

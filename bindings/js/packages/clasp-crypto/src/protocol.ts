@@ -23,6 +23,12 @@ import {
   seal,
 } from './signed'
 
+/** Subscription limits passed through to the client (see SubscribeOptions in @clasp-to/core). */
+export interface SubscribeLimits {
+  maxRate?: number
+  epsilon?: number
+}
+
 /**
  * Minimal interface for the CLASP client operations E2ESession needs.
  * Matches the Clasp class from @clasp-to/core without importing it directly.
@@ -30,7 +36,11 @@ import {
 export interface ClaspLike {
   set(address: string, value: unknown): void
   emit(address: string, payload?: unknown): void
-  subscribe(pattern: string, callback: (data: unknown, address: string) => void): () => void
+  subscribe(
+    pattern: string,
+    callback: (data: unknown, address: string) => void,
+    options?: SubscribeLimits
+  ): () => void
   get connected(): boolean
 }
 
@@ -77,6 +87,11 @@ export class E2ESession {
   /** Whether this session has an active group key. */
   get encrypted(): boolean {
     return this.groupKey !== null
+  }
+
+  /** Whether `destroy()` was called; the session cannot be used again. */
+  get isDestroyed(): boolean {
+    return this.destroyed
   }
 
   /** The base path used for E2E subpaths. */

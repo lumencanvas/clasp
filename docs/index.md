@@ -59,7 +59,7 @@ client.on('/lights/*', (value, address) => console.log(address, value));
 SDK guide -> State management -> Auth tokens. Start with the [JavaScript SDK](sdk/javascript.md), learn [state operations](core/state.md), then configure [auth](auth/README.md).
 
 **Creative / Live Performance**
-Connect your tools, bridge protocols, deploy. Start with [First Connection](getting-started/first-connection.md), set up [Protocol Bridges](protocols/README.md), then [deploy](deployment/relay.md).
+Connect your tools, bridge protocols, deploy. Start with [Two Browser Tabs](getting-started/two-browser-tabs.md) or [First Connection](getting-started/first-connection.md), set up [Protocol Bridges](protocols/README.md), then [deploy](deployment/relay.md).
 
 **IoT / Embedded**
 Lightweight clients, automatic discovery, multi-site federation. Start with the [Embedded SDK](sdk/embedded.md), configure [Discovery](server/discovery.md), then set up [Federation](server/federation.md).

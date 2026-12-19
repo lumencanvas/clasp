@@ -1,11 +1,14 @@
 /**
  * CLASP Locks Example
  *
- * Demonstrates exclusive control using locks:
- * - Acquire/release locks on addresses
- * - Lock timeouts and expiration
- * - Lock contention handling
- * - Hierarchical locks
+ * Demonstrates exclusive control of a param:
+ * - Take and release a lock with set(..., { lock: true }) and { unlock: true }
+ * - What another client sees when it writes to a locked param
+ * - A lock ends when its holder disconnects
+ * - Writing only if nobody else has, with { revision }
+ *
+ * A lock covers one address, not what is under it, and it has no timeout: it
+ * lasts until its holder unlocks it or leaves.
  *
  * Usage:
  *   node locks.js
@@ -15,208 +18,64 @@ import { Clasp } from '@clasp-to/core';
 
 const CLASP_URL = process.env.CLASP_URL || 'ws://localhost:7330';
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A refused write does not throw. The router answers with an ERROR, which the
+// client logs and keeps for getLastError(). Returns null if the write stood.
+async function tryWrite(client, address, value, options) {
+  client.clearError();
+  client.set(address, value, options);
+  await sleep(150);
+  return client.getLastError();
+}
+
+function report(who, what, error) {
+  console.log(`${who}: ${what} -> ${error ? `refused (${error.code} ${error.message})` : 'OK'}`);
+}
+
 async function main() {
   console.log('=== CLASP Locks Example ===\n');
 
-  // Create two clients to demonstrate lock contention
-  const client1 = new Clasp(CLASP_URL);
-  const client2 = new Clasp(CLASP_URL);
+  const operator = await Clasp.builder(CLASP_URL).withName('Operator').connect();
+  const assistant = await Clasp.builder(CLASP_URL).withName('Assistant').connect();
 
-  await client1.connect({ name: 'Client 1 (Operator)' });
-  await client2.connect({ name: 'Client 2 (Assistant)' });
-  console.log('Both clients connected\n');
+  console.log('--- 1. Lock and unlock ---');
+  const spot = '/stage/spotlight';
+  report('Operator', 'set 0.8 and lock', await tryWrite(operator, spot, 0.8, { lock: true }));
+  report('Assistant', 'set 0.5', await tryWrite(assistant, spot, 0.5));
+  report('Operator', 'set 0.9 (the holder can write)', await tryWrite(operator, spot, 0.9));
+  report('Operator', 'set 0.9 and unlock', await tryWrite(operator, spot, 0.9, { unlock: true }));
+  report('Assistant', 'set 0.5', await tryWrite(assistant, spot, 0.5));
+  console.log('Value now:', await operator.get(spot));
 
-  // =====================
-  // 1. Basic Lock/Unlock
-  // =====================
-  console.log('--- 1. Basic Lock/Unlock ---');
+  console.log('\n--- 2. Two clients want the same lock ---');
+  const master = '/mixer/master';
+  report('Operator', 'lock', await tryWrite(operator, master, 0.7, { lock: true }));
+  report('Assistant', 'lock', await tryWrite(assistant, master, 0.1, { lock: true }));
 
-  // Client 1 acquires a lock
-  const lock1 = await client1.lock('/lights/stage/spotlight');
-  console.log(`Client 1 acquired lock: ${lock1.id}`);
-  console.log(`  Address: ${lock1.address}`);
-  console.log(`  Expires: ${new Date(lock1.expiresAt).toISOString()}`);
+  console.log('\n--- 3. The holder leaves ---');
+  operator.close();
+  await sleep(300);
+  report('Assistant', 'lock, after the operator left', await tryWrite(assistant, master, 0.1, { lock: true }));
+  await tryWrite(assistant, master, 0.1, { unlock: true });
 
-  // Client 1 can modify the value
-  await client1.set('/lights/stage/spotlight', 0.8);
-  console.log('Client 1 set spotlight to 0.8');
-
-  // Client 2 tries to modify (should fail)
-  try {
-    await client2.set('/lights/stage/spotlight', 0.5);
-    console.log('Client 2 set spotlight - UNEXPECTED!');
-  } catch (err) {
-    console.log(`Client 2 blocked: ${err.code}`);
-  }
-
-  // Client 1 releases the lock
-  await client1.unlock(lock1.id);
-  console.log('Client 1 released lock');
-
-  // Now client 2 can modify
-  await client2.set('/lights/stage/spotlight', 0.5);
-  console.log('Client 2 set spotlight to 0.5 - OK');
-
-  await new Promise(r => setTimeout(r, 300));
-
-  // =====================
-  // 2. Lock with Timeout
-  // =====================
-  console.log('\n--- 2. Lock with Timeout ---');
-
-  // Acquire lock with 2-second timeout
-  const shortLock = await client1.lock('/mixer/master', { timeout: 2000 });
-  console.log('Client 1 acquired lock with 2s timeout');
-
-  // Client 2 waits for lock (will succeed after timeout)
-  console.log('Client 2 waiting for lock...');
-
-  const waitStart = Date.now();
-  const waitedLock = await client2.lock('/mixer/master', { wait: true, waitTimeout: 5000 });
-  const waitTime = Date.now() - waitStart;
-
-  console.log(`Client 2 acquired lock after ${waitTime}ms wait`);
-  await client2.unlock(waitedLock.id);
-
-  await new Promise(r => setTimeout(r, 300));
-
-  // =====================
-  // 3. Try Lock (Non-Blocking)
-  // =====================
-  console.log('\n--- 3. Try Lock (Non-Blocking) ---');
-
-  // Client 1 holds a lock
-  const holdLock = await client1.lock('/audio/effects/reverb');
-  console.log('Client 1 holds lock on /audio/effects/reverb');
-
-  // Client 2 tries to get lock without waiting
-  const tryResult = await client2.tryLock('/audio/effects/reverb');
-
-  if (tryResult) {
-    console.log('Client 2 got lock - UNEXPECTED!');
-    await client2.unlock(tryResult.id);
-  } else {
-    console.log('Client 2 tryLock returned null (lock busy) - OK');
-  }
-
-  // Try on a different address (should succeed)
-  const freeLock = await client2.tryLock('/audio/effects/delay');
-  if (freeLock) {
-    console.log('Client 2 got lock on /audio/effects/delay - OK');
-    await client2.unlock(freeLock.id);
-  }
-
-  await client1.unlock(holdLock.id);
-
-  await new Promise(r => setTimeout(r, 300));
-
-  // =====================
-  // 4. Hierarchical Locks
-  // =====================
-  console.log('\n--- 4. Hierarchical Locks ---');
-
-  // Lock a parent address - children are also locked
-  const parentLock = await client1.lock('/dmx/universe/1', { recursive: true });
-  console.log('Client 1 locked /dmx/universe/1 (recursive)');
-
-  // Attempts to lock children should fail
-  try {
-    await client2.lock('/dmx/universe/1/channel/1');
-    console.log('Client 2 locked child - UNEXPECTED!');
-  } catch (err) {
-    console.log(`Client 2 blocked from child: ${err.code} - OK`);
-  }
-
-  // Writing to children is also blocked
-  try {
-    await client2.set('/dmx/universe/1/channel/50', 128);
-    console.log('Client 2 wrote to child - UNEXPECTED!');
-  } catch (err) {
-    console.log(`Client 2 blocked from writing child: ${err.code} - OK`);
-  }
-
-  await client1.unlock(parentLock.id);
-  console.log('Parent lock released');
-
-  await new Promise(r => setTimeout(r, 300));
-
-  // =====================
-  // 5. Lock Info
-  // =====================
-  console.log('\n--- 5. Lock Information ---');
-
-  const infoLock = await client1.lock('/video/output/1', { timeout: 30000 });
-
-  // Query lock info
-  const info = await client2.lockInfo('/video/output/1');
-
-  if (info) {
-    console.log('Lock info:');
-    console.log(`  Held by: ${info.holder}`);
-    console.log(`  Session: ${info.session}`);
-    console.log(`  Acquired: ${new Date(info.acquiredAt).toISOString()}`);
-    console.log(`  Expires: ${new Date(info.expiresAt).toISOString()}`);
-    console.log(`  Remaining: ${((info.expiresAt - Date.now()) / 1000).toFixed(1)}s`);
-  }
-
-  await client1.unlock(infoLock.id);
-
-  await new Promise(r => setTimeout(r, 300));
-
-  // =====================
-  // 6. Lock with Auto-Renewal
-  // =====================
-  console.log('\n--- 6. Lock with Auto-Renewal ---');
-
-  // Acquire lock with short timeout but auto-renewal
-  const renewLock = await client1.lock('/critical/resource', {
-    timeout: 1000, // 1 second
-    autoRenew: true // Automatically extend while held
+  console.log('\n--- 4. Write only if nobody else has ---');
+  const scene = '/show/scene';
+  await tryWrite(assistant, scene, 'intro');
+  let revision;
+  const stop = assistant.on(scene, (value, address, meta) => {
+    revision = meta?.revision;
   });
-  console.log('Client 1 acquired lock with 1s timeout + auto-renew');
+  await sleep(150);
+  stop();
+  report('Assistant', `set at revision ${revision}`, await tryWrite(assistant, scene, 'act 1', { revision }));
+  report('Assistant', `set at revision ${revision} again`, await tryWrite(assistant, scene, 'act 2', { revision }));
 
-  // Do some work over 3 seconds (lock auto-renews)
-  for (let i = 0; i < 6; i++) {
-    await new Promise(r => setTimeout(r, 500));
-    console.log(`  Working... (${(i + 1) * 0.5}s elapsed, lock still held)`);
-  }
-
-  // Lock should still be valid
-  const stillValid = await client1.lockInfo('/critical/resource');
-  console.log(`Lock still valid: ${stillValid?.holder === 'Client 1 (Operator)'}`);
-
-  await client1.unlock(renewLock.id);
-  console.log('Lock released');
-
-  await new Promise(r => setTimeout(r, 300));
-
-  // =====================
-  // 7. Force Unlock (Admin)
-  // =====================
-  console.log('\n--- 7. Force Unlock (Admin) ---');
-
-  // Client 1 holds a lock
-  const stuckLock = await client1.lock('/emergency/control');
-  console.log('Client 1 holds lock on /emergency/control');
-
-  // In emergencies, admin can force-unlock
-  // This requires admin:/** scope in production
-  try {
-    await client2.forceUnlock('/emergency/control');
-    console.log('Client 2 force-unlocked (admin action)');
-
-    // Now client 2 can acquire
-    const freedLock = await client2.lock('/emergency/control');
-    console.log('Client 2 acquired the freed lock');
-    await client2.unlock(freedLock.id);
-  } catch (err) {
-    console.log(`Force unlock failed (may need admin scope): ${err.message}`);
-    await client1.unlock(stuckLock.id);
-  }
-
-  await client1.disconnect();
-  await client2.disconnect();
+  assistant.close();
   console.log('\n=== Locks demo complete ===');
 }
 
-main().catch(console.error);
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

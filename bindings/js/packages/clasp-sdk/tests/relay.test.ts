@@ -387,8 +387,8 @@ describe('RelayBuilder', () => {
       expect(k8s).toContain('  - name: ws\n    port: 7330')
     })
 
-    it('includes env vars from config', () => {
-      const k8s = new RelayBuilder().port(7330).verbose().toKubernetes()
+    it('includes RUST_LOG from the log level', () => {
+      const k8s = new RelayBuilder().port(7330).logLevel('debug').toKubernetes()
       expect(k8s).toContain('RUST_LOG')
       expect(k8s).toContain('debug')
     })
@@ -563,7 +563,7 @@ describe('RelayBuilder', () => {
 
     it('TLS args', () => {
       const args = new RelayBuilder().tls('./cert.pem', './key.pem').toArgs()
-      expect(args).toEqual(['--cert', './cert.pem', '--key', './key.pem'])
+      expect(args).toEqual(['--cert', './cert.pem', '--key', './key.pem', '--ws-tls'])
     })
 
     it('skips inline appConfig object (not a file path)', () => {

@@ -47,7 +47,7 @@ export { MemoryKeyStore, IndexedDBKeyStore } from './storage'
 
 // Protocol (Layer 2)
 export { E2ESession } from './protocol'
-export type { ClaspLike } from './protocol'
+export type { ClaspLike, SubscribeLimits } from './protocol'
 
 // Client wrapper
 export { CryptoClient } from './client'
