@@ -7,7 +7,7 @@ import { RELAY_BUILT, spawnRelay } from './relay';
 
 /** A client whose socket is a stub, so messages can be fed in directly. */
 function harness(features: string[], reconnectInterval?: number) {
-  const client = new Clasp('ws://unused', { reconnect: false, reconnectInterval });
+  const client = new Clasp('ws://unused', { reconnect: true, reconnectInterval });
   const sent: Message[] = [];
   const internals = client as unknown as {
     ws: unknown;

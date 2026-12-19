@@ -53,9 +53,9 @@ export async function until(check: () => boolean, ms = 10_000): Promise<boolean>
   return false;
 }
 
-/** Start a relay on a free port with `args`, and wait until it listens. */
-export async function spawnRelay(args: string[] = []): Promise<{ relay: ChildProcess; url: string }> {
-  const port = await freePort();
+/** Start a relay on `onPort` (a free port if omitted) with `args`, and wait until it listens. */
+export async function spawnRelay(args: string[] = [], onPort?: number): Promise<{ relay: ChildProcess; url: string }> {
+  const port = onPort ?? (await freePort());
   const relay = spawn(
     RELAY_BIN,
     ['--host', '127.0.0.1', '--ws-port', String(port), ...args],

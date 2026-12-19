@@ -22,12 +22,10 @@
  *
  * @example Builder Pattern
  * ```typescript
- * const client = Clasp.builder('ws://localhost:7330')
+ * const client = await Clasp.builder('ws://localhost:7330')
  *   .withName('my-app')
  *   .withFeatures(['param', 'event', 'stream'])
- *   .build();
- *
- * await client.connect();
+ *   .connect();
  * ```
  *
  * @module
@@ -207,6 +205,7 @@ export class Clasp {
           const error = new Error(`Connection timeout after ${effectiveTimeout}ms`);
           this.onErrorCallbacks.forEach((cb) => cb(error));
           reject(error);
+          this.scheduleReconnect();
         }
       }, effectiveTimeout);
 
@@ -247,6 +246,8 @@ export class Clasp {
             const error = new Error('WebSocket error');
             this.onErrorCallbacks.forEach((cb) => cb(error));
             reject(error);
+            // Node's WebSocket fires no close event for a refused connection.
+            if (!refusal) this.scheduleReconnect();
           }
         };
 
@@ -268,9 +269,7 @@ export class Clasp {
           }
 
           // Reconnect if enabled and not intentionally closed
-          if (this.options.reconnect && !this.intentionallyClosed) {
-            this.scheduleReconnect();
-          }
+          this.scheduleReconnect();
         };
       } catch (e) {
         resolved = true;
@@ -414,10 +413,13 @@ export class Clasp {
    * Set a persistent parameter value.
    *
    * The value is stored on the server and broadcast to all subscribers.
-   * Uses QoS.Confirm for reliable delivery.
    *
    * @param address - The parameter address (e.g., '/control/volume')
    * @param value - The value to set (number, string, boolean, array, or object)
+   * @param options - `ttl` in seconds (0: never expires) and `absolute`;
+   *   `lock` holds the address so that only this client can write it, until
+   *   `unlock` or it disconnects; `revision` writes only if the param is
+   *   still at that revision. A refused write arrives at `onError`.
    *
    * @example
    * ```typescript
@@ -426,13 +428,20 @@ export class Clasp {
    * clasp.set('/config/enabled', true);
    * ```
    */
-  set(address: string, value: Value, options?: { ttl?: number; absolute?: boolean }): void {
+  set(
+    address: string,
+    value: Value,
+    options?: { ttl?: number; absolute?: boolean; revision?: number; lock?: boolean; unlock?: boolean },
+  ): void {
     const msg: SetMessage = {
       type: 'SET',
       address,
       value,
       ttl: options?.ttl,
       absolute: options?.absolute,
+      revision: options?.revision,
+      lock: options?.lock,
+      unlock: options?.unlock,
     };
     this.send(msg, QoS.Confirm);
   }
@@ -754,9 +763,13 @@ export class Clasp {
   // Private methods
 
   /**
-   * Schedule a reconnection attempt with exponential backoff.
+   * Schedule a reconnection attempt with exponential backoff, if
+   * reconnecting is on and none is scheduled yet (a failed connection can
+   * report both an error and a close).
    */
   private scheduleReconnect(): void {
+    if (this.intentionallyClosed || !this.options.reconnect || this.reconnectTimer) return;
+
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       const error = new Error(`Max reconnect attempts (${this.maxReconnectAttempts}) reached`);
       this.onErrorCallbacks.forEach((cb) => cb(error));
@@ -768,6 +781,7 @@ export class Clasp {
     const delay = Math.min(baseInterval * Math.pow(1.5, this.reconnectAttempts), 30000);
 
     this.reconnectTimer = setTimeout(async () => {
+      this.reconnectTimer = null;
       this.reconnectAttempts++;
       this.onReconnectCallbacks.forEach((cb) => cb(this.reconnectAttempts));
 
@@ -779,7 +793,7 @@ export class Clasp {
         // Their replies were lost with the old connection.
         for (const get of this.pendingGets.requests()) this.send(get);
       } catch (e) {
-        // connect() will trigger onclose which will schedule another reconnect
+        // connect() has scheduled the next attempt, unless the token was refused.
       }
     }, delay);
   }
