@@ -10,7 +10,7 @@ const bridges = [
     from: 'MIDI',
     to: 'CLASP',
     native: 'CC 7, Channel 1, Value 100',
-    clasp: '/midi/launchpad/ch/0/cc/7  →  SET 100',
+    clasp: '/midi/default/ch/0/cc/7  →  SET 100',
     desc: 'CC, notes, pitch bend, program changes, clock and transport. Channels are numbered 0-15 as on the wire; values keep their MIDI range.'
   },
   {
@@ -25,7 +25,7 @@ const bridges = [
     to: 'CLASP',
     native: 'Universe 1, Channel 42, Value 200',
     clasp: '/dmx/1/42  →  SET 200',
-    desc: 'ENTTEC DMX USB Pro and Open DMX USB at /dmx/{universe}/{channel}. Art-Net uses /artnet/{universe}/{channel}.'
+    desc: 'Output only, through ENTTEC DMX USB Pro and Open DMX USB. Art-Net and sACN go both ways, at /artnet/{universe}/{channel} and /sacn/{universe}/{channel}.'
   },
   {
     from: 'MQTT',
@@ -42,14 +42,14 @@ const bridges = [
     <div class="explainer-inner">
       <h2 class="fade-in">Protocol Bridges</h2>
       <p class="subtitle fade-in">
-        Bidirectional translation. Every protocol keeps working as-is. CLASP bridges handle the conversion.
+        Your gear keeps speaking its own protocol. A bridge turns its messages into CLASP addresses, and writes to those addresses go back out.
       </p>
 
       <div class="bridge-list">
         <div v-for="bridge in bridges" :key="bridge.from" class="bridge-row stagger">
           <div class="bridge-labels">
             <span class="bridge-from">{{ bridge.from }}</span>
-            <span class="bridge-arrow">&harr;</span>
+            <span class="bridge-arrow" v-html="bridge.from === 'DMX' ? '&larr;' : '&harr;'"></span>
             <span class="bridge-to">{{ bridge.to }}</span>
           </div>
           <div class="bridge-translation">

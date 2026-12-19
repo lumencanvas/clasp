@@ -4,6 +4,7 @@ import CodeBlock from './CodeBlock.vue'
 import { versus } from '../lib/benchmarks.js'
 
 const activeSection = ref('quickstart')
+const versusColumns = `1.2fr repeat(${versus.headers.length - 1}, 1fr)`
 
 const specSections = ref([
   { id: 'quickstart', title: '0. Quick Start', open: true },
@@ -79,16 +80,16 @@ const handshakeFlow = `Client                           Server
 const helloMsg = `// HELLO - sent by client after WebSocket connects
 {
   "type": "HELLO",
-  "version": 4,
+  "version": 1,
   "name": "My Controller App",
   "features": ["param", "event", "stream"],
-  "token": "cpsk_7kX9mP2nQ4rT6vW8xZ0aB3cD5eF1gH"  // optional CPSK token
+  "token": "cpsk_..."              // only for a relay with auth
 }`
 
 const welcomeMsg = `// WELCOME - server response with session info
 {
   "type": "WELCOME",
-  "version": 4,
+  "version": 1,
   "session": "sess_a1b2c3",      // unique session ID
   "name": "CLASP Router",
   "time": 1704067200000000,      // server time in microseconds
@@ -100,7 +101,7 @@ const addressExamples = `// Addresses are hierarchical paths (like URLs or OSC a
 /lights/kitchen/brightness       // specific light
 /lights/kitchen/color            // another property
 /audio/master/volume             // audio mixer
-/midi/launchpad/ch/0/note        // MIDI note (note number in the value)
+/midi/default/ch/0/note          // MIDI note (note number in the value)
 
 // Wildcards for subscriptions:
 /lights/*/brightness             // * matches one segment
@@ -122,7 +123,7 @@ const signalExamplesEvent = `// EVENT: One-shot triggers that don't persist
 
 clasp.emit('/cue/fire', { cueId: 'intro', fadeTime: 2.0 });
 
-// No state stored - if you miss it, it's gone
+// No state stored. A relay can keep events for replay (--replay-pattern)
 // Good for: triggers, commands, notifications`
 
 const signalExamplesStream = `// STREAM: High-frequency data (30-60+ Hz)
@@ -134,14 +135,14 @@ clasp.stream('/accelerometer/x', 0.342);
 // Supports rate limiting and epsilon filtering:
 clasp.subscribe('/sensors/**', callback, {
   maxRate: 30,    // max 30 updates/sec
-  epsilon: 0.01   // ignore changes smaller than 1%
+  epsilon: 0.01   // skip changes smaller than 0.01
 });`
 
 // Wire format
 const frameCode = `┌──────────────────────────────────────────────────────────────────┐
 │ CLASP Frame Format (4-12 byte header + payload)                  │
 ├──────────────────────────────────────────────────────────────────┤
-│ Byte 0:    Magic byte 0x53 ('S' for Signal)                      │
+│ Byte 0:    Magic byte 0x53 ('S')                                 │
 │ Byte 1:    Flags                                                 │
 │            ┌─────┬─────┬─────┬─────┬─────┬─────┬─────┬─────┐    │
 │            │  7  │  6  │  5  │  4  │  3  │  2  │  1  │  0  │    │
@@ -153,13 +154,15 @@ const frameCode = `┌───────────────────�
 └──────────────────────────────────────────────────────────────────┘
 
 Version bits (0-2):
-  000 = v2 legacy (MessagePack with named keys)
-  001 = compact (positional binary, 54% smaller)
+  000 = MessagePack with named keys (older clients; still accepted)
+  001 = compact positional binary (current)
 
-QoS Values (bits 6-7):
-  00 = Fire    - Best effort, no ACK (streams)
-  01 = Confirm - At-least-once, server sends ACK (params, events)
-  10 = Commit  - Exactly-once, ordered (bundles, timelines)`
+QoS bits (6-7), set by the sender from the signal type:
+  00 = Fire    (streams, gestures)
+  01 = Confirm (params, events)
+  10 = Commit  (bundles, timelines)
+  They label the message. They do not add retries or deduplication;
+  the router acknowledges SET and BUNDLE to clients that want ACKs.`
 
 // Message reference
 const setMsg = `// SET - write a param value
@@ -207,14 +210,18 @@ const bundleMsg = `// BUNDLE - atomic group of messages, optionally scheduled
 const dataTypesCode = `// compact binary value types:
 Type     Code   Encoding            Example Use
 ───────────────────────────────────────────────────────────
-null     0x00   1 byte              No value
-bool     0x01   1 byte (false)      Toggles
-bool     0x02   1 byte (true)       Toggles
-f64      0x07   9 bytes             Most numeric values
-string   0x08   2+N bytes (len+utf8) Labels, names
-bytes    0x09   4+N bytes           Binary data
-array    0x0A   4+N×X bytes         Lists
-map      0x0B   4+N×X bytes         Objects
+null     0x00   none                No value
+bool     0x01   1 byte              Toggles
+i8       0x02   1 byte              Small integers
+i16      0x03   2 bytes             Integers
+i32      0x04   4 bytes             Integers
+i64      0x05   8 bytes             Large integers
+f32      0x06   4 bytes             Compact floats
+f64      0x07   8 bytes             Most numeric values
+string   0x08   u16 length + UTF-8  Labels, names
+bytes    0x09   u16 length + data   Binary data
+array    0x0A   count + values      Lists
+map      0x0B   count + entries     Objects
 
 // In practice, most values are just numbers or simple types:
 clasp.set('/volume', 0.8);                    // f64
@@ -223,7 +230,7 @@ clasp.set('/label', 'Main Mix');              // string
 clasp.set('/color', { r: 255, g: 128, b: 0}); // map`
 
 // Bridges
-const bridgesCode = `Protocol bridges translate between CLASP and legacy protocols.
+const bridgesCode = `Protocol bridges translate between CLASP and other protocols.
 Each bridge is a CLASP client that speaks both languages.
 
 ┌────────────┬───────────────────────────────────────────────────┐
@@ -238,8 +245,8 @@ Each bridge is a CLASP client that speaks both languages.
 │ HTTP       │ PUT /api/{path} sets /http/{path}                 │
 └────────────┴───────────────────────────────────────────────────┘
 
-Example: MIDI CC 7 on the first channel from "launchpad"
-         → /midi/launchpad/ch/0/cc/7 (value 0-127)
+Example: MIDI CC 7 on the first channel
+         → /midi/default/ch/0/cc/7 (value 0-127)
          Channels are numbered 0-15 as on the wire.`
 
 // Timing
@@ -263,120 +270,88 @@ clasp.bundle([...], { at: clasp.time() + 100000 }); // 100ms from now
 // Discovery
 const discoveryCode = `// 1. mDNS (recommended for LAN)
 Service type: _clasp._tcp.local
-TXT record: { version: "3", name: "My App", ws: "7330" }
+Advertised by: clasp-router --announce, or a Rust router you embed.
+The clasp-relay server does not announce itself.
 
-// 2. UDP broadcast fallback (port 7331)
-Client broadcasts: HELLO
-Server responds:   ANNOUNCE with connection info
+// 2. Rendezvous server (across networks)
+clasp-relay --rendezvous-port 7340
+Devices register over HTTP and look each other up by tag.
 
 // 3. Manual / QR code
 For browsers (can't do mDNS/UDP) or WAN connections,
 provide the WebSocket URL directly: wss://example.com:7330`
 
 // Security
-const securityCode = `## Security Modes
+const securityCode = `### 1. Open (default)
+   No auth: anyone who can reach the port can read and write.
+   Use it only on a network you trust.
 
-### 1. OPEN (default for local dev)
-   - No encryption, no auth
-   - Use only on trusted networks
+### 2. Encrypted transport
+   clasp-relay --ws-tls --cert cert.pem --key key.pem   (wss://)
+   Or put a reverse proxy in front. QUIC is always encrypted.
 
-### 2. TRANSPORT ENCRYPTED
-   - WSS (TLS 1.3) via reverse proxy
-   - QUIC with built-in TLS 1.3
-   - Wire-level encryption without application auth
+### 3. Tokens
+   clasp-relay --auth-port 7350 --app-config app.json
+   Users log in, register or join as guests over HTTP and get a
+   token whose scopes come from the app config:
 
-### 3. TOKEN AUTHENTICATED
-   Capability Pre-Shared Keys (CPSK) with scoped permissions:
-
-   # Generate token via CLI
-   clasp token create --scopes "read:/**,write:/lights/**"
-   # Output: cpsk_7kX9mP2nQ4rT6vW8xZ0aB3cD5eF1gH
-
-   # Use in client
-   const client = await Clasp.builder('wss://venue.example.com')
-     .token('cpsk_7kX9mP2nQ4rT6vW8xZ0aB3cD5eF1gH')
+   const client = await new ClaspBuilder('wss://venue.example.com')
+     .withToken(token)
      .connect();
 
-   Scope patterns:
-   - read:/**        - Subscribe to all
-   - write:/lights/* - Control lights namespace
-   - admin:/**       - Full access
+   read:/lights/**    subscribe to and get these addresses
+   write:/lights/**   set and publish to them (does not include read)
+   admin:/**          everything
 
-   Optional: External PASETO/JWT tokens for federated auth
-
-### 4. CAPABILITY TOKENS (advanced)
-   Ed25519 delegatable tokens with scope attenuation.
-   See section 14 for full specification.`
+### 4. Capability tokens
+   Ed25519 tokens you mint offline and can delegate with narrower
+   scopes. See section 14.`
 
 // Federation
-const federationCode = `## Federation
+const federationCode = `Each site runs its own relay and owns a namespace. A hub joins them.
 
-Hub/leaf topology for multi-site state sync.
+  Site A (leaf)          Hub            Site B (leaf)
+  owns /site-a/**  <-->  relay  <-->  owns /site-b/**
 
-### Topology Modes
-  Hub:   Central aggregator, receives from all leaves
-  Leaf:  Owns a namespace, syncs to hub
-  Mesh:  Peer-to-peer (experimental)
+# Hub (relay built with the federation feature)
+clasp-relay
 
-### Namespace Ownership
-  Each site owns a namespace prefix:
-    Site A owns /site-a/**
-    Site B owns /site-b/**
-  Only the owner can write to its namespace.
+# Site A
+clasp-relay \\
+  --federation-hub ws://hub:7330 \\
+  --federation-id site-a \\
+  --federation-namespace "/site-a/**"
 
-### Sync Flow
-  1. Initial: Full snapshot of owned namespace
-  2. Steady-state: Forward SET/PUBLISH to peers
-  3. Loop prevention: Origin tracking per message
-  4. Reconnect: Exponential backoff + re-snapshot
-
-### Configuration
-  {
-    "mode": "leaf",
-    "hub_url": "wss://hub.example.com:7330",
-    "owned_namespaces": ["/venue-a/**"],
-    "auth_token": "cpsk_..."
-  }`
+Clients connect to their local relay and can read and subscribe to
+the other site's addresses.`
 
 // Rules engine
-const rulesCode = `## Rules Engine
+const rulesCode = `// clasp-relay --rules rules.json
+// When the stage goes dark during a live show, bring up the house lights.
+{
+  "rules": [
+    {
+      "id": "house-lights",
+      "trigger": {
+        "type": "on_threshold",
+        "address": "/stage/brightness",
+        "below": 0.1
+      },
+      "conditions": [
+        { "address": "/show/mode", "op": "eq", "value": "live" }
+      ],
+      "actions": [
+        { "type": "set", "address": "/house/lights", "value": 1.0 }
+      ],
+      "cooldown": 5
+    }
+  ]
+}
 
-Server-side reactive automation. Define rules that
-trigger actions when conditions are met.
-
-### Triggers
-  OnChange(pattern)       - Value at pattern changed
-  OnThreshold(pattern, v) - Value crosses threshold
-  OnEvent(pattern)        - Event published to pattern
-  OnInterval(duration)    - Periodic timer
-
-### Conditions
-  Eq, Ne, Gt, Lt, Gte, Lte, And, Or, Not
-
-### Actions
-  Set(address, value)     - Write a param
-  Publish(address, event) - Emit an event
-  SetFromTrigger(addr)    - Copy trigger value
-  Delay(duration, action) - Deferred execution
-
-### Transforms
-  Scale(min, max)    - Linear remap
-  Clamp(min, max)    - Constrain range
-  Threshold(v)       - Boolean gate
-  Invert             - Flip value (1 - x)
-
-### Example
-  // Turn on house lights when stage brightness < 0.1
-  {
-    "trigger": { "OnThreshold": ["/stage/brightness", 0.1, "below"] },
-    "condition": { "Eq": ["/show/mode", "live"] },
-    "action": { "Set": ["/house/lights", 1.0] }
-  }
-
-### Safety
-  - Origin tagging prevents feedback loops
-  - Cooldown period between re-triggers
-  - Max chain depth limit (default: 8)`
+Triggers:    on_change, on_threshold, on_event, on_interval
+Conditions:  eq, ne, gt, gte, lt, lte (all must hold)
+Actions:     set, publish, set_from_trigger, delay
+Transforms:  scale, clamp, threshold, invert`
 
 // Capability tokens
 const capsCode = `## Capability Tokens
@@ -399,15 +374,15 @@ UCAN-inspired Ed25519 delegatable authorization tokens.
 ### Scope Attenuation
   Parent: admin:/**
   Child:  write:/lights/**     (valid, narrower)
-  Child:  admin:/**            (valid, same scope)
-  Child:  write:/audio/**      (invalid, not covered)
+  Parent: write:/lights/**
+  Child:  write:/lights/zone1/**  (valid, narrower)
+  Child:  write:/audio/**         (invalid, not covered)
 
 ### Actions
   - admin: everything read and write allow, plus admin APIs
-  - write: set params, publish signals, get values
+  - write: set params, publish signals
   - read:  subscribe, get values
-  Delegation: admin covers any action; write covers only write
-  (write can get but not subscribe, so it cannot delegate read);
+  Delegation: admin covers any action; write covers only write;
   read covers only read.
 
 ### Delegation Chains
@@ -434,49 +409,20 @@ UCAN-inspired Ed25519 delegatable authorization tokens.
   5. Check expiry: the earliest in the chain wins`
 
 // Journal & persistence
-const journalCode = `## Journal & Persistence
+const journalCode = `By default state lives in memory. Two ways to keep it:
 
-Append-only event log for crash recovery and audit.
+# Snapshots: write all params to a file every 30 seconds
+clasp-relay --persist ./state.json --persist-interval 30
 
-### Operations
-  Append:   Write event to log
-  Query:    Pattern + time-range lookups
-  Snapshot: Point-in-time state capture
-  Compact:  Reclaim storage (keep latest per address)
+# Journal: record every SET and PUBLISH in SQLite
+clasp-relay --journal ./journal.db
 
-### Query API
-  {
-    "type": "JOURNAL_QUERY",
-    "pattern": "/lights/**",
-    "from": 1704067200000000,
-    "to":   1704153600000000,
-    "limit": 100
-  }
+The journal keeps the newest 1,000,000 entries by default
+(--journal-max-entries). On restart the relay restores params from
+the journal's snapshot plus every SET recorded since.
 
-### Snapshots
-  Periodic full-state snapshots for fast recovery.
-  On startup: load latest snapshot, then replay
-  journal entries since snapshot timestamp.
-
-### Compaction
-  Removes superseded entries (older SET values
-  for the same address). Keeps:
-    - Latest value per address
-    - All events (non-compactable)
-    - Snapshot markers
-
-### Backends
-  InMemory:  Ring buffer, fixed capacity, fastest
-  SQLite:    Persistent, queryable, recommended
-
-### Configuration
-  {
-    "backend": "sqlite",
-    "path": "./clasp-journal.db",
-    "snapshot_interval": 300,
-    "compaction_interval": 3600,
-    "max_entries": 1000000
-  }`
+A client reads history with REPLAY (0x24): an address pattern and an
+optional time range.`
 
 // Message catalog
 const messages = [
@@ -500,55 +446,23 @@ const messages = [
 // Signal type definitions
 const signalTypes = [
   { name: 'Param', qos: 'Confirm', persist: 'Yes', desc: 'Stateful values (faders, settings). Changes sync to all subscribers. Revision-tracked.' },
-  { name: 'Event', qos: 'Confirm', persist: 'No', desc: 'One-shot triggers (button press, cue fire). No state stored.' },
+  { name: 'Event', qos: 'Confirm', persist: 'No', desc: 'One-shot triggers (button press, cue fire). Not stored unless the relay keeps a replay log.' },
   { name: 'Stream', qos: 'Fire', persist: 'No', desc: 'High-rate data (30-60+ Hz). Rate-limited. Lossy but fast.' },
   { name: 'Gesture', qos: 'Fire', persist: 'No', desc: 'Phased input (start/move/end). For touch, pen, mouse drag.' },
-  { name: 'Timeline', qos: 'Commit', persist: 'Yes', desc: 'Automation lanes. Time-indexed keyframes for playback.' }
+  { name: 'Timeline', qos: 'Commit', persist: 'No', desc: 'Automation lanes. Time-indexed keyframes for playback.' }
 ]
 
-// Benchmark data: codec and gestures from the clasp-e2e suite; servers from
-// tools/clasp-bench (lib/benchmarks.js)
-const benchmarks = {
-  encoding: [
-    { proto: 'MQTT', rate: '11.4M', winner: true },
-    { proto: 'CLASP', rate: '8M', winner: false },
-    { proto: 'OSC', rate: '4.5M', winner: false }
-  ],
-  decoding: [
-    { proto: 'MQTT', rate: '11.4M', winner: true },
-    { proto: 'CLASP', rate: '11M', winner: false },
-    { proto: 'OSC', rate: '5.7M', winner: false }
-  ],
-  size: [
-    { proto: 'MQTT', bytes: 19, winner: true },
-    { proto: 'OSC', bytes: 24, winner: false },
-    { proto: 'CLASP', bytes: 31, winner: false }
-  ],
-  features: [
-    { feature: 'State synchronization', clasp: true, osc: false, mqtt: false },
-    { feature: 'Late-joiner support', clasp: true, osc: false, mqtt: true },
-    { feature: 'Typed signals (Param/Event/Stream)', clasp: true, osc: false, mqtt: false },
-    { feature: 'QoS levels', clasp: '3', osc: '0', mqtt: '3' },
-    { feature: 'Token security with scopes', clasp: true, osc: false, mqtt: true },
-    { feature: 'Multi-protocol bridging', clasp: true, osc: false, mqtt: false },
-    { feature: 'Clock sync', clasp: true, osc: true, mqtt: false },
-    { feature: 'Wildcard subscriptions', clasp: true, osc: false, mqtt: true }
-  ],
-  // Gesture coalescing (bandwidth reduction)
-  gestures: [
-    { scenario: '120Hz touchscreen', sent: 122, received: 6, reduction: '95.1%' },
-    { scenario: '240Hz pen input', sent: 242, received: 3, reduction: '98.8%' },
-    { scenario: 'Fan-out 1→10 subs', sent: 1220, received: 30, reduction: '97.5%' },
-    { scenario: 'Multitouch (10 fingers)', sent: 620, received: 121, reduction: '80.5%' }
-  ],
-  // Discovery/rendezvous performance
-  discovery: {
-    registrationRate: '5,593 devices/sec',
-    discoveryP95: '1.9ms',
-    concurrentLoad: '2,290 discoveries/sec',
-    scale1000: '2.16ms'
-  }
-}
+// What each protocol does by itself. OSC and MQTT are specifications, and
+// products built on them often add some of these.
+const features = [
+  { feature: 'Current value for late joiners', values: ['Yes', 'No', 'Retained'] },
+  { feature: 'Revisions and locks on shared values', values: ['Yes', 'No', 'No'] },
+  { feature: 'Typed signals (value, event, stream, ...)', values: ['Yes', 'No', 'No'] },
+  { feature: 'Wildcards', values: ['Subscribe', 'Dispatch', 'Subscribe'] },
+  { feature: 'Scheduled messages on a shared clock', values: ['Yes', 'Time tags', 'No'] },
+  { feature: 'Redelivery (QoS 1 and 2)', values: ['No', 'No', 'Yes'] },
+  { feature: 'Runs on very small devices', values: ['Limited', 'Yes', 'Yes'] }
+]
 </script>
 
 <template>
@@ -593,7 +507,7 @@ const benchmarks = {
           <div class="spec-content">
             <p>CLASP is a <b>universal protocol bridge</b> for connected devices. It connects everything: MIDI controllers, OSC apps, DMX lights, Art-Net fixtures, MQTT sensors, and WebSocket interfaces through a single unified address space.</p>
 
-            <p style="margin-top: 1rem;">Under the hood, it's a <b>pub/sub protocol</b> (like MQTT) optimized for real-time media. But the killer feature is that it <b>bridges all your existing gear</b>: your TouchOSC tablet can control your DMX lights while your MIDI controller adjusts your VJ software, all through CLASP.</p>
+            <p style="margin-top: 1rem;">Under the hood, it's a <b>pub/sub protocol</b> (like MQTT) optimized for real-time media. What sets it apart is that it <b>bridges the gear you already have</b>: with a rule that maps one address to another, your TouchOSC tablet can control your DMX lights while your MIDI controller adjusts your VJ software.</p>
 
             <p style="margin-top: 1rem;"><b>Core concepts:</b></p>
             <ul>
@@ -607,7 +521,7 @@ const benchmarks = {
             <ul>
               <li><b>vs OSC:</b> CLASP has state. Late-joining clients get current values, not just future changes.</li>
               <li><b>vs MIDI:</b> CLASP has meaningful addresses (not channel/CC numbers) and works over networks.</li>
-              <li><b>vs MQTT:</b> CLASP has typed signals (param vs event), built-in clock sync, and sub-ms latency.</li>
+              <li><b>vs MQTT:</b> CLASP has typed signals, conflict handling for shared values, clock sync for scheduled changes, and bridges to stage protocols. MQTT is the better choice for very large fleets of tiny, mostly idle devices.</li>
             </ul>
 
             <p style="margin-top: 1rem;">You don't have to choose. CLASP bridges them all. Keep using your existing gear and software.</p>
@@ -655,8 +569,8 @@ const benchmarks = {
             <p style="margin-top: 1rem;"><b>Wildcard rules:</b></p>
             <ul>
               <li><code>*</code> matches exactly one path segment (like <code>[^/]+</code> regex)</li>
-              <li><code>**</code> matches zero or more segments (like <code>.*</code> regex)</li>
-              <li>Wildcards work in SUBSCRIBE patterns only, not in SET/PUBLISH addresses</li>
+              <li><code>**</code> at the end matches one or more segments, so <code>/lights/**</code> does not match <code>/lights</code> itself. In the middle it matches zero or more</li>
+              <li>Wildcards work in subscriptions and token scopes, not in SET/PUBLISH addresses</li>
             </ul>
 
             <p style="margin-top: 1rem;"><b>Examples:</b></p>
@@ -756,8 +670,7 @@ const benchmarks = {
             <ul>
               <li>Minimum frame size: 4 bytes (header) + 1 byte (payload) = 5 bytes</li>
               <li>Maximum payload: 65535 bytes (larger data should be chunked)</li>
-              <li>Timestamps are optional but recommended for bundles and streams</li>
-              <li>Compression (if enabled) uses LZ4 or zstd</li>
+              <li>The compressed and encrypted flag bits are reserved; no client or router sets them today</li>
             </ul>
           </div>
         </section>
@@ -770,7 +683,7 @@ const benchmarks = {
         >
           <h3 @click="toggleSection(specSections[7])">7. Data Types</h3>
           <div class="spec-content">
-            <p>Values use compact binary encoding (54% smaller than MessagePack). Most of the time you'll just use numbers, strings, and objects:</p>
+            <p>Values use compact binary encoding (smaller than MessagePack with named keys). Most of the time you'll just use numbers, strings, and objects:</p>
             <CodeBlock :code="dataTypesCode" language="plaintext" />
           </div>
         </section>
@@ -787,11 +700,12 @@ const benchmarks = {
 
             <p style="margin-top: 1rem;"><b>Implemented bridges:</b></p>
             <ul>
-              <li><b>OSC:</b> Bidirectional, bundle support, timestamp preservation</li>
+              <li><b>OSC:</b> both directions, bundles</li>
               <li><b>MIDI:</b> CC, notes, program change, pitchbend (via midir)</li>
               <li><b>Art-Net:</b> Multiple universes, polling, delta detection</li>
-              <li><b>DMX:</b> ENTTEC Pro/Open, FTDI adapters</li>
-              <li><b>MQTT:</b> v3.1.1 and v5, TLS support</li>
+              <li><b>DMX:</b> output through ENTTEC Pro and Open DMX USB adapters</li>
+              <li><b>sACN:</b> send and receive, multiple universes</li>
+              <li><b>MQTT:</b> 3.1.1, TLS support</li>
               <li><b>WebSocket:</b> Generic JSON bridge</li>
               <li><b>HTTP:</b> REST API for request/response patterns</li>
             </ul>
@@ -815,7 +729,7 @@ const benchmarks = {
               <li>Stream data (for interpolation/buffering)</li>
               <li>Gesture events (for latency compensation)</li>
             </ul>
-            <p>Target sync accuracy: ±1ms on LAN, ±5ms on WiFi</p>
+            <p>Target accuracy: about 1 ms on a wired LAN, 5 ms on WiFi. It depends on how symmetric the network delay is.</p>
           </div>
         </section>
 
@@ -827,7 +741,7 @@ const benchmarks = {
         >
           <h3 @click="toggleSection(specSections[10])">10. Discovery</h3>
           <div class="spec-content">
-            <p>Three ways to find CLASP routers:</p>
+            <p>Three ways to find a CLASP router:</p>
             <CodeBlock :code="discoveryCode" language="plaintext" />
 
             <p style="margin-top: 1rem;"><b>Browser limitations:</b> Browsers can't do mDNS or UDP. Use manual URL entry, QR codes, or a companion app that discovers and shares the URL.</p>
@@ -846,9 +760,9 @@ const benchmarks = {
 
             <p style="margin-top: 1rem;"><b>Recommendations:</b></p>
             <ul>
-              <li>Local dev: Open mode is fine</li>
-              <li>Production LAN: Use WSS (encrypted)</li>
-              <li>Public internet: Use WSS + CPSK tokens</li>
+              <li>On your own machine: open mode is fine</li>
+              <li>On a shared network: turn on auth</li>
+              <li>On the internet: <code>wss://</code>, auth, and an app config that limits what each user can touch. Follow the <a href="https://docs.clasp.to/deployment/production-checklist">production checklist</a></li>
             </ul>
           </div>
         </section>
@@ -866,10 +780,9 @@ const benchmarks = {
 
             <p style="margin-top: 1rem;"><b>Key properties:</b></p>
             <ul>
-              <li>Namespace ownership prevents write conflicts between sites</li>
-              <li>Initial sync via full snapshots, steady-state via message forwarding</li>
-              <li>Loop prevention through origin tracking on every message</li>
-              <li>Automatic reconnect with exponential backoff</li>
+              <li>Each site keeps working on its own if the link to the hub drops, and catches up when it returns</li>
+              <li>Namespace ownership keeps two sites from writing the same addresses</li>
+              <li>Details and authentication: <a href="https://docs.clasp.to/server/federation">Federation</a></li>
             </ul>
           </div>
         </section>
@@ -889,8 +802,7 @@ const benchmarks = {
             <ul>
               <li>Origin tagging prevents feedback loops between rules</li>
               <li>Configurable cooldown between re-triggers</li>
-              <li>Max chain depth limit prevents runaway cascades</li>
-              <li>Transform pipeline for value remapping before actions</li>
+              <li>Full format: <a href="https://docs.clasp.to/reference/rules-schema">Rules schema</a></li>
             </ul>
           </div>
         </section>
@@ -924,16 +836,10 @@ const benchmarks = {
         >
           <h3 @click="toggleSection(specSections[15])">15. Journal & Persistence</h3>
           <div class="spec-content">
-            <p>Append-only event log for crash recovery, audit trails, and state replay:</p>
+            <p>Keep state across restarts and read back recent history:</p>
             <CodeBlock :code="journalCode" language="plaintext" />
 
-            <p style="margin-top: 1rem;"><b>Recovery flow:</b></p>
-            <ul>
-              <li>Load latest snapshot for fast startup</li>
-              <li>Replay journal entries since snapshot timestamp</li>
-              <li>Periodic compaction reclaims storage from superseded values</li>
-              <li>Pattern and time-range queries for audit and debugging</li>
-            </ul>
+            <p style="margin-top: 1rem;">More in <a href="https://docs.clasp.to/server/persistence">Persistence</a>.</p>
           </div>
         </section>
 
@@ -945,7 +851,7 @@ const benchmarks = {
         >
           <h3 @click="toggleSection(specSections[16])">16. Benchmarks</h3>
           <div class="spec-content">
-            <p class="bench-intro"><b>Why CLASP when MQTT and OSC are faster?</b> Because raw serialization speed isn't everything. CLASP trades some encoding speed for features that matter in real-time applications:</p>
+            <p class="bench-intro">What CLASP does that the protocols it bridges do not, and the other way round:</p>
 
             <div class="feature-table">
               <div class="feature-row header">
@@ -954,113 +860,30 @@ const benchmarks = {
                 <span>OSC</span>
                 <span>MQTT</span>
               </div>
-              <div class="feature-row" v-for="f in benchmarks.features" :key="f.feature">
+              <div class="feature-row" v-for="f in features" :key="f.feature">
                 <span>{{ f.feature }}</span>
-                <span :class="{ yes: f.clasp === true || f.clasp === '3' }">{{ f.clasp === true ? 'Yes' : f.clasp === false ? 'No' : f.clasp }}</span>
-                <span :class="{ yes: f.osc === true }">{{ f.osc === true ? 'Yes' : f.osc === false ? 'No' : f.osc }}</span>
-                <span :class="{ yes: f.mqtt === true || f.mqtt === '3' }">{{ f.mqtt === true ? 'Yes' : f.mqtt === false ? 'No' : f.mqtt }}</span>
+                <span v-for="(v, i) in f.values" :key="i" :class="{ yes: v === 'Yes' }">{{ v }}</span>
               </div>
             </div>
 
-            <p style="margin-top: 1.5rem;"><b>Raw Performance (serialization only, no network):</b></p>
-
-            <div class="bench-grid">
-              <div class="bench-card">
-                <div class="bench-title">Encoding Speed</div>
-                <div class="bench-rows">
-                  <div v-for="b in benchmarks.encoding" :key="b.proto" class="bench-row" :class="{ winner: b.winner }">
-                    <span class="proto">{{ b.proto }}</span>
-                    <span class="rate">{{ b.rate }} msg/s</span>
-                  </div>
-                </div>
-              </div>
-              <div class="bench-card">
-                <div class="bench-title">Decoding Speed</div>
-                <div class="bench-rows">
-                  <div v-for="b in benchmarks.decoding" :key="b.proto" class="bench-row" :class="{ winner: b.winner }">
-                    <span class="proto">{{ b.proto }}</span>
-                    <span class="rate">{{ b.rate }} msg/s</span>
-                  </div>
-                </div>
-              </div>
-              <div class="bench-card">
-                <div class="bench-title">Message Size</div>
-                <div class="bench-rows">
-                  <div v-for="b in benchmarks.size" :key="b.proto" class="bench-row" :class="{ winner: b.winner }">
-                    <span class="proto">{{ b.proto }}</span>
-                    <span class="rate">{{ b.bytes }} bytes</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <p style="margin-top: 1.5rem;"><b>Against other servers (one 2 vCPU droplet, same load, delivered and p99):</b></p>
+            <p style="margin-top: 1.5rem;"><b>Against other servers</b> (one 2 vCPU droplet, the same load, share delivered and p99 latency):</p>
 
             <div class="feature-table">
-              <div class="feature-row header">
+              <div class="feature-row header" :style="{ gridTemplateColumns: versusColumns }">
                 <span v-for="h in versus.headers" :key="h">{{ h }}</span>
               </div>
-              <div class="feature-row" v-for="r in versus.rows" :key="r.server">
+              <div class="feature-row" v-for="r in versus.rows" :key="r.server" :style="{ gridTemplateColumns: versusColumns }">
                 <span>{{ r.server }}</span>
                 <span v-for="(v, i) in r.values" :key="i" :class="{ yes: r.best }">{{ v }}</span>
               </div>
             </div>
 
-            <p style="margin-top: 1.5rem;"><b>Gesture Coalescing (bandwidth reduction):</b></p>
-
-            <div class="feature-table">
-              <div class="feature-row header">
-                <span>Scenario</span>
-                <span>Sent</span>
-                <span>Received</span>
-                <span>Reduction</span>
-              </div>
-              <div class="feature-row" v-for="g in benchmarks.gestures" :key="g.scenario">
-                <span>{{ g.scenario }}</span>
-                <span>{{ g.sent }}</span>
-                <span>{{ g.received }}</span>
-                <span class="yes">{{ g.reduction }}</span>
-              </div>
-            </div>
-
-            <p style="margin-top: 1.5rem;"><b>Discovery Performance:</b></p>
-
-            <div class="bench-grid">
-              <div class="bench-card">
-                <div class="bench-title">Registration</div>
-                <div class="bench-rows">
-                  <div class="bench-row winner">
-                    <span class="proto">Throughput</span>
-                    <span class="rate">{{ benchmarks.discovery.registrationRate }}</span>
-                  </div>
-                </div>
-              </div>
-              <div class="bench-card">
-                <div class="bench-title">Discovery Latency</div>
-                <div class="bench-rows">
-                  <div class="bench-row winner">
-                    <span class="proto">p95</span>
-                    <span class="rate">{{ benchmarks.discovery.discoveryP95 }}</span>
-                  </div>
-                </div>
-              </div>
-              <div class="bench-card">
-                <div class="bench-title">1000 Devices</div>
-                <div class="bench-rows">
-                  <div class="bench-row winner">
-                    <span class="proto">Discovery time</span>
-                    <span class="rate">{{ benchmarks.discovery.scale1000 }}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
             <p class="bench-note">
-              <b>Bottom line:</b> one relay on a $6 droplet holds 25,000 clients and delivers 49,000 room messages a second at p99 38 ms; at 245,000 deliveries a second on 2 vCPUs it was the only server tested to deliver everything. Gesture coalescing cuts 80 to 98% of high-rate input. <a :href="versus.link" target="_blank" rel="noopener">Results</a>
+              CLASP delivered everything in the fan-out and room tests, and 99.95% in fan-in, where Mosquitto and Centrifugo lost nothing. Mosquitto needs a fourteenth of the memory per idle client. On a $6 droplet one relay holds 25,000 idle clients and delivers 49,000 room messages a second at p99 38 ms. <a :href="versus.link" target="_blank" rel="noopener">Results and method</a>
             </p>
 
             <p class="bench-run">
-              Run them yourself: <code>tools/clasp-bench/rig/stage-v2.sh</code> on droplets, or <code>cargo run --release -p clasp-e2e --bin latency_benchmarks</code> on one machine
+              Run them yourself: <code>tools/clasp-bench/rig/stage-v2.sh</code>
             </p>
           </div>
         </section>

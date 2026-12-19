@@ -13,12 +13,14 @@ const VIRTUAL_CONTENT = 'virtual:docs-content'
 const RESOLVED_MANIFEST = '\0' + VIRTUAL_MANIFEST
 const RESOLVED_CONTENT = '\0' + VIRTUAL_CONTENT
 
+// The same ids GitHub gives headings, so an anchor works in both places:
+// punctuation goes, each space becomes a hyphen.
 function slugify(text) {
   return text
+    .trim()
     .toLowerCase()
     .replace(/[^\w\s-]/g, '')
-    .replace(/\s+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/\s/g, '-')
 }
 
 function walkDir(dir, base = '') {
@@ -100,7 +102,7 @@ function createMarkdownRenderer() {
     const hrefIdx = tokens[idx].attrIndex('href')
     if (hrefIdx >= 0) {
       let href = tokens[idx].attrs[hrefIdx][1]
-      if (!href.startsWith('http') && !href.startsWith('#') && !href.startsWith('mailto:')) {
+      if (!/^(https?:|mailto:|#)/.test(href)) {
         const [linkPath, anchor] = href.split('#')
         if (linkPath.endsWith('.md') || (linkPath.includes('/') && !linkPath.startsWith('/'))) {
           let resolved = linkPath.replace(/\.md$/, '').replace(/\/README$/, '')

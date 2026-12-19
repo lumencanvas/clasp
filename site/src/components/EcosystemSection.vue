@@ -29,7 +29,7 @@ const apps = [
     name: 'CLASP Chat',
     logo: null,
     url: 'https://clasp.chat',
-    desc: 'End-to-end encrypted chat with rooms, DMs, friend system, video calling, and namespace-based organization. Built entirely on CLASP — no dedicated chat server, just a generic relay.',
+    desc: 'End-to-end encrypted chat with rooms, DMs, friend system, video calling, and namespace-based organization. Built entirely on CLASP: no chat server, just a generic relay.',
     icon: 'chat'
   },
   {
@@ -48,7 +48,7 @@ const apps = [
     <div class="explainer-inner">
       <h2 class="fade-in">Built With CLASP</h2>
       <p class="subtitle fade-in">
-        Real projects using CLASP in production.
+        Projects that use CLASP today.
       </p>
 
       <div class="app-grid">

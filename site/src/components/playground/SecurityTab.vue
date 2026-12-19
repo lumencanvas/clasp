@@ -393,7 +393,7 @@ input:disabled {
   opacity: 0.5;
 }
 
-/* Token Builder — Mobile-first: single column */
+/* Token Builder. Mobile-first: single column */
 .token-builder {
   display: flex;
   flex-direction: column;

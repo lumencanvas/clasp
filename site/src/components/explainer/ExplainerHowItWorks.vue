@@ -19,12 +19,12 @@ const steps = [
   {
     num: '03',
     title: 'Messages Translate',
-    desc: 'A MIDI CC becomes /midi/launchpad/ch/0/cc/74. An OSC message maps to /osc/fader1. Every protocol gets a clean address in CLASP\'s unified namespace.'
+    desc: 'A MIDI CC becomes /midi/default/ch/0/cc/74. The OSC message /fader1 becomes /osc/fader1. Each protocol has its own prefix, and rules connect one to another.'
   },
   {
     num: '04',
     title: 'Use Wildcards',
-    desc: 'Subscribe to /lights/*/brightness to hear all lights. Use /sensors/** for everything under sensors. Pattern matching makes routing flexible without configuration.'
+    desc: 'Subscribe to /lights/*/brightness to hear all lights. Use /sensors/** for everything under sensors. New devices show up in your subscriptions without any setup.'
   }
 ]
 </script>

@@ -226,7 +226,7 @@ async fn main() -> anyhow::Result<()> {
         .connect()
         .await?;
 
-    // Same CLASP API — subscribe, set, emit
+    // Same CLASP API: subscribe, set, emit
     let _unsub = client.subscribe("/lights/**", |value, addr| {
         println!("{} = {:?}", addr, value);
     }).await?;
@@ -262,7 +262,7 @@ async fn main() -> anyhow::Result<()> {
         .connect()
         .await?;
 
-    // Same CLASP API — subscribe, set, emit
+    // Same CLASP API: subscribe, set, emit
     let _unsub = client.subscribe("/lights/**", |value, addr| {
         println!("{} = {:?}", addr, value);
     }).await?;
@@ -297,7 +297,7 @@ async fn main() -> anyhow::Result<()> {
         .connect()
         .await?;
 
-    // Fire-and-forget — ideal for high-rate sensor streams
+    // Fire-and-forget, ideal for high-rate sensor streams
     let _unsub = client.subscribe("/sensors/**", |value, addr| {
         println!("{} = {:?}", addr, value);
     }).await?;

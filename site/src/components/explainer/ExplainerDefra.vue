@@ -20,17 +20,17 @@ const crates = [
     <div class="explainer-inner">
       <h2 class="fade-in">Persistent Distributed State</h2>
       <p class="subtitle fade-in">
-        CLASP moves data at microsecond speed but forgets everything on restart.
-        DefraDB remembers everything and syncs between devices automatically.
-        Six crates plug them together.
+        A relay keeps state in memory unless you tell it otherwise.
+        With DefraDB behind it, state survives restarts and syncs between sites.
+        Optional, through six crates.
       </p>
 
       <div class="arch-diagram fade-in">
         <div class="arch-layer">
           <div class="arch-box hot">
             <div class="arch-title">Memory Cache</div>
-            <div class="arch-stat">&lt;100us</div>
-            <div class="arch-desc">DashMap hot path. All reads and writes hit memory first. Zero latency penalty.</div>
+            <div class="arch-stat">In memory</div>
+            <div class="arch-desc">Reads and writes use memory; DefraDB is updated in the background.</div>
           </div>
           <div class="arch-arrow">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>

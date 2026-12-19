@@ -10,52 +10,10 @@ const activeTab = ref('servers')
 
 const tabs = [
   { id: 'servers', label: 'On a $6 Server' },
-  { id: 'versus', label: 'Versus Others' },
-  { id: 'latency', label: 'Latency' },
-  { id: 'throughput', label: 'Throughput' },
-  { id: 'bandwidth', label: 'Bandwidth' },
-  { id: 'compare', label: 'Comparison' }
+  { id: 'versus', label: 'Versus Others' }
 ]
 
-const latencyStats = [
-  { label: 'SET', p50: '35µs', p99: '125µs', detail: 'Single param write round-trip' },
-  { label: 'Single-hop', p50: '48µs', p99: '198µs', detail: 'Client → Router → Client' },
-  { label: 'Fanout-10', p50: '0.4ms', p99: '1.2ms', detail: 'One write, 10 subscribers notified' },
-  { label: 'Fanout-100', p50: '3.6ms', p99: '7.2ms', detail: 'One write, 100 subscribers notified' },
-  { label: 'Wildcard', p50: '58µs', p99: '245µs', detail: 'Pattern-matched subscription delivery' },
-  { label: 'Discovery', p50: '1.9ms', p99: '—', detail: 'Device discovery (p95)' }
-]
-
-const throughputStats = [
-  { label: 'Encode', clasp: '8M msg/s', osc: '4.5M msg/s', mqtt: '11.4M msg/s' },
-  { label: 'Decode', clasp: '11M msg/s', osc: '5.7M msg/s', mqtt: '11.4M msg/s' },
-  { label: 'Discovery reg.', clasp: '5,593 dev/s', osc: '—', mqtt: '—' },
-  { label: 'Concurrent disc.', clasp: '2,290 disc/s', osc: '—', mqtt: '—' }
-]
-
-const bandwidthStats = [
-  { scenario: '120Hz touchscreen', sent: 122, received: 6, reduction: '95.1%' },
-  { scenario: '240Hz pen input', sent: 242, received: 3, reduction: '98.8%' },
-  { scenario: 'Fan-out 1→10 subs', sent: 1220, received: 30, reduction: '97.5%' },
-  { scenario: 'Multitouch (10 fingers)', sent: 620, received: 121, reduction: '80.5%' }
-]
-
-const comparison = {
-  headers: ['Feature', 'CLASP', 'OSC', 'MQTT'],
-  rows: [
-    { feature: 'Message size (SET float)', values: ['31 bytes', '24 bytes', '19 bytes'] },
-    { feature: 'Encode speed', values: ['8M msg/s', '4.5M msg/s', '11.4M msg/s'] },
-    { feature: 'Decode speed', values: ['11M msg/s', '5.7M msg/s', '11.4M msg/s'] },
-    { feature: 'State synchronization', values: ['Yes', 'No', 'No'] },
-    { feature: 'Late-joiner support', values: ['Yes', 'No', 'Yes'] },
-    { feature: 'Typed signals', values: ['5 types', 'No', 'No'] },
-    { feature: 'QoS levels', values: ['3', '0', '3'] },
-    { feature: 'Token auth + scopes', values: ['Yes', 'No', 'Yes'] },
-    { feature: 'Multi-protocol bridging', values: ['Yes', 'No', 'No'] },
-    { feature: 'Clock sync', values: ['Yes', 'Yes', 'No'] },
-    { feature: 'Wildcard subscriptions', values: ['Yes', 'No', 'Yes'] },
-  ]
-}
+const versusColumns = `1.2fr repeat(${versus.headers.length - 1}, 1fr)`
 </script>
 
 <template>
@@ -63,7 +21,7 @@ const comparison = {
     <div class="explainer-inner">
       <h2 class="fade-in">Performance</h2>
       <p class="subtitle fade-in">
-        Measured on DigitalOcean droplets with the bench rig in the repository, and on one machine with the clasp-e2e suite. Every number is from a run you can repeat, not an estimate.
+        Measured on DigitalOcean droplets with CLASP 5.0. The rig, the method and the raw results are in the repository.
       </p>
 
       <div class="perf-tabs fade-in">
@@ -91,94 +49,20 @@ const comparison = {
 
       <!-- Versus tab -->
       <div v-show="activeTab === 'versus'" class="tab-content">
-        <p class="tab-intro">The same load against each server on one 2 vCPU, 4 GB droplet, each with its defaults. Share of messages delivered and p99 latency. CLASP was the only one to deliver everything; Mosquitto needs far less memory per client.</p>
+        <p class="tab-intro">The same load against each server on one 2 vCPU, 4 GB droplet, each with its defaults. Share of messages delivered and p99 latency. CLASP was the only one to deliver everything in fan-out and rooms. In fan-in it lost 0.05%, where Centrifugo and Mosquitto lost nothing, and Mosquitto needs far less memory per client.</p>
         <div class="compare-table">
-          <div class="table-header four-col">
+          <div class="table-header" :style="{ gridTemplateColumns: versusColumns }">
             <div v-for="h in versus.headers" :key="h" class="th">{{ h }}</div>
           </div>
-          <div v-for="row in versus.rows" :key="row.server" class="table-row four-col stagger">
+          <div v-for="row in versus.rows" :key="row.server" class="table-row stagger" :style="{ gridTemplateColumns: versusColumns }">
             <div class="td label-cell">{{ row.server }}</div>
             <div v-for="(val, i) in row.values" :key="i" class="td mono-cell" :class="{ accent: row.best }">{{ val }}</div>
           </div>
         </div>
       </div>
 
-      <!-- Latency tab -->
-      <div v-show="activeTab === 'latency'" class="tab-content">
-        <div class="stat-grid">
-          <div v-for="stat in latencyStats" :key="stat.label" class="stat-card stagger">
-            <div class="stat-value">{{ stat.p50 }}</div>
-            <div class="stat-label">{{ stat.label }}</div>
-            <div class="stat-detail">{{ stat.detail }}</div>
-            <div class="stat-meta">
-              <span class="stat-percentile">p50</span>
-              <span v-if="stat.p99 !== '—'" class="stat-p99">p99: {{ stat.p99 }}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Throughput tab -->
-      <div v-show="activeTab === 'throughput'" class="tab-content">
-        <div class="throughput-table">
-          <div class="table-header">
-            <div class="th">Operation</div>
-            <div class="th">CLASP</div>
-            <div class="th">OSC</div>
-            <div class="th">MQTT</div>
-          </div>
-          <div v-for="row in throughputStats" :key="row.label" class="table-row stagger">
-            <div class="td label-cell">{{ row.label }}</div>
-            <div class="td mono-cell">{{ row.clasp }}</div>
-            <div class="td mono-cell">{{ row.osc }}</div>
-            <div class="td mono-cell">{{ row.mqtt }}</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Bandwidth tab -->
-      <div v-show="activeTab === 'bandwidth'" class="tab-content">
-        <p class="tab-intro">Gesture coalescing reduces redundant high-frequency input data before it hits the network.</p>
-        <div class="throughput-table">
-          <div class="table-header">
-            <div class="th">Scenario</div>
-            <div class="th">Sent</div>
-            <div class="th">Received</div>
-            <div class="th">Reduction</div>
-          </div>
-          <div v-for="row in bandwidthStats" :key="row.scenario" class="table-row stagger">
-            <div class="td label-cell">{{ row.scenario }}</div>
-            <div class="td mono-cell">{{ row.sent }}</div>
-            <div class="td mono-cell">{{ row.received }}</div>
-            <div class="td mono-cell accent">{{ row.reduction }}</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Comparison tab -->
-      <div v-show="activeTab === 'compare'" class="tab-content">
-        <p class="tab-intro">Feature and performance comparison across protocols. Each has different trade-offs.</p>
-        <div class="compare-table">
-          <div class="table-header four-col">
-            <div v-for="h in comparison.headers" :key="h" class="th">{{ h }}</div>
-          </div>
-          <div v-for="row in comparison.rows" :key="row.feature" class="table-row four-col stagger">
-            <div class="td label-cell">{{ row.feature }}</div>
-            <div
-              v-for="(val, i) in row.values"
-              :key="i"
-              class="td mono-cell"
-              :class="{ 'val-yes': val === 'Yes', 'val-no': val === 'No' }"
-            >
-              {{ val }}
-            </div>
-          </div>
-        </div>
-      </div>
-
       <p class="caveat fade-in">
-        Servers: DigitalOcean droplets, <a :href="resultsLink" target="_blank" rel="noopener">results and method</a>. Latency, throughput and bandwidth tabs: localhost, M-series Mac, n=10,000 samples; real networks add to them.<br>
-        <code class="bench-cmd">cargo run --release -p clasp-e2e --bin latency_benchmarks</code>
+        <a :href="resultsLink" target="_blank" rel="noopener">Results and method</a>
       </p>
     </div>
   </section>
@@ -293,30 +177,7 @@ h2 {
   line-height: 1.3;
 }
 
-.stat-meta {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 0.6rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid rgba(255,255,255,0.06);
-}
-
-.stat-percentile {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.6rem;
-  opacity: 0.35;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
-
-.stat-p99 {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.6rem;
-  opacity: 0.35;
-}
-
 /* Tables (shared) */
-.throughput-table,
 .compare-table {
   width: 100%;
   border: 1px solid rgba(255,255,255,0.12);
@@ -327,10 +188,6 @@ h2 {
   grid-template-columns: 1.4fr 1fr 1fr 1fr;
   background: rgba(255,255,255,0.06);
   border-bottom: 1px solid rgba(255,255,255,0.12);
-}
-
-.table-header.four-col {
-  grid-template-columns: 1.8fr 1fr 1fr 1fr;
 }
 
 .th {
@@ -347,10 +204,6 @@ h2 {
   grid-template-columns: 1.4fr 1fr 1fr 1fr;
   border-bottom: 1px solid rgba(255,255,255,0.06);
   transition: background 0.1s ease;
-}
-
-.table-row.four-col {
-  grid-template-columns: 1.8fr 1fr 1fr 1fr;
 }
 
 .table-row:last-child {
@@ -385,33 +238,18 @@ h2 {
   font-weight: 700;
 }
 
-.val-yes {
-  color: #22c55e;
-  opacity: 1;
-}
-
-.val-no {
-  opacity: 0.3;
-}
-
 /* Caveat */
+.caveat a {
+  color: inherit;
+}
+
 .caveat {
   text-align: center;
   font-size: 0.8rem;
-  opacity: 0.4;
+  opacity: 0.75;
   margin-top: 2rem;
   font-style: italic;
   line-height: 1.6;
-}
-
-.bench-cmd {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.7rem;
-  background: rgba(255,255,255,0.06);
-  padding: 0.15rem 0.5rem;
-  margin-top: 0.3rem;
-  display: inline-block;
-  opacity: 0.7;
 }
 
 /* Mobile */
@@ -432,11 +270,6 @@ h2 {
   .table-header,
   .table-row {
     grid-template-columns: 1.2fr 1fr 1fr 1fr;
-  }
-
-  .table-header.four-col,
-  .table-row.four-col {
-    grid-template-columns: 1.4fr 1fr 1fr 1fr;
   }
 
   .th {
@@ -470,10 +303,6 @@ h2 {
 
   .table-header,
   .table-row,
-  .table-header.four-col,
-  .table-row.four-col {
-    grid-template-columns: 1.2fr 0.8fr 0.8fr 0.8fr;
-  }
 
   .th {
     font-size: 0.5rem;
@@ -494,9 +323,5 @@ h2 {
     font-size: 0.58rem;
   }
 
-  .bench-cmd {
-    font-size: 0.55rem;
-    word-break: break-all;
-  }
 }
 </style>

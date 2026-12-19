@@ -22,11 +22,11 @@ const scenarios = {
     protocol: 'OSC',
     nativeMsg: '/1/fader1  0.8',
     bridge: 'CLASP-OSC Bridge',
-    claspMsg: 'SET /mixer/ch1/volume 0.8',
+    claspMsg: 'SET /osc/1/fader1 0.8',
     destinations: [
-      { name: 'Ableton', protocol: 'MIDI', bridge: 'CLASP-MIDI Bridge', msg: 'CC 7, Ch 1, Val 102' },
-      { name: 'Web UI', protocol: 'WebSocket', bridge: 'CLASP-WS Transport', msg: '{"addr":"/mixer/ch1/volume","v":0.8}' },
-      { name: 'Logging', protocol: 'CLASP', bridge: 'Direct', msg: 'SET /mixer/ch1/volume 0.8' }
+      { name: 'Dimmer', protocol: 'Art-Net', bridge: 'Rule: scale by 255', msg: 'SET /artnet/0/1 204' },
+      { name: 'Web UI', protocol: 'WebSocket', bridge: 'Direct', msg: '/osc/1/fader1 = 0.8' },
+      { name: 'Logging', protocol: 'CLASP', bridge: 'Direct', msg: '/osc/1/fader1 = 0.8' }
     ]
   },
   ableton: {
@@ -34,11 +34,11 @@ const scenarios = {
     protocol: 'MIDI',
     nativeMsg: 'Note On, Ch 1, #60, Vel 127',
     bridge: 'CLASP-MIDI Bridge',
-    claspMsg: 'EVENT /midi/keys/ch/0/note {note:60, velocity:127, on:true}',
+    claspMsg: 'EVENT /midi/default/ch/0/note {note:60, velocity:127, on:true}',
     destinations: [
-      { name: 'Resolume', protocol: 'OSC', bridge: 'CLASP-OSC Bridge', msg: '/midi/keys/ch/0/note  60 127' },
-      { name: 'LED Strip', protocol: 'Art-Net', bridge: 'CLASP-Art-Net Bridge', msg: 'Univ 1, Ch 1-3, RGB flash' },
-      { name: 'Web UI', protocol: 'WebSocket', bridge: 'CLASP-WS Transport', msg: '{"addr":"/midi/keys/ch/0/note"}' }
+      { name: 'Resolume', protocol: 'OSC', bridge: 'Rule: publish a trigger', msg: '/osc/composition/layers/1/clear' },
+      { name: 'Web UI', protocol: 'WebSocket', bridge: 'Direct', msg: '/midi/default/ch/0/note' },
+      { name: 'Logging', protocol: 'CLASP', bridge: 'Direct', msg: '/midi/default/ch/0/note' }
     ]
   },
   sensors: {
@@ -48,20 +48,20 @@ const scenarios = {
     bridge: 'CLASP-MQTT Bridge',
     claspMsg: 'SET /mqtt/sensors/temp 22.5',
     destinations: [
-      { name: 'IoT Hub', protocol: 'MQTT', bridge: 'CLASP-MQTT Bridge', msg: 'sensors/temp → 22.5' },
-      { name: 'Web UI', protocol: 'WebSocket', bridge: 'CLASP-WS Transport', msg: '{"addr":"/mqtt/sensors/temp","v":22.5}' },
+      { name: 'Alerts', protocol: 'CLASP', bridge: 'Rule: above 30', msg: 'fires when the value crosses 30' },
+      { name: 'Web UI', protocol: 'WebSocket', bridge: 'Direct', msg: '/mqtt/sensors/temp = 22.5' },
       { name: 'Logging', protocol: 'CLASP', bridge: 'Direct', msg: 'SET /mqtt/sensors/temp 22.5' }
     ]
   },
   ledstrip: {
-    source: 'LED Strip',
+    source: 'Light desk',
     protocol: 'Art-Net',
     nativeMsg: 'Univ 1, Ch 42, Val 200',
     bridge: 'CLASP-Art-Net Bridge',
     claspMsg: 'SET /artnet/1/42 200',
     destinations: [
-      { name: 'Resolume', protocol: 'OSC', bridge: 'CLASP-OSC Bridge', msg: '/artnet/1/42  200' },
-      { name: 'Web UI', protocol: 'WebSocket', bridge: 'CLASP-WS Transport', msg: '{"addr":"/artnet/1/42","v":200}' },
+      { name: 'Resolume', protocol: 'OSC', bridge: 'Rule: scale by 1/255', msg: '/osc/composition/master 0.78' },
+      { name: 'Web UI', protocol: 'WebSocket', bridge: 'Direct', msg: '/artnet/1/42 = 200' },
       { name: 'Logging', protocol: 'CLASP', bridge: 'Direct', msg: 'SET /artnet/1/42 200' }
     ]
   }
@@ -70,7 +70,7 @@ const scenarios = {
 const sources = [
   { id: 'touchosc', name: 'TouchOSC', protocol: 'OSC' },
   { id: 'ableton', name: 'Ableton', protocol: 'MIDI' },
-  { id: 'ledstrip', name: 'LED Strip', protocol: 'Art-Net' },
+  { id: 'ledstrip', name: 'Light desk', protocol: 'Art-Net' },
   { id: 'sensors', name: 'Sensors', protocol: 'MQTT' }
 ]
 
@@ -171,7 +171,7 @@ function pColor(proto) {
         </template>
       </div>
 
-      <p class="note fade-in">N tools, N bridges. Not N&sup2; translations.</p>
+      <p class="note fade-in">One bridge per protocol. A rule says which address drives which, and clients see everything directly.</p>
     </div>
   </section>
 </template>

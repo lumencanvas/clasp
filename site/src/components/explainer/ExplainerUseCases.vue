@@ -13,12 +13,12 @@ const cases = [
   },
   {
     title: 'Smart Buildings',
-    desc: 'HVAC, access control, lighting, occupancy. One router per building. Rules replace BMS programming. Federation across campus.',
+    desc: 'HVAC, access control, lighting, occupancy. One relay per building, simple automation with rules, and federation across a campus.',
     protocols: ['MQTT', 'HTTP', 'Serial', 'WebSocket']
   },
   {
-    title: 'Industrial / SCADA',
-    desc: 'Factory floor sensors, PLCs, actuators. Rules engine replaces ladder logic. Journal provides audit trails. 3KB client on sensor nodes.',
+    title: 'Monitoring',
+    desc: 'Readings from machines and sensors on live dashboards, with a journal of recent history. For watching and recording, never for safety functions or control loops.',
     protocols: ['MQTT', 'Serial', 'HTTP', 'WebSocket']
   },
   {
@@ -28,17 +28,17 @@ const cases = [
   },
   {
     title: 'Digital Twins',
-    desc: 'Bidirectional sync between physical sensors and virtual models. Rules detect divergence. DefraDB persistence for model retraining.',
+    desc: 'Bidirectional sync between physical sensors and virtual models. Rules flag values that drift apart. DefraDB keeps state across sites.',
     protocols: ['MQTT', 'HTTP', 'WebSocket']
   },
   {
     title: 'Collaborative Apps',
-    desc: 'CLASP Chat proves the pattern: real-time collaboration on a generic relay. Rooms, presence, E2E encryption. Zero chat-specific server code.',
+    desc: 'CLASP Chat shows the pattern: rooms, presence and optional end-to-end encryption on a generic relay, with a config file instead of chat-specific server code.',
     protocols: ['WebSocket', 'WebRTC']
   },
   {
     title: 'Robotics',
-    desc: 'Position as Streams. Task assignment as Params with Lock. Emergency stop as Events. Embedded client runs on the robot.',
+    desc: 'Position as Streams, task assignment as Params with a lock, telemetry to the browser. Keep emergency stops on their own safety-rated hardware.',
     protocols: ['Serial', 'BLE', 'UDP', 'MQTT']
   },
   {

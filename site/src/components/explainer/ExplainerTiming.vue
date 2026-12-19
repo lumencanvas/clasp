@@ -11,8 +11,8 @@ useScrollAnimation(sectionRef)
     <div class="explainer-inner">
       <h2 class="fade-in">Clock Synchronization</h2>
       <p class="subtitle fade-in">
-        NTP-style clock sync lets every client agree on "now" within microseconds.
-        Schedule bundles to execute at a precise future time across all devices.
+        NTP-style clock sync lets every client agree on "now", to about a millisecond on a wired LAN.
+        Schedule a bundle and every device gets the change at the same moment.
       </p>
 
       <div class="clock-diagram fade-in">
@@ -45,7 +45,7 @@ useScrollAnimation(sectionRef)
 
       <div class="formula-box fade-in">
         <div class="formula">offset = ((T2 - T1) + (T3 - T4)) / 2</div>
-        <div class="formula-note">Measured multiple times, averaged with outlier rejection</div>
+        <div class="formula-note">Measured repeatedly and averaged; timestamps are in microseconds</div>
       </div>
     </div>
   </section>
