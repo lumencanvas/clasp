@@ -1,8 +1,9 @@
 import { ref, readonly, computed } from 'vue'
-import type { SignalRoute, Signal, SignalEndpoint, TransformConfig } from '../lib/types'
+import type { SignalRoute, Signal } from '../lib/types'
 import { loadFromStorage, saveToStorage } from './useStorage'
-import { applyTransform } from '../lib/transforms'
-import { matchPattern } from '../lib/pattern-cache'
+import { useConnections } from './useConnections'
+import { useNotifications } from './useNotifications'
+import { createRouteEngine } from '../lib/route-engine'
 
 const routes = ref<SignalRoute[]>([])
 const editingRoute = ref<string | null>(null)
@@ -47,65 +48,31 @@ function toggle(id: string) {
   }
 }
 
-// Signal matching & routing
-function matchesSource(signal: Signal, source: SignalEndpoint): boolean {
-  switch (source.protocol) {
-    case 'clasp':
-    case 'osc':
-      if (!signal.address) return false
-      if (source.address) return matchPattern(source.address, signal.address)
-      return true
-    case 'midi':
-      if (source.midiChannel && signal.channel !== source.midiChannel) return false
-      if (source.midiNumber != null && signal.note !== source.midiNumber && signal.cc !== source.midiNumber) return false
-      return true
-    case 'dmx':
-    case 'artnet':
-      if (source.dmxUniverse != null && signal.universe !== source.dmxUniverse) return false
-      if (source.dmxChannel != null && signal.channel !== source.dmxChannel) return false
-      return true
-    default:
-      return false
-  }
+const engine = createRouteEngine()
+// The last problem shown for each route, so a fader does not repeat it.
+const shown = new Map<string, string>()
+
+function showProblem(route: SignalRoute, message: string) {
+  if (shown.get(route.id) === message) return
+  shown.set(route.id, message)
+  const { notify } = useNotifications()
+  notify(`Signal route from ${route.source.protocol} to ${route.target.protocol}: ${message}`, 'error')
 }
 
-function extractValue(signal: Signal, source: SignalEndpoint): number {
-  let value: any
-  if (typeof signal.value === 'number') value = signal.value
-  else if (signal.velocity !== undefined) value = signal.velocity / 127
-  else if (signal.value !== undefined) value = signal.value
-  else value = 0
+/** Run the routes a signal triggers: each one sets its target on the router. */
+async function processSignal(signal: Signal): Promise<void> {
+  const api = window.clasp
+  if (!api?.routeSignal) return
+  const { connections } = useConnections()
+  const { outputs, problems } = engine.process(signal, routes.value, connections.value as any)
+  for (const { route, message } of problems) showProblem(route, message)
 
-  if (source.jsonPath && typeof value === 'object') {
-    try {
-      const parts = source.jsonPath.replace(/^\$\.?/, '').split(/\.|\[|\]/).filter(Boolean)
-      let result = value
-      for (const part of parts) {
-        if (result == null) return 0
-        result = result[part]
-      }
-      value = result
-    } catch { /* ignore */ }
-  }
-
-  return typeof value === 'number' ? value : 0
-}
-
-function processSignal(signal: Signal): void {
-  const api = (window as any).clasp
-  if (!api?.sendSignal) return
-
-  for (const route of routes.value) {
-    if (!route.enabled) continue
-    if (!matchesSource(signal, route.source)) continue
-
-    const value = extractValue(signal, route.source)
-    const transformed = applyTransform(value, route.transform)
-    if (!Number.isFinite(transformed)) continue
-    const targetAddress = route.target.address || signal.address || '/*'
-
-    api.sendSignal(signal.bridgeId || '', targetAddress, transformed)
-  }
+  await Promise.all(outputs.map(async ({ route, protocol, address, value }) => {
+    const result = await api.routeSignal({ sourceId: signal.bridgeId, protocol, address, value })
+      .catch((e: any) => ({ success: false, error: e.message as string }))
+    if (result.success) shown.delete(route.id)
+    else showProblem(route, result.error ?? 'could not send')
+  }))
 }
 
 const routeCount = computed(() => routes.value.length)

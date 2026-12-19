@@ -165,7 +165,7 @@ function validateServer(server) {
     throw new Error('Server missing type');
   }
 
-  const validTypes = ['clasp', 'osc', 'midi', 'mqtt', 'websocket', 'http', 'artnet', 'dmx', 'socketio'];
+  const validTypes = ['clasp', 'osc', 'midi', 'mqtt', 'websocket', 'http', 'artnet', 'sacn', 'dmx', 'socketio'];
   if (!validTypes.includes(server.type)) {
     throw new Error(`Invalid server type: ${server.type}`);
   }
@@ -179,13 +179,25 @@ function validateServer(server) {
     bind: server.bind,
     port: server.port,
     host: server.host,
+    outputAddress: server.outputAddress,
+    namespace: server.namespace,
     topics: server.topics,
     mode: server.mode,
     basePath: server.basePath,
     cors: server.cors,
     subnet: server.subnet,
     universe: server.universe,
+    universes: server.universes,
+    sourceName: server.sourceName,
+    priority: server.priority,
+    multicast: server.multicast,
+    bindAddress: server.bindAddress,
+    unicastDestinations: server.unicastDestinations,
     serialPort: server.serialPort,
+    dmxInterface: server.dmxInterface,
+    refreshRate: server.refreshRate,
+    inputPort: server.inputPort,
+    outputPort: server.outputPort,
     announce: server.announce,
     token: server.token,
   };

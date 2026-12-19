@@ -2,11 +2,12 @@ import { ref, readonly } from 'vue'
 import { useElectron } from './useElectron'
 import { useRouters } from './useRouters'
 import { useConnections } from './useConnections'
-import { useBridges } from './useBridges'
+import { useRoutes } from './useRoutes'
 import { useNotifications } from './useNotifications'
 import { getPreset } from '../presets/index.js'
 
-const step = ref(1)
+// 0-based, as OnboardingModal shows them: welcome, use case, done.
+const step = ref(0)
 const selectedUseCase = ref<string | null>(null)
 const visible = ref(false)
 
@@ -39,54 +40,32 @@ async function applyPreset(presetId: string) {
   if (!preset) return
 
   const { notify } = useNotifications()
-  const { add: addRouter } = useRouters()
+  const { add: addRouter, availableRouters } = useRouters()
   const { add: addConnection } = useConnections()
-  const { add: addBridge } = useBridges()
+  const { add: addRoute } = useRoutes()
 
-  // First server is always the CLASP router
-  const routerConfigs = preset.servers.filter((s: any) => s.type === 'clasp')
-  const connectionConfigs = preset.servers.filter((s: any) => s.type !== 'clasp')
-
-  // Create routers
-  for (const config of routerConfigs) {
-    await addRouter({
-      type: config.type,
-      protocol: config.type,
-      name: config.name,
-      address: config.address,
-      announce: config.announce,
-    })
+  // A router that already runs is used; a second one would want its port.
+  if (availableRouters.value.length === 0) {
+    for (const config of preset.servers.filter((s: any) => s.type === 'clasp')) {
+      if (!(await addRouter({ ...config } as any))) return
+    }
   }
 
-  // Create connections
-  for (const config of connectionConfigs) {
-    await addConnection({
-      type: config.type as any,
-      protocol: config.type as any,
-      name: config.name,
-      address: config.bind ? `${config.bind}:${config.port}` : config.address,
-      bind: config.bind,
-      port: config.port,
-      host: config.host,
-      topics: config.topics,
-      mode: config.mode,
-      basePath: config.basePath,
-      cors: config.cors,
-      subnet: config.subnet,
-      universe: config.universe,
-    })
+  let failed = 0
+  const stamp = `${preset.id}-${Date.now()}`
+  const connections = preset.servers.filter((s: any) => s.type !== 'clasp')
+  for (const [i, config] of connections.entries()) {
+    if (!(await addConnection({ ...config, id: `${stamp}-c${i}`, protocol: config.type } as any))) failed++
   }
 
-  // Create bridges (direct links)
-  for (const config of preset.bridges) {
-    await addBridge({
-      source: config.source,
-      sourceAddr: config.sourceAddr,
-      target: config.target,
-      targetAddr: config.targetAddr,
-    })
+  for (const [i, mapping] of preset.mappings.entries()) {
+    addRoute({ ...mapping, id: `${stamp}-r${i}`, enabled: true } as any)
   }
 
+  if (failed) {
+    notify(`Applied "${preset.name}" preset, but ${failed} connection(s) did not start`, 'warning')
+    return
+  }
   notify(`Applied "${preset.name}" preset`, 'success')
 }
 

@@ -77,7 +77,7 @@ async function finish() {
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
               <span class="use-case-title">VJ Setup</span>
-              <span class="use-case-desc">OSC + MIDI to Art-Net</span>
+              <span class="use-case-desc">TouchOSC to Resolume</span>
             </button>
             <button
               class="use-case-btn"
@@ -86,7 +86,7 @@ async function finish() {
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
               <span class="use-case-title">Lighting</span>
-              <span class="use-case-desc">sACN + Art-Net + DMX</span>
+              <span class="use-case-desc">TouchOSC to Art-Net</span>
             </button>
             <button
               class="use-case-btn"
@@ -107,7 +107,7 @@ async function finish() {
           </div>
           <h2 class="onboarding-title">You're all set!</h2>
           <p class="onboarding-text">
-            {{ selectedUseCase && selectedUseCase !== 'minimal' ? 'Your preset has been applied. Check the Flow tab to see your setup.' : 'Start by adding a router and connections from the sidebar.' }}
+            {{ selectedUseCase && selectedUseCase !== 'minimal' ? 'GET STARTED applies your preset. Check the Flow tab to see your setup.' : 'Start by adding a router and connections from the sidebar.' }}
           </p>
           <div class="onboarding-next-steps">
             <h4>NEXT STEPS</h4>

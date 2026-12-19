@@ -5,7 +5,6 @@ import { useRouters } from '../../composables/useRouters'
 import { useDiagnostics } from '../../composables/useDiagnostics'
 import { useElectron } from '../../composables/useElectron'
 import { useNotifications } from '../../composables/useNotifications'
-import { defaultAddresses } from '../../lib/constants'
 import HealthCard from '../cards/HealthCard.vue'
 
 const { connections } = useConnections()
@@ -18,8 +17,6 @@ const { notify } = useNotifications()
 const testProtocol = ref('osc')
 const testPath = ref('/test')
 const testValue = ref('0.5')
-const testTtl = ref('')
-const testTtlAbsolute = ref(false)
 const testResult = ref('')
 const testRunning = ref(false)
 
@@ -41,26 +38,17 @@ async function sendTestSignal() {
   testRunning.value = true
   testResult.value = ''
   try {
-    // Find a matching connection for the target address, or use default
     const proto = testProtocol.value
     const conn = connections.value.find(c => c.protocol === proto || c.type === proto)
-    const address = conn?.address || defaultAddresses[proto as keyof typeof defaultAddresses] || ''
-
     const payload: Record<string, any> = {
       protocol: proto,
-      address,
+      bridgeId: conn?.id,
       signalAddress: testPath.value,
-      value: parseFloat(testValue.value) || testValue.value,
+      value: testValue.value.trim() !== '' && !isNaN(Number(testValue.value)) ? Number(testValue.value) : testValue.value,
     }
-    if (testTtl.value !== '') {
-      const ttlSeconds = parseFloat(testTtl.value)
-      if (!isNaN(ttlSeconds) && ttlSeconds >= 0) {
-        payload.ttl = ttlSeconds
-        payload.absolute = testTtlAbsolute.value
-      }
-    }
-    await invoke('sendTestSignal', payload)
-    testResult.value = 'Signal sent'
+    const result = await invoke<{ success: boolean; address?: string; error?: string }>('sendTestSignal', payload)
+    if (!result?.success) throw new Error(result?.error || 'Not sent')
+    testResult.value = `Signal sent to ${result.address}`
     notify('Test signal sent', 'success')
   } catch (e: any) {
     testResult.value = `Error: ${e.message || e}`
@@ -92,28 +80,19 @@ async function sendTestSignal() {
                 <option value="osc">OSC</option>
                 <option value="midi">MIDI</option>
                 <option value="artnet">Art-Net</option>
+                <option value="sacn">sACN</option>
+                <option value="dmx">DMX</option>
                 <option value="mqtt">MQTT</option>
                 <option value="websocket">WebSocket</option>
               </select>
             </div>
             <div class="form-group">
               <label class="form-label">Path</label>
-              <input v-model="testPath" class="input input-sm" placeholder="/test" />
+              <input v-model="testPath" class="input input-sm" placeholder="/test, or 0/1 (universe/channel)" />
             </div>
             <div class="form-group">
               <label class="form-label">Value</label>
               <input v-model="testValue" class="input input-sm" placeholder="0.5" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">TTL (seconds)</label>
-              <input v-model="testTtl" type="number" min="0" step="any" class="input input-sm" placeholder="Optional" />
-            </div>
-            <div v-if="testTtl" class="form-group">
-              <label>
-                <input v-model="testTtlAbsolute" type="checkbox" />
-                Absolute expiry
-              </label>
-              <span class="form-hint">{{ testTtlAbsolute ? 'Expires at fixed time' : 'Sliding window (resets on update)' }}</span>
             </div>
             <button class="btn btn-primary btn-sm" :disabled="testRunning" @click="sendTestSignal">
               {{ testRunning ? 'SENDING...' : 'SEND' }}

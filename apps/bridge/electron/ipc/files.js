@@ -4,6 +4,7 @@ const fs = require('fs');
 const { state, getMainWindow, isBridgeReady } = require('./state');
 const { sendToBridge, setLearnMode, createBridgeOnService } = require('./bridge-service');
 const { startServer, stopServer } = require('./server-manager');
+const { routeSignal } = require('./route-output');
 
 const configPath = path.join(app.getPath('userData'), 'clasp-config.json');
 
@@ -116,18 +117,8 @@ function registerFileHandlers() {
     return server ? server.logs : [];
   });
 
-  ipcMain.handle('send-signal', async (event, { bridgeId, address, value }) => {
-    if (isBridgeReady()) {
-      sendToBridge({
-        type: 'send_signal',
-        bridge_id: bridgeId,
-        address,
-        value,
-      });
-      return true;
-    }
-    return false;
-  });
+  // A signal route's output (see route-output.js).
+  ipcMain.handle('route-signal', (event, signal) => routeSignal(signal));
 
   // Learn mode
   ipcMain.handle('start-learn-mode', async (event, target) => {

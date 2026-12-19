@@ -3,10 +3,18 @@ const {
   runningServers, claspMonitors, bridgeRouterConnections,
   circuitBreakers, getMainWindow,
 } = require('./state');
-const { MSG, encodeClaspFrame, decodeClaspFrame } = require('./clasp-protocol');
+const { MSG, PROTOCOL_VERSION, encodeClaspFrame, decodeClaspFrame } = require('./clasp-protocol');
 const { CircuitBreaker, calculateBackoffDelay } = require('./circuit-breaker');
 const { ErrorType } = require('./error-classifier');
 const { persistLog } = require('./logging');
+const { directionOf } = require('./connection-io');
+const { createEchoes } = require('./echoes');
+const { subscribeMessage, deliverToBridge, reportRefused } = require('./router-delivery');
+
+/** Where to connect to a router the app runs: 0.0.0.0 is not an address to dial. */
+function dialAddress(server) {
+  return (server.config.address || `localhost:${server.port}`).replace(/^0\.0\.0\.0(?=:|$)/, '127.0.0.1');
+}
 
 function findClaspRouter(routerId = null) {
   if (routerId) {
@@ -14,7 +22,7 @@ function findClaspRouter(routerId = null) {
     if (server && server.config?.type === 'clasp' && server.status === 'running' && server.port) {
       return {
         id: routerId,
-        address: server.config.address || `localhost:${server.port}`,
+        address: dialAddress(server),
         port: server.port,
         token: server.config.token,
       };
@@ -25,7 +33,7 @@ function findClaspRouter(routerId = null) {
     if (server.config?.type === 'clasp' && server.status === 'running' && server.port) {
       return {
         id,
-        address: server.config.address || `localhost:${server.port}`,
+        address: dialAddress(server),
         port: server.port,
         token: server.config.token,
       };
@@ -75,6 +83,8 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
       routerAddress: router.address,
       token: router.token,
       welcomed: false,
+      echoes: createEchoes(),
+      restored: new Map(), // address -> snapshot value already sent out
     };
 
     ws.on('open', () => {
@@ -83,7 +93,7 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
 
       const helloMsg = {
         type: MSG.HELLO,
-        version: 3,
+        version: PROTOCOL_VERSION,
         name: `Bridge ${bridgeId}`,
         features: ['param', 'event', 'stream'],
       };
@@ -108,6 +118,9 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
               routerAddress: router.address,
             });
           }
+          // Values set under the bridge's namespace go out through it.
+          const subscribe = bridge && subscribeMessage(bridge.config);
+          if (subscribe) ws.send(encodeClaspFrame(subscribe));
           if (!resolved) { resolved = true; resolve(true); }
           return;
         }
@@ -115,6 +128,11 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
         if (msg.type === MSG.ERROR) {
           const errorCode = msg.code || 0;
           const errorMessage = msg.message || 'Unknown error';
+          if (welcomed) {
+            // One refused message (a scope, a lock), not the connection.
+            reportRefused(bridgeId, connection, msg);
+            return;
+          }
           if (errorCode >= 300 && errorCode < 400) {
             ws.close();
             bridgeRouterConnections.delete(bridgeId);
@@ -133,8 +151,13 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
 
         if (msg.type === MSG.PING) {
           ws.send(encodeClaspFrame({ type: MSG.PONG }));
+          return;
         }
-      } catch (e) { /* decode error */ }
+
+        deliverToBridge(bridgeId, connection, msg);
+      } catch (e) {
+        console.error(`Bad message from the router for bridge ${bridgeId}:`, e);
+      }
     });
 
     ws.on('error', (err) => {
@@ -248,24 +271,24 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
   });
 }
 
-function forwardSignalToRouter(bridgeId, address, value) {
+/**
+ * Send what a bridge received to the router: a SET, or a PUBLISH for an
+ * event or stream (`signalType`), which the router does not keep.
+ */
+function forwardSignalToRouter(bridgeId, address, value, signalType = null) {
   const connection = bridgeRouterConnections.get(bridgeId);
   if (!connection || !connection.welcomed) return false;
   if (connection.ws.readyState !== 1) return false;
 
-  try {
-    const frame = encodeClaspFrame({
-      type: MSG.SET,
-      address,
-      value,
-    });
-    connection.ws.send(frame);
+  const server = runningServers.get(bridgeId);
+  if (server && !directionOf(server.config).input) return false;
 
-    const server = runningServers.get(bridgeId);
-    if (server && server.stats) {
-      server.stats.messagesOut++;
-      server.stats.lastActivity = Date.now();
-    }
+  try {
+    // The router sends a SET back to its writer, but not a PUBLISH.
+    if (!signalType) connection.echoes.sent(address, value);
+    connection.ws.send(encodeClaspFrame(signalType
+      ? { type: MSG.PUBLISH, address, signal: signalType, value }
+      : { type: MSG.SET, address, value }));
     return true;
   } catch (e) {
     console.error(`Failed to forward signal to router for bridge ${bridgeId}:`, e);
@@ -290,7 +313,7 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
 
       const helloMsg = {
         type: MSG.HELLO,
-        version: 3,
+        version: PROTOCOL_VERSION,
         name: 'CLASP Bridge Monitor',
         features: ['param', 'event', 'stream'],
       };
@@ -305,6 +328,7 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
 
         if (msg.type === MSG.WELCOME) {
           welcomed = true;
+          ws.welcomed = true; // route-output.js sends through it
           ws.send(encodeClaspFrame({
             type: MSG.SUBSCRIBE,
             id: 1,

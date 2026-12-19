@@ -85,26 +85,6 @@ function update(field: string, value: any) {
           @input="update('authToken', ($event.target as HTMLInputElement).value)"
         />
       </div>
-      <div class="form-group">
-        <label class="form-label">Timeout (ms)</label>
-        <input
-          class="input"
-          type="number"
-          placeholder="30000"
-          :value="modelValue.timeout ?? 30000"
-          @input="update('timeout', Number(($event.target as HTMLInputElement).value))"
-        />
-      </div>
-      <div class="form-group">
-        <label class="form-label">Poll Interval (ms)</label>
-        <input
-          class="input"
-          type="number"
-          placeholder="1000"
-          :value="modelValue.pollInterval ?? 1000"
-          @input="update('pollInterval', Number(($event.target as HTMLInputElement).value))"
-        />
-      </div>
     </CollapsibleSection>
   </div>
 </template>

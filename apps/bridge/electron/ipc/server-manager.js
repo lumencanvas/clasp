@@ -9,6 +9,7 @@ const {
 const { sendToBridge, createBridgeOnService } = require('./bridge-service');
 const { connectBridgeToRouter, createClaspMonitor } = require('./router-connection');
 const { getBinaryPath } = require('./paths');
+const { waitForPort } = require('./wait-for-port');
 const { routerArgs, listenAddress } = require('./router-args');
 const {
   assertProtocolBuilt,
@@ -19,7 +20,10 @@ const {
   midiInput,
   withNamespace,
   socketIoBridgeConfig,
+  webSocketAddr,
+  socketIoUrl,
 } = require('./protocols');
+const { outputTarget } = require('./connection-io');
 
 function createServerStats() {
   return {
@@ -42,7 +46,9 @@ async function startClaspServer(config) {
   }
 
   const routerPath = getBinaryPath('clasp-router');
-  const { port } = listenAddress(config.address);
+  const { host, port } = listenAddress(config.address);
+  // Where this app reaches it: 0.0.0.0 is not an address to dial.
+  const dialHost = host === '0.0.0.0' ? '127.0.0.1' : host;
 
   // Auth: the token file is written only when the options are all supported.
   let tokenFilePath = null;
@@ -152,8 +158,16 @@ async function startClaspServer(config) {
 
       runningServers.set(config.id, serverState);
 
-      setTimeout(async () => {
-        if (serverState.status === 'starting' && proc.exitCode === null) {
+      // The first start of a new binary can take seconds (the system checks
+      // it), and a bridge that finds no router does not try again.
+      const exited = () => proc.exitCode !== null || proc.signalCode !== null;
+      waitForPort(dialHost, parseInt(port), { stopped: exited }).then(async () => {
+        if (exited()) {
+          const last = serverState.logs.filter((l) => l.type !== 'info').pop();
+          reject(new Error(`The router stopped while starting: ${last ? last.message : `exit code ${proc.exitCode}`}`));
+          return;
+        }
+        if (serverState.status === 'starting') {
           // Fallback: assume running if stdout hasn't confirmed yet
           serverState.status = 'running';
           getMainWindow()?.webContents.send('server-status', {
@@ -163,7 +177,7 @@ async function startClaspServer(config) {
         }
 
         try {
-          await createClaspMonitor(config.id, `ws://127.0.0.1:${port}`, config.token);
+          await createClaspMonitor(config.id, `ws://${dialHost}:${port}`, config.token);
         } catch (err) {
           // Non-critical
         }
@@ -178,7 +192,7 @@ async function startClaspServer(config) {
         }
 
         resolve({ id: config.id, status: serverState.status });
-      }, 500);
+      }).catch(reject);
 
     } catch (err) {
       reject(err);
@@ -214,8 +228,7 @@ async function startOscServer(config) {
     id: config.id,
     source: 'osc',
     source_addr: addr,
-    target: 'clasp',
-    target_addr: 'internal',
+    ...outputTarget(config),
     config: withNamespace({}, config),
   });
 
@@ -240,7 +253,7 @@ async function startMqttServer(config) {
 }
 
 async function startWebSocketServer(config) {
-  const addr = config.address || '0.0.0.0:8080';
+  const addr = webSocketAddr(config);
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
   await createBridgeOnService({
@@ -256,7 +269,7 @@ async function startWebSocketServer(config) {
   return createBridgeServer(
     config,
     `WebSocket ${config.mode || 'server'} on ${addr}`,
-    parseInt(addr.split(':')[1]) || 8080
+    parseInt(addr.split(':').pop()) || 8080
   );
 }
 
@@ -300,8 +313,7 @@ async function startArtNetServer(config) {
     id: config.id,
     source: 'artnet',
     source_addr: addr,
-    target: 'clasp',
-    target_addr: 'internal',
+    ...outputTarget(config),
     config: withNamespace({
       subnet: config.subnet || 0,
       universe: config.universe || 0,
@@ -363,16 +375,15 @@ async function startMidiServer(config) {
     id: config.id,
     source: 'midi',
     source_addr: input,
-    target: 'clasp',
-    target_addr: 'internal',
-    config: withNamespace({ channel: config.channel || 0 }, config),
+    ...outputTarget(config),
+    config: withNamespace({}, config),
   });
 
   return createBridgeServer(config, `MIDI ${input}`, null);
 }
 
 async function startSocketIoServer(config) {
-  const addr = config.address || '0.0.0.0:3001';
+  const addr = socketIoUrl(config);
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
 
   await createBridgeOnService({
@@ -387,8 +398,8 @@ async function startSocketIoServer(config) {
 
   return createBridgeServer(
     config,
-    `Socket.IO on ${addr}`,
-    parseInt(addr.split(':')[1]) || 3001
+    `Socket.IO connecting to ${addr}`,
+    parseInt(addr.split(':').pop()) || 3000
   );
 }
 
@@ -413,6 +424,10 @@ async function startServer(config) {
   const starter = starters[serverType];
   if (!starter) throw new Error(`Unknown server type: ${serverType}`);
   assertProtocolBuilt(serverType, getBridgeProtocols());
+
+  // Saving an edited connection starts it again under its id; the running
+  // one holds its port until it is stopped.
+  if (serverType !== 'clasp' && runningServers.has(serverId)) await stopServer(serverId);
 
   const result = await starter(config);
   return { id: serverId, status: result.status || 'running' };

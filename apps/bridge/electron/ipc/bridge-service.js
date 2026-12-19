@@ -7,8 +7,10 @@ const {
 const { persistLog } = require('./logging');
 const { getBinaryPath } = require('./paths');
 const { createReplyTracker } = require('./replies');
+const { createRequestTracker } = require('./requests');
 
 const createReplies = createReplyTracker();
+const signalReplies = createRequestTracker();
 
 let learnModeActive = false;
 let learnModeTarget = null;
@@ -30,7 +32,21 @@ function createBridgeOnService(message) {
   return createReplies.wait(message.id, () => sendToBridge(message));
 }
 
+/**
+ * Send a value out through a bridge's protocol. Resolves when the bridge
+ * sent it; rejects with the service's error.
+ */
+function sendSignalToBridge(bridgeId, address, value) {
+  return signalReplies.request((requestId) => {
+    if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
+    sendToBridge({
+      type: 'send_signal', bridge_id: bridgeId, address, value: value ?? null, request_id: requestId,
+    });
+  });
+}
+
 function handleBridgeMessage(message) {
+  if (signalReplies.handle(message)) return;
   const mainWindow = getMainWindow();
 
   switch (message.type) {
@@ -77,7 +93,9 @@ function handleBridgeMessage(message) {
         const server = runningServers.get(message.bridge_id);
         if (server && server.config?.target_addr === 'internal') {
           const { forwardSignalToRouter } = require('./router-connection');
-          forwardSignalToRouter(message.bridge_id, message.address, message.value);
+          forwardSignalToRouter(
+            message.bridge_id, message.address, message.value, message.signal_type
+          );
         }
       }
 
@@ -147,9 +165,12 @@ function startBridgeService() {
     });
 
     rl.on('line', (line) => {
-      console.log(`[bridge-service stdout] ${line}`);
       try {
         const message = JSON.parse(line);
+        // Not the signals and their replies: there can be thousands a second.
+        if (message.type !== 'signal' && message.request_id == null) {
+          console.log(`[bridge-service stdout] ${line}`);
+        }
         handleBridgeMessage(message);
       } catch (e) {
         // Non-JSON output
@@ -163,6 +184,7 @@ function startBridgeService() {
     proc.on('close', (code) => {
       console.log(`Bridge service exited with code: ${code}`);
       createReplies.failAll(`The bridge service exited (code ${code})`);
+      signalReplies.failAll(`The bridge service exited (code ${code})`);
       setBridgeService(null);
       setBridgeReady(false);
       setBridgeProtocols(null);
@@ -175,6 +197,7 @@ function startBridgeService() {
     proc.on('error', (err) => {
       console.error('Bridge service error:', err);
       createReplies.failAll(`The bridge service failed: ${err.message}`);
+      signalReplies.failAll(`The bridge service failed: ${err.message}`);
       setBridgeService(null);
       setBridgeReady(false);
       setBridgeProtocols(null);
@@ -229,6 +252,7 @@ function getLearnModeTarget() {
 module.exports = {
   sendToBridge,
   createBridgeOnService,
+  sendSignalToBridge,
   handleBridgeMessage,
   startBridgeService,
   stopBridgeService,

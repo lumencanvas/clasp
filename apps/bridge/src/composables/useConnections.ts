@@ -17,7 +17,7 @@ function saveConnections() {
   const toSave = connections.value.map(s => ({
     id: s.id, type: s.type, protocol: s.protocol, name: s.name,
     address: s.address, routerId: s.routerId,
-    bind: s.bind, port: s.port, host: s.host, topics: s.topics,
+    bind: s.bind, port: s.port, host: s.host, outputAddress: s.outputAddress, topics: s.topics,
     mode: s.mode, basePath: s.basePath, cors: s.cors, corsOrigins: s.corsOrigins, authToken: s.authToken,
     subnet: s.subnet, universe: s.universe, serialPort: s.serialPort,
     dmxInterface: s.dmxInterface, refreshRate: s.refreshRate,
@@ -25,7 +25,6 @@ function saveConnections() {
     inputPort: s.inputPort, outputPort: s.outputPort,
     clientId: s.clientId, qos: s.qos, keepAlive: s.keepAlive,
     authEnabled: s.authEnabled, username: s.username, password: s.password,
-    format: s.format, pingInterval: s.pingInterval,
     universes: s.universes, sourceName: s.sourceName, priority: s.priority,
     multicast: s.multicast, bindAddress: s.bindAddress,
     unicastDestinations: s.unicastDestinations,
@@ -69,8 +68,8 @@ async function add(config: Partial<Connection>) {
   const connection: Connection = {
     id: isEditing ? editingConnection.value!.id : Date.now().toString(),
     status: 'starting',
-    routerId: targetRouter.id,
     ...config,
+    routerId: targetRouter.id,
   } as Connection
 
   try {

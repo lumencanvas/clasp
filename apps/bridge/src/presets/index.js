@@ -1,185 +1,140 @@
 /**
  * CLASP Bridge Workflow Presets
  *
- * Pre-configured setups for common creative workflows.
- * Each preset includes servers, bridges, and optional mappings.
+ * Pre-configured setups for common creative workflows. Each preset is a
+ * router, one connection per port, and the signal routes between them.
+ *
+ * Connections do not talk to each other: each one puts what it receives on
+ * the router under its namespace, and sends out what is set there. A route
+ * copies a signal from one to the other. Two connections of one protocol
+ * need a namespace each.
+ *
+ * Outputs go to 127.0.0.1 (this computer) until the user edits the
+ * connection; nothing is broadcast, and only OSC listens to the network.
  */
+
+const router = { type: 'clasp', name: 'CLASP Router', address: 'localhost:7330', announce: false };
+
+/** OSC from a phone or tablet, which is another machine: all interfaces. */
+const oscInput = (port) => ({
+  type: 'osc',
+  name: 'OSC Input (TouchOSC/Lemur)',
+  bind: '0.0.0.0',
+  port,
+});
+
+const route = (source, target, transform = { type: 'direct' }) => ({ source, target, transform });
 
 export const presets = [
   {
     id: 'latch-flow',
     name: 'Latch Flow Designer',
-    description: 'OSC bridge for Latch visual flow designer',
+    description: 'OSC in on port 9000, passed on to Latch on this computer, port 8000',
     icon: 'latch',
     category: 'visual',
     tags: ['latch', 'osc', 'flow', 'visual', 'creative'],
     servers: [
-      {
-        type: 'clasp',
-        name: 'Latch Bridge Server',
-        address: '0.0.0.0:7330',
-        announce: true,
-      },
+      router,
+      oscInput(9000),
       {
         type: 'osc',
-        name: 'OSC Input (TouchOSC/Lemur)',
-        bind: '0.0.0.0',
-        port: 9000,
-      },
-      {
-        type: 'osc',
-        name: 'OSC Output',
-        bind: '0.0.0.0',
-        port: 8000,
-        mode: 'client',
+        name: 'OSC Output (Latch)',
+        bind: '127.0.0.1',
+        port: 9001,
+        outputAddress: '127.0.0.1:8000',
+        namespace: '/latch',
       },
     ],
-    bridges: [
-      {
-        source: 'osc',
-        sourceAddr: '0.0.0.0:9000',
-        target: 'clasp',
-        targetAddr: 'internal',
-      },
-      {
-        source: 'clasp',
-        sourceAddr: 'internal',
-        target: 'osc',
-        targetAddr: 'localhost:8000',
-      },
+    bridges: [],
+    mappings: [
+      route({ protocol: 'osc', address: '/osc/**' }, { protocol: 'osc', address: '/latch/**' }),
     ],
-    mappings: [],
   },
 
   {
     id: 'vj-setup',
     name: 'VJ Setup',
-    description: 'TouchOSC/Lemur → Resolume/VDMX',
+    description: 'TouchOSC/Lemur on port 9000, passed on to Resolume on this computer, port 7000',
     icon: 'video',
     category: 'visual',
     tags: ['vj', 'resolume', 'vdmx', 'touchosc', 'osc'],
     servers: [
-      {
-        type: 'clasp',
-        name: 'CLASP Bridge Server',
-        address: '0.0.0.0:7330',
-        announce: true,
-      },
+      router,
+      oscInput(9000),
       {
         type: 'osc',
-        name: 'OSC Input (TouchOSC)',
-        bind: '0.0.0.0',
-        port: 9000,
+        name: 'OSC Output (Resolume)',
+        bind: '127.0.0.1',
+        port: 9001,
+        outputAddress: '127.0.0.1:7000',
+        namespace: '/resolume',
       },
     ],
-    bridges: [
-      {
-        source: 'osc',
-        sourceAddr: '0.0.0.0:9000',
-        target: 'clasp',
-        targetAddr: 'internal',
-      },
+    bridges: [],
+    mappings: [
+      route({ protocol: 'osc', address: '/osc/**' }, { protocol: 'osc', address: '/resolume/**' }),
     ],
-    mappings: [],
   },
 
   {
     id: 'lighting-console',
     name: 'Lighting Console',
-    description: 'OSC/MIDI → Art-Net + DMX for lighting control',
+    description: 'TouchOSC faders 1 to 4 to Art-Net channels 1 to 4, sent to this computer',
     icon: 'lightbulb',
     category: 'lighting',
-    tags: ['lighting', 'artnet', 'dmx', 'osc', 'midi'],
+    tags: ['lighting', 'artnet', 'osc', 'touchosc'],
     servers: [
-      {
-        type: 'clasp',
-        name: 'CLASP Bridge Server',
-        address: '0.0.0.0:7330',
-        announce: true,
-      },
-      {
-        type: 'osc',
-        name: 'OSC Control Input',
-        bind: '0.0.0.0',
-        port: 8000,
-      },
+      router,
+      oscInput(8000),
       {
         type: 'artnet',
         name: 'Art-Net Output',
-        bind: '0.0.0.0:6454',
+        // Not the Art-Net port, which the program receiving on this
+        // computer needs for itself.
+        host: '127.0.0.1',
+        port: 6455,
+        outputAddress: '127.0.0.1:6454',
         subnet: 0,
         universe: 0,
       },
     ],
-    bridges: [
-      {
-        source: 'osc',
-        sourceAddr: '0.0.0.0:8000',
-        target: 'clasp',
-        targetAddr: 'internal',
-      },
-      {
-        source: 'clasp',
-        sourceAddr: 'internal',
-        target: 'artnet',
-        targetAddr: '255.255.255.255:6454',
-      },
-    ],
-    mappings: [],
+    bridges: [],
+    mappings: [1, 2, 3, 4].map((n) =>
+      route(
+        { protocol: 'osc', address: `/osc/1/fader${n}` },
+        { protocol: 'artnet', address: `/artnet/0/${n}` },
+        { type: 'scale', scaleInMin: 0, scaleInMax: 1, scaleOutMin: 0, scaleOutMax: 255 }
+      )
+    ),
   },
 
   {
     id: 'midi-hub',
     name: 'MIDI Hub',
-    description: 'MIDI → OSC + WebSocket for web apps',
+    description: 'The first MIDI input, passed on to web pages on this computer over WebSocket',
     icon: 'music',
     category: 'audio',
-    tags: ['midi', 'osc', 'websocket', 'ableton', 'max'],
+    tags: ['midi', 'websocket', 'ableton', 'max'],
     servers: [
-      {
-        type: 'clasp',
-        name: 'CLASP Bridge Server',
-        address: '0.0.0.0:7330',
-        announce: true,
-      },
-      {
-        type: 'websocket',
-        name: 'WebSocket Server',
-        address: '0.0.0.0:8080',
-        mode: 'server',
-      },
+      router,
+      { type: 'midi', name: 'MIDI Input', inputPort: 'default' },
+      { type: 'websocket', name: 'WebSocket Server', host: '127.0.0.1', port: 8080, mode: 'server' },
     ],
-    bridges: [
-      {
-        source: 'midi',
-        sourceAddr: 'default',
-        target: 'clasp',
-        targetAddr: 'internal',
-      },
-      {
-        source: 'clasp',
-        sourceAddr: 'internal',
-        target: 'websocket',
-        targetAddr: '0.0.0.0:8080',
-      },
+    bridges: [],
+    mappings: [
+      route({ protocol: 'midi', address: '/midi/**' }, { protocol: 'websocket', address: '/ws/midi/**' }),
     ],
-    mappings: [],
   },
 
   {
     id: 'sensor-network',
     name: 'Sensor Network',
-    description: 'MQTT IoT sensors → All protocols',
+    description: 'MQTT sensors and devices from a broker on this computer into CLASP',
     icon: 'cpu',
     category: 'iot',
     tags: ['mqtt', 'iot', 'sensors', 'arduino', 'esp32'],
     servers: [
-      {
-        type: 'clasp',
-        name: 'CLASP Bridge Server',
-        address: '0.0.0.0:7330',
-        announce: true,
-      },
+      router,
       {
         type: 'mqtt',
         name: 'MQTT Broker Connection',
@@ -188,77 +143,35 @@ export const presets = [
         topics: ['sensors/#', 'devices/#'],
       },
     ],
-    bridges: [
-      {
-        source: 'mqtt',
-        sourceAddr: 'localhost:1883',
-        target: 'clasp',
-        targetAddr: 'internal',
-      },
-    ],
+    bridges: [],
     mappings: [],
   },
 
   {
     id: 'web-control',
     name: 'Web Control',
-    description: 'WebSocket + HTTP API for web interfaces',
+    description: 'WebSocket (port 8080) and HTTP API (port 3000) for programs on this computer',
     icon: 'globe',
     category: 'web',
     tags: ['websocket', 'http', 'api', 'web', 'json'],
     servers: [
-      {
-        type: 'clasp',
-        name: 'CLASP Bridge Server',
-        address: '0.0.0.0:7330',
-        announce: true,
-      },
-      {
-        type: 'websocket',
-        name: 'WebSocket Server',
-        address: '0.0.0.0:8080',
-        mode: 'server',
-      },
-      {
-        type: 'http',
-        name: 'HTTP REST API',
-        bind: '0.0.0.0:3000',
-        basePath: '/api',
-        cors: true,
-      },
+      router,
+      { type: 'websocket', name: 'WebSocket Server', host: '127.0.0.1', port: 8080, mode: 'server' },
+      // Listening beyond this computer needs a token (5.0).
+      { type: 'http', name: 'HTTP REST API', host: '127.0.0.1', port: 3000, basePath: '/api' },
     ],
-    bridges: [
-      {
-        source: 'websocket',
-        sourceAddr: '0.0.0.0:8080',
-        target: 'clasp',
-        targetAddr: 'internal',
-      },
-      {
-        source: 'http',
-        sourceAddr: '0.0.0.0:3000',
-        target: 'clasp',
-        targetAddr: 'internal',
-      },
-    ],
+    bridges: [],
     mappings: [],
   },
 
   {
     id: 'minimal',
     name: 'Minimal Setup',
-    description: 'Just a CLASP server for basic bridging',
+    description: 'Just a CLASP router on this computer',
     icon: 'zap',
     category: 'basic',
     tags: ['minimal', 'basic', 'simple'],
-    servers: [
-      {
-        type: 'clasp',
-        name: 'CLASP Bridge Server',
-        address: '0.0.0.0:7330',
-        announce: true,
-      },
-    ],
+    servers: [router],
     bridges: [],
     mappings: [],
   },

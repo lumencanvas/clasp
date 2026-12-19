@@ -4,7 +4,8 @@ import type { SignalRoute, SignalEndpoint, TransformConfig, TransformType, AnyPr
 import { useRoutes } from '../../composables/useRoutes'
 import { useLearnMode } from '../../composables/useLearnMode'
 import { useNotifications } from '../../composables/useNotifications'
-import { allProtocols, protocolNames, transformTypes, defaultAddresses } from '../../lib/constants'
+import { midiPlace } from '../../lib/signal-address'
+import { allProtocols, protocolNames, transformTypes } from '../../lib/constants'
 
 const { add, edit: editRoute, routes } = useRoutes()
 const learn = useLearnMode()
@@ -323,10 +324,9 @@ watch(() => learn.learnedSignal.value, (signal: Signal | null) => {
   const protocol = learn.detectProtocol(signal) as AnyProtocol
   srcProtocol.value = protocol
   if (signal.address) srcAddress.value = signal.address
-  if (signal.channel !== undefined) srcMidiChannel.value = signal.channel
-  if (signal.note !== undefined) srcMidiNumber.value = signal.note
-  if (signal.cc !== undefined) srcMidiNumber.value = signal.cc
-  if (signal.universe !== undefined) srcDmxUniverse.value = signal.universe
+  // A note's number is in its value, not its address.
+  const midi = protocol === 'midi' && signal.address ? midiPlace(signal.address, signal.value) : null
+  srcMidiNumber.value = midi?.kind.startsWith('note') ? midi.number ?? null : null
 })
 
 defineExpose({ open, close })
@@ -567,7 +567,7 @@ defineExpose({ open, close })
               </div>
               <div class="form-group">
                 <label class="form-label">Address</label>
-                <input v-model="tgtAddress" class="input" placeholder="/dmx/channel/1" />
+                <input v-model="tgtAddress" class="input" :placeholder="isDmxTarget ? 'Or set universe and channel below' : 'Same as source'" />
               </div>
               <template v-if="isMidiTarget">
                 <div class="form-group">

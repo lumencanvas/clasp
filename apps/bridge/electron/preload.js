@@ -37,8 +37,7 @@ const api = {
   sendTestSignalBatch: (signals) => ipcRenderer.invoke('send-test-signal-batch', { signals }),
 
   // Signal routing
-  sendSignal: (bridgeId, address, value) =>
-    ipcRenderer.invoke('send-signal', { bridgeId, address, value }),
+  routeSignal: (signal) => ipcRenderer.invoke('route-signal', signal),
 
   // Learn mode
   startLearnMode: (target) => ipcRenderer.invoke('start-learn-mode', target),

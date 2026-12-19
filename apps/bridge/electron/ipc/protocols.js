@@ -69,6 +69,8 @@ function sacnBridgeSpec(config) {
     priority: config.priority ?? 100,
     multicast: config.multicast ?? true,
   };
+  // receiver (the service's default), sender or bidirectional.
+  if (config.mode) out.mode = config.mode;
   if (config.sourceName) out.source_name = config.sourceName;
   if (Array.isArray(config.unicastDestinations) && config.unicastDestinations.length) {
     out.unicast_destinations = config.unicastDestinations;
@@ -101,7 +103,31 @@ function withNamespace(bridgeConfig, config) {
 /** The create_bridge config for a Socket.IO connection from the app's form. */
 function socketIoBridgeConfig(config) {
   const namespace = String(config.namespace || '').trim();
-  return namespace ? { sio_namespace: namespace } : {};
+  return {
+    ...(namespace ? { sio_namespace: namespace } : {}),
+    ...(config.token ? { auth: { token: config.token } } : {}),
+  };
+}
+
+/**
+ * The WebSocket address: what to listen on, or in client mode the server to
+ * connect to, from the form's host and port. `address` is from a connection
+ * saved or imported without them. A host that is a whole URL is used as is.
+ */
+function webSocketAddr(config) {
+  const host = String(config.host || '').trim();
+  if (host.includes('://')) return host;
+  if (!host && !config.port) return config.address || '0.0.0.0:8080';
+  return hostPort(host || '0.0.0.0', config.port || 8080);
+}
+
+/** The URL of the Socket.IO server to connect to, from the form. */
+function socketIoUrl(config) {
+  const host = String(config.host || '').trim();
+  const addr = host || config.port
+    ? (host.includes('://') ? host : hostPort(host || 'localhost', config.port || 3000))
+    : config.address || 'localhost:3000';
+  return addr.includes('://') ? addr : `http://${addr}`;
 }
 
 /** The MIDI input port the form picked, or the older `device`, or default. */
@@ -118,4 +144,6 @@ module.exports = {
   midiInput,
   withNamespace,
   socketIoBridgeConfig,
+  webSocketAddr,
+  socketIoUrl,
 };

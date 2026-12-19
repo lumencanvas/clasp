@@ -4,7 +4,7 @@ const {
   runningServers, getMainWindow,
   isBridgeReady, getBridgeService, getBridgeProtocols,
 } = require('./state');
-const { sendToBridge } = require('./bridge-service');
+const { sendTestSignal, sendTestSignals } = require('./test-signal');
 
 function formatUptime(ms) {
   const seconds = Math.floor(ms / 1000);
@@ -197,52 +197,9 @@ function registerDiagnosticsHandlers() {
     return diagnostics;
   });
 
-  ipcMain.handle('send-test-signal', async (event, { protocol, address, signalAddress, value }) => {
-    if (!isBridgeReady()) return { success: false, error: 'Bridge service not ready' };
+  ipcMain.handle('send-test-signal', (event, signal) => sendTestSignal(signal));
 
-    try {
-      sendToBridge({
-        type: 'send_signal',
-        protocol,
-        target_addr: address,
-        signal: { address: signalAddress, value },
-      });
-
-      for (const [id, server] of runningServers) {
-        if (server.config?.address === address || server.config?.bind === address) {
-          if (server.stats) {
-            server.stats.messagesOut++;
-            server.stats.lastActivity = Date.now();
-          }
-        }
-      }
-
-      return { success: true };
-    } catch (e) {
-      return { success: false, error: e.message };
-    }
-  });
-
-  ipcMain.handle('send-test-signal-batch', async (event, { signals }) => {
-    if (!isBridgeReady()) return { success: false, error: 'Bridge service not ready' };
-
-    let sent = 0;
-    for (const signal of signals) {
-      try {
-        sendToBridge({
-          type: 'send_signal',
-          protocol: signal.protocol,
-          target_addr: signal.address,
-          signal: { address: signal.signalAddress, value: signal.value },
-        });
-        sent++;
-      } catch (e) {
-        console.error('Failed to send test signal:', e);
-      }
-    }
-
-    return { success: true, sent };
-  });
+  ipcMain.handle('send-test-signal-batch', (event, { signals }) => sendTestSignals(signals));
 
   ipcMain.handle('test-connection', async (event, address) => {
     return new Promise((resolve) => {

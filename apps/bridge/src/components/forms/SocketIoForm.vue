@@ -17,8 +17,8 @@ function update(field: string, value: any) {
       <input
         class="input"
         type="text"
-        placeholder="0.0.0.0"
-        :value="modelValue.host ?? '0.0.0.0'"
+        placeholder="localhost"
+        :value="modelValue.host ?? 'localhost'"
         @input="update('host', ($event.target as HTMLInputElement).value)"
       />
     </div>
@@ -42,17 +42,6 @@ function update(field: string, value: any) {
         @input="update('namespace', ($event.target as HTMLInputElement).value)"
       />
     </div>
-    <div class="form-group">
-      <label class="form-label">Mode</label>
-      <select
-        class="select"
-        :value="modelValue.mode ?? 'server'"
-        @change="update('mode', ($event.target as HTMLSelectElement).value)"
-      >
-        <option value="server">Server</option>
-        <option value="client">Client</option>
-      </select>
-    </div>
 
     <CollapsibleSection title="ADVANCED">
       <div class="form-group">
@@ -64,16 +53,6 @@ function update(field: string, value: any) {
           :value="modelValue.token ?? ''"
           @input="update('token', ($event.target as HTMLInputElement).value)"
         />
-      </div>
-      <div class="form-group">
-        <label class="form-label">
-          <input
-            type="checkbox"
-            :checked="modelValue.autoReconnect ?? true"
-            @change="update('autoReconnect', ($event.target as HTMLInputElement).checked)"
-          />
-          Auto-Reconnect
-        </label>
       </div>
     </CollapsibleSection>
   </div>

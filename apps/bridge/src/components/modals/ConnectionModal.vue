@@ -78,11 +78,10 @@ async function save() {
     }
     if (isEdit.value) {
       editConn(editId.value)
-      await add({ id: editId.value, ...connConfig })
-      notify('Connection updated', 'success')
+      // add() says itself what went wrong
+      if (await add({ id: editId.value, ...connConfig })) notify('Connection updated', 'success')
     } else {
-      await add(connConfig)
-      notify('Connection added', 'success')
+      if (await add(connConfig)) notify('Connection added', 'success')
     }
     close()
   } catch (e: any) {

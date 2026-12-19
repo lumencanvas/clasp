@@ -1,3 +1,7 @@
+// The wire protocol version in HELLO (clasp-core's PROTOCOL_VERSION), not the
+// app's version.
+const PROTOCOL_VERSION = 1;
+
 const MSG = {
   HELLO: 'HELLO',
   WELCOME: 'WELCOME',
@@ -6,6 +10,7 @@ const MSG = {
   SET: 'SET',
   PUBLISH: 'PUBLISH',
   SNAPSHOT: 'SNAPSHOT',
+  BUNDLE: 'BUNDLE',
   PING: 'PING',
   PONG: 'PONG',
   ACK: 'ACK',
@@ -49,4 +54,4 @@ function decodeClaspFrame(buffer) {
   }
 }
 
-module.exports = { MSG, encodeClaspFrame, decodeClaspFrame };
+module.exports = { MSG, PROTOCOL_VERSION, encodeClaspFrame, decodeClaspFrame };

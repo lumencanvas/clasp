@@ -26,13 +26,13 @@ export const defaultAddresses: Partial<Record<AnyProtocol, string>> = {
 }
 
 export const protocolHints: Record<Protocol, string> = {
-  osc: 'OSC connection - receive OSC messages from controllers and translate to CLASP',
+  osc: 'OSC connection - OSC messages from controllers into CLASP, and out to an output address',
   midi: 'MIDI connection - connect to MIDI devices and translate to/from CLASP signals',
   mqtt: 'MQTT connection - connect to an MQTT broker with full auth and QoS support',
   websocket: 'WebSocket connection - accept JSON or MsgPack messages from web apps',
   socketio: 'Socket.IO connection - real-time bidirectional event-based communication',
   http: 'HTTP connection - expose signals as HTTP endpoints for webhooks and integrations',
-  artnet: 'Art-Net connection - receive DMX512 data over Ethernet from lighting consoles',
+  artnet: 'Art-Net connection - DMX512 over Ethernet from lighting consoles, and out to an output address',
   sacn: 'sACN/E1.31 connection - industry-standard streaming ACN for professional lighting',
   dmx: 'DMX connection - connect directly to DMX fixtures via USB adapter',
 }

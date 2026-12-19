@@ -87,30 +87,6 @@ onMounted(async () => {
         />
       </div>
       <div class="form-group">
-        <label class="form-label">Direction</label>
-        <select
-          class="select"
-          :value="modelValue.direction ?? 'output'"
-          @change="update('direction', ($event.target as HTMLSelectElement).value)"
-        >
-          <option value="input">Input</option>
-          <option value="output">Output</option>
-          <option value="both">Both</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Channels</label>
-        <input
-          class="input"
-          type="number"
-          min="1"
-          max="512"
-          placeholder="512"
-          :value="modelValue.channels ?? 512"
-          @input="update('channels', Number(($event.target as HTMLInputElement).value))"
-        />
-      </div>
-      <div class="form-group">
         <label class="form-label">Refresh Rate (Hz)</label>
         <input
           class="input"

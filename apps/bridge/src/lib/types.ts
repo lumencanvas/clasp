@@ -91,6 +91,8 @@ export interface Connection {
   // OSC
   bind?: string
   port?: number
+  // OSC / Art-Net: ip:port to send to; empty receives only
+  outputAddress?: string
   // MQTT
   host?: string
   topics?: string[]
@@ -101,10 +103,8 @@ export interface Connection {
   authEnabled?: boolean
   username?: string
   password?: string
-  // WebSocket
+  // WebSocket (server, client), sACN (receiver, sender, bidirectional)
   mode?: string
-  format?: string
-  pingInterval?: number
   // HTTP
   basePath?: string
   cors?: boolean
@@ -124,26 +124,11 @@ export interface Connection {
   // MIDI
   inputPort?: string
   outputPort?: string
-  // Socket.IO (uses mode, address, namespace from above)
-  autoReconnect?: boolean
   // HTTP extended
   authToken?: string
-  timeout?: number
-  pollInterval?: number
-  // Art-Net / sACN extended
-  normalize?: boolean
-  artnetMode?: 'channel' | 'universe'
-  syncAddress?: string
   // DMX extended
   dmxInterface?: 'enttec-pro' | 'open-dmx' | 'ftdi' | 'virtual'
-  baudRate?: number
-  direction?: 'input' | 'output' | 'both'
-  channels?: number
   refreshRate?: number
-  // MIDI extended
-  deviceName?: string
-  // WebSocket extended
-  customHeaders?: string
   // Security
   token?: string
 }
@@ -445,7 +430,7 @@ export interface ClaspAPI {
   getBridgeStatus: () => Promise<{ ready: boolean; protocols?: string[] | null }>
   sendTestSignal: (config: any) => Promise<{ success: boolean; error?: string }>
   sendTestSignalBatch: (signals: any[]) => Promise<any>
-  sendSignal: (bridgeId: string | any, address?: string, value?: any) => Promise<void>
+  routeSignal: (signal: { sourceId?: string; protocol: AnyProtocol; address: string; value: any }) => Promise<{ success: boolean; error?: string }>
   startLearnMode: (target: string) => Promise<void>
   stopLearnMode: () => Promise<void>
   getAppVersion: () => Promise<string>

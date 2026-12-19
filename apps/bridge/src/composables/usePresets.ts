@@ -7,9 +7,9 @@ export { presets, getPreset, searchPresets, categories }
 
 export function usePresets() {
   return {
-    presets: presets as Preset[],
-    getPreset: getPreset as (id: string) => Preset | undefined,
-    searchPresets: searchPresets as (query: string) => Preset[],
+    presets: presets as unknown as Preset[],
+    getPreset: getPreset as unknown as (id: string) => Preset | undefined,
+    searchPresets: searchPresets as unknown as (query: string) => Preset[],
     categories,
   }
 }

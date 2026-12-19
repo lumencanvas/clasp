@@ -50,7 +50,7 @@ async function healthCheck(id: string) {
   return invoke<{ healthy: boolean }>('healthCheck', id)
 }
 
-async function sendTestSignal(config: { protocol: string; address: string; signalAddress: string; value: any }) {
+async function sendTestSignal(config: { protocol: string; bridgeId?: string; signalAddress: string; value: any }) {
   const { invoke } = useElectron()
   return invoke<{ success: boolean; error?: string }>('sendTestSignal', config)
 }
