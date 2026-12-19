@@ -122,9 +122,14 @@ Send a signal through a specific bridge.
   "type": "send_signal",
   "bridge_id": "bridge-id",
   "address": "/control/fader1",
-  "value": 0.75
+  "value": 0.75,
+  "request_id": "optional, given back in the reply"
 }
 ```
+
+The address is a full CLASP address under the bridge's namespace (`/osc/fader1`
+for an OSC bridge). The reply is an `error` when the bridge could not send, for
+example an OSC bridge with no output address.
 
 ### ping
 Health ping.
@@ -159,7 +164,9 @@ Or for errors:
 The service emits events for bridge activity:
 
 ### signal
-Received signal from a bridge.
+Received signal from a bridge. A bundle gives one `signal` per message. For a
+published signal (a MIDI note) `signal_type` is `event` or `stream`; a SET has
+none.
 
 ```json
 {

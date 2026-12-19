@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
 use crate::{Bridge, BridgeConfig, BridgeError, BridgeEvent, Result};
 
@@ -233,7 +233,8 @@ impl Bridge for OscBridge {
                 Message::Publish(pub_msg) => &pub_msg.address,
                 _ => "",
             };
-            warn!(
+            // Every SET is downgraded, so this is one line per message sent.
+            debug!(
                 address = %address,
                 original_qos = ?original_qos,
                 "CLASP->OSC: QoS downgraded to Fire (UDP has no delivery guarantees)"

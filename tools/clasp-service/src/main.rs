@@ -10,12 +10,14 @@ use anyhow::{anyhow, Result};
 use clasp_bridge::{Bridge, BridgeEvent};
 use clasp_core::{Message, SetMessage, Value};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, RwLock};
 use tracing::{debug, error, info};
 use uuid::Uuid;
 
-// Import all bridge types
+mod output;
+mod release;
+mod signals;
 
 /// Request from Electron
 #[derive(Debug, Deserialize)]
@@ -44,6 +46,10 @@ enum Request {
         bridge_id: String,
         address: String,
         value: serde_json::Value,
+        /// Given back in the reply, so the caller can tell which signal it
+        /// is about.
+        #[serde(default)]
+        request_id: Option<String>,
     },
     #[serde(rename = "ping")]
     Ping,
@@ -56,7 +62,12 @@ enum Request {
 #[serde(tag = "type")]
 enum Response {
     #[serde(rename = "ok")]
-    Ok { data: serde_json::Value },
+    Ok {
+        data: serde_json::Value,
+        /// The `request_id` of the send_signal this answers, if it had one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
     /// `bridge_id` is set when the request was for one bridge: a
     /// create_bridge that failed names the bridge it was creating, so the
     /// app can show the error on that connection.
@@ -65,12 +76,17 @@ enum Response {
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         bridge_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
     },
     #[serde(rename = "signal")]
     Signal {
         bridge_id: String,
         address: String,
         value: serde_json::Value,
+        /// "event" or "stream" for a published signal; absent for a SET.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signal_type: Option<&'static str>,
     },
     #[serde(rename = "bridge_event")]
     BridgeEvent {
@@ -82,6 +98,23 @@ enum Response {
     /// build includes, so the app can offer only those.
     #[serde(rename = "ready")]
     Ready { protocols: Vec<&'static str> },
+}
+
+impl Response {
+    fn ok(data: serde_json::Value) -> Self {
+        Self::Ok {
+            data,
+            request_id: None,
+        }
+    }
+
+    fn error(message: String, bridge_id: Option<String>) -> Self {
+        Self::Error {
+            message,
+            bridge_id,
+            request_id: None,
+        }
+    }
 }
 
 /// Bridge info for listing
@@ -204,35 +237,13 @@ impl BridgeService {
                     while let Some(event) = event_rx.recv().await {
                         match event {
                             BridgeEvent::ToClasp(msg) => {
-                                // Track received messages
-                                {
-                                    let mut m = metrics_clone.write().await;
-                                    m.messages_received += 1;
+                                // One signal, or one per message of a bundle.
+                                let signals = signals::responses(&bridge_id, &msg);
+                                metrics_clone.write().await.messages_received +=
+                                    signals.len() as u64;
+                                for signal in signals {
+                                    let _ = signal_tx.send(signal).await;
                                 }
-
-                                // Extract address and value from the message
-                                let (address, value) = match &*msg {
-                                    Message::Set(set) => {
-                                        (set.address.clone(), value_to_json(&set.value))
-                                    }
-                                    Message::Publish(pub_msg) => {
-                                        let val = pub_msg
-                                            .value
-                                            .as_ref()
-                                            .map(value_to_json)
-                                            .unwrap_or(serde_json::json!(null));
-                                        (pub_msg.address.clone(), val)
-                                    }
-                                    _ => continue,
-                                };
-
-                                let _ = signal_tx
-                                    .send(Response::Signal {
-                                        bridge_id: bridge_id.clone(),
-                                        address,
-                                        value,
-                                    })
-                                    .await;
                             }
                             BridgeEvent::Connected => {
                                 let _ = signal_tx
@@ -319,6 +330,7 @@ impl BridgeService {
         let mut bridges = self.bridges.write().await;
         if let Some(mut bridge) = bridges.remove(id) {
             bridge.bridge.stop().await?;
+            release::udp_port(&bridge.info.source, &bridge.info.source_addr).await;
             Ok(())
         } else {
             Err(anyhow!("Bridge not found: {}", id))
@@ -470,8 +482,13 @@ impl BridgeService {
                 unlock: false,
                 ttl: None,
             });
-            bridge.bridge.send(msg).await?;
-            Ok(())
+            let sent = bridge.bridge.send(msg).await;
+            let mut metrics = bridge.metrics.write().await;
+            match &sent {
+                Ok(()) => metrics.messages_sent += 1,
+                Err(_) => metrics.errors += 1,
+            }
+            Ok(sent?)
         } else {
             Err(anyhow!("Bridge not found: {}", bridge_id))
         }
@@ -570,26 +587,22 @@ async fn main() -> Result<()> {
     let (tx, mut rx) = mpsc::channel::<Response>(100);
     let service = Arc::new(BridgeService::new(tx));
 
+    let lines = output::Lines::stdout();
+
     // Spawn stdout writer for async events
+    let events = lines.clone();
     let stdout_handle = tokio::spawn(async move {
-        let mut stdout = tokio::io::stdout();
         while let Some(response) = rx.recv().await {
-            if let Ok(json) = serde_json::to_string(&response) {
-                let _ = stdout.write_all(json.as_bytes()).await;
-                let _ = stdout.write_all(b"\n").await;
-                let _ = stdout.flush().await;
-            }
+            events.write(&response).await;
         }
     });
 
     // Send ready signal
-    let mut stdout = tokio::io::stdout();
-    let ready = serde_json::to_string(&Response::Ready {
-        protocols: clasp_bridge::factory::protocols(),
-    })?;
-    stdout.write_all(ready.as_bytes()).await?;
-    stdout.write_all(b"\n").await?;
-    stdout.flush().await?;
+    lines
+        .write(&Response::Ready {
+            protocols: clasp_bridge::factory::protocols(),
+        })
+        .await;
 
     info!("Bridge service ready");
 
@@ -614,36 +627,16 @@ async fn main() -> Result<()> {
 
                 debug!("Received: {}", trimmed);
 
-                let response = match serde_json::from_str::<Request>(trimmed) {
+                let (response, is_shutdown) = match serde_json::from_str::<Request>(trimmed) {
                     Ok(request) => {
                         let is_shutdown = matches!(request, Request::Shutdown);
-                        let resp = handle_request(&service, request).await;
-
-                        // Send response
-                        if let Ok(json) = serde_json::to_string(&resp) {
-                            let mut stdout = tokio::io::stdout();
-                            let _ = stdout.write_all(json.as_bytes()).await;
-                            let _ = stdout.write_all(b"\n").await;
-                            let _ = stdout.flush().await;
-                        }
-
-                        if is_shutdown {
-                            break;
-                        }
-                        continue;
+                        (handle_request(&service, request).await, is_shutdown)
                     }
-                    Err(e) => Response::Error {
-                        message: format!("Invalid JSON: {}", e),
-                        bridge_id: None,
-                    },
+                    Err(e) => (Response::error(format!("Invalid JSON: {}", e), None), false),
                 };
-
-                // Send error response
-                if let Ok(json) = serde_json::to_string(&response) {
-                    let mut stdout = tokio::io::stdout();
-                    let _ = stdout.write_all(json.as_bytes()).await;
-                    let _ = stdout.write_all(b"\n").await;
-                    let _ = stdout.flush().await;
+                lines.write(&response).await;
+                if is_shutdown {
+                    break;
                 }
             }
             Err(e) => {
@@ -673,58 +666,39 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
             .create_bridge(id.clone(), source, source_addr, target, target_addr, config)
             .await
         {
-            Ok(info) => Response::Ok {
-                data: serde_json::to_value(info).unwrap_or(serde_json::json!(null)),
-            },
-            Err(e) => Response::Error {
-                message: e.to_string(),
-                bridge_id: id,
-            },
+            Ok(info) => Response::ok(serde_json::to_value(info).unwrap_or(serde_json::json!(null))),
+            Err(e) => Response::error(e.to_string(), id),
         },
         Request::DeleteBridge { id } => match service.delete_bridge(&id).await {
-            Ok(()) => Response::Ok {
-                data: serde_json::json!({"deleted": id}),
-            },
-            Err(e) => Response::Error {
-                message: e.to_string(),
-                bridge_id: None,
-            },
+            Ok(()) => Response::ok(serde_json::json!({"deleted": id})),
+            Err(e) => Response::error(e.to_string(), None),
         },
         Request::ListBridges => {
             let bridges = service.list_bridges().await;
-            Response::Ok {
-                data: serde_json::to_value(bridges).unwrap_or(serde_json::json!([])),
-            }
+            Response::ok(serde_json::to_value(bridges).unwrap_or(serde_json::json!([])))
         }
         Request::GetDiagnostics { bridge_id } => match service.get_diagnostics(bridge_id).await {
-            Ok(data) => Response::Ok { data },
-            Err(e) => Response::Error {
-                message: e.to_string(),
-                bridge_id: None,
-            },
+            Ok(data) => Response::ok(data),
+            Err(e) => Response::error(e.to_string(), None),
         },
-        Request::HealthCheck => {
-            let health = service.health_check().await;
-            Response::Ok { data: health }
-        }
+        Request::HealthCheck => Response::ok(service.health_check().await),
         Request::SendSignal {
             bridge_id,
             address,
             value,
+            request_id,
         } => match service.send_signal(&bridge_id, address, value).await {
             Ok(()) => Response::Ok {
                 data: serde_json::json!({"sent": true}),
+                request_id,
             },
             Err(e) => Response::Error {
                 message: e.to_string(),
                 bridge_id: None,
+                request_id,
             },
         },
-        Request::Ping => Response::Ok {
-            data: serde_json::json!({"pong": true}),
-        },
-        Request::Shutdown => Response::Ok {
-            data: serde_json::json!({"shutdown": true}),
-        },
+        Request::Ping => Response::ok(serde_json::json!({"pong": true})),
+        Request::Shutdown => Response::ok(serde_json::json!({"shutdown": true})),
     }
 }
