@@ -407,19 +407,34 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      # The integration tests run these; they skip when one is missing.
+      - name: Build the service, router and CLI
+        run: cargo build --locked -p clasp-service -p clasp-router-server -p clasp-cli
+
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
+      - name: Build the JS client (the HELLO version test reads it)
+        working-directory: bindings/js/packages/clasp-core
+        run: npm install && npm run build
+
       - name: Install dependencies
         working-directory: apps/bridge
         run: npm ci
 
-      - name: Run unit tests
+      - name: Run unit and integration tests
         working-directory: apps/bridge
         run: npm test
-        continue-on-error: true  # Don't fail CI if desktop tests need setup
 
   build-electron:
     name: Build Electron (${{ matrix.os }})

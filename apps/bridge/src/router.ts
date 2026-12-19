@@ -6,11 +6,6 @@ const routes = [
     redirect: '/flow',
   },
   {
-    path: '/links',
-    name: 'links',
-    component: () => import('./components/panels/DirectLinksPanel.vue'),
-  },
-  {
     path: '/routes',
     name: 'routes',
     component: () => import('./components/panels/SignalRoutesPanel.vue'),

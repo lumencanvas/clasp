@@ -144,6 +144,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - `@clasp-to/core` from esm.sh and bundlers that use the `browser` condition was an empty module.
 - A damaged `--persist` file is kept under another name. It was overwritten by the next snapshot.
 - Bridge app: it only received. Values now go from the router out through a connection, signal routes and presets work, OSC bundles arrive, and a failed test signal shows the real error.
+- Bridge app: a connection uses the router it was given, remote ones included, instead of the first local one. Direct links, which never worked, become signal routes. The CLI export prints commands `clasp bridge` accepts, without secrets.
 - `@clasp-to/relay`: port 0 picks a free port, and a relay with TLS reports a `wss://` URL.
 
 ### Performance and limits

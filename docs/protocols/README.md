@@ -62,6 +62,19 @@ These need a relay built with the `mqtt-server` and `osc-server` features. The r
 
 Embedded mode provides lower latency (no network hop between bridge and router) and simpler deployment (one process instead of two). Use this when the relay and the protocol devices are on the same machine or network.
 
+### The Bridge App
+
+Some things work differently in the app than with `clasp bridge`:
+
+- A connection uses the router chosen in its form, one the app runs or a remote one added with **+ REMOTE**. If that router is unavailable, the connection says so and waits; it never uses another.
+- Signal routes run only while the app is open.
+- Bundles go to and from the router as separate values, so they are not applied all or none.
+- A whole number from a client, such as `1.0` sent to sACN, is read as level 1, not as full: send `255` for full. Signal routes already send levels.
+- After a reconnect, a connection that both receives and sends may send out the values it received before.
+- Changes to a running local router take effect when the app restarts.
+- **Export** (CLI) prints the `clasp bridge` command for each connection. Tokens and passwords in it are placeholders to fill in.
+- Direct links, a 4.x feature that never forwarded anything, are gone. Saved ones, and those in old config files, become connections and signal routes; a route that needs a channel or controller number starts turned off.
+
 ## Address Mapping
 
 External protocol addresses appear under a namespace prefix in the CLASP address space. This prevents collisions between protocols and makes the origin of each signal clear.

@@ -45,7 +45,6 @@ export const presets = [
         namespace: '/latch',
       },
     ],
-    bridges: [],
     mappings: [
       route({ protocol: 'osc', address: '/osc/**' }, { protocol: 'osc', address: '/latch/**' }),
     ],
@@ -70,7 +69,6 @@ export const presets = [
         namespace: '/resolume',
       },
     ],
-    bridges: [],
     mappings: [
       route({ protocol: 'osc', address: '/osc/**' }, { protocol: 'osc', address: '/resolume/**' }),
     ],
@@ -98,7 +96,6 @@ export const presets = [
         universe: 0,
       },
     ],
-    bridges: [],
     mappings: [1, 2, 3, 4].map((n) =>
       route(
         { protocol: 'osc', address: `/osc/1/fader${n}` },
@@ -120,7 +117,6 @@ export const presets = [
       { type: 'midi', name: 'MIDI Input', inputPort: 'default' },
       { type: 'websocket', name: 'WebSocket Server', host: '127.0.0.1', port: 8080, mode: 'server' },
     ],
-    bridges: [],
     mappings: [
       route({ protocol: 'midi', address: '/midi/**' }, { protocol: 'websocket', address: '/ws/midi/**' }),
     ],
@@ -143,7 +139,6 @@ export const presets = [
         topics: ['sensors/#', 'devices/#'],
       },
     ],
-    bridges: [],
     mappings: [],
   },
 
@@ -160,7 +155,6 @@ export const presets = [
       // Listening beyond this computer needs a token (5.0).
       { type: 'http', name: 'HTTP REST API', host: '127.0.0.1', port: 3000, basePath: '/api' },
     ],
-    bridges: [],
     mappings: [],
   },
 
@@ -172,7 +166,6 @@ export const presets = [
     category: 'basic',
     tags: ['minimal', 'basic', 'simple'],
     servers: [router],
-    bridges: [],
     mappings: [],
   },
 ];

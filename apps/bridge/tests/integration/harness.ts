@@ -4,6 +4,7 @@
  * composables running the signal routes. Loopback only.
  */
 import { createRequire } from 'node:module'
+import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import dgram from 'node:dgram'
 import fs from 'node:fs'
@@ -13,12 +14,12 @@ import path from 'node:path'
 const require = createRequire(import.meta.url)
 const root = path.resolve(__dirname, '../../../..')
 
-/** A folder with both binaries, or null when they are not built. */
+/** A folder with the binaries, or null when they are not built. */
 function binaryDir(): string | null {
   const dirs = [process.env.CLASP_BIN_DIR, 'target/debug', 'target/release']
     .filter((d): d is string => Boolean(d))
     .map((d) => path.resolve(root, d))
-  return dirs.find((d) => ['clasp-service', 'clasp-router'].every((b) => fs.existsSync(path.join(d, b)))) ?? null
+  return dirs.find((d) => ['clasp-service', 'clasp-router', 'clasp'].every((b) => fs.existsSync(path.join(d, b)))) ?? null
 }
 
 export const binaries = binaryDir()
@@ -74,6 +75,18 @@ export function artDmx(packet: Buffer) {
   return { universe: packet.readUInt16LE(14), levels: packet.subarray(18) }
 }
 
+/** A router the app does not run, as on another machine. */
+export async function startRouter(port: number, token?: string) {
+  const auth = token ? ['--auth-mode', 'authenticated', '--token', token] : []
+  const proc = spawn(path.join(binaries!, 'clasp-router'), ['--listen', `127.0.0.1:${port}`, ...auth], { stdio: 'ignore' })
+  const { waitForPort } = require('../../electron/ipc/wait-for-port.js')
+  if (!(await waitForPort('127.0.0.1', port))) throw new Error(`No router on ${port}`)
+  return async () => {
+    proc.kill()
+    if (proc.exitCode === null && proc.signalCode === null) await once(proc, 'exit')
+  }
+}
+
 export async function startApp() {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'clasp-bridge-test-'))
   fs.symlinkSync(binaries!, path.join(userData, 'bin'))
@@ -107,6 +120,8 @@ export async function startApp() {
   }
   ;(globalThis as any).window = {
     clasp: {
+      exportCommands: (s: any) => call('export-commands', structuredClone(s)),
+      healthCheck: (i: string) => call('health-check', i),
       routeSignal: (s: any) => call('route-signal', structuredClone(s)),
       startServer: (c: any) => call('start-server', structuredClone(c)),
       stopServer: (i: string) => call('stop-server', i),
@@ -117,11 +132,16 @@ export async function startApp() {
   const { useRouters } = await import('../../src/composables/useRouters')
   const { useConnections } = await import('../../src/composables/useConnections')
   const routes = useRoutes()
+  const routers = useRouters()
+  const connections = useConnections()
   state.setMainWindow({
     webContents: {
       send(channel: string, data: any) {
         sent.push({ channel, data })
-        if (channel === 'signal') void routes.processSignal(data) // App.vue
+        // As App.vue does.
+        if (channel === 'signal') void routes.processSignal(data)
+        if (channel === 'server-status') routers.handleStatusUpdate(data)
+        if (channel === 'bridge-router-status') connections.handleRouterStatus(data)
       },
     },
   })
@@ -134,11 +154,11 @@ export async function startApp() {
     call,
     state,
     routes,
-    routers: useRouters(),
-    connections: useConnections(),
+    routers,
+    connections,
     /** Add a connection as the form does; wait until its router has it. */
     async connect(config: any) {
-      await useConnections().add(config)
+      await connections.add(config)
       await until(() => state.bridgeRouterConnections.get(config.id)?.welcomed, `${config.id} on the router`)
     },
     async stop() {

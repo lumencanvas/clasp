@@ -13,18 +13,6 @@ export const protocolNames: Record<AnyProtocol, string> = {
   http: 'HTTP',
 }
 
-export const defaultAddresses: Partial<Record<AnyProtocol, string>> = {
-  osc: '0.0.0.0:9000',
-  midi: 'default',
-  artnet: '0.0.0.0:6454',
-  dmx: '/dev/ttyUSB0',
-  clasp: 'localhost:7330',
-  mqtt: 'localhost:1883',
-  websocket: '0.0.0.0:8080',
-  socketio: '0.0.0.0:3001',
-  http: '0.0.0.0:3000',
-}
-
 export const protocolHints: Record<Protocol, string> = {
   osc: 'OSC connection - OSC messages from controllers into CLASP, and out to an output address',
   midi: 'MIDI connection - connect to MIDI devices and translate to/from CLASP signals',

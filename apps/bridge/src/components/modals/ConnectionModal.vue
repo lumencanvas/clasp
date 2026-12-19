@@ -2,6 +2,7 @@
 import { ref, computed, watch, markRaw, type Component } from 'vue'
 import type { Connection, Protocol } from '../../lib/types'
 import { useConnections } from '../../composables/useConnections'
+import { useRouters } from '../../composables/useRouters'
 import { useNotifications } from '../../composables/useNotifications'
 import { useDiagnostics } from '../../composables/useDiagnostics'
 import { allProtocols, protocolNames, protocolHints } from '../../lib/constants'
@@ -29,6 +30,7 @@ const formRegistry: Record<Protocol, Component> = {
 }
 
 const { add, edit: editConn } = useConnections()
+const { routers } = useRouters()
 const { notify } = useNotifications()
 const { protocolAvailable } = useDiagnostics()
 
@@ -50,14 +52,15 @@ function open(connection?: Connection) {
     editId.value = connection.id
     name.value = connection.name
     protocol.value = (connection.protocol || connection.type || 'osc') as Protocol
-    routerId.value = connection.routerId || ''
+    // One that was removed has to be chosen again.
+    routerId.value = routers.value.some(r => r.id === connection.routerId) ? connection.routerId! : ''
     config.value = { ...connection }
   } else {
     isEdit.value = false
     editId.value = ''
     name.value = ''
     protocol.value = 'osc'
-    routerId.value = ''
+    routerId.value = routers.value.length === 1 ? routers.value[0].id : ''
     config.value = {}
   }
   dialogRef.value?.showModal()
@@ -68,6 +71,10 @@ function close() {
 }
 
 async function save() {
+  if (!routerId.value) {
+    notify(routers.value.length ? 'Choose the router this connection uses.' : 'Add a router first.', 'error')
+    return
+  }
   try {
     const connConfig = {
       ...config.value,
@@ -114,7 +121,6 @@ defineExpose({ open, close })
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Router</label>
             <RouterSelector v-model="routerId" />
           </div>
         </div>

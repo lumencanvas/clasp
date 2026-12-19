@@ -4,6 +4,8 @@ const {
   runningServers, getMainWindow,
   isBridgeReady, getBridgeService, getBridgeProtocols,
 } = require('./state');
+const { checkHealth } = require('./health-check');
+const { routerUrl } = require('./router-lookup');
 const { sendTestSignal, sendTestSignals } = require('./test-signal');
 
 function formatUptime(ms) {
@@ -100,54 +102,7 @@ function registerDiagnosticsHandlers() {
     return allStats;
   });
 
-  ipcMain.handle('health-check', async (event, id) => {
-    const server = runningServers.get(id);
-    if (!server) return { healthy: false, error: 'Server not found' };
-
-    const checks = {
-      processRunning: false,
-      portOpen: false,
-      lastActivityRecent: false,
-      noRecentErrors: true,
-    };
-
-    if (server.process) {
-      checks.processRunning = server.process.exitCode === null;
-    } else {
-      checks.processRunning = server.status === 'running';
-    }
-
-    if (server.port && server.config?.type !== 'dmx') {
-      try {
-        const net = require('net');
-        checks.portOpen = await new Promise((resolve) => {
-          const socket = new net.Socket();
-          socket.setTimeout(2000);
-          socket.on('connect', () => { socket.destroy(); resolve(true); });
-          socket.on('error', () => resolve(false));
-          socket.on('timeout', () => { socket.destroy(); resolve(false); });
-          socket.connect(server.port, '127.0.0.1');
-        });
-      } catch (e) {
-        checks.portOpen = false;
-      }
-    } else {
-      checks.portOpen = true;
-    }
-
-    const stats = server.stats || {};
-    if (stats.lastActivity) {
-      checks.lastActivityRecent = Date.now() - stats.lastActivity < 60000;
-    }
-    checks.noRecentErrors = !stats.lastError || (Date.now() - stats.lastError > 60000);
-
-    return {
-      healthy: checks.processRunning && checks.portOpen,
-      checks,
-      status: server.status,
-      uptime: stats.startTime ? Date.now() - stats.startTime : 0,
-    };
-  });
+  ipcMain.handle('health-check', (event, id) => checkHealth(id));
 
   ipcMain.handle('get-bridge-status', async () => {
     const bridgeService = getBridgeService();
@@ -203,7 +158,7 @@ function registerDiagnosticsHandlers() {
 
   ipcMain.handle('test-connection', async (event, address) => {
     return new Promise((resolve) => {
-      const wsUrl = address.startsWith('ws://') ? address : `ws://${address}`;
+      const wsUrl = routerUrl(address);
       let ws;
       let timeout;
       let resolved = false;

@@ -2,6 +2,7 @@ import { ref, readonly, computed } from 'vue'
 import type { Router } from '../lib/types'
 import { useElectron } from './useElectron'
 import { loadFromStorage, saveToStorage } from './useStorage'
+import { isUp } from '../lib/choose-router'
 import { useNotifications } from './useNotifications'
 
 const routers = ref<Router[]>([])
@@ -26,12 +27,6 @@ async function restore() {
   const { invoke } = useElectron()
 
   for (const config of saved) {
-    if (config.isRemote) {
-      config.status = 'available'
-      routers.value.push(config)
-      continue
-    }
-
     try {
       const result = await invoke<{ id: string }>('startServer', config)
       config.id = result?.id || config.id
@@ -91,30 +86,20 @@ async function add(config: Partial<Router>) {
     }
     editingRouter.value = null
     saveRouters()
-    notify(`Failed to start router: ${err.message}`, 'error')
+    notify(`${router.isRemote ? 'No connection to' : 'Failed to start'} router "${router.name}": ${err.message}`, 'error')
     return false
   }
 }
 
 async function remove(id: string) {
   const { invoke } = useElectron()
-  const { notify } = useNotifications()
-  const router = routers.value.find(r => r.id === id)
-
-  if (router && !router.isRemote) {
-    try {
-      await invoke('stopServer', id)
-    } catch (err: any) {
-      console.error('Failed to stop router:', err)
-    }
+  try {
+    await invoke('stopServer', id)
+  } catch (err: any) {
+    console.error('Failed to stop router:', err)
   }
-
   routers.value = routers.value.filter(r => r.id !== id)
   saveRouters()
-
-  if (router?.isRemote) {
-    notify(`Removed remote router: ${router.name}`, 'info')
-  }
 }
 
 async function restart(id: string) {
@@ -152,12 +137,13 @@ function cancelEdit() {
   editingRouter.value = null
 }
 
-function addRemote(device: { id: string; name?: string; address?: string; host?: string; port?: number }) {
+async function addRemote(device: { id: string; name?: string; address?: string; host?: string; port?: number }) {
   const { notify } = useNotifications()
+  editingRouter.value = null
   const address = device.address || device.host || ''
   const port = device.port || 7330
   const fullAddress = address.includes(':') ? address : `${address}:${port}`
-  const wsAddress = fullAddress.startsWith('ws://') ? fullAddress : `ws://${fullAddress}`
+  const wsAddress = /^wss?:\/\//.test(fullAddress) ? fullAddress : `ws://${fullAddress}`
 
   const existing = routers.value.find(r =>
     r.address === fullAddress || r.address === wsAddress || r.remoteAddress === fullAddress
@@ -167,34 +153,27 @@ function addRemote(device: { id: string; name?: string; address?: string; host?:
     return
   }
 
-  const remote: Router = {
+  const name = device.name || `Remote Router @ ${fullAddress}`
+  const ok = await add({
     id: `remote-${Date.now()}`,
-    type: 'clasp',
-    protocol: 'clasp',
-    name: device.name || `Remote Router @ ${fullAddress}`,
+    name,
     address: wsAddress,
     remoteAddress: fullAddress,
     isRemote: true,
-    status: 'available',
     discoveredFrom: device.id,
-  }
-
-  routers.value.push(remote)
-  saveRouters()
-  notify(`Added remote router: ${remote.name}`, 'success')
+  })
+  if (ok) notify(`Added remote router: ${name}`, 'success')
 }
 
-const availableRouters = computed(() =>
-  routers.value.filter(r =>
-    r.isRemote || r.status === 'connected' || r.status === 'running' || r.status === 'available'
-  )
-)
+/** The routers that can be used now. */
+const availableRouters = computed(() => routers.value.filter(isUp))
 
 function handleStatusUpdate(status: { id: string; status: string; error?: string }) {
   const router = routers.value.find(r => r.id === status.id)
   if (!router) return false
   router.status = status.status as any
   if (status.error) router.error = status.error
+  else if (isUp(router)) router.error = undefined
   return true
 }
 

@@ -1,7 +1,7 @@
 /**
  * Signals through the app end to end: UDP in, the router, a signal route,
  * UDP out. Runs when clasp-service and clasp-router are built
- * (`cargo build -p clasp-service -p clasp-router-server`).
+ * (`cargo build -p clasp-service -p clasp-router-server -p clasp-cli`).
  */
 import { createRequire } from 'node:module'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -117,7 +117,7 @@ describe.skipIf(!binaries)('the signal path', () => {
 
   it('restarts a connection that is saved with an output address', async () => {
     await app.call('start-server', {
-      ...osc, id: 'osc-in', name: 'OSC in', port: OSC_IN, outputAddress: `127.0.0.1:${devicePort}`,
+      ...osc, id: 'osc-in', name: 'OSC in', routerId: 'router', port: OSC_IN, outputAddress: `127.0.0.1:${devicePort}`,
     })
     await until(() => app.state.bridgeRouterConnections.get('osc-in')?.welcomed, 'the router')
     client.set('/osc/after-edit', 1)

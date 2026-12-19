@@ -1,9 +1,10 @@
 const { ipcMain, dialog, app } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { state, getMainWindow, isBridgeReady } = require('./state');
-const { sendToBridge, setLearnMode, createBridgeOnService } = require('./bridge-service');
+const { state, getMainWindow } = require('./state');
+const { setLearnMode } = require('./bridge-service');
 const { startServer, stopServer } = require('./server-manager');
+const { exportCommands } = require('./cli-export');
 const { routeSignal } = require('./route-output');
 
 const configPath = path.join(app.getPath('userData'), 'clasp-config.json');
@@ -21,51 +22,8 @@ const fileGrants = createFileGrants();
 function registerFileHandlers() {
   ipcMain.handle('get-devices', async () => state.devices);
 
-  ipcMain.handle('get-bridges', async () => state.bridges);
-
-  ipcMain.handle('create-bridge', async (event, config) => {
-    if (isBridgeReady()) {
-      try {
-        // The service uses this id too, so delete-bridge reaches it, and its
-        // answer (or its error) comes back for it.
-        const id = config.id || Date.now().toString();
-        await createBridgeOnService({
-          type: 'create_bridge',
-          id,
-          source: config.source,
-          source_addr: config.sourceAddr,
-          target: config.target,
-          target_addr: config.targetAddr,
-        });
-
-        const bridge = {
-          id,
-          source: config.source,
-          sourceAddr: config.sourceAddr,
-          target: config.target,
-          targetAddr: config.targetAddr,
-          active: true,
-        };
-        state.bridges.push(bridge);
-        return bridge;
-      } catch (e) {
-        console.error('Failed to create bridge:', e);
-        throw e;
-      }
-    }
-
-    const bridge = { id: Date.now().toString(), ...config, active: false };
-    state.bridges.push(bridge);
-    return bridge;
-  });
-
-  ipcMain.handle('delete-bridge', async (event, id) => {
-    if (isBridgeReady()) {
-      sendToBridge({ type: 'delete_bridge', id });
-    }
-    state.bridges = state.bridges.filter(b => b.id !== id);
-    return true;
-  });
+  // The setup as commands; secrets are replaced (see cli-export.js).
+  ipcMain.handle('export-commands', (event, setup) => exportCommands(setup));
 
   ipcMain.handle('add-server', async (event, address) => {
     const server = {

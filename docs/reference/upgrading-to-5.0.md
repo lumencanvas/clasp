@@ -398,6 +398,8 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - MQTT `mqtts://`, `ssl://` and `tls://` connect over TLS; `ws://` and `wss://` are an error.
 - Art-Net and DMX round floats instead of truncating.
 - Bridge app: connections now send. A value set under a connection's namespace goes out to the device, where 4.x only received. Check connections you do not want to send from. OSC and Art-Net send only once their new Output Address is filled in.
+- Bridge app: a connection uses only the router chosen in its form, local or remote (**+ REMOTE**, with a token if it needs one). 4.x used the first running local router without saying so. If a saved connection has no router and you have several, the app asks you to choose.
+- Bridge app: direct links never forwarded anything and are gone. Saved links and those in old config files become connections and signal routes. A route that needs a channel or controller number starts turned off: open it and fill that in.
 - Bridge app: presets changed. Apply them again instead of keeping connections made from the 4.x ones.
 - Bridge app: sACN, Art-Net and MIDI connections now use their saved form values (some were ignored before).
 - Every bridge takes a `namespace` option (the Bridge app's advanced Namespace field, now sent): its signals move from `/artnet/...`, `/dmx/...` and so on to that namespace. Saved app connections with a Namespace filled in start using it; clear the field (or leave `/` alone in it) to keep the default. A namespace with wildcards or empty segments is refused.

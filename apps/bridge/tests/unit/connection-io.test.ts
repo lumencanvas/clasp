@@ -83,7 +83,7 @@ describe('the forms', () => {
     const electron = read('electron/ipc', '.js').map(([, text]) => text).join('\n')
     const unread = read('src/components/forms', 'Form.vue').flatMap(([file, text]) =>
       [...text.matchAll(/update\('(\w+)'/g)]
-        .filter(([, field]) => !new RegExp(`config\\.${field}\\b`).test(electron))
+        .filter(([, field]) => !new RegExp(`\\b(config|c)\\.${field}\\b`).test(electron))
         .map(([, field]) => `${file}: ${field}`))
     expect(unread).toEqual([])
   })

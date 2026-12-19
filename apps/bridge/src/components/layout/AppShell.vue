@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import Sidebar from './Sidebar.vue'
 import TabBar from './TabBar.vue'
 import RouterModal from '../modals/RouterModal.vue'
+import RemoteRouterModal from '../modals/RemoteRouterModal.vue'
 import ConnectionModal from '../modals/ConnectionModal.vue'
 import ExportModal from '../modals/ExportModal.vue'
 import { useMonitor } from '../../composables/useMonitor'
@@ -28,6 +29,7 @@ onMounted(async () => {
 
 const sidebarOpen = ref(false)
 const routerModalRef = ref<InstanceType<typeof RouterModal> | null>(null)
+const remoteRouterModalRef = ref<InstanceType<typeof RemoteRouterModal> | null>(null)
 const connectionModalRef = ref<InstanceType<typeof ConnectionModal> | null>(null)
 const exportModalRef = ref<InstanceType<typeof ExportModal> | null>(null)
 
@@ -40,7 +42,8 @@ function closeSidebar() {
 }
 
 function openRouterModal(router?: any) {
-  routerModalRef.value?.open(router)
+  if (router?.isRemote) remoteRouterModalRef.value?.open(router)
+  else routerModalRef.value?.open(router)
 }
 
 function openConnectionModal(connection?: any) {
@@ -104,6 +107,7 @@ async function handleImport() {
         :open="sidebarOpen"
         @close="closeSidebar"
         @add-router="openRouterModal"
+        @add-remote="remoteRouterModalRef?.open()"
         @add-connection="openConnectionModal"
         @edit-router="openRouterModal"
         @edit-connection="openConnectionModal"
@@ -137,6 +141,7 @@ async function handleImport() {
     </footer>
 
     <RouterModal ref="routerModalRef" />
+    <RemoteRouterModal ref="remoteRouterModalRef" />
     <ConnectionModal ref="connectionModalRef" />
     <ExportModal ref="exportModalRef" />
   </div>

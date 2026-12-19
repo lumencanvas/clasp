@@ -51,11 +51,13 @@ async function applyPreset(presetId: string) {
     }
   }
 
+  const router = availableRouters.value[0]
+  if (!router) return
   let failed = 0
   const stamp = `${preset.id}-${Date.now()}`
   const connections = preset.servers.filter((s: any) => s.type !== 'clasp')
   for (const [i, config] of connections.entries()) {
-    if (!(await addConnection({ ...config, id: `${stamp}-c${i}`, protocol: config.type } as any))) failed++
+    if (!(await addConnection({ ...config, id: `${stamp}-c${i}`, protocol: config.type, routerId: router.id } as any))) failed++
   }
 
   for (const [i, mapping] of preset.mappings.entries()) {
@@ -66,7 +68,7 @@ async function applyPreset(presetId: string) {
     notify(`Applied "${preset.name}" preset, but ${failed} connection(s) did not start`, 'warning')
     return
   }
-  notify(`Applied "${preset.name}" preset`, 'success')
+  notify(`Applied "${preset.name}" preset on router "${router.name}"`, 'success')
 }
 
 async function finish() {

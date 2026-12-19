@@ -9,10 +9,8 @@ const api = {
   startServer: (config) => ipcRenderer.invoke('start-server', config),
   stopServer: (id) => ipcRenderer.invoke('stop-server', id),
 
-  // Bridge management
-  getBridges: () => ipcRenderer.invoke('get-bridges'),
-  createBridge: (config) => ipcRenderer.invoke('create-bridge', config),
-  deleteBridge: (id) => ipcRenderer.invoke('delete-bridge', id),
+  // The setup as commands
+  exportCommands: (setup) => ipcRenderer.invoke('export-commands', setup),
 
   // Server logs and diagnostics
   getServerLogs: (id) => ipcRenderer.invoke('get-server-logs', id),

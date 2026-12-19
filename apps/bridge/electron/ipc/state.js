@@ -18,7 +18,6 @@ let bridgeProtocols = null;
 
 const state = {
   devices: [],
-  bridges: [],
 };
 
 function getMainWindow() {

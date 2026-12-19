@@ -7,23 +7,16 @@ const {
   MAX_LOG_LINES, getMainWindow, isBridgeReady, getBridgeProtocols,
 } = require('./state');
 const { sendToBridge, createBridgeOnService } = require('./bridge-service');
-const { connectBridgeToRouter, createClaspMonitor } = require('./router-connection');
+const {
+  connectBridgeToRouter, connectWaitingBridges, dropBridgesOf, createClaspMonitor,
+} = require('./router-connection');
+const { startRemoteRouter, stopRemoteRouter } = require('./remote-router');
+const { routerToken } = require('./router-lookup');
 const { getBinaryPath } = require('./paths');
 const { waitForPort } = require('./wait-for-port');
 const { routerArgs, listenAddress } = require('./router-args');
-const {
-  assertProtocolBuilt,
-  dmxBridgeConfig,
-  mqttBridgeConfig,
-  sacnBridgeSpec,
-  artnetAddr,
-  midiInput,
-  withNamespace,
-  socketIoBridgeConfig,
-  webSocketAddr,
-  socketIoUrl,
-} = require('./protocols');
-const { outputTarget } = require('./connection-io');
+const { assertProtocolBuilt } = require('./protocols');
+const { bridgeSpec } = require('./bridge-spec');
 
 function createServerStats() {
   return {
@@ -129,17 +122,7 @@ async function startClaspServer(config) {
         });
 
         // Close all bridge connections using this router
-        for (const [bridgeId, conn] of bridgeRouterConnections) {
-          if (conn.routerId === config.id) {
-            try { conn.ws.close(); } catch (e) { /* ignore */ }
-            bridgeRouterConnections.delete(bridgeId);
-            getMainWindow()?.webContents.send('bridge-router-status', {
-              bridgeId,
-              connected: false,
-              error: 'Router stopped',
-            });
-          }
-        }
+        dropBridgesOf(config.id, 'Router stopped');
 
         runningServers.delete(config.id);
       });
@@ -177,20 +160,12 @@ async function startClaspServer(config) {
         }
 
         try {
-          await createClaspMonitor(config.id, `ws://${dialHost}:${port}`, config.token);
+          await createClaspMonitor(config.id, `ws://${dialHost}:${port}`, routerToken(config));
         } catch (err) {
           // Non-critical
         }
 
-        // Connect any bridges waiting for a router
-        for (const [bridgeId, server] of runningServers) {
-          if (server.config?.target_addr === 'internal' && !bridgeRouterConnections.has(bridgeId)) {
-            connectBridgeToRouter(bridgeId, server.config?.routerId).catch(err => {
-              console.error(`Failed to connect bridge ${bridgeId} to new router:`, err);
-            });
-          }
-        }
-
+        connectWaitingBridges(config.id);
         resolve({ id: config.id, status: serverState.status });
       }).catch(reject);
 
@@ -212,195 +187,18 @@ function createBridgeServer(config, logMessage, port = null) {
 
   runningServers.set(config.id, serverState);
 
-  connectBridgeToRouter(config.id, config.routerId).catch(err => {
+  connectBridgeToRouter(config.id).catch(err => {
     console.error(`Failed to connect bridge ${config.id} to router:`, err);
   });
 
   return { id: config.id, status: 'running' };
 }
 
-async function startOscServer(config) {
-  const addr = `${config.bind || '0.0.0.0'}:${config.port || 9000}`;
+async function startBridge(config) {
+  const { request, port, log } = bridgeSpec(config);
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
-
-  await createBridgeOnService({
-    type: 'create_bridge',
-    id: config.id,
-    source: 'osc',
-    source_addr: addr,
-    ...outputTarget(config),
-    config: withNamespace({}, config),
-  });
-
-  return createBridgeServer(config, `OSC listening on ${addr}`, config.port || 9000);
-}
-
-async function startMqttServer(config) {
-  const addr = `${config.host || 'localhost'}:${config.port || 1883}`;
-  if (!isBridgeReady()) throw new Error('Bridge service not ready');
-
-  await createBridgeOnService({
-    type: 'create_bridge',
-    id: config.id,
-    source: 'mqtt',
-    source_addr: addr,
-    target: 'clasp',
-    target_addr: 'internal',
-    config: withNamespace(mqttBridgeConfig(config), config),
-  });
-
-  return createBridgeServer(config, `MQTT connecting to ${addr}`, config.port || 1883);
-}
-
-async function startWebSocketServer(config) {
-  const addr = webSocketAddr(config);
-  if (!isBridgeReady()) throw new Error('Bridge service not ready');
-
-  await createBridgeOnService({
-    type: 'create_bridge',
-    id: config.id,
-    source: 'websocket',
-    source_addr: addr,
-    target: 'clasp',
-    target_addr: 'internal',
-    config: withNamespace({ mode: config.mode || 'server' }, config),
-  });
-
-  return createBridgeServer(
-    config,
-    `WebSocket ${config.mode || 'server'} on ${addr}`,
-    parseInt(addr.split(':').pop()) || 8080
-  );
-}
-
-async function startHttpServer(config) {
-  // The form's host and port (it used to be ignored: always 0.0.0.0:3000).
-  const host = !config.host || config.host === 'localhost' ? '127.0.0.1' : config.host;
-  const addr = config.bind || `${host}:${config.port || 3000}`;
-  if (!isBridgeReady()) throw new Error('Bridge service not ready');
-
-  await createBridgeOnService({
-    type: 'create_bridge',
-    id: config.id,
-    source: 'http',
-    source_addr: addr,
-    target: 'clasp',
-    target_addr: 'internal',
-    config: withNamespace({
-      base_path: config.basePath || '/api',
-      cors: config.cors !== false,
-      cors_origins: String(config.corsOrigins || '')
-        .split(',')
-        .map((o) => o.trim())
-        .filter(Boolean),
-      ...(config.authToken ? { token: config.authToken } : {}),
-    }, config),
-  });
-
-  return createBridgeServer(
-    config,
-    `HTTP API on ${addr}${config.basePath || '/api'}`,
-    parseInt(addr.split(':')[1]) || 3000
-  );
-}
-
-async function startArtNetServer(config) {
-  const addr = artnetAddr(config);
-  if (!isBridgeReady()) throw new Error('Bridge service not ready');
-
-  await createBridgeOnService({
-    type: 'create_bridge',
-    id: config.id,
-    source: 'artnet',
-    source_addr: addr,
-    ...outputTarget(config),
-    config: withNamespace({
-      subnet: config.subnet || 0,
-      universe: config.universe || 0,
-    }, config),
-  });
-
-  return createBridgeServer(
-    config,
-    `Art-Net on ${addr} (${config.subnet || 0}:${config.universe || 0})`,
-    parseInt(addr.split(':').pop()) || 6454
-  );
-}
-
-async function startSacnServer(config) {
-  const spec = sacnBridgeSpec(config);
-  if (!isBridgeReady()) throw new Error('Bridge service not ready');
-
-  await createBridgeOnService({
-    type: 'create_bridge',
-    id: config.id,
-    source: 'sacn',
-    source_addr: spec.source_addr,
-    target: 'clasp',
-    target_addr: 'internal',
-    config: withNamespace(spec.config, config),
-  });
-
-  const list = spec.config.universes.join(', ');
-  return createBridgeServer(config, `sACN universe ${list} on ${spec.source_addr}`, config.port || 5568);
-}
-
-async function startDmxServer(config) {
-  const serialPort = config.serialPort || '/dev/ttyUSB0';
-  if (!isBridgeReady()) throw new Error('Bridge service not ready');
-
-  await createBridgeOnService({
-    type: 'create_bridge',
-    id: config.id,
-    source: 'dmx',
-    source_addr: serialPort,
-    target: 'clasp',
-    target_addr: 'internal',
-    config: withNamespace(dmxBridgeConfig(config), config),
-  });
-
-  return createBridgeServer(
-    config,
-    `DMX on ${serialPort} (U${config.universe || 0})`,
-    null
-  );
-}
-
-async function startMidiServer(config) {
-  const input = midiInput(config);
-  if (!isBridgeReady()) throw new Error('Bridge service not ready');
-
-  await createBridgeOnService({
-    type: 'create_bridge',
-    id: config.id,
-    source: 'midi',
-    source_addr: input,
-    ...outputTarget(config),
-    config: withNamespace({}, config),
-  });
-
-  return createBridgeServer(config, `MIDI ${input}`, null);
-}
-
-async function startSocketIoServer(config) {
-  const addr = socketIoUrl(config);
-  if (!isBridgeReady()) throw new Error('Bridge service not ready');
-
-  await createBridgeOnService({
-    type: 'create_bridge',
-    id: config.id,
-    source: 'socketio',
-    source_addr: addr,
-    target: 'clasp',
-    target_addr: 'internal',
-    config: socketIoBridgeConfig(config),
-  });
-
-  return createBridgeServer(
-    config,
-    `Socket.IO connecting to ${addr}`,
-    parseInt(addr.split(':').pop()) || 3000
-  );
+  await createBridgeOnService({ type: 'create_bridge', id: config.id, ...request });
+  return createBridgeServer(config, log, port);
 }
 
 async function startServer(config) {
@@ -408,34 +206,27 @@ async function startServer(config) {
   const serverId = config.id || Date.now().toString();
   config.id = serverId;
 
-  const starters = {
-    clasp: startClaspServer,
-    osc: startOscServer,
-    mqtt: startMqttServer,
-    websocket: startWebSocketServer,
-    http: startHttpServer,
-    artnet: startArtNetServer,
-    sacn: startSacnServer,
-    dmx: startDmxServer,
-    midi: startMidiServer,
-    socketio: startSocketIoServer,
-  };
-
-  const starter = starters[serverType];
-  if (!starter) throw new Error(`Unknown server type: ${serverType}`);
   assertProtocolBuilt(serverType, getBridgeProtocols());
 
   // Saving an edited connection starts it again under its id; the running
   // one holds its port until it is stopped.
-  if (serverType !== 'clasp' && runningServers.has(serverId)) await stopServer(serverId);
+  const isLocalRouter = serverType === 'clasp' && !config.isRemote;
+  if (!isLocalRouter && runningServers.has(serverId)) await stopServer(serverId);
 
-  const result = await starter(config);
+  let result;
+  if (isLocalRouter) result = await startClaspServer(config);
+  else if (serverType === 'clasp') result = await startRemoteRouter(config, createServerStats());
+  else result = await startBridge(config);
   return { id: serverId, status: result.status || 'running' };
 }
 
 async function stopServer(id) {
   const server = runningServers.get(id);
   if (!server) return false;
+  if (server.remote) {
+    stopRemoteRouter(server);
+    return true;
+  }
 
   if (claspMonitors.has(id)) {
     try {

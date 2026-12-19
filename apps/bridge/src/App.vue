@@ -6,7 +6,7 @@ import OnboardingModal from './components/modals/OnboardingModal.vue'
 import { useElectron } from './composables/useElectron'
 import { useRouters } from './composables/useRouters'
 import { useConnections } from './composables/useConnections'
-import { useBridges } from './composables/useBridges'
+import { convertSavedLinks } from './composables/useDirectLinks'
 import { useRoutes } from './composables/useRoutes'
 import { useMonitor } from './composables/useMonitor'
 import { useDevices } from './composables/useDevices'
@@ -20,7 +20,6 @@ import { useNotifications } from './composables/useNotifications'
 const { on } = useElectron()
 const { restore: restoreRouters, handleStatusUpdate: handleRouterStatus } = useRouters()
 const { restore: restoreConnections, handleStatusUpdate: handleConnStatus, handleRouterStatus: handleBridgeRouterStatus } = useConnections()
-const { restore: restoreBridges, handleBridgeEvent } = useBridges()
 const { load: loadRoutes, processSignal } = useRoutes()
 const { addSignal, startRateCounter, stopRateCounter } = useMonitor()
 const { load: loadDevices, upsert: upsertDevice } = useDevices()
@@ -37,16 +36,6 @@ onMounted(async () => {
   // Load persisted data
   loadRoutes()
   loadTokens()
-
-  // Wait for bridge service, then restore state
-  await checkBridgeStatus()
-  await restoreRouters()
-  await restoreConnections()
-  await restoreBridges()
-  await loadDevices()
-
-  // Start signal rate counter
-  startRateCounter()
 
   // Set up IPC event listeners
   cleanups.push(on('deviceFound', (device) => {
@@ -65,9 +54,6 @@ onMounted(async () => {
   cleanups.push(on('serverLog', (data) => {
     addServerLog(data.serverId, data.log)
   }))
-  cleanups.push(on('bridgeEvent', (data) => {
-    handleBridgeEvent(data)
-  }))
   cleanups.push(on('serverStatsUpdate', (stats) => {
     updateStats(stats)
   }))
@@ -81,6 +67,17 @@ onMounted(async () => {
   cleanups.push(on('bridgeRouterStatus', (status) => {
     handleBridgeRouterStatus(status)
   }))
+
+  // Wait for bridge service, then restore state. The listeners above are on
+  // already: what is restored reports through them
+  await checkBridgeStatus()
+  await restoreRouters()
+  await restoreConnections()
+  await convertSavedLinks()
+  await loadDevices()
+
+  // Start signal rate counter
+  startRateCounter()
 
   // Check first run
   checkFirstRun()

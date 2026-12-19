@@ -2,15 +2,18 @@
  * CLASP Bridge Configuration Import/Export
  *
  * Handles saving and loading complete bridge configurations
- * including servers, bridges, and mappings.
+ * including servers and mappings. Direct links in files from 4.x become
+ * connections and mappings.
  */
+
+import { convertDirectLinks } from './direct-links';
 
 // Current config format version
 const CONFIG_VERSION = 1;
 
 /**
  * Export current configuration to a JSON object
- * @param {Object} state - Application state with servers, bridges, mappings
+ * @param {Object} state - Application state with servers and mappings
  * @returns {Object} Exportable configuration object
  */
 export function exportConfig(state) {
@@ -19,7 +22,7 @@ export function exportConfig(state) {
     exportedAt: new Date().toISOString(),
     name: state.configName || 'CLASP Bridge Configuration',
     servers: state.servers.map(s => sanitizeServer(s)),
-    bridges: state.bridges.map(b => sanitizeBridge(b)),
+    bridges: [], // direct links, for 4.x, which requires the field
     mappings: state.mappings.map(m => sanitizeMapping(m)),
   };
 }
@@ -43,7 +46,7 @@ export function importConfig(config) {
   if (!Array.isArray(config.servers)) {
     throw new Error('Invalid configuration: servers must be an array');
   }
-  if (!Array.isArray(config.bridges)) {
+  if (config.bridges !== undefined && !Array.isArray(config.bridges)) {
     throw new Error('Invalid configuration: bridges must be an array');
   }
   if (!Array.isArray(config.mappings)) {
@@ -58,23 +61,22 @@ export function importConfig(config) {
     status: 'disconnected',
   }));
 
-  const bridges = config.bridges.map((b, i) => ({
-    ...validateBridge(b),
-    id: `imported-bridge-${now}-${i}`,
-    active: false,
-  }));
-
   const mappings = config.mappings.map((m, i) => ({
     ...validateMapping(m),
     id: `imported-mapping-${now}-${i}`,
     enabled: true,
   }));
 
+  const links = convertDirectLinks((config.bridges || []).map(validateLink), servers, `imported-link-${now}`);
+  links.connections.forEach((c, i) => {
+    servers.push({ ...validateServer(c), id: `imported-link-${now}-c${i}`, status: 'disconnected' });
+  });
+
   return {
     name: config.name || 'Imported Configuration',
     servers,
-    bridges,
-    mappings,
+    mappings: [...mappings, ...links.routes],
+    notes: links.notes,
   };
 }
 
@@ -139,16 +141,6 @@ function sanitizeServer(server) {
   return config;
 }
 
-// Sanitize bridge config for export
-function sanitizeBridge(bridge) {
-  const {
-    id: _id,
-    active: _active,
-    ...config
-  } = bridge;
-  return config;
-}
-
 // Sanitize mapping config for export
 function sanitizeMapping(mapping) {
   const {
@@ -203,17 +195,16 @@ function validateServer(server) {
   };
 }
 
-// Validate bridge configuration
-function validateBridge(bridge) {
-  if (!bridge.source || !bridge.target) {
-    throw new Error('Bridge missing source or target');
+// Validate a direct link from a file written up to 4.x
+function validateLink(link) {
+  if (!link.source || !link.target) {
+    throw new Error('Direct link missing source or target');
   }
-
   return {
-    source: bridge.source,
-    sourceAddr: bridge.sourceAddr || '',
-    target: bridge.target,
-    targetAddr: bridge.targetAddr || '',
+    source: link.source,
+    sourceAddr: link.sourceAddr || '',
+    target: link.target,
+    targetAddr: link.targetAddr || '',
   };
 }
 
@@ -227,29 +218,5 @@ function validateMapping(mapping) {
     source: mapping.source,
     target: mapping.target,
     transform: mapping.transform || { type: 'direct' },
-  };
-}
-
-/**
- * Merge imported config with existing state
- * @param {Object} existing - Current state
- * @param {Object} imported - Imported configuration
- * @param {string} mode - 'replace' | 'merge'
- * @returns {Object} Merged state
- */
-export function mergeConfig(existing, imported, mode = 'merge') {
-  if (mode === 'replace') {
-    return {
-      servers: imported.servers,
-      bridges: imported.bridges,
-      mappings: imported.mappings,
-    };
-  }
-
-  // Merge mode - add to existing
-  return {
-    servers: [...existing.servers, ...imported.servers],
-    bridges: [...existing.bridges, ...imported.bridges],
-    mappings: [...existing.mappings, ...imported.mappings],
   };
 }

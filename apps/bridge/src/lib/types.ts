@@ -133,15 +133,6 @@ export interface Connection {
   token?: string
 }
 
-export interface DirectLink {
-  id: string
-  source: AnyProtocol
-  sourceAddr: string
-  target: AnyProtocol
-  targetAddr: string
-  active: boolean
-}
-
 export interface SignalEndpoint {
   protocol: AnyProtocol
   address?: string
@@ -389,7 +380,6 @@ export interface BridgeConfig {
   name: string
   routers: Partial<Router>[]
   servers: Partial<Connection>[]
-  bridges: Partial<DirectLink>[]
   mappings: Partial<SignalRoute>[]
 }
 
@@ -402,8 +392,21 @@ export interface Preset {
   category: string
   tags: string[]
   servers: Partial<Connection & Router>[]
-  bridges: Partial<DirectLink>[]
   mappings: Partial<SignalRoute>[]
+}
+
+export interface HealthResult {
+  healthy: boolean
+  checks: {
+    processRunning: boolean
+    /** null: not a TCP listener on this computer, so not checked */
+    portOpen: boolean | null
+    routerConnected: boolean
+    lastActivityRecent: boolean
+    noRecentErrors: boolean
+  }
+  status: string
+  uptime: number
 }
 
 // Electron IPC API shape (from preload)
@@ -413,9 +416,7 @@ export interface ClaspAPI {
   addServer: (address: string) => Promise<any>
   startServer: (config: any) => Promise<{ id: string }>
   stopServer: (id: string) => Promise<void>
-  getBridges: () => Promise<DirectLink[]>
-  createBridge: (config: any) => Promise<DirectLink>
-  deleteBridge: (id: string) => Promise<void>
+  exportCommands: (setup: { routers: Router[]; connections: Connection[] }) => Promise<{ cli: string; docker: string }>
   getServerLogs: (id: string) => Promise<LogEntry[]>
   testConnection: (address: string) => Promise<{ success: boolean; error?: string }>
   listSerialPorts: () => Promise<Array<{ path: string; name: string }>>
@@ -425,7 +426,7 @@ export interface ClaspAPI {
   testPortAvailable: (host: string, port: number) => Promise<{ success: boolean; error?: string }>
   getServerStats: (id: string) => Promise<ServerStats>
   getAllServerStats: () => Promise<ServerStats[]>
-  healthCheck: (id: string) => Promise<{ healthy: boolean }>
+  healthCheck: (id: string) => Promise<HealthResult | { healthy: false; error: string }>
   runDiagnostics: () => Promise<DiagnosticsResult>
   getBridgeStatus: () => Promise<{ ready: boolean; protocols?: string[] | null }>
   sendTestSignal: (config: any) => Promise<{ success: boolean; error?: string }>

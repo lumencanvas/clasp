@@ -6,7 +6,7 @@ const dialogRef = ref<HTMLDialogElement | null>(null)
 const activeTab = ref<'cli' | 'docker' | 'js' | 'rust'>('cli')
 const copied = ref(false)
 
-const { cliOutput, dockerOutput, clientJsExample, clientRustExample } = useConfigExport()
+const { cliOutput, dockerOutput, clientJsExample, clientRustExample, refresh } = useConfigExport()
 
 const tabs = [
   { id: 'cli' as const, label: 'CLI' },
@@ -33,6 +33,7 @@ async function copyToClipboard() {
 }
 
 function open() {
+  void refresh()
   dialogRef.value?.showModal()
 }
 

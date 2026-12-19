@@ -31,7 +31,6 @@ describe.each(presets.map((p: any) => [p.id, p] as const))('preset %s', (_id, pr
       const host = listens(s)?.host
       if (host && s.type !== 'osc') expect(['127.0.0.1', 'localhost']).toContain(host)
     }
-    expect(preset.bridges).toEqual([]) // a direct link would open a port again
   })
 
   it('sends to this computer, never to itself or to everyone', () => {

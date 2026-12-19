@@ -143,6 +143,8 @@ The app has its own router, and **signal routes** do the job of the rule:
 
 The **Lighting Console** preset sets this up for faders 1 to 4. It listens for OSC on port 8000 and sends Art-Net to `127.0.0.1` (this computer): edit the Art-Net connection and put your node's address in Output Address. Routes run only while the app is open.
 
+To use a router on another machine, such as a relay in the venue, press **+ REMOTE** and enter its address and, if it asks for one, its token. Each connection uses the router you choose in its form and no other: while that router is unavailable the connection shows an error and waits for it.
+
 ## Next Steps
 
 - [OSC Bridge](osc.md) and [Art-Net Bridge](artnet.md): every option
