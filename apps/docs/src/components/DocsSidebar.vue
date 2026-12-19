@@ -18,6 +18,7 @@ const SECTION_CONFIG = [
     overrideItems: [
       { path: 'index', title: 'Overview' },
       { path: 'getting-started', title: 'Installation' },
+      { path: 'getting-started/two-browser-tabs', title: 'Two Browser Tabs' },
       { path: 'getting-started/first-connection', title: 'First Connection' },
     ]
   },

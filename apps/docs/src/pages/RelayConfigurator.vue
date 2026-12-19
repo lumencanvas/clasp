@@ -11,7 +11,8 @@ import VisibilityBuilder from '../components/configurator/VisibilityBuilder.vue'
 import TransformBuilder from '../components/configurator/TransformBuilder.vue'
 import RuleBuilder from '../components/configurator/RuleBuilder.vue'
 import { rulesFile } from '../components/configurator/rulesFile.js'
-import { PRODUCTION_DEFAULTS, relayCli, relayProblems } from '../components/configurator/relayCli.js'
+import { PRODUCTION_DEFAULTS, relayCli, relayProblems, relayUrl } from '../components/configurator/relayCli.js'
+import { bridgeCommands } from '../components/configurator/bridgeCommands.js'
 import ProductionSection from '../components/configurator/ProductionSection.vue'
 import ClusterSection from '../components/configurator/ClusterSection.vue'
 
@@ -47,10 +48,10 @@ const DEFAULTS = {
 
   midiEnabled: false, midiInput: '', midiOutput: '',
 
-  httpBridgeEnabled: false, httpBridgePort: 3000, httpBridgeBind: '0.0.0.0',
-  httpBridgeCors: true,
+  httpBridgeEnabled: false, httpBridgePort: 3000, httpBridgeBind: '127.0.0.1',
+  httpBridgeOrigins: '',
 
-  wsBridgeEnabled: false, wsBridgePort: 8080, wsBridgeBind: '0.0.0.0',
+  wsBridgeEnabled: false, wsBridgePort: 8080, wsBridgeBind: '127.0.0.1',
 
   // 5.0: limits, security, cluster
   ...PRODUCTION_DEFAULTS
@@ -237,7 +238,7 @@ const rulesOutput = computed(() => {
 
 // ---------- Output: Client Examples ----------
 const clientOutput = computed(() => {
-  const wsUrl = `ws://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.wsPort}`
+  const wsUrl = relayUrl(config)
   const authUrl = config.authEnabled ? `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.authPort}` : ''
 
   let js = `import { ClaspBuilder } from '@clasp-to/core'\n\n`
@@ -248,18 +249,18 @@ const clientOutput = computed(() => {
     js += `  // .withAuth(token)\n`
   }
   js += `  .connect()\n\n`
-  js += `// Set a value\nclient.set('/my/path', { value: 42 })\n\n`
+  js += `// Set a value\nclient.set('/my/path', 42)\n\n`
   js += `// Subscribe to changes\nclient.on('/my/**', (value, address) => {\n  console.log(address, value)\n})`
 
-  let rust = `use clasp_client::ClaspClient;\n\n`
-  rust += `let client = ClaspClient::builder("${wsUrl}")\n`
+  let rust = `use clasp_client::Clasp;\n\n`
+  rust += `let client = Clasp::builder("${wsUrl}")\n`
   rust += `    .name("My App")\n`
   if (config.authEnabled) {
-    rust += `    // .auth(token)\n`
+    rust += `    // .token(token)\n`
   }
   rust += `    .connect()\n`
   rust += `    .await?;\n\n`
-  rust += `client.set("/my/path", json!({ "value": 42 })).await?;`
+  rust += `client.set("/my/path", 42).await?;`
 
   return { js, rust }
 })
@@ -271,17 +272,17 @@ const adminOutput = computed(() => {
   const base = `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.authPort}`
 
   return `# Register a new user
-curl -X POST ${base}/register \\
+curl -X POST ${base}/auth/register \\
   -H "Content-Type: application/json" \\
   -d '{"username": "alice", "password": "secret123"}'
 
 # Login
-curl -X POST ${base}/login \\
+curl -X POST ${base}/auth/login \\
   -H "Content-Type: application/json" \\
   -d '{"username": "alice", "password": "secret123"}'
 
 # Guest token
-curl -X POST ${base}/guest \\
+curl -X POST ${base}/auth/guest \\
   -H "Content-Type: application/json" \\
   -d '{"name": "Visitor"}'${config.adminPort ? `
 
@@ -297,69 +298,7 @@ curl "http://127.0.0.1:${config.adminPort}/api/journal/query?pattern=/chat/**&li
 })
 
 // ---------- Output: Standalone Bridges ----------
-// Quote a value for a POSIX shell when it needs it.
-function shellQuote(value) {
-  const text = String(value)
-  return /^[A-Za-z0-9_./:@-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`
-}
-
-const bridgesOutput = computed(() => {
-  const target = `ws://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.wsPort}`
-  const cmds = []
-
-  // clasp bridge -b PROTOCOL [-a ADDR] [--output ADDR] [-o key=value]... -r ROUTER
-  const bridge = (protocol, addr, extra = []) => {
-    const parts = [`clasp bridge -b ${protocol}`]
-    if (addr) parts.push(`-a ${shellQuote(addr)}`)
-    parts.push(...extra, `-r ${target}`)
-    return parts.join(' \\\n  ')
-  }
-  const universeList = (text) => '[' + String(text).split(/[\s,]+/).filter(Boolean).map(Number).filter(Number.isInteger).join(',') + ']'
-
-  if (config.artnetEnabled) {
-    const extra = []
-    if (config.artnetOutput) extra.push(`--output ${config.artnetOutput}`)
-    if (String(config.artnetUniverse).trim() !== '') extra.push(`-o universe=${Number(config.artnetUniverse)}`)
-    cmds.push('# Art-Net bridge (DMX over Ethernet)\n' + bridge('artnet', config.artnetBind !== '0.0.0.0:6454' && config.artnetBind, extra))
-  }
-
-  if (config.dmxEnabled) {
-    const extra = [`-o interface=${config.dmxInterface}`, `-o universe=${Number(config.dmxUniverse) || 0}`]
-    if (Number(config.dmxRefresh) !== 40) extra.push(`-o refresh_rate=${Number(config.dmxRefresh)}`)
-    cmds.push('# DMX bridge (USB interface)\n' + bridge('dmx', config.dmxSerialPort || '/dev/ttyUSB0', extra))
-  }
-
-  if (config.sacnEnabled) {
-    const extra = [`-o mode=${config.sacnMode}`, `-o 'universes=${universeList(config.sacnUniverses)}'`]
-    if (config.sacnMode !== 'receiver') {
-      if (Number(config.sacnPriority) !== 100) extra.push(`-o priority=${Number(config.sacnPriority)}`)
-      if (config.sacnSourceName && config.sacnSourceName !== 'CLASP sACN Bridge') {
-        extra.push(`-o source_name=${shellQuote(config.sacnSourceName)}`)
-      }
-    }
-    cmds.push('# sACN bridge (E1.31 multicast)\n' + bridge('sacn', null, extra))
-  }
-
-  if (config.midiEnabled) {
-    const extra = config.midiOutput ? [`--output ${shellQuote(config.midiOutput)}`] : []
-    cmds.push('# MIDI bridge\n' + bridge('midi', config.midiInput, extra))
-  }
-
-  if (config.httpBridgeEnabled) {
-    const extra = config.httpBridgeCors ? [] : ['-o cors=false']
-    cmds.push('# HTTP REST bridge\n' + bridge('http', `${config.httpBridgeBind}:${config.httpBridgePort}`, extra))
-  }
-
-  if (config.wsBridgeEnabled) {
-    cmds.push('# WebSocket JSON bridge\n' + bridge('websocket', `${config.wsBridgeBind}:${config.wsBridgePort}`))
-  }
-
-  if (cmds.length && config.authEnabled) {
-    cmds.unshift('# The relay requires a token: export CLASP_TOKEN=... before running these')
-  }
-  if (!cmds.length) return '(Enable standalone bridges to generate commands)'
-  return cmds.join('\n\n')
-})
+const bridgesOutput = computed(() => bridgeCommands(config))
 
 // ---------- Port Conflict Detection ----------
 const portConflicts = computed(() => {
@@ -393,7 +332,7 @@ const portConflicts = computed(() => {
     <div class="rc-form">
       <div class="rc-header">
         <h1>RELAY CONFIGURATOR</h1>
-        <p class="rc-subtitle">Build your clasp-relay CLI command, app-config, and rules visually.</p>
+        <p class="rc-subtitle">Build your clasp-relay command, app config and rules. The Docker image has every feature; from source, build with <code>--features full</code>.</p>
         <div class="rc-toolbar">
           <PresetSelector @apply="applyPreset" />
           <button class="rc-link-btn" @click="copyLink">
@@ -541,10 +480,8 @@ const portConflicts = computed(() => {
           </FieldRow>
           <template v-if="config.httpBridgeEnabled">
             <FieldRow label="Port" type="number" v-model="config.httpBridgePort" hint="default: 3000" />
-            <FieldRow label="Bind" v-model="config.httpBridgeBind" hint="default: 0.0.0.0" />
-            <FieldRow label="CORS" hint="any origin">
-              <ToggleSwitch v-model="config.httpBridgeCors" />
-            </FieldRow>
+            <FieldRow label="Bind" v-model="config.httpBridgeBind" hint="127.0.0.1: this machine only" />
+            <FieldRow label="Web origins" v-model="config.httpBridgeOrigins" placeholder="https://app.example.com" hint="pages allowed to call it" />
           </template>
         </div>
 
@@ -554,7 +491,7 @@ const portConflicts = computed(() => {
           </FieldRow>
           <template v-if="config.wsBridgeEnabled">
             <FieldRow label="Port" type="number" v-model="config.wsBridgePort" hint="default: 8080" />
-            <FieldRow label="Bind" v-model="config.wsBridgeBind" hint="default: 0.0.0.0" />
+            <FieldRow label="Bind" v-model="config.wsBridgeBind" hint="127.0.0.1: this machine only" />
           </template>
         </div>
       </ConfigSection>

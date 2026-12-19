@@ -37,9 +37,9 @@ function closeSidebar() { sidebarOpen.value = false }
     <div class="docs-hero">
       <h1>CLASP DOCS</h1>
       <p class="tagline">
-        Real-time signal router and protocol bridge.
-        One API for state, events, and streams across JS, Python, Rust
-        &mdash; with auth, persistence, federation, and 8 protocol bridges.
+        Share live state and events between apps and devices.
+        Clients for JavaScript, Python and Rust, and bridges for OSC, MIDI,
+        MQTT, DMX, Art-Net, sACN, HTTP and WebSocket.
       </p>
     </div>
 
@@ -56,19 +56,20 @@ const client = await new ClaspBuilder('ws://localhost:7330')
 client.set('/lights/brightness', 0.8)
 client.on('/lights/*', (value, address) =&gt; console.log(address, value))</code></pre>
       <p style="margin-top: 1rem; opacity: 0.7; font-size: 0.85rem;">
-        <router-link to="/getting-started/first-connection">Follow the full tutorial &rarr;</router-link>
+        <router-link to="/getting-started/two-browser-tabs">Try it in two browser tabs</router-link> or
+        <router-link to="/getting-started/first-connection">follow the full tutorial &rarr;</router-link>
       </p>
     </div>
 
     <div class="home-sections">
       <router-link to="/getting-started/first-connection" class="home-card">
         <h3>FIRST CONNECTION</h3>
-        <p>Send your first signal through CLASP in 5 minutes. Publisher, subscriber, router.</p>
+        <p>Send your first signal through CLASP in 5 minutes. A publisher, a subscriber and a router.</p>
       </router-link>
 
       <router-link to="/sdk/javascript" class="home-card">
         <h3>CLIENT SDKS</h3>
-        <p>{{ sdkCount }} SDK guides: JavaScript, Python, Rust, and embedded (ESP32/RP2040).</p>
+        <p>{{ sdkCount }} SDK guides: JavaScript, Python, Rust, Arduino and embedded.</p>
       </router-link>
 
       <router-link to="/protocols" class="home-card">
@@ -83,7 +84,7 @@ client.on('/lights/*', (value, address) =&gt; console.log(address, value))</code
 
       <router-link to="/auth" class="home-card">
         <h3>AUTH &amp; SECURITY</h3>
-        <p>3 token types, E2E encryption (AES-256-GCM), TOFU key verification, auto-rotation.</p>
+        <p>Tokens with scopes, rules for who may write what, end-to-end encrypted rooms.</p>
       </router-link>
 
       <router-link to="/reference" class="home-card">
@@ -96,15 +97,12 @@ client.on('/lights/*', (value, address) =&gt; console.log(address, value))</code
       <router-link to="/defra" class="callout-link">
         <h2>DEFRADB INTEGRATION</h2>
         <p class="callout-pitch">
-          CLASP moves data at microsecond speed but forgets everything when you turn it off.
-          DefraDB remembers everything forever and syncs between devices automatically.
-          Six crates plug them together.
+          Keep params or the signal history in DefraDB, a peer-to-peer document database.
         </p>
         <div class="callout-features">
-          <span>P2P state persistence</span>
-          <span>Browser sync via WebRTC</span>
-          <span>Config version history</span>
-          <span>Hardware to database</span>
+          <span>Param storage for a cluster</span>
+          <span>Queryable signal history</span>
+          <span>Documents as addresses</span>
         </div>
         <p class="callout-action">Read the DefraDB integration guide &rarr;</p>
       </router-link>
@@ -114,16 +112,16 @@ client.on('/lights/*', (value, address) =&gt; console.log(address, value))</code
       <h2>WHAT CLASP PROVIDES</h2>
       <div class="home-sections" style="margin-bottom: 0;">
         <div>
-          <p><strong>Protocol bridges</strong> &mdash; OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket</p>
-          <p><strong>Semantic signals</strong> &mdash; Param, Event, Stream, Gesture, Timeline</p>
-          <p><strong>State management</strong> &mdash; Revisions, conflict resolution, late-joiner sync</p>
-          <p><strong>3 SDKs + embedded</strong> &mdash; JavaScript, Python, Rust, ESP32/RP2040</p>
+          <p><strong>Protocol bridges</strong>: OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket</p>
+          <p><strong>Signal types</strong>: param, event, stream, gesture, timeline</p>
+          <p><strong>State management</strong>: revisions, locks, current values for late joiners</p>
+          <p><strong>3 SDKs + embedded</strong>: JavaScript, Python, Rust, Arduino</p>
         </div>
         <div>
-          <p><strong>Auth &amp; encryption</strong> &mdash; CPSK tokens, Ed25519 caps, E2E AES-256-GCM, TOFU</p>
-          <p><strong>Server features</strong> &mdash; Rules engine, app config, journal persistence</p>
-          <p><strong>Federation</strong> &mdash; Hub-leaf multi-site state sync</p>
-          <p><strong>Discovery</strong> &mdash; mDNS, UDP broadcast, rendezvous server</p>
+          <p><strong>Auth &amp; encryption</strong>: scoped tokens, delegated capabilities, end-to-end encryption</p>
+          <p><strong>Server features</strong>: rules, app config, snapshots, journal</p>
+          <p><strong>Federation</strong>: links relays at separate sites</p>
+          <p><strong>Discovery</strong>: mDNS, UDP broadcast, rendezvous server</p>
         </div>
       </div>
     </div>

@@ -446,7 +446,7 @@ a:hover {
 .docs-hero::before {
   content: '';
   position: absolute;
-  inset: -2rem;
+  inset: -2rem -1rem;
   background: var(--grain);
   background-size: 256px 256px;
   pointer-events: none;
@@ -460,7 +460,7 @@ a:hover {
 }
 
 .docs-hero h1 {
-  font-size: clamp(2rem, 5vw, 3rem);
+  font-size: clamp(1.6rem, 5vw, 3rem);
   letter-spacing: 0.25em;
   margin: 0 0 0.75rem;
 }
@@ -510,6 +510,7 @@ a:hover {
 }
 
 .home-quickstart {
+  min-width: 0;
   border: 1px solid var(--border);
   padding: 2rem;
   margin-bottom: 3rem;

@@ -153,7 +153,14 @@ export function relayCli(config) {
   return lines.join(' \\\n')
 }
 
-// Problems with the settings that the relay would refuse at startup.
+// The WebSocket address of the relay `config` describes.
+export function relayUrl(config) {
+  const host = config.host === '0.0.0.0' ? 'localhost' : config.host
+  return `${config.wsTls ? 'wss' : 'ws'}://${host}:${config.wsPort}`
+}
+
+// Problems with the settings: those the relay would refuse at startup, and a
+// relay nobody can log in to.
 export function relayProblems(config) {
   const problems = []
   if (config.wsTls && !(config.certPath && config.keyPath)) {
@@ -164,6 +171,16 @@ export function relayProblems(config) {
   }
   if (config.maxQueuedBytes < 65536) {
     problems.push('--max-queued-bytes must be at least 65536')
+  }
+  if (config.persistEnabled && !(config.persistInterval >= 1)) {
+    problems.push('--persist-interval must be at least 1')
+  }
+  if (config.authEnabled && !config.appConfigEnabled && !config.adminTokenPath) {
+    problems.push('Nobody can get a token: enable App Config, or give an Admin Token Path (Auth)')
+  }
+  if (config.authEnabled && !(config.tokenTtl >= 1)) problems.push('--token-ttl must be at least 1')
+  if (config.quicEnabled && !(config.certPath && config.keyPath)) {
+    problems.push('--quic-port needs a certificate and a key (Transports)')
   }
   if (config.clusterEnabled && !config.natsUrl) problems.push('a cluster needs a NATS URL')
   if (config.adminPort && !config.authEnabled) problems.push('--admin-port needs auth')

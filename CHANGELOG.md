@@ -149,6 +149,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Arduino library: buffer sizes cannot disagree between files, subscriptions come back after a reconnect, an oversized frame no longer breaks the stream, and it builds for ESP8266.
 - `clasp-embedded` checks every length before it reads, and decodes snapshots.
 - `@clasp-to/relay`: port 0 picks a free port, and a relay with TLS reports a `wss://` URL.
+- Docs site, relay configurator: presets that work as they are, admin commands on `/auth/...`, bridge commands that 5.0 accepts.
 
 ### Performance and limits
 
