@@ -1,40 +1,33 @@
 ---
 title: QUIC
-description: Low-latency transport with connection migration and multiplexed streams
+description: UDP-based transport with TLS built in, for native programs
 order: 3
 ---
 
 # QUIC Transport
 
-QUIC provides lower latency than WebSocket with built-in encryption, connection migration (survives network switches), and multiplexed streams. It's the second transport the relay natively supports.
+QUIC runs over UDP with TLS 1.3 built in. The relay can serve it next to WebSocket.
 
-## When to Use QUIC Over WebSocket
+## Who Can Use It
 
-- **Mobile apps**: QUIC connections survive WiFi-to-cellular switches without reconnecting
-- **High-throughput native apps**: independent streams avoid head-of-line blocking
-- **Fast reconnects**: 0-RTT resumption skips the handshake on subsequent connections
-- **Encryption required**: TLS 1.3 is mandatory (no unencrypted mode)
+The CLASP client libraries (JavaScript, Python, Rust `clasp-client`) connect over **WebSocket only**; a `quic://` URL does not work in any of them. Browsers cannot open a QUIC connection to the relay either. QUIC is for Rust programs that use the `clasp-transport` crate and the CLASP codec themselves.
 
-If you need browser support or easy firewall traversal, stick with WebSocket.
-
-## Connection URL
-
-```
-quic://host:7331    # TLS is always on (required by QUIC)
-```
+One limit to know first: the receiver hands on what each read of the QUIC stream returns and does not split or join CLASP frames. Two frames sent close together can arrive in one read, and a large frame in several, and messages are then lost. **Use WebSocket** unless you control both ends and send small messages one at a time.
 
 ## Relay Configuration
 
-QUIC is opt-in on the relay:
+QUIC is off unless `--quic-port` is given, and needs a certificate:
 
 ```bash
 clasp-relay \
   --quic-port 7331 \
-  --cert-path /etc/certs/relay.crt \
-  --key-path /etc/certs/relay.key
+  --cert /etc/certs/relay.crt \
+  --key /etc/certs/relay.key
 ```
 
-QUIC requires TLS certificates. For development, generate self-signed:
+The relay needs the `quic` feature (in `full` and the Docker image). `--cert` and `--key` apply to QUIC here; the WebSocket port stays plaintext without `--ws-tls` (see [TLS Setup](../auth/tls.md)). The relay reads the certificate for QUIC at startup, so restart it after a renewal.
+
+For development, generate a self-signed certificate:
 
 ```bash
 openssl req -x509 -newkey rsa:4096 \
@@ -43,66 +36,19 @@ openssl req -x509 -newkey rsa:4096 \
   -subj "/CN=localhost"
 ```
 
-## Connecting
-
-### Rust
-
-```rust
-use clasp_client::Clasp;
-
-let client = Clasp::connect_to("quic://localhost:7331").await?;
-```
-
-### JavaScript (Node.js)
-
-```javascript
-import { ClaspBuilder } from '@clasp-to/core'
-
-const client = await new ClaspBuilder('quic://localhost:7331', {
-  tls: { ca: fs.readFileSync('cert.pem') }
-})
-```
-
-Browser support for QUIC is limited to HTTP/3 contexts. For browsers, use WebSocket.
-
-## Key Advantages
-
-### Connection Migration
-
-When a device switches networks (WiFi to cellular, different WiFi), the QUIC connection survives. The client doesn't need to reconnect or re-subscribe. This happens transparently at the transport layer.
-
-### 0-RTT Resumption
-
-After the first connection, subsequent connections can send data immediately without waiting for a handshake. This reduces connection setup from ~10-30ms to <5ms.
-
-### Multiplexed Streams
-
-Multiple independent streams share one connection. If one stream stalls (waiting for a retransmit), the others keep flowing. WebSocket over TCP has head-of-line blocking: one lost packet stalls everything.
-
 ## Rust Transport API
 
 ```rust
-use clasp_transport::quic::{QuicTransport, QuicConfig, CertVerification};
+use clasp_transport::quic::{QuicConfig, QuicTransport};
 
-let config = QuicConfig {
-    bind_addr: "0.0.0.0:0".parse()?,
-    server_addr: "localhost:7331".parse()?,
-    server_name: "localhost".into(),
-    cert_verification: CertVerification::Custom(ca_cert),
-    ..Default::default()
-};
-
-let (sender, receiver) = QuicTransport::connect(config).await?;
+let client = QuicTransport::new_client_with_config(QuicConfig::with_system_roots())?;
+let connection = client.connect("192.0.2.10:7331".parse()?, "relay.example.com").await?;
+let (sender, mut receiver) = connection.open_bi().await?;
 ```
 
-For development with self-signed certs:
+`sender` and `receiver` have the same traits as every other transport. The certificate is checked against the system's authorities by default. For another authority pass its DER certificate to `QuicConfig::with_custom_roots(vec![ca_der])`. `QuicConfig::insecure()` skips the check and is for development only.
 
-```rust
-let config = QuicConfig {
-    cert_verification: CertVerification::Insecure,  // dev only!
-    ..Default::default()
-};
-```
+The transport does not use 0-RTT: every connection makes a full handshake.
 
 ## Limits
 
@@ -115,36 +61,23 @@ A server holds each QUIC peer to the same bounds as a WebSocket peer. They are s
 
 The router's `max_sessions` applies to QUIC as to WebSocket: past it, new connections are refused at the handshake.
 
-## Performance
-
-| Metric | Typical Value |
-|--------|---------------|
-| Connection setup | 10-30ms (first), <5ms (0-RTT) |
-| Message latency | 0.5-3ms |
-| Throughput | 100,000+ msg/sec |
-| Streams per connection | 100+ |
-
 ## Comparison with WebSocket
 
 | Aspect | WebSocket | QUIC |
 |--------|-----------|------|
 | Underlying protocol | TCP | UDP |
-| Encryption | Optional | Required (TLS 1.3) |
-| Connection setup | 2-3 RTT | 1 RTT (0 with resumption) |
-| Head-of-line blocking | Yes | No (per-stream) |
-| Connection migration | No | Yes |
-| Browser support | Full | HTTP/3 only |
+| Encryption | Optional | Always (TLS 1.3) |
+| CLASP client libraries | All | None |
+| Browser support | Full | None |
 | Firewall traversal | Easy | May be blocked (UDP) |
 
 ## Troubleshooting
 
-**Connection fails**: Check that UDP is allowed on the port. Many corporate firewalls block non-standard UDP. Also verify TLS certificates are valid.
+**Connection fails**: Check that UDP is allowed on the port. Many corporate firewalls block it. Then check that the certificate is valid for the server name you pass.
 
-**Slow first connection**: First connection is ~1 RTT. Subsequent connections use 0-RTT resumption. This is normal.
-
-**Can't connect from browser**: QUIC in browsers is only available through HTTP/3. Use WebSocket for browser clients.
+**Can't connect from a browser or an SDK**: They use WebSocket. Connect to the relay's `--ws-port`.
 
 ## See Also
 
-- [WebSocket Transport](websocket.md): the universal fallback
+- [WebSocket Transport](websocket.md): what every client library uses
 - [Core Concepts: Transports](../core/transports.md): how transports fit into CLASP

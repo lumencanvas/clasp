@@ -10,18 +10,21 @@ Before going to production, verify each item on this checklist. Not everything i
 
 ## TLS
 
-- [ ] TLS for WebSocket terminated at a reverse proxy or load balancer (Caddy, nginx). The relay's `--cert` and `--key` apply to QUIC and MQTT only (with them, MQTT is TLS only)
+- [ ] TLS for WebSocket, one of: a reverse proxy or load balancer (Caddy, nginx), or the relay itself with `--ws-tls --cert cert.pem --key key.pem`. `--cert` and `--key` without `--ws-tls` leave the WebSocket port in plaintext: they then apply to QUIC and MQTT only (with them, MQTT is TLS only)
+- [ ] The startup log says `WebSocket: wss://` if the relay is meant to serve TLS itself
+- [ ] Load balancer probes go to `--health-port` over HTTP: an HTTPS probe of a `--ws-tls` port gets an empty reply
 - [ ] Clients connect via `wss://` not `ws://`
 - [ ] Certificate auto-renewal configured (Let's Encrypt via Caddy, certbot, or cloud provider)
 - [ ] QUIC port uses the same certificate: `--quic-port 7331 --cert cert.pem --key key.pem`
 
 ## Authentication
 
-- [ ] Auth HTTP server enabled: `--auth-port 7350`
+- [ ] Auth HTTP server enabled: `--auth-port 7350`. Without it anyone who can reach the relay reads and writes everything
+- [ ] Account database on persistent storage: `--auth-db /var/lib/clasp/auth.db`. Without the flag it is `relay-auth.db` in the working directory
 - [ ] App config with `scopes` templates passed with `--app-config`, or `--no-guest --no-register` on a relay that only accepts capability, signed or entity tokens
 - [ ] CORS restricted to your domain: `--cors-origin https://yourdomain.com`
-- [ ] Admin token file created and secured: `--admin-token /secure/admin.token`
-- [ ] Admin token file has restricted permissions (`chmod 600`), owned by the relay's user (999 in the image). A token you write yourself starts with `cpsk_`; the relay ignores any other.
+- [ ] Admin token file set: `--admin-token /var/lib/clasp/admin.token`. The relay writes a new token there if the file is missing
+- [ ] Admin token file has restricted permissions (`chmod 600`), owned by the relay's user (999 in the image). A token you write yourself starts with `cpsk_`; the relay refuses to start on a file with any other text.
 - [ ] Behind a reverse proxy: `--trusted-proxy <proxy address>`, so the auth rate limits count clients and not the proxy. Give the proxy a fixed address (the shipped compose files put Caddy on 172.29.0.10).
 - [ ] Token TTL configured appropriately: `--token-ttl 86400`
 - [ ] Token recheck interval chosen: `--token-recheck 15` (a revoked token is served for at most two intervals)
@@ -31,10 +34,11 @@ Before going to production, verify each item on this checklist. Not everything i
 
 ## Persistence
 
-- [ ] State snapshots enabled: `--persist ./state.json`
+- [ ] State snapshots enabled: `--persist /var/lib/clasp/state.json`
 - [ ] Snapshot interval configured: `--persist-interval 30`
 - [ ] Persistent storage survives container/server restarts (Docker volume, cloud disk)
-- [ ] Optional: journal for full event log: `--journal ./journal.db`
+- [ ] Backups scheduled, and one restore tried (see [Operations](operations.md#back-up))
+- [ ] Optional: journal for full event log: `--journal /var/lib/clasp/journal.db`
 - [ ] Optional: in-memory journal for testing: `--journal-memory`
 
 ## App Config
@@ -47,7 +51,7 @@ Before going to production, verify each item on this checklist. Not everything i
 
 - [ ] Parameter TTL configured: `--param-ttl 3600`
 - [ ] Signal TTL configured: `--signal-ttl 3600`
-- [ ] Maximum sessions set: `--max-sessions 500`
+- [ ] Maximum sessions set for the clients you expect: `--max-sessions 500` (default 1000, 0 for no limit)
 - [ ] Session timeout configured: `--session-timeout 300`
 - [ ] Drain timeout set for graceful shutdown: `--drain-timeout 30`
 
@@ -57,6 +61,8 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] Structured logging enabled: `LOG_FORMAT=json`
 - [ ] Optional: metrics endpoint exposed: `--metrics-port 9090`
 - [ ] Health check configured: `--health-port` with `/healthz` (liveness) and `/readyz` (readiness)
+- [ ] Alerts set on health, memory, drops and disk (see [Operations](operations.md#metrics-and-alerts))
+- [ ] Container logs rotated (Docker keeps them without limit by default)
 - [ ] Log aggregation configured (journald, Docker logging driver, or cloud logging)
 
 ## Networking
@@ -66,7 +72,7 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] DNS records point to the server or load balancer
 - [ ] WebSocket upgrade headers forwarded by reverse proxy / load balancer
 - [ ] File-descriptor limit raised so connections are not capped near 1000 (`LimitNOFILE`, `ulimit -n`, or Compose `nofile`)
-- [ ] Host sysctls tuned for the connection target (`net.core.somaxconn`, socket buffer caps). See [Scaling and Tuning](scaling.md)
+- [ ] Host sysctls tuned for the connection target (`net.core.somaxconn`, socket buffer caps, `net.netfilter.nf_conntrack_max` with Docker or a firewall). See [Scaling and Tuning](scaling.md)
 
 ## Optional Features
 
@@ -76,6 +82,11 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] MQTT bridge enabled: `--mqtt-port 8883` with `--cert` and `--key` (built with `mqtt-server`; on an authenticated relay, MQTT clients send a token as the password, so the relay refuses plaintext MQTT unless given `--allow-plaintext-mqtt`)
 - [ ] OSC bridge enabled: `--osc-port 8000` (built with `osc-server`; OSC has no authentication, so an authenticated relay needs `--allow-unauthenticated-osc`, and the port stays off untrusted networks)
 - [ ] Rendezvous only if you need WAN discovery: `--rendezvous-port 7340 --rendezvous-ttl 300`, with `--auth-port` so registering and discovering need a token
+
+## Upgrades
+
+- [ ] Relay image pinned to a version or digest, not `:latest`
+- [ ] Upgrade and rollback steps read before they are needed (see [Operations](operations.md#upgrade))
 
 ## Cluster
 
@@ -96,18 +107,22 @@ Only for several relays acting as one; see [Running a Cluster](cluster.md).
 
 ## Example Production Command
 
-A complete production relay command incorporating the checklist items:
+A production relay behind a reverse proxy on the same machine, with the checklist items that apply:
 
 ```bash
-clasp-relay \
+RUST_LOG=info LOG_FORMAT=json clasp-relay \
+  --host 127.0.0.1 \
   --auth-port 7350 \
+  --auth-db /var/lib/clasp/auth.db \
+  --trusted-proxy 127.0.0.1 \
   --cors-origin https://app.yourdomain.com \
-  --admin-token ./secrets/admin.token \
+  --admin-token /var/lib/clasp/admin.token \
   --token-ttl 86400 \
-  --journal ./data/journal.db \
-  --persist ./data/state.json \
+  --health-port 7360 \
+  --journal /var/lib/clasp/journal.db \
+  --persist /var/lib/clasp/state.json \
   --persist-interval 30 \
-  --app-config ./config/app.json \
+  --app-config /etc/clasp/app.json \
   --param-ttl 3600 \
   --signal-ttl 3600 \
   --max-sessions 500 \
@@ -115,23 +130,11 @@ clasp-relay \
   --drain-timeout 30
 ```
 
-With environment:
-
-```bash
-RUST_LOG=info LOG_FORMAT=json clasp-relay \
-  --auth-port 7350 \
-  --cors-origin https://app.yourdomain.com \
-  --admin-token ./secrets/admin.token \
-  --journal ./data/journal.db \
-  --persist ./data/state.json \
-  --persist-interval 30 \
-  --app-config ./config/app.json \
-  --param-ttl 3600 \
-  --max-sessions 500
-```
+Without a proxy, drop `--host` and `--trusted-proxy` and add `--ws-tls --cert cert.pem --key key.pem`. The auth API stays plain HTTP, so it still needs a proxy before passwords cross a network. [Cloud Deployment](cloud.md) has this command as a systemd unit.
 
 ## Next Steps
 
+- [Operations](operations.md): backups, monitoring, upgrades and rollback
 - [Auth overview](../auth/README.md): configure authentication and pairing
 - [App Config](../server/app-config.md): configure application rules
 - [TLS setup](../auth/tls.md): detailed certificate configuration

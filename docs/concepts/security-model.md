@@ -6,7 +6,7 @@ order: 3
 
 # Security Model
 
-CLASP's security model covers four layers: encryption (TLS/DTLS on the transport), authentication (four token types that identify who is connecting), authorization (scoped permissions that control what each session can do), and data isolation (app config rules that control what each session can see).
+CLASP's security model covers four layers: encryption (TLS on the transport), authentication (four token types that identify who is connecting), authorization (scoped permissions that control what each session can do), and data isolation (app config rules that control what each session can see).
 
 These layers are independent and additive. You can run with none of them during development, enable TLS for a trusted LAN, or stack all four for a multi-tenant production deployment.
 
@@ -305,16 +305,28 @@ See [E2E Encryption](../auth/e2e-encryption.md) for the full guide.
 
 | Threat | Mitigation |
 |---|---|
-| Eavesdropping | TLS encryption on WebSocket and QUIC transports. DTLS on UDP. E2E encryption for content confidentiality even from the router. |
-| Man-in-the-middle | TLS certificate verification. Clients can pin certificates. |
+| Eavesdropping | TLS on WebSocket (`--ws-tls` or a reverse proxy), QUIC and MQTT (`--cert`, `--key`), and WebRTC data channels, which use DTLS. The raw UDP, TCP and serial transports and OSC are not encrypted. E2E encryption for content confidentiality even from the router. |
+| Man-in-the-middle | TLS certificate verification against the trusted certificate authorities of the platform. The clients have no certificate pinning. |
 | Unauthorized access | Token authentication required in authenticated mode. Connections without valid tokens are rejected. |
 | Token forgery | Ed25519 signature verification for signed, capability and entity tokens. A CPSK token is a random 128-bit value that is only valid if the relay issued it and still holds it in memory. |
 | Scope escalation | Per-operation scope checks. A valid token with `read` scopes cannot perform `write` operations. |
 | Replay attacks | Tokens are bearer credentials: whoever holds one can present it until it expires or, for CPSK and entity tokens, is revoked. Keep token lifetimes short and use TLS so tokens cannot be read in transit. The nonce in a capability token makes each signature unique but is not checked against reuse. E2E key exchange messages have nonce-based replay protection. |
 | Federation hijacking | Namespace ownership enforced. A federated peer can only write to its declared namespace prefix. |
-| Resource exhaustion | A relay-wide session limit (`--max-sessions`), a fixed limit of 1000 subscriptions per session, per-connection outbound queues bounded in messages and bytes (a peer with 8 MiB queued or a write stalled for 30 s is disconnected), a WebSocket message limit of one CLASP frame, and a 10 s deadline on the WebSocket handshake. Each session is limited to `--rate-limit` operations per second (1000 by default, with a burst of twice that; a BUNDLE counts its messages; MQTT and OSC clients included), with or without auth, and the auth endpoints are rate-limited per IP. There is no per-IP connection limit. |
+| Resource exhaustion | A relay-wide session limit (`--max-sessions`, 1000 by default), a limit on subscriptions per session (`--max-subscriptions`, 1000 by default), per-connection outbound queues bounded in messages and bytes (a peer with 8 MiB queued or a write stalled for 30 s is disconnected), a WebSocket message limit of one CLASP frame, and a 10 s deadline on the WebSocket handshake. Each session is limited to `--rate-limit` operations per second (1000 by default, with a burst of twice that; a BUNDLE counts its messages; MQTT and OSC clients included), with or without auth, and the auth endpoints are rate-limited per IP. There is no per-IP connection limit. |
 | Data leakage | Snapshot visibility rules and transforms. Sensitive data redacted before delivery. E2E encryption prevents server-side data access. |
 | Compromised router | E2E encryption ensures the router cannot read signal values. Router sees metadata only (addresses, timing, sizes). |
+
+## Limits
+
+What this model does not give you. [Limits](limits.md) covers the rest of the system.
+
+- **Open by default.** Without `--auth-port` anyone who can reach the relay reads and writes everything, and without `--ws-tls` or a proxy the traffic is in the clear.
+- **Delivery is best effort.** When a client reads slower than it is sent, its queue fills and messages are dropped or replaced by newer values (see [Backpressure and limits](../deployment/scaling.md#backpressure-and-limits)). Do not use the arrival of a message as proof of anything, and do not rely on every event reaching every subscriber.
+- **Signed (`rtk_`) and capability (`cap_`) tokens cannot be revoked.** They work until they expire. Keep their lifetimes short. Removing a key (`--token-verify-key`, `--trust-anchor`) and restarting refuses every token it signed.
+- **CPSK tokens are in memory.** A restart of the relay forgets all of them except the admin token, which it reads from its file. Users log in again, and devices need a token that survives: capability, entity or signed tokens.
+- **The admin token does not expire** and grants everything. Whoever can read its file owns the relay.
+- **No third-party security audit** has been done yet.
+- **Not for safety functions.** Do not use CLASP for emergency stops, interlocks or anything else where a lost, late or forged message can hurt someone.
 
 ## Recommendations by Environment
 

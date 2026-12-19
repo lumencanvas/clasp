@@ -29,7 +29,7 @@ Multiple trust anchors are supported:
 clasp-relay --auth-port 7331 --trust-anchor a.pub --trust-anchor b.pub --no-guest --no-register
 ```
 
-`--auth-port` also serves the register, login and guest endpoints, and they cannot be turned off. Without an [app config](../server/app-config.md#scope-templates), the tokens they issue grant `read:/**` and `write:/**` to anyone who can reach the port. A relay meant to accept only capability tokens still needs an app config whose scope templates grant little or nothing, and the auth port should not be reachable from untrusted networks.
+`--auth-port` also serves the register, login and guest endpoints. `--no-guest` and `--no-register` turn off the two that give a token to anyone who asks, which is what a relay meant only for capability tokens wants. Login stays on for existing accounts. To use guest or register, pass an [app config](../server/app-config.md#scope-templates): its scope templates are what their tokens grant, and there is no default. Without an app config and without both flags, the relay refuses to start.
 
 ## Generate Keys
 
@@ -122,7 +122,7 @@ The relay checks every link of the chain. Each delegation must satisfy:
 | Expiration | A child cannot outlive its parent; the token expires at the earliest expiry in its chain |
 | Chain depth | At most 5 delegations by default |
 
-`write` does not delegate `read`. A relay lets a write scope GET an address but not SUBSCRIBE to it, so a delegated read scope would grant more than its parent. A parent with `write:/lights/**` can delegate `write:/lights/zone1/**` or `write[param]:/lights/**`, but not `read:/lights/**`, `admin:/lights/**` or `write:/sensors/**`.
+`write` does not delegate `read`. A write scope allows neither GET nor SUBSCRIBE, so a delegated read scope would grant more than its parent. A parent with `write:/lights/**` can delegate `write:/lights/zone1/**` or `write[param]:/lights/**`, but not `read:/lights/**`, `admin:/lights/**` or `write:/sensors/**`.
 
 Configure the maximum chain depth:
 
@@ -197,6 +197,8 @@ The token is base64url-encoded MessagePack holding the token and, for a delegate
 7. The chain is no deeper than the configured maximum.
 
 If any check fails, the connection is rejected.
+
+A capability token cannot be revoked. It is valid until it expires, so give tokens short lifetimes. To cut off every token of a root key at once, restart the relay without that `--trust-anchor`.
 
 ## Upgrading from 4.5
 

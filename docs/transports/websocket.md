@@ -6,7 +6,7 @@ order: 2
 
 # WebSocket Transport
 
-WebSocket is the default transport for CLASP. It's the only transport the relay always listens on, and every SDK connects with it out of the box.
+WebSocket is the default transport for CLASP. The relay listens on it unless `--no-websocket` is given, and every client library uses it.
 
 ## Why WebSocket is the Default
 
@@ -65,11 +65,12 @@ clasp-relay --host 127.0.0.1          # localhost only
 
 ```bash
 clasp-relay \
-  --cert-path /etc/certs/relay.crt \
-  --key-path /etc/certs/relay.key
+  --ws-tls \
+  --cert /etc/certs/relay.crt \
+  --key /etc/certs/relay.key
 ```
 
-Clients connect with `wss://` when TLS is enabled.
+Clients then connect with `wss://`. All three flags are needed: without `--ws-tls` the port serves plaintext. A reverse proxy can end TLS instead ([below](#proxy-configuration)). With `--ws-tls`, an HTTPS health probe of this port gets an empty reply while a plain HTTP one gets 200; point load balancers at `--health-port`. See [TLS Setup](../auth/tls.md).
 
 ## How It Works
 
@@ -95,17 +96,13 @@ One CLASP frame per WebSocket message. No additional framing needed: WebSocket h
 ## Rust Transport API
 
 ```rust
-use clasp_transport::websocket::{WebSocketTransport, WebSocketConfig};
+use clasp_transport::{Transport, TransportServer, WebSocketServer, WebSocketTransport};
 
 // Client side
-let config = WebSocketConfig {
-    url: "ws://localhost:7330".into(),
-    ..Default::default()
-};
-let (sender, receiver) = WebSocketTransport::connect(config).await?;
+let (sender, receiver) = <WebSocketTransport as Transport>::connect("ws://localhost:7330").await?;
 
 // Server side
-let server = WebSocketServer::bind("0.0.0.0:7330").await?;
+let mut server = WebSocketServer::bind("0.0.0.0:7330").await?;
 loop {
     let (sender, receiver, addr) = server.accept().await?;
     tokio::spawn(handle_client(sender, receiver, addr));
@@ -206,9 +203,9 @@ What the server queues for one peer is bounded:
 
 **Behind a proxy, connection drops after 60s**: Proxy is timing out idle connections. Increase the read timeout (`proxy_read_timeout` in nginx) or ensure ping/pong is working.
 
-**CORS errors in browser**: Set `--cors-origin` on the relay to allow your frontend's origin, or use `*` for development.
+**CORS errors in browser**: These come from the auth API, not from WebSocket. Set `--cors-origin` on the relay to your frontend's origin.
 
 ## See Also
 
-- [QUIC Transport](quic.md): lower latency alternative for native clients
+- [QUIC Transport](quic.md): the relay's other CLASP listener, for Rust programs
 - [Core Concepts: Transports](../core/transports.md): how transports fit into CLASP

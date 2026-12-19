@@ -13,9 +13,10 @@ packages:
   - ufw
 
 # Host network tuning. The container raises its file-descriptor limit via
-# docker-compose; these host sysctls cover the listen backlog and socket
-# buffer caps a container cannot set for itself. See deploy/relay/README.md
-# (Scaling and production tuning).
+# docker-compose; these host sysctls cover the listen backlog, socket buffer
+# caps and connection tracking table, which a container cannot set for itself.
+# Same settings as scripts/04-sysctl.sh. See deploy/relay/README.md (Scaling
+# and production tuning).
 write_files:
   - path: /etc/sysctl.d/99-clasp.conf
     permissions: '0644'
@@ -32,10 +33,27 @@ write_files:
       net.core.rmem_max = 262144
       net.core.wmem_max = 262144
 
+      # Connection tracking. Docker's port publishing and the firewall track
+      # every connection, and on a 1 GB droplet the kernel sizes the table at
+      # 8192 entries; a client through Caddy takes two, so new connections were
+      # dropped at about 4000 clients. 131072 entries cost at most about 40 MB.
+      net.netfilter.nf_conntrack_max = 131072
+
+  # The conntrack setting applies only once the module is loaded: load it at
+  # boot before systemd-sysctl runs, with a hash table to match.
+  - path: /etc/modules-load.d/clasp-conntrack.conf
+    permissions: '0644'
+    content: |
+      nf_conntrack
+  - path: /etc/modprobe.d/clasp-conntrack.conf
+    permissions: '0644'
+    content: |
+      options nf_conntrack hashsize=32768
+
 runcmd:
   # Apply host network tuning written above
+  - modprobe nf_conntrack
   - sysctl --system
-
 
   # Install Docker
   - install -m 0755 -d /etc/apt/keyrings

@@ -12,7 +12,7 @@ The `clasp server` command in the `clasp` CLI is not a router. It is a debug lis
 
 ## Feature Flags
 
-The relay uses Cargo feature flags to enable optional subsystems. Only compile what you need, or use `full` for everything.
+The relay uses Cargo feature flags to enable optional subsystems. Only compile what you need, or use `full` for everything. The relay refuses to start when a flag needs a feature it was built without, and the error names the feature.
 
 | Feature          | Description                                                   |
 | ---------------- | ------------------------------------------------------------- |
@@ -56,6 +56,7 @@ The default build includes `websocket` and `rendezvous` support. The relay needs
 - [Scaling and Tuning](scaling.md): host limits and backpressure for many connections
 - [Running a Cluster](cluster.md): several relays acting as one over NATS
 - [Production Checklist](production-checklist.md): TLS, auth, persistence, monitoring
+- [Operations](operations.md): backups, health checks, alerts, upgrades and rollback
 
 ## Next Steps
 

@@ -66,8 +66,11 @@ A rising `clasp_outbound_queue_max_bytes` with flat totals is one slow client; r
 | `clasp_bus_reconnects_total` | counter | | Times the pod reconnected to NATS. After each, it fetches the values of every subject it holds again. |
 | `clasp_bus_slow_consumer_events_total` | counter | | Times NATS dropped signals for this pod because a subscription buffer (4096 messages) was full: the pod is not keeping up. Alert on any increase. |
 | `clasp_bus_dropped_publishes_total` | counter | | Signals this pod dropped instead of publishing, because 8 MiB were already waiting for a slow or unreachable NATS server. |
+| `clasp_bus_stale_publishes_total` | counter | | Signals held while this pod was cut off from NATS and dropped instead of sent late: events older than `--nats-max-event-age`, param values replaced by a newer one for the same address, and stream and gesture samples. |
 | `clasp_state_sync_requests_total` | counter | `direction` | Late-joiner state requests `sent` by this pod and `answered` for others. |
 | `clasp_state_sync_params_total` | counter | `direction` | Params `sent` in answers and `received` in replies. |
 | `clasp_direct_delivery_misses_total` | counter | | Direct frames for a session that was not on this pod. |
 | `clasp_param_kv_total` | counter | `op`, `result` | With `--state-backend kv`: `write` (`stored`, `newer` when the buckets held a newer value, `error`), `read` (`hit`, `miss`, `error`) and `scan` (`ok`, `error`). Errors mean NATS JetStream is unhealthy. |
 | `clasp_param_cache_evictions_total` | counter | | With `--state-backend kv`: parameters a pod dropped from memory because no subscriber there needed them (`--param-cache-keep`). The buckets still hold them. |
+
+Suggested alerts are in [Operations](../deployment/operations.md#metrics-and-alerts).

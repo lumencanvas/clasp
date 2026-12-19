@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# CLASP Relay — DigitalOcean Droplet Setup
+# CLASP Relay: DigitalOcean Droplet Setup
 #
 # Prerequisites:
 #   1. Create a Droplet (Ubuntu 22.04+, 1GB+ RAM)
 #   2. Create a Block Storage Volume named "clasp_data" and attach it
-#   3. Point DNS: A relay.clasp.to → <droplet-ip>
+#   3. Point DNS: A relay.clasp.to to <droplet-ip>
 #   4. SSH in and run this script
 #
 # Usage:
@@ -67,8 +67,8 @@ if [ ! -f "${SCRIPT_DIR}/.env" ]; then
   echo "    Created .env from .env.example"
   echo ""
   echo "    Edit it:  nano ${SCRIPT_DIR}/.env"
-  echo "    Then run: cd ${SCRIPT_DIR} && docker compose up -d --build"
+  echo "    Then run: cd ${SCRIPT_DIR} && docker compose up -d"
 else
   echo "    .env already exists."
-  echo "    Run: cd ${SCRIPT_DIR} && docker compose up -d --build"
+  echo "    Run: cd ${SCRIPT_DIR} && docker compose up -d"
 fi

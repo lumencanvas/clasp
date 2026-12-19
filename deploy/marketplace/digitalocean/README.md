@@ -10,7 +10,7 @@ Pre-built DigitalOcean Droplet image with the CLASP relay server, Caddy reverse 
 - Caddy 2 container image (pre-pulled)
 - `clasp-setup` interactive configuration script
 - UFW firewall (SSH, HTTP/S, MQTT, OSC)
-- Host network tuning in `/etc/sysctl.d/99-clasp.conf` (`net.core.somaxconn`, socket buffer caps); the generated Compose file raises the relay's `nofile` limit
+- Host network tuning in `/etc/sysctl.d/99-clasp.conf` (`net.core.somaxconn`, socket buffer caps, connection tracking table); the generated Compose file raises the relay's `nofile` limit
 
 ## First-boot experience
 
@@ -33,8 +33,8 @@ Running `clasp-setup` prompts for:
 
 1. Deployment profile (Standard / Full / Minimal)
 2. Domain name and Let's Encrypt email
-3. Optional feature toggles (MQTT, OSC, rules engine)
-4. CORS origins
+3. CORS origins and token lifetime
+4. Optional features (MQTT, OSC, journal, rules engine, app config, federation)
 
 The script generates `/opt/clasp/docker-compose.yml` and `/opt/clasp/Caddyfile`, starts the containers, and prints the connection URL and admin token.
 
@@ -123,9 +123,14 @@ Ports 7330 (WebSocket), 7350 (auth), and 7360 (health) are internal to Docker an
 
 ## Updating the relay
 
-```bash
-docker compose -f /opt/clasp/docker-compose.yml pull
-docker compose -f /opt/clasp/docker-compose.yml up -d
-```
+The compose file names one release (`clasp-relay:5.0.0`), so `docker compose pull` fetches the same version again. To move to another release, back up `/var/lib/clasp`, then do one of these:
 
-Or re-run `clasp-setup` to reconfigure and restart.
+- Change the tag on the `image:` line of the relay in `/opt/clasp/docker-compose.yml` and apply it:
+
+  ```bash
+  docker compose -f /opt/clasp/docker-compose.yml up -d relay
+  ```
+
+- Install the `clasp-setup` of the new release (`https://raw.githubusercontent.com/lumencanvas/clasp/v<version>/deploy/marketplace/digitalocean/files/clasp-setup`) and run it. It asks every question again and writes both files anew. Do this when the release notes say flags changed, as from 4.x to 5.0.
+
+See [Operations](../../../docs/deployment/operations.md) for backups and rollback, and [Upgrading to 5.0](../../../docs/reference/upgrading-to-5.0.md) for 4.x installs, which run `:latest`.

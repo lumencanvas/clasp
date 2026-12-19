@@ -23,17 +23,30 @@ adds about 8 KB per client. Ubuntu and the relay's own base take about
 subscribers is 50 deliveries. One shared vCPU makes about 50,000
 deliveries a second with a p99 under 40 ms, and about 100,000 a second at
 saturation (everything still delivered, the tail longer). Taking messages
-in costs more than sending them out: one vCPU routes about 25,000 to
-35,000 separately published messages a second.
+in costs more than sending them out: one vCPU routes about 20,000 to
+25,000 separately published messages a second. Measured on the $24
+droplet, 25,000 a second from 1,000 publishers to one subscriber took 1.10
+cores, about 23,000 a second per vCPU.
 
 So the question is how many clients, and how many messages each of them
 receives a second. 25,000 clients that each receive 2 messages a second
 need 50,000 deliveries a second: the $6 droplet's comfortable limit.
 
+**`--max-sessions` caps the clients at 1000 by default.** Past it the relay
+refuses new connections, whatever the server could hold. Every client
+count in the table below needs it raised (0 is no limit), along with the
+file-descriptor limit and, with Docker or a firewall, the connection
+tracking table ([Scaling and Tuning](scaling.md)):
+
+```bash
+clasp-relay --max-sessions 25000
+```
+
 ## Per droplet size
 
-Plain WebSocket, one relay, nothing else on the droplet. The connection
-figures assume light traffic.
+Plain WebSocket, one relay started with `--max-sessions` raised, nothing
+else on the droplet. The connection figures assume light traffic. Behind
+Caddy on the same droplet, count 110 to 230 KB more per client for Caddy.
 
 | Droplet | Clients | Deliveries/s, p99 under ~50 ms | Deliveries/s at saturation | Basis |
 |---|---|---|---|---|

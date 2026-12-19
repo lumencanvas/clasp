@@ -8,9 +8,13 @@ order: 8
 
 A tuned relay holds 25,000 WebSocket clients on a 1 GB droplet and about 17 KB per idle client in all; [Capacity and Sizing](capacity.md) has the measured figures per server size. Past one server, run several relays as a [cluster](cluster.md). The binary alone does not get you there. An untuned host caps out near 1000 connections on file descriptors regardless of the code, so state these tuning assumptions next to any capacity figure you publish.
 
-The [DigitalOcean 1-Click Deploy](digitalocean-marketplace.md) image and the `bootstrap.sh` installer apply the file-descriptor limit and the host sysctls below for you. Apply them by hand on any other host.
+The [DigitalOcean 1-Click Deploy](digitalocean-marketplace.md) image and the `bootstrap.sh` installer apply the file-descriptor limit and the host sysctls below for you, but leave `--max-sessions` at 1000 unless you change it in the advanced settings. Apply them by hand on any other host.
 
-## File descriptors (the first ceiling)
+## Session limit
+
+`--max-sessions` is 1000 by default. Past it new connections are refused, so raise it (or set 0 for no limit) before tuning anything else.
+
+## File descriptors (the first host ceiling)
 
 Every connection consumes a file descriptor. The default soft limit, often 1024, caps you near 1000 connections.
 
@@ -30,9 +34,16 @@ Raise `net.core.somaxconn` to meet or exceed your expected accept burst so the l
 
 Per-socket send and receive buffers dominate memory at scale, so this trades RAM for connection count. For many small-message connections, size them down rather than up: `net.core.rmem_max`, `net.core.wmem_max`, `net.ipv4.tcp_rmem`, and `net.ipv4.tcp_wmem`.
 
-## Conntrack (only behind NAT or a stateful firewall)
+## Conntrack (behind Docker, NAT or a stateful firewall)
 
-Raise `net.netfilter.nf_conntrack_max` only if conntrack is in the path; otherwise it is a non-issue. A server accepting inbound on one port is not ephemeral-port-limited by connection count. The roughly 64K limit is per client-IP and server-port pair, not per server.
+Docker's published ports and firewalls such as ufw track every connection, and the kernel sizes the table by memory: 8192 entries on a 1 GB machine. A client behind Caddy in Docker takes two, so such a host stops accepting new connections at about 4000 clients, with `nf_conntrack: table full` in the kernel log. Raise `net.netfilter.nf_conntrack_max` (131072 entries cost at most about 40 MB) and load the module at boot, or the setting does not apply:
+
+```bash
+echo nf_conntrack > /etc/modules-load.d/clasp-conntrack.conf
+modprobe nf_conntrack
+```
+
+Without conntrack in the path this is a non-issue. A server accepting inbound on one port is not ephemeral-port-limited by connection count. The roughly 64K limit is per client-IP and server-port pair, not per server.
 
 ## Host sysctl example
 
@@ -42,6 +53,8 @@ Drop this into `/etc/sysctl.d/99-clasp.conf` and apply it with `sysctl --system`
 net.core.somaxconn = 4096
 net.core.rmem_max = 262144
 net.core.wmem_max = 262144
+# with Docker or a firewall
+net.netfilter.nf_conntrack_max = 131072
 ```
 
 ## Backpressure and limits

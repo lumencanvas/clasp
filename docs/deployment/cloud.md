@@ -10,7 +10,7 @@ This guide walks through deploying a CLASP relay to DigitalOcean. The approach a
 
 ## DigitalOcean Droplet
 
-A single droplet is sufficient for most CLASP deployments. The relay is lightweight: a 1GB RAM droplet handles hundreds of concurrent sessions.
+A single droplet is sufficient for most CLASP deployments. [Capacity and Sizing](capacity.md) has measured figures per droplet size.
 
 ### 1. Create the Droplet
 
@@ -41,7 +41,7 @@ source ~/.cargo/env
 Clone the repository and build:
 
 ```bash
-git clone https://github.com/your-org/clasp.git
+git clone https://github.com/lumencanvas/clasp.git
 cd clasp/deploy/relay
 cargo build --release --features full
 cp target/release/clasp-relay /usr/local/bin/
@@ -57,11 +57,15 @@ cargo install clasp-relay --features full
 
 ### 4. Create a Systemd Service
 
-Create the data directories and service file:
+Create a user for the relay, its data directory and the configuration directory:
 
 ```bash
-mkdir -p /var/lib/clasp /etc/clasp
+useradd --system --user-group --home-dir /var/lib/clasp --shell /usr/sbin/nologin clasp
+install -d -o clasp -g clasp -m 0700 /var/lib/clasp
+install -d -m 0755 /etc/clasp
 ```
+
+Put your app config in `/etc/clasp/app.json`, readable by the `clasp` user.
 
 Write the service file to `/etc/systemd/system/clasp-relay.service`:
 
@@ -72,12 +76,18 @@ After=network.target
 
 [Service]
 Type=simple
-User=root
+User=clasp
+Group=clasp
+WorkingDirectory=/var/lib/clasp
 ExecStart=/usr/local/bin/clasp-relay \
+  --host 127.0.0.1 \
   --auth-port 7350 \
+  --auth-db /var/lib/clasp/auth.db \
   --app-config /etc/clasp/app.json \
   --cors-origin https://app.yourdomain.com \
-  --admin-token /etc/clasp/admin.token \
+  --trusted-proxy 127.0.0.1 \
+  --admin-token /var/lib/clasp/admin.token \
+  --health-port 7360 \
   --journal /var/lib/clasp/journal.db \
   --persist /var/lib/clasp/state.json \
   --persist-interval 30 \
@@ -88,19 +98,28 @@ Environment=LOG_FORMAT=json
 LimitNOFILE=1048576
 Restart=always
 RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/clasp
 
 [Install]
 WantedBy=multi-user.target
 ```
 
+What the less obvious lines do:
+
+- `--host 127.0.0.1`: the relay and its auth API listen for Caddy on the same machine only.
+- `--auth-db`: without it, accounts go to `relay-auth.db` in the working directory.
+- `--trusted-proxy 127.0.0.1`: every request comes from Caddy, so the auth rate limits count the client Caddy names instead of counting everyone as one.
+- `--health-port 7360`: `/healthz` and `/readyz` on 127.0.0.1.
+
 `--app-config` sets the scope templates for the tokens `--auth-port` issues; without it the relay refuses to start unless `--no-guest` and `--no-register` turn off the endpoints that give tokens to anyone. See [App Config](../server/app-config.md). `LimitNOFILE` raises the file-descriptor limit so connections are not capped near 1000; see [Scaling and Tuning](scaling.md) for the host sysctls.
 
-Generate an admin token and enable the service:
+Enable the service. On first start the relay writes a new admin token to `/var/lib/clasp/admin.token`, readable by its own user only. Let it do that: a token has to start with `cpsk_`, and the relay refuses to start on a file that holds anything else.
 
 ```bash
-openssl rand -hex 32 > /etc/clasp/admin.token
-chmod 600 /etc/clasp/admin.token
-
 systemctl daemon-reload
 systemctl enable clasp-relay
 systemctl start clasp-relay
@@ -111,6 +130,7 @@ Check status:
 ```bash
 systemctl status clasp-relay
 journalctl -u clasp-relay -f
+curl http://127.0.0.1:7360/readyz
 ```
 
 ### 5. Configure TLS with Caddy
@@ -128,11 +148,11 @@ Write the Caddyfile to `/etc/caddy/Caddyfile`:
 
 ```
 relay.yourdomain.com {
-    reverse_proxy localhost:7330
+    reverse_proxy 127.0.0.1:7330
 }
 
 auth.yourdomain.com {
-    reverse_proxy localhost:7350
+    reverse_proxy 127.0.0.1:7350
 }
 ```
 
@@ -155,7 +175,7 @@ Create A records pointing to the droplet IP:
 
 ### 7. Firewall
 
-Allow HTTP/HTTPS for Caddy and block direct access to relay ports:
+Allow HTTP and HTTPS for Caddy. The relay listens on 127.0.0.1, so its ports are closed to the network anyway; the deny rules keep them so if you change `--host`:
 
 ```bash
 ufw allow 22/tcp
@@ -183,7 +203,7 @@ App Platform handles TLS and container management. Point your spec at the `deplo
 The relay runs on any host with Docker or a Rust toolchain. Key requirements for any provider:
 
 - **Persistent storage**: the journal, auth database, and state snapshots must survive restarts. Use a persistent volume or managed database.
-- **TLS termination**: via a reverse proxy (Caddy, nginx, cloud load balancer), or in the relay with `--ws-tls --cert cert.pem --key key.pem`, which serves `wss://` on `--ws-port` itself. The relay does not obtain certificates (use certbot or acme.sh); it picks up a renewed one within a minute, without a restart. Per idle connection, TLS in the relay costs about 9 KB of memory against 110 to 230 KB through Caddy.
+- **TLS termination**: via a reverse proxy (Caddy, nginx, cloud load balancer), or in the relay with `--ws-tls --cert cert.pem --key key.pem`, which serves `wss://` on `--ws-port` itself. A load balancer in front of such a port must not probe it over HTTPS (it gets an empty reply); point it at `--health-port` over HTTP (see [TLS Setup](../auth/tls.md#health-probes-with---ws-tls)). The relay does not obtain certificates (use certbot or acme.sh); it picks up a renewed one within a minute, without a restart. Per idle connection, TLS in the relay costs about 9 KB of memory against 110 to 230 KB through Caddy.
 - **WebSocket support**: load balancers and reverse proxies must support WebSocket upgrades. Most do by default, but verify connection upgrade headers are forwarded.
 - **Sticky sessions**: not required. A single relay process receives every connection. Several relays behind one load balancer need a shared NATS server to act as one relay; see [Running a Cluster](cluster.md).
 
@@ -196,4 +216,5 @@ The relay runs on any host with Docker or a Rust toolchain. Key requirements for
 ## Next Steps
 
 - [Production Checklist](production-checklist.md): verify your cloud deployment
+- [Operations](operations.md): backups, monitoring, upgrades
 - [TLS setup](../auth/tls.md): detailed TLS configuration

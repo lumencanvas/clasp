@@ -66,6 +66,7 @@ The relay runs a CLASP router that provides:
 ## Features
 
 Features are opt-in via Cargo feature flags. Default features: `websocket`, `rendezvous`.
+The relay refuses to start when a flag needs a feature it was built without.
 
 | Feature | Flag | What it enables |
 |---------|------|-----------------|
@@ -133,12 +134,13 @@ Auth:
       --auth-port <PORT>       Auth HTTP server port (enables authentication)
       --auth-db <PATH>         Auth user database path [default: relay-auth.db]
       --cors-origin <ORIGIN>   Allowed CORS origin(s), comma-separated
+                               [default: unset, which allows any origin]
       --no-guest               Turn off /auth/guest
       --no-register            Turn off /auth/register (logins still work)
       --trusted-proxy <CIDR>   Reverse proxy whose X-Forwarded-For names the client
                                for the auth rate limits (repeatable)
-                               [default: unset, which allows any origin]
-      --admin-token <PATH>     Admin token file (read, or generated if missing)
+      --admin-token <PATH>     Admin token file (read, or generated if missing);
+                               must hold a cpsk_ token
       --token-ttl <SEC>        Lifetime of issued tokens, at least 1 [default: 86400]
       --token-audience <NAME>  Deployment name required in signed and entity tokens
       --entity-token-max-age <SECS>  Oldest entity token accepted [default: 30 days]
@@ -146,7 +148,7 @@ Auth:
 
 Persistence:
       --persist <PATH>         State snapshot file path
-      --persist-interval <SEC> Snapshot interval [default: 30]
+      --persist-interval <SEC> Snapshot interval, at least 1 [default: 30]
 
 Rendezvous:
       --rendezvous-port <PORT> WAN discovery port, 0 = off [default: 0]
@@ -532,11 +534,12 @@ Enable with `--auth-port <PORT>`. The auth HTTP server provides:
 
 The client does not choose scopes. Every token these endpoints issue, guest
 tokens included, gets the scope templates from the app config (`scopes`, with
-`{userId}` filled in). **Without an app config that defines `scopes`, every
-token gets `read:/**` and `write:/**`**, and anyone who can reach the auth port
-can obtain one through `/auth/guest`, which cannot be turned off. Run
-`--auth-port` with an app config whose scope templates are as narrow as your
-application needs.
+`{userId}` filled in). Anyone who can reach the auth port can get one through
+`/auth/guest` or `/auth/register`, so **the relay refuses to start with
+`--auth-port` and no `--app-config` unless `--no-guest` and `--no-register`
+turn both off**. There are no default scopes: a token issued without scope
+templates grants nothing. Keep the templates as narrow as your application
+needs.
 
 The tokens are CPSK tokens (`cpsk_<uuid>`) held in this relay's memory, or,
 with `--token-signing-key`, signed `rtk_` tokens that every relay with the same
@@ -636,7 +639,7 @@ The production `Dockerfile` builds from published crates on crates.io. For local
 
 ```bash
 cd deploy/relay
-cargo run --features full -- --auth-port 7350
+cargo run --features full -- --auth-port 7350 --app-config config/chat.json
 ```
 
 ## Connecting
@@ -678,7 +681,17 @@ websocket.send(frame);
 
 ### Health Check
 
-The server responds to any WebSocket connection attempt as healthy.
+Start the relay with `--health-port 7360`:
+
+- `GET /healthz`: 200 while the process runs
+- `GET /readyz`: 200 while it accepts clients, 503 before that and during shutdown
+
+Both listen on 127.0.0.1 unless `--health-host` says otherwise. The WebSocket
+port also answers a plain HTTP request with 200, with `--ws-tls` too, but an
+HTTPS probe of a `--ws-tls` port gets an empty reply: use the health port.
+
+Backups, alerts, upgrades and rollback are in
+[Operations](../../docs/deployment/operations.md).
 
 ### Logs
 

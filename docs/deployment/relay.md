@@ -51,7 +51,7 @@ Both start a relay with default settings: WebSocket on port 7330, no auth, no pe
 
 ## Multi-Protocol
 
-The relay can serve MQTT, OSC, and QUIC clients alongside WebSocket. Each protocol server maps its native addressing into the CLASP namespace. The relay must be built with the matching features (`mqtt-server`, `osc-server`, `quic`, or `full`); without them the flags are ignored.
+The relay can serve MQTT, OSC, and QUIC clients alongside WebSocket. Each protocol server maps its native addressing into the CLASP namespace. The relay must be built with the matching features (`mqtt-server`, `osc-server`, `quic`, or `full`); without them the relay refuses to start and names the missing feature.
 
 ```bash
 clasp-relay \
@@ -117,6 +117,7 @@ clasp-relay
 ```bash
 clasp-relay \
   --auth-port 7350 \
+  --auth-db ./data/auth.db \
   --app-config ./config/app.json \
   --cors-origin https://app.example.com \
   --admin-token ./secrets/admin.token
@@ -129,6 +130,7 @@ The app config's `scopes` templates decide what the issued tokens allow. With `-
 ```bash
 clasp-relay \
   --auth-port 7350 \
+  --auth-db ./data/auth.db \
   --app-config ./config/app.json \
   --cors-origin https://app.example.com \
   --admin-token ./secrets/admin.token \
@@ -140,7 +142,8 @@ clasp-relay \
 
 ```bash
 clasp-relay \
-  --auth-port 7350 \
+  --auth-port 7350 --auth-db ./data/auth.db \
+  --trusted-proxy 127.0.0.1 \
   --cors-origin https://app.example.com \
   --admin-token ./secrets/admin.token \
   --journal ./data/journal.db \
@@ -149,8 +152,11 @@ clasp-relay \
   --mqtt-port 8883 --cert ./certs/cert.pem --key ./certs/key.pem \
   --param-ttl 3600 \
   --max-sessions 500 \
+  --health-port 7360 \
   --metrics-port 9090
 ```
+
+The `data` directory must exist. Without `--auth-db`, accounts go to `relay-auth.db` in the working directory, which in a container is lost with it unless that is the data volume. `--trusted-proxy` is the address of the reverse proxy that serves `wss://` and the auth API; here `--cert` and `--key` are for MQTT. To serve `wss://` from the relay itself, add `--ws-tls` (see [TLS Setup](../auth/tls.md)).
 
 MQTT devices connect to this relay over TLS (`mqtts://`) and send a token as their MQTT password.
 
@@ -182,3 +188,4 @@ On SIGTERM or SIGINT, the relay reports not ready on `/readyz`, stops accepting 
 - [Docker Deployment](docker.md): containerize the relay
 - [Auth setup](../auth/README.md): configure authentication
 - [Production Checklist](production-checklist.md): verify your deployment
+- [Operations](operations.md): backups, monitoring, upgrades

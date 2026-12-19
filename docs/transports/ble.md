@@ -6,7 +6,7 @@ order: 7
 
 # BLE Transport
 
-BLE (Bluetooth Low Energy) transport carries CLASP frames over Bluetooth wireless connections. It's designed for battery-powered devices (wearables, wireless sensors, handheld controllers) where power consumption matters more than throughput.
+BLE (Bluetooth Low Energy) transport carries CLASP frames over Bluetooth wireless connections. It is for battery-powered devices (wearables, wireless sensors, handheld controllers) where power matters more than throughput. Only the central side (the computer that scans and connects) is in `clasp-transport`; CLASP ships no peripheral firmware and no ready-made forwarder.
 
 ## How BLE Devices Reach the Relay
 
@@ -24,7 +24,7 @@ Wearable ──[BLE]──> Phone app  ──[WebSocket]──> clasp-relay
                     with CLASP                   :7330
 ```
 
-The laptop (or phone) scans for BLE devices advertising the CLASP GATT service, connects, and acts as a transparent relay. The ESP32 sends real CLASP binary frames over BLE: no translation happens. The intermediate machine just shuttles bytes between BLE and WebSocket.
+A program of yours on the laptop scans for BLE devices with the CLASP GATT service, connects, and writes what it receives to the relay with a CLASP client.
 
 ## Feature Flag
 
@@ -36,104 +36,43 @@ cargo build --features ble
 
 ## GATT Service
 
-CLASP uses a custom GATT service with a single characteristic for bidirectional communication:
+The transport looks for these characteristics on the device it connects to:
 
 ```
-Service UUID:         0000FFF0-0000-1000-8000-00805F9B34FB
-Characteristic UUID:  0000FFF1-0000-1000-8000-00805F9B34FB
-  Properties: Write, Notify
-  MTU: up to 512 bytes
+Service:             00007330-0000-1000-8000-00805F9B34FB
+TX characteristic:   00007331-0000-1000-8000-00805F9B34FB   (central writes)
+RX characteristic:   00007332-0000-1000-8000-00805F9B34FB   (device notifies)
 ```
 
-The client writes CLASP frames to the characteristic. The peripheral notifies the client when it has frames to send back.
+Your firmware has to advertise the service and offer both characteristics.
 
-## Rust Transport API
-
-### Central (Scanning / Connecting)
-
-This is the code that runs on the laptop or phone: the machine that scans for BLE devices and connects to them:
+## Rust Transport API (central)
 
 ```rust
-use clasp_transport::ble::{BleTransport, BleConfig};
+use clasp_transport::{BleConfig, BleTransport, TransportEvent, TransportReceiver, TransportSender};
 
-let config = BleConfig {
-    device_name: Some("CLASP Sensor".into()),
+let ble = BleTransport::with_config(BleConfig {
+    device_name_filter: Some("CLASP Sensor".into()),
     ..Default::default()
-};
+}).await?;
 
-let transport = BleTransport::new(config).await?;
-let (sender, receiver) = transport.scan_and_connect().await?;
+let devices = ble.scan().await?;                       // scans for 5 seconds by default
+let device = devices.iter().find(|d| d.has_clasp_service).expect("no CLASP device");
+let (sender, mut receiver) = ble.connect(device).await?;
 
-// Same trait as every other transport
-sender.send(clasp_frame).await?;
-if let Some(TransportEvent::Data(bytes)) = receiver.recv().await {
-    // handle frame from the BLE peripheral
+sender.send(bytes).await?;
+while let Some(TransportEvent::Data(chunk)) = receiver.recv().await {
+    // one BLE notification
 }
 ```
 
-### Multiple Devices
+`connect` can be called for several devices; each has its own sender and receiver.
 
-A central can connect to multiple BLE peripherals simultaneously:
+By default writes are sent without a response (`write_without_response: true`), so the device does not confirm them.
 
-```rust
-let sensor1 = BleTransport::connect("Sensor 1").await?;
-let sensor2 = BleTransport::connect("Sensor 2").await?;
-// Each connection has independent sender/receiver pairs
-```
+## Message Size
 
-## Peripheral (ESP32 / Embedded)
-
-This is the code that runs on the battery-powered device: it advertises the CLASP service and waits for a central to connect:
-
-### ESP32 (Arduino)
-
-```cpp
-#include <BLEDevice.h>
-#include <CLASP.h>
-
-CLASPBle clasp;
-
-void setup() {
-    BLEDevice::init("CLASP Sensor");
-    clasp.begin();  // sets up GATT service + advertising
-}
-
-void loop() {
-    clasp.set("/sensor/temp", readTemp());
-    clasp.update();
-    delay(1000);
-}
-```
-
-### Web Bluetooth (Browser)
-
-Chrome can connect to BLE devices directly:
-
-```javascript
-const device = await navigator.bluetooth.requestDevice({
-    filters: [{ services: ['0000fff0-0000-1000-8000-00805f9b34fb'] }]
-})
-
-const server = await device.gatt.connect()
-const service = await server.getPrimaryService('0000fff0-0000-1000-8000-00805f9b34fb')
-const char = await service.getCharacteristic('0000fff1-0000-1000-8000-00805f9b34fb')
-
-const transport = new BleTransport(char)
-const client = await new ClaspBuilder(transport)
-```
-
-## Message Fragmentation
-
-BLE has a limited MTU (20-512 bytes depending on negotiation). CLASP frames larger than the MTU are automatically fragmented and reassembled by the BLE transport:
-
-```
-Large CLASP frame (> MTU):
-  [Fragment 1: header + partial data]
-  [Fragment 2: continuation]
-  [Fragment 3: final fragment]
-```
-
-This is handled transparently. You send complete CLASP frames and receive complete CLASP frames.
+One `send` is one BLE write, and one notification is one `Data` event. **The transport does not fragment or reassemble.** A message has to fit the negotiated MTU (20 to 512 bytes); split larger ones yourself.
 
 ## Power Consumption
 
@@ -144,29 +83,7 @@ This is handled transparently. You send complete CLASP frames and receive comple
 | Transmitting | 10-30 mA |
 | Deep sleep | 1-10 uA |
 
-To optimize battery life, increase the connection interval and enable slave latency:
-
-```rust
-// Low-power configuration
-let config = BleConfig {
-    connection_interval_min_ms: 100.0,
-    connection_interval_max_ms: 200.0,
-    slave_latency: 4,  // skip 4 connection events if no data
-    ..Default::default()
-};
-```
-
-For low-latency control (at the cost of battery):
-
-```rust
-// Low-latency configuration
-let config = BleConfig {
-    connection_interval_min_ms: 7.5,
-    connection_interval_max_ms: 15.0,
-    slave_latency: 0,
-    ..Default::default()
-};
-```
+To save power, ask for a longer connection interval and some peripheral latency in your firmware; for low-latency control, a short one. The transport has no setting for either.
 
 ## Troubleshooting
 

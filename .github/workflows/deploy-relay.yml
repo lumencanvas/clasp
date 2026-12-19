@@ -1,12 +1,17 @@
+# Deploys the relay to the demo droplet, by hand only ("Run workflow", on main:
+# the droplet pulls its compose file from main).
+#
+# It does not run on push and never pushes :latest. Releases are built and
+# signed by release.yml, which publishes the version tag and :latest; a build
+# from here would replace that image with an unsigned one. Relays installed
+# by the 4.5 marketplace setup run :latest, so they would pick it up too.
+# This workflow pushes one sha- tag, and the droplet runs it by digest.
+#
+# The first move of a droplet from 4.x to 5.0 needs manual steps first: see
+# docs/reference/upgrading-to-5.0.md, "Upgrade a relay, step by step".
 name: Deploy Relay
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'deploy/relay/**'
-      - 'deploy/droplet/**'
-      - 'crates/**'
-      - '.github/workflows/deploy-relay.yml'
+  workflow_dispatch:
 
 jobs:
   build-and-deploy:
@@ -25,16 +30,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # From this checkout, --locked (root Dockerfile), as release.yml does.
       - name: Build and push relay image
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: ./deploy/relay
-          file: deploy/relay/Dockerfile
+          context: .
+          file: Dockerfile
+          target: relay
           push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/clasp-relay:latest
-            ghcr.io/${{ github.repository_owner }}/clasp-relay:sha-${{ github.sha }}
+          tags: ghcr.io/${{ github.repository_owner }}/clasp-relay:sha-${{ github.sha }}
 
       # The droplet's SSH host key, so the deploy cannot be sent to another
       # host: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the

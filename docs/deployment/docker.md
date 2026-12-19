@@ -45,8 +45,9 @@ docker run -p 7330:7330 clasp-relay
 docker run \
   -p 7330:7330 \
   -p 7350:7350 \
+  -v clasp-data:/data \
   -v ./config:/config:ro \
-  clasp-relay --auth-port 7350 --app-config /config/app.json
+  clasp-relay --auth-port 7350 --auth-db /data/relay-auth.db --app-config /config/app.json
 ```
 
 Give `--auth-port` an app config whose `scopes` templates fit your application. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing. The image copies `deploy/relay/config/chat.json` to `/etc/clasp/`; pass `--app-config /etc/clasp/chat.json` to use it.
@@ -69,9 +70,12 @@ docker run \
   -p 7330:7330 \
   -v ./certs:/certs:ro \
   clasp-relay \
+    --ws-tls \
     --cert /certs/cert.pem \
     --key /certs/key.pem
 ```
+
+`--ws-tls` is what makes the port `wss://`; `--cert` and `--key` alone do not. See [TLS Setup](../auth/tls.md).
 
 ## Environment Variables
 
@@ -113,6 +117,7 @@ docker run \
     --journal /data/journal.db \
     --persist /data/state.json \
     --app-config /config/app.json \
+    --ws-tls \
     --cert /certs/cert.pem \
     --key /certs/key.pem
 ```
@@ -126,11 +131,11 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD curl -sf http://localhost:7360/healthz || exit 1
 ```
 
-The health server listens on 127.0.0.1 unless `--health-host` says otherwise. That is enough for a `HEALTHCHECK` inside the container; a probe from another container (a reverse proxy) or a published health port needs `--health-host 0.0.0.0`. The auth HTTP server has no health endpoint.
+The health server listens on 127.0.0.1 unless `--health-host` says otherwise. That is enough for a `HEALTHCHECK` inside the container; a probe from another container (a reverse proxy) or a published health port needs `--health-host 0.0.0.0`. The auth HTTP server has no health endpoint. Use this port, not an HTTPS request to the WebSocket port, for probes: with `--ws-tls` such a request gets an empty reply.
 
 ## Docker Compose
 
-A full production-ready Compose configuration:
+A Compose configuration with auth, persistence and TLS in the relay. The auth API on 7350 is plain HTTP: put it behind a reverse proxy before passwords cross a network, as the [1-Click Deploy](digitalocean-marketplace.md) and `deploy/droplet` do.
 
 ```yaml
 services:
@@ -148,7 +153,7 @@ services:
       --auth-port 7350
         --health-port 7360
         --auth-db /data/relay-auth.db
-        --admin-token /secrets/admin.token
+        --admin-token /data/admin.token
         --cors-origin https://app.yourdomain.com
         --journal /data/journal.db
         --persist /data/state.json
@@ -156,13 +161,13 @@ services:
         --app-config /config/app.json
         --param-ttl 3600
         --max-sessions 500
+        --ws-tls
         --cert /certs/cert.pem
         --key /certs/key.pem
     volumes:
       - relay-data:/data
       - ./config:/config:ro
       - ./certs:/certs:ro
-      - ./secrets:/secrets:ro
     restart: unless-stopped
     ulimits:
       nofile: { soft: 1048576, hard: 1048576 }
@@ -175,6 +180,8 @@ services:
 volumes:
   relay-data:
 ```
+
+The relay writes a new admin token to `/data/admin.token` on first start.
 
 Start:
 
@@ -192,3 +199,4 @@ docker compose logs -f relay
 
 - [Cloud Deployment](cloud.md): deploy containers to a cloud provider
 - [Production Checklist](production-checklist.md): verify your deployment is hardened
+- [Operations](operations.md): backups, monitoring, upgrades

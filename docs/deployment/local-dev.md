@@ -37,6 +37,7 @@ services:
       - "7350:7350"
     command: >
       --auth-port 7350
+        --auth-db /data/relay-auth.db
         --app-config /etc/clasp/chat.json
         --persist /data/state.json
         --cors-origin http://localhost:5173
@@ -53,7 +54,7 @@ Start it:
 docker compose up
 ```
 
-This gives you a relay with auth on port 7350, state snapshots in a persistent volume, and CORS configured for a Vite dev server on port 5173. The image builds from crates published on crates.io (see [Docker Deployment](docker.md)), so to try features that are not published yet, run the relay from the repository with Cargo instead. The image applies the bundled `chat.json` app config automatically; mount your own and pass `--app-config` to use different scopes.
+This gives you a relay with auth on port 7350, state snapshots in a persistent volume, and CORS configured for a Vite dev server on port 5173. The image builds from crates published on crates.io (see [Docker Deployment](docker.md)), so to try features that are not published yet, run the relay from the repository with Cargo instead. The image holds the chat app's config at `/etc/clasp/chat.json`, but the relay reads an app config only from `--app-config`, as above. To use your own scopes, mount your file and name it there.
 
 ## Environment Variables
 

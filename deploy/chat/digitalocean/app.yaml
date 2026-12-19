@@ -1,8 +1,18 @@
+# CLASP Chat on DigitalOcean App Platform: the chat page, and the relay with
+# its auth API behind a small proxy.
+#
+# A component gets one public port, and the relay serves WebSocket (7330) and
+# the auth API (7350) on two, so the `proxy` component takes both paths and
+# the relay is reachable on the app's private network only.
+#
+# App Platform has no persistent disk: accounts, rooms and messages are lost
+# on every deploy and restart. For anything to keep, use deploy/droplet.
 spec:
   name: clasp-chat
   region: nyc
 
-  # Static site: Chat SPA
+  # Static site: Chat SPA. Its /auth page is served here; the API is below it
+  # (/auth/login and so on) and has its own routes.
   static_sites:
     - name: chat
       source_dir: apps/chat
@@ -15,22 +25,53 @@ spec:
       envs:
         - key: VITE_AUTH_API_URL
           scope: BUILD_TIME
-          value: ${relay.PUBLIC_URL}
+          value: https://${APP_DOMAIN}
+        - key: VITE_RELAY_URL
+          scope: BUILD_TIME
+          value: wss://${APP_DOMAIN}/ws
 
-  # Service: CLASP Relay with auth
   services:
-    - name: relay
-      source_dir: deploy/relay
-      dockerfile_path: Dockerfile
-      http_port: 7330
+    # Public entry to the relay: /ws to 7330, /auth/* to 7350.
+    - name: proxy
+      source_dir: deploy/chat/digitalocean/proxy
+      dockerfile_path: deploy/chat/digitalocean/proxy/Dockerfile
+      http_port: 8080
       instance_count: 1
       instance_size_slug: basic-xxs
       routes:
         - path: /ws
+          preserve_path_prefix: true
+        - path: /auth/register
+          preserve_path_prefix: true
+        - path: /auth/login
+          preserve_path_prefix: true
+        - path: /auth/guest
+          preserve_path_prefix: true
+        - path: /auth/logout
+          preserve_path_prefix: true
+      health_check:
+        http_path: /healthz
+
+    # CLASP relay with auth. No routes: only the proxy reaches it.
+    - name: relay
+      source_dir: deploy/relay
+      dockerfile_path: deploy/relay/Dockerfile
+      internal_ports:
+        - 7330
+        - 7350
+      instance_count: 1
+      instance_size_slug: basic-xxs
       envs:
         - key: RUST_LOG
           value: info
-      run_command: clasp-relay --ws-port 7330 --auth-port 7350 --app-config /etc/clasp/chat.json
+      # The private ranges are trusted as proxies because nothing outside the
+      # app reaches the auth port.
+      run_command: >-
+        clasp-relay --ws-port 7330
+        --auth-port 7350 --auth-db /data/chat-auth.db
+        --trusted-proxy 10.0.0.0/8 --trusted-proxy 172.16.0.0/12
+        --trusted-proxy 192.168.0.0/16 --trusted-proxy 100.64.0.0/10
+        --app-config /etc/clasp/chat.json
       health_check:
-        http_path: /
+        http_path: /healthz
         port: 7330

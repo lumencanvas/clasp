@@ -42,7 +42,8 @@ chmod -x /etc/update-motd.d/50-motd-news 2>/dev/null || true
 echo "==> Applying host network tuning (sysctl)"
 # See deploy/relay/README.md (Scaling and production tuning). The container
 # raises its file-descriptor limit via docker-compose; these host sysctls cover
-# the listen backlog and socket buffer caps a container cannot set for itself.
+# the listen backlog, socket buffer caps and connection tracking table, which a
+# container cannot set for itself. Same settings as scripts/04-sysctl.sh.
 cat > /etc/sysctl.d/99-clasp.conf <<'EOF'
 # CLASP relay host network tuning
 # See deploy/relay/README.md (Scaling and production tuning).
@@ -55,7 +56,18 @@ net.core.somaxconn = 4096
 # count. Raise only if the relay carries large payloads.
 net.core.rmem_max = 262144
 net.core.wmem_max = 262144
+
+# Connection tracking. Docker's port publishing and the firewall track every
+# connection, and on a 1 GB droplet the kernel sizes the table at 8192
+# entries; a client through Caddy takes two, so new connections were dropped
+# at about 4000 clients. 131072 entries cost at most about 40 MB.
+net.netfilter.nf_conntrack_max = 131072
 EOF
+# The setting applies only once the module is loaded: load it now, and at
+# boot before systemd-sysctl runs, with a hash table to match.
+echo nf_conntrack > /etc/modules-load.d/clasp-conntrack.conf
+echo "options nf_conntrack hashsize=32768" > /etc/modprobe.d/clasp-conntrack.conf
+modprobe nf_conntrack
 sysctl --system >/dev/null
 
 echo "==> Configuring firewall"

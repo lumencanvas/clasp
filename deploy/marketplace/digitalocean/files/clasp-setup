@@ -49,17 +49,39 @@ info() {
   echo "  $1"
 }
 
+# An answer that must not be empty. With a default, Enter takes it. At the
+# end of the input it fails, which ends the script, instead of asking forever.
 ask() {
-  local prompt="$1" default="${2:-}" value
+  local prompt="$1" default="${2:-}" value=""
   if [ -n "$default" ]; then
-    read -rp "  ${prompt} [${default}]: " value
+    read -rp "  ${prompt} [${default}]: " value || [ -n "$value" ] || return 1
     echo "${value:-$default}"
   else
-    while [ -z "${value:-}" ]; do
-      read -rp "  ${prompt}: " value
+    while [ -z "$value" ]; do
+      read -rp "  ${prompt}: " value || [ -n "$value" ] || return 1
     done
     echo "$value"
   fi
+}
+
+# An answer that may be empty: Enter skips it.
+ask_optional() {
+  local prompt="$1" value=""
+  read -rp "  ${prompt}: " value || [ -n "$value" ] || return 1
+  echo "$value"
+}
+
+# A whole number of at least 1. The relay refuses to start on a 0 here.
+ask_positive() {
+  local prompt="$1" default="$2" value
+  while true; do
+    value=$(ask "$prompt" "$default") || return 1
+    if [[ "$value" =~ ^[0-9]+$ ]] && [[ ! "$value" =~ ^0+$ ]]; then
+      echo "$value"
+      return
+    fi
+    echo "  Enter a whole number, 1 or more." >&2
+  done
 }
 
 ask_yn() {
@@ -313,13 +335,13 @@ if [ "$ENABLE_AUTH" = true ]; then
   info "Without auth, anyone who can reach the relay can read/write"
   info "any address. Fine for local dev, not for production."
   echo ""
-  TOKEN_TTL=$(ask "Token TTL in seconds (how long tokens last, 0 = forever)" "$TOKEN_TTL")
+  TOKEN_TTL=$(ask_positive "Token TTL in seconds (how long tokens last; every token expires)" "$TOKEN_TTL")
 else
   info "Authentication is disabled."
   echo ""
   if ask_yn "Enable authentication? (y/n)" "n"; then
     ENABLE_AUTH=true
-    TOKEN_TTL=$(ask "Token TTL in seconds (0 = forever)" "$TOKEN_TTL")
+    TOKEN_TTL=$(ask_positive "Token TTL in seconds (every token expires)" "$TOKEN_TTL")
   fi
 fi
 
@@ -403,11 +425,11 @@ echo ""
 
 if [ "$ENABLE_PERSIST" = true ]; then
   info "Snapshots: enabled (default for this profile)."
-  PERSIST_INTERVAL=$(ask "Snapshot interval in seconds" "$PERSIST_INTERVAL")
+  PERSIST_INTERVAL=$(ask_positive "Snapshot interval in seconds" "$PERSIST_INTERVAL")
 else
   if ask_yn "Enable state snapshots? (y/n)" "y"; then
     ENABLE_PERSIST=true
-    PERSIST_INTERVAL=$(ask "Snapshot interval in seconds" "30")
+    PERSIST_INTERVAL=$(ask_positive "Snapshot interval in seconds" "30")
   fi
 fi
 
@@ -432,7 +454,10 @@ if [ "$ENABLE_JOURNAL" = true ]; then
     defra)
       info ""
       info "A DefraDB container will be added to the deployment."
-      DEFRA_URL=$(ask "DefraDB endpoint (inside Docker network)" "http://defra:9181/api/v0/graphql")
+      DEFRA_URL=$(ask "DefraDB base URL (inside Docker network)" "http://defra:9181")
+      # The relay adds /api/v0/graphql itself.
+      DEFRA_URL="${DEFRA_URL%/}"
+      DEFRA_URL="${DEFRA_URL%/api/v0/graphql}"
       ;;
     sqlite|*)
       JOURNAL_BACKEND="sqlite"
@@ -468,7 +493,7 @@ if [ "$ENABLE_AUTH" = true ]; then
     echo ""
     info "Trust anchors are Ed25519 public keys that the relay trusts as"
     info "root issuers. Generate one with: clasp key generate --out root.key"
-    TRUST_ANCHOR=$(ask "Trust anchor key file path (blank to skip)" "")
+    TRUST_ANCHOR=$(ask_optional "Trust anchor key file path, inside the container (blank to skip)")
     CAP_MAX_DEPTH=$(ask "Max delegation chain depth" "$CAP_MAX_DEPTH")
   fi
 
@@ -568,8 +593,8 @@ if ask_yn "Enable federation? (y/n)" "n"; then
   echo ""
   info "Namespace: the address prefix this relay owns. Writes to addresses"
   info "under this prefix originate here and propagate to the hub."
-  FEDERATION_NAMESPACE=$(ask "Owned namespace pattern (e.g. /site-a/**)" "")
-  FEDERATION_TOKEN=$(ask "Auth token for hub (blank if open)" "")
+  FEDERATION_NAMESPACE=$(ask_optional "Owned namespace pattern (e.g. /site-a/**, blank to skip)")
+  FEDERATION_TOKEN=$(ask_optional "Auth token for hub (blank if open)")
 fi
 
 # ---------------------------------------------------------------
@@ -781,7 +806,11 @@ fi
 if [ "$ENABLE_JOURNAL" = true ]; then
   add_flag "--journal-backend" "$JOURNAL_BACKEND"
   case "$JOURNAL_BACKEND" in
-    defra) add_flag "--defra-url" "$DEFRA_URL" ;;
+    defra)
+      # --journal turns the journal on; with this backend its path is unused.
+      add_flag "--journal" "$JOURNAL_PATH"
+      add_flag "--defra-url" "$DEFRA_URL"
+      ;;
     sqlite) add_flag "--journal" "$JOURNAL_PATH" ;;
   esac
   [ "$JOURNAL_MEMORY" = true ] && add_bare_flag "--journal-memory"
@@ -921,6 +950,11 @@ cat >> "$COMPOSE_FILE" <<YAML
     volumes:
       - ${DATA_DIR}:/data
     restart: unless-stopped
+    # One file descriptor per connection: the default limit can be 1024.
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
 
 YAML
 
@@ -1039,7 +1073,7 @@ if [ "$ENABLE_TLS" = true ]; then
 else
   echo "  WebSocket:    ws://${DOMAIN}:${WS_PORT}"
   [ "$ENABLE_AUTH" = true ] && echo "  Auth API:     http://${DOMAIN}:${AUTH_PORT}/auth/"
-  [ "$ENABLE_HEALTH" = true ] && echo "  Health:       http://${DOMAIN}:${HEALTH_PORT}/healthz"
+  [ "$ENABLE_HEALTH" = true ] && echo "  Health:       http://127.0.0.1:${HEALTH_PORT}/healthz (on the droplet only)"
 fi
 
 [ "$ENABLE_MQTT" = true ] && echo "  MQTT:         ${DOMAIN}:${MQTT_PORT}"

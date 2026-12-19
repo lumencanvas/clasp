@@ -16,11 +16,122 @@ What changes for an app, device or deployment that already uses CLASP 4.x, and w
 | An app that uses E2E encryption (`@clasp-to/crypto`, `clasp-crypto`) | **Must upgrade every peer at the same time.** See [E2E wire v2](#e2e-encryption-wire-v2). |
 | An app with logins on `clasp-relay` (`--auth-port`) | **Must check** the relay flags and token scopes. See [Relay](#relay-operators). |
 | A Rust program built on the CLASP crates | **Must** move to 5.0 crates and Rust 1.89, and fix compile errors. See [Rust API](#rust-api). |
-| A `clasp-relay` or `clasp-router` deployment | **Must check** flags, ports, Docker volume ownership. See [Relay](#relay-operators) and [Deployment](#deployment). |
+| A `clasp-relay` or `clasp-router` deployment | **Must check** flags, ports, Docker volume ownership. Follow [Upgrade a relay, step by step](#upgrade-a-relay-step-by-step); details in [Relay](#relay-operators) and [Deployment](#deployment). |
+| A DigitalOcean Marketplace relay made with 4.5 | **Must act before you pull.** It runs `:latest`, and 5.0 does not start with its 4.5 flags. See [step 1](#upgrade-a-relay-step-by-step). |
 | Protocol bridges (HTTP, WebSocket, sACN, MQTT, DMX) | **Must check** the HTTP bridge and sACN. See [Bridges](#bridges). |
 | MQTT clients of an authenticated relay | **Must** give each one a token with scopes. See [Tokens and scopes](#tokens-and-scopes). |
 | A cluster (NATS bus, several pods) | New in 5.0, nothing to upgrade. See [Clusters](#clusters) for how it differs from a single relay. |
 | Arduino or `no_std` devices | Usually none. Check [`**` matching](#a-trailing--no-longer-matches-the-parent). |
+
+## Upgrade a relay, step by step
+
+For whoever runs `clasp-relay`. Do the steps in this order. Expect a few minutes of downtime; clients reconnect by themselves, and users with a login or guest token log in again.
+
+The commands use the Marketplace layout: compose folder `/opt/clasp`, data folder `/var/lib/clasp`. For `deploy/droplet` they are `/opt/clasp/deploy/droplet` and `/mnt/clasp_data/relay`.
+
+### 1. Pin the image you run now
+
+The compose files of 4.5 name `clasp-relay:latest`. Once 5.0 is released, `:latest` is 5.0, and any `docker compose pull`, or a new droplet from the old files, starts 5.0 with 4.5 flags. It then exits at once and restarts in a loop. So first replace the tag with the digest of what runs today. This is also what you need to roll back:
+
+```bash
+cd /opt/clasp
+ID=$(docker inspect --format '{{.Image}}' "$(docker compose ps -q relay)")
+docker image inspect --format '{{index .RepoDigests 0}}' "$ID"
+# ghcr.io/lumencanvas/clasp-relay@sha256:...   put this on the relay's image: line
+```
+
+Do not run the 4.5 `clasp-setup` again: it writes `:latest` back.
+
+### 2. Back up
+
+Stop the relay first, so the files are complete, and keep the old configuration:
+
+```bash
+umask 077
+docker compose stop -t 45
+tar -C /var/lib -czf /root/clasp-data-4.5.tgz clasp
+cp -a /opt/clasp /root/clasp-conf-4.5
+cp -a /usr/local/bin/clasp-setup /root/clasp-setup-4.5      # Marketplace only
+docker compose start
+```
+
+Copy both to another machine. Anything written after this backup is lost if you roll back. [Operations](../deployment/operations.md#back-up) says what each file is.
+
+### 3. Check your flags
+
+A 5.0 relay exits at startup, with the reason as the last log line, when:
+
+| You have | Do this |
+|---|---|
+| `--auth-port` without `--app-config` | Pass an app config with `scopes`, or `--no-guest --no-register`. The app config is no longer picked up from `/etc/clasp` or `./config`. |
+| `--mqtt-port` with `--auth-port`, without TLS | Give `--cert` and `--key` (MQTT then speaks TLS only), or accept tokens in the clear with `--allow-plaintext-mqtt`. MQTT clients now need a token. |
+| `--osc-port` with `--auth-port` | Drop OSC, or accept writes without a token with `--allow-unauthenticated-osc`. |
+| `--token-ttl 0` with `--auth-port` | Give a lifetime in seconds. Every token expires. |
+| `--persist-interval 0` | Give at least 1. |
+| `--cert` and `--key` that nothing uses | Add `--ws-tls` if you meant `wss://`, or remove them. 4.5 ignored them without a word, so such a relay has been serving plaintext. |
+| An `--admin-token` file without a `cpsk_` token | Delete the file; the relay writes a new token. Files made by the 4.5 `clasp-setup` are like this: 4.5 loaded them but never accepted the token. |
+| A flag for a feature your binary was built without (`--journal`, `--trust-anchor`, `--metrics-port` and others) | Build with that feature or `--features full`, or use the Docker image, which has them all. 4.5 ignored such a flag. |
+
+These do not stop the relay, but change what works: health and metrics now listen on 127.0.0.1 (`--health-host`, `--metrics-host`), the registry and journal APIs moved to `--admin-port`, and rendezvous is off unless `--rendezvous-port` is set. Behind a proxy, add `--trusted-proxy`. The full list is in [Relay operators](#relay-operators).
+
+### 4. Install 5.0
+
+**Marketplace.** Get the 5.0 `clasp-setup` and run it. It stops the old relay, asks its questions again (it does not remember your answers; have `/root/clasp-conf-4.5/docker-compose.yml` open), replaces an admin token the relay cannot use, gives the data folder to the relay's user, and writes a new compose file with the right flags:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/v5.0.0/deploy/marketplace/digitalocean/files/clasp-setup \
+  -o /usr/local/bin/clasp-setup
+clasp-setup
+```
+
+Say yes to the app config question if people register or use guest access: without one the script turns both off. If you have no app config file yet, it creates an empty one, whose tokens grant nothing until you add `scopes` (see [App Config](../server/app-config.md)). If you had chosen DefraDB as the journal, 4.5 never turned the journal on; 5.0 does, and it starts empty.
+
+**`deploy/droplet`.** Stop the old containers with the **old** compose file, then update. The new file gives its network a fixed subnet (172.29.0.0/24), so the old network has to be gone first:
+
+```bash
+cd /opt/clasp/deploy/droplet
+docker compose down -t 45
+git checkout -- docker-compose.yml          # drops the digest from step 1
+git fetch --tags && git checkout v5.0.0
+grep RELAY_IMAGE .env                       # if set, it wins over the 5.0.0 tag: remove it
+chown -R 999:999 /mnt/clasp_data/relay
+docker compose pull
+docker compose up -d
+```
+
+The new file no longer serves OSC. If another network on the machine uses 172.29.0.0/24, change the subnet, Caddy's address and `--trusted-proxy` together.
+
+**Your own compose file.** The same: `docker compose down` with the old file, change the image to `ghcr.io/lumencanvas/clasp-relay:5.0.0` and the flags as in step 3, `chown -R 999:999` the data folder, then `docker compose up -d`. A plain `up -d` is enough if you do not change the network.
+
+**A binary under systemd.** Stop the service, replace the binary with one built with `--features full` (Rust 1.89 or later), change the flags, start it.
+
+### 5. Verify
+
+```bash
+docker compose ps                             # running, not restarting
+docker compose images relay                   # 5.0.0
+docker compose logs --since 5m relay          # no "Error:" line, "Restored N params"
+```
+
+Then, with a real client: connect, log in, read a param that existed before the upgrade, write one and see it arrive. Check each MQTT device. If you use encrypted rooms or groups, every peer has to be on 5.0 (see [E2E wire v2](#e2e-encryption-wire-v2)).
+
+If params are missing, look in the data folder for `state.json.corrupt-...`. A snapshot that does not parse is now renamed and kept, and the log says so; 4.5 overwrote it.
+
+### 6. Roll back, if you have to
+
+**Going back from 5.0 to 4.5 has not been rehearsed.** It should work, because you put back the same image and files, but try it on a copy first if the relay matters.
+
+```bash
+cd /opt/clasp
+docker compose logs relay > /root/clasp-5.0.log
+docker compose down -t 45                     # with the 5.0 file still in place
+mv /var/lib/clasp /var/lib/clasp-5.0
+tar -C /var/lib -xzf /root/clasp-data-4.5.tgz
+cp -a /root/clasp-conf-4.5/docker-compose.yml /root/clasp-conf-4.5/Caddyfile /opt/clasp/
+docker compose up -d
+```
+
+The old compose file has the digest from step 1. Do not start 4.5 on the data folder 5.0 has written to. Accounts and params made since the backup are lost. On `deploy/droplet`, also check out the old commit.
 
 ## Wire compatibility
 
@@ -186,6 +297,10 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 | Federation leaf token with read scopes | Also needs `federation:<pattern>` scopes for its namespaces (or admin). |
 | `POST /api/entities/{id}/token` | Removed. Mint offline with `clasp token entity mint --key`. |
 | An app config rule path with `**` before the last segment | Refused at startup. It never worked as written. |
+| `--cert` and `--key` with nothing to use them | Refused at startup. `wss://` needs `--ws-tls` as well; the two flags also serve `--quic-port` and `--mqtt-port`. |
+| A flag for a feature the binary was built without was ignored | Refused at startup, with the feature to build with. |
+| `--persist-interval 0` | Refused at startup with `--persist`. |
+| An `--admin-token` file holding anything but a `cpsk_` token was loaded and never accepted | Refused at startup. Delete the file and the relay writes a new token. |
 | `--rules` file as a bare array | Still loads; the documented `{"rules": [...]}` format now loads too. A repeated or empty rule id is refused. |
 
 **Should set:**
@@ -193,6 +308,8 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `--trusted-proxy <CIDR>` when the relay is behind Caddy, nginx or a load balancer. Without it, auth rate limits count every client as the proxy.
 - `--max-params` and `--max-state-bytes` if you hold more than 100,000 params or 256 MiB of state.
 - `--journal-max-entries` if you want a different journal size than the 1,000,000 default (0 for no limit).
+
+**Damaged snapshot:** a `--persist` file that does not parse is renamed to `<file>.corrupt-<unix seconds>` and the relay starts with no params from it. 4.5 logged a warning and then overwrote the file. A file that cannot be read at all now stops the relay.
 
 **Usernames:** registering a name that differs from an existing one only in ASCII case (`Alice` when `alice` exists) gets 409. Existing accounts are kept, and login still needs the exact name.
 
@@ -242,6 +359,8 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 - `@clasp-to/core` 4.4.0: **need do nothing.** A GET ends with its own reply and a refused GET rejects at once; see [A GET ends with its own reply](#a-get-ends-with-its-own-reply). `GetMessage` and `SnapshotMessage` gained an optional `correlationId`.
 - `@clasp-to/core` 4.4.0: **need do nothing.** After a reconnect a subscription is sent again with its `maxRate` and `epsilon`; before, it came back without them, so the router sent every update.
 - `@clasp-to/core` 4.4.0: **need do nothing.** When `ClaspBuilder.connect()` (and so the SDK's `connect` helpers) fails, it closes the client it made. Before, that client, which the caller never got, went on reconnecting in the background.
+- `@clasp-to/core` 4.4.0: **should check** if you handle a failed `connect()` yourself. With `reconnect` on, a client made with `new Clasp()` now keeps trying after a refused connection, the first one included, and on Node too, where it used to give up after one attempt. Call `close()` to stop it.
+- `@clasp-to/core` 4.4.0: **need do nothing.** `set()` takes `lock`, `unlock` and `revision`. The package no longer has a `browser` export, which loaded as an empty module from esm.sh; the script-tag file is still at `dist/index.global.js`.
 - `@clasp-to/crypto` 5.0.0: **must upgrade all peers together.** See [E2E](#e2e-encryption-wire-v2).
 - `@clasp-to/core` 4.4.0: **should check** if you build PUBLISH messages by hand: `PublishMessage`'s `keyframes` and `loop` were never sent and are deprecated. A timeline is the `value`; see [Timelines](#timelines-carry-their-keyframes). `timeline()` takes a `duration` option, and keyframes take `easing: 'cubic-bezier'` with `bezier`.
 - `@clasp-to/sdk` 5.0.0: **should check** `RelayBuilder`. `journal()` takes only a path. The log level goes in `RUST_LOG` (use `toEnvVars()`; `toCommand()` and compose output set it for you). New `noGuest()`, `noRegister()`, `healthHost()`, `mqtt(port, { allowPlaintext })`, `osc(port, { allowUnauthenticated })`. `discover()` now works against the relay's rendezvous server and takes `tag` and `token`.
@@ -297,13 +416,14 @@ Running several relay pods on a NATS bus (`--nats-url`) is new in 5.0; 4.5 had n
 **Must check:**
 
 - Relay images run as uid and gid **999**. Volumes made by older images may be owned by another uid: `chown -R 999:999` the data directory.
-- Marketplace and droplet files pin `clasp-relay:5.0.0` and fetch setup files from the `v5.0.0` tag.
+- Marketplace and droplet files pin `clasp-relay:5.0.0` and fetch setup files from the `v5.0.0` tag. `docker compose pull` no longer moves them to a new release: change the tag. 4.5 files run `:latest`; pin them before 5.0 is released ([step 1](#upgrade-a-relay-step-by-step)).
+- Their compose files use a network with the fixed subnet 172.29.0.0/24. Run `docker compose down` with the old file before you start the new one.
 - The Bridge app is on Electron 43 and needs macOS 12 or newer.
 - The Bridge app loads its page from `app://bridge` instead of `file://`, and on its first start copies the settings 4.x saved (servers, bridges, mappings, rules, tokens) to it. Going back to 4.x afterwards shows the settings as they were at the upgrade: what you change in 5.0 stays in 5.0.
 
 **Need do nothing:** lockfiles are committed and builds use `--locked`; images, actions and releases are pinned and signed.
 
-**Can use:** `--ws-tls` serves `wss://` from the relay itself with `--cert` and `--key`, no reverse proxy in front. A renewed certificate is picked up within a minute without a restart, and a plain HTTP probe on the port still gets 200. Per idle connection it costs about 9 KB of memory, against 110 to 230 KB through Caddy, so a relay behind Caddy that runs out of memory before CPU holds far more clients this way. Caddy and load balancers keep working as before.
+**Can use:** `--ws-tls` serves `wss://` from the relay itself with `--cert` and `--key`, no reverse proxy in front. A renewed certificate is picked up within a minute without a restart, and a plain HTTP probe on the port still gets 200. An HTTPS probe gets an empty reply: point load balancers at `--health-port`. Per idle connection it costs about 9 KB of memory, against 110 to 230 KB through Caddy, so a relay behind Caddy that runs out of memory before CPU holds far more clients this way. Caddy and load balancers keep working as before.
 
 **Can use:** `--max-queued-bytes` raises the 1 MiB of droppable messages queued for one WebSocket client before its drop policy applies. A client subscribed to many publishers takes bursts that can fill the default (0.05% of events refused at 25,000 a second in a test); raise it for such a relay. An MQTT server with a `--mqtt-namespace` other than `/mqtt` now delivers to its MQTT subscribers (their topics carried the namespace before, so nothing matched).
 

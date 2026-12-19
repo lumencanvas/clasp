@@ -38,7 +38,7 @@ In the Full profile auth is on, so MQTT clients must send a CLASP token as their
 
 ## Configuration Sections
 
-After picking a profile, the setup script walks through these sections. Every question has a default, so you can press Enter through for a working deployment.
+After picking a profile, the setup script walks through these sections. Except for the domain and the email, every question has a default or can be left blank, so you can press Enter through for a working deployment. With auth on, MQTT and OSC are off unless you confirm them: the script says what each one exposes. Without an app config, guest and register are off and only the admin token works; see [App Config](../server/app-config.md).
 
 - **Core**: domain, email, CORS, server name, WebSocket port
 - **Protocol Bridges**: MQTT port/namespace, OSC port/namespace
@@ -58,7 +58,7 @@ The Droplet image includes:
 - Caddy 2 reverse proxy (pre-pulled)
 - `clasp-setup` interactive setup script
 - UFW firewall (SSH, HTTP/S, MQTT, OSC enabled)
-- Host tuning for many connections: `/etc/sysctl.d/99-clasp.conf` (listen backlog, socket buffer caps) and a raised `nofile` limit in the generated Compose file. See [Scaling and Tuning](scaling.md)
+- Host tuning for many connections: `/etc/sysctl.d/99-clasp.conf` (listen backlog, socket buffer caps, connection tracking table) and a raised `nofile` limit in the generated Compose file. See [Scaling and Tuning](scaling.md)
 
 ## Ports
 
@@ -119,13 +119,19 @@ docker compose -f /opt/clasp/docker-compose.yml restart
 # Stop
 docker compose -f /opt/clasp/docker-compose.yml down
 
-# Update to latest image
-docker compose -f /opt/clasp/docker-compose.yml pull
-docker compose -f /opt/clasp/docker-compose.yml up -d
-
-# Reconfigure
+# Reconfigure (stops the relay while it asks)
 clasp-setup
 ```
+
+### Updating
+
+The compose file names one release (`clasp-relay:5.0.0`), so `docker compose pull` only fetches that version again. To move to another release, back up `/var/lib/clasp` ([Operations](operations.md#back-up)), change the tag on the relay's `image:` line in `/opt/clasp/docker-compose.yml`, and apply it:
+
+```bash
+docker compose -f /opt/clasp/docker-compose.yml up -d relay
+```
+
+When the release notes say flags changed, install that release's `clasp-setup` and run it instead. An install made with 4.5 runs `:latest`, where `pull` does change the version: read [Upgrading to 5.0](../reference/upgrading-to-5.0.md#upgrade-a-relay-step-by-step) before you pull anything.
 
 ## Recommended Droplet Sizes
 
@@ -135,6 +141,8 @@ clasp-setup
 | Small production (< 100 clients) | Basic, 1 vCPU, 2 GB | $12 |
 | Medium production (< 1000 clients) | Basic, 2 vCPU, 4 GB | $24 |
 | Large production (1000+ clients) | CPU-Optimized, 4 vCPU, 8 GB | $84 |
+
+[Capacity and Sizing](capacity.md) has measured figures. The relay accepts 1000 clients until you raise the session limit in the advanced settings of `clasp-setup`.
 
 ## Building the Image Yourself
 
