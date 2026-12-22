@@ -61,32 +61,43 @@ fn nested_double_wildcards_match_in_bounded_time() {
 
 /// Removing a session's subscriptions costs what that session holds, not
 /// what every session holds: a reconnect storm removes all of them.
+///
+/// Compared against a quarter of the sessions rather than against a fixed
+/// time, so a loaded machine slows both sizes alike: linear removal takes
+/// about 4 times as long for 4 times the sessions, quadratic about 16.
 #[test]
 fn removing_every_session_is_linear() {
-    const SESSIONS: usize = 20_000;
-    let manager = SubscriptionManager::new();
-    for i in 0..SESSIONS {
-        let session = format!("s{i}");
-        for (id, pattern) in [(1, format!("/room/{}/**", i % 100)), (2, format!("/u/{i}"))] {
-            manager.add(
-                Subscription::new(id, session.clone(), &pattern, vec![], Default::default())
-                    .unwrap(),
-            );
+    fn remove_all(sessions: usize) -> Duration {
+        let manager = SubscriptionManager::new();
+        for i in 0..sessions {
+            let session = format!("s{i}");
+            for (id, pattern) in [(1, format!("/room/{}/**", i % 100)), (2, format!("/u/{i}"))] {
+                manager.add(
+                    Subscription::new(id, session.clone(), &pattern, vec![], Default::default())
+                        .unwrap(),
+                );
+            }
         }
+        let (removed, took) = within(Duration::from_secs(10), move || {
+            let start = Instant::now();
+            let mut removed = 0;
+            for i in 0..sessions {
+                removed += manager.remove_session(&format!("s{i}")).len();
+            }
+            assert!(manager.is_empty());
+            (removed, start.elapsed())
+        });
+        assert_eq!(removed, sessions * 2);
+        took
     }
-    let removed = within(Duration::from_secs(3), move || {
-        let start = Instant::now();
-        let mut removed = 0;
-        for i in 0..SESSIONS {
-            removed += manager.remove_session(&format!("s{i}")).len();
-        }
-        assert!(manager.is_empty());
-        (removed, start.elapsed())
-    });
-    assert_eq!(removed.0, SESSIONS * 2);
+
+    const SESSIONS: usize = 20_000;
+    // The fastest of three of each, so one stall does not decide it.
+    let best = |n| (0..3).map(|_| remove_all(n)).min().unwrap();
+    let small = best(SESSIONS / 4);
+    let large = best(SESSIONS);
     assert!(
-        removed.1 < Duration::from_secs(1),
-        "removing {SESSIONS} sessions took {:?}",
-        removed.1
+        large < small * 10 + Duration::from_millis(50),
+        "removing {SESSIONS} sessions took {large:?}, a quarter of them {small:?}"
     );
 }
