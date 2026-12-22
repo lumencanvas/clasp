@@ -1142,11 +1142,15 @@ That's it. No discovery, no encryption, no complex state management.
 
 ## 11.3 Test Suite
 
-Conformance is verified by the official test suite:
+`tools/clasp-test` in the repository checks a running server: connection,
+parameters set and read back, events between two clients, and round-trip
+latency.
 
 ```bash
-npx clasp-test ws://localhost:7330 --level standard
+cargo run -p clasp-test -- -u ws://localhost:7330 all
 ```
+
+It is a smoke test, not a full conformance suite.
 
 ---
 

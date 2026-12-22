@@ -1368,6 +1368,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "clasp-test"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clasp-client",
+ "clasp-core",
+ "futures",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "clasp-test-utils"
 version = "5.0.0"
 dependencies = [

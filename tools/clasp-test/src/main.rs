@@ -45,7 +45,7 @@ enum Commands {
     /// Test pub/sub
     PubSub {
         /// Number of messages to send
-        #[arg(short, long, default_value = "1000")]
+        #[arg(short, long, default_value = "200")]
         count: usize,
     },
 
@@ -84,7 +84,7 @@ async fn main() -> Result<()> {
     let filter = if cli.verbose {
         EnvFilter::new("debug")
     } else {
-        EnvFilter::new("info")
+        EnvFilter::new("warn")
     };
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
@@ -122,10 +122,12 @@ async fn run_all_tests(url: &str) -> Result<()> {
 
     test_connect(url).await?;
     test_params(url, 100).await?;
-    test_pubsub(url, 1000).await?;
+    // Under the relay's default outbound queue (256 messages), which a
+    // faster burst fills: see --max-queued-messages.
+    test_pubsub(url, 200).await?;
     test_latency(url, 100).await?;
 
-    println!("\n✓ All tests passed!");
+    println!("\nAll tests passed!");
     Ok(())
 }
 
@@ -133,16 +135,16 @@ async fn test_connect(url: &str) -> Result<()> {
     print!("Testing connection... ");
 
     let client = Clasp::builder(url)
-        .with_name("clasp-test-connect")
+        .name("clasp-test-connect")
         .connect()
         .await?;
 
-    assert!(client.connected());
+    assert!(client.is_connected());
     assert!(client.session_id().is_some());
 
-    client.close().await?;
+    client.close().await;
 
-    println!("✓ PASS");
+    println!("PASS");
     Ok(())
 }
 
@@ -150,7 +152,7 @@ async fn test_params(url: &str, count: usize) -> Result<()> {
     print!("Testing {} parameters... ", count);
 
     let client = Clasp::builder(url)
-        .with_name("clasp-test-params")
+        .name("clasp-test-params")
         .connect()
         .await?;
 
@@ -159,19 +161,24 @@ async fn test_params(url: &str, count: usize) -> Result<()> {
     for i in 0..count {
         let addr = format!("/test/param/{}", i);
         let value = serde_json::json!({"index": i, "data": "test"});
-        client.set(&addr, value.into()).await?;
+        client.set(&addr, value).await?;
     }
 
-    // Verify a few values
+    // Read a few back
     for i in [0, count / 2, count - 1] {
         let addr = format!("/test/param/{}", i);
-        let _value = client.get(&addr).await?;
+        let value = client.get(&addr).await?;
+        let index = match &value {
+            clasp_client::prelude::Value::Map(m) => m.get("index").and_then(|v| v.as_i64()),
+            _ => None,
+        };
+        anyhow::ensure!(index == Some(i as i64), "{addr} read back as {value:?}");
     }
 
     let elapsed = start.elapsed();
-    client.close().await?;
+    client.close().await;
 
-    println!("✓ PASS ({:.2}ms)", elapsed.as_secs_f64() * 1000.0);
+    println!("PASS ({:.2}ms)", elapsed.as_secs_f64() * 1000.0);
     Ok(())
 }
 
@@ -181,13 +188,17 @@ async fn test_pubsub(url: &str, count: usize) -> Result<()> {
     let received = Arc::new(AtomicU64::new(0));
     let received_clone = received.clone();
 
+    // Two clients: the router does not send an event back to its sender.
     let client = Clasp::builder(url)
-        .with_name("clasp-test-pubsub")
+        .name("clasp-test-pubsub")
+        .connect()
+        .await?;
+    let listener = Clasp::builder(url)
+        .name("clasp-test-pubsub-listener")
         .connect()
         .await?;
 
-    // Subscribe
-    let _unsub = client
+    let _unsub = listener
         .subscribe("/test/pubsub/*", move |_value, _addr| {
             received_clone.fetch_add(1, Ordering::Relaxed);
         })
@@ -201,26 +212,30 @@ async fn test_pubsub(url: &str, count: usize) -> Result<()> {
     // Publish messages
     for i in 0..count {
         let addr = format!("/test/pubsub/{}", i % 10);
-        client.emit(&addr, Some(i.into())).await?;
+        client.emit(&addr, i as i64).await?;
     }
 
-    // Wait for messages to be received
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Wait up to 5 s for every message.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while received.load(Ordering::Relaxed) < count as u64 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     let elapsed = start.elapsed();
     let recv_count = received.load(Ordering::Relaxed);
 
-    client.close().await?;
+    client.close().await;
+    listener.close().await;
 
-    if recv_count > 0 {
-        println!(
-            "✓ PASS ({} received, {:.2}ms)",
-            recv_count,
-            elapsed.as_secs_f64() * 1000.0
-        );
-    } else {
-        println!("✓ PASS (sent {}, {:.2}ms)", count, elapsed.as_secs_f64() * 1000.0);
-    }
+    anyhow::ensure!(
+        recv_count == count as u64,
+        "{recv_count} of {count} messages arrived (a burst larger than the relay's --max-queued-messages, 256 by default, loses the rest)"
+    );
+    println!(
+        "PASS ({} received, {:.2}ms)",
+        recv_count,
+        elapsed.as_secs_f64() * 1000.0
+    );
 
     Ok(())
 }
@@ -229,7 +244,7 @@ async fn test_stress(url: &str, rate: u64, duration: u64) -> Result<()> {
     println!("Stress test: {} msg/s for {} seconds", rate, duration);
 
     let client = Clasp::builder(url)
-        .with_name("clasp-test-stress")
+        .name("clasp-test-stress")
         .connect()
         .await?;
 
@@ -239,9 +254,7 @@ async fn test_stress(url: &str, rate: u64, duration: u64) -> Result<()> {
     let start = Instant::now();
 
     while Instant::now() < end_time {
-        client
-            .set("/test/stress/value", (sent as i64).into())
-            .await?;
+        client.set("/test/stress/value", sent as i64).await?;
         sent += 1;
         tokio::time::sleep(interval).await;
     }
@@ -249,10 +262,10 @@ async fn test_stress(url: &str, rate: u64, duration: u64) -> Result<()> {
     let elapsed = start.elapsed();
     let actual_rate = sent as f64 / elapsed.as_secs_f64();
 
-    client.close().await?;
+    client.close().await;
 
     println!(
-        "✓ PASS: sent {} messages, actual rate: {:.0} msg/s",
+        "PASS: sent {} messages, actual rate: {:.0} msg/s",
         sent, actual_rate
     );
 
@@ -263,7 +276,7 @@ async fn test_latency(url: &str, count: usize) -> Result<()> {
     print!("Testing latency ({} round trips)... ", count);
 
     let client = Clasp::builder(url)
-        .with_name("clasp-test-latency")
+        .name("clasp-test-latency")
         .connect()
         .await?;
 
@@ -272,18 +285,18 @@ async fn test_latency(url: &str, count: usize) -> Result<()> {
     for i in 0..count {
         let addr = format!("/test/latency/{}", i);
         let start = Instant::now();
-        client.set(&addr, i.into()).await?;
+        client.set(&addr, i as i64).await?;
         let _value = client.get(&addr).await?;
         latencies.push(start.elapsed());
     }
 
-    client.close().await?;
+    client.close().await;
 
     let avg = latencies.iter().map(|d| d.as_micros()).sum::<u128>() / count as u128;
     let min = latencies.iter().map(|d| d.as_micros()).min().unwrap();
     let max = latencies.iter().map(|d| d.as_micros()).max().unwrap();
 
-    println!("✓ PASS (avg: {}µs, min: {}µs, max: {}µs)", avg, min, max);
+    println!("PASS (avg: {}µs, min: {}µs, max: {}µs)", avg, min, max);
 
     Ok(())
 }
@@ -301,16 +314,16 @@ async fn test_multi_client(url: &str, num_clients: usize, messages: usize) -> Re
         let url = url.to_string();
         let handle = tokio::spawn(async move {
             let client = Clasp::builder(&url)
-                .with_name(&format!("clasp-test-multi-{}", i))
+                .name(&format!("clasp-test-multi-{}", i))
                 .connect()
                 .await?;
 
             for j in 0..messages {
                 let addr = format!("/test/multi/{}/{}", i, j);
-                client.set(&addr, j.into()).await?;
+                client.set(&addr, j as i64).await?;
             }
 
-            client.close().await?;
+            client.close().await;
             Ok::<_, anyhow::Error>(())
         });
         handles.push(handle);
@@ -328,7 +341,7 @@ async fn test_multi_client(url: &str, num_clients: usize, messages: usize) -> Re
     let rate = total as f64 / elapsed.as_secs_f64();
 
     println!(
-        "✓ PASS: {} total messages in {:.2}s ({:.0} msg/s)",
+        "PASS: {} total messages in {:.2}s ({:.0} msg/s)",
         total,
         elapsed.as_secs_f64(),
         rate

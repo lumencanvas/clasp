@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+publish = false
 description = "CLASP test utilities and integration tests"
 
 [[bin]]
@@ -13,7 +14,6 @@ path = "src/main.rs"
 [dependencies]
 clasp-core.workspace = true
 clasp-client.workspace = true
-clasp-router.workspace = true
 
 tokio.workspace = true
 futures.workspace = true
@@ -22,4 +22,3 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
-rand = "0.8"

@@ -28,6 +28,7 @@ members = [
     "crates/clasp-presence",
     "crates/clasp-lens",
     "tools/clasp-service",
+    "tools/clasp-test",
     "tools/clasp-router",
     "tools/clasp-bench",
     "clasp-e2e",
