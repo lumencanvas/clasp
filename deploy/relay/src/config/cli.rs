@@ -82,6 +82,13 @@ pub struct Cli {
     #[arg(long, default_value = "1048576")]
     pub max_queued_bytes: usize,
 
+    /// Messages queued for one WebSocket client before its drop policy
+    /// applies, whatever their size. Small messages reach this long before
+    /// `--max-queued-bytes`, so a client that takes bursts of events needs
+    /// both raised. At least 16.
+    #[arg(long, default_value = "256")]
+    pub max_queued_messages: usize,
+
     /// Maximum subscriptions per client (0 = unlimited). Past it, SUBSCRIBE
     /// is answered with ERROR 429.
     #[arg(long, default_value = "1000")]

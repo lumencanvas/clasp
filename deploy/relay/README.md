@@ -499,8 +499,9 @@ the others. This is transparent on upgrade.
   oversized message is rejected with a defined error and the connection is
   closed, not silently dropped.
 - **Outbound queue and drop policy.** Each connection has a bounded outbound
-  queue (256 messages or 1 MiB by default). When it fills, behavior depends on
-  signal type:
+  queue (256 messages or 1 MiB by default, whichever fills first;
+  `--max-queued-messages` and `--max-queued-bytes`). When it fills, behavior
+  depends on signal type:
   - Parameters coalesce to their latest value per address. You never lose the
     current value, only superseded intermediates.
   - Streams, gestures, and timelines drop the oldest queued message to keep the

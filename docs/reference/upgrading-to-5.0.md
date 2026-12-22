@@ -453,7 +453,7 @@ Running several relay pods on a NATS bus (`--nats-url`) is new in 5.0; 4.5 had n
 
 **Can use:** `--ws-tls` serves `wss://` from the relay itself with `--cert` and `--key`, no reverse proxy in front. A renewed certificate is picked up within a minute without a restart, and a plain HTTP probe on the port still gets 200. An HTTPS probe gets an empty reply: point load balancers at `--health-port`. Per idle connection it costs about 9 KB of memory, against 110 to 230 KB through Caddy, so a relay behind Caddy that runs out of memory before CPU holds far more clients this way. Caddy and load balancers keep working as before.
 
-**Can use:** `--max-queued-bytes` raises the 1 MiB of droppable messages queued for one WebSocket client before its drop policy applies. A client subscribed to many publishers takes bursts that can fill the default (0.05% of events refused at 25,000 a second in a test); raise it for such a relay. An MQTT server with a `--mqtt-namespace` other than `/mqtt` now delivers to its MQTT subscribers (their topics carried the namespace before, so nothing matched).
+**Can use:** `--max-queued-bytes` raises the 1 MiB of droppable messages queued for one WebSocket client before its drop policy applies. A client subscribed to many publishers takes bursts that can fill the default (0.05% of events refused at 25,000 a second in a test); raise it for such a relay, together with `--max-queued-messages` (256 by default), which small messages fill first. An MQTT server with a `--mqtt-namespace` other than `/mqtt` now delivers to its MQTT subscribers (their topics carried the namespace before, so nothing matched).
 
 ## Chat reference app
 

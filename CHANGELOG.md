@@ -63,6 +63,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 ### Added
 
 - `clasp-relay --max-queued-bytes`: the bytes of droppable messages queued for one WebSocket client before its drop policy applies (1 MiB as before). For clients that take bursts from many publishers. Router: `MultiProtocolConfig::websocket_config`, `Router::serve_websocket_with`, `clasp_router::WebSocketConfig`.
+- `clasp-relay --max-queued-messages`: the number of droppable messages queued for one WebSocket client (256 as before). Small messages fill this before `--max-queued-bytes`, so a client that takes bursts needs both raised.
 - Resumable subscriptions and LOGGED events (`@clasp-to/core` 4.4.0, Rust, Python).
 - GET of a missing address fails at once against a 5.0 router (HELLO feature `notfound`).
 - The router's WELCOME in the clients: Rust `Clasp::server()` (`ServerInfo`), JS `client.server`, Python `client.server` (`ServerInfo`), with its name, version and features (`resume` says it has an event log). JS: a live SET's callback gets `meta` with its revision, as snapshot values did.

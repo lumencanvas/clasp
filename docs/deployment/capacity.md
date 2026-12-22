@@ -96,17 +96,18 @@ by far the smallest: if memory per idle client is what matters, it wins.
 
 ## When one subscriber takes a lot
 
-Each WebSocket client has a send queue of 1 MiB of droppable messages
-(`--max-queued-bytes`). When a client reads slower than it is sent, past
-that point parameters coalesce to their latest value, streams and
+Each WebSocket client has a send queue of 256 droppable messages or 1 MiB,
+whichever fills first (`--max-queued-messages`, `--max-queued-bytes`).
+Small messages fill the count long before the bytes. When a client reads
+slower than it is sent, past that point parameters coalesce to their latest value, streams and
 gestures drop their oldest, and events are refused and counted (the
 client gets ERROR 503, and one that keeps falling behind is disconnected).
 A collector subscribed to many publishers takes bursts that can fill the
-default: in the fan-in test above, 0.05% of events were refused. Raise the
-bound for such clients:
+default: in the fan-in test above, 0.05% of events were refused. Raise
+both bounds for such clients:
 
 ```bash
-clasp-relay --max-queued-bytes 16777216
+clasp-relay --max-queued-messages 16384 --max-queued-bytes 16777216
 ```
 
 Memory per client can grow to the bound only while that client is behind;

@@ -14,17 +14,28 @@ use crate::config::{redact_url, RelayConfig};
 #[cfg(feature = "websocket")]
 const MIN_QUEUED_BYTES: usize = 64 * 1024;
 
-/// WebSocket settings for `--max-queued-bytes`. The bound on everything
-/// queued (reliable messages included) stays at least the default and is
-/// never below the droppable one.
+/// Smallest `--max-queued-messages`.
 #[cfg(feature = "websocket")]
-pub(super) fn websocket_config(max_queued_bytes: usize) -> Result<clasp_router::WebSocketConfig> {
+const MIN_QUEUED_MESSAGES: usize = 16;
+
+/// WebSocket settings for `--max-queued-bytes` and `--max-queued-messages`.
+/// The bound on everything queued (reliable messages included) stays at
+/// least the default and is never below the droppable one.
+#[cfg(feature = "websocket")]
+pub(super) fn websocket_config(
+    max_queued_bytes: usize,
+    max_queued_messages: usize,
+) -> Result<clasp_router::WebSocketConfig> {
     if max_queued_bytes < MIN_QUEUED_BYTES {
         anyhow::bail!("--max-queued-bytes must be at least {MIN_QUEUED_BYTES}");
+    }
+    if max_queued_messages < MIN_QUEUED_MESSAGES {
+        anyhow::bail!("--max-queued-messages must be at least {MIN_QUEUED_MESSAGES}");
     }
     let defaults = clasp_router::WebSocketConfig::default();
     Ok(clasp_router::WebSocketConfig {
         max_queued_bytes,
+        channel_buffer_size: max_queued_messages,
         max_reliable_bytes: defaults.max_reliable_bytes.max(max_queued_bytes),
         ..defaults
     })
@@ -62,7 +73,10 @@ pub(super) fn multi_protocol_config(
     };
 
     #[cfg(feature = "websocket")]
-    let websocket_config = Some(websocket_config(config.max_queued_bytes)?);
+    let websocket_config = Some(websocket_config(
+        config.max_queued_bytes,
+        config.max_queued_messages,
+    )?);
 
     #[cfg(feature = "quic")]
     let quic_config = match config.quic_port {

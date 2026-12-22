@@ -6,6 +6,7 @@
 export const PRODUCTION_DEFAULTS = {
   wsTls: false,
   maxQueuedBytes: 1048576,
+  maxQueuedMessages: 256,
   maxSubscriptions: 1000,
   rateLimit: 1000,
   rateBurst: 0,
@@ -48,6 +49,7 @@ export function relayCli(config) {
   f('--session-timeout', config.sessionTimeout, 300)
   f('--max-subscriptions', config.maxSubscriptions, 1000)
   f('--max-queued-bytes', config.maxQueuedBytes, 1048576)
+  f('--max-queued-messages', config.maxQueuedMessages, 256)
   f('--rate-limit', config.rateLimit, 1000)
   f('--rate-burst', config.rateBurst, 0)
 
@@ -171,6 +173,9 @@ export function relayProblems(config) {
   }
   if (config.maxQueuedBytes < 65536) {
     problems.push('--max-queued-bytes must be at least 65536')
+  }
+  if (config.maxQueuedMessages < 16) {
+    problems.push('--max-queued-messages must be at least 16')
   }
   if (config.persistEnabled && !(config.persistInterval >= 1)) {
     problems.push('--persist-interval must be at least 1')
