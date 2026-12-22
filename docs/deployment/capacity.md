@@ -59,9 +59,11 @@ Caddy on the same droplet, count 110 to 230 KB more per client for Caddy.
 | $48: 4 vCPU, 8 GB | about 350,000 | about 200,000 | about 450,000 | estimate |
 | $96: 8 vCPU, 16 GB | about 700,000 | about 400,000 | about 900,000 | estimate |
 
-Measured over time: a $6 relay has held 20,501 clients for more than 30
-hours (the 72-hour soak test, running on 2026-12-18) with about 20,000 room deliveries and 10,000 parameter updates
-a second, at 62% of its vCPU and 333 MB, nothing dropped and memory flat.
+Measured over time: a $6 relay held 20,501 clients for 72 hours with
+19,600 room deliveries and 5,000 parameter updates a second, at 60 to 65%
+of its vCPU. All 5.08 billion room deliveries arrived (p99 70 ms), no
+client was dropped, and memory grew from 287 to 333 MB over the first 60
+hours and then stayed there (`tools/clasp-bench/results/2026-12-16-c`).
 
 Notes:
 

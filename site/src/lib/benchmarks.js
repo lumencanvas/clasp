@@ -10,7 +10,7 @@ export const serverStats = [
   { value: '49k/s', label: 'Room deliveries', detail: '5,000 clients in rooms of 50, all delivered, p99 38 ms' },
   { value: '100k/s', label: 'Fan-out deliveries', detail: 'One publisher to 1,000 subscribers, all delivered, p99 178 ms' },
   { value: '9.1 s', label: 'Reconnect storm', detail: '10,000 clients dropped at once, all back' },
-  { value: '30+ h', label: 'Soak', detail: '20,501 clients with traffic, nothing dropped, memory flat' },
+  { value: '72 h', label: 'Soak', detail: '20,501 clients with traffic, none dropped, memory levels off at 333 MB' },
   { value: '5 relays', label: 'Cluster', detail: 'Over NATS: all delivered, p99 between relays 27 ms' }
 ]
 

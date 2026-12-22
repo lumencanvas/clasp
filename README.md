@@ -150,6 +150,8 @@ Measured on DigitalOcean droplets with CLASP 5.0. Each figure links to the run a
 
 **One relay on a $6 droplet** (1 shared vCPU, 1 GB) holds 25,000 idle clients. With 5,000 clients in rooms of 50 it delivers 49,000 messages a second, p50 5.4 ms and p99 38 ms. One publisher to 1,000 subscribers reaches 100,000 deliveries a second at p99 178 ms. [Results](tools/clasp-bench/results/2026-12-16-a/README.md)
 
+The same droplet then ran 20,501 clients with traffic for 72 hours: every one of 5.08 billion room messages arrived, no client was dropped, and the relay's memory leveled off at 333 MB. [Results](tools/clasp-bench/results/2026-12-16-c/README.md)
+
 **Against other servers** on the same 2 vCPU, 4 GB droplet, with the same load and each server's defaults:
 
 | | CLASP | Centrifugo | Mosquitto | NanoMQ | EMQX |
