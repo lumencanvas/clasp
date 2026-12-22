@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sample the target every INTERVAL seconds until killed, one JSON line each:
-# resident memory and CPU of the relay, Caddy and Docker's processes, the
+# resident memory and CPU of the relay, clasp-bench, Caddy and Docker's processes, the
 # machine's CPU split (steal: time the hypervisor gave to others), kernel
 # TCP memory and sockets, and conntrack use.
 #   monitor.sh OUT [INTERVAL]
@@ -20,6 +20,7 @@ proc_stats() {  # name pattern -> "rss_kb cpu_ticks" summed over matches
 }
 while true; do
   read -r relay_rss relay_ticks < <(proc_stats clasp-relay)
+  read -r bench_rss bench_ticks < <(proc_stats clasp-bench)
   read -r caddy_rss caddy_ticks < <(proc_stats caddy)
   read -r dockerd_rss _ < <(proc_stats dockerd)
   read -r containerd_rss _ < <(proc_stats containerd)
@@ -31,8 +32,8 @@ while true; do
   ct=$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || echo -1)
   ctmax=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null || echo -1)
   avail=$(awk '/MemAvailable/ {print $2}' /proc/meminfo)
-  printf '{"t":%s,"hz":%s,"relay_rss_kb":%s,"relay_ticks":%s,"caddy_rss_kb":%s,"caddy_ticks":%s,"docker_rss_kb":%s,"docker_proxy_rss_kb":%s,"docker_proxy_ticks":%s,"cpu":{"user":%s,"nice":%s,"system":%s,"idle":%s,"iowait":%s,"irq":%s,"softirq":%s,"steal":%s},"tcp_inuse":%s,"tcp_mem_pages":%s,"conntrack":%s,"conntrack_max":%s,"mem_available_kb":%s}\n' \
-    "$(date +%s.%N | cut -c1-14)" "$hz" "$relay_rss" "$relay_ticks" "$caddy_rss" "$caddy_ticks" \
+  printf '{"t":%s,"hz":%s,"relay_rss_kb":%s,"relay_ticks":%s,"bench_rss_kb":%s,"bench_ticks":%s,"caddy_rss_kb":%s,"caddy_ticks":%s,"docker_rss_kb":%s,"docker_proxy_rss_kb":%s,"docker_proxy_ticks":%s,"cpu":{"user":%s,"nice":%s,"system":%s,"idle":%s,"iowait":%s,"irq":%s,"softirq":%s,"steal":%s},"tcp_inuse":%s,"tcp_mem_pages":%s,"conntrack":%s,"conntrack_max":%s,"mem_available_kb":%s}\n' \
+    "$(date +%s.%N | cut -c1-14)" "$hz" "$relay_rss" "$relay_ticks" "$bench_rss" "$bench_ticks" "$caddy_rss" "$caddy_ticks" \
     "$((dockerd_rss + containerd_rss + shim_rss))" "$proxy_rss" "$proxy_ticks" \
     "$user" "$nice" "$system" "$idle" "$iowait" "$irq" "$softirq" "$steal" \
     "${tcp_inuse:-0}" "${tcp_mem_pages:-0}" "$ct" "$ctmax" "$avail" >>"$out"

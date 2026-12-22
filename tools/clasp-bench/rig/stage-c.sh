@@ -41,7 +41,10 @@ launch() {
   local secs
   secs=$(python3 -c "print(int($SOAK_HOURS * 3600))")
   on cb-soak "mkdir -p $dir && /root/rig/sysinfo.sh >$dir/target-sysinfo.json; nohup /root/rig/monitor.sh $dir/target.jsonl 10 </dev/null >/dev/null 2>&1 &"
+  # The load droplet is sampled too: a stall seen by both bench processes
+  # and not by the relay is then visibly the load droplet's (2026-12-16-c).
   on cb-soak-load "mkdir -p $dir && /root/rig/sysinfo.sh >$dir/load-sysinfo.json; ulimit -n 1048576;
+    nohup /root/rig/monitor.sh $dir/load.jsonl 10 </dev/null >/dev/null 2>&1 &
     nohup /root/bin/clasp-bench run /root/clasp/tools/clasp-bench/scenarios/rooms.json \
       --set url=$url --set tls_accept_invalid_certs=true --set connections=$ROOMS_CONNS \
       --set rate=$ROOMS_RATE --set signal=event --set connect_rate=1000 --set warmup_secs=60 \
@@ -66,7 +69,7 @@ start() {
     caddy) url=wss://bench.test:443 ;;
     *) url=ws://$tpriv:7330 ;;
   esac
-  on cb-soak-load 'pkill clasp-bench; true'
+  on cb-soak-load "pkill clasp-bench; pkill -f '[r]ig/monitor'; rm -rf $dir; true"
   on cb-soak "pkill -f '[r]ig/monitor'; rm -rf $dir; /root/rig/target.sh start $MODE"
   launch "$url"
 }
@@ -106,7 +109,7 @@ peek() {
   [ -n "$STAGE_GIVEN" ] ||
     STAGE=$(on cb-soak-load 'ls -t /root/results | grep -- "-c$" | head -n 1')
   local dir=/root/results/$STAGE
-  on cb-soak-load "tail -n 1 $dir/rooms-intervals.jsonl; tail -n 1 $dir/fanin-intervals.jsonl"
+  on cb-soak-load "tail -n 1 $dir/rooms-intervals.jsonl; tail -n 1 $dir/fanin-intervals.jsonl; tail -n 1 $dir/load.jsonl 2>/dev/null; true"
   on cb-soak "tail -n 1 $dir/target.jsonl"
 }
 
