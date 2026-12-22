@@ -37,6 +37,8 @@ use gets::PendingGets;
 #[cfg(feature = "p2p")]
 mod p2p_methods;
 mod reconnect;
+mod send_task;
+use send_task::answer_ping;
 mod subscribe;
 mod welcome;
 pub use subscribe::SubscribeLimits;
@@ -141,9 +143,12 @@ pub struct Clasp {
     /// Sender for outgoing messages
     sender: RwLock<Option<mpsc::Sender<Bytes>>>,
 
-    /// The connection's transport, so `close` can close it: the receive
-    /// task holds a clone of `sender`, so dropping ours does not.
+    /// The connection's transport, so `close` can close it once the send
+    /// task has written what is queued (see `send_task`).
     transport: RwLock<Option<Arc<dyn TransportSender>>>,
+
+    /// The task writing `sender`'s queue to `transport`.
+    send_task: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>>,
 
     /// Local param cache
     params: Arc<DashMap<String, Value>>,
@@ -210,6 +215,7 @@ impl Clasp {
             connected: Arc::new(RwLock::new(false)),
             sender: RwLock::new(None),
             transport: RwLock::new(None),
+            send_task: parking_lot::Mutex::new(None),
             params: Arc::new(DashMap::new()),
             subscriptions: Arc::new(Subscriptions::default()),
             next_id: AtomicU32::new(1),
@@ -256,21 +262,13 @@ impl Clasp {
         let (sender, mut receiver) = <WebSocketTransport as Transport>::connect(&self.url).await?;
 
         // Create send channel
-        let (tx, mut rx) = mpsc::channel::<Bytes>(100);
+        let (tx, rx) = mpsc::channel::<Bytes>(100);
         *self.sender.write() = Some(tx);
 
         // Spawn sender task
         let sender = Arc::new(sender);
         *self.transport.write() = Some(sender.clone());
-        let sender_clone = sender.clone();
-        tokio::spawn(async move {
-            while let Some(data) = rx.recv().await {
-                if let Err(e) = sender_clone.send(data).await {
-                    error!("Send error: {}", e);
-                    break;
-                }
-            }
-        });
+        *self.send_task.lock() = Some(send_task::spawn(sender, rx));
 
         // Send HELLO
         let hello = Message::Hello(HelloMessage {
@@ -303,10 +301,14 @@ impl Clasp {
                                     p2p_manager.set_session_id(session_id.clone());
 
                                     // Spawn task to forward P2P signals through client
-                                    let sender = self.sender.read().clone();
+                                    // Weak, so it does not keep the queue open past `close`.
+                                    let sender = self.sender.read().as_ref().map(|s| s.downgrade());
                                     if let Some(sender_tx) = sender {
                                         tokio::spawn(async move {
                                             while let Some(msg) = signal_rx.recv().await {
+                                                let Some(sender_tx) = sender_tx.upgrade() else {
+                                                    break;
+                                                };
                                                 if let Ok(encoded) = codec::encode(&msg) {
                                                     if let Err(e) = sender_tx.send(encoded).await {
                                                         tracing::warn!(
@@ -376,14 +378,15 @@ impl Clasp {
         let reconnect_notify = Arc::clone(&self.reconnect_notify);
         let intentionally_closed = Arc::clone(&self.intentionally_closed);
         let reconnect_enabled = self.reconnect;
-        let outbound = self.sender.read().clone();
+        // Weak, so it does not keep the queue open past `close`.
+        let outbound = self.sender.read().as_ref().map(|s| s.downgrade());
 
         tokio::spawn(async move {
             while let Some(event) = receiver.recv().await {
                 match event {
                     TransportEvent::Data(data) => {
                         if let Ok((msg, _)) = codec::decode(&data) {
-                            answer_ping(&msg, outbound.as_ref());
+                            answer_ping(&msg, outbound.as_ref().and_then(|w| w.upgrade()).as_ref());
                             handle_message(
                                 &msg,
                                 &params,
@@ -724,7 +727,10 @@ impl Clasp {
     pub async fn close(&self) {
         self.intentionally_closed.store(true, Ordering::SeqCst);
         *self.connected.write() = false;
+        // Closes the queue: the send task writes what it holds, then ends.
         *self.sender.write() = None;
+        let task = self.send_task.lock().take();
+        send_task::flush(task).await;
         let transport = self.transport.write().take();
         if let Some(transport) = transport {
             let _ = transport.close().await;
@@ -753,21 +759,6 @@ impl Clasp {
     /// Clear the last error
     pub fn clear_error(&self) {
         *self.last_error.write() = None;
-    }
-}
-
-/// Answer a server PING with a PONG on the connection's send queue.
-///
-/// A router sends PING to ask an idle client whether it is still there and
-/// disconnects one that stays silent, so a client that is only quiet must
-/// answer. If the queue is full the client is busy sending, and that traffic
-/// already shows the router it is alive.
-fn answer_ping(msg: &Message, outbound: Option<&mpsc::Sender<Bytes>>) {
-    if !matches!(msg, Message::Ping) {
-        return;
-    }
-    if let (Some(outbound), Ok(pong)) = (outbound, codec::encode(&Message::Pong)) {
-        let _ = outbound.try_send(pong);
     }
 }
 

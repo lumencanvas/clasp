@@ -83,21 +83,13 @@ impl Clasp {
         let (sender, mut receiver) = <WebSocketTransport as Transport>::connect(&self.url).await?;
 
         // Create send channel
-        let (tx, mut rx) = mpsc::channel::<Bytes>(100);
+        let (tx, rx) = mpsc::channel::<Bytes>(100);
         *self.sender.write() = Some(tx);
 
         // Spawn sender task
         let sender = Arc::new(sender);
         *self.transport.write() = Some(sender.clone());
-        let sender_clone = sender.clone();
-        tokio::spawn(async move {
-            while let Some(data) = rx.recv().await {
-                if let Err(e) = sender_clone.send(data).await {
-                    error!("Send error: {}", e);
-                    break;
-                }
-            }
-        });
+        *self.send_task.lock() = Some(send_task::spawn(sender, rx));
 
         // Send HELLO
         let hello = Message::Hello(HelloMessage {
@@ -163,14 +155,15 @@ impl Clasp {
         let reconnect_notify = Arc::clone(&self.reconnect_notify);
         let intentionally_closed = Arc::clone(&self.intentionally_closed);
         let reconnect_enabled = self.reconnect;
-        let outbound = self.sender.read().clone();
+        // Weak, so it does not keep the queue open past `close`.
+        let outbound = self.sender.read().as_ref().map(|s| s.downgrade());
 
         tokio::spawn(async move {
             while let Some(event) = receiver.recv().await {
                 match event {
                     TransportEvent::Data(data) => {
                         if let Ok((msg, _)) = codec::decode(&data) {
-                            answer_ping(&msg, outbound.as_ref());
+                            answer_ping(&msg, outbound.as_ref().and_then(|w| w.upgrade()).as_ref());
                             handle_message(
                                 &msg,
                                 &params,
