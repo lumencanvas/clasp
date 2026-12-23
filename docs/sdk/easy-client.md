@@ -54,7 +54,7 @@ Both `set()` and `emit()` return `Promise<void>`. In an [encrypted room](#encryp
 
 ### `get()` vs `cached()`
 
-- `get(address)` fetches the current value from the server (returns a Promise)
+- `get(address)` returns the current value (a Promise): from the cache while a subscription keeps it current, otherwise from the server
 - `cached(address)` returns the last value received via subscription (synchronous, may be `undefined`)
 
 ### Atomic Bundles
@@ -171,7 +171,7 @@ const dmx = c.bridge('dmx', { serial: '/dev/ttyUSB0', universe: 1, extra: { inte
 const artnet = c.bridge('artnet', { universe: 3, output: '10.0.0.50:6454' })
 ```
 
-The commands run [`clasp bridge`](../reference/clasp-cli.md#clasp-bridge) from the `clasp-cli` crate (`cargo install clasp-cli`, version 5.0 or later). For Docker, use an image that contains it and pass it as `image`. `namespace`, `reconnect` and `subnet` are not supported by `clasp bridge` and are ignored.
+The commands run [`clasp bridge`](../reference/clasp-cli.md#clasp-bridge) from the `clasp-cli` crate (`cargo install clasp-cli`, version 5.0 or later). For Docker, use an image that contains it and pass it as `image`. The `namespace`, `reconnect` and `subnet` options are ignored; pass `namespace` (any bridge) or `subnet` (Art-Net) in `extra` instead.
 
 ## Rules
 
@@ -196,26 +196,24 @@ const heartbeat = c.rule('heartbeat', {
   then: { emit: ['/system/heartbeat', { alive: true }] },
 })
 
-// Session lifecycle triggers
-const welcome = c.rule('welcome', {
-  onSessionJoin: '/room/**',
-  then: { emit: ['/room/welcome', { msg: 'Hello!' }] },
-})
-
-writeFileSync('rules.json', JSON.stringify({ rules: [highTemp, heartbeat, welcome] }))
+writeFileSync('rules.json', JSON.stringify({ rules: [highTemp, heartbeat] }))
 ```
+
+`onSessionJoin` and `onSessionLeave` build triggers the relay does not read: it refuses to start with a rules file that has one.
 
 ### Condition Operators
 
 - `{ '/path': value }`: equality check
 - `{ '/path': { gt: 10 } }`: greater than
 - `{ '/path': { lt: 5 } }`: less than
-- `{ '/path': { gte: 0, lte: 100 } }`: range
+- `{ '/path': { gte: 0 } }`, `{ '/path': { lte: 100 } }`: at least, at most
 - `{ '/path': { ne: 'off' } }`: not equal
+
+Each address takes one operator: in `{ gte: 0, lte: 100 }` only `gte` is checked.
 
 ### Transform Types
 
-`identity`, `scale`, `clamp`, `threshold`, `invert`, `map`, `round`, `abs`
+`identity`, `scale`, `clamp`, `threshold` (`true` above its `value`, else `false`), `invert`. The builder also takes `map`, `round` and `abs`, which the relay refuses.
 
 ```typescript
 c.rule('convert', {
@@ -234,11 +232,17 @@ Find routers on the network:
 ```typescript
 import { discover, discoverLocal, watch } from '@clasp-to/sdk'
 
+// Without a rendezvous server, the same as discoverLocal()
 const routers = await discover()
 // [{ name: 'Local Router', url: 'ws://localhost:7330' }]
 
-// Probe localhost ports 7330-7339
+// Relays on this machine with an auth server: WebSocket ports 7330-7339,
+// found by asking the auth port 20 above each for a guest token
 const local = await discoverLocal({ timeout: 2000 })
+
+// The devices registered with a relay's rendezvous server (--rendezvous-port).
+// A relay with auth needs a token.
+const stage = await discover({ rendezvousUrl: 'http://relay.example.com:7340', tag: 'stage', token })
 
 // Watch for routers appearing/disappearing
 const stop = watch((event) => {
@@ -263,7 +267,7 @@ const relay = new RelayBuilder()
   .corsOrigin('https://app.example.com')
   .tls('./cert.pem', './key.pem')
   .persist('./state.json', { interval: 30 })
-  .mqtt(8883)
+  .mqtt(8883, { tls: true })  // MQTT over TLS with the certificate above
   .logLevel('info')
 
 relay.toCommand()         // CLI command string
@@ -272,7 +276,7 @@ relay.toKubernetes()      // K8s Deployment + Service YAML
 relay.toSystemd()         // systemd unit file
 ```
 
-See the [RelayBuilder API](../sdk/relay-server.md) for full builder method reference.
+The [SDK README](https://github.com/lumencanvas/clasp/tree/main/bindings/js/packages/clasp-sdk#builder-methods) lists the builder methods. To run a relay from a builder, see the [Relay Server SDK](relay-server.md).
 
 ## Type Exports
 

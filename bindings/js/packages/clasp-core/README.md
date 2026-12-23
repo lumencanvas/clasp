@@ -1,6 +1,6 @@
 # @clasp-to/core
 
-JavaScript/TypeScript client for CLASP - Creative Low-Latency Application Streaming Protocol.
+JavaScript/TypeScript client for CLASP (Creative Low-Latency Application Streaming Protocol).
 
 [![npm](https://img.shields.io/npm/v/@clasp-to/core)](https://www.npmjs.com/package/@clasp-to/core)
 [![License](https://img.shields.io/npm/l/@clasp-to/core)](LICENSE)
@@ -66,19 +66,19 @@ const client = await new ClaspBuilder(url)
 
 #### Reading
 
-- `get(address)` - Get parameter value
-- `getOptional(address)` - As `get`, but `undefined` when nothing is set there
-- `on(pattern, callback, { maxRate?, epsilon? })` - Subscribe to an address pattern; the callback gets `(value, address, meta)`. `meta` holds the revision of a param
-- `subscribeResumable(pattern, callback, { after? })` - Subscribe with a replay cursor on a relay started with `--replay-pattern`. Returns `{ id, cursor(), unsubscribe() }`; save `cursor()` and pass it as `after` to resume. See the [Event Replay docs](https://docs.clasp.to/core/replay)
-- `cached(address)` - Get cached value (sync)
+- `get(address)`: Get parameter value, from the cache while a subscription keeps it current and from the relay otherwise
+- `getOptional(address)`: As `get`, but `undefined` when nothing is set there
+- `on(pattern, callback, { maxRate?, epsilon? })`: Subscribe to an address pattern; the callback gets `(value, address, meta)`. `meta` holds the revision of a param
+- `subscribeResumable(pattern, callback, { after? })`: Subscribe with a replay cursor on a relay started with `--replay-pattern`. Returns `{ id, cursor(), unsubscribe() }`; save `cursor()` and pass it as `after` to resume. See the [Event Replay docs](https://docs.clasp.to/core/replay)
+- `cached(address)`: Get cached value (sync)
 
 #### Writing
 
-- `set(address, value, options?)` - Set parameter (stateful). Options: `ttl` in seconds (`0` never expires), `absolute`, `lock`, `unlock`, `revision`. See [State](https://docs.clasp.to/core/state)
-- `emit(address, payload?)` - Emit event (ephemeral)
-- `stream(address, value)` - Stream sample (high-rate)
-- `gesture(address, id, phase, payload?)` - Touch or pen input; the phase is `start`, `move`, `end` or `cancel`
-- `timeline(address, keyframes, options?)` - Keyframe automation
+- `set(address, value, options?)`: Set parameter (stateful). Options: `ttl` in seconds (`0` never expires), `absolute`, `lock`, `unlock`, `revision`. See [State](https://docs.clasp.to/core/state)
+- `emit(address, payload?)`: Emit event (ephemeral)
+- `stream(address, value)`: Stream sample (high-rate)
+- `gesture(address, id, phase, payload?)`: Touch or pen input; the phase is `start`, `move`, `end` or `cancel`
+- `timeline(address, keyframes, { loop?, startTime?, duration? })` or `timeline(address, { keyframes, loop, startTime, duration })`: Keyframe automation; subscribers read it with `timelineFrom(value)`
 
 These do not wait for an answer. When the relay refuses one, the client logs the error and keeps it for `getLastError()`.
 
@@ -97,11 +97,13 @@ client.bundle([...], { at: client.time() + 100000 }); // 100ms later
 
 #### Utilities
 
-- `time()` - Get server-synced time (microseconds)
-- `connected` - Check connection status
-- `session` - This connection's session id
-- `getLastError()`, `clearError()` - The last error the relay sent
-- `close()` - Close connection
+- `time()`: Get server-synced time (microseconds)
+- `connected`: Check connection status
+- `session`: This connection's session id
+- `server`: The relay's `{ name, version, features }` from its WELCOME, or `null` before connecting
+- `getLastError()`, `clearError()`: The last error the relay sent
+- `onConnect`, `onDisconnect`, `onReconnect`, `onError`: Connection callbacks; `onReconnect` runs before each attempt, `onConnect` once one works
+- `close()`, or its alias `disconnect()`: Close connection
 
 ### Address Patterns
 
@@ -111,7 +113,7 @@ CLASP supports wildcards in subscriptions:
 |---------|---------|
 | `/lights/front` | Exact match |
 | `/lights/*` | Single segment wildcard |
-| `/lights/**` | Multi-segment wildcard |
+| `/lights/**` | Multi-segment wildcard (one or more segments, not `/lights` itself) |
 
 ## Browser Compatibility
 
@@ -121,11 +123,11 @@ CLASP supports wildcards in subscriptions:
 
 | Browser | Version | Notes |
 |---------|---------|-------|
-| Chrome | 68+ | Full support |
-| Firefox | 63+ | Full support |
-| Safari | 12+ | Full support |
-| Edge | 79+ | Full support (Chromium) |
-| IE | Not supported | Use Edge or polyfills |
+| Chrome | 80+ | Full support |
+| Firefox | 74+ | Full support |
+| Safari | 15+ | Full support |
+| Edge | 80+ | Full support (Chromium) |
+| IE | Not supported | Use Edge |
 
 ### Bundle Size
 
@@ -159,7 +161,7 @@ Also available via jsDelivr:
 
 ```html
 <script type="module">
-import { Clasp } from 'https://unpkg.com/@clasp-to/core/dist/index.mjs';
+import { Clasp } from 'https://esm.sh/@clasp-to/core@4.4.0';
 
 const clasp = new Clasp('wss://your-server.com:7330');
 await clasp.connect();

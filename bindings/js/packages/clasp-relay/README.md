@@ -1,6 +1,6 @@
 # @clasp-to/relay
 
-Programmatic CLASP relay server for Node.js. Spawn and manage `clasp-relay` processes with a clean API.
+Programmatic CLASP relay server for Node.js. Starts, watches and stops `clasp-relay` processes.
 
 ## Install
 
@@ -11,9 +11,9 @@ npm install @clasp-to/relay
 The package starts the `clasp-relay` program, which it finds in one of these:
 
 - A platform package (`@clasp-to/relay-darwin-arm64`, `-darwin-x64`, `-linux-x64`, `-linux-arm64`). These are not published yet: until they are, use one of the other ways.
-- A binary you built: `cargo build --release` in [`deploy/relay`](https://github.com/lumencanvas/clasp/tree/main/deploy/relay). Put it on your PATH or set `CLASP_RELAY_BIN` to its path.
+- A binary you built: `cargo build --release` in [`deploy/relay`](https://github.com/lumencanvas/clasp/tree/main/deploy/relay). Put it on your PATH or set `CLASP_RELAY_BIN` to its path. That build has WebSocket and rendezvous only; add `--features full` for MQTT, OSC, QUIC, the journal, rules and the rest.
 
-Until 5.0 is out, build from source, or run the relay with Docker without this package: `docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay`.
+You can also run the relay with Docker, without this package: `docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay:5.0.0`.
 
 Needs Node.js 22 or later.
 
@@ -62,7 +62,7 @@ relay.on('log', line => console.log(line))
 relay.on('error', err => console.error(err))
 relay.on('exit', (code, signal) => { ... })
 
-await relay.stop()   // SIGTERM + graceful wait
+await relay.stop()   // SIGTERM, then SIGKILL after 5 s (stop(ms) for another wait)
 relay.kill()         // SIGKILL (force)
 ```
 

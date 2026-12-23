@@ -16,7 +16,7 @@ E2E encryption add-on for the [CLASP](https://clasp.to) protocol. Provides clien
 - **TOFU** (Trust On First Use) pinning of peer identity keys; a group key is replaced only by a newer one from a pinned peer
 - **Envelopes bound to address and sender** (AES-GCM additional data)
 - **Password-gated rooms** with an HMAC proof per message (the password is never published)
-- **Automatic key rotation** with configurable interval (minimum 60s)
+- **Key rotation** on a configurable interval (minimum 60s), driven by `maybe_rotate()`, or by `CryptoClient` as it sends and on `tick_rotations()`
 - **Replay protection** via nonce tracking
 - **Timestamp validation** for stale announcement rejection
 - **FileSystemKeyStore** for persistent key storage (behind `fs-store` feature)

@@ -122,7 +122,7 @@ With `clasp bridge -b mqtt`:
 | `-o topics=` | `["#"]` | Topic filters to subscribe to: a JSON list, or one topic |
 | `-o username=`, `-o password=` | none | Broker credentials. A username without a password logs in with the username only. |
 | `-o client_id=` | `clasp-bridge-cli-{pid}` | MQTT client ID |
-| `-o qos=` | `0` | Subscription QoS (0 to 2) |
+| `-o qos=` | `0` | QoS of the bridge's subscriptions and publishes (0 to 2) |
 | `-o keep_alive=` | `60` | Keep-alive in seconds |
 | `-o tls_ca=` | none | PEM file with the CA certificates to trust for an `mqtts://` broker, instead of the system's |
 | `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
@@ -157,10 +157,10 @@ In Rust, `MqttBridge::new(config).with_tls()` or `.with_tls_ca(pem)` does the sa
 
 **Retained messages not synced**
 - In standalone mode, the bridge receives retained messages on initial subscription. If the broker has no retained messages, CLASP state will be empty.
-- In embedded mode, retained messages are stored in the CLASP state store and survive restarts if journal persistence is enabled.
+- In embedded mode, retained messages are stored in the CLASP state store. They survive restarts if the relay persists state (`--persist` or `--journal`), and expire with other params after `--param-ttl` (an hour by default) unless they are set again.
 
 **Duplicate messages**
-- MQTT QoS 1 guarantees at-least-once delivery, which may produce duplicates. CLASP deduplicates by revision number, so state remains consistent.
+- MQTT QoS 1 guarantees at-least-once delivery, which may produce duplicates. A repeated PUBLISH sets the same value again, so the state stays the same, but CLASP subscribers can receive the value twice.
 
 ## Next Steps
 

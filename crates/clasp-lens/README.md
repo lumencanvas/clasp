@@ -4,7 +4,7 @@ Runs LensVM WASM modules as CLASP signal transforms.
 
 Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
 
-A lens is a WASM module compiled with `lens_sdk` that exports `alloc` and `transform`, and optionally `inverse` and `set_param`. `LensHost` loads one and runs it on JSON values:
+A lens is a WASM module, written with `lens_sdk` or by hand, that exports `memory`, `alloc` and `transform`, and optionally `inverse` and `set_param`. `LensHost` loads one and runs it on JSON values:
 
 ```rust,no_run
 use clasp_lens::LensHost;
@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 A call has no time limit: a module that never returns blocks the caller.
 
-`clasp-relay --features lens --lenses lenses.json` runs a lens on every write to a matching address. It passes the value itself, such as `0.5`, not `{"value": 0.5}`. See the `--lenses` section of the [relay CLI reference](https://github.com/lumencanvas/clasp/blob/main/docs/reference/relay-cli.md).
+`clasp-relay` built with the `lens` feature runs a lens on every write to a matching address (`--lenses lenses.json`). It passes the value itself, such as `0.5`, not `{"value": 0.5}`. See the `--lenses` section of the [relay CLI reference](https://github.com/lumencanvas/clasp/blob/main/docs/reference/relay-cli.md).
 
 ## License
 

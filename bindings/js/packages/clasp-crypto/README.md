@@ -42,7 +42,7 @@ crypto.subscribe('/myapp/signals/*', (data, address) => {
 })
 ```
 
-The other members call `requestGroupKey()` instead of `enableEncryption()`, and can send once `onGroupKey` was called. [`encrypted-signals.js`](https://github.com/lumencanvas/clasp/blob/main/examples/js/encrypted-signals.js) shows both sides. `c.room()` in `@clasp-to/sdk` does all of this for you.
+The other members call `requestGroupKey()` instead of `enableEncryption()`, and can send once the session's `onGroupKey` option was called. [`encrypted-signals.js`](https://github.com/lumencanvas/clasp/blob/main/examples/js/encrypted-signals.js) shows both sides. `c.room()` in `@clasp-to/sdk` does all of this for you.
 
 ## What is encrypted
 
@@ -59,29 +59,30 @@ The other members call `requestGroupKey()` instead of `enableEncryption()`, and 
 
 Wraps a `Clasp` instance for transparent encrypt/decrypt.
 
-- `session(basePath, options?)` -- get or create an `E2ESession`
-- `set(address, value)` -- encrypts, or rejects (see [What is encrypted](#what-is-encrypted))
-- `emit(address, payload?)` -- same behavior as `set()`
-- `subscribe(pattern, callback, options?)` -- decrypts envelopes before the callback; one it cannot decrypt arrives as it is. `maxRate` works; `epsilon` does nothing for encrypted values
-- `close()` -- destroys all sessions
+- `session(basePath, options?)`: get or create an `E2ESession`
+- `set(address, value)`: encrypts, or rejects (see [What is encrypted](#what-is-encrypted))
+- `emit(address, payload?)`: same behavior as `set()`
+- `subscribe(pattern, callback, options?)`: decrypts envelopes before the callback; one it cannot decrypt arrives as it is. `maxRate` works; `epsilon` does nothing for encrypted values
+- `close()`: destroys all sessions
 
 ### E2ESession
 
 Manages key exchange and encryption for one group/room/channel.
 
-- `start()` -- load or create the identity key, subscribe to key exchange paths, load persisted key
-- `enableEncryption()` -- generate a new group key
-- `requestGroupKey()` -- request the group key from peers
-- `encrypt(address, value)` -- encrypt a string for `address` into an `E2EEnvelope`
-- `decrypt(address, envelope)` -- decrypt an `E2EEnvelope` received at `address` back to a string
-- `rotateKey()` -- generate a new key and distribute to peers (they take it because the sender is pinned and the key is newer)
-- `identityFingerprint()` -- fingerprint of this identity's key, for out-of-band checks
-- `destroy()` -- clean up subscriptions and zero key material
+- `start()`: load or create the identity key, subscribe to key exchange paths, load persisted key
+- `enableEncryption()`: generate a new group key
+- `requestGroupKey()`: request the group key from peers
+- `encrypt(address, value)`: encrypt a string for `address` into an `E2EEnvelope`
+- `decrypt(address, envelope)`: decrypt an `E2EEnvelope` received at `address` back to a string
+- `rotateKey()`: generate a new key and distribute to peers (they take it because the sender is pinned and the key is newer)
+- `removePeer(peerId)`: forget a peer's cached public key, so `rotateKey()` does not send the new key to it unasked
+- `identityFingerprint()`: fingerprint of this identity's key, for out-of-band checks
+- `destroy()`: clean up subscriptions and timers, and drop the keys it holds
 
 ### Storage Backends
 
-- `MemoryKeyStore` -- in-memory, for testing or ephemeral sessions
-- `IndexedDBKeyStore` -- browser-based persistent storage
+- `MemoryKeyStore`: in-memory, for testing or ephemeral sessions
+- `IndexedDBKeyStore`: browser-based persistent storage
 
 ## Documentation
 

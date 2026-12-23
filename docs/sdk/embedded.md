@@ -195,6 +195,6 @@ Numbers are big-endian. The crate sends integers as I64 and floats as F64. Strin
 ## Next Steps
 
 - [Arduino SDK](arduino.md): the C++ library for Arduino boards
-- [Rust SDK](rust.md): full-featured async client for `std` environments
+- [Rust SDK](rust.md): the async client for `std` environments
 - [Core Concepts](../concepts/architecture.md): understand signals, state, and the router model
 - [Wire Protocol](../reference/protocol-spec.md): the full protocol

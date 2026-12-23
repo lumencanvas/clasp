@@ -6,13 +6,13 @@ Which crate do you need? See the [table in the Rust SDK guide](https://docs.clas
 
 ## Features
 
-- **Ed25519 Signatures** - Tokens are cryptographically signed, no shared secrets needed
-- **Delegation Chains** - Grant a token to a key, which delegates attenuated tokens from it (UCAN-style)
-- **Verified Chains** - Every link's signature, grantee and scopes are checked back to a trust anchor
-- **Scope Attenuation** - Child tokens can only narrow permissions, never widen them
-- **Expiration Clamping** - Child tokens cannot outlive their parent
-- **Chain Depth Limits** - Configurable maximum delegation depth
-- **ValidatorChain Integration** - Works alongside CPSK and Entity validators
+- **Ed25519 Signatures**: tokens are signed, no shared secrets needed
+- **Delegation Chains**: grant a token to a key, which delegates attenuated tokens from it (UCAN-style)
+- **Verified Chains**: every link's signature, grantee and scopes are checked back to a trust anchor
+- **Scope Attenuation**: child tokens can only narrow permissions, never widen them
+- **Expiration Clamping**: child tokens cannot outlive their parent
+- **Chain Depth Limits**: configurable maximum delegation depth
+- **ValidatorChain Integration**: works alongside CPSK and Entity validators
 
 ## Installation
 
@@ -51,6 +51,11 @@ let root_token = CapabilityToken::create_root(
 // Encode for transmission
 let wire = root_token.encode()?; // "cap_<base64url(msgpack)>"
 ```
+
+`create_root` signs any scope strings, and `delegate` any its parent covers. To
+refuse a scope a router would refuse (`write:**`, `read:lights`), as
+`clasp token cap create` does, call `clasp_caps::check_scope` on each scope
+first; it returns `CapError::InvalidScope`.
 
 ### Delegate a Token
 
@@ -138,12 +143,12 @@ cap_<base64url(msgpack(CapabilityToken))>
 ```
   Grant (issuer: KeyA, audience: KeyB, scopes: admin:/**)
        │
-       │  delegate() signed by KeyB -- scope attenuation enforced
+       │  delegate() signed by KeyB: scope attenuation enforced
        ▼
   Grant (issuer: KeyB, audience: KeyC, scopes: write:/lights/**)
        │  proofs: [link to the KeyA grant]
        │
-       │  delegate() signed by KeyC -- expiration clamped to parent
+       │  delegate() signed by KeyC: expiration clamped to parent
        ▼
   Bearer token (issuer: KeyC, scopes: write:/lights/room1/**)
        proofs: [link to the KeyA grant, link to the KeyB grant]
@@ -152,7 +157,8 @@ cap_<base64url(msgpack(CapabilityToken))>
 A proof link carries the whole parent token apart from its own proofs (which
 are the links before it), so the validator can check every signature. Links
 written by clasp-caps 4.5 and earlier lack the parent's nonce and expiry; such
-tokens are rejected and must be re-issued. Root tokens are unaffected.
+tokens are rejected and must be re-issued. Root tokens without an audience are
+unaffected.
 
 The validator checks:
 1. **Trust anchor**: the first token in the chain was issued by a trust anchor
@@ -194,15 +200,16 @@ The validator checks:
 | `admin` | `admin`, `write`, `read`, any custom |
 | `write` | `write` only |
 | `read` | `read` only |
+| `federation` | `federation` only |
 | custom | exact match only |
 
 A write scope limited to signal types (`write[event|stream]:/input/**`) can
 delegate a write scope limited to a subset of those types, never an unlimited
 one. An unlimited write scope can delegate any typed write scope.
 
-`write` does not delegate `read`. A relay lets a write scope GET an address but
-not SUBSCRIBE to it (that needs a read scope), so a delegated read scope would
-grant more than its parent.
+`write` does not delegate `read`. A relay lets a write scope neither GET nor
+SUBSCRIBE (both need a read scope), so a delegated read scope would grant more
+than its parent.
 
 ## License
 

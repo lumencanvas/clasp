@@ -6,13 +6,13 @@ Which crate do you need? See the [table in the Rust SDK guide](https://docs.clas
 
 ## Features
 
-- **Hub/Leaf Topology** - Central hub with connecting leaf routers
-- **Namespace Ownership** - Each router declares owned address patterns
-- **State Synchronization** - Initial sync via snapshots, steady-state via forwarding
-- **Revision Vectors** - Track remote state versions for consistency
-- **Loop Prevention** - Origin-based forwarding guards prevent message loops
-- **Auto-Reconnect** - Configurable reconnect with backoff
-- **Resource Limits** - Bounded pattern counts and revision entries
+- **Hub/Leaf Topology**: a central hub with leaf routers connected to it
+- **Namespace Ownership**: each router declares the address patterns it owns
+- **State Synchronization**: the snapshot after WELCOME, then the hub's writes to the leaf's namespaces as they happen
+- **Revision Vectors**: each link tracks the revision of every param it received
+- **Loop Prevention**: a link does not forward a message back to the peer it came from
+- **Reconnect Settings**: delay and attempt limit for the code that runs the link (the relay's leaf reconnects with them)
+- **Resource Limits**: bounded pattern counts and revision entries
 
 ## Installation
 
@@ -44,18 +44,14 @@ let mut manager = FederationManager::new(config);
 
 ### Hub Configuration
 
-Hub mode accepts inbound federation peers. Enable via the `federation` feature flag on `clasp-router`:
+Hub mode accepts inbound federation peers. Enable it with the `federation` feature of `clasp-router`:
 
-```rust
-use clasp_router::{Router, RouterConfig};
-
-let router = Router::new(RouterConfig {
-    features: vec!["param".into(), "event".into(), "federation".into()],
-    ..Default::default()
-});
+```toml
+[dependencies]
+clasp-router = { version = "5.0", features = ["federation"] }
 ```
 
-Inbound peers are auto-detected when they advertise `"federation"` in their HELLO features. The router handles `DeclareNamespaces`, `RequestSync`, `RevisionVector`, and `SyncComplete` operations.
+Inbound peers are detected when they advertise `"federation"` in their HELLO features. On a router with authentication, a peer also needs a `federation:` scope (or `admin`) for each namespace it declares, and a read scope for it. The router handles `DeclareNamespaces`, `RequestSync`, `RevisionVector`, and `SyncComplete` operations.
 
 ### Relay Usage
 
@@ -104,42 +100,41 @@ let targets = manager.peers_for_address("/site-b/lights/1", None).await;
  ┌──────────────┐           ┌──────────────┐           ┌──────────────┐
  │ CLASP Router │           │ CLASP Router │           │ CLASP Router │
  │              │◄─────────►│              │◄─────────►│              │
- │ /site-a/**   │  WS/QUIC  │   (hub mode) │  WS/QUIC  │ /site-b/**   │
+ │ /site-a/**   │ WebSocket │   (hub mode) │ WebSocket │ /site-b/**   │
  └──────┬───────┘           └──────┬───────┘           └──────┬───────┘
         │                          │                          │
    Local Clients              Hub Clients               Local Clients
 ```
 
-**Message flow:**
+**Message flow (relay leaf):**
 
-1. Client at Site A sets `/site-a/lights/1/brightness`
-2. Hub receives the SET via federation link
-3. Hub forwards to Site B (whose subscription covers `/site-a/**`)
-4. Site B delivers to local subscribers
+1. A client of the hub sets `/site-a/lights/1/brightness`
+2. The hub sends the SET to Site A's leaf, whose declared namespace `/site-a/**` covers it
+3. Site A applies the value and delivers it to its local subscribers
 
-**Loop prevention:** Every forwarded message carries an `origin` field set to the source router's `router_id`. Peers never forward a message back to its origin.
+The relay's leaf does not forward the writes of its own clients to the hub: they stay on the leaf. `FederationLink::forward_set` and `forward_publish` exist for code that wants to send them.
+
+**Loop prevention:** `forward_set` and `forward_publish` take the id of the router a message came from and do not send it back to that peer. `should_forward` and `peers_for_address` take an origin to leave out.
 
 ## Handshake Sequence
 
 ```
-  Leaf                              Hub
-   │                                 │
-   │──── HELLO (features: [federation]) ───►│
-   │                                 │
-   │◄─── WELCOME ───────────────────│
-   │                                 │
-   │──── DeclareNamespaces ─────────►│
-   │     ["/site-a/**"]              │
-   │                                 │
-   │◄─── Subscribe to /site-a/** ───│
-   │                                 │
-   │──── RequestSync("/site-a/**") ──►│
-   │                                 │
-   │◄─── Snapshot (current state) ──│
-   │◄─── SyncComplete ─────────────│
-   │                                 │
-   │◄──── Steady-state forwarding ──►│
+  Leaf                                    Hub
+   │                                       │
+   │──── HELLO (features: [federation]) ──►│
+   │                                       │
+   │◄─── WELCOME ──────────────────────────│
+   │◄─── Snapshot (params the token reads) │
+   │                                       │
+   │──── DeclareNamespaces ───────────────►│
+   │     ["/site-a/**"]                    │  hub subscribes the leaf's
+   │                                       │  session to /site-a/**
+   │◄─── ACK ──────────────────────────────│
+   │                                       │
+   │◄─── SETs and PUBLISHes under /site-a/**
 ```
+
+The leaf applies the snapshot after WELCOME as remote SETs. A peer that sends `RequestSync` for a pattern inside its declared namespaces gets a snapshot of it followed by `SyncComplete`.
 
 ## Configuration Reference
 
@@ -151,18 +146,18 @@ let targets = manager.peers_for_address("/site-b/lights/1", None).await;
 | `router_id` | `String` | UUID v4 | Unique router identity |
 | `owned_namespaces` | `Vec<String>` | `["/**"]` | Namespace patterns this router owns |
 | `auth_token` | `Option<String>` | `None` | Authentication token for peers |
-| `auto_reconnect` | `bool` | `true` | Reconnect on disconnect |
+| `auto_reconnect` | `bool` | `true` | Reconnect on disconnect (read by the code that runs the link, such as the relay's leaf) |
 | `reconnect_delay` | `Duration` | 5s | Delay between reconnect attempts |
 | `max_reconnect_attempts` | `u32` | `0` (unlimited) | Max reconnect attempts |
-| `sync_interval` | `Duration` | 30s | Revision vector exchange interval |
+| `sync_interval` | `Duration` | 30s | Revision vector exchange interval (not used by the crate yet) |
 | `client_name` | `String` | `"clasp-federation"` | Client name in HELLO |
-| `features` | `Vec<String>` | `["param","event","stream","federation"]` | Advertised features |
+| `features` | `Vec<String>` | `["param","event","stream","federation","noack"]` | Advertised features |
 
 ### FederationMode
 
 | Variant | Fields | Description |
 |---------|--------|-------------|
-| `Hub` | -- | Accept inbound federation peers |
+| `Hub` | none | Accept inbound federation peers |
 | `Leaf` | `hub_endpoint: String` | Connect to a hub |
 | `Mesh` | `peers: Vec<String>` | Peer-to-peer (not yet implemented) |
 

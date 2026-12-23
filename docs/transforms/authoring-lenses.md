@@ -6,7 +6,7 @@ order: 2
 
 # Authoring Lenses
 
-This guide walks through creating a custom WASM transform module from scratch in Rust. The resulting `.wasm` file runs in any LensVM host: `clasp-lens`, the bridge app and `clasp-relay --lenses`. A lens sees one value at a time: every call runs in a new instance, so nothing you store in a `static` or `thread_local` is there for the next value (parameters are set again before each call).
+This guide walks through creating a custom WASM transform module from scratch in Rust. The resulting `.wasm` file runs in the `clasp-lens` host and in `clasp-relay --lenses` (the Bridge app stores a WASM transform with a route but does not run it yet). A lens sees one value at a time: every call runs in a new instance, so nothing you store in a `static` or `thread_local` is there for the next value (parameters are set again before each call).
 
 ## Prerequisites
 
@@ -281,6 +281,13 @@ fn test_my_lens() {
 }
 ```
 
+The `clasp` CLI runs the same host from a shell:
+
+```bash
+clasp lens validate my_lens.wasm
+clasp lens test my_lens.wasm --input '{"value": 0.5}' --params '{"scale_factor": 3.0}'
+```
+
 ## Signal Value Format
 
 The host passes JSON, and its shape depends on the host:
@@ -304,4 +311,4 @@ To minimize WASM binary size:
    ```bash
    wasm-opt -Oz -o optimized.wasm my_lens.wasm
    ```
-4. Typical lens sizes: 30-100KB uncompressed, 10-30KB gzipped
+4. For scale: the test lens in `crates/clasp-lens/tests/fixtures/scale_lens.wasm`, built this way without `wasm-opt`, is 84 KB, 42 KB gzipped

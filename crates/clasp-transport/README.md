@@ -15,6 +15,7 @@ Which crate do you need? See the [table in the Rust SDK guide](https://docs.clas
 | **WebRTC** | `webrtc` | P2P data channels with NAT traversal |
 | **BLE** | `ble` | Bluetooth Low Energy GATT service |
 | **Serial** | `serial` | Hardware serial port communication |
+| **WebSocket (browser)** | `wasm` | Client WebSocket for `wasm32` builds, on web-sys |
 
 ## Usage
 
@@ -59,8 +60,8 @@ async fn main() -> anyhow::Result<()> {
 ## Features
 
 - Async/await with Tokio
-- One `Transport` trait for every transport
-- Bounded send queues with a drop policy for each message (`try_send_classified`)
+- The same `TransportSender` and `TransportReceiver` traits for every transport; `TransportServer` for the WebSocket and TCP servers
+- Bounded send queues on WebSocket and QUIC, with a drop policy for each message (`try_send_classified`)
 - TLS for QUIC, and for WebSocket with `websocket-tls`
 
 ## Documentation

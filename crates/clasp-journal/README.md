@@ -6,13 +6,13 @@ Which crate do you need? See the [table in the Rust SDK guide](https://docs.clas
 
 ## Features
 
-- **Append-Only Log** - Immutable, ordered record of SET and PUBLISH operations
-- **Pattern Queries** - Retrieve entries matching CLASP address patterns
-- **Time Range Queries** - Filter by timestamp with microsecond precision
-- **Snapshots** - Save and restore full state snapshots for fast recovery
-- **Compaction** - Remove old entries to reclaim storage
-- **Pluggable Storage** - In-memory ring buffer or SQLite backends
-- **Router Integration** - Wire into the router with `Router::with_journal()`
+- **Append-Only Log**: immutable, ordered record of SET and PUBLISH operations
+- **Pattern Queries**: retrieve entries matching CLASP address patterns
+- **Time Range Queries**: filter by timestamp with microsecond precision
+- **Snapshots**: save and restore full state snapshots for fast recovery
+- **Compaction**: remove old entries to reclaim storage
+- **Pluggable Storage**: in-memory ring buffer or SQLite backends (`SqliteJournal`, and `BatchingSqliteJournal`, which writes in batches)
+- **Router Integration**: wire into the router with `Router::with_journal()`
 
 ## Installation
 
@@ -28,7 +28,8 @@ clasp-journal = { version = "5.0", features = ["sqlite"] }
 
 | Feature | Description |
 |---------|-------------|
-| `sqlite` | Enables `SqliteJournal` for persistent storage |
+| `sqlite` | Enables `SqliteJournal` and `BatchingSqliteJournal` for persistent storage |
+| `integrity` | With `sqlite`: an HMAC-SHA256 on each entry, checked on read (`SqliteJournal::with_hmac`) |
 
 ## Usage
 
@@ -58,7 +59,7 @@ let seq = journal.append(entry).await?;
 ### SQLite Journal
 
 ```rust
-#[cfg(feature = "sqlite")]
+// needs the `sqlite` feature
 use clasp_journal::SqliteJournal;
 
 let journal = SqliteJournal::new("journal.db")?;

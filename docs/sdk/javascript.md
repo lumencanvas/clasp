@@ -39,7 +39,7 @@ All builder methods are chainable. The builder also supports short-form aliases:
 | `.withToken(token)` | `.token(token)` | Auth token |
 | `.withReconnect(bool, ms?)` | `.reconnect(bool)` | Enable auto-reconnect; the optional second argument sets the interval |
 | (none) | `.reconnectInterval(ms)` | Delay between reconnect attempts |
-| `.withFeatures(list)` | `.features(list)` | Signal types to announce in HELLO; the default is all of them |
+| `.withFeatures(list)` | `.features(list)` | Signal types to announce in HELLO; the default is `param`, `event` and `stream` |
 
 `connect()` returns a `Promise<Clasp>` that resolves once the WebSocket handshake and CLASP HELLO exchange complete.
 
@@ -73,7 +73,7 @@ const maybe = await client.getOptional('/lights/unset');
 const cached = client.cached('/lights/brightness');
 ```
 
-`set()` does not wait for an answer. If the router refuses the write, the client logs the error and keeps it for `getLastError()`; `onError` is not called. `get()` returns a `Promise` that resolves with the current value stored on the router. `cached()` returns the most recent value this client has seen for the address, or `undefined` if none.
+`set()` does not wait for an answer. If the router refuses the write, the client logs the error and keeps it for `getLastError()`; `onError` is not called. `get()` returns a `Promise` that resolves with the current value stored on the router; it answers from the cache only while a subscription without `epsilon` keeps that value current. `cached()` returns the most recent value this client has seen for the address, or `undefined` if none.
 
 ### Per-Message TTL
 
@@ -241,10 +241,19 @@ client.timeline('/lights/brightness', [
   { time: 4_000_000, value: 0.0 },
 ], { loop: false, startTime: client.time() + 500_000 });
 
+// The same call with the timeline as one object
+client.timeline('/lights/brightness', {
+  keyframes: [{ time: 0, value: 0.0 }, { time: 1_000_000, value: 1.0 }],
+  loop: true,
+  duration: 2_000_000,
+});
+
 client.on('/lights/brightness', (value) => {
-  const timeline = timelineFrom(value); // { keyframes, loop, startTime? } or null
+  const timeline = timelineFrom(value); // { keyframes, loop, startTime?, duration? } or null
 });
 ```
+
+The options are `loop` (default `false`), `startTime` (router clock, microseconds) and `duration` (microseconds, when it is not the last keyframe's time).
 
 ## Bundles
 
@@ -316,10 +325,10 @@ In the browser, use a CDN script tag (no build step needed):
 ```html
 <script src="https://unpkg.com/@clasp-to/core"></script>
 <script>
-  const client = new CLASP.ClaspBuilder('ws://localhost:7330')
+  const builder = new CLASP.ClaspBuilder('ws://localhost:7330')
     .withName('Browser Client');
 
-  client.connect().then(() => {
+  builder.connect().then((client) => {
     client.on('/status/*', (value, address) => {
       document.getElementById('status').textContent = address + ': ' + value;
     });
@@ -331,7 +340,7 @@ Or as an ES module:
 
 ```html
 <script type="module">
-  import { ClaspBuilder } from 'https://unpkg.com/@clasp-to/core/dist/index.mjs';
+  import { ClaspBuilder } from 'https://esm.sh/@clasp-to/core@4.4.0';
 
   const client = await new ClaspBuilder('ws://localhost:7330')
     .withName('Browser Client')
@@ -345,39 +354,9 @@ Or as an ES module:
 
 ## WASM Transforms
 
-The bridge app supports custom signal transforms via LensVM WASM modules. Lenses are loaded in the Electron renderer process and applied to signal routes.
+`@clasp-to/core` does not run lenses (LensVM WASM modules). A relay built with the `lens` feature runs them on writes (`clasp-relay --lenses`), so every subscriber, this client included, gets the transformed value. The Bridge app lists a `wasm` transform type for signal routes, but such a route passes the value through unchanged.
 
-### Loading a Lens
-
-```javascript
-import { WasmTransformHost } from './lib/wasm-transform'
-
-const response = await fetch('/lenses/lowpass.wasm')
-const bytes = await response.arrayBuffer()
-const host = await WasmTransformHost.load(bytes)
-host.setParams({ alpha: 0.8 })
-
-const output = await host.transform({ value: 0.5 })
-```
-
-### In Route Configuration
-
-Set the transform type to `wasm` on any signal route:
-
-```javascript
-const route = {
-  source: { protocol: 'osc', address: '/sensor/raw' },
-  target: { protocol: 'clasp', address: '/sensor/filtered' },
-  transform: {
-    type: 'wasm',
-    wasmModuleId: 'lowpass',
-    wasmModuleName: 'Low-Pass Filter',
-    wasmParams: '{"alpha": 0.8}'
-  }
-}
-```
-
-Bundled lenses: `lowpass`, `hysteresis`, `moving-average`. See [WASM Transforms](../transforms/wasm-transforms.md) for details and [Authoring Lenses](../transforms/authoring-lenses.md) for writing custom modules.
+See [WASM Transforms](../transforms/wasm-transforms.md) for details and [Authoring Lenses](../transforms/authoring-lenses.md) for writing custom modules.
 
 ## Value Types
 
@@ -412,7 +391,7 @@ Close the connection when your application exits:
 client.close();
 ```
 
-After calling `close()`, the `connected` getter returns `false` and no further callbacks fire.
+`disconnect()` does the same. After calling `close()`, the `connected` getter returns `false`; `onDisconnect` callbacks run once more for this close, and no other callbacks fire.
 
 ## Reconnection & Connection Lifecycle
 
@@ -432,7 +411,7 @@ connecting --> connected --> disconnecting --> disconnected
 
 ### Auto-Reconnect Behavior
 
-Auto-reconnect uses exponential backoff starting from the configured `reconnectInterval` (default: 5000ms), scaling by 1.5x per attempt up to a 30-second cap. After 10 failed attempts it stops and calls `onError`.
+Auto-reconnect uses exponential backoff starting from the configured `reconnectInterval` (default: 5000ms), scaling by 1.5x per attempt up to a 30-second cap. After 10 failed attempts it stops and calls `onError`. It also stops when the router refuses the token (ERROR 300, or 302 when it has expired): `onError` gets `CLASP error 300: ...`. Get a new token and connect again.
 
 On successful reconnect, all existing subscriptions are automatically re-established and the router sends a fresh SNAPSHOT for matched params (late-joiner sync). The first snapshot after the reconnect gives each callback the current values once, so an app that cleared what it showed when the connection dropped can draw it again. The snapshot of a new subscription that overlaps an older one does not repeat a value the older one already had at the same revision.
 

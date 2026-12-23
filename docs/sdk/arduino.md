@@ -142,7 +142,7 @@ Must be called in `loop()`. Reads available TCP bytes, reassembles frames, and d
 
 ```cpp
 struct ClaspValue {
-  enum Type { Null, Bool, Int, Float, String, Bytes };
+  enum Type : uint8_t { Null, Bool, Int, Float, String, Bytes };
   Type type;
   union { bool b; int32_t i; float f; };
   const char* str;  // Points into receive buffer (zero-copy)

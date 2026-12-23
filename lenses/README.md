@@ -2,7 +2,7 @@
 
 Source of three LensVM WASM transform modules. Build them yourself; no compiled `.wasm` files are shipped.
 
-**They do not filter yet.** Each needs the values before the current one, and `clasp-lens`, the host that the relay and the bridge app's preview follow, starts a new instance of the module for every value. So `lowpass` and `moving-average` return their input unchanged, and `hysteresis` returns 0.0 between its thresholds. They work in a host that keeps one instance for each address. For smoothing in a bridge, use the built-in `smooth` transform of `clasp-bridge`, which does keep state.
+**They do not filter yet.** Each needs the values before the current one, and `clasp-lens`, the host the relay uses, starts a new instance of the module for every value. So `lowpass` and `moving-average` return their input unchanged, and `hysteresis` returns 0.0 between its thresholds. They work in a host that keeps one instance for each address. For smoothing in a bridge, use the built-in `smooth` transform of `clasp-bridge`, which does keep state.
 
 They also expect `{"value": 0.5}`, while `clasp-relay --lenses` passes the value itself (`0.5`), which they refuse; the relay then stores the value as sent.
 
@@ -11,7 +11,7 @@ They also expect `{"value": 0.5}`, while `clasp-relay --lenses` passes the value
 | Lens | Parameters | In a host that keeps its instance |
 |------|-----------|-------------|
 | **lowpass** | `alpha: 0.0-1.0` | First-order IIR low-pass filter. Higher alpha = more smoothing. |
-| **hysteresis** | `low: f64, high: f64` | Schmitt trigger. Outputs 1.0 above high, 0.0 below low, holds between. |
+| **hysteresis** | `low: f64, high: f64` | Schmitt trigger. Outputs 1.0 at or above high, 0.0 at or below low, holds between. |
 | **moving-average** | `window: usize` | Simple moving average over N recent samples. |
 
 ## Building

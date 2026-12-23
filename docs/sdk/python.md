@@ -68,15 +68,16 @@ State is the primary data model in CLASP. Values set at an address persist on th
 await client.set('/lights/brightness', 0.8)
 await client.set('/lights/color', {'r': 255, 'g': 100, 'b': 0})
 
-# Read state from the router (async round-trip, 5s default timeout)
+# Read state: asks the router unless a subscription keeps the cached value
+# current (5 s default timeout)
 brightness = await client.get('/lights/brightness')
 print(brightness)  # 0.8
 
 # Read state with custom timeout
 color = await client.get('/lights/color', timeout=10.0)
 
-# Nothing set there: a 5.0 router answers at once with NotFoundError (a
-# ClaspError); an older one does not answer, and get() times out.
+# Nothing set there: against a 5.0 router get() raises NotFoundError (a
+# ClaspError) at once; an older one does not answer, and get() times out.
 from clasp import NotFoundError
 try:
     await client.get('/lights/unset')
@@ -98,13 +99,13 @@ await client.set('/lights/brightness', 0.8, ttl=60)
 # Absolute TTL: expires 60s after the first set(), ignoring later updates
 await client.set('/lights/brightness', 0.8, ttl=60, absolute=True)
 
-# Explicit no-expiry (default behavior)
+# Never expire, whatever the router's default
 await client.set('/lights/brightness', 0.8, ttl=0)
 ```
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `ttl` | `int` | `0` | Time-to-live in seconds. `0` means never expire. |
+| `ttl` | `int` | `None` | Time-to-live in seconds. `0` means never expire; without it the router's default applies. |
 | `absolute` | `bool` | `False` | When `True`, TTL counts from the first set and is not reset by subsequent writes. |
 
 ## Subscriptions
@@ -225,7 +226,7 @@ await client.timeline('/lights/brightness', [
 
 @client.on('/lights/brightness')
 def on_timeline(value, address):
-    timeline = timeline_from(value)  # {'keyframes', 'loop', 'start_time'?} or None
+    timeline = timeline_from(value)  # {'keyframes', 'loop', 'start_time'?, 'duration'?} or None
 ```
 
 ## Bundles
@@ -324,7 +325,7 @@ client = Clasp('ws://localhost:7330', token='cpsk_a1b2c3d4e5f6...')
 await client.connect()
 ```
 
-The router validates the token during the HELLO handshake. If the token is invalid or lacks required scopes, `connect()` raises an exception. See [Auth](../auth/README.md) for token generation and scope configuration.
+The router validates the token during the HELLO handshake. If it refuses the token, `connect()` raises `TokenRefusedError`. A token that is accepted but lacks a scope gets an ERROR for each refused operation, which goes to `on_error`. See [Auth](../auth/README.md) for token generation and scope configuration.
 
 ## Value Types
 
@@ -371,7 +372,7 @@ The Python client manages reconnection automatically when `reconnect=True` (the 
 
 ### Auto-Reconnect Behavior
 
-When the WebSocket drops, the client tries to connect again. Before each attempt it waits `reconnect_interval` (default 5.0 s) times 1.5 to the power of the attempts made so far, at most 30 s. It gives up after `max_reconnect_attempts` failures in a row (default 10, 0 for no limit) and reports `Max reconnect attempts (10) reached` to `on_error`. On a successful reconnect, all subscriptions are re-established (resumable ones with their cursor), the router sends a fresh SNAPSHOT, and `on_connect` callbacks run again.
+When the WebSocket drops, the client tries to connect again. Before each attempt it waits `reconnect_interval` (default 5.0 s) times 1.5 to the power of the attempts made so far, at most 30 s. It gives up after `max_reconnect_attempts` failures in a row (default 10, 0 for no limit) and reports `Max reconnect attempts (10) reached` to `on_error`. On a successful reconnect, all subscriptions are re-established (resumable ones with their cursor), the router sends a fresh SNAPSHOT, whose values reach the callbacks once again, and `on_connect` callbacks run again.
 
 If the router refuses the token (ERROR 300, or 302 when it has expired), the client stops at once: `connect()` raises `TokenRefusedError` (a `ClaspError` with the `code`), and during a reconnect the same error goes to `on_error`. Get a new token and connect again. A 5.0 router also closes a session when its token expires or is revoked, so a long-lived client ends up here when its token runs out.
 

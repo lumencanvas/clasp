@@ -6,14 +6,14 @@ Which crate do you need? See the [table in the Rust SDK guide](https://docs.clas
 
 ## Features
 
-- **Message Routing** - Route messages between connected clients
-- **Pattern Matching** - Wildcard subscriptions with `*` and `**`
-- **State Management** - Parameter state with revision tracking
-- **Session Management** - Track client connections and subscriptions
-- **Multiple Transports** - WebSocket, QUIC, TCP
-- **Protocol Adapters** - Accept MQTT and OSC clients directly (optional features)
-- **Rate Limiting** - Configurable per-client message rate limits
-- **Gesture Coalescing** - Reduce bandwidth for high-frequency gesture streams
+- **Message Routing**: Route messages between connected clients
+- **Pattern Matching**: Wildcard subscriptions with `*` and `**`
+- **State Management**: Parameter state with revision tracking
+- **Session Management**: Track client connections and subscriptions
+- **Multiple Transports**: WebSocket (also over TLS), QUIC, TCP
+- **Protocol Adapters**: Accept MQTT and OSC clients directly (optional features)
+- **Rate Limiting**: Configurable per-client message rate limits
+- **Gesture Coalescing**: Reduce bandwidth for high-frequency gesture streams
 
 ## Installation
 
@@ -25,7 +25,7 @@ clasp-router = "5.0"
 clasp-router = { version = "5.0", features = ["mqtt-server", "osc-server"] }
 ```
 
-To run a server rather than embed one, use [`clasp-relay`](https://docs.clasp.to/sdk/relay-server).
+To run a server rather than embed one, use [`clasp-relay`](https://docs.clasp.to/deployment/relay).
 
 Requires Rust 1.89 or newer.
 
@@ -34,8 +34,9 @@ Requires Rust 1.89 or newer.
 | Feature | Description |
 |---------|-------------|
 | `websocket` | WebSocket transport (default) |
+| `websocket-tls` | WebSocket over TLS (`wss://`) served by the router (`serve_websocket_tls`) |
 | `quic` | QUIC transport with built-in TLS |
-| `tcp` | Raw TCP transport |
+| `tcp` | Turns on nothing in this crate; serve TCP with `serve_on` and `clasp_transport::TcpServer` |
 | `mqtt-server` | Accept MQTT clients directly |
 | `mqtts` | MQTT over TLS (includes `mqtt-server`) |
 | `osc-server` | Accept OSC clients via UDP |
@@ -47,6 +48,7 @@ Requires Rust 1.89 or newer.
 | `defra-state` | Durable parameter state in DefraDB |
 | `wasm` | Client-only WASM build |
 | `full` | `websocket`, `quic`, `tcp`, `mqtt-server` and `osc-server`; not the other features |
+| `egress-oracle` | Checks every frame sent against the session's scopes and aborts on a violation; for test runs only |
 
 ## Basic Usage
 
@@ -161,6 +163,7 @@ let osc_config = OscServerConfig {
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `name` | String | "Clasp Router" | Server name shown to clients |
+| `features` | Vec<String> | the five signal types | Features listed in WELCOME |
 | `max_sessions` | usize | 100 | Maximum concurrent connections |
 | `session_timeout` | u64 | 300 | Idle time in seconds before the router checks a session is alive (0 = never). See [Idle sessions](#idle-sessions) |
 | `security_mode` | SecurityMode | Open | Authentication mode |
@@ -238,7 +241,7 @@ let config = RouterConfig {
 };
 ```
 
-When a client exceeds the rate limit, each excess message is dropped and answered with ERROR 429, and a warning is logged. The connection stays open.
+Each session gets a token bucket of `max_messages_per_second` with a burst of `rate_limit_burst`; a BUNDLE costs one token per message in it. When a client exceeds the rate limit, each excess message is dropped, and the first one dropped after an admitted message is answered with ERROR 429, so a flood gets one error. The connection stays open.
 
 ### Buffer Overflow Notifications
 
@@ -290,7 +293,7 @@ Federation operations handled by the router:
 | `RevisionVector` | Peer exchanges revision vectors for delta sync |
 | `SyncComplete` | Marks sync as complete |
 
-**Security:** In authenticated mode, federation peers must have scopes covering their declared namespaces. `RequestSync` and `RevisionVector` are validated against declared namespaces (peers cannot request data outside their declared scope). Resource limits prevent exhaustion: max 1,000 patterns per peer, max 10,000 entries per revision vector.
+**Security:** In authenticated mode, a federation peer needs a `federation:` scope (or `admin`) and a read scope for each namespace it declares. `RequestSync` and `RevisionVector` are validated against declared namespaces (peers cannot request data outside their declared scope). Resource limits prevent exhaustion: max 1,000 patterns per peer, max 10,000 entries per revision vector.
 
 Non-federation sessions that attempt `FederationSync` receive a 403 error.
 

@@ -79,7 +79,7 @@ bridge.set_channel(1, 255);
 | `interface_type` | `virtual` | See the table above. The Bridge app gives new connections `enttec-pro`. |
 | `universe` | `0` | The universe number in the addresses. |
 | `namespace` | `/dmx` | Address prefix. |
-| `refresh_rate` | `44` (app: `40`) | Frames per second. 1 to 44 for a USB interface (a full DMX frame takes about 23 ms on the wire, so 44 is the most the line carries); any rate from 0.01 for `virtual`. A rate outside these, or not a number, fails the start with an error. |
+| `refresh_rate` | `44` (`clasp bridge` and the app: `40`) | Frames per second. 1 to 44 for a USB interface (a full DMX frame takes about 23 ms on the wire, so 44 is the most the line carries); any rate from 0.01 for `virtual`. A rate outside these, or not a number, fails the start with an error. |
 
 ## Troubleshooting
 

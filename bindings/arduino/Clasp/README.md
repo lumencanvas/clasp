@@ -14,7 +14,7 @@ It serves one transport at a time, and the library sends no token, so leave the 
 
 - Set params, emit events, send streams
 - Subscriptions with wildcards (`*`, `**`), kept across reconnects. A subscription first gets the current values, so subscribe to read state: there is no `get`
-- Zero heap allocation -- fixed buffers only
+- Zero heap allocation: fixed buffers only
 - Works with any Arduino `Client` (WiFi, Ethernet, etc.)
 - Optional mDNS discovery
 

@@ -17,9 +17,9 @@ npm install @clasp-to/relay
 The package starts the `clasp-relay` program, which it finds in one of these:
 
 - A platform package (`@clasp-to/relay-darwin-arm64`, `-darwin-x64`, `-linux-x64`, `-linux-arm64`). These are not published yet: until they are, use one of the other ways.
-- A binary you built: `cargo build --release` in [`deploy/relay`](https://github.com/lumencanvas/clasp/tree/main/deploy/relay). Put it on your PATH or set `CLASP_RELAY_BIN` to its path.
+- A binary you built: `cargo build --release` in [`deploy/relay`](https://github.com/lumencanvas/clasp/tree/main/deploy/relay). Put it on your PATH or set `CLASP_RELAY_BIN` to its path. That build has WebSocket and rendezvous only; add `--features full` for MQTT, OSC, QUIC, the journal, rules and the rest.
 
-Until 5.0 is out, build from source, or run the relay with Docker without this package: `docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay`.
+You can also run the relay with Docker, without this package: `docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay:5.0.0`.
 
 Needs Node.js 22 or later.
 
@@ -73,13 +73,13 @@ const relay = await createRelay(r => r
 )
 ```
 
-With `.tls()` the relay serves `wss://`, and `relay.url` says so. The certificate must be valid for `localhost` if you connect to that URL. Pass `{ websocket: false }` as the third argument when a proxy in front does TLS and only MQTT or QUIC use the certificate.
+With `.tls()` the relay serves `wss://`, and `relay.url` says so. The certificate must be valid for `localhost` if you connect to that URL. Pass `{ websocket: false }` as the third argument when a proxy in front does TLS and only MQTT (`.mqtt(port, { tls: true })`) or QUIC use the certificate.
 
 ### Auth
 
 A relay with an auth port issues tokens, and needs to know what they may do. Give it an `appConfig` with `scopes`, or turn off guests and registration with `.noGuest().noRegister()` (`noGuest: true, noRegister: true`). Otherwise every guest and registered token grants `read:/**` and `write:/**`, as in 4.5, and the relay logs a warning.
 
-The relay also refuses options that would do nothing or are unsafe, for example `.mqtt(1883)` with auth but no certificate (pass `{ allowPlaintext: true }` to accept it), or a feature the binary was built without.
+The relay starts with options that are unsafe or do nothing, and logs a warning for each: `.mqtt(1883)` with auth serves MQTT in the clear (pass `{ tls: true }` with `.tls()` to serve it over TLS, or `{ allowPlaintext: true }` to accept it), `.osc()` with auth takes no tokens (`{ allowUnauthenticated: true }` accepts it), and a flag for a feature the binary was built without is ignored. It refuses to start for `{ tls: true }` without a certificate and for `.adminPort()` without `.authPort()`.
 
 ### Free Ports
 

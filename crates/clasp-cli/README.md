@@ -149,13 +149,14 @@ cannot be delegated. A token with `--audience` is a grant: a relay refuses it,
 and only the holder of the audience key can delegate from it. Delegated tokens
 made by clasp 4.5 or earlier are rejected; issue a grant and delegate again.
 
-**Scope format:** `action:pattern` where action is `admin`, `write` or `read`,
-and pattern is a CLASP address with optional wildcards. A write scope can be
+**Scope format:** `action:pattern` where action is `admin`, `write`, `read` or
+`federation` (for a federation peer's namespaces), and pattern is a CLASP
+address with optional wildcards. A write scope can be
 limited to signal types: `write[param]:/mixer/**`, `write[event|stream]:/input/**`.
 
 **Delegation rules:** A child scope must be covered by a parent scope. `admin`
-covers any action; `write` covers only `write` (a relay lets write GET but not
-SUBSCRIBE, so `write` cannot delegate `read`); `read` covers only `read`. The
+covers any action; `write` covers only `write` (a relay allows neither GET nor
+SUBSCRIBE with `write`, so `write` cannot delegate `read`); `read` covers only `read`. The
 subject set on the root token stays the same through the chain, and a child
 cannot outlive its parent. A token without a subject is refused on any path an
 app config write rule covers, so issue tokens with `--subject` when the relay

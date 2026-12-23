@@ -6,11 +6,11 @@ Which crate do you need? See the [table in the Rust SDK guide](https://docs.clas
 
 ## Features
 
-- **mDNS/DNS-SD** - Zero-configuration discovery on local networks
-- **UDP Broadcast** - Fallback discovery when mDNS is unavailable
-- **Rendezvous Server** - WAN discovery via HTTP REST API
-- **Cascade Discovery** - Automatically try mDNS → broadcast → rendezvous
-- **Auto-Keepalive** - Automatic registration refresh with rendezvous server
+- **mDNS/DNS-SD**: zero-configuration discovery on local networks
+- **UDP Broadcast**: fallback discovery when mDNS is unavailable
+- **Rendezvous Server**: WAN discovery via an HTTP API
+- **Cascade Discovery**: `discover_all` combines mDNS, broadcast and rendezvous results
+- **Auto-Keepalive**: automatic registration refresh with rendezvous server
 
 ## Feature Flags
 
@@ -65,8 +65,8 @@ use clasp_discovery::{Discovery, DiscoveryConfig, DeviceRegistration};
 use std::time::Duration;
 
 let config = DiscoveryConfig {
-    // Use the public CLASP relay (includes rendezvous)
-    rendezvous_url: Some("https://relay.clasp.to".into()),
+    // A relay started with --rendezvous-port, or a standalone server
+    rendezvous_url: Some("http://rendezvous.example.com:7340".into()),
     rendezvous_refresh_interval: Duration::from_secs(120),
     rendezvous_tag: Some("studio".into()),
     ..Default::default()
@@ -88,6 +88,8 @@ let devices = discovery.discover_all().await?;
 // Or discover WAN devices only
 let wan_devices = discovery.discover_wan().await?;
 ```
+
+`Discovery` sends no token, so it works only with a rendezvous server on a relay without auth. With auth, registering and discovering need a token: use `RendezvousClient::new(url).with_token(token)`. Only the client that registered a device can refresh or unregister it, because it keeps the secret the server returned.
 
 ## Rendezvous Server
 

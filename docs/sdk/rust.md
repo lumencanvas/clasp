@@ -13,7 +13,7 @@ The `clasp-client` crate provides an async CLASP client built on tokio. It suppo
 | You want to | Use |
 |---|---|
 | Connect an app to a router (most apps) | `clasp-client`, and `clasp-core` for `Value`, `Ttl` and the message types |
-| Run a server | [`clasp-relay`](relay-server.md), a program, not a library |
+| Run a server | [`clasp-relay`](../deployment/relay.md), a program, not a library |
 | Embed a router in your own program | `clasp-router` |
 | Run on a microcontroller | [`clasp-embedded`](embedded.md) |
 | Connect OSC, MIDI, MQTT, DMX and others | the `clasp bridge` command from `clasp-cli`, or `clasp-bridge` as a library |
@@ -80,6 +80,7 @@ let client = Clasp::connect_to("ws://localhost:7330").await?;
 | `.reconnect(bool)` | Allow auto-reconnect (default `true`). It takes effect only once `start_reconnect_loop()` runs; see [Reconnection](#reconnection-and-connection-lifecycle) |
 | `.reconnect_interval(ms)` | Delay between reconnect attempts (milliseconds) |
 | `.features(vec)` | Signal types the client handles: `param`, `event`, `stream`, `gesture`, `timeline`. Other names are ignored |
+| `.p2p_config(config)` | Turn on P2P with a `clasp_core::P2PConfig` (feature `p2p`); see [P2P](#p2p) |
 | `.connect()` | Connect and return `Result<Clasp>` |
 
 ## Setting and Getting State
@@ -102,7 +103,7 @@ println!("Brightness: {:?}", brightness);
 // once; an older one does not answer, and this fails with Timeout after 5 s.
 let maybe = client.get_optional("/lights/unset").await?;
 
-// Read from local cache (no network call)
+// Read from local cache (no network call; current only while a subscription matches the address)
 if let Some(cached) = client.cached("/lights/brightness") {
     println!("Cached: {:?}", cached);
 }
@@ -118,18 +119,18 @@ use clasp_core::{Ttl, Value};
 // Sliding TTL: resets countdown on every new set to the same address
 client.set_with_ttl("/lights/brightness", Value::Float(0.8), Ttl::Sliding(60)).await?;
 
-// Absolute TTL: expires 300s after the first set, ignoring later updates
+// Absolute TTL: expires 300s after the last set
 client.set_with_ttl("/lights/brightness", Value::Float(0.8), Ttl::Absolute(300)).await?;
 
-// Explicit no-expiry (equivalent to set())
+// Never expires, even on a router with a default TTL (set() uses that default)
 client.set_with_ttl("/lights/brightness", Value::Float(0.8), Ttl::Never).await?;
 ```
 
 | Variant | Description |
 |---|---|
-| `Ttl::Sliding(secs)` | Expires after `secs` seconds of inactivity; resets on each write |
-| `Ttl::Absolute(secs)` | Expires `secs` seconds after the first write, regardless of updates |
-| `Ttl::Never` | Never expires (default behavior, same as `set()`) |
+| `Ttl::Sliding(secs)` | Expires after `secs` seconds without a write |
+| `Ttl::Absolute(secs)` | Expires `secs` seconds after the last write |
+| `Ttl::Never` | Never expires. A plain `set()` gets the router's default TTL (`--param-ttl` on the relay, 1 hour by default) |
 
 ## Subscriptions
 
@@ -277,7 +278,7 @@ client
 
 ## Bundles
 
-Group multiple operations into a single message. Bundles are delivered atomically.
+Group multiple operations into a single message. The router checks every entry before it applies any, and refuses the whole bundle if one may not be written; see [Bundles](../core/bundles.md).
 
 ```rust
 use clasp_core::{Message, SetMessage};
@@ -341,7 +342,7 @@ let client = ClaspBuilder::new("ws://localhost:7330")
     .await?;
 ```
 
-The router validates the token during the HELLO handshake. If the token is invalid or lacks required scopes, `connect()` returns an `Err`. See [Auth](../auth/README.md) for token generation and scope configuration.
+The router validates the token during the HELLO handshake. If it refuses the token (unknown, revoked or expired), `connect()` returns `ClientError::TokenRefused`. A token that lacks the scope for an operation still connects; the router answers that operation with an ERROR. See [Auth](../auth/README.md) for token generation and scope configuration.
 
 ## Feature Flags
 
@@ -358,10 +359,16 @@ clasp-client = { version = "5.0", features = ["p2p"] }
 
 ### P2P
 
-When the `p2p` feature is enabled, the client can connect to another client directly:
+When the `p2p` feature is enabled and the client is built with `.p2p_config(...)`, it can connect to another client directly. Without `p2p_config`, `connect_to_peer` and `send_p2p` return an error.
 
 ```rust
-use clasp_client::{P2PEvent, SendResult};
+use clasp_client::{ClaspBuilder, P2PEvent, SendResult};
+use clasp_core::P2PConfig;
+
+let client = ClaspBuilder::new("ws://localhost:7330")
+    .p2p_config(P2PConfig::default())
+    .connect()
+    .await?;
 
 client.on_p2p_event(|event| {
     if let P2PEvent::Data { peer_session_id, data, .. } = event {
@@ -445,7 +452,7 @@ client.start_reconnect_loop();
 
 The loop waits `reconnect_interval` times 1.5 to the power of the attempt number, capped at 30 seconds, and gives up after 10 failed attempts in a row. It stops at once if the router refuses the token (ERROR 300, or 302 when it has expired), since the same token cannot succeed; `client.last_error()` then holds that error. A 5.0 router also closes a session when its token expires or is revoked, so a long-lived client ends up here when its token runs out: connect again with a new token. `start_reconnect_loop()` does nothing if the builder was given `.reconnect(false)`.
 
-On successful reconnect, all subscriptions are re-established (resumable ones with their cursor) and the router sends a fresh SNAPSHOT. Call `client.close()` to disconnect without triggering auto-reconnect.
+On successful reconnect, all subscriptions are re-established (resumable ones with their cursor) and the router sends a fresh SNAPSHOT, so each callback gets the current values once again. Call `client.close()` to disconnect without triggering auto-reconnect.
 
 ## Examples
 

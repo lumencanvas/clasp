@@ -37,7 +37,7 @@ assert!(matches!(decoded, Message::Set(set) if set.value == Value::Float(0.75)))
 
 ## Binary Encoding
 
-CLASP binary encoding is 55% smaller and 4-7x faster than JSON/MessagePack:
+CLASP binary encoding is 55% smaller and 4 to 5 times faster than JSON/MessagePack:
 
 | Metric | JSON | CLASP Binary |
 |--------|------|--------------|
@@ -53,7 +53,7 @@ CLASP uses hierarchical addresses with wildcard support:
 |---------|---------|
 | `/lights/front` | Exact match |
 | `/lights/*` | Single segment wildcard |
-| `/lights/**` | Multi-segment wildcard |
+| `/lights/**` | Multi-segment wildcard: one or more segments, so not `/lights` itself |
 | `/lights/zone5*` | Embedded wildcard |
 
 ## License

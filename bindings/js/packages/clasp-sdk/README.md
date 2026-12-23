@@ -57,7 +57,7 @@ A write the relay refuses does not reject: see `getLastError()`.
 
 ### `get()` vs `cached()`
 
-- `get(address)` fetches the current value from the server (returns a Promise)
+- `get(address)` returns the current value (a Promise): from the cache while a subscription keeps it current, otherwise from the server
 - `cached(address)` returns the last value received via subscription (synchronous, may be `undefined`)
 
 ## Subscribe Options
@@ -174,7 +174,7 @@ const dmx = c.bridge('dmx', { serial: '/dev/ttyUSB0', universe: 1, extra: { inte
 const artnet = c.bridge('artnet', { universe: 3, output: '10.0.0.50:6454' })
 ```
 
-The commands run [`clasp bridge`](https://docs.clasp.to/reference/clasp-cli#clasp-bridge) from the `clasp-cli` crate (`cargo install clasp-cli`, version 5.0 or later). For Docker, use an image that contains it and pass it as `image`. `namespace`, `reconnect` and `subnet` are not supported by `clasp bridge` and are ignored.
+The commands run [`clasp bridge`](https://docs.clasp.to/reference/clasp-cli#clasp-bridge) from the `clasp-cli` crate (`cargo install clasp-cli`, version 5.0 or later). For Docker, use an image that contains it and pass it as `image`. The `namespace`, `reconnect` and `subnet` options are ignored; pass `namespace` (any bridge) or `subnet` (Art-Net) in `extra` instead.
 
 ## Rules
 
@@ -199,26 +199,24 @@ const heartbeat = c.rule('heartbeat', {
   then: { emit: ['/system/heartbeat', { alive: true }] },
 })
 
-// Session lifecycle triggers
-const welcome = c.rule('welcome', {
-  onSessionJoin: '/room/**',
-  then: { emit: ['/room/welcome', { msg: 'Hello!' }] },
-})
-
-writeFileSync('rules.json', JSON.stringify({ rules: [highTemp, heartbeat, welcome] }))
+writeFileSync('rules.json', JSON.stringify({ rules: [highTemp, heartbeat] }))
 ```
+
+`onSessionJoin` and `onSessionLeave` build triggers the relay does not read: it refuses to start with a rules file that has one.
 
 ### Condition Operators
 
-- `{ '/path': value }` - equality check
-- `{ '/path': { gt: 10 } }` - greater than
-- `{ '/path': { lt: 5 } }` - less than
-- `{ '/path': { gte: 0, lte: 100 } }` - range (use separate entries)
-- `{ '/path': { ne: 'off' } }` - not equal
+- `{ '/path': value }`: equality check
+- `{ '/path': { gt: 10 } }`: greater than
+- `{ '/path': { lt: 5 } }`: less than
+- `{ '/path': { gte: 0 } }`, `{ '/path': { lte: 100 } }`: at least, at most
+- `{ '/path': { ne: 'off' } }`: not equal
+
+Each address takes one operator: in `{ gte: 0, lte: 100 }` only `gte` is checked.
 
 ### Transform Types
 
-`identity`, `scale`, `clamp`, `threshold`, `invert`, `map`, `round`, `abs`
+`identity`, `scale`, `clamp`, `threshold` (`true` above its `value`, else `false`), `invert`. The builder also takes `map`, `round` and `abs`, which the relay refuses.
 
 ```typescript
 c.rule('convert', {
@@ -235,11 +233,17 @@ c.rule('convert', {
 ```typescript
 import { discover, discoverLocal, watch } from '@clasp-to/sdk'
 
+// Without a rendezvous server, the same as discoverLocal()
 const routers = await discover()
 // [{ name: 'Local Router', url: 'ws://localhost:7330' }]
 
-// Probe localhost ports 7330-7339
+// Relays on this machine with an auth server: WebSocket ports 7330-7339,
+// found by asking the auth port 20 above each for a guest token
 const local = await discoverLocal({ timeout: 2000 })
+
+// The devices registered with a relay's rendezvous server (--rendezvous-port).
+// A relay with auth needs a token.
+const stage = await discover({ rendezvousUrl: 'http://relay.example.com:7340', tag: 'stage', token })
 
 // Watch for routers appearing/disappearing
 const stop = watch((event) => {
@@ -266,10 +270,12 @@ const relay = new RelayBuilder()
   .corsOrigin('https://app.example.com')
   .tls('./cert.pem', './key.pem')
   .persist('./state.json', { interval: 30 })
-  .mqtt(8883)
+  .mqtt(8883, { tls: true })  // MQTT over TLS with the certificate above
   .logLevel('info')
 
-relay.toCommand()         // CLI command string
+relay.toCommand()         // CLI command string, with RUST_LOG for the log level
+relay.toArgs()            // the relay's arguments as an array ({ inlinePaths: true } to name inline configs)
+relay.toEnvVars()         // { RUST_LOG: 'info' }: the environment the relay needs
 relay.toDockerCompose()   // Docker Compose YAML
 relay.toKubernetes()      // K8s Deployment + Service YAML
 relay.toSystemd()         // systemd unit file
@@ -282,22 +288,29 @@ relay.toRulesJSON()       // rules JSON string
 | Method | Description |
 |--------|------------|
 | `port(n)` | WebSocket port (validates 0-65535) |
-| `authPort(n)` | Auth HTTP port. Needs `appConfig` with scopes, or `noGuest()` and `noRegister()` |
+| `authPort(n)` | Auth HTTP port. Give it `appConfig` with scopes, or `noGuest()` and `noRegister()`: without either, every guest and login gets `read:/**` and `write:/**`, and the relay warns |
 | `host(s)` | Bind address |
 | `name(s)` | Relay name |
 | `corsOrigin(s)` | CORS origins (string or array) |
 | `verbose()` | Enable verbose logging |
 | `logLevel(l)` | Set log level (error/warn/info/debug/trace) |
 | `persist(path, opts?)` | Enable persistence |
-| `journal(path, opts?)` | Enable journaling |
+| `journal(path)` | Enable journaling to a SQLite file, or `'memory'` |
 | `tls(cert, key, opts?)` | Serve `wss://`. `{ websocket: false }` keeps the WebSocket port plain, behind a TLS proxy |
 | `adminPort(n)` | Admin API on 127.0.0.1 (registry, journal, revocation) |
 | `noGuest()`, `noRegister()` | Turn off guest tokens, registration |
-| `mqtt(port, opts?)` | Enable MQTT. With auth and no certificate it needs `{ allowPlaintext: true }` |
-| `osc(port, opts?)` | Enable OSC. With auth it needs `{ allowUnauthenticated: true }` |
+| `mqtt(port, opts?)` | Enable MQTT. `{ tls: true }` serves it over TLS with the `tls()` certificate; plaintext with auth logs a warning unless `{ allowPlaintext: true }` |
+| `osc(port, opts?)` | Enable OSC. With auth it logs a warning unless `{ allowUnauthenticated: true }` |
 | `quic(port, cert, key)` | Enable QUIC |
 | `federation(opts)` | Configure federation |
-| `rendezvous(opts?)` | Enable discovery |
+| `rendezvous(opts?)` | Enable discovery (`--rendezvous-port`, 7340 unless `port` is given) |
+| `healthPort(n)`, `healthHost(s)` | `/healthz` and `/readyz` (relay default host 127.0.0.1) |
+| `adminTokenPath(path)` | Admin token file |
+| `tokenTtl(s)`, `maxSessions(n)`, `sessionTimeout(s)` | Token lifetime, client limit, idle timeout |
+| `paramTtl(s)`, `signalTtl(s)`, `noTtl()` | Expiry of params and signal definitions |
+| `capabilityTokens({ trustAnchors, maxDepth? })` | Accept capability tokens |
+| `entityRegistry(path)` | Entity registry database |
+| `drainTimeout(s)` | Graceful shutdown timeout |
 | `appConfig(config)` | Set app config |
 | `rules(rules)` | Set rules |
 | `merge(other)` | Merge another builder |
@@ -342,66 +355,68 @@ Connect to a router. Returns `Promise<EasyClient>`.
 Options: `name`, `token`, `encrypted` (refuse to send plaintext), `reconnect`, `authUrl`
 
 ### `EasyClient`
-- `set(address, value)` - persistent param (async)
-- `get(address)` - server fetch (async)
-- `on(pattern, callback, options?)` - subscribe
-- `subscribe(pattern, callback, options?)` - alias for on()
-- `inner` - the underlying `@clasp-to/core` client, for APIs EasyClient does not wrap, such as `subscribeResumable()` ([Event Replay](https://docs.clasp.to/core/replay))
-- `emit(address, payload?)` - one-shot event (async)
-- `stream(address, value)` - high-rate data
-- `gesture(address, id, phase, payload?)` - touch/pen input
-- `timeline(address, keyframes, options?)` - animation
-- `bundle(messages, options?)` - atomic batch
-- `register({ username, password, userId?, guestSecret? })` - create an account
-- `login({ username, password })` - log in
-- `guest({ name?, userId?, guestSecret? })` - guest token
-- `room(basePath, options?)` - encrypted room
-- `destroyRoom(basePath)` - destroy a specific room
-- `bridge(protocol, options?)` - bridge command
-- `rule(id, definition)` - build rule JSON for `--rules`
-- `getLastError()`, `clearError()` - the last error the relay sent
-- `close()` - disconnect
+- `set(address, value)`: persistent param (async)
+- `get(address)`: current value, from the server unless a subscription keeps the cache current (async)
+- `on(pattern, callback, options?)`: subscribe
+- `subscribe(pattern, callback, options?)`: alias for on()
+- `inner`: the underlying `@clasp-to/core` client, for APIs EasyClient does not wrap, such as `subscribeResumable()` ([Event Replay](https://docs.clasp.to/core/replay))
+- `emit(address, payload?)`: one-shot event (async)
+- `stream(address, value)`: high-rate data
+- `gesture(address, id, phase, payload?)`: touch/pen input
+- `timeline(address, keyframes, options?)`: animation
+- `bundle(messages, options?)`: atomic batch
+- `register({ username, password, userId?, guestSecret? })`: create an account
+- `login({ username, password })`: log in
+- `guest({ name?, userId?, guestSecret? })`: guest token
+- `room(basePath, options?)`: encrypted room
+- `destroyRoom(basePath)`: destroy a specific room
+- `bridge(protocol, options?)`: bridge command
+- `rule(id, definition)`: build rule JSON for `--rules`
+- `getLastError()`, `clearError()`: the last error the relay sent
+- `close()`: disconnect
 
 ### `Device`
-- `id` - the user id
+- `id`: the user id
 - `token`, `name`
-- `scopes` - granted scopes, `undefined` when the relay does not say
-- `guestSecret` - for a new guest, proves the id is yours
-- `connect()` - connect with this token
-- `logout()` - end the token
+- `scopes`: granted scopes, `undefined` when the relay does not say
+- `guestSecret`: for a new guest, proves the id is yours
+- `connect()`: connect with this token
+- `logout()`: end the token
 
 ### `Room`
-- `set(address, value)` - encrypted set (async)
-- `emit(address, payload?)` - encrypted emit (async)
-- `on(pattern, callback)` - subscribe, decrypted
-- `rotateKey()` - manual key rotation
-- `removePeer(id)` - remove peer
-- `destroyed` - whether it was destroyed; `c.room()` then joins again
-- `destroy()` - cleanup
+- `set(address, value)`: encrypted set (async)
+- `emit(address, payload?)`: encrypted emit (async)
+- `on(pattern, callback)`: subscribe, decrypted
+- `rotateKey()`: manual key rotation
+- `removePeer(id)`: remove peer
+- `destroyed`: whether it was destroyed; `c.room()` then joins again
+- `destroy()`: cleanup
 
 ### `BridgeCommand`
-- `command` - CLI string
-- `toDockerCompose()` - Docker YAML
-- `toEnv()` - env vars
+- `command`: CLI string
+- `toDockerCompose()`: Docker YAML
+- `toEnv()`: env vars
 
 ### `RelayBuilder`
 - All builder methods (see table above)
-- `toCommand()` - CLI string
-- `toDockerCompose(options?)` - Docker YAML
-- `toEnv()` - settings as `CLASP_*` lines for your own scripts; the relay does not read them
-- `toKubernetes(options?)` - K8s YAML
-- `toSystemd(options?)` - systemd unit
-- `toAppConfigJSON()` - app config
-- `toRulesJSON()` - rules config
+- `toCommand()`: CLI string
+- `toArgs()`: arguments as an array
+- `toEnvVars()`: `RUST_LOG` for the log level
+- `toDockerCompose(options?)`: Docker YAML
+- `toEnv()`: settings as `CLASP_*` lines for your own scripts; the relay does not read them
+- `toKubernetes(options?)`: K8s YAML
+- `toSystemd(options?)`: systemd unit
+- `toAppConfigJSON()`: app config
+- `toRulesJSON()`: rules config
 
 ### `RegistryClient`, `JournalClient`
 Clients for the relay's admin API (`--admin-port`, with an admin token), on relays built with the registry and journal features. `create({ name, publicKey, type?, ... })` registers an entity by its Ed25519 public key.
 
 ### `discover(options?)`
-Find routers on the network.
+Find routers: with `rendezvousUrl` (and `tag`, `token`), the devices a rendezvous server knows; without it, as `discoverLocal()`.
 
 ### `discoverLocal(options?)`
-Probe localhost ports 7330-7339.
+Find relays with an auth server on this machine, WebSocket ports 7330 to 7339.
 
 ### `watch(callback, options)`
 Watch for routers appearing/disappearing.

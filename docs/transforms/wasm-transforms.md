@@ -41,10 +41,11 @@ Each module can optionally implement an `inverse()` function for bidirectional t
 ### In the Bridge UI
 
 1. Create or edit a signal route
-2. Set the transform type to "WASM"
-3. Upload a `.wasm` file
+2. Set the transform type to "WASM (LensVM module)"
+3. Enter a module name and a module ID
 4. Configure parameters (JSON) for the module
-5. Use the preview to verify the transform works
+
+The Bridge app stores these with the route but does not run the module yet: the route passes the value through unchanged, and the preview shows only `out = name(in)`.
 
 ### In Rust (Server-Side)
 
@@ -67,7 +68,7 @@ let transform = Transform::Wasm {
 };
 ```
 
-Run a module with `clasp-lens`:
+Run a module with `clasp-lens` (`clasp-lens = "5.0"` in your dependencies):
 
 ```rust
 use clasp_lens::LensHost;
@@ -107,7 +108,7 @@ WASM modules must export these functions:
 | `inverse` | `() -> i32` | No | Run inverse transform, return pointer to result |
 | `set_param` | `(i32) -> i32` | No | Receive configuration, return pointer to status |
 
-And import this function from the `"lens"` module:
+It must also export its linear memory as `memory`, which a Rust `cdylib` does by default. And it imports this function from the `"lens"` module:
 
 | Import | Signature | Description |
 |--------|-----------|-------------|
@@ -131,17 +132,17 @@ The host encodes input values as JSON items and writes them into WASM memory via
 
 ## Performance
 
-WASM modules are compiled once and cached. Each transform call instantiates the module (fast, sub-millisecond) and runs the transform function. For high-frequency signal paths (>1000 Hz), the per-call overhead is typically under 100 microseconds.
+A `LensHost` compiles the module once, when it is created. Each transform call then creates a new instance, writes the parameters and the input into its memory, and runs the transform function. Measure that cost at your signal rate before you put a lens on a fast path; the relay runs each lens for one write at a time.
 
-Built-in transforms are still faster for simple operations (scale, clamp, etc.) since they avoid the WASM boundary overhead. Use WASM transforms for operations that are too complex for the expression engine or need external library code.
+Built-in transforms are faster for simple operations (scale, clamp, etc.) since they avoid the WASM boundary overhead. Use WASM transforms for operations that are too complex for the expression engine or need external library code.
 
 ## Feature Flag
 
-WASM transform support is behind the `lens` Cargo feature flag. It is not included in the default feature set to avoid pulling in the `wasmtime` runtime (~50MB) for deployments that don't need custom transforms.
+WASM transform support is behind the `lens` Cargo feature flag. It is not included in the default feature set to avoid pulling in the `wasmtime` runtime for deployments that don't need custom transforms.
 
 ```toml
 # Enable WASM transforms
 clasp-bridge = { version = "5.0", features = ["lens"] }
 ```
 
-The bridge app (Electron) uses the browser's built-in WebAssembly API for client-side preview, which has no additional dependencies.
+The Bridge app (Electron) has a browser-side LensVM host on the built-in WebAssembly API (`apps/bridge/src/lib/wasm-transform.ts`), with no additional dependencies, but its routes and preview do not call it yet.

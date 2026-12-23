@@ -45,7 +45,8 @@ You can also add a WebSocket connection in the Bridge app.
 |---|---|
 | JSON with `address` and `value` | A SET of `value` at `address` |
 | JSON with `address` and `data` | A SET of `data` at `address` |
-| JSON without `address` | A SET of the whole object at `/ws/message` |
+| JSON with `address` but neither `value` nor `data` | A SET of the whole object at `address` |
+| JSON without `address` | A SET at `/ws/message` of its `value` or `data`, or of the whole object without them |
 | Text that is not JSON | A SET of the text at `/ws/text` |
 | Binary | A SET of the bytes at `/ws/binary` |
 
