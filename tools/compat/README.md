@@ -20,7 +20,8 @@ missing address, and that a late joiner gets current values but no events.
 addresses and patterns without the leading `/` (a SET then GET, a
 subscription, an event, a slashed subscriber of a bare write, a bare `**`,
 a GET by another client), that callbacks hear current values again after a
-reconnect, and both timeline call shapes.
+reconnect, and both timeline call shapes. `py_legacy.py` checks the same addresses
+for `clasp-to` 4.2.0 and the current Python client.
 
 `sdk-compat.mjs` runs the published `@clasp-to/sdk` 4.5.0 twice: as npm
 installs it today, and with the current `@clasp-to/core` in place of the
@@ -64,3 +65,7 @@ Results on 2026-12-23 (`sdk-compat.mjs`): all eight checks pass with SDK
 4.5.0 and core 4.3.2 against both relays, and with core 4.4.0 against the
 current relay. Not checked: an SDK 4.5.0 `room()` between two fresh
 clients did not decrypt within a few seconds against the 4.5 relay either.
+
+Results on 2026-12-23 (`py_legacy.py`, `clasp-to` 4.2.0): all three pass
+against the current relay; against 4.5 the bare subscription gets nothing
+and only the GET passes.

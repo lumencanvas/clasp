@@ -54,6 +54,8 @@ for relay in old new; do
     node "$HERE/js-compat.mjs" "$JSNOW" "$url" "js-current-$relay" | tail -1
     "$WORK/py42/bin/python" "$HERE/py_compat.py" "$url" "py-4.2.0-$relay" | tail -1
     "$WORK/py-current/bin/python" "$HERE/py_compat.py" "$url" "py-current-$relay" | tail -1
+    "$WORK/py42/bin/python" "$HERE/py_legacy.py" "$url" "py-legacy-4.2.0-$relay" | tail -1
+    "$WORK/py-current/bin/python" "$HERE/py_legacy.py" "$url" "py-legacy-now-$relay" | tail -1
     "$WORK/target-rust-4.5/debug/rs-compat" "$url" "rust-4.5.0-$relay" | tail -1
     "$WORK/target-rust-current/debug/rs-compat" "$url" "rust-current-$relay" | tail -1
     for v in $LEGACY; do
