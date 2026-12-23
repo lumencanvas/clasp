@@ -31,9 +31,10 @@ pub const MAX_DOUBLE_WILDCARDS: usize = 8;
 
 /// Check one address or pattern against the limits. It must also start
 /// with `/` (a router adds a missing one first, see [`add_leading_slashes`]): the subscription trie looks up `a/b` as `/a/b` while the state
-/// store and scopes keep them apart. And it may have no empty segment but
-/// a trailing one, as [`Address::parse`](crate::Address::parse) requires:
-/// the cluster bus cannot carry `/a//b`.
+/// store and scopes keep them apart. An empty segment (`/a//b`) is
+/// accepted, as in 4.5, though [`Address::parse`](crate::Address::parse)
+/// refuses it: the cluster bus cannot carry such an address, so in a
+/// cluster it stays on the pod it was written to. It is deprecated.
 pub fn check_address(address: &str) -> Result<()> {
     if !address.starts_with('/') {
         return Err(Error::InvalidAddress(
@@ -45,12 +46,6 @@ pub fn check_address(address: &str) -> Result<()> {
             "address is {} bytes, the limit is {MAX_ADDRESS_BYTES}",
             address.len()
         )));
-    }
-    // As `Address::parse`: no empty segment, except a trailing one (`/a/`).
-    if address[1..].split('/').rev().skip(1).any(str::is_empty) {
-        return Err(Error::InvalidAddress(
-            "address has an empty segment".to_string(),
-        ));
     }
     let segments = address.trim_start_matches('/').split('/').count();
     if segments > MAX_SEGMENTS {

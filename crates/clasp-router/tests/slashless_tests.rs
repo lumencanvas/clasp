@@ -202,12 +202,18 @@ async fn both_spellings_of_one_session_each_get_the_write() {
     assert_eq!(old.received().await, vec![at("/room/d", 3)]);
 }
 
+/// An empty segment, as an app builds from an empty field, is taken as 4.5
+/// took it, with or without the slash.
 #[tokio::test]
-async fn an_empty_segment_is_still_refused() {
+async fn an_empty_segment_is_taken_as_in_4_5() {
     let router = TestRouter::start().await;
     let mut old = Raw::connect(&router).await;
+    old.subscribe(1, "room/**").await;
+    let _ = old.received().await;
     old.set("room//f", 1).await;
-    let received = old.received().await;
-    assert_eq!(received.len(), 1, "{received:?}");
-    assert_eq!(received[0].1, -1, "an ERROR: {received:?}");
+    old.set("/room//g", 2).await;
+    assert_eq!(
+        old.received().await,
+        vec![at("room//f", 1), at("room//g", 2)]
+    );
 }

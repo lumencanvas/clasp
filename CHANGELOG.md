@@ -42,7 +42,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Breaking
 
-- Addresses and patterns are limited to 1024 bytes, 64 segments and 8 `**`, and may not have an empty segment in the middle (ERROR 200).
+- Addresses and patterns are limited to 1024 bytes, 64 segments and 8 `**` (ERROR 200). An empty segment in the middle (`/a//b`) is still taken, as in 4.5, but is deprecated: a cluster keeps it on one pod.
 - A trailing `**` matches one or more segments everywhere: `/lights/**` no longer matches `/lights`.
 - E2E wire v2 does not interoperate with v1.
 - Rust API: new enum variants (`Message::Logged`, `MessageType::Logged`, `Action::Federation`, `CapError::InvalidScope`, `ValidationResult::Unavailable`); new struct fields; `Session::send` family replaced by the router's `Deliverer`; `StateStoreConfig.max_bytes`; `TokenSigner::issue` takes a `Duration`; `health_router` replaces `start_health_server`; `GestureRegistry::process` takes the session; `Session::take_rate` replaces `check_rate_limit`; `Router::shared_state()` returns the `Arc<RouterState>` alone; `MqttServerAdapter::new` and `OscServerAdapter::new` are crate-private (serve them with `serve_all`); `RelayConfig` converts from `Cli` with `TryFrom`.
@@ -64,6 +64,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 - 4.5 relay command lines. A 5.0 relay given one starts and behaves as 4.5 did, logging a warning for each option it reads so: an app config picked up from `/etc/clasp` or `./config` without `--app-config`; `--auth-port` without an app config (full access for guests and logins); `--token-ttl 0` (now a year); plaintext MQTT and OSC on an authenticated relay; `--persist-interval 0` (now 30 s); `--cert`/`--key` that nothing uses; `--trust-anchor` or `--registry-db` without `--auth-port`; a 4.5 flag for a feature the binary lacks; an `--admin-token` file without a `cpsk_` token; an app config rule with `**` before its last segment; two rules in a `--rules` file with the same id (the later is used). See the upgrade guide, step 3.
 - An address or pattern without its leading `/` (`room/x`, `room/**`), as 4.x apps sent. A router adds the `/` and sends that client its own spelling back, so such apps keep working, and subscriptions without the slash now work too (4.x refused them).
+- An address with an empty segment in the middle (`/a//b`). It works on one relay as in 4.5; a cluster keeps it on the pod it was written to.
 
 ### Added
 

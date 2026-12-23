@@ -182,7 +182,7 @@ These apply to every client: JS, Python, Rust, embedded.
 
 - An address or pattern should start with `/`. One sent without it still works: a 5.0 router adds the `/` (`a/b` is stored and matched as `/a/b`) and sends your client back the spelling it used, so a 4.x app that writes `room/x` and subscribes to `room/**` keeps working, and now works with apps that write `/room/x` too. On 4.x such a SUBSCRIBE was refused with ERROR 202 and a delivered address lost its first character. Leaving the slash off is deprecated: write it in new code.
 - An address or pattern is at most 1024 bytes, 64 segments and 8 `**`. Over a limit: ERROR 200.
-- An address with an empty segment in the middle (`/a//b`, or an MQTT topic `a//b`) is refused with ERROR 200 (MQTT: the PUBLISH is dropped, the filter fails). The spec never allowed it; 4.x stored it but could not carry it between cluster pods. A trailing empty segment (`/a/`) is still allowed.
+- An address with an empty segment in the middle (`/a//b`, for example from an empty field in an app) works as in 4.5 on one relay. It is deprecated: a cluster cannot carry it between pods, so it reaches only the clients on the pod it was written to.
 - MQTT and OSC namespaces set without the slash (`--osc-namespace osc`) are fixed up for you.
 
 ### A trailing `**` no longer matches the parent
@@ -482,6 +482,7 @@ Performance, limits and robustness fixes that do not change how a correct app be
 Kept working so that apps and deployments need no change on the day they upgrade, and to be removed in a later major version:
 
 - Addresses and patterns without the leading `/` (see [Addresses and patterns](#addresses-and-patterns)). Nothing is logged.
+- Addresses with an empty segment in the middle (`/a//b`). They work on one relay; a cluster keeps them on one pod. Nothing is logged.
 - A 4.5 relay command line: the options in [step 3](#3-check-your-flags), each with a warning in the relay's log naming its replacement.
 - Two rules with the same id in a `--rules` file: the later one is used, with a warning in the log.
 - `PublishMessage`'s `keyframes` and `loop` in JS, marked deprecated (a timeline is the `value`).
