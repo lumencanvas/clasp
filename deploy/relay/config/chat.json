@@ -137,6 +137,38 @@
       ]
     },
     {
+      "path": "/chat/registry/rooms/{roomId}",
+      "checks": [
+        {
+          "type": "state_field_equals_session",
+          "lookup": "{address}",
+          "field": "creatorId",
+          "allow_if_missing": true
+        },
+        {
+          "type": "value_field_equals_session",
+          "field": "creatorId",
+          "allow_null": true
+        }
+      ]
+    },
+    {
+      "path": "/chat/registry/ns/**",
+      "checks": [
+        {
+          "type": "state_field_equals_session",
+          "lookup": "{address}",
+          "field": "creatorId",
+          "allow_if_missing": true
+        },
+        {
+          "type": "value_field_equals_session",
+          "field": "creatorId",
+          "allow_null": true
+        }
+      ]
+    },
+    {
       "path": "/chat/registry/ns-meta/{nsBase}/__auth",
       "checks": [
         {

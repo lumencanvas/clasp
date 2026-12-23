@@ -554,7 +554,7 @@ fn test_passthrough_paths_allowed() {
         validate("/chat/room/r1/reactions/msg1/alice", &val, "alice", &state).is_ok()
     );
     assert!(validate("/chat/user/alice/profile", &val, "alice", &state).is_ok());
-    assert!(validate("/chat/registry/rooms/r1", &val, "alice", &state).is_ok());
+    // Room listings have rules of their own: chat_room_listing_test.rs.
 }
 
 // ===========================================================

@@ -85,6 +85,7 @@ fn default_check_mode() -> CheckMode {
 #[serde(tag = "type")]
 pub enum WriteCheck {
     /// Look up `lookup` in state, extract `field` from the Map, compare to session subject.
+    /// A `lookup` of `{address}` is the address being written.
     #[serde(rename = "state_field_equals_session")]
     StateFieldEqualsSession {
         lookup: String,
@@ -103,8 +104,13 @@ pub enum WriteCheck {
     StateNull { lookup: String },
 
     /// Extract `field` from the written value, compare to session subject.
+    /// With `allow_null`, writing null (a delete) passes too.
     #[serde(rename = "value_field_equals_session")]
-    ValueFieldEqualsSession { field: String },
+    ValueFieldEqualsSession {
+        field: String,
+        #[serde(default)]
+        allow_null: bool,
+    },
 
     /// A named segment from the path pattern must equal the session subject.
     #[serde(rename = "segment_equals_session")]
@@ -291,6 +297,21 @@ fn substitute(template: &str, captures: &HashMap<&str, &str>, session_id: &str) 
     result
 }
 
+/// The state address a check looks up: the address being written for the
+/// lookup `{address}`, else the template with its captures filled in.
+fn lookup_at(
+    template: &str,
+    captures: &HashMap<&str, &str>,
+    session_id: &str,
+    address: &str,
+) -> String {
+    if template == "{address}" {
+        address.to_string()
+    } else {
+        substitute(template, captures, session_id)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Rule-based write validator
 // ---------------------------------------------------------------------------
@@ -437,7 +458,7 @@ fn evaluate_single_check(
             field,
             allow_if_missing,
         } => {
-            let addr = substitute(lookup, captures, session_id);
+            let addr = lookup_at(lookup, captures, session_id, address);
             match state.get(&addr) {
                 Some(val) => {
                     let field_val = match &val {
@@ -464,7 +485,7 @@ fn evaluate_single_check(
         }
 
         WriteCheck::StateNotNull { lookup } => {
-            let addr = substitute(lookup, captures, session_id);
+            let addr = lookup_at(lookup, captures, session_id, address);
             match state.get(&addr) {
                 Some(Value::Null) | None => {
                     state_denied(format_args!("state is null or missing at '{}'", addr))
@@ -474,14 +495,17 @@ fn evaluate_single_check(
         }
 
         WriteCheck::StateNull { lookup } => {
-            let addr = substitute(lookup, captures, session_id);
+            let addr = lookup_at(lookup, captures, session_id, address);
             match state.get(&addr) {
                 Some(Value::Null) | None => Ok(()),
                 Some(_) => state_denied(format_args!("state is set at '{}'", addr)),
             }
         }
 
-        WriteCheck::ValueFieldEqualsSession { field } => {
+        WriteCheck::ValueFieldEqualsSession { field, allow_null } => {
+            if *allow_null && matches!(value, Value::Null) {
+                return Ok(());
+            }
             let field_val = match value {
                 Value::Map(map) => map.get(field.as_str()).and_then(|v| v.as_str()),
                 _ => None,
@@ -515,7 +539,7 @@ fn evaluate_single_check(
             let Some(val) = captures.get(segment.as_str()) else {
                 return Err(format!("Path segment '{}' not found in pattern", segment));
             };
-            let addr = substitute(lookup, captures, session_id);
+            let addr = lookup_at(lookup, captures, session_id, address);
             let stored = match state.get(&addr) {
                 Some(Value::Map(map)) => map.get(field.as_str()).and_then(|v| v.as_str().map(String::from)),
                 _ => None,
@@ -531,8 +555,8 @@ fn evaluate_single_check(
         }
 
         WriteCheck::EitherStateNotNull { lookup_a, lookup_b } => {
-            let addr_a = substitute(lookup_a, captures, session_id);
-            let addr_b = substitute(lookup_b, captures, session_id);
+            let addr_a = lookup_at(lookup_a, captures, session_id, address);
+            let addr_b = lookup_at(lookup_b, captures, session_id, address);
             let a_ok = matches!(state.get(&addr_a), Some(v) if !matches!(v, Value::Null));
             let b_ok = matches!(state.get(&addr_b), Some(v) if !matches!(v, Value::Null));
             if a_ok || b_ok {
