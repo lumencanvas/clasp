@@ -6,7 +6,7 @@ order: 8
 
 # Access Control (ACP)
 
-When DefraDB is enabled, CLASP configurations (routers, connections, bridges, rules) are stored as documents that can be replicated across peers. Access control determines who can read, write, and delete these documents.
+With `clasp-config-defra`, CLASP configurations (routers, connections, bridges, rules) are stored as documents that can be replicated across peers. Access control determines who can read, write, and delete these documents.
 
 ## How It Works
 
@@ -55,13 +55,13 @@ ACP is optional. Without it, all DefraDB documents are public and any connected 
 To enable ACP:
 
 1. Start DefraDB with ACP enabled (this is the default in recent versions)
-2. CLASP registers the ACP policy on startup
-3. All mutations include the operator's identity
+2. Create the store with `DefraConfigStore::new_with_acp(url, identity)`, which registers the CLASP ACP policy and provisions schemas that name it
+3. The store sends its identity with every query and mutation (`set_identity` changes it)
 4. DefraDB enforces the policy automatically
 
 ## Sharing Configurations
 
-Once ACP is enabled, you can share specific configs with other users:
+Once ACP is enabled, you can share specific configs with other users (`DefraClient::add_relationship` and `delete_relationship`):
 
 ```
 Owner creates router config
@@ -92,4 +92,4 @@ Owner grants "operator" relation to "*"
 
 If ACP is not enabled (the default for most CLASP deployments), all documents are public within the DefraDB instance. Access control is handled at the network level (who can connect to the DefraDB instance) rather than the document level.
 
-The existing SecurityPanel features (scopes, write rules, visibility rules) continue to work regardless of ACP status.
+A relay's own access control (token scopes, app config write and visibility rules) works regardless of ACP status.

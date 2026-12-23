@@ -49,7 +49,7 @@ cp target/release/clasp-relay /usr/local/bin/
 
 The relay needs Rust 1.89 or later (rustup installs the current stable release).
 
-Alternatively, install the published release from crates.io. It does not include features that are in the repository but not yet published:
+Alternatively, install the published release from crates.io. It does not include changes that are in the repository but not yet published:
 
 ```bash
 cargo install clasp-relay --features full
@@ -196,7 +196,7 @@ For a managed deployment without server administration, use App Platform with th
 doctl apps create --spec deploy/relay/digitalocean/app.yaml
 ```
 
-App Platform handles TLS and container management. Point your spec at the `deploy/relay/` directory and configure environment variables for relay flags. Run one instance: several instances act as one relay only when they share a NATS server (see [Running a Cluster](cluster.md)), and without it each instance is a separate relay with its own state and clients. The Dockerfile builds from crates published on crates.io, so App Platform deploys the published release, not unpublished repository changes.
+App Platform handles TLS and container management. The spec builds `deploy/relay/Dockerfile` from the `main` branch and probes `/healthz` on the WebSocket port, which answers a plain HTTP request with 200. The relay takes its options as flags, not environment variables (only a few, such as `NATS_URL` and `POD_ID`, also come from the environment), so change the Dockerfile's `CMD` to change them. Run one instance: several instances act as one relay only when they share a NATS server (see [Running a Cluster](cluster.md)), and without it each instance is a separate relay with its own state and clients. The Dockerfile builds from crates published on crates.io, so App Platform deploys the published release, not unpublished repository changes.
 
 ## Other Providers
 

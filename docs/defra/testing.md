@@ -45,13 +45,13 @@ bash teardown.sh
 
 | Crate | Unit | Integration | Notes |
 |-------|------|-------------|-------|
-| clasp-identity | 17 | 0 | No DefraDB needed |
-| clasp-journal-defra | 20 | 4 | append, query, snapshot, compact |
-| clasp-registry-defra | 6 | 6 | CRUD, find by tag/namespace |
+| clasp-identity | 17 (24 with `secp256k1`) | 0 | No DefraDB needed |
+| clasp-journal-defra | 21 | 4 | append, query, snapshot, compact |
+| clasp-registry-defra | 6 | 6 | CRUD, find by key and tag |
 | clasp-defra-bridge | 17 | 0 | Mock-based (no router needed) |
 | clasp-config-defra | 13 | 5 | CRUD, snapshots, import/export |
 | clasp-defra-transport | 10 | 2 | Peer registration, poll updates |
-| clasp-state-defra | 19 | 3 | Write-through, load, P2P sync |
+| clasp-state-defra | 42 | 3 | Write-through, load, P2P sync |
 
 ## E2E Sync Tests
 
@@ -73,13 +73,13 @@ cargo bench -p clasp-state-defra --bench cache_bench
 cargo bench -p clasp-state-defra --bench cache_bench -- --test
 ```
 
-Benchmark groups:
-- `cache_get`: hit and miss lookups
-- `cache_set`: new inserts and updates
+Benchmark groups (they time a bare DashMap, as the store's cache uses, not DefraDB):
+- `cache_get_hit`, `cache_get_miss`: lookups
+- `cache_set_new`, `cache_set_update`: inserts and updates
 - `cache_pattern_match`: prefix filtering
 - `concurrent_read_write`: interleaved operations
 - `cache_scaling`: GET latency at 100, 1k, 10k, 100k entries
 
 ## CI
 
-The `.github/workflows/defra-integration.yml` workflow runs on every push that touches DefraDB crate files. It starts two DefraDB service containers and runs all unit + integration tests.
+The `.github/workflows/defra-integration.yml` workflow runs on every push and pull request that touches the DefraDB crates, `clasp-identity` or `tests/defra`. It starts two DefraDB 1.2.0 containers and runs the unit tests and the integration tests, except `test_two_store_sync`.

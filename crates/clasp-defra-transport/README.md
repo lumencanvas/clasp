@@ -6,7 +6,7 @@ Which crate do you need? See the [table in the Rust SDK guide](https://docs.clas
 
 ## Why
 
-DefraDB uses libp2p for P2P networking, which has limited browser support. CLASP has production WebSocket, WebRTC, and WASM clients. This crate bridges the gap, enabling browser-native DefraDB P2P via CLASP's transport layer.
+DefraDB uses libp2p for P2P networking, which has limited browser support. CLASP has WebSocket, WebRTC, and WASM clients. This crate is meant to bridge the gap. It is experimental: it defines and encodes the messages and tracks peers, but a received `DagBlock` is acknowledged without being written to DefraDB, so nothing replicates through it yet. A `QueryForward` runs its GraphQL, mutations included, on the local DefraDB.
 
 ## Tunnel protocol
 
@@ -25,9 +25,9 @@ Messages are serialized as JSON and sent as CLASP binary payloads on the `/defra
 ## Address namespace
 
 ```
-/defra/sync/{peer_id}                -- peer sync channel
-/defra/sync/{peer_id}/{collection}   -- collection-specific sync
-/defra/sync/{peer_id}/blocks         -- block transfer channel
+/defra/sync/{peer_id}                peer sync channel
+/defra/sync/{peer_id}/{collection}   collection-specific sync
+/defra/sync/{peer_id}/blocks         block transfer channel
 ```
 
 ## Usage

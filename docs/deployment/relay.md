@@ -35,7 +35,7 @@ cd deploy/relay
 cargo run --release --features full
 ```
 
-Both start a relay with default settings: WebSocket on port 7330, no auth, no persistence. The Docker image is built from the crates published on crates.io (see [Docker Deployment](docker.md)); build from source to run features that are not published yet. The relay needs Rust 1.89 or later.
+Both start a relay with WebSocket on port 7330, no auth and no persistence. The Docker image's default command also serves health checks on 7360 and loads the chat app config (`--app-config /etc/clasp/chat.json`). The `deploy/relay` image is built from the crates published on crates.io (see [Docker Deployment](docker.md)); build from source to run changes that are not published yet. The relay needs Rust 1.89 or later.
 
 ## Core Configuration
 
@@ -70,16 +70,16 @@ clasp-relay \
 
 When the relay requires tokens (`--auth-port`), MQTT clients must send a token as the MQTT password and are held to its scopes and to the app config's write rules; anonymous MQTT clients are refused. With `--mqtt-tls` (and `--cert` and `--key`), MQTT is served over TLS only; without it, an authenticated relay logs a warning unless also given `--allow-plaintext-mqtt`, because the tokens cross the network in the clear. OSC has no authentication: anyone who can reach the OSC port can read and write the OSC namespace, so an authenticated relay logs a warning unless also given `--allow-unauthenticated-osc`.
 
-QUIC requires TLS certificates via `--cert` and `--key`. For detailed transport configuration (buffer sizes, keep-alive, certificate verification modes), see [Transports](../core/transports.md).
+QUIC requires TLS certificates via `--cert` and `--key`. For how each transport works and when to use it, see [Transports](../core/transports.md).
 
 ## TTL Configuration
 
-Signals and parameters have a default time-to-live of 1 hour (3600 seconds). After the TTL expires, values are eligible for cleanup.
+Parameters and signal definitions have a default time-to-live of 1 hour (3600 seconds). A parameter not updated, or a signal definition not accessed, within its TTL is removed.
 
 | Flag           | Default | Description                       |
 | -------------- | ------- | --------------------------------- |
 | `--param-ttl`  | `3600`  | TTL for parameter values (seconds)|
-| `--signal-ttl` | `3600`  | TTL for signal values (seconds)   |
+| `--signal-ttl` | `3600`  | TTL for signal definitions (seconds)|
 | `--no-ttl`     |         | Disable TTL expiration entirely   |
 
 ## Feature Flags
@@ -91,7 +91,7 @@ Optional subsystems are compiled in via Cargo feature flags. Each flag unlocks a
 | `journal`    | SQLite event journal                    | `--journal <path>` or `--journal-memory`  |
 | `caps`       | Capability token delegation             | `--trust-anchor <path>` (repeatable)      |
 | `registry`   | Persistent entity registry              | `--registry-db <path>`                    |
-| `rules`      | JSON signal filtering rules             | `--rules <path>`                          |
+| `rules`      | Rules engine (server-side automation)   | `--rules <path>`                          |
 | `federation` | Inter-relay federation                  | `--federation-hub`, `--federation-id`     |
 | `nats`       | Cross-relay signal bus for a cluster    | `--nats-url`                              |
 | `presence-redis` | Session presence in a cluster: a sender learns at once that a session on a crashed pod is gone (includes `nats`) | `--redis-url` |

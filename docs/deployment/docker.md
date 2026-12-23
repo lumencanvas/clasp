@@ -19,7 +19,7 @@ docker build -t clasp-relay .
 
 The Dockerfile always builds with `--features full`; there is no build argument to choose features. It needs a Rust 1.89 or later builder image: the relay's SQLite library (rusqlite 0.44) requires it.
 
-**Building from the repository source.** The `deploy/relay` Dockerfile removes the `[patch.crates-io]` section that points the relay at the repository's crates, so it can only build a relay whose crates are already published. To build an image from this checkout instead, including features whose crates are not on crates.io yet (the cluster backends and event replay), use the `Dockerfile` at the repository root:
+**Building from the repository source.** The `deploy/relay` Dockerfile removes the `[patch.crates-io]` section that points the relay at the repository's crates, so it can only build a relay whose crates are already published. To build an image from this checkout instead, including crates or changes not yet published to crates.io, use the `Dockerfile` at the repository root:
 
 ```bash
 # from the repository root
@@ -27,9 +27,11 @@ docker build -t clasp-relay .                  # the relay, --features full
 docker build -t clasp-cli --target cli .       # the clasp CLI, for clasp bridge
 ```
 
-The root image's default command is `--ws-port 7330 --health-port 7360`, with the same health check. The CLI image runs `clasp`, so `docker run --rm clasp-cli bridge -b mqtt -a mqtts://broker.example.com -r ws://relay:7330` runs a bridge. USB devices (DMX interfaces, MIDI) need the device passed in with `--device`, and multicast protocols (sACN, Art-Net broadcast) usually need `--network host`.
+The released image, `ghcr.io/lumencanvas/clasp-relay:<version>`, is built from this root `Dockerfile`, and is what the 1-Click Deploy and `deploy/droplet` run.
 
-The image's default command is `--ws-port 7330 --health-port 7360 --name relay.clasp.chat`, with a health check on `http://localhost:7360/healthz`. Arguments given to `docker run` replace that command, so pass `--health-port 7360` yourself if you keep the built-in health check.
+The root image's default command is `--ws-port 7330 --health-port 7360 --app-config /etc/clasp/chat.json`, with the same health check. The CLI image runs `clasp`, so `docker run --rm clasp-cli bridge -b mqtt -a mqtts://broker.example.com -r ws://relay:7330` runs a bridge. USB devices (DMX interfaces, MIDI) need the device passed in with `--device`, and multicast protocols (sACN, Art-Net broadcast) usually need `--network host`.
+
+The `deploy/relay` image's default command is `--ws-port 7330 --health-port 7360 --name relay.clasp.chat --app-config /etc/clasp/chat.json`, with a health check on `http://localhost:7360/healthz`. Arguments given to `docker run` replace that command, so pass `--health-port 7360` yourself if you keep the built-in health check.
 
 ## Running
 
@@ -38,6 +40,8 @@ The image's default command is `--ws-port 7330 --health-port 7360 --name relay.c
 ```bash
 docker run -p 7330:7330 clasp-relay
 ```
+
+The default command loads the chat app config, so its write and visibility rules apply to `/chat/...` addresses even without auth. Pass a command of your own to run without them.
 
 **With auth:**
 

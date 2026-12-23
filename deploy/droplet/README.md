@@ -2,7 +2,7 @@
 
 Deploys the CLASP relay server on a DigitalOcean Droplet with:
 
-- **Caddy** for automatic HTTPS (Let's Encrypt, zero config)
+- **Caddy** for automatic HTTPS (Let's Encrypt)
 - **Block storage volume** for persistent user data (auth database)
 - **Docker Compose** for orchestration
 
@@ -17,15 +17,16 @@ The relay exposes these ports:
 - **7330**: WebSocket (CLASP protocol, proxied through Caddy with TLS)
 - **7350**: HTTP auth API (`/auth/register`, `/auth/login`, proxied through Caddy)
 - **1883**: MQTT (exposed directly, raw TCP)
+- **7360**: health (`/healthz`, `/readyz`), probed by Caddy inside the compose network
 
-Caddy routes both through a single HTTPS domain.
+Caddy routes 7330 and 7350 through a single HTTPS domain.
 
-Auth is on, so MQTT clients on port 1883 must send a CLASP token as their MQTT password and are held to its scopes; anonymous MQTT clients are refused. Port 1883 has no TLS, so the token crosses the network in the clear; the compose file says so with `--allow-plaintext-mqtt`. To serve MQTT over TLS instead, give the relay `--cert` and `--key` and drop that flag. OSC is not served: it has no authentication, and an authenticated relay starts with `--osc-port` only when also given `--allow-unauthenticated-osc`.
+Auth is on, so MQTT clients on port 1883 must send a CLASP token as their MQTT password and are held to its scopes; anonymous MQTT clients are refused. Port 1883 has no TLS, so the token crosses the network in the clear; the compose file says so with `--allow-plaintext-mqtt`. To serve MQTT over TLS instead, give the relay `--mqtt-tls` with `--cert` and `--key` and drop that flag. OSC is not served: it has no authentication, and an authenticated relay given `--osc-port` serves it to anyone who reaches the port (with a warning unless `--allow-unauthenticated-osc`).
 
 ## Prerequisites
 
 - A DigitalOcean account
-- A domain with DNS you can control (e.g. `relay.clasp.to`)
+- A domain with DNS you can control (e.g. `relay.example.com`)
 
 ## Deploy steps
 
@@ -51,7 +52,7 @@ This volume persists your user database across container rebuilds and Droplet re
 Create an A record pointing your relay domain to the Droplet's IP:
 
 ```
-A  relay.clasp.to  <droplet-ip>
+A  relay.example.com  <droplet-ip>
 ```
 
 ### 4. Clone and run setup
@@ -70,10 +71,10 @@ bash setup.sh clasp_data
 
 The setup script:
 - Installs Docker + Compose
-- Formats and mounts the block storage volume
+- Formats the block storage volume if it has no filesystem, and mounts it (without the volume it falls back to a plain directory at `/mnt/<volume-name>`)
 - Adds it to `/etc/fstab` so it survives reboots
-- Creates the data directory structure
-- Copies `.env.example` to `.env`
+- Creates the data directory `relay/` on it, owned by uid and gid 999 (the relay image's user)
+- Copies `.env.example` to `.env` if there is no `.env` yet
 
 ### 5. Configure .env
 
@@ -84,7 +85,7 @@ nano .env
 Set your relay domain:
 
 ```env
-RELAY_DOMAIN=relay.clasp.to
+RELAY_DOMAIN=relay.example.com
 DATA_DIR=/mnt/clasp_data
 ```
 
@@ -96,7 +97,7 @@ DATA_DIR=/mnt/clasp_data
 docker compose up -d
 ```
 
-That's it. Caddy automatically provisions an HTTPS certificate from Let's Encrypt on first request. No cert files, no cron jobs, no renewal scripts. It just works as long as:
+Caddy gets an HTTPS certificate from Let's Encrypt on the first request and renews it, with no cert files or cron jobs, as long as:
 - Port 80 and 443 are open (DO firewall)
 - DNS points at the Droplet
 
@@ -113,7 +114,7 @@ Caddy handles everything automatically:
 - Redirects HTTP to HTTPS
 - HTTP/2 and HTTP/3 (QUIC) enabled by default
 
-**Requirements**: ports 80 + 443 open, DNS A record pointing at the Droplet. That's all.
+**Requirements**: ports 80 + 443 open, DNS A record pointing at the Droplet.
 
 ## Persistent data
 
@@ -142,7 +143,8 @@ The compose file names a released image by its tag, so an update is a new tag, n
 
 ```bash
 cd /opt/clasp
-git pull                              # brings the compose file with the new tag
+git fetch --tags
+git checkout v<version>               # the compose file of that release names its tag
 cd deploy/droplet
 grep RELAY_IMAGE .env                 # if set, it wins over the tag: change or remove it
 docker compose pull relay

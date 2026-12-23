@@ -51,7 +51,7 @@ Internet -> TLS (443) -> Load Balancer -> clasp-relay (7330)
 ```
 
 The relay runs a CLASP router that provides:
-- CLASP v3 binary protocol over WebSocket
+- CLASP binary protocol over WebSocket
 - State management with revisions
 - Pattern-based subscriptions (`*`, `**`)
 - Optional CPSK authentication with scoped permissions
@@ -66,7 +66,7 @@ The relay runs a CLASP router that provides:
 ## Features
 
 Features are opt-in via Cargo feature flags. Default features: `websocket`, `rendezvous`.
-The relay ignores a flag that needs a feature it was built without, as 4.5 did, and logs a warning that names the feature.
+The relay ignores a flag that needs a feature it was built without (`--journal`, `--mqtt-port`, `--metrics-port`, `--rules` and the like), as 4.5 did, and logs a warning that names the feature. The cluster flags (`--nats-url`, `--state-backend defra`, `--redis-url`) and `--journal-backend defra` without their feature stop it at startup instead.
 
 | Feature | Flag | What it enables |
 |---------|------|-----------------|
@@ -75,6 +75,7 @@ The relay ignores a flag that needs a feature it was built without, as 4.5 did, 
 | Registry | `registry` | Persistent entity identity with REST API (`ent_` tokens) |
 | Rules | `rules` | Server-side reactive automation (OnChange, OnThreshold, OnEvent, OnInterval) |
 | Federation | `federation` | Multi-site state sync via leaf-hub topology |
+| DefraDB journal | `defra` | DefraDB journal backend (`--journal-backend defra`); includes `journal` |
 | NATS signal bus | `nats` | Cross-pod signal delivery for a cluster of relays (`--nats-url`) |
 | DefraDB state | `defra-state` | Durable, shared parameter state (`--state-backend defra`) |
 | Redis presence | `presence-redis` | Session presence (`--redis-url`): 404 for P2P signals to sessions on a crashed pod; includes `nats` |
@@ -106,6 +107,12 @@ Core:
   -v, --verbose                Enable verbose logging
       --max-sessions <N>       Maximum clients [default: 1000]
       --max-subscriptions <N>  Maximum subscriptions per client [default: 1000]
+      --max-queued-bytes <N>   Bytes of droppable messages queued for one
+                               WebSocket client before its drop policy
+                               applies [default: 1048576]
+      --max-queued-messages <N>
+                               Messages queued for one WebSocket client
+                               before its drop policy applies [default: 256]
       --rate-limit <N>         Operations per second per client, 0 = off [default: 1000]
       --rate-burst <N>         Burst above --rate-limit, 0 = twice it [default: 0]
       --session-timeout <SEC>  Idle time before a session is probed with PING;
@@ -140,16 +147,20 @@ Auth:
       --no-register            Turn off /auth/register (logins still work)
       --trusted-proxy <CIDR>   Reverse proxy whose X-Forwarded-For names the client
                                for the auth rate limits (repeatable)
-      --admin-token <PATH>     Admin token file (read, or generated if missing);
-                               must hold a cpsk_ token
-      --token-ttl <SEC>        Lifetime of issued tokens, at least 1 [default: 86400]
+      --admin-token <PATH>     Admin token file (read, or generated if missing).
+                               A file without a cpsk_ token gives no admin
+                               token, with a warning (deprecated)
+      --token-ttl <SEC>        Lifetime of issued tokens, at least 1; 0 is read
+                               as a year, with a warning (deprecated)
+                               [default: 86400]
       --token-audience <NAME>  Deployment name required in signed and entity tokens
       --entity-token-max-age <SECS>  Oldest entity token accepted [default: 30 days]
       --token-recheck <SEC>    Revalidate live sessions' tokens [default: 15]
 
 Persistence:
       --persist <PATH>         State snapshot file path
-      --persist-interval <SEC> Snapshot interval, at least 1 [default: 30]
+      --persist-interval <SEC> Snapshot interval, at least 1; 0 is read as 30,
+                               with a warning (deprecated) [default: 30]
 
 Rendezvous:
       --rendezvous-port <PORT> WAN discovery port, 0 = off [default: 0]
@@ -158,11 +169,15 @@ Rendezvous:
 Journal (requires --features journal):
       --journal <PATH>         SQLite journal path
       --journal-memory         Use in-memory journal (lost on restart)
-      --journal-backend <B>    sqlite or defra [default: sqlite]
+      --journal-backend <B>    sqlite or defra [default: sqlite]. defra needs
+                               --features defra and --journal to turn the
+                               journal on (its path is then unused)
       --journal-max-entries <N>
                                Most entries kept, 0 = no limit
                                [default: 1000000, or 100000 in memory]
-      --defra-url <URL>        DefraDB endpoint [default: http://localhost:9181]
+      --defra-url <URL>        DefraDB base URL, for the journal and the state
+                               backend; the relay adds /api/v0/graphql
+                               [default: http://localhost:9181]
 
 State (defra requires --features defra-state, kv --features nats):
       --state-backend <B>      Parameter state: memory, defra or kv [default: memory].
@@ -205,6 +220,8 @@ Cluster:
       --max-bus-subjects <N>   Most NATS subjects this pod subscribes to for its
                                clients, 0 = no limit; past it a SUBSCRIBE to a
                                new pattern gets ERROR 429 [default: 0]
+      --no-bus-state-sync      Do not fetch param values from other pods when
+                               this pod starts to need a NATS subject
 
 Presence (requires --features presence-redis and --nats-url):
       --redis-url <URL>        Redis URL for session presence [env: REDIS_URL]
@@ -231,7 +248,7 @@ Capabilities (requires --features caps and --auth-port):
                                Extra key whose signed tokens are accepted
                                (repeatable, for key rotation)
 
-Registry (requires --features registry):
+Registry (requires --features registry and --auth-port):
       --registry-db <PATH>     SQLite entity registry database
 
 Rules (requires --features rules):
@@ -256,6 +273,7 @@ Operations:
       --health-port <PORT>     /healthz and /readyz port
       --health-host <ADDR>     Address of /healthz, /readyz [default: 127.0.0.1]
       --admin-port <PORT>      Admin API port: revoke, entities, journal
+                               (needs --auth-port)
       --admin-host <ADDR>      Address of the admin API [default: 127.0.0.1]
       --drain-timeout <SEC>    Upper bound on the shutdown drain [default: 30]
 ```
@@ -346,7 +364,8 @@ clasp-relay --pod-id "$HOSTNAME" --health-port 8080 --health-host 0.0.0.0
 start if it is still unreachable or rejects its credentials. List several
 servers of a NATS cluster separated by commas and the relay fails over
 between them. Plain core NATS is enough for the signal bus. JetStream is needed
-only when the relays log events for replay (`--replay-pattern`); see
+only when the relays log events for replay (`--replay-pattern`) or keep params
+in key-value buckets (`--state-backend kv`, NATS 2.11+); see
 [Event replay](../../docs/core/replay.md) and the shipped NATS config,
 [`config/nats-cluster.conf`](config/nats-cluster.conf).
 
@@ -401,13 +420,14 @@ clasp-relay --pod-id "$HOSTNAME"
   subject, it fetches the values under it from the other pods, so a late
   subscriber gets them right after its snapshot (`--no-bus-state-sync` turns
   this off). A GET without a subscription is answered from the pod's own state
-  and can miss values written elsewhere. Use `--state-backend defra` to give
-  all pods one parameter store.
+  and can miss values written elsewhere. Use `--state-backend kv` (or
+  `defra`) to give all pods one parameter store.
 - `on_interval` rules (`--rules`) run on every pod's own timer, and their
   actions stay on that pod. Rules a write triggers run on the pod that took the
   write, and their actions reach every pod. MQTT and OSC writes reach every pod.
 - `--persist` is per pod. Each pod restores its own snapshot file, so pods can
-  start out disagreeing. The relay warns when it is combined with `--nats-url`.
+  start out disagreeing. The relay warns when it is combined with `--nats-url`,
+  and refuses it with `--state-backend kv`.
 - The bus is at-most-once. A signal published while a pod is disconnected from
   NATS, or dropped because a pod cannot keep up (logged as a slow-consumer
   event), is not redelivered to that pod. Events on `--replay-pattern`
@@ -417,8 +437,10 @@ clasp-relay --pod-id "$HOSTNAME"
   (`--presence-ttl`); after that the sender gets a 404.
 - Sessions do not resume. A client that reconnects, to the same pod or another
   one, gets a new session id. A resumable subscription on a `--replay-pattern`
-  address does get the events it missed. Locks (`ConflictStrategy::Lock`) are
-  held per pod and are not coordinated across pods.
+  address does get the events it missed. Locks (`ConflictStrategy::Lock`) and
+  expected revisions are checked on the writer's pod and are not coordinated
+  across pods, except on addresses that match `--strict-params` (with
+  `--state-backend kv`).
 - Tokens issued by `--auth-port` are CPSK tokens held in the issuing pod's
   memory unless every pod runs with the same `--token-signing-key`.
 
@@ -492,7 +514,7 @@ net.netfilter.nf_conntrack_max = 131072
 ## Backpressure and limits
 
 The relay applies per-connection backpressure so one slow consumer cannot stall
-the others. This is transparent on upgrade.
+the others.
 
 - **Message size.** WebSocket messages are bounded at one CLASP frame, 65,547
   bytes. The relay binary has no flag for it; only code that embeds the router
@@ -532,7 +554,11 @@ Enable with `--auth-port <PORT>`. The auth HTTP server provides:
 
 - `POST /auth/register`: create a user account (argon2 password hash) and receive a token
 - `POST /auth/login`: authenticate and receive a token
-- `POST /auth/guest`: receive a token for a generated guest user
+- `POST /auth/guest`: receive a token for a guest id the relay chooses, with a `guest_secret` a returning guest sends back
+- `POST /auth/logout`: revoke the bearer's own token
+
+`POST /auth/revoke`, which revokes every token of a user, is on the admin port
+(`--admin-port`) and takes the admin token.
 
 The client does not choose scopes. Every token these endpoints issue, guest
 tokens included, gets the scope templates from the app config (`scopes`, with
@@ -550,7 +576,7 @@ key accepts. Their lifetime is `--token-ttl`. Scopes use `action:pattern`:
 - `read:/**`: SUBSCRIBE and GET on all addresses
 - `write:/lights/**`: SET and PUBLISH on the lights namespace. A write scope
   does not allow SUBSCRIBE or GET.
-- `admin:/**`: everything `read` and `write` allow, plus the registry API
+- `admin:/**`: everything `read` and `write` allow, plus the admin API (registry, journal, revoke)
 - `federation:/site-a/**`: act as a federation peer for that namespace (a hub
   leaf's token needs it, plus read and write scopes for the data)
 
@@ -573,7 +599,7 @@ With `--features caps`, `--auth-port` and `--trust-anchor`, the relay accepts de
 
 ### Entity Registry
 
-With `--features registry` and `--registry-db`, entities (devices, users, services) get persistent Ed25519 identities. Entity tokens (`ent_` prefix) are validated against the registry database.
+With `--features registry`, `--auth-port` and `--registry-db`, entities (devices, users, services) get persistent Ed25519 identities. Entity tokens (`ent_` prefix) are validated against the registry database.
 
 ### Registry REST API
 
@@ -590,7 +616,7 @@ The registry REST API is served on the admin port (`--admin-port`, on 127.0.0.1 
 **Create entity request:**
 ```json
 {
-  "entity_type": "Device",
+  "entity_type": "device",
   "name": "My Sensor",
   "public_key": "<64 hex chars, Ed25519 public key>",
   "tags": ["sensor", "temperature"],
@@ -601,7 +627,9 @@ The registry REST API is served on the admin port (`--admin-port`, on 127.0.0.1 
 
 **Response:** `201 Created` with entity JSON including the generated `clasp:` prefixed ID.
 
-**Auth example:**
+`entity_type` is `device`, `user`, `service` or `router`.
+
+**Auth example** (relay started with `--admin-port 7351`):
 ```bash
 # Without token: 401 Unauthorized
 curl -X GET http://localhost:7351/api/entities
@@ -618,7 +646,7 @@ The `--app-config` flag loads a JSON file that defines application-specific beha
 - **Scopes**: per-user auth scope templates (e.g. `read:/chat/user/{userId}/**`)
 - **Write rules**: declarative validation (who can write where, field checks, state lookups)
 - **Snapshot transforms**: field redaction before delivery (e.g. strip password hashes)
-- **Snapshot visibility**: owner-only paths, friendship checks, public sub-paths
+- **Snapshot visibility**: owner-only paths, friendship checks, public sub-paths, paths hidden while a named state is set (`unless_set`)
 - **Rate limits**: login/register attempt throttling
 
 Pass the app config with `--app-config`. Without it the relay uses the one `*.json`
@@ -632,8 +660,10 @@ See [`config/chat.json`](config/chat.json) for a complete example (the CLASP Cha
 
 - `state_field_equals_session`: state lookup field must match session identity
 - `state_not_null`: state must exist at a path
+- `state_null`: nothing (or null) may be stored at a path
 - `value_field_equals_session`: written value field must match session identity
 - `segment_equals_session`: path segment must match session identity
+- `segment_not_state_field`: path segment must not equal a field of the map stored at a path
 - `either_state_not_null`: at least one of two state paths must exist
 - `require_value_field`: written value must contain a field
 - `reject_unless_path_matches`: reject writes not matching a sub-pattern
@@ -667,7 +697,7 @@ client.on('/hello', (value) => console.log(value));
 ```rust
 use clasp_client::Clasp;
 
-let client = Clasp::connect("wss://relay.clasp.to").await?;
+let client = Clasp::connect_to("wss://relay.clasp.to").await?;
 client.set("/hello", "world").await?;
 client.subscribe("/hello", |value, _| println!("{:?}", value)).await?;
 ```

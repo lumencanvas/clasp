@@ -10,7 +10,7 @@ order: 1
 
 ```bash
 # Single node (development)
-docker run -d --name defra -p 9181:9181 sourcenetwork/defradb:latest \
+docker run -d --name defra -p 9181:9181 sourcenetwork/defradb:1.2.0 \
   start --url 0.0.0.0:9181 --no-keyring
 
 # Verify it's running
@@ -36,7 +36,9 @@ Start with DefraDB as the journal backend:
   --journal-defra-url http://localhost:9181
 ```
 
-The router provisions schemas automatically on first connect. All SET operations are journaled to DefraDB asynchronously.
+The router provisions schemas automatically when it starts. SETs and PUBLISHes are journaled to DefraDB asynchronously.
+
+`clasp-relay` (built with the `defra` feature, as the Docker image is) takes `--journal FILE --journal-backend defra --defra-url http://localhost:9181`; it needs `--journal` to turn the journal on but does not use the file.
 
 ## 3. Connect a Client
 
@@ -83,8 +85,10 @@ For values that appear on the other router while both run, use one of these:
 
 ## Available Journal Backends
 
-| Backend | Flag | Use Case |
-|---------|------|----------|
-| Memory | `--journal-backend memory` | Development, no persistence |
-| SQLite | `--journal-backend sqlite --journal-path ./journal.db` | Single node, persistent |
-| DefraDB | `--journal-backend defra --journal-defra-url URL` | Entries copied to other nodes; a router reads them at startup |
+Each needs `--journal` and a `clasp-router` built with the feature named.
+
+| Backend | Flag | Feature | Use Case |
+|---------|------|---------|----------|
+| Memory | `--journal-backend memory` (the default) | `journal` | Development, no persistence |
+| SQLite | `--journal-backend sqlite --journal-path ./journal.db` | `journal-sqlite` | Single node, persistent |
+| DefraDB | `--journal-backend defra --journal-defra-url URL` | `journal-defra` | Entries copied to other nodes; a router reads them at startup |

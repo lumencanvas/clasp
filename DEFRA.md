@@ -4,8 +4,8 @@ DefraDB is a peer-to-peer document database that syncs documents between nodes w
 
 | You want | Crate | In the relay |
 |---|---|---|
-| Params kept in DefraDB, shared by the pods of a cluster | `clasp-state-defra` | `--state-backend defra` |
-| A history of SETs and PUBLISHes you can query with GraphQL | `clasp-journal-defra` | `--journal-backend defra` |
+| Params kept in DefraDB, shared by the pods of a cluster | `clasp-state-defra` | `--state-backend defra --defra-url URL` |
+| A history of SETs and PUBLISHes you can query with GraphQL | `clasp-journal-defra` | `--journal FILE --journal-backend defra --defra-url URL` (the file is not used) |
 | Documents as CLASP addresses, both ways | `clasp-defra-bridge` | library only |
 | Device identities in DefraDB | `clasp-registry-defra` | library only |
 | Configurations in DefraDB | `clasp-config-defra` | library only |
@@ -15,7 +15,8 @@ What to expect:
 
 - Writes reach DefraDB in the background. Those still waiting when a relay is killed are lost.
 - A relay sees what another relay wrote at its next sync (every 5 seconds by default). For changes delivered at once, run a [cluster](docs/deployment/cluster.md).
-- A relay reads the journal only when it starts.
+- A relay restores params from the journal only when it starts.
+- The relay does not trim a DefraDB journal: `--journal-max-entries` applies only to SQLite.
 - If you do not already use DefraDB, a [snapshot file or the SQLite journal](docs/server/persistence.md) is simpler.
 
 ## The Six DefraDB Crates
@@ -41,7 +42,7 @@ let history = journal.query("/lights/**", None, None, Some(100), &[]).await?;
 
 A write-through cache backed by DefraDB.
 
-`get` and `set` work on an in-memory cache and do not wait for the network. Writes go into a bounded write-back queue that keeps the latest write per address and flush asynchronously to DefraDB via a background worker. A separate sync task polls DefraDB for remote changes and merges them into the local cache using revision comparison.
+`get` and `set` work on an in-memory cache and do not wait for the network. Writes go into a bounded write-back queue that keeps the latest write per address and flush asynchronously to DefraDB via a background worker. A separate sync task (`start_sync`) polls DefraDB for remote changes and merges them into the local cache using revision comparison.
 
 The relay uses it with `--state-backend defra --defra-url ...` (feature `defra-state`). In a cluster every pod points at the same DefraDB; writes are ordered by `(revision, origin)` with wall-clock revisions, as described in [docs/defra/state-store.md](docs/defra/state-store.md#conflict-resolution).
 
@@ -61,7 +62,7 @@ Configuration knobs via `DefraStateConfig`:
 - `max_cache_size`: default 10,000 params
 - `sync_interval`: default 5 seconds
 - `preload`: load all state from DefraDB on startup
-- `write_batch_size`: batch size for async flush
+- `write_batch_size`: default 100 queued writes taken by the worker at a time (each is still its own DefraDB request)
 - `max_pending_writes`: default 100,000 distinct addresses waiting to be written
 
 ### clasp-defra-bridge
@@ -73,9 +74,9 @@ Bidirectional signal bridge. Maps DefraDB documents to CLASP addresses:
 /defra/{collection}/{docID}/{field}  specific field
 ```
 
-A `DefraWatcher` polls DefraDB for document changes and emits CLASP signals. A `DefraWriter` subscribes to `/defra/**` on the CLASP router and writes incoming signals back to DefraDB. An `OriginTracker` prevents echo loops with a configurable TTL-based suppression window (default 5s).
+A `DefraWatcher` polls DefraDB for document changes and emits CLASP signals. A `DefraWriter` subscribes to `/defra/**` on the CLASP router and writes incoming signals back to DefraDB. The bridge records each address it writes in an `OriginTracker` (5 s window by default), but the watcher does not check it yet, so a value written from CLASP comes back to CLASP at the next poll.
 
-A CLASP client can subscribe to document changes this way. They arrive at the watcher's poll interval.
+A CLASP client can subscribe to document changes this way. They arrive at the watcher's poll interval (500 ms by default).
 
 ```rust
 use clasp_defra_bridge::{DefraBridge, SignalSender, SignalReceiver};
@@ -106,7 +107,7 @@ This crate wraps DefraDB sync messages as `TunnelMessage` variants:
 
 Address namespace: `/defra/sync/{peer_id}/{collection}`
 
-Experimental: the crate defines and encodes the messages and tracks peers. No relay or client uses it yet.
+Experimental: the crate defines and encodes the messages and tracks peers. A received `DagBlock` is acknowledged but not written to the local DefraDB, and no relay or client uses the crate yet.
 
 ### clasp-registry-defra
 
@@ -176,7 +177,7 @@ Verify end-to-end state propagation across two DefraDB nodes:
 2. `test_state_store_sync`: set param via DefraStateStore on node 1, verify on node 2
 3. `test_config_sync`: save router config on node 1, load from node 2
 
-All three pass with 3-5 second sync windows on a local Docker network.
+Each test waits 3 to 4 seconds for DefraDB to replicate on a local Docker network.
 
 ## Architecture Decisions
 
@@ -187,7 +188,7 @@ DefraDB is Go, CLASP is Rust. HTTP/GraphQL is the cleanest boundary: no CGO, no 
 DefraDB documents get CIDs, not sequential IDs. Local AtomicU64 counter initialized from max(seq) on startup. Cross-router sync uses DefraDB's native Merkle CRDT replication.
 
 ### ADR-003: Pattern matching simplification
-CLASP uses `*` (one segment) and `**` (multi-segment) wildcards. DefraDB `_like` only supports `%`. Both map to `%` for journal queries. Exact segment matching happens at the CLASP router level.
+CLASP uses `*` (one segment) and `**` (multi-segment) wildcards. DefraDB `_like` only supports `%`. Both map to `%` for journal queries, which can select too much (`%` also crosses `/`), so the journal then keeps only the entries CLASP's own matcher accepts.
 
 ### ADR-004: No cyclic re-export
 `clasp-journal-defra` is standalone, not a feature flag on `clasp-journal`. Avoids cyclic dependency.
@@ -196,14 +197,14 @@ CLASP uses `*` (one segment) and `**` (multi-segment) wildcards. DefraDB `_like`
 `SignalSender` and `SignalReceiver` traits, not direct `clasp-client` dependency. Enables mock-based unit testing.
 
 ### ADR-006: Write-through cache
-DashMap for reads and writes in memory. A bounded, per-address coalescing write-back queue and a background worker for async DefraDB writes (it was an unbounded channel until the relay-scaling work; a slow DefraDB could grow it without limit). CLASP conflict strategies (LWW, Max, Min, Lock) enforced in CLASP layer; DefraDB stores resolved results.
+DashMap for reads and writes in memory. A bounded, per-address coalescing write-back queue and a background worker for async DefraDB writes (before 5.0 it was an unbounded channel, which a slow DefraDB could grow without limit). CLASP conflict strategies (LWW, Max, Min, Lock) enforced in CLASP layer; DefraDB stores resolved results.
 
 ### ADR-007: Timestamps stored as seconds
 DefraDB `Int` is 32-bit signed. CLASP timestamps (microseconds) are divided by 1,000,000 for storage and multiplied back on read. Valid until 2038. If DefraDB adds Int64, migrate to microsecond precision.
 
 ## DefraDB API Notes
 
-Verified against DefraDB `latest` Docker image (2026-03):
+Verified against the DefraDB `latest` Docker image (2026-03). CI and the Marketplace setup pin DefraDB 1.2.0.
 
 - Schema provisioning: `POST /api/v0/collections` with raw SDL body (`Content-Type: text/plain`)
 - Create mutation: `add_X` (not `create_X`)

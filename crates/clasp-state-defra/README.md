@@ -27,7 +27,7 @@ use clasp_core::Value;
 
 let store = DefraStateStore::new("http://localhost:9181", DefraStateConfig::default()).await?;
 
-// Start background workers
+// Start the background writer (start_sync(shutdown) starts the poll for remote changes)
 let _writer = store.start_writer();
 
 // Hot path: sub-100us

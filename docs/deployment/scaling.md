@@ -59,7 +59,7 @@ net.netfilter.nf_conntrack_max = 131072
 
 ## Backpressure and limits
 
-The relay applies per-connection backpressure so one slow consumer cannot stall the others. This is transparent on upgrade.
+The relay applies per-connection backpressure so one slow consumer cannot stall the others. What changed from 4.x is under [Upgrade behavior changes](#upgrade-behavior-changes).
 
 - **Message size.** WebSocket messages are bounded at one CLASP frame, 65,547 bytes. The relay binary has no flag for this; only code that embeds the router and builds its own `WebSocketServer` with a `WebSocketConfig` can change it. An oversized message is rejected with a defined error and the connection is closed, not silently dropped.
 - **Outbound queue and drop policy.** Each connection has a bounded outbound queue (256 messages or 1 MiB by default, whichever fills first; `--max-queued-messages` and `--max-queued-bytes` set them for WebSocket clients). When it fills, behavior depends on signal type:
@@ -72,7 +72,7 @@ The relay applies per-connection backpressure so one slow consumer cannot stall 
 
 ## Upgrade behavior changes
 
-Two backpressure defaults changed and are worth noting when upgrading an existing deployment:
+Three backpressure defaults changed and are worth noting when upgrading an existing deployment:
 
 - The WebSocket message limit is one CLASP frame, 65,547 bytes (16 MiB in 4.x, the unbounded library default before that). No valid CLASP message is larger.
 - A connection that has 8 MiB queued, or whose writes make no progress for 30 s, is closed (5.0). Before, replies queued without bound and a stalled write waited forever.

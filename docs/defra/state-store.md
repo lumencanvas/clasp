@@ -36,7 +36,7 @@ SET /lights/brightness 0.8
 
 1. `set()` updates the DashMap immediately (synchronous, sub-100us)
 2. The write goes into a write-back queue that keeps only the latest write per address, so a fast-changing parameter costs one pending write, not one per change. The queue holds at most `max_pending_writes` addresses; past that the oldest pending write is dropped (its later value, if any, is still written).
-3. A background worker flushes the queue to DefraDB in batches
+3. A background worker writes the queued params to DefraDB one address at a time (a read, then an add or update)
 4. DefraDB replicates to peers via Merkle CRDTs
 5. A sync worker polls DefraDB for remote changes and merges them into the cache
 
@@ -95,7 +95,7 @@ println!("cached: {}, pending: {}", stats.cached_params, stats.pending_writes);
 | `max_cache_size` | 10,000 | Maximum cached params (LRU eviction from cache, not DefraDB) |
 | `sync_interval` | 5 seconds | How often to poll DefraDB for remote changes |
 | `preload` | true | Load all state from DefraDB into cache on startup |
-| `write_batch_size` | 100 | Number of writes to batch before flushing |
+| `write_batch_size` | 100 | Queued writes the worker takes at a time (each is still its own request) |
 | `max_pending_writes` | 100,000 | Most distinct addresses waiting to be written while DefraDB is slow or unreachable |
 
 ## Conflict Resolution
@@ -115,7 +115,7 @@ Limits in a cluster:
 
 ## Crash Recovery
 
-With `preload: true`, the store loads all state from DefraDB when `DefraStateStore::new()` is called. No separate recovery step needed: the constructor handles it.
+With `preload: true`, the store loads all state from DefraDB when `DefraStateStore::new()` is called. No separate recovery step needed: the constructor handles it. If that load fails, the store logs a warning and starts with an empty cache.
 
 ## Timestamps
 

@@ -9,7 +9,7 @@ Two-node DefraDB cluster for CLASP integration testing.
 ## Quick start
 
 ```bash
-# Start nodes (waits for health checks)
+# Start nodes, provision the schemas and set up replication
 ./setup.sh
 
 # Run integration tests
@@ -36,6 +36,6 @@ docker compose down -v
 ## Health check
 
 ```bash
-curl http://localhost:9181/api/v0/
-curl http://localhost:9182/api/v0/
+curl http://localhost:9181/health-check
+curl http://localhost:9182/health-check
 ```

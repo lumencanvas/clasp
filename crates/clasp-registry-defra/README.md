@@ -24,7 +24,7 @@ let local = store.find_by_namespace("/venue/main").await?;
 
 ## What syncs
 
-When two CLASP routers use DefraDB-backed entity stores pointed at peered DefraDB nodes, entity registrations, status changes, and revocations propagate automatically via Merkle CRDTs.
+When two programs use DefraDB-backed entity stores pointed at peered DefraDB nodes, entity registrations, status changes, and revocations propagate automatically via Merkle CRDTs. `clasp-relay` does not use this crate: its `--registry-db` is SQLite.
 
 ## License
 

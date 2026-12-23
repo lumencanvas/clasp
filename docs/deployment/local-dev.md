@@ -54,7 +54,7 @@ Start it:
 docker compose up
 ```
 
-This gives you a relay with auth on port 7350, state snapshots in a persistent volume, and CORS configured for a Vite dev server on port 5173. The image builds from crates published on crates.io (see [Docker Deployment](docker.md)), so to try features that are not published yet, run the relay from the repository with Cargo instead. The image holds the chat app's config at `/etc/clasp/chat.json`, but the relay reads an app config only from `--app-config`, as above. To use your own scopes, mount your file and name it there.
+This gives you a relay with auth on port 7350, state snapshots in a persistent volume, and CORS configured for a Vite dev server on port 5173. The image builds from crates published on crates.io (see [Docker Deployment](docker.md)), so to try changes that are not published yet, run the relay from the repository with Cargo instead. The image holds the chat app's config at `/etc/clasp/chat.json`; name it with `--app-config`, as above (without the flag the relay still finds it, with a deprecation warning). To use your own scopes, mount your file and name it there.
 
 ## Environment Variables
 

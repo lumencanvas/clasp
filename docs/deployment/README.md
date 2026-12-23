@@ -12,7 +12,7 @@ The `clasp server` command in the `clasp` CLI is not a router. It is a debug lis
 
 ## Feature Flags
 
-The relay uses Cargo feature flags to enable optional subsystems. Only compile what you need, or use `full` for everything. The relay ignores a flag that needs a feature it was built without, as 4.5 did, and logs a warning that names the feature.
+The relay uses Cargo feature flags to enable optional subsystems. Only compile what you need, or use `full` for everything. The relay ignores a 4.5 flag that needs a feature it was built without (`--journal`, `--mqtt-port`, `--metrics-port` and others), as 4.5 did, and logs a warning that names the feature. The cluster flags (`--nats-url`, `--redis-url`, `--state-backend defra` or `kv`), `--journal-backend defra` and `--token-signing-key` stop the relay at startup instead.
 
 | Feature          | Description                                                   |
 | ---------------- | ------------------------------------------------------------- |
@@ -52,6 +52,7 @@ The default build includes `websocket` and `rendezvous` support. The relay needs
 - [Relay Server](relay.md): what the relay is, how to configure it
 - [Docker Deployment](docker.md): building and running containers
 - [Cloud Deployment](cloud.md): DigitalOcean walkthrough
+- [DigitalOcean 1-Click Deploy](digitalocean-marketplace.md): the Marketplace image and `clasp-setup`
 - [Capacity and Sizing](capacity.md): clients and messages per server size, measured
 - [Scaling and Tuning](scaling.md): host limits and backpressure for many connections
 - [Running a Cluster](cluster.md): several relays acting as one over NATS
