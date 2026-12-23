@@ -64,7 +64,7 @@ import { matchPattern } from './pattern';
 import { keptCurrent } from './fresh';
 import { ADDRESS_NOT_FOUND, PendingGets } from './gets';
 import { sameValue } from './same-value';
-import { timelineValue } from './timeline';
+import { timelineValue, type Timeline } from './timeline';
 
 /** ERROR codes that refuse the connection's token: Unauthorized, TokenExpired. */
 const TOKEN_REFUSED = new Set([300, 302]);
@@ -613,20 +613,34 @@ export class Clasp {
    *   { time: 0, value: 0.0 },
    *   { time: 1_000_000, value: 1.0, easing: 'ease-out' },
    * ], { startTime: clasp.time() + 5_000_000 });
+   *
+   * // The same timeline as one object
+   * clasp.timeline('/lumen/layer/0/opacity', { keyframes, startTime: clasp.time() + 5_000_000 });
    * ```
    */
   timeline(
     address: string,
     keyframes: TimelineKeyframe[],
     options?: { loop?: boolean; startTime?: number; duration?: number }
+  ): void;
+  timeline(address: string, timeline: Partial<Timeline>): void;
+  timeline(
+    address: string,
+    keyframes: TimelineKeyframe[] | Partial<Timeline>,
+    options?: { loop?: boolean; startTime?: number; duration?: number }
   ): void {
-    const value = timelineValue({ ...options, keyframes, loop: options?.loop ?? false });
+    const given: Partial<Timeline> = Array.isArray(keyframes) ? { ...options, keyframes } : { ...keyframes };
+    const timeline: Timeline = {
+      ...given,
+      keyframes: Array.isArray(given.keyframes) ? given.keyframes : [],
+      loop: given.loop ?? false,
+    };
     const msg: PublishMessage = {
       type: 'PUBLISH',
       address,
       signal: 'timeline',
-      value,
-      timestamp: options?.startTime ?? this.time(),
+      value: timelineValue(timeline),
+      timestamp: timeline.startTime ?? this.time(),
     };
     this.send(msg, QoS.Confirm);
   }
@@ -759,6 +773,11 @@ export class Clasp {
     this.ws?.close();
     this.ws = null;
     this._connected = false;
+  }
+
+  /** The same as `close()`. */
+  disconnect(): void {
+    this.close();
   }
 
   // Private methods

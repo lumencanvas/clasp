@@ -61,6 +61,7 @@ The main client class. All state operations, subscriptions, and signal methods a
 |-------------------------------|--------------------|-------------------------------------------------|
 | `connect()`                   | `Promise<void>`    | Manually (re)connect to the router              |
 | `close()`                     | `void`             | Disconnect and release resources                |
+| `disconnect()`                | `void`             | The same as `close()`                           |
 | `connected`                   | `boolean` (getter) | Whether the client is currently connected       |
 | `session`                     | `string \| null` (getter) | The session ID the router assigned, `null` before connecting |
 | `server`                      | `ServerInfo \| null` (getter) | The router's `{ name, version, features }` from its WELCOME |
@@ -115,6 +116,7 @@ The object `subscribeResumable()` returns has no exported type name. `cursor()` 
 | `stream(address: string, value: Value)`                                         | `void`  | Send a continuous stream value (no state storage)|
 | `gesture(address: string, id: number, phase: GesturePhase, payload?: Value)`    | `void`  | Send touch or pen input. `id` is an integer that ties the phases of one gesture together. Subscribers get the payload's fields plus `phase` and `gestureId` |
 | `timeline(address: string, keyframes: TimelineKeyframe[], options?: TimelineOptions)` | `void`  | Send keyframe automation; subscribers get it as a map and play it |
+| `timeline(address: string, timeline: Partial<Timeline>)` | `void`  | The same, with keyframes and options in one object (`{ keyframes, loop, startTime, duration }`) |
 
 ### Bundles
 

@@ -83,6 +83,19 @@ describe.skipIf(!RELAY_BUILT)('Timelines through the relay', () => {
   let relay: ChildProcess | undefined;
   afterAll(() => relay?.kill());
 
+  it('can be sent as one object, as 4.3 accepted without a throw', () => {
+    const client = new Clasp('ws://unused', { reconnect: false });
+    const sent: PublishMessage[] = [];
+    (client as unknown as { send(m: PublishMessage): void }).send = (m) => sent.push(m);
+    client.timeline('/show/fade', { ...fade, duration: 2_000_000, startTime: 5 });
+    client.timeline('/show/empty', { loop: false } as Partial<Timeline>);
+    client.timeline('/show/array', fade.keyframes, { loop: true, startTime: 5 });
+    expect(timelineFrom(sent[0].value!)).toEqual({ ...fade, duration: 2_000_000, startTime: 5 });
+    expect(sent[0].timestamp).toBe(5);
+    expect(timelineFrom(sent[1].value!)).toEqual({ keyframes: [], loop: false });
+    expect(sent[2].value).toEqual(timelineValue({ ...fade, startTime: 5 }));
+  });
+
   it('reach a subscriber with their keyframes', async () => {
     const started = await spawnRelay();
     relay = started.relay;

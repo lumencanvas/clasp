@@ -113,6 +113,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Pattern matching is the same in the router, snapshots, scopes, journals and every client (JS, Python, Rust, Arduino, embedded, Bridge app).
 - `max_sessions` holds under concurrent connects and covers QUIC.
 - Rust `Clasp::close()` closes the connection, after writing what was queued (up to 2 s). It dropped up to the last 100 messages sent before it.
+- JS `timeline()` takes the timeline as one object as well as keyframes and options; `disconnect()` is the same as `close()`.
 - `tools/clasp-test` builds again, and its pub/sub and parameter checks fail when messages are missing or wrong (they passed regardless).
 - Rust `CryptoClient` sends maps, so JS peers can decrypt them.
 - OSC adapter strips the configured namespace (it stripped a fixed `/osc`).
