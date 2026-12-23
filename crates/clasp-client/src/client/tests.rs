@@ -32,9 +32,7 @@ impl Harness {
             id,
             ClientSubscription {
                 pattern: pattern.to_string(),
-                callback: Box::new(move |_, address| {
-                    seen.lock().push((id, address.to_string()))
-                }),
+                callback: Box::new(move |_, address| seen.lock().push((id, address.to_string()))),
                 cursor: cursor.map(AtomicU64::new),
                 since: AtomicU64::new(u64::MAX),
                 limits: SubscribeLimits::NONE,
