@@ -198,7 +198,7 @@ Easing types: `linear` (default), `ease-in`, `ease-out`, `ease-in-out`, `step`, 
 ### Path Format
 
 - Forward-slash separated: `/lights/brightness`, `/sensors/room/1/temp`
-- Must start with `/`
+- Start with `/` (a router still takes `a/b` as `/a/b` for 4.x apps; deprecated)
 - Case-sensitive
 - Avoid a trailing slash
 - At most 1024 bytes, 64 segments and, in a pattern, 8 `**`

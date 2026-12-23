@@ -15,6 +15,13 @@ map values, events, streams, gestures, bundles, that a trailing `**` does
 not match the parent, GET by the writer and by another client, a GET of a
 missing address, and that a late joiner gets current values but no events.
 
+`legacy-compat.mjs` checks, for `@clasp-to/core` 3.3.2, 4.0.3, 4.3.1,
+4.3.2 and the current client, what unchanged 3.x and 4.x apps rely on:
+addresses and patterns without the leading `/` (a SET then GET, a
+subscription, an event, a slashed subscriber of a bare write, a bare `**`,
+a GET by another client), that callbacks hear current values again after a
+reconnect, and both timeline call shapes.
+
 A 4.5.0 relay binary: `git archive v4.5.0 deploy/relay | tar -x -C DIR`,
 delete the `[patch.crates-io]` table from `DIR/deploy/relay/Cargo.toml` so
 it builds from the published 4.5 crates, then `cargo build --release` there.
@@ -27,3 +34,9 @@ except two that are expected:
   in 4.5.
 - `clasp-to` 4.2.0: a client's GET of an address it wrote itself times
   out, against the 4.5 relay as well. A bug in that client, fixed in 4.3.0.
+
+Results on 2026-12-23 (legacy checks, relay with the compatibility pass):
+every client passes all nine against the current relay. Against 4.5, the
+four that need a subscription without the slash fail for every client (4.5
+refused it with ERROR 202 and cut the first character off what it
+delivered); the other five pass.

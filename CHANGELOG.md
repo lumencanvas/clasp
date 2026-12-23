@@ -41,7 +41,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Breaking
 
-- Addresses and patterns must start with `/`, and are limited to 1024 bytes, 64 segments and 8 `**` (ERROR 200).
+- Addresses and patterns are limited to 1024 bytes, 64 segments and 8 `**`, and may not have an empty segment in the middle (ERROR 200).
 - A trailing `**` matches one or more segments everywhere: `/lights/**` no longer matches `/lights`.
 - E2E wire v2 does not interoperate with v1.
 - Rust API: new enum variants (`Message::Logged`, `MessageType::Logged`, `Action::Federation`, `CapError::InvalidScope`, `ValidationResult::Unavailable`); new struct fields; `Session::send` family replaced by the router's `Deliverer`; `StateStoreConfig.max_bytes`; `TokenSigner::issue` takes a `Duration`; `health_router` replaces `start_health_server`; `GestureRegistry::process` takes the session; `Session::take_rate` replaces `check_rate_limit`; `Router::shared_state()` returns the `Arc<RouterState>` alone; `MqttServerAdapter::new` and `OscServerAdapter::new` are crate-private (serve them with `serve_all`); `RelayConfig` converts from `Cli` with `TryFrom`.
@@ -59,6 +59,10 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - The relay refuses to start with options it used to ignore: a flag whose feature it was built without, `--cert`/`--key` that nothing uses, `--trust-anchor` or `--registry-db` without `--auth-port`, `--persist-interval 0`, and an `--admin-token` file that does not hold a `cpsk_` token.
 - `@clasp-to/sdk`: device calls match the relay. `Device.createChild`, `provision`, `provisionBatch`, `children` and `revoke` are gone (the relay never had them), and `RegistryClient` uses the registry's field names.
 - `@clasp-to/sdk`: `RelayBuilder.tls()` also serves `wss://`, and `toKubernetes()` passes flags.
+
+### Deprecated
+
+- An address or pattern without its leading `/` (`room/x`, `room/**`), as 4.x apps sent. A router adds the `/` and sends that client its own spelling back, so such apps keep working, and subscriptions without the slash now work too (4.x refused them).
 
 ### Added
 

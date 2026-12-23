@@ -360,7 +360,11 @@ Maximum string length: 65535 bytes.
 
 ### Address Limits
 
-An address or pattern in a message sent to a router must start with `/` and have no empty segment except a trailing one (`/a//b` is refused, `/a/` is not), and may be at most 1024 bytes long, have at most 64 segments and, for a pattern, contain `**` at most 8 times (counting `**` inside a segment). The router refuses a message over a limit with ERROR 200 and keeps the connection; inside a BUNDLE, one address over a limit refuses the whole bundle. MQTT topics and OSC addresses are held to the same limits after the namespace is added; a namespace configured without its leading `/` (`osc`) gets one. Messages a router sends are not checked, so a client still receives a SNAPSHOT holding an address stored before the limits existed.
+An address or pattern in a message sent to a router starts with `/` (see [Addresses without the leading slash](#addresses-without-the-leading-slash)) and has no empty segment except a trailing one (`/a//b` is refused, `/a/` is not), and may be at most 1024 bytes long, have at most 64 segments and, for a pattern, contain `**` at most 8 times (counting `**` inside a segment). The router refuses a message over a limit with ERROR 200 and keeps the connection; inside a BUNDLE, one address over a limit refuses the whole bundle. MQTT topics and OSC addresses are held to the same limits after the namespace is added; a namespace configured without its leading `/` (`osc`) gets one. Messages a router sends are not checked, so a client still receives a SNAPSHOT holding an address stored before the limits existed.
+
+### Addresses without the leading slash
+
+Deprecated, for apps written against 4.x routers. A router adds the leading `/` to the address or pattern of a SET, GET, PUBLISH, SUBSCRIBE, QUERY or REPLAY, and of each of these in a BUNDLE, when it lacks one, before the limits above apply; `a/b` is `/a/b` in the router's store, scopes and subscriptions. From the first such message on, the router sends that session each address without the slash where only its subscriptions or GETs sent without the slash match it, unchanged where only its slashed subscriptions match or none does, and in both spellings (the one without the slash first; in a SNAPSHOT or BUNDLE, both entries) where both kinds match. This covers SET, PUBLISH, LOGGED, SNAPSHOT, BUNDLE, and the address of an ERROR or ACK. ANNOUNCE and FEDERATION_SYNC keep the strict rule, and an empty address is refused.
 
 ## Error Codes
 
@@ -378,7 +382,7 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 
 | Code | Name | Description |
 |------|------|-------------|
-| 200 | `InvalidAddress` | Address string does not conform to CLASP path rules (must start with `/`, no empty segments), or exceeds the [address limits](#address-limits) |
+| 200 | `InvalidAddress` | Address string does not conform to CLASP path rules (empty, or an empty segment), or exceeds the [address limits](#address-limits) |
 | 201 | `AddressNotFound` | Reply to a GET of an address with no value, sent only to a client whose Hello carried `notfound`. The error's address is the GET's. |
 | 202 | `PatternError` | Subscription pattern contains invalid wildcard syntax |
 

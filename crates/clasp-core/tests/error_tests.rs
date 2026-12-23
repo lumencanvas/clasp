@@ -454,10 +454,11 @@ async fn test_invalid_address_returns_error_400() {
         "Handshake should succeed"
     );
 
-    // Test various invalid address formats
+    // Test various address formats. One without its leading slash is taken
+    // as if it had one (deprecated, for 4.x apps).
     let invalid_addresses = vec![
         "//double/slash",           // Double leading slash
-        "no/leading/slash",         // Missing leading slash
+        "no/leading/slash",         // Missing leading slash: taken
         "/unclosed/**/wildcard/**", // Valid actually, but test anyway
     ];
 
@@ -483,6 +484,7 @@ async fn test_invalid_address_returns_error_400() {
         match response {
             Some(Message::Error(err)) => {
                 // Invalid address should return 200
+                assert_ne!(addr, "no/leading/slash", "taken, not refused: {err:?}");
                 assert!(
                     err.code == 200,
                     "Invalid address '{}' should return error code 200, got {}",
@@ -492,8 +494,8 @@ async fn test_invalid_address_returns_error_400() {
             }
             Some(Message::Ack(_)) => {
                 // Server accepted the address - this is fine for some "invalid" formats,
-                // but not for one without a leading slash
-                assert!(addr.starts_with('/'), "'{addr}' should be refused");
+                // but not for an empty segment
+                assert_ne!(addr, "//double/slash", "'{addr}' should be refused");
             }
             None => {
                 // No response - server may have ignored or we timed out

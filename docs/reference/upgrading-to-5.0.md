@@ -165,7 +165,7 @@ These apply to every client: JS, Python, Rust, embedded.
 
 **Must check** if you build addresses from user input or other systems.
 
-- An address or pattern must start with `/`. A 5.0 router refuses `a/b` with ERROR 200 (the session stays open). The 4.x router accepted it but stored and delivered it inconsistently.
+- An address or pattern should start with `/`. One sent without it still works: a 5.0 router adds the `/` (`a/b` is stored and matched as `/a/b`) and sends your client back the spelling it used, so a 4.x app that writes `room/x` and subscribes to `room/**` keeps working, and now works with apps that write `/room/x` too. On 4.x such a SUBSCRIBE was refused with ERROR 202 and a delivered address lost its first character. Leaving the slash off is deprecated: write it in new code.
 - An address or pattern is at most 1024 bytes, 64 segments and 8 `**`. Over a limit: ERROR 200.
 - An address with an empty segment in the middle (`/a//b`, or an MQTT topic `a//b`) is refused with ERROR 200 (MQTT: the PUBLISH is dropped, the filter fails). The spec never allowed it; 4.x stored it but could not carry it between cluster pods. A trailing empty segment (`/a/`) is still allowed.
 - MQTT and OSC namespaces set without the slash (`--osc-namespace osc`) are fixed up for you.

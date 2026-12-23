@@ -5,8 +5,9 @@
 #   run.sh OLD_RELAY NEW_RELAY
 #
 # OLD_RELAY and NEW_RELAY are clasp-relay binaries. Fetches @clasp-to/core
-# 4.3.2 and clasp-to 4.2.0 into a scratch directory, builds the current JS
-# client and both Rust checks, and prints one line per check.
+# 3.3.2, 4.0.3, 4.3.1 and 4.3.2 and clasp-to 4.2.0 into a scratch
+# directory, builds the current JS client and both Rust checks, and prints
+# one line per check.
 set -euo pipefail
 OLD=${1:?old relay binary}
 NEW=${2:?new relay binary}
@@ -15,8 +16,13 @@ ROOT=$(git -C "$HERE" rev-parse --show-toplevel)
 WORK=${WORK:-$(mktemp -d)}
 PORT=${PORT:-17500}
 
-(cd "$WORK" && npm pack -q @clasp-to/core@4.3.2 >/dev/null && tar xzf clasp-to-core-4.3.2.tgz &&
-  cd package && npm install -q --omit=dev >/dev/null)
+# Published JS clients that apps still pin, for the legacy checks.
+LEGACY="3.3.2 4.0.3 4.3.1 4.3.2"
+for v in $LEGACY; do
+  mkdir -p "$WORK/core-$v"
+  (cd "$WORK/core-$v" && npm pack -q "@clasp-to/core@$v" >/dev/null && tar xzf "clasp-to-core-$v.tgz" &&
+    cd package && npm install -q --omit=dev >/dev/null)
+done
 python3 -m venv "$WORK/py42" && "$WORK/py42/bin/pip" install -q clasp-to==4.2.0
 python3 -m venv "$WORK/py-current" && "$WORK/py-current/bin/pip" install -q "$ROOT/bindings/python"
 (cd "$ROOT/bindings/js/packages/clasp-core" && npm run -s build >/dev/null)
@@ -24,7 +30,7 @@ for p in rust-4.5 rust-current; do
   (cd "$HERE/$p" && CARGO_TARGET_DIR="$WORK/target-$p" cargo build -q)
 done
 
-JS43=$WORK/package/dist/index.mjs
+JS43=$WORK/core-4.3.2/package/dist/index.mjs
 JSNOW=$ROOT/bindings/js/packages/clasp-core/dist/index.mjs
 for relay in old new; do
   bin=$OLD; [ "$relay" = new ] && bin=$NEW
@@ -39,6 +45,10 @@ for relay in old new; do
     "$WORK/py-current/bin/python" "$HERE/py_compat.py" "$url" "py-current-$relay" | tail -1
     "$WORK/target-rust-4.5/debug/rs-compat" "$url" "rust-4.5.0-$relay" | tail -1
     "$WORK/target-rust-current/debug/rs-compat" "$url" "rust-current-$relay" | tail -1
+    for v in $LEGACY; do
+      node "$HERE/legacy-compat.mjs" "$WORK/core-$v/package/dist/index.mjs" "$url" "legacy-$v-$relay" | tail -1
+    done
+    node "$HERE/legacy-compat.mjs" "$JSNOW" "$url" "legacy-current-$relay" | tail -1
   } >>"$WORK/results.jsonl" 2>>"$WORK/stderr.txt" || true
   kill "$pid"
   wait "$pid" 2>/dev/null || true

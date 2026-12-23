@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use clasp_core::{codec, ErrorMessage, Message, SecurityMode, TokenValidator};
+use clasp_core::{codec, ErrorMessage, Frame, Message, SecurityMode, TokenValidator};
 use clasp_transport::{TransportEvent, TransportReceiver};
 use dashmap::DashMap;
 use parking_lot::RwLock;
@@ -272,6 +272,23 @@ impl Connection {
         session
     }
 
+    /// Decode a frame from the client of an established session, adding
+    /// the leading `/` to any address it was sent without (as a 4.x router
+    /// took them) before the address limits apply. The session's outbox
+    /// records such a client's spelling to give it back.
+    fn decode(&self, conn_session: &Session, data: &[u8]) -> clasp_core::Result<(Message, Frame)> {
+        let (mut message, frame) = codec::decode_without_limits(data)?;
+        let lacks_slash = clasp_core::limits::needs_leading_slashes(&message);
+        conn_session.outbox.note_inbound(&message, lacks_slash, || {
+            self.subscriptions.of_session(&conn_session.id)
+        });
+        if lacks_slash {
+            clasp_core::limits::add_leading_slashes(&mut message);
+        }
+        clasp_core::limits::check_inbound(&message)?;
+        Ok((message, frame))
+    }
+
     /// One frame from the client of an established session.
     async fn on_data(
         &self,
@@ -292,7 +309,7 @@ impl Connection {
         conn_session.touch();
 
         // Decode message
-        match codec::decode(&data) {
+        match self.decode(conn_session, &data) {
             Ok((msg, frame)) => {
                 // Rate limit, a BUNDLE by the messages it
                 // carries. A flood gets one ERROR 429.

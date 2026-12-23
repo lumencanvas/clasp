@@ -7,24 +7,58 @@
 //! and nothing more; a direct send elsewhere does not compile.
 
 use bytes::Bytes;
+use clasp_core::Message;
 use clasp_transport::{DropPolicy, PushOutcome, Queued, TransportError, TransportSender};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
+use super::slashless::{self, Slashless, Spelled};
+use crate::subscription::Subscription;
 use crate::telemetry::SentTally;
 
 pub(crate) struct Outbox {
     transport: Arc<dyn TransportSender>,
+    /// Set once the client sends an address without its leading `/`.
+    slashless: OnceLock<Box<Slashless>>,
     #[cfg(any(test, feature = "egress-oracle"))]
-    oracle: std::sync::OnceLock<audit::Binding>,
+    oracle: OnceLock<audit::Binding>,
 }
 
 impl Outbox {
     pub(crate) fn new(transport: Arc<dyn TransportSender>) -> Self {
         Self {
             transport,
+            slashless: OnceLock::new(),
             #[cfg(any(test, feature = "egress-oracle"))]
-            oracle: std::sync::OnceLock::new(),
+            oracle: OnceLock::new(),
+        }
+    }
+
+    /// Record `message`, as the client sent it, before the router adds the
+    /// leading `/` it left off any address. From the first message that
+    /// lacks one (`lacks_slash`) on, each frame to the session is given back
+    /// the client's spelling (see [`slashless`]); `existing` gives the
+    /// subscriptions the session made before that.
+    pub(crate) fn note_inbound(
+        &self,
+        message: &Message,
+        lacks_slash: bool,
+        existing: impl FnOnce() -> Vec<Subscription>,
+    ) {
+        let record = match self.slashless.get() {
+            Some(record) => record,
+            None if lacks_slash => self
+                .slashless
+                .get_or_init(|| Box::new(Slashless::begin(existing()))),
+            None => return,
+        };
+        record.inbound(message);
+    }
+
+    fn spelled(&self, data: Bytes) -> Spelled {
+        match self.slashless.get() {
+            Some(record) => record.outbound(data),
+            None => Spelled::AsIs(data),
         }
     }
 
@@ -61,6 +95,16 @@ impl Outbox {
     pub(in crate::delivery) async fn send(&self, data: Bytes) -> Result<(), TransportError> {
         #[cfg(any(test, feature = "egress-oracle"))]
         self.audit(&data);
+        match self.spelled(data) {
+            Spelled::AsIs(data) | Spelled::One(data) => self.send_frame(data).await,
+            Spelled::Both { bare, slashed } => {
+                self.send_frame(bare).await?;
+                self.send_frame(slashed).await
+            }
+        }
+    }
+
+    async fn send_frame(&self, data: Bytes) -> Result<(), TransportError> {
         let bytes = data.len();
         self.transport.send(data).await?;
         crate::telemetry::sent(bytes);
@@ -70,6 +114,16 @@ impl Outbox {
     pub(in crate::delivery) fn try_send(&self, data: Bytes) -> Result<(), TransportError> {
         #[cfg(any(test, feature = "egress-oracle"))]
         self.audit(&data);
+        match self.spelled(data) {
+            Spelled::AsIs(data) | Spelled::One(data) => self.try_send_frame(data),
+            Spelled::Both { bare, slashed } => {
+                self.try_send_frame(bare)?;
+                self.try_send_frame(slashed)
+            }
+        }
+    }
+
+    fn try_send_frame(&self, data: Bytes) -> Result<(), TransportError> {
         let bytes = data.len();
         self.transport.try_send(data)?;
         crate::telemetry::sent(bytes);
@@ -86,6 +140,25 @@ impl Outbox {
     ) -> Result<PushOutcome, TransportError> {
         #[cfg(any(test, feature = "egress-oracle"))]
         self.audit(&data);
+        match self.spelled(data) {
+            Spelled::AsIs(data) | Spelled::One(data) => {
+                self.try_send_frame_classified(data, policy, key, tally)
+            }
+            Spelled::Both { bare, slashed } => {
+                let bare_key = slashless::bare_key(&key);
+                self.try_send_frame_classified(bare, policy, bare_key, tally)?;
+                self.try_send_frame_classified(slashed, policy, key, tally)
+            }
+        }
+    }
+
+    fn try_send_frame_classified(
+        &self,
+        data: Bytes,
+        policy: DropPolicy,
+        key: Option<Arc<str>>,
+        tally: &mut SentTally,
+    ) -> Result<PushOutcome, TransportError> {
         let bytes = data.len();
         let outcome = self.transport.try_send_classified(data, policy, key)?;
         if matches!(

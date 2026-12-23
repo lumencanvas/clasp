@@ -22,7 +22,7 @@ Addresses follow the pattern `/namespace/category/instance/property`. There is n
 
 Rules:
 
-- Addresses must start with `/`.
+- Addresses start with `/`. A router still takes one sent without it (`a/b`, as 4.x apps sent) and treats it as `/a/b`, but that is deprecated.
 - Segments are separated by `/`.
 - Empty segments between slashes are not allowed (e.g., `/lights//brightness` is invalid).
 - Segments can contain any characters except `/`.

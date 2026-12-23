@@ -25,6 +25,7 @@ mod reply;
 #[cfg(feature = "rules")]
 mod rules;
 mod settle;
+mod slashless;
 mod welcome;
 mod write;
 pub use welcome::WelcomeSnapshot;
