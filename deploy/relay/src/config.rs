@@ -16,6 +16,7 @@ mod auth_args;
 mod cli;
 mod cluster_warnings;
 mod journal_args;
+mod legacy;
 mod listener_args;
 mod nats_url;
 mod rate;
@@ -26,6 +27,7 @@ mod validate;
 pub use auth_args::AuthArgs;
 pub use cli::Cli;
 pub use journal_args::JournalRetentionArgs;
+pub use legacy::{APP_CONFIG_DIRS, NO_EXPIRY_TOKEN_TTL};
 pub use listener_args::ListenerArgs;
 pub use nats_url::{nats_url_credentials, redact_url};
 pub use rate::RateArgs;
@@ -72,6 +74,8 @@ pub struct RelayConfig {
     pub key: Option<PathBuf>,
     /// Serve WebSocket over TLS with `cert` and `key`.
     pub ws_tls: bool,
+    /// Serve MQTT over TLS with `cert` and `key`.
+    pub mqtt_tls: bool,
 
     // -- MQTT --
     pub mqtt_port: Option<u16>,
@@ -216,6 +220,7 @@ impl Default for RelayConfig {
             cert: None,
             key: None,
             ws_tls: false,
+            mqtt_tls: false,
             mqtt_port: None,
             mqtt_namespace: "/mqtt".into(),
             osc_port: None,
@@ -292,13 +297,7 @@ impl TryFrom<Cli> for RelayConfig {
         let app_config_path = cli.app_config.clone();
 
         let app_config = match app_config_path.as_ref() {
-            Some(path) => {
-                let json = std::fs::read_to_string(path)
-                    .map_err(|e| format!("Failed to read app config {}: {}", path.display(), e))?;
-                let parsed = serde_json::from_str::<crate::app_config::AppConfig>(&json)
-                    .map_err(|e| format!("Failed to parse app config {}: {}", path.display(), e))?;
-                Some(parsed)
-            }
+            Some(path) => Some(read_app_config(path)?),
             None => None,
         };
 
@@ -314,6 +313,7 @@ impl TryFrom<Cli> for RelayConfig {
             cert: cli.cert,
             key: cli.key,
             ws_tls: cli.ws_tls,
+            mqtt_tls: cli.mqtt_tls,
             mqtt_port: cli.mqtt_port,
             mqtt_namespace: cli.mqtt_namespace,
             osc_port: cli.osc_port,
@@ -402,6 +402,14 @@ pub fn parse_size(s: &str) -> Result<u64, String> {
         .ok()
         .and_then(|n| n.checked_mul(unit))
         .ok_or_else(|| format!("'{}' is not a size (examples: 1048576, 512K, 64M, 1G)", s))
+}
+
+/// Read and parse the app config at `path`.
+fn read_app_config(path: &std::path::Path) -> Result<crate::app_config::AppConfig, String> {
+    let json = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read app config {}: {}", path.display(), e))?;
+    serde_json::from_str::<crate::app_config::AppConfig>(&json)
+        .map_err(|e| format!("Failed to parse app config {}: {}", path.display(), e))
 }
 
 /// Build the pod id for this process start.

@@ -630,7 +630,7 @@ fn entity_token_max_age_defaults_to_30_days() {
     let from_cli = RelayConfig::try_from(Cli::parse_from(["clasp-relay"])).unwrap();
     assert_eq!(from_cli.auth.entity_token_max_age, 30 * 24 * 3600);
     assert_eq!(RelayConfig::default().auth.entity_token_max_age, 30 * 24 * 3600);
-    assert!(RelayConfig::default().auth.check(None, false, 86400).is_ok());
+    assert!(RelayConfig::default().auth.check().is_ok());
 }
 
 #[test]

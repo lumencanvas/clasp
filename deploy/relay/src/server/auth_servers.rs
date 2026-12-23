@@ -153,13 +153,16 @@ fn bootstrap_admin_token(cpsk_validator: &CpskValidator, path: &std::path::Path)
             .trim()
             .to_string();
         // The validator takes only tokens with the CPSK prefix, so any other
-        // text would load and then never be accepted.
-        anyhow::ensure!(
-            t.len() > CpskValidator::PREFIX.len() && t.starts_with(CpskValidator::PREFIX),
-            "{} does not hold a CLASP token ({}...). Delete the file and the relay generates one",
-            path.display(),
-            CpskValidator::PREFIX
-        );
+        // text would load and then never be accepted (in 4.5 as well, which
+        // started all the same).
+        if !(t.len() > CpskValidator::PREFIX.len() && t.starts_with(CpskValidator::PREFIX)) {
+            tracing::warn!(
+                "{} does not hold a CLASP token ({}...), so there is no admin token, as in                  4.5. Delete the file and the relay generates one",
+                path.display(),
+                CpskValidator::PREFIX
+            );
+            return Ok(());
+        }
         tracing::info!("Admin token loaded from {}", path.display());
         t
     } else {

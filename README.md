@@ -178,7 +178,7 @@ Percentages are messages delivered. CLASP was the only one to deliver everything
 
 ## Upgrading from 4.x
 
-4.x clients work with a 5.0 relay and the other way round, which [`tools/compat`](tools/compat/) checks. Several relay settings that used to be allowed are now refused at startup, so read [Upgrading to 5.0](docs/reference/upgrading-to-5.0.md) before you update a server. [CHANGELOG.md](CHANGELOG.md) lists everything.
+4.x clients work with a 5.0 relay and the other way round, which [`tools/compat`](tools/compat/) checks. A relay started with its 4.5 flags runs as before and logs a warning for each setting to change, so read [Upgrading to 5.0](docs/reference/upgrading-to-5.0.md) before you update a server. [CHANGELOG.md](CHANGELOG.md) lists everything.
 
 ## Documentation
 

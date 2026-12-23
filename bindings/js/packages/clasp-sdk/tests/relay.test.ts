@@ -518,6 +518,12 @@ describe('RelayBuilder', () => {
       expect(new RelayBuilder().mqtt(1883).toArgs()).not.toContain('--allow-plaintext-mqtt')
     })
 
+    it('serves MQTT over TLS only when asked', () => {
+      const tls = new RelayBuilder().tls('c.pem', 'k.pem').mqtt(8883, { tls: true }).toArgs()
+      expect(tls).toContain('--mqtt-tls')
+      expect(new RelayBuilder().tls('c.pem', 'k.pem').mqtt(1883).toArgs()).not.toContain('--mqtt-tls')
+    })
+
     it('sets the health host', () => {
       const args = new RelayBuilder().healthPort(8080).healthHost('0.0.0.0').toArgs()
       expect(args).toEqual(['--health-port', '8080', '--health-host', '0.0.0.0'])

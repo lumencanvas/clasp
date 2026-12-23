@@ -45,7 +45,7 @@ const relay = await createRelay(r => r
 )
 ```
 
-A relay with an auth port issues tokens, and needs to know what they may do. Give it an `appConfig` with `scopes`, or turn off guests and registration with `.noGuest().noRegister()` (`noGuest: true, noRegister: true`). Otherwise it refuses to start, and `createRelay()` rejects with its message.
+A relay with an auth port issues tokens, and needs to know what they may do. Give it an `appConfig` with `scopes`, or turn off guests and registration with `.noGuest().noRegister()` (`noGuest: true, noRegister: true`). Otherwise every guest and registered token grants `read:/**` and `write:/**`, as in 4.5, and the relay logs a warning.
 
 Port `0` picks a free port for `port`, `authPort` and `healthPort`. Read it from `relay.url`, `relay.authUrl` and `relay.healthUrl`.
 

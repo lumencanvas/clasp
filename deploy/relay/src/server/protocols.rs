@@ -93,11 +93,7 @@ pub(super) fn multi_protocol_config(
     #[cfg(feature = "mqtt-server")]
     let mqtt_config = if let Some(mqtt_port) = config.mqtt_port {
         let addr = format!("{}:{}", config.host, mqtt_port);
-        let scheme = if config.cert.is_some() && config.key.is_some() {
-            "mqtts"
-        } else {
-            "mqtt"
-        };
+        let scheme = if config.mqtt_tls { "mqtts" } else { "mqtt" };
         tracing::info!(
             "MQTT: {}://{} (namespace: {})",
             scheme,
@@ -114,6 +110,7 @@ pub(super) fn multi_protocol_config(
                 .cert
                 .as_ref()
                 .zip(config.key.as_ref())
+                .filter(|_| config.mqtt_tls)
                 .map(|(cert, key)| clasp_router::adapters::TlsConfig {
                     cert_path: cert.to_string_lossy().into_owned(),
                     key_path: key.to_string_lossy().into_owned(),

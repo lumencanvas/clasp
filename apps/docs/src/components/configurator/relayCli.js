@@ -77,15 +77,17 @@ export function relayCli(config) {
   if (config.mqttEnabled) {
     lines.push(`  --mqtt-port ${config.mqttPort}`)
     f('--mqtt-namespace', config.mqttNamespace, '/mqtt')
-    // With --cert and --key MQTT is served over TLS. Without them an
-    // authenticated relay only starts if plaintext tokens are accepted.
-    if (config.authEnabled && !(needsCert && tlsFiles)) lines.push('  --allow-plaintext-mqtt')
+    // With certificate files MQTT is served over TLS. Without them an
+    // authenticated relay warns unless plaintext tokens are accepted.
+    if (needsCert && tlsFiles) lines.push('  --mqtt-tls')
+    else if (config.authEnabled) lines.push('  --allow-plaintext-mqtt')
   }
 
   if (config.oscEnabled) {
     lines.push(`  --osc-port ${config.oscPort}`)
     f('--osc-namespace', config.oscNamespace, '/osc')
-    // OSC has no authentication; an authenticated relay must accept that.
+    // OSC has no authentication; an authenticated relay warns unless told
+    // to accept that.
     if (config.authEnabled) lines.push('  --allow-unauthenticated-osc')
   }
 

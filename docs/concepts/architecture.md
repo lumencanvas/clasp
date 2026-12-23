@@ -130,7 +130,7 @@ Most users should deploy the relay. Embed the router directly only if you are bu
 
 ## Feature Flag Matrix
 
-The relay refuses to start if you pass a flag for a feature it was not built with:
+The relay ignores a flag for a feature it was not built with, and logs a warning that names the feature:
 
 | Feature | Crate | Relay Flag | What It Adds |
 |---|---|---|---|

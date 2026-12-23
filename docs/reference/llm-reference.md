@@ -40,7 +40,7 @@ cd deploy/relay && cargo run --release -- --host 127.0.0.1      # from source, W
 cd deploy/relay && cargo build --release --features full        # from source, everything
 ```
 
-The relay refuses to start when a flag needs a feature it was built without. Features: `quic`, `mqtt-server`, `osc-server`, `journal`, `caps`, `registry`, `rules`, `federation`, `metrics`, `lens`, `defra`, `nats`, `defra-state`, `presence-redis`, or `full`.
+The relay ignores a flag that needs a feature it was built without, with a warning. Features: `quic`, `mqtt-server`, `osc-server`, `journal`, `caps`, `registry`, `rules`, `federation`, `metrics`, `lens`, `defra`, `nats`, `defra-state`, `presence-redis`, or `full`.
 
 ## Install
 

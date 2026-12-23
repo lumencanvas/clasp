@@ -66,7 +66,7 @@ The relay runs a CLASP router that provides:
 ## Features
 
 Features are opt-in via Cargo feature flags. Default features: `websocket`, `rendezvous`.
-The relay refuses to start when a flag needs a feature it was built without.
+The relay ignores a flag that needs a feature it was built without, as 4.5 did, and logs a warning that names the feature.
 
 | Feature | Flag | What it enables |
 |---------|------|-----------------|
@@ -119,11 +119,12 @@ Protocols:
       --mqtt-namespace <NS>    MQTT namespace prefix [default: /mqtt]
       --osc-port <PORT>        Enable OSC server (requires --features osc-server)
       --osc-namespace <NS>     OSC namespace prefix [default: /osc]
-      --cert <PATH>            TLS certificate file (PEM), for QUIC, MQTT and --ws-tls
-      --key <PATH>             TLS private key file (PEM), for QUIC, MQTT and --ws-tls
+      --cert <PATH>            TLS certificate file (PEM), for QUIC, --mqtt-tls and --ws-tls
+      --key <PATH>             TLS private key file (PEM), for QUIC, --mqtt-tls and --ws-tls
       --ws-tls                 Serve WebSocket over TLS (wss://) with --cert and --key
-      --allow-plaintext-mqtt   Serve MQTT without TLS on an authenticated relay
-      --allow-unauthenticated-osc  Serve OSC on an authenticated relay
+      --mqtt-tls               Serve MQTT over TLS (MQTTS) with --cert and --key
+      --allow-plaintext-mqtt   Serve MQTT without TLS on an authenticated relay, without a warning
+      --allow-unauthenticated-osc  Serve OSC on an authenticated relay, without a warning
 
 TTL:
       --param-ttl <SEC>        Parameter TTL [default: 3600]
@@ -536,10 +537,11 @@ Enable with `--auth-port <PORT>`. The auth HTTP server provides:
 The client does not choose scopes. Every token these endpoints issue, guest
 tokens included, gets the scope templates from the app config (`scopes`, with
 `{userId}` filled in). Anyone who can reach the auth port can get one through
-`/auth/guest` or `/auth/register`, so **the relay refuses to start with
-`--auth-port` and no `--app-config` unless `--no-guest` and `--no-register`
-turn both off**. There are no default scopes: a token issued without scope
-templates grants nothing. Keep the templates as narrow as your application
+`/auth/guest` or `/auth/register`, so give `--auth-port` an `--app-config`,
+or turn both off with `--no-guest` and `--no-register`. **Without either, every
+such token grants `read:/**` and `write:/**`**, as in 4.5, and the relay logs a
+warning at startup: this default is deprecated. An app config without
+`scopes` grants nothing. Keep the templates as narrow as your application
 needs.
 
 The tokens are CPSK tokens (`cpsk_<uuid>`) held in this relay's memory, or,
@@ -558,12 +560,12 @@ when its scopes changed (ERROR 301), and at the second pass in a row that finds
 it revoked or unknown (ERROR 300).
 
 When authentication is on, MQTT clients on `--mqtt-port` must send a token as
-the MQTT password and are held to its scopes. With `--cert` and `--key` the
-MQTT port speaks only TLS (MQTTS). Without them an authenticated relay refuses
-to start with `--mqtt-port` unless given `--allow-plaintext-mqtt`, since the
-tokens would cross the network in the clear. The OSC adapter has no
-authentication, so an authenticated relay refuses `--osc-port` unless given
-`--allow-unauthenticated-osc`.
+the MQTT password and are held to its scopes. With `--mqtt-tls` (and `--cert`
+and `--key`) the MQTT port speaks only TLS (MQTTS). Without it MQTT is
+plaintext, and an authenticated relay logs a warning unless given
+`--allow-plaintext-mqtt`, since the tokens cross the network in the clear. The
+OSC adapter has no authentication, so an authenticated relay logs a warning
+about `--osc-port` unless given `--allow-unauthenticated-osc`.
 
 ### Capability Tokens
 
@@ -619,8 +621,10 @@ The `--app-config` flag loads a JSON file that defines application-specific beha
 - **Snapshot visibility**: owner-only paths, friendship checks, public sub-paths
 - **Rate limits**: login/register attempt throttling
 
-The relay reads an app config only from `--app-config`. With `--auth-port` it does not
-start without one unless `--no-guest` and `--no-register` are both given.
+Pass the app config with `--app-config`. Without it the relay uses the one `*.json`
+file in `/etc/clasp`, or else `./config`, if that folder holds exactly one, as 4.5
+did, and logs a warning: finding it is deprecated. The Docker image passes
+`--app-config /etc/clasp/chat.json`.
 
 ### Writing a config
 

@@ -274,7 +274,8 @@ export interface RelayConfig {
   trustAnchors?: string[]
   capMaxDepth?: number
   registryDb?: string
-  mqtt?: { port: number; namespace?: string; allowPlaintext?: boolean }
+  /** `tls`: serve MQTT over TLS with the relay's certificate (`--mqtt-tls`). */
+  mqtt?: { port: number; namespace?: string; allowPlaintext?: boolean; tls?: boolean }
   osc?: { port: number; namespace?: string; allowUnauthenticated?: boolean }
   quic?: { port: number; cert: string; key: string }
   federation?: { hub: string; id: string; namespaces: string[]; token?: string }

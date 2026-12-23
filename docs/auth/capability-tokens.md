@@ -29,7 +29,7 @@ Multiple trust anchors are supported:
 clasp-relay --auth-port 7331 --trust-anchor a.pub --trust-anchor b.pub --no-guest --no-register
 ```
 
-`--auth-port` also serves the register, login and guest endpoints. `--no-guest` and `--no-register` turn off the two that give a token to anyone who asks, which is what a relay meant only for capability tokens wants. Login stays on for existing accounts. To use guest or register, pass an [app config](../server/app-config.md#scope-templates): its scope templates are what their tokens grant, and there is no default. Without an app config and without both flags, the relay refuses to start.
+`--auth-port` also serves the register, login and guest endpoints. `--no-guest` and `--no-register` turn off the two that give a token to anyone who asks, which is what a relay meant only for capability tokens wants. Login stays on for existing accounts. To use guest or register, pass an [app config](../server/app-config.md#scope-templates): its scope templates are what their tokens grant, and there is no default. Without an app config and without both flags, their tokens grant `read:/**` and `write:/**`, as in 4.5, and the relay logs a warning.
 
 ## Generate Keys
 

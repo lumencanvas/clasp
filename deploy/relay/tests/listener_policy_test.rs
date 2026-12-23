@@ -1,7 +1,9 @@
 //! Listeners that would get around authentication. MQTT clients send their
-//! token as the password, so an authenticated relay serves MQTT over TLS
-//! (`--cert`, `--key`) unless told `--allow-plaintext-mqtt`; OSC has no
-//! authentication at all, so it needs `--allow-unauthenticated-osc`.
+//! token as the password, so an authenticated relay warns unless MQTT is
+//! served over TLS (`--mqtt-tls` with `--cert` and `--key`) or plaintext is
+//! accepted with `--allow-plaintext-mqtt`; OSC has no authentication at
+//! all, so it warns unless told `--allow-unauthenticated-osc`. A 4.5 relay
+//! served both, so they start.
 
 #![cfg(all(feature = "mqtt-server", feature = "osc-server"))]
 
@@ -30,14 +32,13 @@ fn authenticated(dir: &tempfile::TempDir) -> Vec<String> {
     ]
 }
 
-fn refused(args: &[String], flag: &str) {
+/// Start a relay with `args` and assert that it warns about `flag`.
+fn warned(args: &[String], flag: &str) -> RelayProcess {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let mut relay = RelayProcess::spawn(&args);
-    let (status, _) = relay
-        .wait_for_exit(Duration::from_secs(20))
-        .unwrap_or_else(|| panic!("relay kept running:\n{}", relay.log()));
-    assert!(!status.success());
-    assert!(relay.log().contains(flag), "{}", relay.log());
+    let relay = RelayProcess::start(&args);
+    let log = relay.log_with(flag);
+    assert!(log.contains(flag), "{log}");
+    relay
 }
 
 /// The first byte the MQTT port answers a CONNECT with (None: it closed).
@@ -62,19 +63,22 @@ fn first_reply_byte(port: u16) -> Option<u8> {
 }
 
 #[test]
-fn plaintext_mqtt_on_an_authenticated_relay_does_not_start() {
+fn plaintext_mqtt_on_an_authenticated_relay_starts_with_a_warning() {
     let dir = tempfile::tempdir().unwrap();
+    let mqtt_port = free_port();
     let mut args = authenticated(&dir);
-    args.extend(["--mqtt-port".into(), free_port().to_string()]);
-    refused(&args, "--allow-plaintext-mqtt");
+    args.extend(["--mqtt-port".into(), mqtt_port.to_string()]);
+    let _relay = warned(&args, "--allow-plaintext-mqtt");
+    // A CONNACK (refusing the missing token) in the clear.
+    assert_eq!(first_reply_byte(mqtt_port), Some(0x20));
 }
 
 #[test]
-fn osc_on_an_authenticated_relay_does_not_start() {
+fn osc_on_an_authenticated_relay_starts_with_a_warning() {
     let dir = tempfile::tempdir().unwrap();
     let mut args = authenticated(&dir);
     args.extend(["--osc-port".into(), free_port().to_string()]);
-    refused(&args, "--allow-unauthenticated-osc");
+    let _relay = warned(&args, "--allow-unauthenticated-osc");
 }
 
 #[test]
@@ -91,13 +95,43 @@ fn the_opt_outs_start() {
         "--allow-unauthenticated-osc".into(),
     ]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let _relay = RelayProcess::start(&args);
+    let relay = RelayProcess::start(&args);
     // A CONNACK (refusing the missing token) in the clear.
     assert_eq!(first_reply_byte(mqtt_port), Some(0x20));
+    // The warnings come before the listeners, so once the MQTT line is in
+    // the log, a warning would be too.
+    let log = relay.log_with("mqtt://");
+    assert!(log.contains("mqtt://"), "{log}");
+    assert!(!log.contains("MQTT on an authenticated relay"), "{log}");
+    assert!(!log.contains("OSC takes no tokens"), "{log}");
+}
+
+/// In 4.5 `--cert` and `--key` were for QUIC only, so a relay given them
+/// for QUIC keeps serving MQTT in the clear.
+#[test]
+fn a_certificate_without_mqtt_tls_leaves_mqtt_plaintext() {
+    let dir = tempfile::tempdir().unwrap();
+    let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let cert = dir.path().join("cert.pem");
+    let key = dir.path().join("key.pem");
+    std::fs::write(&cert, generated.cert.pem()).unwrap();
+    std::fs::write(&key, generated.key_pair.serialize_pem()).unwrap();
+    let mqtt_port = free_port();
+    let relay = RelayProcess::start(&[
+        "--mqtt-port",
+        &mqtt_port.to_string(),
+        "--cert",
+        cert.to_str().unwrap(),
+        "--key",
+        key.to_str().unwrap(),
+    ]);
+    assert_eq!(first_reply_byte(mqtt_port), Some(0x20), "{}", relay.log());
+    let log = relay.log_with("mqtt://");
+    assert!(log.contains("mqtt://"), "{log}");
 }
 
 #[test]
-fn with_a_certificate_mqtt_speaks_only_tls() {
+fn with_mqtt_tls_mqtt_speaks_only_tls() {
     let dir = tempfile::tempdir().unwrap();
     let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
     let cert = dir.path().join("cert.pem");
@@ -114,6 +148,7 @@ fn with_a_certificate_mqtt_speaks_only_tls() {
         cert.to_string_lossy().into_owned(),
         "--key".into(),
         key.to_string_lossy().into_owned(),
+        "--mqtt-tls".into(),
     ]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let relay = RelayProcess::start(&args);
@@ -125,7 +160,8 @@ fn with_a_certificate_mqtt_speaks_only_tls() {
         "{reply:?}\n{}",
         relay.log()
     );
-    assert!(relay.log().contains("mqtts://"), "{}", relay.log());
+    let log = relay.log_with("mqtts://");
+    assert!(log.contains("mqtts://"), "{log}");
 }
 
 #[test]

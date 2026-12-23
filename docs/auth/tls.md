@@ -24,9 +24,9 @@ Clients then connect with `wss://` to `--ws-port`. The startup log shows `WebSoc
 |---|---|
 | `--ws-tls` | WebSocket on `--ws-port` |
 | `--quic-port` | QUIC |
-| `--mqtt-port` | MQTT, which then accepts TLS only |
+| `--mqtt-port` with `--mqtt-tls` | MQTT, which then accepts TLS only |
 
-With `--quic-port` or `--mqtt-port` but no `--ws-tls`, the WebSocket port stays plaintext. With none of the three, the relay refuses to start.
+With `--quic-port` or `--mqtt-tls` but no `--ws-tls`, the WebSocket port stays plaintext. With none of the three, the relay warns that the certificate is not used. MQTT needs `--mqtt-tls` for TLS: in 4.5, `--cert` and `--key` were for QUIC only, and a 4.5 command line keeps MQTT in the clear.
 
 The relay does not get certificates itself. It picks up a renewed certificate for `--ws-tls` within a minute, without a restart. For QUIC and MQTT, restart the relay after a renewal.
 

@@ -55,11 +55,11 @@ pub struct Cli {
     #[arg(long, default_value = "/osc")]
     pub osc_namespace: String,
 
-    /// TLS certificate file (PEM format, for QUIC, MQTTS and --ws-tls)
+    /// TLS certificate file (PEM format, for QUIC, --mqtt-tls and --ws-tls)
     #[arg(long)]
     pub cert: Option<PathBuf>,
 
-    /// TLS private key file (PEM format, for QUIC, MQTTS and --ws-tls)
+    /// TLS private key file (PEM format, for QUIC, --mqtt-tls and --ws-tls)
     #[arg(long)]
     pub key: Option<PathBuf>,
 
@@ -68,6 +68,12 @@ pub struct Cli {
     /// balancer's probe) is still answered with 200.
     #[arg(long = "ws-tls")]
     pub ws_tls: bool,
+
+    /// Serve MQTT over TLS (MQTTS) on --mqtt-port with --cert and --key.
+    /// Without it MQTT is plaintext, as in 4.5, where --cert and --key were
+    /// for QUIC only.
+    #[arg(long = "mqtt-tls")]
+    pub mqtt_tls: bool,
 
     /// Maximum clients (0 = unlimited)
     #[arg(long, default_value = "1000")]

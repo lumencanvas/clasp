@@ -145,9 +145,9 @@ export class RelayBuilder {
   }
 
   /**
-   * Turn off `/auth/guest` and `/auth/register`. With an auth port and no
-   * app config, the relay refuses to start unless both are off: their tokens
-   * take their scopes from the app config's scope templates.
+   * Turn off `/auth/guest` and `/auth/register`. Their tokens take their
+   * scopes from the app config's scope templates; with an auth port and no
+   * app config they grant everything, as in 4.5, and the relay warns.
    */
   noGuest(): this {
     this.config.noGuest = true
@@ -209,12 +209,19 @@ export class RelayBuilder {
   }
 
   /**
-   * MQTT listener. On a relay with auth and no TLS certificate, the relay
-   * refuses plaintext MQTT unless `allowPlaintext` is set.
+   * MQTT listener. `tls: true` serves it over TLS with the certificate
+   * given to `tls()` (`--mqtt-tls`). Without it MQTT is plaintext, and a
+   * relay with auth warns that tokens cross the network in the clear unless
+   * `allowPlaintext` is set.
    */
-  mqtt(port: number, options?: { namespace?: string; allowPlaintext?: boolean }): this {
+  mqtt(port: number, options?: { namespace?: string; allowPlaintext?: boolean; tls?: boolean }): this {
     validatePort(port, 'mqtt port')
-    this.config.mqtt = { port, namespace: options?.namespace, allowPlaintext: options?.allowPlaintext }
+    this.config.mqtt = {
+      port,
+      namespace: options?.namespace,
+      allowPlaintext: options?.allowPlaintext,
+      tls: options?.tls,
+    }
     return this
   }
 
@@ -356,6 +363,7 @@ export class RelayBuilder {
     if (c.mqtt) {
       args.push('--mqtt-port', String(c.mqtt.port))
       if (c.mqtt.namespace) args.push('--mqtt-namespace', c.mqtt.namespace)
+      if (c.mqtt.tls) args.push('--mqtt-tls')
       if (c.mqtt.allowPlaintext) args.push('--allow-plaintext-mqtt')
     }
     if (c.osc) {

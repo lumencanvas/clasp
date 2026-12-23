@@ -115,9 +115,9 @@ What the less obvious lines do:
 - `--trusted-proxy 127.0.0.1`: every request comes from Caddy, so the auth rate limits count the client Caddy names instead of counting everyone as one.
 - `--health-port 7360`: `/healthz` and `/readyz` on 127.0.0.1.
 
-`--app-config` sets the scope templates for the tokens `--auth-port` issues; without it the relay refuses to start unless `--no-guest` and `--no-register` turn off the endpoints that give tokens to anyone. See [App Config](../server/app-config.md). `LimitNOFILE` raises the file-descriptor limit so connections are not capped near 1000; see [Scaling and Tuning](scaling.md) for the host sysctls.
+`--app-config` sets the scope templates for the tokens `--auth-port` issues; without one, guest and registered tokens grant `read:/**` and `write:/**` (the 4.5 default, with a warning) unless `--no-guest` and `--no-register` turn off the endpoints that give tokens to anyone. See [App Config](../server/app-config.md). `LimitNOFILE` raises the file-descriptor limit so connections are not capped near 1000; see [Scaling and Tuning](scaling.md) for the host sysctls.
 
-Enable the service. On first start the relay writes a new admin token to `/var/lib/clasp/admin.token`, readable by its own user only. Let it do that: a token has to start with `cpsk_`, and the relay refuses to start on a file that holds anything else.
+Enable the service. On first start the relay writes a new admin token to `/var/lib/clasp/admin.token`, readable by its own user only. Let it do that: a token has to start with `cpsk_`, and with a file that holds anything else the relay runs without an admin token and says so in its log.
 
 ```bash
 systemctl daemon-reload

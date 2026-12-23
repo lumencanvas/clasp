@@ -51,7 +51,7 @@ Both start a relay with default settings: WebSocket on port 7330, no auth, no pe
 
 ## Multi-Protocol
 
-The relay can serve MQTT, OSC, and QUIC clients alongside WebSocket. Each protocol server maps its native addressing into the CLASP namespace. The relay must be built with the matching features (`mqtt-server`, `osc-server`, `quic`, or `full`); without them the relay refuses to start and names the missing feature.
+The relay can serve MQTT, OSC, and QUIC clients alongside WebSocket. Each protocol server maps its native addressing into the CLASP namespace. The relay must be built with the matching features (`mqtt-server`, `osc-server`, `quic`, or `full`); without them it ignores the flag and logs a warning that names the missing feature.
 
 ```bash
 clasp-relay \
@@ -68,7 +68,7 @@ clasp-relay \
   --osc-port 8000 --osc-namespace /stage
 ```
 
-When the relay requires tokens (`--auth-port`), MQTT clients must send a token as the MQTT password and are held to its scopes and to the app config's write rules; anonymous MQTT clients are refused. With `--cert` and `--key`, MQTT is served over TLS only; without them, an authenticated relay starts with `--mqtt-port` only when also given `--allow-plaintext-mqtt`, because the tokens would cross the network in the clear. OSC has no authentication: anyone who can reach the OSC port can read and write the OSC namespace, so an authenticated relay starts with `--osc-port` only when also given `--allow-unauthenticated-osc`. In a [cluster](cluster.md), MQTT and OSC writes cross pods like CLASP writes, and MQTT subscribers and OSC peers get writes made on other pods.
+When the relay requires tokens (`--auth-port`), MQTT clients must send a token as the MQTT password and are held to its scopes and to the app config's write rules; anonymous MQTT clients are refused. With `--mqtt-tls` (and `--cert` and `--key`), MQTT is served over TLS only; without it, an authenticated relay logs a warning unless also given `--allow-plaintext-mqtt`, because the tokens cross the network in the clear. OSC has no authentication: anyone who can reach the OSC port can read and write the OSC namespace, so an authenticated relay logs a warning unless also given `--allow-unauthenticated-osc`.
 
 QUIC requires TLS certificates via `--cert` and `--key`. For detailed transport configuration (buffer sizes, keep-alive, certificate verification modes), see [Transports](../core/transports.md).
 
@@ -123,7 +123,7 @@ clasp-relay \
   --admin-token ./secrets/admin.token
 ```
 
-The app config's `scopes` templates decide what the issued tokens allow. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing. See [App Config](../server/app-config.md).
+The app config's `scopes` templates decide what the issued tokens allow. With `--auth-port` and no app config, guest and registered tokens grant `read:/**` and `write:/**`, as in 4.5, and the relay logs a warning, unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing. See [App Config](../server/app-config.md).
 
 **With auth and journal:**
 
@@ -149,7 +149,7 @@ clasp-relay \
   --journal ./data/journal.db \
   --persist ./data/state.json --persist-interval 30 \
   --app-config ./config/app.json \
-  --mqtt-port 8883 --cert ./certs/cert.pem --key ./certs/key.pem \
+  --mqtt-port 8883 --mqtt-tls --cert ./certs/cert.pem --key ./certs/key.pem \
   --param-ttl 3600 \
   --max-sessions 500 \
   --health-port 7360 \

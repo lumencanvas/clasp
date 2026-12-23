@@ -19,8 +19,8 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - ANNOUNCE needs write access to the announced address; QUERY returns only readable definitions; the signal registry's size limit is enforced.
 - Federation peers need a `federation:` scope (or admin) in authenticated mode.
 - Relay guests: the relay chooses guest ids and returns a `guest_secret`; a client can no longer take another guest's id.
-- Relay auth: no app config means no scopes (it meant `read:/** write:/**`); the app config is read only from `--app-config`; `--no-guest` and `--no-register`; `--trusted-proxy` for rate limits behind a proxy; Argon2 off the async runtime with fair queuing; login failures no longer lock out other users or reveal which usernames exist.
-- Relay tokens: `--token-ttl 0` refused, signed tokens without expiry invalid, `--token-audience`, entity tokens expire (30 days by default), `POST /auth/logout` and `POST /auth/revoke`.
+- Relay auth: `--no-guest` and `--no-register` turn off the endpoints that give anyone a token (without an app config they still grant `read:/** write:/**`, as in 4.5, now with a warning); `--trusted-proxy` for rate limits behind a proxy; Argon2 off the async runtime with fair queuing; login failures no longer lock out other users or reveal which usernames exist.
+- Relay tokens: every token expires (`--token-ttl 0` is read as a year, with a warning), signed tokens without expiry invalid, `--token-audience`, entity tokens expire (30 days by default), `POST /auth/logout` and `POST /auth/revoke`.
 - Admin APIs (`/auth/revoke`, entities, journal) only on `--admin-port` (loopback by default); health and metrics on loopback by default; HTTP listeners have timeouts.
 - A session ends with its token: it is closed at expiry (ERROR 302), and every `--token-recheck` seconds (default 15) a revoked or unknown token closes it (300) and changed scopes close it (301). 4.5 checked a token only at HELLO.
 - MQTT clients of an authenticated router are held to their token: CONNECT needs it as the password, SUBSCRIBE a read scope, PUBLISH a write scope. 4.5 served MQTT without authentication and with full access.
@@ -29,7 +29,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Capability tokens: every link of a delegation chain is verified (4.5 never checked link signatures); a token with an audience is a grant only its holder delegates from; root tokens can carry a subject, and write rules refuse tokens without one; write scopes can be limited to signal types; scopes a router refuses are not signed.
 - Relay usernames that differ only in ASCII case from an existing one are refused (409).
 - `POST /api/entities/{id}/token` removed (it took a private key over the network).
-- MQTT uses `--cert`/`--key` (TLS only when set); an authenticated relay refuses plaintext MQTT and OSC unless explicitly allowed.
+- MQTT over TLS with `--mqtt-tls` (and `--cert`/`--key`); an authenticated relay warns about plaintext MQTT and about OSC unless told `--allow-plaintext-mqtt` or `--allow-unauthenticated-osc`.
 - Rendezvous is off unless `--rendezvous-port`; unregister and refresh need the registration secret; with auth, register and discover need a token.
 - Write-rule refusals no longer reveal whether hidden state exists; session ids are no longer sent to other clients.
 - E2E wire v2 (`clasp-crypto`, `@clasp-to/crypto`): signed and addressed key exchange, identity-key TOFU, replacements only from pinned members, envelopes bound to address and sender, HMAC password proofs with nothing derived from the password published.
@@ -56,12 +56,12 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Lock refusals are ERROR 401 (was 400).
 - `@clasp-to/sdk`: `RelayBuilder.journal()` takes only a path; the log level goes in `RUST_LOG`.
 - Chat app: room E2E on `@clasp-to/crypto` v2 with new `chat.json` scopes; room and namespace meta carry `passwordSalt` and `passwordCheck`.
-- The relay refuses to start with options it used to ignore: a flag whose feature it was built without, `--cert`/`--key` that nothing uses, `--trust-anchor` or `--registry-db` without `--auth-port`, `--persist-interval 0`, and an `--admin-token` file that does not hold a `cpsk_` token.
 - `@clasp-to/sdk`: device calls match the relay. `Device.createChild`, `provision`, `provisionBatch`, `children` and `revoke` are gone (the relay never had them), and `RegistryClient` uses the registry's field names.
 - `@clasp-to/sdk`: `RelayBuilder.tls()` also serves `wss://`, and `toKubernetes()` passes flags.
 
 ### Deprecated
 
+- 4.5 relay command lines. A 5.0 relay given one starts and behaves as 4.5 did, logging a warning for each option it reads so: an app config picked up from `/etc/clasp` or `./config` without `--app-config`; `--auth-port` without an app config (full access for guests and logins); `--token-ttl 0` (now a year); plaintext MQTT and OSC on an authenticated relay; `--persist-interval 0` (now 30 s); `--cert`/`--key` that nothing uses; `--trust-anchor` or `--registry-db` without `--auth-port`; a flag for a feature the binary lacks; an `--admin-token` file without a `cpsk_` token; an app config rule with `**` before its last segment; two rules in a `--rules` file with the same id (the later is used). See the upgrade guide, step 3.
 - An address or pattern without its leading `/` (`room/x`, `room/**`), as 4.x apps sent. A router adds the `/` and sends that client its own spelling back, so such apps keep working, and subscriptions without the slash now work too (4.x refused them).
 
 ### Added
@@ -123,7 +123,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - OSC adapter strips the configured namespace (it stripped a fixed `/osc`).
 - Idle sessions are pinged before being closed (ERROR 502).
 - Gestures are keyed per session; a second client with the same gesture id no longer ends the first one's.
-- `--rules` examples from the docs load; repeated rule ids are refused.
+- `--rules` examples from the docs load; `clasp_rules::parse_rules_file` refuses repeated rule ids (the relay uses the later rule, with a warning).
 - Bridge factory option types are checked; MQTT TLS schemes work; Art-Net and DMX round floats.
 - Bridge app connection forms are used as entered; `clasp-router` flags it passed that did not exist.
 - Python `__version__` matches the package.

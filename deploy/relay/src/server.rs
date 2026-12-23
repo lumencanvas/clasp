@@ -37,6 +37,9 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
     tracing::info!("║           CLASP Multi-Protocol Relay Server                  ║");
     tracing::info!("╚══════════════════════════════════════════════════════════════╝");
 
+    for warning in config.read_as_4x().map_err(anyhow::Error::msg)? {
+        tracing::warn!("{}", warning);
+    }
     config.validate_startup().map_err(anyhow::Error::msg)?;
 
     // Start Prometheus metrics exporter if configured
@@ -133,18 +136,10 @@ fn check(config: &RelayConfig) -> Result<()> {
     for warning in config.cluster_warnings() {
         tracing::warn!("{}", warning);
     }
-    config
-        .auth
-        .check(config.auth_port, config.app_config.is_some(), config.token_ttl)
-        .map_err(anyhow::Error::msg)?;
+    config.auth.check().map_err(anyhow::Error::msg)?;
     config
         .listen
-        .check(
-            config.auth_port.is_some(),
-            config.mqtt_port,
-            config.cert.is_some() && config.key.is_some(),
-            config.osc_port,
-        )
+        .check(config.auth_port.is_some())
         .map_err(anyhow::Error::msg)?;
     if let Some(app_config) = &config.app_config {
         app_config.validate().map_err(anyhow::Error::msg)?;

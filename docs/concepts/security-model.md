@@ -305,7 +305,7 @@ See [E2E Encryption](../auth/e2e-encryption.md) for the full guide.
 
 | Threat | Mitigation |
 |---|---|
-| Eavesdropping | TLS on WebSocket (`--ws-tls` or a reverse proxy), QUIC and MQTT (`--cert`, `--key`), and WebRTC data channels, which use DTLS. The raw UDP, TCP and serial transports and OSC are not encrypted. E2E encryption for content confidentiality even from the router. |
+| Eavesdropping | TLS on WebSocket (`--ws-tls` or a reverse proxy), QUIC (`--cert`, `--key`) and MQTT (`--mqtt-tls` with them), and WebRTC data channels, which use DTLS. The raw UDP, TCP and serial transports and OSC are not encrypted. E2E encryption for content confidentiality even from the router. |
 | Man-in-the-middle | TLS certificate verification against the trusted certificate authorities of the platform. The clients have no certificate pinning. |
 | Unauthorized access | Token authentication required in authenticated mode. Connections without valid tokens are rejected. |
 | Token forgery | Ed25519 signature verification for signed, capability and entity tokens. A CPSK token is a random 128-bit value that is only valid if the relay issued it and still holds it in memory. |

@@ -24,11 +24,11 @@ clasp-relay --mqtt-port 1883
 
 MQTT clients connect directly to the relay on port 1883. No external broker needed. This needs a relay built with the `mqtt-server` feature: the relay's Docker image has it, a plain `cargo build` of the relay does not and ignores `--mqtt-port`.
 
-With `--cert` and `--key` the relay serves MQTT over TLS only (MQTTS, conventionally port 8883). On a relay that requires tokens, MQTT clients send a token as the password, so the relay refuses to start with plaintext MQTT unless given `--allow-plaintext-mqtt`:
+With `--mqtt-tls` and `--cert` and `--key` the relay serves MQTT over TLS only (MQTTS, conventionally port 8883). On a relay that requires tokens, MQTT clients send a token as the password, so the relay warns about plaintext MQTT unless given `--allow-plaintext-mqtt`:
 
 ```bash
 clasp-relay --auth-port 7350 --app-config app.json \
-  --mqtt-port 8883 --cert cert.pem --key key.pem
+  --mqtt-port 8883 --mqtt-tls --cert cert.pem --key key.pem
 ```
 
 ## Address Mapping

@@ -1,7 +1,7 @@
 //! What the auth server will start with. Its guest and register endpoints
-//! hand a token to anyone, so they need the scope templates of an app
-//! config; without one the relay refuses to start unless both are turned
-//! off. The app config comes only from `--app-config`.
+//! hand a token to anyone, and their scopes come from the scope templates
+//! of an app config. Without one they grant full access, as in 4.5, with a
+//! warning (`legacy_startup_test.rs`), unless both are turned off.
 
 mod common;
 
@@ -14,23 +14,6 @@ use std::time::Duration;
 use tower::ServiceExt;
 
 use clasp_relay::auth::{auth_router, AuthState};
-
-#[test]
-fn auth_without_an_app_config_does_not_start() {
-    let dir = tempfile::tempdir().unwrap();
-    let auth_db = dir.path().join("auth.db");
-    let mut relay = RelayProcess::spawn(&[
-        "--auth-port",
-        &free_port().to_string(),
-        "--auth-db",
-        auth_db.to_str().unwrap(),
-    ]);
-    let (status, _) = relay
-        .wait_for_exit(Duration::from_secs(20))
-        .unwrap_or_else(|| panic!("relay kept running:\n{}", relay.log()));
-    assert!(!status.success());
-    assert!(relay.log().contains("--app-config"), "{}", relay.log());
-}
 
 #[test]
 fn auth_without_guest_and_register_starts_without_an_app_config() {
@@ -70,17 +53,6 @@ fn auth_without_guest_and_register_starts_without_an_app_config() {
     assert_eq!(status("/auth/login"), "401");
 }
 
-#[test]
-fn an_app_config_is_not_picked_up_from_the_working_directory() {
-    // A file in ./config that is not an app config: a relay that still
-    // looked there would fail to parse it and exit.
-    let relay = RelayProcess::start_with(&[], |dir| {
-        std::fs::create_dir(dir.join("config")).unwrap();
-        std::fs::write(dir.join("config").join("app.json"), "not json").unwrap();
-    });
-    assert!(!relay.log().contains("app config"), "{}", relay.log());
-}
-
 #[tokio::test]
 async fn tokens_without_scope_templates_grant_nothing() {
     let validator = Arc::new(CpskValidator::new());
@@ -104,25 +76,4 @@ async fn tokens_without_scope_templates_grant_nothing() {
         ValidationResult::Valid(info) => assert!(info.scopes.is_empty(), "{:?}", info.scopes),
         _ => panic!("token not valid"),
     }
-}
-
-#[test]
-fn a_token_ttl_of_zero_does_not_start() {
-    let dir = tempfile::tempdir().unwrap();
-    let auth_db = dir.path().join("auth.db");
-    let mut relay = RelayProcess::spawn(&[
-        "--auth-port",
-        &free_port().to_string(),
-        "--auth-db",
-        auth_db.to_str().unwrap(),
-        "--no-guest",
-        "--no-register",
-        "--token-ttl",
-        "0",
-    ]);
-    let (status, _) = relay
-        .wait_for_exit(Duration::from_secs(20))
-        .unwrap_or_else(|| panic!("relay kept running:\n{}", relay.log()));
-    assert!(!status.success());
-    assert!(relay.log().contains("--token-ttl"), "{}", relay.log());
 }

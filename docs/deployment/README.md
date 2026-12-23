@@ -12,7 +12,7 @@ The `clasp server` command in the `clasp` CLI is not a router. It is a debug lis
 
 ## Feature Flags
 
-The relay uses Cargo feature flags to enable optional subsystems. Only compile what you need, or use `full` for everything. The relay refuses to start when a flag needs a feature it was built without, and the error names the feature.
+The relay uses Cargo feature flags to enable optional subsystems. Only compile what you need, or use `full` for everything. The relay ignores a flag that needs a feature it was built without, as 4.5 did, and logs a warning that names the feature.
 
 | Feature          | Description                                                   |
 | ---------------- | ------------------------------------------------------------- |

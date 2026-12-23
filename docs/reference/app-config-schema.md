@@ -478,7 +478,7 @@ Path patterns used in `write_rules`, `snapshot_transforms`, and `snapshot_visibi
 
 ## Loading
 
-The relay reads an app config only from `--app-config`; it does not look for one in `/etc/clasp/` or `./config/`.
+Pass the app config with `--app-config`. Without it the relay uses the one `*.json` file in `/etc/clasp/`, or else `./config/`, if that folder holds exactly one, as 4.5 did, and logs a warning: finding it is deprecated.
 
 ## Next Steps
 

@@ -71,7 +71,8 @@ ask_optional() {
   echo "$value"
 }
 
-# A whole number of at least 1. The relay refuses to start on a 0 here.
+# A whole number of at least 1. A 0 means something else to the relay (a
+# token TTL of a year, a snapshot every 30 s), read the deprecated 4.5 way.
 ask_positive() {
   local prompt="$1" default="$2" value
   while true; do
@@ -373,7 +374,7 @@ fi
 if [ "$ENABLE_MQTT" = true ] && [ "$ENABLE_AUTH" = true ]; then
   echo ""
   info "MQTT clients send their token as the password. The relay serves MQTT"
-  info "over TLS only with a certificate (--cert, --key, set up with QUIC);"
+  info "over TLS with the certificate set up for QUIC (--mqtt-tls);"
   info "without one, tokens cross the network in the clear."
   if ask_yn "Serve MQTT, in the clear unless QUIC TLS is set up? (y/n)" "n"; then
     MQTT_ALLOW_PLAINTEXT=true
@@ -777,7 +778,9 @@ fi
 if [ "$ENABLE_MQTT" = true ]; then
   add_flag "--mqtt-port" "$MQTT_PORT"
   add_flag "--mqtt-namespace" "$MQTT_NAMESPACE"
-  if [ "${MQTT_ALLOW_PLAINTEXT:-false}" = true ] && [ "$ENABLE_QUIC" != true ]; then
+  if [ "$ENABLE_QUIC" = true ]; then
+    add_bare_flag "--mqtt-tls"
+  elif [ "${MQTT_ALLOW_PLAINTEXT:-false}" = true ]; then
     add_bare_flag "--allow-plaintext-mqtt"
   fi
 fi

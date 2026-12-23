@@ -17,7 +17,7 @@ What changes for an app, device or deployment that already uses CLASP 4.x, and w
 | An app with logins on `clasp-relay` (`--auth-port`) | **Must check** the relay flags and token scopes. See [Relay](#relay-operators). |
 | A Rust program built on the CLASP crates | **Must** move to 5.0 crates and Rust 1.89, and fix compile errors. See [Rust API](#rust-api). |
 | A `clasp-relay` or `clasp-router` deployment | **Must check** flags, ports, Docker volume ownership. Follow [Upgrade a relay, step by step](#upgrade-a-relay-step-by-step); details in [Relay](#relay-operators) and [Deployment](#deployment). |
-| A DigitalOcean Marketplace relay made with 4.5 | **Must act before you pull.** It runs `:latest`, and 5.0 does not start with its 4.5 flags. See [step 1](#upgrade-a-relay-step-by-step). |
+| A DigitalOcean Marketplace relay made with 4.5 | **Should check.** It runs `:latest`, so a pull after the release runs 5.0. That starts with its 4.5 flags, reads them as 4.5 did and logs a warning for each. Pin the image first so you can roll back: see [step 1](#upgrade-a-relay-step-by-step). |
 | Protocol bridges (HTTP, WebSocket, sACN, MQTT, DMX) | **Must check** the HTTP bridge and sACN. See [Bridges](#bridges). |
 | MQTT clients of an authenticated relay | **Must** give each one a token with scopes. See [Tokens and scopes](#tokens-and-scopes). |
 | A cluster (NATS bus, several pods) | New in 5.0, nothing to upgrade. See [Clusters](#clusters) for how it differs from a single relay. |
@@ -31,7 +31,7 @@ The commands use the Marketplace layout: compose folder `/opt/clasp`, data folde
 
 ### 1. Pin the image you run now
 
-The compose files of 4.5 name `clasp-relay:latest`. Once 5.0 is released, `:latest` is 5.0, and any `docker compose pull`, or a new droplet from the old files, starts 5.0 with 4.5 flags. It then exits at once and restarts in a loop. So first replace the tag with the digest of what runs today. This is also what you need to roll back:
+The compose files of 4.5 name `clasp-relay:latest`. Once 5.0 is released, `:latest` is 5.0, and any `docker compose pull`, or a new droplet from the old files, starts 5.0 with 4.5 flags. It starts with them (see [step 3](#3-check-your-flags)), but you upgrade when you choose, and you need the old image to roll back. So first replace the tag with the digest of what runs today:
 
 ```bash
 cd /opt/clasp
@@ -59,19 +59,24 @@ Copy both to another machine. Anything written after this backup is lost if you 
 
 ### 3. Check your flags
 
-A 5.0 relay exits at startup, with the reason as the last log line, when:
+A 5.0 relay given a 4.5 command line starts and behaves as 4.5 did. Each option it reads the 4.5 way logs a warning (`docker compose logs relay | grep WARN`) that names the option to use instead. Reading them so is deprecated: a later major version refuses them, so change them when you can.
 
-| You have | Do this |
-|---|---|
-| `--auth-port` without `--app-config` | Pass an app config with `scopes`, or `--no-guest --no-register`. The app config is no longer picked up from `/etc/clasp` or `./config`. |
-| `--mqtt-port` with `--auth-port`, without TLS | Give `--cert` and `--key` (MQTT then speaks TLS only), or accept tokens in the clear with `--allow-plaintext-mqtt`. MQTT clients now need a token. |
-| `--osc-port` with `--auth-port` | Drop OSC, or accept writes without a token with `--allow-unauthenticated-osc`. |
-| `--token-ttl 0` with `--auth-port` | Give a lifetime in seconds. Every token expires. |
-| `--persist-interval 0` | Give at least 1. |
-| `--cert` and `--key` that nothing uses | Add `--ws-tls` if you meant `wss://`, or remove them. 4.5 ignored them without a word, so such a relay has been serving plaintext. |
-| An `--admin-token` file without a `cpsk_` token | Delete the file; the relay writes a new token. Files made by the 4.5 `clasp-setup` are like this: 4.5 loaded them but never accepted the token. |
-| `--trust-anchor` or `--registry-db` without `--auth-port` | Add `--auth-port`. 4.5 ignored them, so such a relay has been open to everyone. |
-| A flag for a feature your binary was built without (`--journal`, `--trust-anchor`, `--metrics-port` and others) | Build with that feature or `--features full`, or use the Docker image, which has them all. 4.5 ignored such a flag. |
+| You have | 5.0 does, as 4.5 did | Change it to |
+|---|---|---|
+| No `--app-config` | Uses the one `*.json` file in `/etc/clasp` (the Docker image holds `chat.json` there) or else `./config`, if the folder holds exactly one. | `--app-config <file>`. |
+| `--auth-port` and no app config at all | Gives every guest, registered user and login `read:/**` and `write:/**`: anyone who reaches the auth port can read and write everything. | `--app-config` with `scopes`, or `--no-guest --no-register`. |
+| `--mqtt-port` with `--auth-port`, without TLS | Serves MQTT in the clear. **Not as 4.5:** MQTT clients now need a token as the password (4.5 let them in without one, with full access). | `--mqtt-tls` with `--cert` and `--key`, or `--allow-plaintext-mqtt` to accept it. |
+| `--osc-port` with `--auth-port` | Serves OSC without tokens. | Drop OSC, or `--allow-unauthenticated-osc` to accept it. |
+| `--token-ttl 0` with `--auth-port` | Tokens last a year (4.5: forever). | A lifetime in seconds. |
+| `--persist-interval 0` | Writes a snapshot every 30 s (4.5 wrote none until shutdown). | At least 1. |
+| `--cert` and `--key` with nothing to use them | Ignores them. They do not turn on TLS for MQTT: in 4.5 they were for QUIC only. | `--ws-tls` for `wss://`, `--mqtt-tls` for MQTT over TLS, or remove them. |
+| An `--admin-token` file without a `cpsk_` token | Runs without an admin token. 4.5 loaded such a file and never accepted the token; the 4.5 `clasp-setup` wrote files like this. | Delete the file; the relay writes a new token. |
+| `--trust-anchor` or `--registry-db` without `--auth-port` | Runs open: it checks no tokens and lets every client in. | Add `--auth-port`. |
+| A flag for a feature your binary was built without (`--journal`, `--mqtt-port`, `--metrics-port` and others; the default build has only WebSocket and rendezvous) | Ignores it. | Build with that feature or `--features full`, or use the Docker image, which has them all. |
+| An app config rule path with `**` before its last segment | Applies the rule to everything under the part before `**`. | Put `**` last. |
+| Two rules in the `--rules` file with the same id | Uses the later one. | Give each rule its own id. |
+
+The relay still exits at startup, with the reason as the last log line, for what 4.5 did not start with either (an app config that does not parse) and for misuse of 5.0 flags (`--mqtt-tls` without a certificate, `--admin-port` without `--auth-port`).
 
 These do not stop the relay, but change what works: health and metrics now listen on 127.0.0.1 (`--health-host`, `--metrics-host`), the registry and journal APIs moved to `--admin-port`, and rendezvous is off unless `--rendezvous-port` is set. Behind a proxy, add `--trusted-proxy`. The full list is in [Relay operators](#relay-operators).
 
@@ -281,28 +286,19 @@ What changes for your code:
 
 ## Relay operators
 
-Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refuse to start; the error names the problem.
+Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags starts; the options it reads the 4.5 way are in [step 3](#3-check-your-flags), each with a warning in the log.
 
 **Must change:**
 
 | 4.x | 5.0 |
 |---|---|
-| App config picked up from `/etc/clasp` or `./config` | Only from `--app-config <file>`. The Docker image needs `--app-config /etc/clasp/chat.json` if you used its chat config. |
-| `--auth-port` without an app config gave every guest `read:/** write:/**` | Refused at startup unless you pass `--app-config`, or `--no-guest --no-register`. |
-| `--token-ttl 0` (never expire) | Refused with `--auth-port`. |
 | Entity registry, journal API, `/auth/revoke` on the auth port | Only on the new `--admin-port`, bound to `--admin-host` (default 127.0.0.1). `/api/trust-anchors` stays public. |
 | Health and metrics on `--host` (0.0.0.0) | On `--health-host` and `--metrics-host`, default 127.0.0.1. A probe from another container or Kubernetes needs `--health-host 0.0.0.0`. |
-| MQTT on an authenticated relay without TLS | Needs `--cert` and `--key` (MQTT then speaks TLS only) or `--allow-plaintext-mqtt`. |
-| OSC on an authenticated relay | Needs `--allow-unauthenticated-osc`. |
+| MQTT clients of an authenticated relay got in without a token, with full access | Need a token as the MQTT password, and are held to its scopes. |
 | Rendezvous on by default on 7340 | Off unless `--rendezvous-port`. Unregister and refresh need the `secret` returned at registration; with auth, register and discover need a token. |
 | Federation leaf token with read scopes | Also needs `federation:<pattern>` scopes for its namespaces (or admin). |
 | `POST /api/entities/{id}/token` | Removed. Mint offline with `clasp token entity mint --key`. |
-| An app config rule path with `**` before the last segment | Refused at startup. It never worked as written. |
-| `--cert` and `--key` with nothing to use them | Refused at startup. `wss://` needs `--ws-tls` as well; the two flags also serve `--quic-port` and `--mqtt-port`. |
-| A flag for a feature the binary was built without was ignored | Refused at startup, with the feature to build with. |
-| `--persist-interval 0` | Refused at startup with `--persist`. |
-| An `--admin-token` file holding anything but a `cpsk_` token was loaded and never accepted | Refused at startup. Delete the file and the relay writes a new token. |
-| `--rules` file as a bare array | Still loads; the documented `{"rules": [...]}` format now loads too. A repeated or empty rule id is refused. |
+| `--rules` file as a bare array | Still loads; the documented `{"rules": [...]}` format now loads too. An empty rule id is refused, as in 4.5. |
 
 **Should set:**
 
@@ -316,7 +312,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags may refu
 
 **Guests:** the relay now chooses every guest id and returns a `guest_secret`. A returning guest sends both. A client that made up its own id gets a new one once. The SDK's `guest()` never sent an id and needs no change.
 
-**New and optional:** `POST /auth/logout`, `POST /auth/revoke` (admin port), `--no-guest`, `--no-register`, `--token-audience`, `--entity-token-max-age`.
+**New and optional:** `POST /auth/logout`, `POST /auth/revoke` (admin port), `--no-guest`, `--no-register`, `--token-audience`, `--entity-token-max-age`, `--mqtt-tls` (MQTT over TLS with `--cert` and `--key`).
 
 **Logs:** a slow client no longer writes one warning per dropped message. It gets one warning per notification window (`Session ... is not keeping up: N messages dropped in the last 10 seconds`), and the single drops are at debug. If you alerted on the old `Dropping ... message` warning, alert on the `clasp_signal_drops_total` metric instead. A write to a client that has already disconnected is logged at debug, not error.
 

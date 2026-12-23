@@ -54,4 +54,5 @@ EXPOSE 7330 7340 1883 8000/udp 7360
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD curl -sf http://localhost:7360/healthz || exit 1
 ENTRYPOINT ["clasp-relay"]
-CMD ["--ws-port", "7330", "--health-port", "7360"]
+# The chat config in /etc/clasp is named, not found: finding it is deprecated.
+CMD ["--ws-port", "7330", "--health-port", "7360", "--app-config", "/etc/clasp/chat.json"]

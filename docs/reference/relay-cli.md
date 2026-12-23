@@ -38,12 +38,13 @@ clasp-relay [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--quic-port` | none | QUIC listen port (enables QUIC transport; requires `--cert`, `--key` and `--features quic`) |
-| `--mqtt-port` | none | MQTT listen port (enables MQTT server adapter; requires `--features mqtt-server`). When the relay requires tokens, MQTT clients send a token as the password and are held to its scopes. With `--cert` and `--key` MQTT is served over TLS only; an authenticated relay without them refuses to start unless given `--allow-plaintext-mqtt`. |
+| `--mqtt-port` | none | MQTT listen port (enables MQTT server adapter; requires `--features mqtt-server`). When the relay requires tokens, MQTT clients send a token as the password and are held to its scopes. With `--mqtt-tls` MQTT is served over TLS only; an authenticated relay without it warns unless given `--allow-plaintext-mqtt`. |
+| `--mqtt-tls` | off | Serve MQTT over TLS (MQTTS) with `--cert` and `--key`. Without it MQTT is plaintext, as in 4.5, where the certificate was for QUIC only |
 | `--mqtt-namespace` | `/mqtt` | MQTT namespace prefix for CLASP address mapping |
-| `--osc-port` | none | OSC listen port (enables OSC server adapter; requires `--features osc-server`). OSC has no authentication: anyone who can reach the port can read and write the OSC namespace, so an authenticated relay refuses to start with it unless given `--allow-unauthenticated-osc`. |
+| `--osc-port` | none | OSC listen port (enables OSC server adapter; requires `--features osc-server`). OSC has no authentication: anyone who can reach the port can read and write the OSC namespace, so an authenticated relay warns unless given `--allow-unauthenticated-osc`. |
 | `--osc-namespace` | `/osc` | OSC namespace prefix for CLASP address mapping |
-| `--cert` | none | TLS certificate file (PEM format, for QUIC, MQTTS and `--ws-tls`): the certificate, then any intermediates. With `--mqtt-port`, MQTT is served over TLS only. |
-| `--key` | none | TLS private key file (PEM format, for QUIC, MQTTS and `--ws-tls`) |
+| `--cert` | none | TLS certificate file (PEM format, for QUIC, `--mqtt-tls` and `--ws-tls`): the certificate, then any intermediates. |
+| `--key` | none | TLS private key file (PEM format, for QUIC, `--mqtt-tls` and `--ws-tls`) |
 | `--ws-tls` | off | Serve WebSocket over TLS (`wss://`) on `--ws-port` with `--cert` and `--key`, without a reverse proxy. TLS 1.2 and 1.3 (rustls, aws-lc-rs), session tickets on. A plain HTTP request to the port (a load balancer's probe) is still answered with 200. The relay checks the files once a minute and serves a renewed certificate to new connections without a restart; a renewal that does not load (a key that does not match) is logged and the old certificate kept. |
 | `--allow-plaintext-mqtt` | off | Let an authenticated relay serve MQTT without TLS. Clients send their token as the password, so it crosses the network in the clear. |
 | `--allow-unauthenticated-osc` | off | Let an authenticated relay serve OSC, which has no authentication. |
@@ -68,8 +69,8 @@ clasp-relay [OPTIONS]
 | `--trusted-proxy` | none | Address or CIDR block of a reverse proxy in front of the auth port (repeatable). The auth rate limits then count the client named in `X-Forwarded-For` (the rightmost address that is not a trusted proxy) instead of the proxy. Without it the header is ignored. IPv6 clients are counted per /64. |
 | `--admin-port` | none | Port of the admin API: `/auth/revoke`, the entity registry (`/api/entities`) and journal queries (`/api/journal/*`, at most 1000 entries a request). Needs `--auth-port`. Without it these APIs are not served; they are never served on the auth port. |
 | `--admin-host` | `127.0.0.1` | Address the admin API listens on. |
-| `--admin-token` | none | Admin token file path. If the file exists, reads the token from it. If not, generates a new admin token and writes it to the file. The token is registered with `admin:/**` scope (no expiry). A file that does not hold a `cpsk_` token is refused at startup. |
-| `--token-ttl` | `86400` | Lifetime in seconds of the tokens the auth endpoints issue, and the default for other CPSK tokens registered without an expiry. Must be at least 1 with `--auth-port`. |
+| `--admin-token` | none | Admin token file path. If the file exists, reads the token from it. If not, generates a new admin token and writes it to the file. The token is registered with `admin:/**` scope (no expiry). With a file that does not hold a `cpsk_` token, the relay runs without an admin token and logs a warning (4.5 loaded such a file and never accepted it). |
+| `--token-ttl` | `86400` | Lifetime in seconds of the tokens the auth endpoints issue, and the default for other CPSK tokens registered without an expiry. With `--auth-port`, `0` is read as a year, with a warning (4.5: no expiry); give a lifetime. |
 | `--token-audience` | none | The deployment name written into the signed tokens this relay issues (`--token-signing-key`) and required in the signed and entity tokens it accepts. |
 | `--entity-token-max-age` | `2592000` | Oldest entity token accepted, in seconds since it was minted (30 days). |
 | `--token-recheck` | `15` | How often, in seconds, every connected session's token is validated again (0 = never). A session whose token now grants different scopes is closed; one whose token was revoked is closed after two checks in a row fail. |
@@ -79,7 +80,7 @@ clasp-relay [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--persist` | none | Path to state snapshot file (enables persistence across restarts). A file that does not parse is renamed to `<file>.corrupt-<seconds>` and the relay starts empty; one that cannot be read stops the relay |
-| `--persist-interval` | `30` | Snapshot interval in seconds (at least 1) |
+| `--persist-interval` | `30` | Snapshot interval in seconds. `0` is read as 30, with a warning. |
 
 ## Rendezvous
 
@@ -208,7 +209,7 @@ A lens transforms the value of every write to a matching address before it is st
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--app-config` | none | JSON file defining scopes, write rules, and snapshot rules. The relay does not look for one elsewhere. See [App Config Schema](app-config-schema.md). |
+| `--app-config` | none | JSON file defining scopes, write rules, and snapshot rules. Without it the relay uses the one `*.json` in `/etc/clasp`, or else `./config`, if that folder holds exactly one, with a deprecation warning. See [App Config Schema](app-config-schema.md). |
 
 ## Federation
 
@@ -260,7 +261,7 @@ Every HTTP listener of the relay (auth, admin, health, metrics, rendezvous) serv
 
 ## Feature Flags
 
-Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`. The default features are `websocket` and `rendezvous`. A flag that needs a feature the binary was built without is refused at startup, with a message that names the feature.
+Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`. The default features are `websocket` and `rendezvous`. A flag that needs a feature the binary was built without is ignored, with a warning that names the feature.
 
 | Feature | Description |
 |---------|-------------|
@@ -307,7 +308,7 @@ clasp-relay \
   --cors-origin "https://app.example.com"
 ```
 
-Give `--auth-port` an app config with `scopes` templates. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
+Give `--auth-port` an app config with `scopes` templates. With `--auth-port` and no app config, guest and registered tokens grant `read:/**` and `write:/**`, as in 4.5, with a warning at startup, unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
 
 **Multi-protocol with QUIC and MQTT** (features `quic` and `mqtt-server`):
 

@@ -84,7 +84,7 @@ cd deploy/relay
 cargo run --features full -- --auth-port 7350
 ```
 
-The relay auto-detects `config/chat.json` for chat-specific security rules (room creator checks, DM friendship validation, snapshot privacy). You can also run via Docker Compose:
+Pass `--app-config config/chat.json` for the chat-specific security rules (room creator checks, DM friendship validation, snapshot privacy); a relay started in a folder whose `config/` holds only that file also finds it, with a deprecation warning. You can also run via Docker Compose:
 
 ```bash
 cd deploy/relay

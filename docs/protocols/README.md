@@ -119,7 +119,7 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 |---|---|---|
 | OSC | UDP | [OSC Bridge](osc.md) |
 | MIDI | USB / virtual | [MIDI Bridge](midi.md) |
-| MQTT | TCP, TLS with `--cert` and `--key` | [MQTT Bridge](mqtt.md) |
+| MQTT | TCP, TLS with `--mqtt-tls`, `--cert` and `--key` | [MQTT Bridge](mqtt.md) |
 | Art-Net | UDP | [Art-Net Bridge](artnet.md) |
 | DMX | USB serial | [DMX Bridge](dmx.md) |
 | sACN | UDP multicast | [sACN Bridge](sacn.md) |

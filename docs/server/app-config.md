@@ -70,7 +70,7 @@ write[event]:/app/events/alice/**
 
 The `read` action controls subscriptions, snapshots and GET. The `write` action controls SET and PUBLISH; it allows neither SUBSCRIBE nor GET. `admin` covers both, and `federation` lets a leaf act as a [federation](./federation.md#authentication) peer. A signal-type list narrows a write scope: `write[event]:` allows publishing events only, `write[param]:` allows SET only; see [Signal Types in Scopes](../auth/README.md#signal-types-in-scopes). Wildcards `*` (single segment) and `**` (multi-segment) work in patterns. A template with an action the relay does not know is dropped.
 
-Without a `scopes` section, the tokens the auth endpoints issue grant nothing. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
+Without a `scopes` section, the tokens the auth endpoints issue grant nothing. With `--auth-port` and no app config, guest and registered tokens grant `read:/**` and `write:/**`, as in 4.5, and the relay logs a warning, unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
 
 ## Write Rules
 

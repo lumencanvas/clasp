@@ -10,7 +10,7 @@ Before going to production, verify each item on this checklist. Not everything i
 
 ## TLS
 
-- [ ] TLS for WebSocket, one of: a reverse proxy or load balancer (Caddy, nginx), or the relay itself with `--ws-tls --cert cert.pem --key key.pem`. `--cert` and `--key` without `--ws-tls` leave the WebSocket port in plaintext: they then apply to QUIC and MQTT only (with them, MQTT is TLS only)
+- [ ] TLS for WebSocket, one of: a reverse proxy or load balancer (Caddy, nginx), or the relay itself with `--ws-tls --cert cert.pem --key key.pem`. `--cert` and `--key` without `--ws-tls` leave the WebSocket port in plaintext: they then apply to QUIC, and to MQTT with `--mqtt-tls` (MQTT is then TLS only)
 - [ ] The startup log says `WebSocket: wss://` if the relay is meant to serve TLS itself
 - [ ] Load balancer probes go to `--health-port` over HTTP: an HTTPS probe of a `--ws-tls` port gets an empty reply
 - [ ] Clients connect via `wss://` not `ws://`
@@ -24,7 +24,7 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] App config with `scopes` templates passed with `--app-config`, or `--no-guest --no-register` on a relay that only accepts capability, signed or entity tokens
 - [ ] CORS restricted to your domain: `--cors-origin https://yourdomain.com`
 - [ ] Admin token file set: `--admin-token /var/lib/clasp/admin.token`. The relay writes a new token there if the file is missing
-- [ ] Admin token file has restricted permissions (`chmod 600`), owned by the relay's user (999 in the image). A token you write yourself starts with `cpsk_`; the relay refuses to start on a file with any other text.
+- [ ] Admin token file has restricted permissions (`chmod 600`), owned by the relay's user (999 in the image). A token you write yourself starts with `cpsk_`; with a file that holds other text the relay runs without an admin token and logs a warning.
 - [ ] Behind a reverse proxy: `--trusted-proxy <proxy address>`, so the auth rate limits count clients and not the proxy. Give the proxy a fixed address (the shipped compose files put Caddy on 172.29.0.10).
 - [ ] Token TTL configured appropriately: `--token-ttl 86400`
 - [ ] Token recheck interval chosen: `--token-recheck 15` (a revoked token is served for at most two intervals)
@@ -79,8 +79,8 @@ Before going to production, verify each item on this checklist. Not everything i
 - [ ] Federation configured: `--federation-hub`, `--federation-id`, `--federation-namespace`
 - [ ] Federation token secured: `--federation-token`
 - [ ] Rules engine loaded: `--rules ./rules.json`
-- [ ] MQTT bridge enabled: `--mqtt-port 8883` with `--cert` and `--key` (built with `mqtt-server`; on an authenticated relay, MQTT clients send a token as the password, so the relay refuses plaintext MQTT unless given `--allow-plaintext-mqtt`)
-- [ ] OSC bridge enabled: `--osc-port 8000` (built with `osc-server`; OSC has no authentication, so an authenticated relay needs `--allow-unauthenticated-osc`, and the port stays off untrusted networks)
+- [ ] MQTT bridge enabled: `--mqtt-port 8883 --mqtt-tls` with `--cert` and `--key` (built with `mqtt-server`; on an authenticated relay, MQTT clients send a token as the password, so the relay warns about plaintext MQTT unless given `--allow-plaintext-mqtt`)
+- [ ] OSC bridge enabled: `--osc-port 8000` (built with `osc-server`; OSC has no authentication, so an authenticated relay warns unless given `--allow-unauthenticated-osc`, and the port stays off untrusted networks)
 - [ ] Rendezvous only if you need WAN discovery: `--rendezvous-port 7340 --rendezvous-ttl 300`, with `--auth-port` so registering and discovering need a token
 
 ## Upgrades

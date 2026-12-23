@@ -50,7 +50,7 @@ docker run \
   clasp-relay --auth-port 7350 --auth-db /data/relay-auth.db --app-config /config/app.json
 ```
 
-Give `--auth-port` an app config whose `scopes` templates fit your application. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing. The image copies `deploy/relay/config/chat.json` to `/etc/clasp/`; pass `--app-config /etc/clasp/chat.json` to use it.
+Give `--auth-port` an app config whose `scopes` templates fit your application. With `--auth-port` and no app config, guest and registered tokens grant `read:/**` and `write:/**`, as in 4.5, and the relay logs a warning, unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing. The image copies `deploy/relay/config/chat.json` to `/etc/clasp/`, and its default command passes `--app-config /etc/clasp/chat.json`. A command of your own replaces that: pass `--app-config` yourself (without it the relay still finds the file, with a deprecation warning).
 
 **With persistence:**
 

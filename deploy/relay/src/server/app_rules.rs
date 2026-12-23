@@ -28,8 +28,11 @@ pub(super) fn attach_rules(
     };
     let json = std::fs::read_to_string(rules_path)
         .with_context(|| format!("Failed to read rules file {}", rules_path.display()))?;
-    let rules = clasp_rules::parse_rules_file(&json)
+    let (rules, warnings) = clasp_rules::parse_rules_file_replacing(&json)
         .with_context(|| format!("Failed to parse rules JSON from {}", rules_path.display()))?;
+    for warning in warnings {
+        tracing::warn!("{}: {}", rules_path.display(), warning);
+    }
     let mut engine = clasp_rules::RulesEngine::new();
     for rule in &rules {
         if let clasp_rules::Trigger::OnInterval { seconds } = &rule.trigger {

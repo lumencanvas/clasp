@@ -50,28 +50,12 @@ impl Default for AuthArgs {
 }
 
 impl AuthArgs {
-    /// Refuse an auth server that would hand out tokens with no app config
-    /// to scope them: /auth/guest and /auth/register give a token to anyone.
-    pub fn check(
-        &self,
-        auth_port: Option<u16>,
-        has_app_config: bool,
-        token_ttl: u64,
-    ) -> Result<(), String> {
-        if auth_port.is_some() && token_ttl == 0 {
-            return Err("--token-ttl must be at least 1 second: every token expires".to_string());
-        }
+    /// Refuse values that cannot work. `--auth-port` without an app config
+    /// and `--token-ttl 0` are read the 4.5 way instead (see `legacy.rs`).
+    pub fn check(&self) -> Result<(), String> {
         if self.entity_token_max_age == 0 {
             return Err("--entity-token-max-age must be at least 1 second".to_string());
         }
-        if auth_port.is_none() || has_app_config || (self.no_guest && self.no_register) {
-            return Ok(());
-        }
-        Err(
-            "--auth-port serves /auth/guest and /auth/register, which give a token \
-             to anyone; their scopes come from the scope templates of an app config. \
-             Pass --app-config, or turn both endpoints off with --no-guest --no-register."
-                .to_string(),
-        )
+        Ok(())
     }
 }
