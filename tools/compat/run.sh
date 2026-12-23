@@ -7,7 +7,8 @@
 # OLD_RELAY and NEW_RELAY are clasp-relay binaries. Fetches @clasp-to/core
 # 3.3.2, 4.0.3, 4.3.1 and 4.3.2 and clasp-to 4.2.0 into a scratch
 # directory, builds the current JS client and both Rust checks, and prints
-# one line per check.
+# one line per check. Then relay-upgrade.sh runs the old relay and the new
+# one on the same data.
 set -euo pipefail
 OLD=${1:?old relay binary}
 NEW=${2:?new relay binary}
@@ -62,4 +63,6 @@ for line in open(sys.argv[1]):
         mark = "ok  " if r["ok"] else "FAIL"
         print(f'{d["label"]:22} {mark} {r["name"]}  {r["detail"][:90] if not r["ok"] or "missing" in r["name"] else ""}')
 PY
+echo "upgrade, old relay to new relay, on the same files:"
+"$HERE/relay-upgrade.sh" "$OLD" "$NEW" "$JSNOW" | sed 's/^/  /' || true
 echo "work dir: $WORK"

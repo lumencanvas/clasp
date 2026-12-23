@@ -22,6 +22,14 @@ subscription, an event, a slashed subscriber of a bare write, a bare `**`,
 a GET by another client), that callbacks hear current values again after a
 reconnect, and both timeline call shapes.
 
+`relay-upgrade.sh OLD_RELAY NEW_RELAY` upgrades a relay in place: the
+old one, started with `--auth-port` and `--persist` and no app config as
+the 4.5 Marketplace setup wrote them, registers an account and takes one
+param of each value type; the new one starts with the same command line
+on the same files. The account must log in and every param must be back.
+The old relay's token is refused, since tokens lived in its memory, so
+apps log in again. `run.sh` runs it last.
+
 A 4.5.0 relay binary: `git archive v4.5.0 deploy/relay | tar -x -C DIR`,
 delete the `[patch.crates-io]` table from `DIR/deploy/relay/Cargo.toml` so
 it builds from the published 4.5 crates, then `cargo build --release` there.
@@ -40,3 +48,7 @@ every client passes all nine against the current relay. Against 4.5, the
 four that need a subscription without the slash fail for every client (4.5
 refused it with ERROR 202 and cut the first character off what it
 delivered); the other five pass.
+
+Results on 2026-12-23 (upgrade, 4.5.0 to the relay at 94042a6): the
+account logs in, all seven params are back, the 4.5 token is refused, and
+the 5.0 relay logs three warnings about the 4.5 command line.
