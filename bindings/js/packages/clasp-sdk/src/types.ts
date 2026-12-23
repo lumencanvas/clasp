@@ -207,33 +207,47 @@ export interface WriteRule {
   pre_checks?: WriteCheck[]
 }
 
-/** Individual write check. */
+/** Individual write check (see the app config schema reference). */
 export interface WriteCheck {
-  type: 'state_field_equals_session' | 'state_not_null' | 'value_field_equals_session'
-    | 'segment_equals_session' | 'either_state_not_null' | 'require_value_field'
-    | 'reject_unless_path_matches'
+  type: 'state_field_equals_session' | 'state_not_null' | 'state_null'
+    | 'value_field_equals_session' | 'segment_equals_session' | 'segment_not_state_field'
+    | 'either_state_not_null' | 'require_value_field' | 'reject_unless_path_matches'
   field?: string
+  /** State address to look up; `{address}` is the address being written. */
   lookup?: string
+  /** For `either_state_not_null`. */
+  lookup_a?: string
+  lookup_b?: string
   segment?: string
   pattern?: string
+  /** For `reject_unless_path_matches` (required there). */
+  message?: string
+  /** @deprecated The relay reads `lookup_a`; it never read this. */
   path_a?: string
+  /** @deprecated The relay reads `lookup_b`; it never read this. */
   path_b?: string
   allow_if_missing?: boolean
+  /** For `value_field_equals_session`: writing null passes. */
+  allow_null?: boolean
 }
 
-/** Snapshot field redaction. */
+/** Field redaction, applied to every delivery. */
 export interface SnapshotTransform {
   path: string
-  redact_fields: string[]
+  redact_fields?: string[]
 }
 
-/** Snapshot visibility rule. */
+/** Visibility rule, applied to every delivery. Give `path` or `path_contains`. */
 export interface SnapshotVisibility {
-  path: string
+  path?: string
+  /** Matches any address containing this text; wins over `path`. */
+  path_contains?: string
   visible: boolean | 'owner' | 'require_state_not_null'
   owner_segment?: string
   public_sub?: string
   lookup?: string
+  /** The rule applies only while nothing is set at this address (needs `path`). */
+  unless_set?: string
 }
 
 /** Rate limit config. */
