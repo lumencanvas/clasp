@@ -108,7 +108,7 @@ impl Clasp {
 
         loop {
             match tokio::time::timeout_at(deadline, receiver.recv()).await {
-                Ok(Some(TransportEvent::Data(data))) => match codec::decode(&data) {
+                Ok(Some(TransportEvent::Data(data))) => match codec::decode_without_limits(&data) {
                     Ok((Message::Welcome(welcome), _)) => {
                         self.welcomed(&welcome);
 
@@ -162,7 +162,7 @@ impl Clasp {
             while let Some(event) = receiver.recv().await {
                 match event {
                     TransportEvent::Data(data) => {
-                        if let Ok((msg, _)) = codec::decode(&data) {
+                        if let Ok((msg, _)) = codec::decode_without_limits(&data) {
                             answer_ping(&msg, outbound.as_ref().and_then(|w| w.upgrade()).as_ref());
                             handle_message(
                                 &msg,

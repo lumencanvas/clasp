@@ -64,3 +64,19 @@ describe('Subscription pattern matching', () => {
     expect(matchPattern('/a/**x', '/a/b/x')).toBe(false);
   });
 });
+
+describe('a pattern without the leading slash (deprecated)', () => {
+  it('matches only addresses without one, as the router sends them to it', () => {
+    expect(matchPattern('**', 'room/a')).toBe(true);
+    expect(matchPattern('**', '/room/a')).toBe(false);
+    expect(matchPattern('room/*', 'room/a')).toBe(true);
+    expect(matchPattern('room/*', '/room/a')).toBe(false);
+    expect(matchPattern('room/**', 'room/a/b')).toBe(true);
+    expect(matchPattern('**', '')).toBe(false);
+  });
+
+  it('leaves slashed patterns to slashed addresses', () => {
+    expect(matchPattern('/**', 'room/a')).toBe(false);
+    expect(matchPattern('/room/*', 'room/a')).toBe(false);
+  });
+});

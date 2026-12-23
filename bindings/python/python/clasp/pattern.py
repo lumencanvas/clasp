@@ -19,6 +19,14 @@ def match_pattern(pattern: str, address: str) -> bool:
       /test/* matches /test/foo but not /test/foo/bar
       /test/** matches /test/foo, /test/foo/bar, but not /test
     """
+    # A pattern without the leading "/" (deprecated, as 4.x apps wrote
+    # them) is given only addresses without one: the router sends each
+    # address back in the spelling of the subscription it matched.
+    if pattern and not pattern.startswith('/'):
+        if not address or address.startswith('/'):
+            return False
+        pattern, address = '/' + pattern, '/' + address
+
     # Exact match
     if pattern == address:
         return True

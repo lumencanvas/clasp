@@ -5,6 +5,12 @@
  * segments, and one in the middle (`/a/**` + `/b`) zero or more.
  */
 export function matchPattern(pattern: string, address: string): boolean {
+  // A pattern without the leading `/` (deprecated, as 4.x apps wrote them)
+  // is given only addresses without one: the router sends each address back
+  // in the spelling of the subscription it matched.
+  if (pattern !== '' && !pattern.startsWith('/')) {
+    return address !== '' && !address.startsWith('/') && patternRegex(`/${pattern}`).test(`/${address}`);
+  }
   return patternRegex(pattern).test(address);
 }
 

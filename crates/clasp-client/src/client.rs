@@ -38,6 +38,7 @@ use gets::PendingGets;
 mod p2p_methods;
 mod reconnect;
 mod send_task;
+mod spelling;
 use send_task::answer_ping;
 mod subscribe;
 mod welcome;
@@ -294,7 +295,7 @@ impl Clasp {
         loop {
             match receiver.recv().await {
                 Some(TransportEvent::Data(data)) => {
-                    match codec::decode(&data) {
+                    match codec::decode_without_limits(&data) {
                         Ok((Message::Welcome(welcome), _)) => {
                             self.welcomed(&welcome);
 
@@ -394,7 +395,7 @@ impl Clasp {
             while let Some(event) = receiver.recv().await {
                 match event {
                     TransportEvent::Data(data) => {
-                        if let Ok((msg, _)) = codec::decode(&data) {
+                        if let Ok((msg, _)) = codec::decode_without_limits(&data) {
                             answer_ping(&msg, outbound.as_ref().and_then(|w| w.upgrade()).as_ref());
                             handle_message(
                                 &msg,
@@ -755,7 +756,7 @@ impl Clasp {
     pub fn query_signals(&self, pattern: &str) -> Vec<SignalDefinition> {
         self.signals
             .iter()
-            .filter(|e| clasp_core::address::glob_match(pattern, e.key()))
+            .filter(|e| spelling::matches(pattern, e.key()))
             .map(|e| e.value().clone())
             .collect()
     }
@@ -798,7 +799,7 @@ fn handle_message(
             // Notify subscribers
             for entry in subscriptions.map.iter() {
                 let sub = entry.value();
-                if clasp_core::address::glob_match(&sub.pattern, &set.address) {
+                if spelling::matches(&sub.pattern, &set.address) {
                     (sub.callback)(set.value.clone(), &set.address);
                 }
             }
@@ -832,7 +833,7 @@ fn handle_message(
                     if arrived_at.is_some_and(|order| sub.since.load(Ordering::SeqCst) < order) {
                         continue;
                     }
-                    if clasp_core::address::glob_match(&sub.pattern, &param.address) {
+                    if spelling::matches(&sub.pattern, &param.address) {
                         (sub.callback)(param.value.clone(), &param.address);
                     }
                 }
@@ -856,7 +857,7 @@ fn handle_message(
             let value = publish_value(pub_msg);
             for entry in subscriptions.map.iter() {
                 let sub = entry.value();
-                if clasp_core::address::glob_match(&sub.pattern, &pub_msg.address) {
+                if spelling::matches(&sub.pattern, &pub_msg.address) {
                     (sub.callback)(value.clone(), &pub_msg.address);
                 }
             }
@@ -868,7 +869,7 @@ fn handle_message(
             let new_to_plain = logged.seq > subscriptions.logged_high.load(Ordering::SeqCst);
             for entry in subscriptions.map.iter() {
                 let sub = entry.value();
-                if !clasp_core::address::glob_match(&sub.pattern, &pub_msg.address) {
+                if !spelling::matches(&sub.pattern, &pub_msg.address) {
                     continue;
                 }
                 let deliver = match &sub.cursor {

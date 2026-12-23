@@ -13,7 +13,7 @@ impl Subscriptions {
     /// without `epsilon` is enough; `max_rate` only delays the last value.
     pub(super) fn keep_current(&self, address: &str) -> bool {
         self.map.iter().any(|sub| {
-            sub.limits.epsilon.is_none() && clasp_core::address::glob_match(&sub.pattern, address)
+            sub.limits.epsilon.is_none() && super::spelling::matches(&sub.pattern, address)
         })
     }
 }
