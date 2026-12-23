@@ -19,7 +19,7 @@ CLASP supports four token types for authentication and TLS for transport encrypt
 
 Every token type needs `--auth-port`. Without it the relay runs in open mode and checks no tokens: given `--trust-anchor` or `--registry-db` it warns and lets every client in, as 4.5 did, and it refuses to start with `--token-signing-key`. The relay's default build has neither the `caps` nor the `registry` feature; build it with `--features caps,registry` (or `full`) to use those token types.
 
-`--auth-port` serves `/auth/register`, `/auth/login` and `/auth/guest`; `--no-register` and `--no-guest` turn the first and last off. The scopes of the tokens they issue come from the [app config](../server/app-config.md#scope-templates) scope templates, with `{userId}` filled in; clients cannot ask for scopes. The relay does not start with `--auth-port` and without `--app-config` unless both `--no-guest` and `--no-register` are given, since those endpoints give a token to anyone. A relay that should only accept capability, signed or entity tokens runs with both off.
+`--auth-port` serves `/auth/register`, `/auth/login`, `/auth/guest` and `/auth/logout`; `--no-register` and `--no-guest` turn the first and last off. The scopes of the tokens they issue come from the [app config](../server/app-config.md#scope-templates) scope templates, with `{userId}` filled in; clients cannot ask for scopes. With `--auth-port` and no app config, guest, registered and login tokens grant `read:/**` and `write:/**`, as in 4.5, and the relay logs a deprecation warning, unless both `--no-guest` and `--no-register` are given; then a login token grants nothing. Give `--app-config` with scope templates. A relay that should only accept capability, signed or entity tokens runs with both off.
 
 ## Scope Format
 
@@ -47,7 +47,7 @@ Patterns use path-style matching with two wildcard forms:
 | Pattern | Matches |
 |---------|---------|
 | `read:/**` | Read access to all paths |
-| `write:/lights/**` | Write access to `/lights/` and all descendants (recursive) |
+| `write:/lights/**` | Write access to every path below `/lights` (`/lights/a`, `/lights/a/b`), not `/lights` itself |
 | `read:/sensors/*` | Read access to one level under `/sensors/` |
 | `write:/app/alice/profile` | Write access to one exact path |
 
@@ -70,11 +70,11 @@ The syntax works in every token type, in app config scope templates, and in `cla
 
 The relay dispatches incoming tokens by prefix to the appropriate validator:
 
-- `cpsk_` --> CPSK validator
-- `rtk_` --> Signed token validator (with `--token-signing-key`)
-- `cap_` --> Capability validator (with `--trust-anchor`)
-- `ent_` --> Entity validator (with `--registry-db`)
-- Unknown prefix --> rejected
+- `cpsk_`: CPSK validator
+- `rtk_`: Signed token validator (with `--token-signing-key`)
+- `cap_`: Capability validator (with `--trust-anchor`)
+- `ent_`: Entity validator (with `--registry-db`)
+- Any other prefix, or one whose validator is not configured: rejected
 
 The validators can run side by side. Each one claims only tokens with its own prefix, so the relay routes a token to the right one without configuration.
 

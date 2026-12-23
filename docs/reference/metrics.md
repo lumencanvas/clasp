@@ -70,7 +70,7 @@ A rising `clasp_outbound_queue_max_bytes` with flat totals is one slow client; r
 | `clasp_state_sync_requests_total` | counter | `direction` | Late-joiner state requests `sent` by this pod and `answered` for others. |
 | `clasp_state_sync_params_total` | counter | `direction` | Params `sent` in answers and `received` in replies. |
 | `clasp_direct_delivery_misses_total` | counter | | Direct frames for a session that was not on this pod. |
-| `clasp_param_kv_total` | counter | `op`, `result` | With `--state-backend kv`: `write` (`stored`, `newer` when the buckets held a newer value, `error`), `read` (`hit`, `miss`, `error`) and `scan` (`ok`, `error`). Errors mean NATS JetStream is unhealthy. |
+| `clasp_param_kv_total` | counter | `op`, `result` | With `--state-backend kv`: `write` (`stored`, `newer` when the buckets held a newer value, `error`), `read` (`hit`, `miss`, `error`) and `scan` (`ok`, `error`); with `--strict-params` also `strict` (`stored`, `refused`, `unavailable`) and `lease` (`renewed`, `lost`, `released`, `error`). Errors mean NATS JetStream is unhealthy. |
 | `clasp_param_cache_evictions_total` | counter | | With `--state-backend kv`: parameters a pod dropped from memory because no subscriber there needed them (`--param-cache-keep`). The buckets still hold them. |
 
 Suggested alerts are in [Operations](../deployment/operations.md#metrics-and-alerts).

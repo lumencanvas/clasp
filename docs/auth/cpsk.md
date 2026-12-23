@@ -16,7 +16,7 @@ Start the relay with the `--auth-port` flag to enable the auth HTTP server:
 clasp-relay --auth-port 7350 --app-config ./config/app.json
 ```
 
-The scopes of every token the auth endpoints issue come from the app config's [scope templates](../server/app-config.md#scope-templates), with `{userId}` replaced by the user's id. Clients cannot choose their scopes. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
+The scopes of every token the auth endpoints issue come from the app config's [scope templates](../server/app-config.md#scope-templates), with `{userId}` replaced by the user's id. Clients cannot choose their scopes. With `--auth-port` and no app config, guest, registered and login tokens grant `read:/**` and `write:/**`, as in 4.5, and the relay logs a deprecation warning, unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
 
 Additional options:
 
@@ -76,7 +76,7 @@ Response:
 }
 ```
 
-The username must be 2 to 32 characters and the password at least 6. A guest who signs up keeps its id by sending it as `user_id` together with the `guest_secret` the relay issued with it; any other `user_id` is refused with 409. Without `user_id` the relay generates an id. The token's scopes come from the scope templates with `{userId}` set to the user id. With `--token-signing-key` the token is an `rtk_` signed token instead.
+The username must be 2 to 32 characters and the password at least 6 (400 otherwise). A username that differs from an existing one only in ASCII case is refused with 409. A guest who signs up keeps its id by sending it as `user_id` together with the `guest_secret` the relay issued with it; any other `user_id` is refused with 409 (400 if it is not 1 to 64 letters, digits, `-` or `_`). Without `user_id` the relay generates an id. The token's scopes come from the scope templates with `{userId}` set to the user id. With `--token-signing-key` the token is an `rtk_` signed token instead.
 
 The password is hashed with Argon2id before storage. The plaintext password is never persisted.
 
@@ -199,7 +199,7 @@ The `--admin-token` flag points to a file containing (or that will contain) an a
 clasp-relay --auth-port 7350 --admin-token ./admin.token --no-guest --no-register
 ```
 
-If the file does not exist, the relay generates a new admin token and writes it to the file with `0600` permissions. This token is required for managing the entity registry and other admin operations.
+If the file does not exist, the relay generates a new admin token and writes it to the file with `0600` permissions. If the file exists but does not hold a `cpsk_` token, the relay logs a warning and runs without an admin token; delete the file to have a new one written. This token is required for managing the entity registry and other admin operations.
 
 ## Next Steps
 

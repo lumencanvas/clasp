@@ -37,6 +37,7 @@ Every member uses the same secret. Without one, anyone who can write under the p
 ```rust
 use clasp_crypto::{E2ESession, E2ESessionConfig, MemoryKeyStore};
 use std::sync::Arc;
+use std::time::Duration;
 
 let store = Arc::new(MemoryKeyStore::new());
 let mut session = E2ESession::new(E2ESessionConfig {
@@ -50,8 +51,11 @@ let mut session = E2ESession::new(E2ESessionConfig {
     max_announcement_age: None,
 });
 session.start().await?;
-session.enable_encryption().await?;
+// The announcement to publish at /myapp/signals/_e2e/pubkey/device-1
+let announcement = session.enable_encryption().await?;
 ```
+
+`E2ESession` is the protocol layer: your code publishes what it returns and passes it what arrives under `{base}/_e2e/`. The `CryptoClient` below (feature `client`) sends through a CLASP client.
 
 ## How It Works
 

@@ -29,28 +29,22 @@ The registry REST API is served on the admin port (`--admin-port`), which listen
 
 | Type | Description |
 |------|-------------|
-| `Device` | Hardware devices such as sensors, controllers, lights |
-| `User` | Human users with persistent identity across sessions |
-| `Service` | Software services such as bridges, aggregators, dashboards |
-| `Router` | CLASP relay/router instances in federated deployments |
+| `device` | Hardware devices such as sensors, controllers, lights |
+| `user` | Human users with persistent identity across sessions |
+| `service` | Software services such as bridges, aggregators, dashboards |
+| `router` | CLASP relay/router instances in federated deployments |
 
-## Entity Lifecycle
+## Entity Status
 
-Entities transition through three statuses:
-
-```
-Active --> Inactive --> Revoked
-```
-
-Only entities with `Active` status can authenticate. Setting an entity to `Inactive` temporarily disables access. Setting it to `Revoked` permanently disables access (the entity must be deleted and re-created to restore it).
+An entity has one of three statuses: `active` (the default when it is created), `suspended` or `revoked`. Only an `active` entity can authenticate. The status endpoint sets any of the three, so a suspended or revoked entity is let in again by setting it back to `active`; delete the entity to remove it for good.
 
 ## Create an Entity
 
 First, generate an Ed25519 keypair for the entity:
 
 ```bash
-clasp token entity keygen
-# Output: public_key: <64 hex chars>, secret saved to entity.key
+clasp token entity keygen --out entity.key
+# Prints the entity ID and the public key (64 hex characters); the signing key is saved to entity.key
 ```
 
 Then create the entity via the REST API. This requires an admin CPSK token:
@@ -60,7 +54,7 @@ curl -X POST http://localhost:7351/api/entities \
   -H 'Authorization: Bearer cpsk_admin...' \
   -H 'Content-Type: application/json' \
   -d '{
-    "entity_type": "Device",
+    "entity_type": "device",
     "name": "Temperature Sensor",
     "public_key": "<64 hex chars>",
     "tags": ["sensor", "temperature"],
@@ -69,23 +63,25 @@ curl -X POST http://localhost:7351/api/entities \
   }'
 ```
 
+`tags`, `namespaces`, `scopes` and `metadata` (a map of strings) are optional. The CLI creates an entity with a name, type and key only: `clasp entity create --name "Temperature Sensor" --key entity.key --relay http://localhost:7351 --token <admin token>`.
+
 Response (`201 Created`):
 
 ```json
 {
   "id": "clasp:<base58-pubkey-prefix>",
-  "entity_type": "Device",
+  "entity_type": "device",
   "name": "Temperature Sensor",
-  "public_key": "<64 hex chars>",
-  "status": "Active",
+  "status": "active",
   "tags": ["sensor", "temperature"],
   "namespaces": ["/sensors/**"],
-  "scopes": ["write:/sensors/**", "read:/**"],
-  "created_at": "2026-02-21T00:00:00Z"
+  "scopes": ["write:/sensors/**", "read:/**"]
 }
 ```
 
-The entity ID uses the format `clasp:<base58-ed25519-pubkey-prefix>`, derived from the entity's public key.
+Empty `tags`, `namespaces`, `scopes` and `metadata` are left out of the response. A public key that is already registered gets 409.
+
+The entity ID uses the format `clasp:<base58 of the first 16 bytes of the public key>`, derived from the entity's public key.
 
 ## List and Manage Entities
 
@@ -94,7 +90,7 @@ All management endpoints require an admin CPSK token.
 **List entities:**
 
 ```bash
-curl http://localhost:7351/api/entities?offset=0&limit=100 \
+curl 'http://localhost:7351/api/entities?offset=0&limit=100' \
   -H 'Authorization: Bearer cpsk_admin...'
 ```
 
@@ -111,8 +107,10 @@ curl http://localhost:7351/api/entities/clasp:abc123 \
 curl -X PUT http://localhost:7351/api/entities/clasp:abc123/status \
   -H 'Authorization: Bearer cpsk_admin...' \
   -H 'Content-Type: application/json' \
-  -d '{"status": "Revoked"}'
+  -d '{"status": "revoked"}'
 ```
+
+Answers 200 with no body.
 
 **Delete:**
 
@@ -120,6 +118,8 @@ curl -X PUT http://localhost:7351/api/entities/clasp:abc123/status \
 curl -X DELETE http://localhost:7351/api/entities/clasp:abc123 \
   -H 'Authorization: Bearer cpsk_admin...'
 ```
+
+Answers 204, or 404 for an unknown ID. A request without a valid token gets 401, and one whose token lacks `admin:/**` gets 403.
 
 ## Mint Entity Tokens
 
@@ -178,11 +178,13 @@ When a client presents an `ent_` token, the relay performs these checks:
 
 1. Decode the token and extract the entity ID.
 2. Look up the entity in the registry database.
-3. Verify the entity's status is `Active`.
+3. Verify the entity's status is `active`.
 4. Verify the Ed25519 signature against the entity's registered public key.
 5. Check the token was minted within `--entity-token-max-age` (30 days by default) and not more than 5 minutes in the future.
 6. With `--token-audience`, check the token names that audience.
-7. Enforce the entity's configured scopes and namespaces for all subsequent operations.
+7. Grant the entity's `scopes`. An entity with no scopes gets `admin:<namespace>/**` for each of its `namespaces` instead.
+
+The session's subject is the entity ID.
 
 If any check fails, the connection is rejected with an appropriate error.
 

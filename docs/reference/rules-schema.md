@@ -25,13 +25,13 @@ A rules file is a JSON object with a single `rules` key containing an array of R
 
 | Field        | Type           | Required | Default | Description                                         |
 |--------------|----------------|----------|---------|-----------------------------------------------------|
-| `id`         | string         | Yes      | --      | Unique identifier for the rule                      |
+| `id`         | string         | Yes      | none    | Unique identifier for the rule                      |
 | `name`       | string         | No       | the id  | Human-readable name                                 |
 | `enabled`    | bool           | No       | `true`  | Whether the rule is active                          |
-| `trigger`    | Trigger        | Yes      | --      | What causes the rule to evaluate                    |
+| `trigger`    | Trigger        | Yes      | none    | What causes the rule to evaluate                    |
 | `conditions` | Condition[]    | No       | `[]`    | All conditions must be true for actions to execute  |
-| `actions`    | RuleAction[]   | Yes      | --      | Actions to execute when triggered and conditions met|
-| `cooldown`   | number         | No       | --      | Minimum seconds between firings (fractions allowed) |
+| `actions`    | RuleAction[]   | Yes      | none    | Actions to execute when triggered and conditions met; at least one |
+| `cooldown`   | number         | No       | none    | Minimum seconds between firings (fractions allowed) |
 
 ## Triggers
 
@@ -55,7 +55,7 @@ Fires when a parameter matching the glob pattern changes value.
 
 ### on_threshold
 
-Fires when a numeric parameter crosses a threshold boundary. The rule fires on the transition, not while the value remains above or below.
+Fires on each write of a numeric value past the threshold to the address. It fires on every such write, not only when the value crosses: a sensor that reports 31, 32, 33 fires the rule three times, so give the rule a `cooldown` to fire it less often. Writes of a value that is not a number do not fire it.
 
 ```json
 {
@@ -69,10 +69,10 @@ Fires when a numeric parameter crosses a threshold boundary. The rule fires on t
 |-----------|--------|----------|-----------------------------------------------|
 | `type`    | string | Yes      | Must be `"on_threshold"`                      |
 | `address` | string | Yes      | Exact CLASP address to monitor                |
-| `above`   | number | No*      | Fire when value crosses upward past this value |
-| `below`   | number | No*      | Fire when value crosses downward past this value |
+| `above`   | number | No*      | Fire when the value written is greater than this |
+| `below`   | number | No*      | Fire when the value written is less than this |
 
-*At least one of `above` or `below` must be specified. Both may be specified to fire on either crossing.
+*At least one of `above` or `below` must be specified. With both, the rule fires when the value is above `above` or below `below`.
 
 ### on_event
 
@@ -92,7 +92,7 @@ Fires when an event signal is emitted matching the glob pattern.
 
 ### on_interval
 
-Fires periodically on a timer.
+Fires periodically on a timer, the first time when the relay starts.
 
 ```json
 {
@@ -104,11 +104,11 @@ Fires periodically on a timer.
 | Field     | Type   | Required | Description                        |
 |-----------|--------|----------|------------------------------------|
 | `type`    | string | Yes      | Must be `"on_interval"`            |
-| `seconds` | number | Yes      | Interval in seconds between firings |
+| `seconds` | number | Yes      | Interval in seconds between firings, at least 1 |
 
 ## Conditions
 
-Conditions are optional guards. When present, all conditions must evaluate to true for the rule's actions to execute. Each condition reads a current parameter value and compares it using an operator.
+Conditions are optional guards. When present, all conditions must evaluate to true for the rule's actions to execute. Each condition reads a current parameter value and compares it using an operator. A condition on an address with no value is false.
 
 ```json
 {
@@ -128,12 +128,14 @@ Conditions are optional guards. When present, all conditions must evaluate to tr
 
 | Operator | Description              | Applicable Types          |
 |----------|--------------------------|---------------------------|
-| `eq`     | Equal to                 | All types                 |
-| `ne`     | Not equal to             | All types                 |
+| `eq`     | Equal to                 | Numbers, booleans, strings |
+| `ne`     | Not equal to             | Numbers, booleans, strings |
 | `gt`     | Greater than             | Numbers                   |
 | `gte`    | Greater than or equal to | Numbers                   |
 | `lt`     | Less than                | Numbers                   |
 | `lte`    | Less than or equal to    | Numbers                   |
+
+Both sides must have the same type, or the condition is false. An integer and a float are different types: `"value": 1` does not match a stored `1.0`, so write `1.0` to compare with a float param. Arrays, maps, bytes and null never compare equal.
 
 ## Actions
 
@@ -159,7 +161,7 @@ Sets a parameter to a fixed value.
 
 ### publish
 
-Emits an event signal.
+Sends a PUBLISH to the matching subscribers: an event, unless `signal` names another type.
 
 ```json
 {
@@ -178,7 +180,7 @@ Emits an event signal.
 
 ### set_from_trigger
 
-Copies the value that caused the trigger to fire, optionally applying a transform, and sets it on a target address. Only valid with `on_change` and `on_threshold` triggers.
+Copies the value that caused the trigger to fire, optionally applying a transform, and sets it on a target address. With `on_event` the trigger value is the event's value; an `on_interval` trigger has no value, so the target is set to null.
 
 ```json
 {
@@ -192,11 +194,11 @@ Copies the value that caused the trigger to fire, optionally applying a transfor
 |-------------|-----------|----------|--------------------------------------|
 | `type`      | string    | Yes      | Must be `"set_from_trigger"`         |
 | `address`   | string    | Yes      | Target CLASP address                 |
-| `transform` | Transform | Yes      | Transform to apply to trigger value  |
+| `transform` | Transform | No       | Transform to apply to trigger value; `identity` if not given |
 
 ### delay
 
-Pauses execution for a specified duration before the next action in the sequence runs.
+Accepted, but the relay does not carry it out: every action of a rule runs at once, so a `delay` pauses nothing. To space actions in time, trigger them from a client.
 
 ```json
 {
@@ -208,11 +210,11 @@ Pauses execution for a specified duration before the next action in the sequence
 | Field          | Type   | Required | Description                |
 |----------------|--------|----------|----------------------------|
 | `type`         | string | Yes      | Must be `"delay"`          |
-| `milliseconds` | number | Yes      | Pause duration in milliseconds |
+| `milliseconds` | number | Yes      | Pause duration in milliseconds (not applied) |
 
 ## Transforms
 
-Transforms modify a numeric value before it is written. Used by the `set_from_trigger` action.
+Transforms modify a numeric value before it is written. Used by the `set_from_trigger` action. A value that is not a number passes through every transform unchanged, and the result of `scale`, `clamp` and `invert` is a float.
 
 ### identity
 
@@ -235,7 +237,7 @@ Applies a linear transformation: `output = value * factor + offset`.
 | Field    | Type   | Required | Description        |
 |----------|--------|----------|--------------------|
 | `factor` | number | Yes      | Multiplication factor |
-| `offset` | number | Yes      | Additive offset    |
+| `offset` | number | No       | Additive offset; `0` if not given |
 
 Input `100` with `factor: 1.8, offset: 32` produces output `212` (Celsius to Fahrenheit).
 
@@ -268,7 +270,7 @@ Converts a numeric value to `true` when it is greater than the cutoff and `false
 | `above` | bool   | No       | Output when input > threshold; only `true` is supported |
 | `below` | bool   | No       | Output otherwise; only `false` is supported |
 
-Input `75` with `value: 50` produces `true`; input `50` produces `false`. A file that asks for other outputs is refused when it loads. A non-numeric input passes through unchanged.
+Input `75` with `value: 50` produces `true`; input `50` produces `false`. A file that asks for other outputs is refused when it loads.
 
 ### invert
 

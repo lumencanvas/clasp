@@ -103,7 +103,7 @@ Each journal entry contains:
 
 ## REPLAY Queries
 
-When the journal is enabled, clients can query historical data. A REPLAY request specifies a pattern, time range, and optional signal type filter.
+When the journal is enabled, clients can query historical data. A REPLAY request specifies a pattern, time range, and optional signal type filter. Without a journal, REPLAY gets ERROR 501; with auth, its pattern must fall inside one of the token's read scopes (ERROR 301 otherwise).
 
 Typical use cases:
 
@@ -111,7 +111,7 @@ Typical use cases:
 - **Debugging**: replay what happened in the last 5 minutes.
 - **Audit trails**: review all writes to a security-sensitive path.
 
-REPLAY sends the journal entries matching the query, oldest first, as SET and PUBLISH messages. One REPLAY sends at most 1000 entries: a request with no `limit`, or a larger one, gets 1000. To read further, send another REPLAY with `from` set past the last timestamp received.
+REPLAY sends the journal entries matching the query, oldest first, as SET and PUBLISH messages, leaving out what the session may not read. One REPLAY sends at most 1000 entries: a request with no `limit`, or a larger one, gets 1000. The replayed messages do not carry their journal timestamps, so to read more, split the time range into shorter `from` and `to` windows.
 
 ## Compaction
 

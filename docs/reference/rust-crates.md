@@ -12,25 +12,25 @@ CLASP is organized as a collection of Rust crates, each with a specific responsi
 
 | Crate              | Purpose                  | Key Exports                                          | Dependencies                       | Feature Flags                                            |
 |---------------------|--------------------------|------------------------------------------------------|-------------------------------------|----------------------------------------------------------|
-| `clasp-core`        | Types, codec, addressing, state | `Message`, `Value`, `SignalType`, `Address`, `ParamState`, `ConflictStrategy` | None                              | --                                                       |
-| `clasp-transport`   | Network transports       | `WebSocketTransport`, `QuicTransport`, `UdpTransport`, `SerialTransport`, `BleTransport` | `clasp-core`                     | `websocket`, `tcp`, `udp`, `quic` (default), `websocket-tls`, `serial`, `ble`, `webrtc`, `full` |
+| `clasp-core`        | Types, codec, addressing, state | `Message`, `Value`, `SignalType`, `Address`, `ParamState`, `ConflictStrategy` | None                              | `std` (default), `alloc`                                 |
+| `clasp-transport`   | Network transports       | `WebSocketTransport`, `QuicTransport`, `UdpTransport`, `SerialTransport`, `BleTransport` | `clasp-core`                     | `websocket`, `tcp`, `udp`, `quic` (these four are the default), `websocket-tls`, `serial`, `ble`, `webrtc`, `wasm`, `wasm-websocket`, `metrics`, `full` |
 | `clasp-client`      | Async client library     | `Clasp`, `ClaspBuilder`                              | `clasp-core`, `clasp-transport`    | `p2p`                                                    |
-| `clasp-router`      | Router implementation    | `Router`, `RouterConfig`, `RouterState`              | `clasp-core`, `clasp-transport`, `clasp-bus`, `clasp-presence` | `websocket` (default), `quic`, `tcp`, `mqtt-server`, `osc-server`, `journal`, `rules`, `federation`, `metrics`, `nats`, `defra-state`, `full` |
+| `clasp-router`      | Router implementation    | `Router`, `RouterConfig`, `RouterState`              | `clasp-core`, `clasp-transport`, `clasp-bus`, `clasp-presence`; `clasp-journal`, `clasp-rules`, `clasp-state-defra` with their features | `websocket` (default), `websocket-tls`, `quic`, `tcp`, `wasm`, `mqtt-server`, `mqtts`, `osc-server`, `journal`, `rules`, `federation`, `metrics`, `nats`, `defra-state`, `egress-oracle` (tests only), `full` |
 | `clasp-bus`         | Cross-pod signal bus     | `SignalBus`, `LocalSignalBus`, `NatsSignalBus`, `SignalDeduper`, `DeliveryEnvelope` | `clasp-core`        | `nats`                                                   |
 | `clasp-presence`    | Session presence         | `PresenceStore`, `NoopPresence`, `InMemoryPresence`, `RedisPresence` | None                   | `redis`, `redis-tls`, `conformance`                      |
-| `clasp-state-defra` | Durable parameter state  | `DefraStateStore`, `DefraStateConfig`                | `clasp-core`                       | --                                                       |
-| `clasp-bridge`      | Protocol bridges         | `Bridge`, `BridgeConfig`, `AddressMapping`           | `clasp-core`                       | `osc`, `midi`, `artnet`, `dmx`, `mqtt`, `http`, `websocket` (default), `sacn`, `socketio`, `lens` |
-| `clasp-discovery`   | Service discovery        | `DiscoveryConfig`, `DiscoveryEvent`                  | `clasp-core`                       | --                                                       |
-| `clasp-embedded`    | no_std MCU client        | `Client`, `Value`, `MiniRouter`                      | None                               | --                                                       |
-| `clasp-caps`        | Ed25519 capability tokens| `CapabilityToken`, `CapabilityValidator`             | `clasp-core`                       | --                                                       |
+| `clasp-state-defra` | Durable parameter state  | `DefraStateStore`, `DefraStateConfig`                | `clasp-core`, `clasp-journal-defra` | None                                                        |
+| `clasp-bridge`      | Protocol bridges         | `Bridge`, `BridgeConfig`, `AddressMapping`           | `clasp-core`; `clasp-lens` with `lens` | `osc`, `midi`, `artnet`, `dmx`, `mqtt`, `http`, `websocket` (these seven are the default), `sacn`, `socketio`, `lens` |
+| `clasp-discovery`   | Service discovery        | `DiscoveryConfig`, `DiscoveryEvent`, `RendezvousServer`, `RendezvousClient` | `clasp-core`, `clasp-transport` | `mdns`, `broadcast` (both default), `rendezvous`         |
+| `clasp-embedded`    | no_std MCU client        | `Client`, `Value`, `MiniRouter`                      | None                               | `client` (default), `server`, `alloc`                    |
+| `clasp-caps`        | Ed25519 capability tokens| `CapabilityToken`, `CapabilityValidator`             | `clasp-core`                       | None                                                        |
 | `clasp-registry`    | Entity registry          | `Entity`, `EntityStore`, `EntityValidator`           | `clasp-core`                       | `sqlite`                                                 |
-| `clasp-rules`       | Rules engine             | `Rule`, `RulesEngine`, `Trigger`, `RuleAction`       | `clasp-core`                       | --                                                       |
-| `clasp-journal`     | State persistence        | `Journal`, `SqliteJournal`, `MemoryJournal`          | `clasp-core`                       | `sqlite`                                                 |
-| `clasp-federation`  | Multi-router federation  | `FederationManager`, `FederationConfig`, `FederationLink` | `clasp-core`                  | --                                                       |
-| `clasp-crypto`      | E2E encryption           | `E2ESession`, `CryptoClient`, `MemoryKeyStore`, `FileSystemKeyStore` | `clasp-core`           | `client`, `fs-store`                                     |
-| `clasp-lens`        | LensVM WASM host         | `LensHost`, `LensError`                                  | `wasmtime`                     | --                                                       |
-| `clasp-wasm`        | WebAssembly bindings     | WASM client                                              | `clasp-core`, `clasp-client`  | `p2p`                                                    |
-| `clasp-identity`    | One Ed25519 identity     | `Identity`, `public_key_to_did`, `public_key_to_peer_id` | None                          | None                                                     |
+| `clasp-rules`       | Rules engine             | `Rule`, `RulesEngine`, `Trigger`, `RuleAction`       | `clasp-core`                       | None                                                        |
+| `clasp-journal`     | State persistence        | `Journal`, `SqliteJournal`, `MemoryJournal`          | `clasp-core`                       | `sqlite`, `integrity`                                    |
+| `clasp-federation`  | Multi-router federation  | `FederationManager`, `FederationConfig`, `FederationLink` | `clasp-core`, `clasp-transport` | None                                                      |
+| `clasp-crypto`      | E2E encryption           | `E2ESession`, `CryptoClient`, `MemoryKeyStore`, `FileSystemKeyStore` | `clasp-core` and `clasp-client` with `client` | `client`, `fs-store`                     |
+| `clasp-lens`        | LensVM WASM host         | `LensHost`, `LensError`                                  | `wasmtime`                     | None                                                        |
+| `clasp-wasm`        | WebAssembly bindings     | `ClaspWasm`                                              | `clasp-core`                  | `console_error_panic_hook` (default), `p2p`              |
+| `clasp-identity`    | One Ed25519 identity     | `Identity`, `public_key_to_did`, `public_key_to_peer_id` | None                          | `secp256k1`                                              |
 
 The DefraDB crates (`clasp-journal-defra`, `clasp-registry-defra`, `clasp-config-defra`, `clasp-defra-bridge`, `clasp-defra-transport`) are described in [DefraDB crates](../defra/crates.md). `clasp-test-utils` holds shared test helpers and is not meant for applications.
 
@@ -71,7 +71,7 @@ The crates are organized in dependency layers. Higher layers depend on lower lay
 
 **Standalone**: `clasp-embedded` has zero dependencies and targets `no_std` environments (microcontrollers, bare-metal). It implements a minimal subset of the CLASP protocol.
 
-**Networking**: Transport, bridge, and discovery crates handle communication. They depend only on `clasp-core`.
+**Networking**: Transport, bridge, and discovery crates handle communication. They depend on `clasp-core`; discovery also uses `clasp-transport`.
 
 **Application**: The client and router crates build on core and transport to provide the main developer-facing APIs.
 
@@ -207,7 +207,7 @@ clasp-crypto = { version = "5.0", features = ["client"] }
 
 ### clasp-wasm
 
-WebAssembly bindings for using CLASP in the browser or any WASM runtime. Wraps `clasp-client` for JS interop via `wasm-bindgen`.
+WebAssembly bindings for using CLASP in the browser or any WASM runtime. A client of its own (`ClaspWasm`) on `clasp-core` and the browser's WebSocket, exported to JS with `wasm-bindgen`.
 
 ```toml
 [dependencies]

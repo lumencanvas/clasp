@@ -71,7 +71,7 @@ clasp mqtt [OPTIONS]
 |------|---------|-------------|
 | `-H`, `--host` | `localhost` | MQTT broker host |
 | `-p`, `--port` | `1883` | MQTT broker port |
-| `-c`, `--client-id` | auto-generated | Client ID for the MQTT connection. `-c` sets it only when written after `mqtt`; before the subcommand it is the global `--config` |
+| `--client-id` | `clasp-cli-<pid>` | Client ID for the MQTT connection. `-c ID` written after `mqtt` also sets it, as in 4.5; before the subcommand `-c` is the global `--config` |
 | `-t`, `--topic` | `#` | Topics to subscribe to (supports MQTT wildcards, repeatable) |
 
 ```bash
@@ -102,6 +102,7 @@ Endpoints created:
 | `GET` | `{base}/*path` | Get signal value |
 | `PUT` | `{base}/*path` | Set signal value |
 | `POST` | `{base}/*path` | Publish event |
+| `DELETE` | `{base}/*path` | Remove a signal (sets it to null) |
 | `GET` | `{base}/health` | Health check |
 
 ```bash
@@ -156,10 +157,10 @@ clasp pub /cue/fire '{"scene":"intro"}' --event --server ws://router:7330
 
 ## clasp sub
 
-Subscribe to a pattern on a CLASP router and print each update until Ctrl-C.
+Subscribe to a pattern on a CLASP router and print each update until Ctrl-C. Without a pattern it subscribes to `/**`.
 
 ```
-clasp sub [OPTIONS] <PATTERN>
+clasp sub [OPTIONS] [PATTERN]
 ```
 
 | Flag | Default | Description |
@@ -184,18 +185,18 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio` |
-| `-a`, `--addr` | per protocol | The protocol side: bind address, URL, broker, MIDI port or serial port (table below) |
-| `--output` | none | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
-| `-r`, `--router` | `ws://localhost:7330` | CLASP router URL |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio` |
+| `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, MIDI port or serial port (table below) |
+| `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
+| `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
 | `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one. `--help` does not print the variable's value. |
-| `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. A value that is JSON (`3`, `true`, `[1,2]`) is taken as JSON; anything else is a string. |
+| `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. JSON arrays, objects, `true`, `false` and plain numbers (`3`, `[1,2]`) are taken as JSON; anything else is a string (`007` stays a string). |
 
 | Protocol | Namespace | `--addr` (default) | Options |
 |----------|-----------|--------------------|---------|
 | `osc` | `/osc` | UDP bind address (`0.0.0.0:9000`) | none |
 | `midi` | `/midi/default` | Part of the input port's name (first input) | none |
-| `artnet` | `/artnet` | UDP bind address (`0.0.0.0:6454`) | `universe`, `subnet`, `net` (each 0 unless set) |
+| `artnet` | `/artnet` | UDP bind address (`0.0.0.0:6454`) | `universe` (the port address; without `universe`, `subnet` and `net` every universe is received), `subnet` and `net` (with either, `universe` is 0 to 15 within the subnet; each 0 unless set) |
 | `sacn` | `/sacn` | Bind address (all interfaces, port 5568) | `mode` (`receiver`, `sender`, `bidirectional`; default `receiver`), `universes` (default `[1]`), `priority` (100), `source_name`, `multicast` (true), `unicast_destinations` (each `ip` or `ip:port`; the port is 5568 if left out) |
 | `dmx` | `/dmx` | Serial port (required) | `interface` (`enttec-pro`, `open-dmx`, `ftdi`, `virtual`; default `virtual`, which drives no hardware and reports no error, so set it for real output), `universe` (0), `refresh_rate` (40) |
 | `mqtt` | `/mqtt` | Broker `host:port` (`localhost:1883`) | `topics` (default `["#"]`), `username`, `password`, `tls_ca` (a CA file, with a broker address starting `mqtts://`), `client_id` (`clasp-bridge-cli-<pid>`), `qos` (0), `keep_alive` (60 seconds) |
@@ -272,7 +273,7 @@ clasp token [OPTIONS] <SUBCOMMAND>
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--file` | `~/.config/clasp/tokens.json` | Token file path |
+| `--file` | `~/.config/clasp/tokens.json` | Token file path. The default is `clasp/tokens.json` in the platform's config directory: `~/.config` on Linux, `~/Library/Application Support` on macOS |
 
 ### clasp token create
 
@@ -334,7 +335,7 @@ clasp token prune
 
 Capability token operations (delegatable Ed25519 tokens).
 
-Requires: `--features caps`
+Requires the `caps` feature, which is on by default.
 
 ### clasp token cap create
 
@@ -413,7 +414,7 @@ clasp token cap verify "$TOKEN" --trust-anchor root.pub
 
 Entity token operations (device/user/service identity tokens).
 
-Requires: `--features registry`
+Requires the `registry` feature, which is on by default.
 
 ### clasp token entity keygen
 
@@ -444,6 +445,7 @@ clasp token entity mint [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-k`, `--key` | required | Path to signing key file |
+| `--audience` | none | The relay the token is for (its `--token-audience`). A relay started with `--token-audience` refuses entity tokens that do not name it. |
 
 The encoded token string (prefixed `ent_`) is printed to stdout.
 
@@ -481,6 +483,14 @@ clasp identity show <KEY_FILE>
 
 Prints the same forms for an existing signing key file (hex, 32 bytes).
 
+### clasp identity derive-defra
+
+```
+clasp identity derive-defra --key <FILE>
+```
+
+Derives a secp256k1 key from an Ed25519 signing key file, for DefraDB ACP, and prints it as hex. Only in a CLI built with the `identity-defra` feature, which is off by default; such a build also prints the DefraDB key in `clasp identity show`.
+
 ## clasp entity
 
 Reads and writes the relay's entity registry through its admin API, which the relay serves on `--admin-port` (relay built with the `registry` feature).
@@ -500,7 +510,7 @@ clasp entity create --name lamp --type device --key lamp.key
 
 ## clasp journal
 
-Queries the relay's journal through its admin API (`--admin-port`, relay started with `--journal` or `--journal-memory`). Takes `--relay` and `--token` as `clasp entity` does.
+Queries the relay's journal through its admin API (`--admin-port`, relay started with `--journal` or `--journal-memory`). Takes `--relay` (`CLASP_RELAY_URL`, required) and `--token` (`CLASP_ADMIN_TOKEN`) as `clasp entity` does.
 
 | Command | Prints |
 |---------|--------|

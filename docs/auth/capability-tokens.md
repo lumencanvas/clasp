@@ -29,7 +29,7 @@ Multiple trust anchors are supported:
 clasp-relay --auth-port 7331 --trust-anchor a.pub --trust-anchor b.pub --no-guest --no-register
 ```
 
-`--auth-port` also serves the register, login and guest endpoints. `--no-guest` and `--no-register` turn off the two that give a token to anyone who asks, which is what a relay meant only for capability tokens wants. Login stays on for existing accounts. To use guest or register, pass an [app config](../server/app-config.md#scope-templates): its scope templates are what their tokens grant, and there is no default. Without an app config and without both flags, their tokens grant `read:/**` and `write:/**`, as in 4.5, and the relay logs a warning.
+`--auth-port` also serves the register, login and guest endpoints. `--no-guest` and `--no-register` turn off the two that give a token to anyone who asks, which is what a relay meant only for capability tokens wants. Login stays on for existing accounts. To use guest or register, pass an [app config](../server/app-config.md#scope-templates): its scope templates are what their tokens grant. Without an app config and without both flags, guest, registered and login tokens grant `read:/**` and `write:/**`, as in 4.5, and the relay logs a warning.
 
 ## Generate Keys
 
@@ -150,10 +150,10 @@ clasp token cap inspect cap_<token>
 # Shows: issuer, audience, subject, scopes, expiration, chain depth
 ```
 
-Verify the whole chain against a trust anchor, as a relay would. `--trust-anchor` takes the root signing key file or the root public key as 64 hex characters; it does not read the raw 32-byte `root.pub` file:
+Verify the whole chain against a trust anchor, as a relay would. `--trust-anchor` takes a key file as the relay reads it (the 32-byte `root.pub` or the root signing key file) or the root public key as 64 hex characters (`--max-depth`, default 5, as `--cap-max-depth`):
 
 ```bash
-clasp token cap verify cap_<token> --trust-anchor root.key
+clasp token cap verify cap_<token> --trust-anchor root.pub
 clasp token cap verify cap_<token> --trust-anchor $(clasp key show root.key)
 ```
 

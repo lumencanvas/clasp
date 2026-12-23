@@ -6,7 +6,7 @@ order: 1
 
 # App Config
 
-App config lets you define application-specific auth scopes, write validation, snapshot transforms, and visibility rules in a single JSON file: no Rust code required. Instead of writing custom server logic, you describe your authorization and data-access policies declaratively, and the relay enforces them at runtime.
+App config lets you define application-specific auth scopes, write validation, snapshot transforms, and visibility rules in a single JSON file, with no Rust code. Instead of writing custom server logic, you describe your authorization and data-access policies declaratively, and the relay enforces them at runtime.
 
 ## Enable
 
@@ -16,11 +16,11 @@ Load an app config by passing the file path to the relay:
 clasp-relay --app-config config/myapp.json
 ```
 
-The relay reads an app config only from `--app-config`; it does not look for one.
+Without `--app-config` the relay uses the one `*.json` file in `/etc/clasp/`, or else `./config/`, if that folder holds exactly one, as 4.5 did, and logs a warning. Finding it this way is deprecated: pass `--app-config`.
 
 ## Structure
 
-An app config file has four top-level sections:
+An app config file has five top-level sections:
 
 ```json
 {
@@ -34,17 +34,17 @@ An app config file has four top-level sections:
 
 | Section | Purpose |
 |---------|---------|
-| `scopes` | Auth scope templates expanded per user on login |
+| `scopes` | Auth scope templates expanded per user when a token is issued |
 | `write_rules` | Server-side write validation checks |
 | `snapshot_transforms` | Redact fields from state before delivery |
 | `snapshot_visibility` | Control which state paths clients can see |
-| `rate_limits` | Throttle login and registration attempts |
+| `rate_limits` | Throttle login, registration and guest requests |
 
 All sections are optional. You can start with just scopes and add rules as your application grows.
 
 ## Scope Templates
 
-The `scopes` array contains scope template strings in `action:pattern` format. When a user registers or logs in, every template is expanded by replacing `{userId}` with the authenticated user's ID. The expanded scopes are attached to the user's session token.
+The `scopes` array contains scope template strings in `action:pattern` format. When a user registers, logs in or takes a guest token, every template is expanded by replacing `{userId}` with the user's ID. The expanded scopes are attached to the token the auth endpoint issues.
 
 ```json
 {
@@ -68,7 +68,7 @@ write:/app/room/*/members/alice
 write[event]:/app/events/alice/**
 ```
 
-The `read` action controls subscriptions, snapshots and GET. The `write` action controls SET and PUBLISH; it allows neither SUBSCRIBE nor GET. `admin` covers both, and `federation` lets a leaf act as a [federation](./federation.md#authentication) peer. A signal-type list narrows a write scope: `write[event]:` allows publishing events only, `write[param]:` allows SET only; see [Signal Types in Scopes](../auth/README.md#signal-types-in-scopes). Wildcards `*` (single segment) and `**` (multi-segment) work in patterns. A template with an action the relay does not know is dropped.
+The `read` action controls subscriptions, snapshots and GET. The `write` action controls SET and PUBLISH; it allows neither SUBSCRIBE nor GET. `admin` covers both, and `federation` lets a leaf act as a [federation](./federation.md#authentication) peer. A signal-type list narrows a write scope: `write[event]:` allows publishing events only, `write[param]:` allows SET only; see [Signal Types in Scopes](../auth/README.md#signal-types-in-scopes). Wildcards `*` (single segment) and `**` (multi-segment) work in patterns. A template with an action the relay does not know is dropped from the token, with a warning in the log.
 
 Without a `scopes` section, the tokens the auth endpoints issue grant nothing. With `--auth-port` and no app config, guest and registered tokens grant `read:/**` and `write:/**`, as in 4.5, and the relay logs a warning, unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
 
@@ -76,7 +76,7 @@ Without a `scopes` section, the tokens the auth endpoints issue grant nothing. W
 
 Write rules add server-side validation beyond scope checks. Each rule targets a path pattern and applies one or more checks before allowing the write.
 
-Rules apply to every write a client makes: SET, PUBLISH, each part of a BUNDLE, and MQTT publishes. Checks compare against the session's subject, the user or device id its token names. On an authenticated relay, a session whose token names no subject (for example a [capability token](../auth/capability-tokens.md) issued without `--subject`) is refused on every path a rule covers. Without `--auth-port` nobody has a subject and the rules are skipped.
+Rules apply to every write a client makes: SET, PUBLISH, each part of a BUNDLE, MQTT publishes and OSC messages. Checks compare against the session's subject, the user or device id its token names. On an authenticated relay, a session whose token names no subject (for example a [capability token](../auth/capability-tokens.md) issued without `--subject`) is refused on every path a rule covers. Without `--auth-port` nobody has a subject and the rules are skipped.
 
 ```json
 {
@@ -101,6 +101,8 @@ Rules apply to every write a client makes: SET, PUBLISH, each part of a BUNDLE, 
 
 The `path` field is a pattern with named captures in braces. When a write arrives at `/app/room/general/messages/msg-42`, the captures `{roomId}` = `general` and `{msgId}` = `msg-42` are extracted and available to checks.
 
+`*` matches one segment and `**` every remaining segment, the parent included: a rule for `/app/room/{roomId}/**` also covers `/app/room/general`. Put `**` last. A rule with `**` before its last segment applies to everything under the part before `**` (`/app/**/admin` covers all of `/app`), as in 4.5; the relay starts with it and logs a warning.
+
 ### Mode
 
 - `"all"` (default): every check in `checks` must pass.
@@ -114,7 +116,7 @@ When `allow_null_write` is `true`, writes with a null value (deletions) skip the
 
 ### Check Types
 
-There are 7 check types. Each can optionally include `"allow_if_missing": true` to pass when the referenced state does not exist (useful for first-write scenarios).
+There are 9 check types. All fields are listed in the [App Config Schema](../reference/app-config-schema.md#check-types).
 
 #### state_field_equals_session
 
@@ -128,7 +130,7 @@ Looks up existing state at a path and verifies that a specific field equals the 
 }
 ```
 
-The relay reads the current state at `/app/room/{roomId}/meta`, extracts the `creatorId` field, and compares it to the writing session's userId.
+The relay reads the current state at `/app/room/{roomId}/meta`, extracts the `creatorId` field, and compares it to the writing session's userId. Add `"allow_if_missing": true` to let the write through when nothing is stored at the lookup yet, so the first write can create the resource.
 
 #### state_not_null
 
@@ -220,7 +222,7 @@ Ensures the written value contains a specific field. Use this for schema enforce
 }
 ```
 
-The write is rejected if the value does not include a `content` field.
+The write is rejected unless the value is a map with a `content` field holding a string.
 
 #### reject_unless_path_matches
 
@@ -229,9 +231,12 @@ Rejects the write unless the address matches an additional sub-pattern. Use this
 ```json
 {
   "type": "reject_unless_path_matches",
-  "pattern": "/app/requests/{targetId}/{fromId}"
+  "pattern": "/app/requests/{targetId}/{fromId}",
+  "message": "Requests go to /app/requests/{targetId}/{fromId}"
 }
 ```
+
+`message` is required: it is the error the writer gets.
 
 ## Snapshot Transforms
 
@@ -256,7 +261,7 @@ Transforms match by path pattern. When state at a matching path is sent to any c
 
 ## Snapshot Visibility
 
-Visibility rules control which state paths a client can see in snapshots. Rules are evaluated in order; the first match wins. If no rule matches, the default is visible.
+Visibility rules control which state paths a client can see: in snapshots, GET replies and live updates alike. Rules are evaluated in order; the first match wins. If no rule matches, the default is visible.
 
 Three visibility modes are available:
 
@@ -343,7 +348,7 @@ Throttle authentication endpoints to prevent brute-force attacks.
 |-------|---------|-------------|
 | `login_max_attempts` | 5 | Max failed logins per IP per window; also the number of failures against one username after which its logins are delayed |
 | `login_window_secs` | 60 | Window duration in seconds |
-| `register_max_attempts` | 10 | Max registration attempts per IP per window |
+| `register_max_attempts` | 10 | Max registrations and guest tokens per IP per window |
 | `register_window_secs` | 60 | Window duration in seconds |
 
 When the limit is exceeded, the endpoint returns HTTP 429.
@@ -358,7 +363,7 @@ A minimal app config for a chat application:
     "read:/chat/**",
     "write:/chat/user/{userId}/**",
     "write:/chat/room/*/messages/*",
-    "emit:/chat/room/*/typing"
+    "write[event]:/chat/room/*/typing"
   ],
   "write_rules": [
     {

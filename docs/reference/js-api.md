@@ -42,7 +42,7 @@ const client = await Clasp.builder("ws://localhost:7330")
 |---------------------------------------------|----------------|------------------------------------------------------|
 | `name(name: string)`                        | `ClaspBuilder` | Set client name (alias: `withName`)                  |
 | `withName(name: string)`                    | `ClaspBuilder` | Set client name                                      |
-| `features(features: string[])`              | `ClaspBuilder` | Set the signal types to announce in HELLO; the default is all of them (alias: `withFeatures`)             |
+| `features(features: string[])`              | `ClaspBuilder` | Set the features to list in HELLO; the default is `param`, `event`, `stream`, and the client always adds `notfound` and `noack` (alias: `withFeatures`) |
 | `withFeatures(features: string[])`          | `ClaspBuilder` | As `features`                                     |
 | `token(token: string)`                      | `ClaspBuilder` | Set the authentication token (alias: `withToken`)   |
 | `withToken(token: string)`                  | `ClaspBuilder` | Set the authentication token                       |
@@ -59,7 +59,7 @@ The main client class. All state operations, subscriptions, and signal methods a
 
 | Member                        | Type / Returns     | Description                                     |
 |-------------------------------|--------------------|-------------------------------------------------|
-| `connect()`                   | `Promise<void>`    | Manually (re)connect to the router              |
+| `connect(timeout?: number)`   | `Promise<void>`    | Manually (re)connect to the router; rejects after `timeout` ms (default 10000) |
 | `close()`                     | `void`             | Disconnect and release resources                |
 | `disconnect()`                | `void`             | The same as `close()`                           |
 | `connected`                   | `boolean` (getter) | Whether the client is currently connected       |
@@ -83,7 +83,7 @@ The main client class. All state operations, subscriptions, and signal methods a
 | `absolute` | `boolean` | `false` | With `ttl`: count from this write, instead of from the last read or write. |
 | `lock`     | `boolean` | `false` | Take the lock: only this client can write the address until it unlocks or disconnects. |
 | `unlock`   | `boolean` | `false` | Release the lock with this write. |
-| `revision` | `number`  | --      | Write only if the param is still at this revision. |
+| `revision` | `number`  | none    | Write only if the param is still at this revision. |
 
 `set()` does not wait for an answer and does not throw when the router refuses. The client logs the router's error and keeps it for `getLastError()`: code 401 for a param somebody else has locked, 400 for a revision that is no longer current, 301 for a token without the scope. `onError` is not called. See [State](../core/state.md#locks) for locks and revisions, and [`locks.js`](https://github.com/lumencanvas/clasp/blob/main/examples/js/locks.js) for a working example.
 
@@ -93,7 +93,7 @@ Expired params are removed once a minute, and subscribers are not told.
 
 | Method                                                          | Returns    | Description                                         |
 |-----------------------------------------------------------------|------------|-----------------------------------------------------|
-| `subscribe(pattern: string, callback: SubscriptionCallback, options?: SubscribeOptions)` | `() => void` | Subscribe to updates (params and events) matching a glob pattern. Returns an unsubscribe function. |
+| `subscribe(pattern: string, callback: SubscriptionCallback, options?: SubscribeOptions)` | `() => void` | Subscribe to updates (params and every kind of PUBLISH) matching a glob pattern. Returns an unsubscribe function. |
 | `on(pattern: string, callback: SubscriptionCallback, options?: SubscribeOptions)` | `() => void` | Shorthand for `subscribe()`. |
 | `subscribeResumable(pattern: string, callback: SubscriptionCallback, options?: { after?: number })` | `{ id: number; cursor(): number \| null; unsubscribe(): void }` | Subscribe with a replay cursor; see [Event Replay](../core/replay.md). `after` omitted starts from now, `0` replays everything the relay holds, a saved cursor replays what came after it. |
 
@@ -105,8 +105,8 @@ The object `subscribeResumable()` returns has no exported type name. `cursor()` 
 
 | Field      | Type     | Default | Description                                            |
 |------------|----------|---------|--------------------------------------------------------|
-| `maxRate`  | `number` | --      | Maximum updates per second, applied by the router       |
-| `epsilon`  | `number` | --      | Minimum change in a numeric value, applied by the router|
+| `maxRate`  | `number` | none    | Maximum updates per second, applied by the router       |
+| `epsilon`  | `number` | none    | Minimum change in a numeric value, applied by the router|
 
 ### Signals
 
@@ -122,7 +122,7 @@ The object `subscribeResumable()` returns has no exported type name. `cursor()` 
 
 | Method                                                    | Returns | Description                                              |
 |-----------------------------------------------------------|---------|----------------------------------------------------------|
-| `bundle(messages: BundleMessage[], options?: BundleOptions)` | `void`  | Send multiple messages atomically, optionally scheduled  |
+| `bundle(messages: BundleEntry[], options?: BundleOptions)` | `void`  | Send multiple messages atomically, optionally scheduled  |
 
 **BundleOptions**: `{ at?: number }`, when the router should apply it, in microseconds on its clock (`client.time()`).
 
@@ -132,7 +132,7 @@ The object `subscribeResumable()` returns has no exported type name. `cursor()` 
 |---------------------------------------|------------|--------------------------------------------------|
 | `onConnect(callback: () => void)`     | `void` | Called after each successful connection, reconnects included. |
 | `onDisconnect(callback: (reason?: string) => void)`  | `void` | Register a disconnection callback. |
-| `onError(callback: (error: Error) => void)` | `void` | Called for connection errors, and when the client gives up reconnecting. Not called when the router refuses a message: see `getLastError()`. |
+| `onError(callback: (error: Error) => void)` | `void` | Called for connection errors, a token the router refuses (`CLASP error 300: ...`), an exception thrown by a subscription callback, and when the client gives up reconnecting (after 10 attempts). Not called when the router refuses a message: see `getLastError()`. |
 | `onReconnect(callback: (attempt: number) => void)`   | `void` | Called before each reconnection attempt, with its number. The attempt may fail; `onConnect` tells you it worked. |
 
 ### Time
@@ -158,6 +158,8 @@ Both return at once, from what other clients announced (ANNOUNCE); they ask the 
 | `clearError()`    | `void`             | Clear the stored error                       |
 
 ## Types
+
+`SetOptions`, `BundleOptions`, `TimelineOptions`, `GesturePhase` and the bundle entry below name the shapes of method parameters; the package does not export types by those names. The other types here are exported.
 
 ### Value
 
@@ -227,10 +229,12 @@ interface TimelineOptions {
 
 A subscriber gets the timeline as a map value. `timelineFrom(value)` returns `{ keyframes, loop, startTime?, duration? }`, or null for a value that is not a timeline; `timelineValue(timeline)` builds the map.
 
-### BundleMessage
+### Bundle entry
+
+Each entry of `bundle()`. The exported `BundleMessage` type is the BUNDLE wire message, not this.
 
 ```typescript
-interface BundleMessage {
+interface BundleEntry {
   set?: [address: string, value: Value];
   emit?: [address: string, payload: Value];
 }

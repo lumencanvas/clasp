@@ -42,7 +42,7 @@ client = await Clasp.builder("ws://localhost:7330") \
 | `with_name(name: str)`                      | `ClaspBuilder` | Set client name                                 |
 | `with_features(features: list[str])`        | `ClaspBuilder` | Set feature tags                                |
 | `with_token(token: str)`                    | `ClaspBuilder` | Set CPSK authentication token                   |
-| `with_reconnect(enabled: bool)`             | `ClaspBuilder` | Enable or disable auto-reconnect                |
+| `with_reconnect(enabled: bool, interval: float = 5.0)` | `ClaspBuilder` | Enable or disable auto-reconnect, and set `reconnect_interval` |
 | `connect()`                                 | `Awaitable[Clasp]` | Connect and return a `Clasp` instance       |
 
 ## Clasp
@@ -67,7 +67,7 @@ client = Clasp(
 |----------------------|-------------------|--------------------------|--------------------------------------|
 | `url`                | `str`             | (required)               | WebSocket URL of the router          |
 | `name`               | `str`             | `"CLASP Python Client"`  | Client name                          |
-| `features`           | `list[str] \| None` | `None`                | Feature tags                         |
+| `features`           | `list[str] \| None` | `None`                | Features listed in HELLO; `None` gives `param`, `event`, `stream`. The client always adds `notfound` and `noack` |
 | `token`              | `str \| None`     | `None`                   | CPSK authentication token            |
 | `reconnect`          | `bool`            | `True`                   | Whether to auto-reconnect on disconnect |
 | `reconnect_interval` | `float`           | `5.0`                    | Seconds before the first reconnect attempt; each later wait is 1.5 times longer, at most 30 s |
@@ -80,13 +80,14 @@ client = Clasp(
 | `connect()`           | `Awaitable[None]`| Connect to the router. Raises `TokenRefusedError` (a `ClaspError` with `code` 300 or 302) when the router refuses the token, `ClaspError` on other failures |
 | `close()`             | `Awaitable[None]`| Disconnect and stop reconnecting                |
 | `connected`           | `bool` (property)| Whether the client is currently connected       |
-| `session_id`          | `str` (property) | The session ID assigned by the router           |
+| `session_id`          | `str \| None` (property) | The session ID assigned by the router, `None` before connecting |
+| `server`              | `ServerInfo \| None` (property) | The router's `name`, `version` and `features` from its WELCOME, `None` before connecting |
 
 ### State
 
 | Method                                        | Returns          | Description                                             |
 |-----------------------------------------------|------------------|---------------------------------------------------------|
-| `set(address: str, value: Value, *, ttl: Optional[int] = None, absolute: bool = False)` | `None` | Set a parameter value on the router |
+| `set(address: str, value: Value, *, ttl: Optional[int] = None, absolute: bool = False)` | `Awaitable[None]` | Set a parameter value on the router |
 | `get(address: str, timeout: float = 5.0)`     | `Awaitable[Value]`| Request the current value from the router (round-trip). An address with no value raises `NotFoundError` (a `ClaspError`) at once on a 5.0 router, or `ClaspError("Get timeout")` after `timeout` on an older one |
 | `cached(address: str)`                        | `Value \| None`  | Return the locally cached value, or `None`              |
 
@@ -95,13 +96,13 @@ client = Clasp(
 | Parameter  | Type   | Default | Description                                                        |
 |------------|--------|---------|--------------------------------------------------------------------|
 | `ttl`      | `int`  | `None`  | Time-to-live in seconds. `None` = server default, `0` = never expire. |
-| `absolute` | `bool` | `False` | When `True`, TTL counts from the first set and is not reset by subsequent writes. |
+| `absolute` | `bool` | `False` | With `ttl`: count from this write, instead of from the last read or write. |
 
 ### Subscriptions
 
 | Method                                                                                 | Returns      | Description                                               |
 |----------------------------------------------------------------------------------------|--------------|-----------------------------------------------------------|
-| `subscribe(pattern: str, callback: Callable, **opts)`                                  | `Callable`   | Subscribe to updates (params and events) matching a glob pattern. Returns an unsubscribe callable. |
+| `subscribe(pattern: str, callback: Callable, **opts)`                                  | `Callable`   | Subscribe to updates (params and every kind of PUBLISH) matching a glob pattern. Returns an unsubscribe callable. |
 | `on(pattern: str, **opts)`                                                             | `Callable`   | Decorator form of `subscribe()`. |
 | `subscribe_resumable(pattern: str, callback: Callable, after: int \| None = None)`      | `ResumableSubscription` | Subscribe with a replay cursor; see [Event Replay](../core/replay.md). `after=None` starts from now, `0` replays everything the relay holds, a saved cursor replays what came after it. |
 
@@ -128,10 +129,10 @@ def handle_event(value, address):
 
 | Method                                                                             | Returns | Description                                    |
 |------------------------------------------------------------------------------------|---------|------------------------------------------------|
-| `emit(address: str, payload: Value = None)`                                        | `None`  | Emit a one-shot event signal                   |
-| `stream(address: str, value: Value)`                                               | `None`  | Send a continuous stream value (no state storage)|
-| `gesture(address: str, gesture_id: int, phase: str, payload: Value = None)`        | `None`  | Send a gesture signal with phase tracking      |
-| `timeline(address: str, keyframes: list[dict], loop: bool = False, start_time: int = None, duration: int = None)` | `None`  | Send keyframe automation; subscribers get it as a dict and play it |
+| `emit(address: str, payload: Value = None)`                                        | `Awaitable[None]`  | Emit a one-shot event signal                   |
+| `stream(address: str, value: Value)`                                               | `Awaitable[None]`  | Send a continuous stream value (no state storage)|
+| `gesture(address: str, gesture_id: int, phase: str, payload: Value = None)`        | `Awaitable[None]`  | Send a gesture signal with phase tracking      |
+| `timeline(address: str, keyframes: list[dict], loop: bool = False, start_time: int = None, duration: int = None)` | `Awaitable[None]`  | Send keyframe automation; subscribers get it as a dict and play it |
 
 **Gesture phases**: `"start"`, `"move"`, `"end"`, `"cancel"`
 
@@ -157,7 +158,7 @@ def handle_event(value, address):
 
 | Method   | Returns | Description                                                |
 |----------|---------|------------------------------------------------------------|
-| `time()` | `float` | Current synchronized time in seconds from the router clock |
+| `time()` | `int`   | Current time on the router's clock, in microseconds |
 
 ### Query
 
@@ -210,13 +211,9 @@ Returned by `query_signals()` and `get_signals()`:
 ```python
 {
     "address": "/path/to/signal",
-    "type": "param",        # "param", "event", "stream", "gesture"
-    "value": ...,           # current value (for params)
-    "meta": {
-        "timestamp": 1234567890.123,
-        "source": "session-id",
-        "sequence": 42,
-    }
+    "type": "param",        # "param", "event", "stream", "gesture", "timeline"
+    "datatype": "f32",      # or None
+    "access": "rw",         # or None
 }
 ```
 

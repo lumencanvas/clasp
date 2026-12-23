@@ -63,7 +63,7 @@ clasp-relay [OPTIONS]
 |------|---------|-------------|
 | `--auth-port` | none | Auth HTTP server port (enables authentication subsystem) |
 | `--auth-db` | `relay-auth.db` | Auth database path (SQLite). Holds user accounts; tokens are kept in memory. |
-| `--cors-origin` | unset (any origin) | Allowed CORS origin(s) for the auth API (comma-separated). If not set, CORS is permissive (development only). |
+| `--cors-origin` | unset (any origin) | Allowed CORS origin(s) for the auth API (comma-separated). If not set, or if one of them is `*`, CORS is permissive (development only) and the relay logs a warning. |
 | `--no-guest` | off | Turn off `/auth/guest`. |
 | `--no-register` | off | Turn off `/auth/register`; existing users can still log in. |
 | `--trusted-proxy` | none | Address or CIDR block of a reverse proxy in front of the auth port (repeatable). The auth rate limits then count the client named in `X-Forwarded-For` (the rightmost address that is not a trusted proxy) instead of the proxy. Without it the header is ignored. IPv6 clients are counted per /64. |
@@ -80,7 +80,7 @@ clasp-relay [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--persist` | none | Path to state snapshot file (enables persistence across restarts). A file that does not parse is renamed to `<file>.corrupt-<seconds>` and the relay starts empty; one that cannot be read stops the relay |
-| `--persist-interval` | `30` | Snapshot interval in seconds. `0` is read as 30, with a warning. |
+| `--persist-interval` | `30` | Snapshot interval in seconds. With `--persist`, `0` is read as 30, with a warning. |
 
 ## Rendezvous
 
@@ -100,7 +100,7 @@ Requires: `--features journal`
 | `--journal` | none | SQLite journal path for state persistence and replay |
 | `--journal-memory` | off | Keep the journal in memory (an in-memory SQLite database), lost on restart |
 | `--journal-backend` | `sqlite` | `sqlite` or `defra`. `defra` requires `--features defra` and still needs `--journal <PATH>` to turn the journal on (the path is not used). |
-| `--defra-url` | `http://localhost:9181` | DefraDB endpoint for `--journal-backend defra` and `--state-backend defra`. |
+| `--defra-url` | none | DefraDB GraphQL endpoint for `--journal-backend defra` and `--state-backend defra`. Without it the relay uses `http://localhost:9181`. |
 | `--journal-max-entries` | `1000000` with `--journal`, `100000` with `--journal-memory` | Most entries the journal keeps; `0` for no limit. Checked every 5 seconds: past it, the current params are saved as the journal's snapshot (so a restart still restores them) and the oldest entries are removed. REPLAY and `/api/journal/*` no longer return those. Not applied to the `defra` backend. |
 
 ## State
@@ -110,7 +110,7 @@ Requires: `--features journal`
 | `--max-params` | `100000` | Most params held; `0` for no limit. Past it, a param is evicted from the namespace (first address segment) holding the most bytes, least recently used first. Applies with `--no-ttl` too. |
 | `--welcome-snapshot` | `empty` with `--nats-url`, else `full` | What a new session is sent after WELCOME: `full` (every param it may read) or `empty` (params come through its subscriptions). See [Late joiners](../deployment/cluster.md#late-joiners). |
 | `--max-state-bytes` | `256M` | Most bytes the params hold, as an estimate of their memory; `0` for no limit. A number of bytes or a size with a `K`, `M` or `G` suffix. Eviction as for `--max-params`; a single value larger than this is refused. |
-| `--state-backend` | `memory` | Parameter state backend: `memory`, `defra` or `kv`. `defra` stores parameter state durably in DefraDB at `--defra-url` (default `http://localhost:9181`), so every relay pointed at the same DefraDB shares one parameter store. Requires `--features defra-state`. `kv` keeps it in NATS JetStream key-value buckets shared by the cluster; needs `--nats-url` and NATS 2.11+, and is refused with `--persist`, since the buckets already outlive every relay. See [Parameters in NATS](../deployment/cluster.md#parameters-in-nats). |
+| `--state-backend` | `memory` | Parameter state backend: `memory`, `defra` or `kv`. `defra` stores parameter state durably in DefraDB at `--defra-url` (`http://localhost:9181` without it), so every relay pointed at the same DefraDB shares one parameter store. Requires `--features defra-state`. `kv` keeps it in NATS JetStream key-value buckets shared by the cluster; needs `--nats-url` and NATS 2.11+, and is refused with `--persist`, since the buckets already outlive every relay. See [Parameters in NATS](../deployment/cluster.md#parameters-in-nats). |
 | `--kv-replicas` | `1` | Replicas of each parameter bucket with `--state-backend kv`. Use 3 on a three-server NATS cluster. It applies to buckets the relay creates; a bucket that exists keeps its settings, and the relay logs a warning if its replicas differ. |
 | `--strict-params` | none | With `--state-backend kv`, an address pattern whose writes are decided in the parameter buckets, so expected revisions and locks hold across every relay; such a write is refused with ERROR 501 while NATS does not answer. Repeat for more patterns; give every relay the same ones. See [Strict params](../deployment/cluster.md#strict-params). |
 | `--strict-lock-lease` | `30` | Seconds a lock on a `--strict-params` address outlives a relay that dies or loses NATS while one of its clients holds it. The holder's relay renews it every third of this. |
@@ -193,7 +193,7 @@ Requires: `--features rules`
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--rules` | none | JSON file containing rule definitions |
+| `--rules` | none | JSON file containing rule definitions, in the format of the [Rules Schema](rules-schema.md). When two rules share an id, the later one is used and the relay logs a warning (deprecated). |
 
 ## Lenses
 
@@ -261,7 +261,7 @@ Every HTTP listener of the relay (auth, admin, health, metrics, rendezvous) serv
 
 ## Feature Flags
 
-Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`. The default features are `websocket` and `rendezvous`. A flag that needs a feature the binary was built without is ignored, with a warning that names the feature.
+Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`. The default features are `websocket` and `rendezvous`. These flags are ignored, with a warning that names the feature, when the binary was built without it, as 4.5 ignored them: `--quic-port`, `--mqtt-port`, `--osc-port`, `--rendezvous-port`, `--journal` and `--journal-memory`, `--trust-anchor`, `--registry-db`, `--rules`, `--lenses`, `--federation-hub` and `--metrics-port`. `--nats-url`, `--redis-url`, `--token-signing-key`, `--state-backend defra` and `--journal-backend defra` without their feature stop the relay at startup.
 
 | Feature | Description |
 |---------|-------------|

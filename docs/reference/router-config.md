@@ -80,8 +80,8 @@ let router = Router::new(config);
 | `Router::new(config)` | Create a router |
 | `with_validator(v)` / `set_validator(v)` | Token validator (`TokenValidator`), used in `Authenticated` mode |
 | `set_write_validator(v)` | A `WriteValidator`: `validate_write(address, value, session, state)` returns `Err(message)` to refuse a write |
-| `set_snapshot_filter(f)` | A `SnapshotFilter`: `filter_snapshot(params, session, state)` returns the params a session may see |
-| `with_transforms(t)` | A `SignalTransform` applied to SETs |
+| `set_snapshot_filter(f)` | A `SnapshotFilter`: `filter_snapshot(params, session, state)` returns what a session may see. It applies to every value the router sends, live SETs and PUBLISHes included, not only snapshots; `classify(address)` (default `PerRecipient`) lets a fan-out skip the per-recipient call |
+| `with_transforms(t)` | A `SignalTransform` applied to every param write: a SET, a SET inside a BUNDLE, an MQTT PUBLISH and an OSC message |
 | `with_journal(j)` | An `Arc<dyn Journal>` that records state changes (`journal` feature) |
 | `with_rules(engine)` | A rules engine (`rules` feature) |
 | `with_event_log(log)` | An event log for resumable subscriptions |
@@ -93,6 +93,8 @@ let router = Router::new(config);
 | Method | Description |
 |---|---|
 | `serve_websocket(addr)` | Listen for WebSocket connections (`websocket` feature) |
+| `serve_websocket_with(addr, config)` | The same with a `WebSocketConfig` (queue bounds, timeouts, frame limits) |
+| `serve_websocket_tls(addr, tls)`, `serve_websocket_tls_with(addr, tls, config)` | WebSocket over TLS (`wss://`) with a rustls `ServerConfig` (`websocket-tls` feature) |
 | `serve(addr)` | Same as `serve_websocket` |
 | `serve_quic(addr, cert_der, key_der)` | Listen for QUIC connections (`quic` feature) |
 | `serve_on(server)` | Serve any `TransportServer` |

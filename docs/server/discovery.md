@@ -72,7 +72,7 @@ The API:
 | Route | Purpose |
 |-------|---------|
 | `POST /api/v1/register` | Register a device; returns `id`, `secret` and `ttl` |
-| `GET /api/v1/discover?tag=` | List registered devices, optionally by tag |
+| `GET /api/v1/discover?tag=` | List registered devices, optionally by `tag` or `feature`; `limit` (100 by default, at most 1000) |
 | `POST /api/v1/refresh/:id` | Keep a registration alive |
 | `DELETE /api/v1/unregister/:id` | Remove a registration |
 | `GET /api/v1/health` | Health check |
@@ -81,7 +81,7 @@ Only a device's registrant can refresh or unregister it: send the `secret` from 
 
 ### Register a relay
 
-A registration lists the device's endpoints by name. Clients use `wss` if present, else `ws`:
+A registration lists the device's endpoints by name. The JS SDK uses `wss` if present, else `ws`; Rust's `Device::ws_url()` returns only the `ws` endpoint, so read `endpoints["wss"]` yourself:
 
 ```bash
 curl -X POST http://rendezvous.example.com:7340/api/v1/register \
