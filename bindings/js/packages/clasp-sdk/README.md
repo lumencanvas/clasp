@@ -202,7 +202,7 @@ const heartbeat = c.rule('heartbeat', {
 writeFileSync('rules.json', JSON.stringify({ rules: [highTemp, heartbeat] }))
 ```
 
-`onSessionJoin` and `onSessionLeave` build triggers the relay does not read: it refuses to start with a rules file that has one.
+The relay's rules engine has no session triggers and no `map`, `round` or `abs` transform, so `onSessionJoin`, `onSessionLeave` and those transforms make the rule builder throw (a relay given such a rule would not start). Several operators on one address (`{ gt: 1, lt: 5 }`) become one condition each.
 
 ### Condition Operators
 

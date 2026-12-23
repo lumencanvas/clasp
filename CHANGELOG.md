@@ -99,6 +99,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Fixed
 
+- SDK rule builder: `onSessionJoin`, `onSessionLeave` and the `map`, `round` and `abs` transforms throw, since a relay given them would not start; `{ gt: 1, lt: 5 }` gives both conditions (only the first was kept).
 - OSC bridge: an OSC bundle's timetag is converted from the NTP epoch, so a timed bundle runs at its time (it landed about 70 years ahead and was refused).
 - Python: an event whose value is `0`, `False` or `""` reaches subscribers as that value (it was `None`).
 - Relay: an `on_interval` rule with `seconds: 0` is skipped with a warning (its timer task panicked, as in 4.5).

@@ -87,9 +87,10 @@ export interface RuleDefinition {
   below?: number
   /** Address pattern that triggers on event publish (on_event) */
   onEvent?: string
-  /** Triggers on session join events */
+  /** @deprecated The relay's rules engine has no session triggers:
+   *  buildRuleJSON throws. Trigger on an event your clients publish. */
   onSessionJoin?: string
-  /** Triggers on session leave events */
+  /** @deprecated As onSessionJoin. */
   onSessionLeave?: string
   /** Conditions that must be true for the rule to fire.
    *  Simple form: { '/path': value } checks equality.
@@ -123,7 +124,9 @@ export type RuleTransform =
   | { type: 'scale'; factor: number; offset: number }
   | { type: 'clamp'; min: number; max: number }
   | { type: 'threshold'; value: number; above?: Value; below?: Value }
-  | { type: 'invert' }
+  | { type: 'invert'; min?: number; max?: number }
+  // Deprecated: the relay's rules engine has no map, round or abs, and
+  // buildRuleJSON throws for them. Kept so code naming them still compiles.
   | { type: 'map'; table: Record<string, Value> }
   | { type: 'round'; precision?: number }
   | { type: 'abs' }
