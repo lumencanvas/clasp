@@ -66,7 +66,7 @@ a.send_reliable(Bytes::from_static(b"hello")).await?;   // ordered
 a.send_unreliable(Bytes::from_static(b"sample")).await?; // best effort
 ```
 
-`WebRtcConfig` has `ice_servers` (STUN or TURN URLs) and `reliable_channel` and `unreliable_channel` (both on by default). `reliable_channel()` and `unreliable_channel()` return a sender and receiver pair with the same traits as every other transport.
+`WebRtcConfig` has `ice_servers` (STUN or TURN URLs, with no field for TURN credentials) and `reliable_channel` and `unreliable_channel` (both on by default). `reliable_channel()` and `unreliable_channel()` return a sender and receiver pair with the same traits as every other transport.
 
 ## Browser Usage
 
@@ -112,12 +112,12 @@ The router keeps shared state and carries the signaling; P2P carries the traffic
 
 | Metric | Typical Value |
 |--------|---------------|
-| Connection setup | 100ms - 5s (varies by NAT) |
+| Connection setup | 100 ms to 5 s (varies by NAT) |
 | Message latency | 1-10ms (LAN), 10-50ms (WAN) |
 | Throughput | 10,000+ msg/sec |
 | Encryption | DTLS (always on) |
 
-Connection setup is slow compared to other transports because of the ICE negotiation process. Once connected, latency is excellent.
+Connection setup is slow compared to other transports because of the ICE negotiation process. Once connected, messages take the direct path.
 
 ## Troubleshooting
 

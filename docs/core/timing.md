@@ -73,7 +73,7 @@ client.bundle([
 ], { at: client.time() + 2_000_000 });
 ```
 
-Additional sync rounds occur via SYNC messages. The client processes incoming SYNC responses to refine its offset estimate.
+The JavaScript, Python and Rust clients take their offset from the server time in WELCOME, without correcting for network delay, and send no SYNC rounds of their own; the JavaScript client applies a SYNC reply if one arrives. A router answers a SYNC (`t1`) with `t2` and `t3`, so code that needs a tighter offset can run its own rounds and feed them to `ClockSync`.
 
 ### Quality Score
 

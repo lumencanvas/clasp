@@ -18,8 +18,8 @@ When a client sends a SET message, the router creates or updates a `ParamState` 
 | `revision` | u64 | Increases on every accepted write (see below) |
 | `writer` | string | Session ID of the last client to write this param. The router sends it only to that client; other clients get no `writer`, so no client learns another session's id. |
 | `timestamp` | u64 | Microsecond timestamp of last write |
-| `last_accessed` | u64 | Microsecond timestamp of last read or write (used for TTL eviction) |
-| `strategy` | ConflictStrategy | How concurrent writes are resolved (default: LWW) |
+| `last_accessed` | u64 | Microsecond timestamp of last access, used for TTL eviction. The router updates it only on a write. |
+| `strategy` | ConflictStrategy | How concurrent writes are resolved (LWW on a router) |
 | `lock_holder` | string or null | Session ID holding exclusive lock, if any |
 | `meta` | object or null | Optional metadata: unit, range, default value |
 | `ttl` | u32 or null | Per-message TTL override (see TTL and Eviction below) |
@@ -65,7 +65,7 @@ client.on('/lights/*/brightness', (value, address) => {
 
 ## Late-Joiner Sync
 
-When a client subscribes to a pattern, the router immediately sends a SNAPSHOT message containing the current value, revision, writer, and timestamp for every matching param. This means new clients start with the correct state without any extra coordination. The router also sends one SNAPSHOT of every param right after WELCOME; with authentication on, it holds only the params the client's token may read.
+When a client subscribes to a pattern, the router immediately sends a SNAPSHOT message containing the current value, revision, writer, and timestamp for every matching param. This means new clients start with the correct state without any extra coordination. The router also sends one SNAPSHOT of every param right after WELCOME; with authentication on, it holds only the params the client's token may read. A relay in a cluster sends it empty unless started with `--welcome-snapshot full`.
 
 The snapshot contains a `ParamValue` for each matching address:
 
@@ -84,7 +84,7 @@ In a [cluster](../deployment/cluster.md#late-joiners) with in-memory state, a po
 
 ## Conflict Resolution
 
-When multiple clients write to the same param concurrently, the router applies a conflict resolution strategy. The strategy is set per-param and defaults to LWW.
+When multiple clients write to the same param concurrently, the state store applies a conflict resolution strategy. The strategy is a field of each param in `clasp-core`'s store (`ParamState::with_strategy`) and defaults to LWW. Neither the protocol nor the relay can set it, so every param on a router is LWW.
 
 | Strategy | Behavior | Use Case |
 |----------|----------|----------|
@@ -94,7 +94,7 @@ When multiple clients write to the same param concurrently, the router applies a
 | `lock` | Only the lock holder can write | Exclusive device control |
 | `merge` | Accept all writes, application handles merge | Collaborative editing |
 
-For `max` and `min`, non-numeric values fall back to LWW behavior.
+For `max` and `min`, a write whose value and the stored one are not both ints or both floats falls back to LWW behavior. A refused write gets ERROR 400.
 
 **Optimistic concurrency**: a SET can say which revision it is based on. If another write came first, the router refuses it instead of overwriting:
 
@@ -150,7 +150,7 @@ Use locks when a single controller needs exclusive access to a device: for examp
 
 ## TTL and Eviction
 
-Params expire after a configurable Time-To-Live (TTL) based on their `last_accessed` timestamp. The default TTL is 1 hour (3600 seconds).
+Params expire after a configurable Time-To-Live (TTL), counted from their last write. The default TTL is 1 hour (3600 seconds).
 
 The router looks for expired params once a minute, so one can stay up to a minute longer than its TTL, and `get` still returns it until then. Subscribers are not told when a param expires: their last value stays what it was. If others must know, set the param to `null`, or send a heartbeat as in [Two Browser Tabs](../getting-started/two-browser-tabs.md#noticing-that-a-player-left).
 
@@ -159,7 +159,7 @@ The router looks for expired params once a minute, so one can stay up to a minut
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--param-ttl <seconds>` | Set param TTL | 3600 (1 hour) |
-| `--no-ttl` | Disable TTL expiration entirely | - |
+| `--no-ttl` | Disable TTL expiration entirely | Off |
 | `--max-params <count>` | Maximum number of params in the store (`0` = no limit) | 100,000 |
 | `--max-state-bytes <size>` | Maximum bytes the params hold, an estimate of their memory (`0` = no limit; `K`, `M`, `G` suffixes) | 256M |
 
@@ -173,15 +173,17 @@ The TTL field encodes both the duration and the expiry mode in a single u32:
 
 | Mode | Bit 31 | Behavior |
 |------|--------|----------|
-| Sliding | `0` | TTL resets on every read or write. The param expires only after it has been idle for the given duration. |
+| Sliding | `0` | TTL resets on every write. The param expires after the given duration without a write. |
 | Absolute | `1` | TTL counts down from the last write. The param expires after the given duration however often it is read. |
+
+The router does not count a GET or a snapshot as an access, so on a router both modes expire a param the same time after its last write.
 
 Bits 30-0 hold the duration in seconds. A value of `0` means "never expires": the param is exempt from TTL eviction entirely.
 
-When the `has_ttl` flag is not set, the router applies its default TTL (`--param-ttl`). A per-message TTL replaces the previous TTL for that param: it does not stack.
+When the `has_ttl` flag is not set, the param keeps the TTL an earlier SET gave it, or else the router's default (`--param-ttl`). A per-message TTL replaces the previous TTL for that param: it does not stack.
 
 ```javascript
-// Sliding TTL: expire after 30 seconds of inactivity
+// Sliding TTL: expire after 30 seconds without a write
 client.set('/session/cursor', { x: 100, y: 200 }, { ttl: 30 });
 
 // Absolute TTL: expire 60 seconds after this write, even if it is read
@@ -203,8 +205,8 @@ When a write would take the store past either limit, the router evicts params to
 
 | Strategy | Behavior |
 |----------|----------|
-| LRU (default) | Evict the least recently accessed param |
-| OldestFirst | Evict the param with the oldest creation timestamp |
+| LRU (default) | Evict the least recently accessed param (on a router, the least recently written) |
+| OldestFirst | Evict the param with the oldest write timestamp |
 | RejectNew | Evict nothing; refuse the write with an `AtCapacity` error |
 
 The param being written is never evicted to make room for itself. A single value larger than the byte limit is refused. Reading never evicts. The store is split into 16 shards by address and each holds a sixteenth of each limit, so the namespace rule applies within a shard.

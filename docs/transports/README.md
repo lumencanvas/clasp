@@ -33,8 +33,8 @@ The relay does not listen on TCP, UDP, serial, BLE or WebRTC. Those are in the `
 | [QUIC](quic.md) | UDP | Yes | Per-stream | No | Yes |
 | [TCP](tcp.md) | TCP | Yes | Yes | No | Yes |
 | [UDP](udp.md) | UDP | No | No | No | Yes |
-| [Serial](serial.md) | UART | App-level | Yes | Web Serial | No |
-| [BLE](ble.md) | Bluetooth | Configurable | Yes | Web Bluetooth | No |
+| [Serial](serial.md) | UART | App-level | Yes | No | No |
+| [BLE](ble.md) | Bluetooth | Configurable | Yes | No | No |
 | [WebRTC](webrtc.md) | UDP (DTLS) | Configurable | Configurable | Yes | No |
 
 ## How They Reach the Relay
@@ -58,7 +58,7 @@ PEER-TO-PEER (no relay needed):
 
 ## The Shared Trait
 
-Every transport in the `clasp-transport` crate implements the same trait interface. This is what makes them interchangeable:
+Every transport in the `clasp-transport` crate implements the same traits. This is what makes them interchangeable. Abridged (the traits use `async_trait`, and `TransportSender` has more methods with defaults):
 
 ```rust
 pub trait TransportSender: Send + Sync {
@@ -79,7 +79,7 @@ pub trait TransportReceiver: Send {
 - `Disconnected { reason }`: connection lost
 - `Error(String)`: transport-level error
 
-Server-side transports (accepting incoming connections) also implement:
+The WebSocket and TCP servers also implement `TransportServer`, which `Router::serve_on` takes:
 
 ```rust
 pub trait TransportServer: Send + Sync {
@@ -96,7 +96,7 @@ The `clasp-transport` crate gates each transport behind a feature flag:
 default = ["websocket", "tcp", "udp", "quic"]
 
 # Optional features (must be explicitly enabled)
-# serial, ble, webrtc
+# serial, ble, webrtc, websocket-tls (wss:// server), metrics
 
 # Enable everything
 full = ["websocket", "tcp", "udp", "quic", "serial", "ble", "webrtc"]

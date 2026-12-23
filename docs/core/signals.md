@@ -22,7 +22,7 @@ CLASP uses 5 signal types instead of generic messages. Each type has distinct se
 
 A param represents a stateful value that persists across sessions. Every write increases a monotonic revision (by 1 on a single relay; in a cluster it follows a hybrid clock, see [State Management](./state.md)), and the router tracks the writer's session ID and a microsecond timestamp. When a new client subscribes to a param's address, it receives a SNAPSHOT of the current value immediately, so no state is missed.
 
-Conflict resolution strategies (LWW, max, min, lock, merge) apply to params. See [State Management](./state.md) for details.
+Conflict resolution strategies (LWW, max, min, lock, merge) apply to params in `clasp-core`'s state store; a router keeps every param on LWW. See [State Management](./state.md) for details.
 
 **JavaScript:**
 
@@ -264,7 +264,7 @@ Every message carries a Quality of Service level, set by its signal type. It is 
 | Level | Name | Used for |
 |-------|------|----------|
 | 0 | Fire | High-rate data. The first to be dropped for a client that reads too slowly |
-| 1 | Confirm | Params and events. The router answers an accepted SET with an ACK |
+| 1 | Confirm | Params and events. The router answers an accepted SET with an ACK, unless the client's HELLO listed `noack` (every 5.0 client does) |
 | 2 | Commit | Bundles and timelines |
 
 ## Choosing a Signal Type
@@ -284,9 +284,8 @@ When CLASP bridges translate signals from other protocols, they map to the close
 | OSC message | Addressed value | Param |
 | MIDI CC | Continuous controller | Param |
 | MIDI Note On/Off | Trigger | Event |
-| MQTT retained | Persistent topic | Param |
-| MQTT non-retained | Transient topic | Event |
-| Art-Net DMX | Channel value | Stream or Param |
+| MQTT publish | Topic value, retained or not | Param |
+| Art-Net DMX | Channel value | Param |
 
 ## Next Steps
 

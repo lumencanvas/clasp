@@ -30,7 +30,7 @@ BRIDGE (translation):
 
 This is the second key thing to understand: **transports are a client-side choice, not a server configuration**.
 
-The relay server listens on two transports: **WebSocket** (always, port 7330) and optionally **QUIC** (with `--quic-port`). That's it. The relay does not listen on BLE, Serial, UDP, or raw TCP.
+The relay server listens on two transports: **WebSocket** (on by default, port 7330) and optionally **QUIC** (with `--quic-port`). That's it. The relay does not listen on BLE, Serial, UDP, or raw TCP.
 
 So how do a BLE sensor or a serial-connected Arduino participate? Through an intermediate process:
 
@@ -58,14 +58,14 @@ The ESP32 and Arduino don't know or care that the relay uses WebSocket. They jus
 | Transport | Best For | Relay Support | Feature Flag |
 |-----------|----------|---------------|--------------|
 | [WebSocket](../transports/websocket.md) | Web apps, general use | Direct (default) | `websocket` (default) |
-| [QUIC](../transports/quic.md) | Mobile, high-perf native | Direct (`--quic-port`) | `quic` (default) |
+| [QUIC](../transports/quic.md) | Rust programs that control both ends | Direct (`--quic-port`) | `quic` (default) |
 | [TCP](../transports/tcp.md) | Server-to-server, LAN | Embed `clasp-router` | `tcp` (default) |
-| [UDP](../transports/udp.md) | Discovery, fire-and-forget | Embed `clasp-router` | `udp` (default) |
+| [UDP](../transports/udp.md) | Discovery, fire-and-forget | Via intermediate | `udp` (default) |
 | [Serial](../transports/serial.md) | Hardware, microcontrollers | Via intermediate | `serial` |
 | [BLE](../transports/ble.md) | Wireless controllers, battery | Via intermediate | `ble` |
 | [WebRTC](../transports/webrtc.md) | P2P, browser-to-browser | Not needed (P2P) | `webrtc` |
 
-**"Direct"** means the relay binary has built-in support. **"Via intermediate"** means a CLASP client process on a host machine bridges between the transport and the relay. **"Embed `clasp-router`"** means you use the `clasp-router` Rust crate directly in your own binary to accept TCP/UDP connections.
+**"Direct"** means the relay binary has built-in support. **"Via intermediate"** means a CLASP client process on a host machine bridges between the transport and the relay. **"Embed `clasp-router`"** means you use the `clasp-router` Rust crate directly in your own binary to accept TCP connections.
 
 Default Cargo features include `websocket`, `tcp`, `udp`, and `quic`. Serial, BLE, and WebRTC require explicit feature flags:
 
@@ -81,7 +81,7 @@ Every transport implements the same Rust trait. This is what makes CLASP transpo
 
 ```rust
 // Every transport produces a sender and receiver
-let (sender, receiver) = SomeTransport::connect("address").await?;
+let (sender, mut receiver) = SomeTransport::connect("address").await?;
 
 // Send CLASP binary frames
 sender.send(clasp_frame_bytes).await?;
@@ -93,7 +93,7 @@ if let Some(TransportEvent::Data(bytes)) = receiver.recv().await {
 }
 ```
 
-The full trait hierarchy lives in `clasp-transport::traits`:
+The traits live in `clasp_transport::traits` (abridged here: they use `async_trait`, and `TransportSender` has more methods with defaults):
 
 ```rust
 pub trait TransportSender: Send + Sync {
@@ -110,7 +110,7 @@ pub trait TransportReceiver: Send {
 
 `TransportEvent` is one of: `Data(Bytes)`, `Connected`, `Disconnected { reason }`, or `Error(String)`.
 
-Servers (things that accept incoming connections) implement `TransportServer`:
+The WebSocket and TCP servers implement `TransportServer`, which `Router::serve_on` takes:
 
 ```rust
 pub trait TransportServer: Send + Sync {
@@ -125,7 +125,7 @@ A single CLASP deployment often uses multiple transports at once. All clients se
 ```
 Browser (WSS) ───────────────────┐
                                  │
-Mobile App (QUIC) ──────────────┼── clasp-relay ── State Store
+Rust program (QUIC) ────────────┼── clasp-relay ── State Store
                                  │
 Laptop (WS, bridging for:) ─────┘
   |-- ESP32 via BLE
@@ -133,14 +133,14 @@ Laptop (WS, bridging for:) ─────┘
   |-- Sensor hub via UDP
 ```
 
-Every client in this diagram can `set()`, `subscribe()`, and `emit()` on the same address space. The browser can read sensor data from the Arduino. The mobile app can control lights connected to the ESP32. The transport is invisible to the application layer.
+Every client in this diagram can `set()`, `subscribe()`, and `emit()` on the same address space. The browser can read sensor data from the Arduino. The Rust program can control lights connected to the ESP32. The transport is invisible to the application layer.
 
 ## Choosing a Transport
 
 | Need | Use |
 |------|-----|
 | Broadest compatibility, works everywhere | WebSocket |
-| Fast reconnects on mobile, network switching | QUIC |
+| UDP with TLS, your own Rust code on both ends | QUIC |
 | Lowest possible latency on LAN | UDP |
 | Direct microcontroller connection | Serial |
 | Wireless battery-powered device | BLE |

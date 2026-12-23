@@ -32,7 +32,7 @@ wss://host:7330     # TLS-encrypted (production)
 ```javascript
 import { ClaspBuilder } from '@clasp-to/core'
 
-const client = await new ClaspBuilder('ws://localhost:7330')
+const client = await new ClaspBuilder('ws://localhost:7330').connect()
 ```
 
 ### Rust
@@ -48,7 +48,7 @@ let client = Clasp::connect_to("ws://localhost:7330").await?;
 ```python
 from clasp import ClaspBuilder
 
-client = await ClaspBuilder("ws://localhost:7330")
+client = await ClaspBuilder("ws://localhost:7330").connect()
 ```
 
 ## Relay Configuration
@@ -77,7 +77,7 @@ Clients then connect with `wss://`. All three flags are needed: without `--ws-tl
 1. Client opens a TCP connection to the relay
 2. HTTP upgrade handshake promotes it to a WebSocket connection
 3. CLASP binary frames are sent as WebSocket binary messages (not text)
-4. Ping/pong frames keep the connection alive
+4. A session idle for `--session-timeout` gets a CLASP PING and a WebSocket ping, and is closed if neither is answered
 5. Either side can close gracefully
 
 ```
@@ -114,12 +114,9 @@ loop {
 In browser/WASM environments, use the `wasm-websocket` feature flag instead of `websocket`. This uses the browser's native `WebSocket` API under the hood:
 
 ```rust
-use clasp_transport::wasm_websocket::{WasmWebSocketConfig, WasmWebSocketTransport};
+use clasp_transport::{Transport, WasmWebSocketTransport};
 
-let config = WasmWebSocketConfig {
-    url: "ws://localhost:7330".into(),
-};
-let (sender, receiver) = WasmWebSocketTransport::connect(config).await?;
+let (sender, receiver) = WasmWebSocketTransport::connect("ws://localhost:7330").await?;
 ```
 
 The API is the same `TransportSender`/`TransportReceiver` trait: your application code doesn't change.
@@ -186,8 +183,8 @@ A message larger than the limit is rejected at the protocol layer and the connec
 
 What the server queues for one peer is bounded:
 
-- `max_queued_bytes` (1 MiB) and `channel_buffer_size` (256 messages): past either, parameters, streams and events follow their drop policy (see [Backpressure and limits](../deployment/scaling.md#backpressure-and-limits)).
-- `max_reliable_bytes` (8 MiB): replies, snapshots and errors are never dropped, but a reliable message that would take the queue past this closes the connection. A peer that far behind is not reading.
+- `max_queued_bytes` (1 MiB) and `channel_buffer_size` (256 messages): past either, parameters, streams and events follow their drop policy (see [Backpressure and limits](../deployment/scaling.md#backpressure-and-limits)). On `clasp-relay` these are `--max-queued-bytes` and `--max-queued-messages`.
+- `max_reliable_bytes` (8 MiB, or `max_queued_bytes` on the relay if that is larger): replies, snapshots and errors are never dropped, but a reliable message that would take the queue past this closes the connection. A peer that far behind is not reading.
 - `write_timeout` (30 s): a write to the socket that makes no progress for this long closes the connection.
 - `handshake_timeout` (10 s) and `max_pending_handshakes` (1024): a connection must finish its WebSocket upgrade within the deadline, and at most this many upgrades run at once. A connection that opens and sends nothing holds up no one else.
 
@@ -201,7 +198,7 @@ What the server queues for one peer is bounded:
 
 **Connection closed immediately**: TLS mismatch. If relay has TLS enabled, client must use `wss://`. If not, use `ws://`.
 
-**Behind a proxy, connection drops after 60s**: Proxy is timing out idle connections. Increase the read timeout (`proxy_read_timeout` in nginx) or ensure ping/pong is working.
+**Behind a proxy, connection drops after 60s**: Proxy is timing out idle connections. Increase the read timeout (`proxy_read_timeout` in nginx). The relay pings a session only once it has been idle for `--session-timeout` (300 s by default).
 
 **CORS errors in browser**: These come from the auth API, not from WebSocket. Set `--cors-origin` on the relay to your frontend's origin.
 

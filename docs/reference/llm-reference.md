@@ -1,6 +1,6 @@
 ---
 title: LLM Reference
-description: Comprehensive CLASP reference for LLM-assisted development
+description: The whole CLASP API on one page, for LLM-assisted development
 order: 11
 ---
 
@@ -13,7 +13,7 @@ The whole CLASP API on one page, for a coding assistant or anyone who wants it d
 CLASP (Creative Low-Latency Application Streaming Protocol) shares live state and events between clients through a central **router**. `clasp-relay` is the router to run. Clients connect over WebSocket; the router stores params, matches subscriptions, checks tokens, and can run rules, keep a journal, and join other relays.
 
 - **Versions**: Rust crates and relay 5.0.0, `@clasp-to/core` 4.4.0, `@clasp-to/sdk` and `@clasp-to/crypto` 5.0.0, Python `clasp-to` 4.3.0. Wire protocol version 1
-- **Ports**: 7330 WebSocket (default on). Off until a flag names a port: auth HTTP (`--auth-port`, 7350 by convention), admin API (`--admin-port`), QUIC, MQTT, OSC, health, metrics, rendezvous (7340 by convention). UDP 7331 is LAN discovery
+- **Ports**: 7330 WebSocket (default on; `wss://` with `--ws-tls`). Off until a flag names a port: auth HTTP (`--auth-port`, 7350 by convention), admin API (`--admin-port`), QUIC, MQTT (over TLS with `--mqtt-tls`), OSC, health, metrics, rendezvous (7340 by convention). UDP 7331 is LAN discovery
 - **Units**: time is microseconds since the Unix epoch on the router's clock. TTL is seconds
 - **Runtimes**: JavaScript in browsers and Node.js 22+ (older Node needs `globalThis.WebSocket` from the `ws` package), Python 3.8+, Rust 1.89+
 
@@ -187,7 +187,7 @@ client.timeline('/lights/brightness', [
 
 // Subscribers get a map and play it; the router does not.
 client.on('/lights/brightness', (value) => {
-  const timeline = timelineFrom(value); // { keyframes, loop, startTime? } or null
+  const timeline = timelineFrom(value); // { keyframes, loop, startTime?, duration? } or null
 });
 ```
 
@@ -339,11 +339,11 @@ Values can be given a time-to-live (TTL) in seconds. Expired values are removed 
 | Mode | JS | Python | Rust | Behavior |
 |------|-----|--------|------|----------|
 | Sliding | `{ ttl: 60 }` | `ttl=60` | `Ttl::Sliding(60)` | Resets on each write |
-| Absolute | `{ ttl: 60, absolute: true }` | `ttl=60, absolute=True` | `Ttl::Absolute(60)` | Counts from first write |
+| Absolute | `{ ttl: 60, absolute: true }` | `ttl=60, absolute=True` | `Ttl::Absolute(60)` | Counts from the last write; reads do not extend it |
 | Never | `{ ttl: 0 }` | `ttl=0` | `Ttl::Never` | No expiry |
-| Relay default | omit `ttl` | omit `ttl` | `set` | The relay's `--param-ttl`, 1 hour unless changed |
+| Relay default | omit `ttl` | omit `ttl` | `set` | The TTL an earlier SET gave the param, else the relay's `--param-ttl` (1 hour unless changed) |
 
-Wire format: SET message flags byte, bit 4 (`has_ttl`). When set, a big-endian u32 follows the payload: seconds in the low 31 bits, and bit 31 set for absolute mode.
+Wire format: SET message flags byte, bit 4 (`has_ttl`). When set, a big-endian u32 follows the value (and the revision, if present): seconds in the low 31 bits, and bit 31 set for absolute mode. On a router a GET or snapshot does not count as an access, so both modes expire a param the same time after its last write.
 
 ## Subscriptions
 
@@ -478,6 +478,7 @@ The default namespaces are `/osc`, `/midi`, `/mqtt`, `/artnet`, `/dmx`, `/sacn`,
 | CPSK | `cpsk_` | None: a random string the relay remembers until it restarts | Register, login, guest |
 | Capability | `cap_` | Ed25519 | Delegatable, offline-verifiable |
 | Entity | `ent_` | Ed25519 | Device/service identity |
+| Signed | `rtk_` | Ed25519 | Issued by the auth endpoints instead of CPSK with `--token-signing-key`; every pod with the key accepts them |
 
 ### CPSK Flow
 
@@ -503,7 +504,7 @@ curl -X POST http://localhost:7350/auth/login -H 'content-type: application/json
 curl -X POST http://localhost:7350/auth/guest -H 'content-type: application/json' -d '{}'
 ```
 
-`{userId}` is the issued `user_id`. Without an app config, `--auth-port` needs `--no-guest --no-register`. `--admin-token FILE` creates a token with `admin:/**` in that file. Write rules, rate limits and what each user may see are in the [App Config Schema](app-config-schema.md). `clasp token create` only makes tokens for your own router built with the crates; a relay does not accept them.
+`{userId}` is the issued `user_id`. Without an app config, `--auth-port` gives every guest and login `read:/**` and `write:/**`, as 4.5 did, with a warning (deprecated): give an app config, or `--no-guest --no-register`. `--admin-token FILE` creates a token with `admin:/**` in that file. Write rules, rate limits and what each user may see are in the [App Config Schema](app-config-schema.md). `clasp token create` only makes tokens for your own router built with the crates; a relay does not accept them.
 
 Connect with token:
 
@@ -631,7 +632,7 @@ session.enable_encryption().await?;
 ```rust
 pub enum SecurityMode {
     Open,           // no auth required
-    Authenticated,  // CPSK token required
+    Authenticated,  // a token required (CPSK, signed, capability or entity, per the validators)
 }
 ```
 
@@ -692,7 +693,7 @@ clasp-relay --journal /data/state.db
 ```
 
 - Snapshots + append-only journal (SQLite)
-- Clients can query history: `REPLAY` queries
+- A `REPLAY` message queries history (no client method sends one yet)
 - `MemoryJournal` for testing, `SqliteJournal` for production
 
 ### Federation
@@ -824,15 +825,20 @@ Events, streams, gestures and timelines are all PUBLISH (0x20); the signal type 
 
 | Code | Meaning |
 |------|---------|
-| 100, 101, 102 | Bad frame, bad message (or a bundle over an hour ahead), unsupported version |
+| 100, 102 | Defined (bad frame, unsupported version) but not sent: the router logs and drops a frame it cannot decode |
+| 101 | A second HELLO, or a bundle scheduled over an hour ahead |
 | 200, 201, 202 | Bad address, no value at the address, bad pattern |
 | 300, 301, 302 | No or unknown token, missing scope, token expired |
-| 400, 401, 402 | Revision conflict, locked by another client, value refused by validation |
+| 400, 401 | Revision conflict (or another store refusal, such as a full store), locked by another client |
+| 402 | Defined, not sent: a write an app config rule refuses gets 403 |
+| 404 | A P2P signal's target session is not connected |
 | 403 | A write rule refused it, or a bundle entry the session may not write |
 | 410 | Replay cursor is older than the event log |
-| 429 | Over the rate, subscription or scheduled bundle limit |
-| 500, 501, 502 | Internal error, shutting down, timeout |
-| 503 | This client is too slow and messages were dropped, or it is being disconnected for that |
+| 429 | Over the rate, subscription, bus subject, signal registry or scheduled bundle limit |
+| 500 | Internal error (no token validator, a failed journal query) |
+| 501 | Not available now: REPLAY without a journal, a `--strict-params` write while NATS does not answer, an unreachable P2P target's pod |
+| 502 | Idle past the session timeout and no answer to a ping; the session is closed |
+| 503 | This client is too slow and messages were dropped, or it is being disconnected for that; at HELLO, a token that cannot be checked right now (retry) |
 
 After 300 or 302 during connect, clients stop reconnecting: get a new token and connect again.
 
@@ -850,18 +856,18 @@ See [Wire Protocol](protocol-spec.md) for the full message layouts.
 
 | Crate | Layer | Purpose | Key Exports | Features |
 |-------|-------|---------|-------------|----------|
-| `clasp-core` | Foundation | Types, codec, addressing | `Message`, `Value`, `SignalType`, `Address`, `ParamState`, `ConflictStrategy` | -- |
-| `clasp-transport` | Networking | Network transports | `WebSocketTransport`, `QuicTransport`, `UdpTransport`, `SerialTransport`, `BleTransport` | `websocket`, `tcp`, `udp`, `quic` (default), `websocket-tls`, `serial`, `ble`, `webrtc`, `full` |
+| `clasp-core` | Foundation | Types, codec, addressing | `Message`, `Value`, `SignalType`, `Address`, `ParamState`, `ConflictStrategy` | None |
+| `clasp-transport` | Networking | Network transports | `WebSocketTransport`, `QuicTransport`, `UdpTransport`, `SerialTransport`, `BleTransport` | `websocket`, `tcp`, `udp`, `quic` (these four by default), `websocket-tls`, `serial`, `ble`, `webrtc`, `metrics`, `full` |
 | `clasp-client` | Application | Async client | `Clasp`, `ClaspBuilder` | `p2p` |
 | `clasp-router` | Application | Router impl | `Router`, `RouterConfig`, `RouterState` | `websocket` (default), `websocket-tls`, `quic`, `tcp`, `mqtt-server`, `mqtts`, `osc-server`, `journal`, `rules`, `federation`, `metrics`, `nats`, `defra-state`, `full` (transports and protocol servers) |
 | `clasp-bridge` | Networking | Protocol bridges | `Bridge`, `BridgeConfig`, `AddressMapping` | `osc`, `midi`, `artnet`, `dmx`, `mqtt`, `http`, `websocket` (default), `sacn`, `socketio`, `lens` |
 | `clasp-discovery` | Networking | Service discovery | `DiscoveryConfig`, `DiscoveryEvent` | `mdns`, `broadcast` (default), `rendezvous` |
-| `clasp-embedded` | Standalone | no_std MCU client | `Client`, `Value`, `MiniRouter` | -- |
-| `clasp-caps` | Extension | Ed25519 capability tokens | `CapabilityToken`, `CapabilityValidator` | -- |
+| `clasp-embedded` | Standalone | no_std MCU client | `Client`, `Value`, `MiniRouter` | `client` (default), `server`, `alloc` |
+| `clasp-caps` | Extension | Ed25519 capability tokens | `CapabilityToken`, `CapabilityValidator` | None |
 | `clasp-registry` | Extension | Entity registry | `Entity`, `EntityStore`, `EntityValidator` | `sqlite` |
-| `clasp-rules` | Extension | Rules engine | `Rule`, `RulesEngine`, `Trigger`, `RuleAction` | -- |
+| `clasp-rules` | Extension | Rules engine | `Rule`, `RulesEngine`, `Trigger`, `RuleAction` | None |
 | `clasp-journal` | Extension | State persistence | `Journal`, `SqliteJournal`, `MemoryJournal` | `sqlite`, `integrity` |
-| `clasp-federation` | Extension | Multi-router federation | `FederationManager`, `FederationConfig`, `FederationLink` | -- |
+| `clasp-federation` | Extension | Multi-router federation | `FederationManager`, `FederationConfig`, `FederationLink` | None |
 | `clasp-crypto` | Extension | E2E encryption | `E2ESession`, `CryptoClient`, `MemoryKeyStore`, `FileSystemKeyStore` | `client`, `fs-store` |
 | `clasp-wasm` | Standalone | WebAssembly bindings (not on npm) | WASM client | `p2p` |
 | `clasp-identity`, `clasp-lens`, `clasp-bus`, `clasp-presence` | Extension | Identities, WASM transforms, cluster bus over NATS, cluster presence in Redis | | |
@@ -884,7 +890,7 @@ clasp-crypto = { version = "5.0", features = ["client"] }
 
 ### Late-Joiner Sync
 
-Clients receive a SNAPSHOT on connect with the current param values their token may read, and each SUBSCRIBE gets one for its pattern. No extra code needed: a `subscribe` callback is called once with the current value of each matching param, then on every change. After a reconnect it is called only for values that changed meanwhile.
+Clients receive a SNAPSHOT on connect with the current param values their token may read (empty on a cluster relay unless `--welcome-snapshot full`), and each SUBSCRIBE gets one for its pattern. No extra code needed: a `subscribe` callback is called once with the current value of each matching param, then on every change. After a reconnect it is called once more with the current value of each.
 
 ```javascript
 // Late joiner automatically gets current brightness

@@ -55,13 +55,13 @@ Bit 2-0:  Encoding version (0=MessagePack legacy, 1+=binary)
 | `0x10` | Subscribe | C -> S | Confirm | Subscribe to address pattern |
 | `0x11` | Unsubscribe | C -> S | Confirm | Cancel subscription |
 | `0x20` | Publish | C -> S, S -> C | varies | Event, stream, gesture, or timeline data |
-| `0x21` | Set | C -> S | Confirm | Set parameter value (stateful) |
+| `0x21` | Set | C -> S, S -> C | Confirm | Set parameter value (stateful) |
 | `0x22` | Get | C -> S | Fire | Request current value |
 | `0x23` | Snapshot | S -> C | Fire | Bulk state delivery |
 | `0x24` | Replay | C -> S | Confirm | Request journal replay |
 | `0x25` | Logged | S -> C | Fire | Event with its log sequence, for a resumable subscription ([Event Replay](#event-replay)) |
-| `0x30` | Bundle | C -> S | Commit | Atomic message group |
-| `0x40` | Sync | S -> C | Fire | Clock synchronization |
+| `0x30` | Bundle | C -> S | Commit | SETs and PUBLISHes checked together |
+| `0x40` | Sync | C -> S, S -> C | Fire | Clock synchronization |
 | `0x41` | Ping | bidirectional | Fire | Keepalive request |
 | `0x42` | Pong | bidirectional | Fire | Keepalive response |
 | `0x50` | Ack | S -> C | Fire | Acknowledgment |
@@ -98,7 +98,7 @@ The QoS bits label a message. While a client is connected, its messages arrive i
 |-------|------|----------|
 | Fire | `0` | Streams and gestures. Never acknowledged. |
 | Confirm | `1` | SET, SUBSCRIBE and events. The router acknowledges a SET with an ACK, unless the client's Hello carried `noack`; it does not acknowledge a SUBSCRIBE (see [Connection Handshake](#connection-handshake)). |
-| Commit | `2` | Bundles and timelines. A bundle is applied as a whole, and acknowledged like a SET. |
+| Commit | `2` | Bundles and timelines. Every entry of a bundle is checked before any applies, and the bundle is acknowledged like a SET. |
 
 Default QoS by signal type:
 
@@ -144,7 +144,7 @@ Client                          Server
 3. Client sends **Subscribe** messages for address patterns of interest.
 4. For each subscription, the server sends a **Snapshot** containing the current state of the parameters it matches, if there are any.
 
-A **Get** is answered with a **Snapshot** holding the one value. An address with no value (or one the client may not see) gets no reply, so the client's GET times out, unless the client's Hello carried `notfound`: then the server sends **Error** 201 with the address, and the client fails that GET at once. The 5.0 Rust, JavaScript and Python clients set `notfound`; older clients and routers never see the bit or the reply.
+A **Get** is answered with a **Snapshot** holding the one value. An address with no value (or one the app config hides from the client) gets no reply, so the client's GET times out, unless the client's Hello carried `notfound`: then the server sends **Error** 201 with the address, and the client fails that GET at once. The 5.0 Rust, JavaScript and Python clients set `notfound`; older clients and routers never see the bit or the reply.
 
 The server also sends a Snapshot after Welcome and after each Subscribe, and either can arrive while a GET waits, holding a value older than one the client wrote just before asking. So a 5.0 server lists `getid` in Welcome, and a client that sees it gives each GET a correlation id (see [Get](#get-0x22)). The server returns that id on the GET's Snapshot and on an Error 201 or 301 in reply to it, and the client ends the GET only with the reply that carries its id. The id comes from the same counter as the client's subscription ids, so an Error's correlation id names one request. Without `getid` (a 4.5 server) a client sends no id and takes the next Snapshot entry for the address, as 4.5 clients do.
 
@@ -202,10 +202,10 @@ Feature flags: `param(0x80)`, `event(0x40)`, `stream(0x20)`, `gesture(0x10)`, `t
 
 | Bits | Field | Description |
 |------|-------|-------------|
-| 31 | mode | `0` = sliding (resets on every read or write), `1` = absolute (fixed expiry from write time) |
+| 31 | mode | `0` = sliding, `1` = absolute |
 | 30-0 | seconds | TTL duration in seconds (max ~68 years) |
 
-A value of `0` means "never expires": the param is exempt from TTL eviction. When the `has_ttl` flag is clear (bit 4 = 0), the field is omitted and the router applies its configured default TTL (`--param-ttl`).
+The router counts both modes from the param's last write; a GET or a snapshot does not extend either. A value of `0` means "never expires": the param is exempt from TTL eviction. When the `has_ttl` flag is clear (bit 4 = 0), the field is omitted and the param keeps the TTL an earlier SET gave it, or else the router's default (`--param-ttl`).
 
 ### Publish (0x20)
 
@@ -258,7 +258,7 @@ Times may be sent as floats with no fraction (the JavaScript client sends every 
 - `max_rate` (updates per second): an update that comes sooner than `1/max_rate` after the last one sent for its address is held, a newer one replaces it, and the held one is sent when the interval ends. The subscriber always ends on the latest value. 0 means no limit.
 - `epsilon`: a numeric value closer than `epsilon` to the last value sent for its address is not sent, and drops any held update. Values that are not numbers are always sent. 0 or less means no limit.
 
-When several of a session's subscriptions match an address, the loosest limit applies, and a subscription without one lifts both. Routers before 5.0 ignore both options.
+When several of a session's subscriptions match an address, the loosest limit applies, and a subscription without one lifts both. Routers before 5.0 ignore both options. `history` and `window` are carried on the wire, but a router does not use them.
 
 ### Bundle (0x30)
 
@@ -360,7 +360,7 @@ Maximum string length: 65535 bytes.
 
 ### Address Limits
 
-An address or pattern in a message sent to a router starts with `/` (see [Addresses without the leading slash](#addresses-without-the-leading-slash)) and has no empty segment except a trailing one (`/a//b` is refused, `/a/` is not), and may be at most 1024 bytes long, have at most 64 segments and, for a pattern, contain `**` at most 8 times (counting `**` inside a segment). The router refuses a message over a limit with ERROR 200 and keeps the connection; inside a BUNDLE, one address over a limit refuses the whole bundle. MQTT topics and OSC addresses are held to the same limits after the namespace is added; a namespace configured without its leading `/` (`osc`) gets one. Messages a router sends are not checked, so a client still receives a SNAPSHOT holding an address stored before the limits existed.
+An address or pattern in a message sent to a router starts with `/` (see [Addresses without the leading slash](#addresses-without-the-leading-slash)) and should have no empty segment except a trailing one. A router takes `/a//b` as 4.5 did, but it is deprecated: a cluster cannot carry it between pods, so it reaches only clients of the pod it was written to. An address may be at most 1024 bytes long, have at most 64 segments and, for a pattern, contain `**` at most 8 times (counting `**` inside a segment). The router refuses a message over a limit with ERROR 200 and keeps the connection; inside a BUNDLE, one address over a limit refuses the whole bundle. MQTT topics and OSC addresses are held to the same limits after the namespace is added; a namespace configured without its leading `/` (`osc`) gets one. Messages a router sends are not checked, so a client still receives a SNAPSHOT holding an address stored before the limits existed.
 
 ### Addresses without the leading slash
 
@@ -374,15 +374,17 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 
 | Code | Name | Description |
 |------|------|-------------|
-| 100 | `InvalidFrame` | Frame header is malformed (bad magic byte, truncated header, payload exceeds max size) |
-| 101 | `InvalidMessage` | Message payload cannot be decoded (unknown type code, corrupt encoding), or a BUNDLE is scheduled more than an hour ahead of the router's clock |
-| 102 | `UnsupportedVersion` | Client requested a protocol version the server does not support |
+| 100 | `InvalidFrame` | Defined for a malformed frame header. The router does not send it. |
+| 101 | `InvalidMessage` | A second HELLO on a connection, or a BUNDLE scheduled more than an hour ahead of the router's clock |
+| 102 | `UnsupportedVersion` | Defined for a protocol version the server does not support. The router does not send it. |
+
+A frame the router cannot decode (bad magic byte, unknown type code, corrupt encoding) gets no ERROR: the router logs it and drops it. Before HELLO, it closes the connection.
 
 ### Address Errors (200-299)
 
 | Code | Name | Description |
 |------|------|-------------|
-| 200 | `InvalidAddress` | Address string does not conform to CLASP path rules (empty, or an empty segment), or exceeds the [address limits](#address-limits) |
+| 200 | `InvalidAddress` | Address string does not conform to CLASP path rules (empty), or exceeds the [address limits](#address-limits) |
 | 201 | `AddressNotFound` | Reply to a GET of an address with no value, sent only to a client whose Hello carried `notfound`. The error's address is the GET's. |
 | 202 | `PatternError` | Subscription pattern contains invalid wildcard syntax |
 
@@ -390,8 +392,8 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 
 | Code | Name | Description |
 |------|------|-------------|
-| 300 | `Unauthorized` | No token provided and the router requires authentication |
-| 301 | `Forbidden` | Token is valid but lacks the required scope for the requested action |
+| 300 | `Unauthorized` | The router requires a token and got none, or one it does not accept (unknown, revoked or malformed) |
+| 301 | `Forbidden` | Token is valid but lacks the required scope for the requested action, or its scopes changed since the session began (the session is closed) |
 | 302 | `TokenExpired` | Token signature is valid but the token has passed its expiration time |
 | 403 | (none) | A write rule (app config) refused the write, or, for a federation peer, the address is outside the namespaces it declared. A BUNDLE with any entry the session may not write (scope, rule or namespace) is refused whole with 403, before any entry is applied. |
 
@@ -399,31 +401,32 @@ The server sends ERROR messages (type `0x51`) with a numeric error code, a human
 
 | Code | Name | Description |
 |------|------|-------------|
-| 400 | `RevisionConflict` | SET included an expected revision that does not match the current revision on the server |
+| 400 | `RevisionConflict` | SET included an expected revision that does not match the current revision on the server. Also sent when the store refuses a SET for another reason (the store is full, a conflict strategy refused it); read the message. |
 | 401 | `LockHeld` | SET attempted to write to a locked address and the lock is held by a different session |
-| 402 | `InvalidValue` | Value does not pass the app config validation rules for this address |
+| 402 | `InvalidValue` | Defined for a value that fails validation. The router does not send it: a write an app config rule refuses gets 403. |
+| 404 | (none) | A P2P signal's target session is not connected to this router (in a cluster, to any pod). |
 | 410 | (none) | A resumable SUBSCRIBE asked for events after a cursor older than the event log still holds. The replay follows. |
-| 429 | (none) | Too many: messages over the rate limit, subscriptions over the limit, or scheduled bundles over what a session may have waiting (256, about 1 MiB). |
+| 429 | (none) | Too many: messages over the rate limit, subscriptions over the limit, a new pattern past a cluster pod's `--max-bus-subjects`, an ANNOUNCE past the signal registry's limit, or scheduled bundles over what a session may have waiting (256, about 1 MiB). |
 
 ### Server Errors (500-599)
 
 | Code | Name | Description |
 |------|------|-------------|
-| 500 | `InternalError` | Unexpected server error (bug or resource exhaustion) |
-| 501 | `ServiceUnavailable` | Server is shutting down or temporarily unable to process requests |
-| 502 | `Timeout` | Server-side operation timed out (e.g., federation sync, lock acquisition) |
-| 503 | (none) | Sent in several cases; read the message. A notice that messages to this client are being dropped because its outbound queue is full ("Buffer overflow", the connection stays open). The reason sent before the router disconnects a client that keeps falling behind on Events ("too many events dropped"). With an event log: the router closes the connection of a resumable subscriber that fell behind or whose replay could not be read ("Reconnect to resume"), and a publisher in a cluster gets it when a logged event could not be stored. |
+| 500 | `InternalError` | Unexpected server error: a router with tokens but no validator, or a journal query that failed |
+| 501 | `ServiceUnavailable` | The router cannot do this now: a REPLAY on a router without a journal, a `--strict-params` write while NATS does not answer, a P2P signal whose target's pod cannot be reached, or the close of a session another pod now holds |
+| 502 | `Timeout` | The session was idle for the session timeout and did not answer a ping; the router closes it |
+| 503 | (none) | Sent in several cases; read the message. At HELLO, a token the router cannot check right now (the client should retry). A notice that messages to this client are being dropped because its outbound queue is full ("Buffer overflow", the connection stays open). The reason sent before the router disconnects a client that keeps falling behind on Events ("too many events dropped"). With an event log: the router closes the connection of a resumable subscriber that fell behind or whose replay could not be read ("Reconnect to resume"), and a publisher in a cluster gets it when a logged event could not be stored. |
 
 ### Handling Errors
 
-Clients receive errors as ERROR messages on the WebSocket. In the JavaScript SDK:
+Clients receive errors as ERROR messages on the connection. The JavaScript client logs an ERROR from the router and keeps it for `getLastError()`; `onError` gets connection failures, a refused token and exceptions thrown in subscription callbacks. The Python client passes each router ERROR to `on_error` as a `RouterError`.
 
 ```javascript
 client.onError((err) => {
   console.error('CLASP error:', err);
 });
 
-// Or check the last error after an operation
+// Check the last ERROR the router sent
 const lastErr = client.getLastError();
 if (lastErr) {
   console.log(`Code ${lastErr.code}: ${lastErr.message}`);

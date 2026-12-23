@@ -89,7 +89,7 @@ The router checks a scheduled bundle when it arrives, so one it would refuse is 
 
 Bundles are labelled **Commit** (QoS 2), which does not make the router send one again if a client misses it (see [Limits](../concepts/limits.md#delivery)). A bundle travels in one frame, so it arrives whole or not at all, and:
 
-- Its entries are applied in order.
+- Its SETs are applied in order, then its PUBLISHes in order.
 - Either every entry passes the router's checks (scopes, write rules, namespaces) or none is applied.
 - A SET the store refuses as it is applied (a lock, a revision mismatch) fails alone; see [Atomic Bundles](#atomic-bundles).
 
@@ -100,7 +100,7 @@ On the wire, a bundle is a single `BUNDLE` message (type code `0x30`) containing
 | Field | Type | Description |
 |-------|------|-------------|
 | `timestamp` | u64 or null | Scheduled execution time in microseconds (null for immediate) |
-| `messages` | array | Array of `Message` objects (SET, PUBLISH, etc.) |
+| `messages` | array | SET and PUBLISH messages; the router ignores any other type |
 
 The entire bundle is encoded in a single frame, ensuring atomic delivery at the transport level.
 

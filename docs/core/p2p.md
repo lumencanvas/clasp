@@ -12,6 +12,7 @@ CLASP clients can open WebRTC DataChannels to each other. The router carries the
 |--------|-------------|
 | Rust, `clasp-client` with the `p2p` feature | Built in: peers announce themselves, `connect_to_peer`, `send_p2p`, events, routing modes |
 | Rust, `clasp-transport` with the `webrtc` feature | `WebRtcTransport`, the DataChannel layer, for programs that do their own signaling. See [WebRTC transport](../transports/webrtc.md) |
+| Browser, `clasp-wasm` with the `p2p` feature | `WasmP2PManager` and `WasmP2PConnection`: announcements and WebRTC setup through the router, `send_reliable` and `send_unreliable` on the link |
 | Browser (`@clasp-to/core`) | No P2P API. Use the browser's `RTCPeerConnection` and carry its signaling over CLASP, as the [video example](#video-streaming) does |
 | Python | None |
 
@@ -91,23 +92,23 @@ async fn main() -> anyhow::Result<()> {
 | `RoutingMode::P2POnly` | Direct only; an error when there is no link |
 | `RoutingMode::ServerOnly` | Always through the router |
 
-Through the router, the data travels as a signal to the peer's session (`{type: "data", from, data}`), so it reaches that peer alone, in order, and arrives as a `P2PEvent::Data` with `reliable: true`. `send_p2p` returns `SendResult::Relay` once the router has it queued. The browser (WASM) client ignores data signals.
+Through the router, the data travels as a signal to the peer's session (`{type: "data", from, data}`), so it reaches that peer alone, in order, and arrives as a `P2PEvent::Data` with `reliable: true`. `send_p2p` returns `SendResult::Relay` once the router has it queued. The `clasp-wasm` P2P manager ignores data signals.
 
 ### P2PConfig
 
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `ice_servers` | Two Google STUN servers | STUN or TURN URLs |
-| `turn_servers` | none | `TurnServer { url, username, credential }` for networks STUN cannot cross |
+| `turn_servers` | none | `TurnServer { url, username, credential }`. Not passed to WebRTC in 5.0, so it has no effect |
 | `connection_timeout_secs` | 30 | How long a connection attempt may take |
-| `max_retries` | 3 | Attempts before `ConnectionFailed` |
-| `auto_fallback` | `true` | When a direct send fails, send through the router instead of returning the error, and use the router for that peer for a while |
+| `max_retries` | 3 | Not used in 5.0: a timed out attempt raises `ConnectionFailed` and is not retried |
+| `auto_fallback` | `true` | When a direct send fails, send through the router instead of returning the error, and use the router for that peer for the next 60 seconds |
 
-For production, run your own TURN server (for example coturn) so peers behind symmetric NATs can still connect.
+Peers behind symmetric NATs need a TURN server (for example coturn). The Rust client has no way yet to give WebRTC TURN credentials; in the browser, pass them to `RTCPeerConnection`.
 
 ## Video Streaming
 
-P2P is the primary transport for video in CLASP. There are two approaches depending on your topology.
+There are two approaches to video, depending on your topology.
 
 ### P2P Video (Direct WebRTC)
 

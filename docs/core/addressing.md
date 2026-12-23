@@ -24,7 +24,7 @@ Rules:
 
 - Addresses start with `/`. A router still takes one sent without it (`a/b`, as 4.x apps sent) and treats it as `/a/b`, but that is deprecated.
 - Segments are separated by `/`.
-- Empty segments between slashes are not allowed (e.g., `/lights//brightness` is invalid).
+- Avoid empty segments between slashes (`/lights//brightness`). A router takes them, as 4.5 did, but they are deprecated: a cluster keeps such an address on one pod.
 - Segments can contain any characters except `/`.
 
 The first segment is the **namespace**. The last segment is the **property**. These are accessible programmatically via `address.namespace()` and `address.property()` in the Rust API.
@@ -121,10 +121,10 @@ There are no enforced namespacing rules, but the following conventions help avoi
 **Application data** uses any namespace that does not collide with bridge prefixes. Common patterns:
 
 ```
-/app/entity/property          -- generic application
-/chat/room/lobby/messages     -- chat application
-/lumen/scene/0/layer/3/opacity -- media server
-/game/player/1/position       -- game state
+/app/entity/property            # generic application
+/chat/room/lobby/messages       # chat application
+/lumen/scene/0/layer/3/opacity  # media server
+/game/player/1/position         # game state
 ```
 
 ## Addresses in Auth
