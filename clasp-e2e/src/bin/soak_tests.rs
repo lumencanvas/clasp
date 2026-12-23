@@ -5,10 +5,10 @@
 //! - Connection stability
 //! - Performance consistency
 //!
-//! Run with: cargo run -p clasp-test-suite --bin soak-tests -- [duration_minutes]
+//! Run with: cargo run -p clasp-e2e --bin soak-tests -- [duration_minutes]
 //!
 //! Default duration: 5 minutes
-//! Example: cargo run -p clasp-test-suite --bin soak-tests -- 60  # 1 hour
+//! Example: cargo run -p clasp-e2e --bin soak-tests -- 60  # 1 hour
 
 use clasp_client::Clasp;
 use clasp_core::SecurityMode;

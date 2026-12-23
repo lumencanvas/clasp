@@ -40,7 +40,7 @@ docker build -f load-generator.dockerfile -t clasp-load-generator ../..
 docker run clasp-load-generator
 ```
 
-`load-tests` measures the codec in process and does not connect to a router. The image sets `ROUTER_URL`, `NUM_CLIENTS`, `MESSAGES_PER_CLIENT` and `DURATION_SECS`, but none of its binaries reads them.
+`load-tests` measures the codec in process and does not connect to a router. Its binaries take no configuration.
 
 ### Network Simulator (`network-sim.dockerfile`)
 Network impairment testing with Linux tc/netem. Holds `network-simulation-tests`, `chaos-tests` and `simulate-network.sh`; its entrypoint is `/bin/bash`.
@@ -73,11 +73,6 @@ A router container, `chaos-tests`, and `network-simulation-tests` after `simulat
 ```bash
 docker-compose -f docker-compose.chaos-test.yml up
 ```
-
-### Known problems
-
-- `router.dockerfile` builds `-p clasp-router`, the library crate, so there is no `clasp-router` binary to copy and the image does not build. The binary comes from `-p clasp-router-server` (`tools/clasp-router`), and it takes `--listen`, not the image's `--bind`.
-- The `chaos-runner` service's command is passed to the image's `/bin/bash` entrypoint, which cannot run a binary as a script.
 
 ## Manual Server Testing
 

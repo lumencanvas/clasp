@@ -5,7 +5,7 @@
 //!
 //! Run with:
 //!   cd test-suite/docker && docker-compose up -d
-//!   cargo run -p clasp-test-suite --bin broker-tests
+//!   cargo run -p clasp-e2e --bin broker-tests
 //!
 //! Environment variables:
 //! - CLASP_MQTT_HOST=localhost:1883     MQTT broker address
@@ -486,7 +486,7 @@ fn main() {
     if !check_mqtt_available() {
         println!("To enable broker tests:");
         println!("  cd test-suite/docker && docker-compose up -d");
-        println!("  cargo run -p clasp-test-suite --bin broker-tests");
+        println!("  cargo run -p clasp-e2e --bin broker-tests");
         println!();
     }
 

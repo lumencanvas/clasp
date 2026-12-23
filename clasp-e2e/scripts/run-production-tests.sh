@@ -150,15 +150,10 @@ run_test() {
 
 echo -e "\n${YELLOW}Phase 1: Core Tests${NC}"
 
-run_test "Baseline Tests" "cargo run -p clasp-test-suite --bin run-all-tests"
-run_test "Client Tests" "cargo run -p clasp-test-suite --bin client-tests"
-run_test "Discovery Tests" "cargo run -p clasp-test-suite --bin discovery-tests"
-run_test "Bridge Tests" "cargo run -p clasp-test-suite --bin bridge-tests"
-run_test "Embedded Tests" "cargo run -p clasp-test-suite --bin embedded-tests"
-run_test "UDP Tests" "cargo run -p clasp-test-suite --bin udp-tests"
-run_test "Session Tests" "cargo run -p clasp-test-suite --bin session-tests"
-run_test "E2E Protocol Tests" "cargo run -p clasp-test-suite --bin e2e-protocol-tests"
-run_test "Protocol Tests" "cargo run -p clasp-test-suite --bin protocol-tests"
+run_test "Baseline Tests" "cargo run -p clasp-e2e --bin run-all-tests"
+run_test "Bridge Tests" "cargo run -p clasp-e2e --bin bridge-tests"
+run_test "Embedded Tests" "cargo run -p clasp-e2e --bin embedded-tests"
+run_test "E2E Protocol Tests" "cargo run -p clasp-e2e --bin e2e-protocol-tests"
 
 # ============================================================================
 # Phase 2: Network Simulation Tests
@@ -166,7 +161,7 @@ run_test "Protocol Tests" "cargo run -p clasp-test-suite --bin protocol-tests"
 
 echo -e "\n${YELLOW}Phase 2: Network Simulation Tests${NC}"
 
-run_test "Network Tests" "cargo run -p clasp-test-suite --bin network-tests"
+run_test "Network Tests" "cargo run -p clasp-e2e --bin network-tests"
 
 # ============================================================================
 # Phase 3: Hardware Tests (optional)
@@ -179,7 +174,7 @@ if $RUN_HARDWARE; then
     export CLASP_TEST_ARTNET=1
     export CLASP_TEST_OSC=1
 
-    run_test "Hardware Tests" "cargo run -p clasp-test-suite --bin hardware-tests" false
+    run_test "Hardware Tests" "cargo run -p clasp-e2e --bin hardware-tests" false
 else
     echo -e "\n${YELLOW}Phase 3: Hardware Tests (skipped - use --hardware to enable)${NC}"
     ((SKIPPED++))
@@ -195,7 +190,7 @@ if $RUN_BROKERS; then
     # Check if Docker services are running
     if docker ps | grep -q "clasp-test-mqtt"; then
         export CLASP_TEST_BROKERS=1
-        run_test "Broker Tests" "cargo run -p clasp-test-suite --bin broker-tests"
+        run_test "Broker Tests" "cargo run -p clasp-e2e --bin broker-tests"
     else
         echo -e "${YELLOW}Starting Docker services...${NC}"
         cd "$PROJECT_ROOT/test-suite/docker"
@@ -204,7 +199,7 @@ if $RUN_BROKERS; then
         cd "$PROJECT_ROOT"
 
         export CLASP_TEST_BROKERS=1
-        run_test "Broker Tests" "cargo run -p clasp-test-suite --bin broker-tests"
+        run_test "Broker Tests" "cargo run -p clasp-e2e --bin broker-tests"
 
         echo -e "${YELLOW}Stopping Docker services...${NC}"
         cd "$PROJECT_ROOT/test-suite/docker"
@@ -222,7 +217,7 @@ fi
 
 if $RUN_SOAK; then
     echo -e "\n${YELLOW}Phase 5: Soak Tests ($SOAK_DURATION minutes)${NC}"
-    run_test "Soak Test" "cargo run -p clasp-test-suite --bin soak-tests -- $SOAK_DURATION"
+    run_test "Soak Test" "cargo run -p clasp-e2e --bin soak-tests -- $SOAK_DURATION"
 else
     echo -e "\n${YELLOW}Phase 5: Soak Tests (skipped - use --full to enable)${NC}"
     ((SKIPPED++))

@@ -37,7 +37,8 @@ services:
         condition: service_healthy
     environment:
       - ROUTER_URL=ws://clasp-router:7330
-    command: ["/usr/local/bin/chaos-tests"]
+    # The image's entrypoint is /bin/bash, so the command is its arguments.
+    command: ["-c", "/usr/local/bin/chaos-tests"]
     networks:
       - clasp-chaos
 
@@ -54,7 +55,6 @@ services:
     environment:
       - ROUTER_URL=ws://clasp-router:7330
     command:
-      - /bin/bash
       - -c
       - |
         /usr/local/bin/simulate-network.sh 50 10 1 && \
