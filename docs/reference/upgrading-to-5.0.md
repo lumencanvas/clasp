@@ -6,12 +6,13 @@ order: 12
 
 # Upgrading to 5.0
 
-What changes for an app, device or deployment that already uses CLASP 4.x, and what you have to do about it. The full list of changes is in [CHANGELOG.md](https://github.com/lumencanvas/clasp/blob/main/CHANGELOG.md). Each item says whether you **must change something**, **should check something**, or **need do nothing**.
+What changes for an app, device or deployment that already uses CLASP 4.x or 3.x, and what you have to do about it. The full list of changes is in [CHANGELOG.md](https://github.com/lumencanvas/clasp/blob/main/CHANGELOG.md). Each item says whether you **must change something**, **should check something**, or **need do nothing**.
 
 ## Who has to do what
 
 | You run | Upgrade effort |
 |---|---|
+| An app on a relay someone else runs, such as the public `relay.clasp.to` | Usually none: 3.x and 4.x clients keep working when the relay moves to 5.0 (checked with `@clasp-to/core` 3.3.2, 4.0.3, 4.3.1 and 4.3.2, `clasp-to` 4.2.0 and `clasp-client` 4.5.0, see [`tools/compat`](https://github.com/lumencanvas/clasp/tree/main/tools/compat)). What a 5.0 router does differently for an unchanged client: [addresses](#addresses-and-patterns), [`**` matching](#a-trailing--no-longer-matches-the-parent), [rate limit](#rate-limit), [scheduled bundles](#scheduled-bundles-are-scheduled), [`maxRate`](#maxrate-and-epsilon-now-work). |
 | A browser or Node app on `@clasp-to/core` with plain SET, GET, EMIT, SUBSCRIBE | Usually none. Check [addresses](#addresses-and-patterns), [`**` matching](#a-trailing--no-longer-matches-the-parent) and [callbacks on reconnect](#a-callback-gets-each-value-once-per-connection). |
 | An app that uses E2E encryption (`@clasp-to/crypto`, `clasp-crypto`) | **Must upgrade every peer at the same time.** See [E2E wire v2](#e2e-encryption-wire-v2). |
 | An app with logins on `clasp-relay` (`--auth-port`) | **Must check** the relay flags and token scopes. See [Relay](#relay-operators). |
@@ -25,7 +26,7 @@ What changes for an app, device or deployment that already uses CLASP 4.x, and w
 
 ## Upgrade a relay, step by step
 
-For whoever runs `clasp-relay`. Do the steps in this order. Expect a few minutes of downtime; clients reconnect by themselves, and users with a login or guest token log in again.
+For whoever runs `clasp-relay`. Do the steps in this order. Expect a few minutes of downtime; clients reconnect by themselves, and users with a login or guest token log in again. Accounts (`--auth-db`) and params (`--persist`) carry over: `tools/compat/relay-upgrade.sh` starts 4.5 and then 5.0 on the same files and checks both.
 
 The commands use the Marketplace layout: compose folder `/opt/clasp`, data folder `/var/lib/clasp`. For `deploy/droplet` they are `/opt/clasp/deploy/droplet` and `/mnt/clasp_data/relay`.
 
@@ -161,6 +162,15 @@ Things a 5.0 router now refuses or answers differently are listed below; most on
 | Arduino library | 1.0.0 | 1.2.0 | See [Arduino and embedded](#arduino-and-embedded) |
 
 Minimum Rust version is now **1.89** (SQLite and NATS dependencies need it).
+
+## Coming from 3.x
+
+Upgrade as from 4.x: what changed from 3.x to 4.5 only added to the client APIs and the relay's flags.
+
+- `@clasp-to/core` 3.x: 4.4.0 keeps every export and method of 3.3.2 and adds to them. Read [Clients](#clients).
+- Python `clasp-to` 3.x: 4.3.0 keeps every method and adds keyword options (`set(..., ttl=, absolute=)`). Read [Clients](#clients).
+- A 3.x relay: every flag of the 3.4 relay, the `--port` alias included, exists in 5.0. Follow [Upgrade a relay, step by step](#upgrade-a-relay-step-by-step).
+- Rust crates 3.x: move to 5.0. [Rust API](#rust-api) lists what changed since 4.5; the changes from 3.x to 4.5 are in the [release notes](https://github.com/lumencanvas/clasp/releases).
 
 ## Clients
 
@@ -360,7 +370,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags starts; 
 - `@clasp-to/core` 4.4.0: **need do nothing.** `set()` takes `lock`, `unlock` and `revision`. The package no longer has a `browser` export, which loaded as an empty module from esm.sh; the script-tag file is still at `dist/index.global.js`.
 - `@clasp-to/crypto` 5.0.0: **must upgrade all peers together.** See [E2E](#e2e-encryption-wire-v2).
 - `@clasp-to/core` 4.4.0: **should check** if you build PUBLISH messages by hand: `PublishMessage`'s `keyframes` and `loop` were never sent and are deprecated. A timeline is the `value`; see [Timelines](#timelines-carry-their-keyframes). `timeline()` takes a `duration` option, and keyframes take `easing: 'cubic-bezier'` with `bezier`. It also takes the whole timeline as one object, `timeline(address, { keyframes, loop, startTime, duration })`; 4.3 accepted that call shape without sending the keyframes, and 4.4.0 sends them. `disconnect()` is new, the same as `close()`.
-- `@clasp-to/sdk` 5.0.0: **should check** `RelayBuilder`. `journal()` takes only a path. The log level goes in `RUST_LOG` (use `toEnvVars()`; `toCommand()` and compose output set it for you). New `noGuest()`, `noRegister()`, `healthHost()`, `mqtt(port, { allowPlaintext })`, `osc(port, { allowUnauthenticated })`. `discover()` now works against the relay's rendezvous server and takes `tag` and `token`.
+- `@clasp-to/sdk` 5.0.0: **should check** `RelayBuilder`. `journal()` takes only a path. The log level goes in `RUST_LOG` (use `toEnvVars()`; `toCommand()` and compose output set it for you). New `noGuest()`, `noRegister()`, `healthHost()`, `mqtt(port, { allowPlaintext, tls })`, `osc(port, { allowUnauthenticated })`. `discover()` now works against the relay's rendezvous server and takes `tag` and `token`.
 - `@clasp-to/crypto` and `@clasp-to/sdk` 5.0.0: **must check** if you relied on encryption. `CryptoClient.set()` and `emit()` sent plaintext when no session covered the address, or when its group key had not arrived. They now reject. `allowPlaintext: true` allows plaintext outside a session; a session without a key always rejects. In the SDK, `encrypted: true` sends only inside a room made with `room()`, and streams, gestures, timelines and bundles throw there because they are never encrypted. **Treat data sent with `encrypted: true` on 4.x as possibly sent in the clear.**
 - `@clasp-to/sdk` 5.0.0: **must change** if you use devices. `register()` takes `{ username, password, userId?, guestSecret? }` and `guest()` takes no `scopes`, because the relay decides them. Removed, because no relay ever answered them: `Device.createChild`, `provision`, `provisionBatch`, `children`, `revoke`, and the types `CredentialBundle`, `ProvisionOptions`, `Credentials`, `ChildDeviceOptions`. New: `Device.logout()` and `Device.guestSecret`.
 - `@clasp-to/sdk` 5.0.0: **must change** if you use `RegistryClient`. `create()` takes `{ name, publicKey, type?, ... }`, an `Entity` has `entity_type` and `status`, and `updateStatus()` and `delete()` return nothing.
@@ -469,7 +479,14 @@ Performance, limits and robustness fixes that do not change how a correct app be
 
 ## Deprecations
 
-5.0 removes things instead of deprecating them; the removals are in the tables above. Kept for compatibility:
+Kept working so that apps and deployments need no change on the day they upgrade, and to be removed in a later major version:
+
+- Addresses and patterns without the leading `/` (see [Addresses and patterns](#addresses-and-patterns)). Nothing is logged.
+- A 4.5 relay command line: the options in [step 3](#3-check-your-flags), each with a warning in the relay's log naming its replacement.
+- Two rules with the same id in a `--rules` file: the later one is used, with a warning in the log.
+- `PublishMessage`'s `keyframes` and `loop` in JS, marked deprecated (a timeline is the `value`).
+
+Kept for compatibility, not deprecated:
 
 - `--rules` files in the old bare-array form still load.
 - `Session::record_drop()` keeps its 4.5 signature (the typed form is `record_drop_of`).
