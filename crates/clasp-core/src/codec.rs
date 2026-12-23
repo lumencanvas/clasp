@@ -154,6 +154,26 @@ pub fn decode_message(bytes: &[u8]) -> Result<Message> {
     Ok(message)
 }
 
+/// Decode a frame without the address limits [`decode`] applies. A router
+/// uses it for what clients send: it adds the leading `/` an address was
+/// sent without ([`crate::limits::add_leading_slashes`]) and then applies
+/// [`crate::limits::check_inbound`] itself. A client uses it for what a
+/// router sends, which the limits do not cover: an address stored before
+/// them, or one given back without the slash the client left off.
+pub fn decode_without_limits(bytes: &[u8]) -> Result<(Message, Frame)> {
+    let frame = Frame::decode(bytes)?;
+    let payload = &frame.payload;
+    if payload.is_empty() {
+        return Err(Error::BufferTooSmall { needed: 1, have: 0 });
+    }
+    let message = if is_msgpack_map(payload[0]) {
+        decode_v2_msgpack(payload)
+    } else {
+        decode_v3_binary(payload)
+    }?;
+    Ok((message, frame))
+}
+
 /// Encode a message into a complete frame (binary encoding)
 #[inline]
 pub fn encode(message: &Message) -> Result<Bytes> {

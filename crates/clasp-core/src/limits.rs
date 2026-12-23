@@ -16,7 +16,9 @@
 use crate::{Error, Message, Result};
 
 mod osc;
+mod slash;
 pub use osc::{osc_nesting_within, MAX_OSC_BUNDLE_DEPTH};
+pub use slash::{add_leading_slashes, lacks_leading_slash, needs_leading_slashes};
 
 /// Longest address or pattern, in bytes.
 pub const MAX_ADDRESS_BYTES: usize = 1024;
@@ -28,7 +30,7 @@ pub const MAX_SEGMENTS: usize = 64;
 pub const MAX_DOUBLE_WILDCARDS: usize = 8;
 
 /// Check one address or pattern against the limits. It must also start
-/// with `/`: the subscription trie looks up `a/b` as `/a/b` while the state
+/// with `/` (a router adds a missing one first, see [`add_leading_slashes`]): the subscription trie looks up `a/b` as `/a/b` while the state
 /// store and scopes keep them apart. And it may have no empty segment but
 /// a trailing one, as [`Address::parse`](crate::Address::parse) requires:
 /// the cluster bus cannot carry `/a//b`.
