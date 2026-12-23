@@ -61,7 +61,7 @@ OSC argument types map to CLASP value types on the way in:
 
 **Sending OSC**: on the way out, integers go as int64 (`h`) and floats as double (`d`), whatever type they arrived as, so a fader that sent float32 gets back a double. Some OSC software reads only `i` and `f`; check the receiver accepts `h` and `d`. Arrays become one argument per element, maps a JSON string, and null a message with no arguments.
 
-**OSC bundles**: an OSC bundle becomes a CLASP bundle of SETs, with nested bundles flattened into it. The router applies a bundle all or none: if one of its SETs is refused (for example by the token's scopes), none is applied. The timetag travels with the bundle but is not a schedule: the router applies the bundle when it arrives. Subscribers receive each SET of the bundle on its own.
+**OSC bundles**: an OSC bundle becomes a CLASP bundle of SETs, with nested bundles flattened into it. The router applies a bundle all or none: if one of its SETs is refused (for example by the token's scopes), none is applied. A bundle timed "immediately", which is what most OSC senders send, is applied when it arrives. A bundle with a timetag in the future is held until then, by the router's clock, so sender and router clocks should agree; one more than an hour ahead is refused with ERROR 101. Subscribers receive each SET of the bundle on its own.
 
 ## Configuration
 
@@ -87,7 +87,7 @@ clasp-relay --osc-port 8000 --osc-namespace /osc
 
 In embedded mode, the bridge shares the relay's state store directly. There is no network hop between the bridge and the router. This is the recommended setup when the relay and OSC devices are on the same network.
 
-Embedded mode supports the same address and value mappings as standalone mode.
+Embedded mode maps addresses and incoming values as standalone mode does, with two differences. It only receives: the relay sends nothing back to OSC senders, so use a standalone bridge with `--output` to drive OSC devices. And it applies the messages of a bundle one at a time, each checked on its own, so a refused message does not stop the others.
 
 Each UDP source address (IP and port) is one session. The embedded server keeps at most 1024 sessions, and at most 16 from one IP; packets from a new source past either are dropped. Bundles may nest at most 8 deep; a deeper packet is dropped whole. Code that embeds the router sets the caps with `max_sessions` and `max_sessions_per_ip` in `OscServerConfig`.
 
@@ -107,6 +107,7 @@ Each UDP source address (IP and port) is one session. The embedded server keeps 
 
 **A bundle's values do not appear**
 - The router applies a bundle all or none. If the bridge's token may not write one of the bundle's addresses, the whole bundle is refused; check the token's scopes cover every address in it.
+- A bundle arrives late or never: its timetag is in the future by the router's clock, or more than an hour ahead (ERROR 101). Check that the sender's clock agrees with the router's, or time bundles "immediately".
 
 ## Next Steps
 

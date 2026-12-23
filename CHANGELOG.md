@@ -96,6 +96,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Fixed
 
+- OSC bridge: an OSC bundle's timetag is converted from the NTP epoch, so a timed bundle runs at its time (it landed about 70 years ahead and was refused).
 - Python: an event whose value is `0`, `False` or `""` reaches subscribers as that value (it was `None`).
 - Relay: an `on_interval` rule with `seconds: 0` is skipped with a warning (its timer task panicked, as in 4.5).
 - Demos app: when the relay refuses its token (expired, revoked, or unknown after a restart), a signed-in user is asked to sign in again and a guest gets a fresh token, instead of the client retrying the same token forever, including when the page opens with an expired saved token.
