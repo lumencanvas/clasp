@@ -164,7 +164,10 @@ fn held_values_repeat_once_after_the_welcome_of_a_reconnect() {
     h.subscriptions.forget_arrivals();
     h.snapshot(&[("/a/x", Value::Int(1), 3)]);
     h.snapshot(&[("/a/x", Value::Int(1), 3)]);
-    assert_eq!(h.take(), vec![at(1, "/a/x"), at(2, "/a/x")]);
+    // The subscriptions are called in no set order.
+    let mut seen = h.take();
+    seen.sort();
+    assert_eq!(seen, vec![at(1, "/a/x"), at(2, "/a/x")]);
     h.subscriptions.forget_arrivals();
     h.snapshot(&[("/a/x", Value::Int(1), 3)]);
     h.snapshot(&[("/a/x", Value::Int(1), 3)]);
