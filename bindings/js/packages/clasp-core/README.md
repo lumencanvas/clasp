@@ -77,7 +77,7 @@ const client = await new ClaspBuilder(url)
 - `set(address, value, options?)`: Set parameter (stateful). Options: `ttl` in seconds (`0` never expires), `absolute`, `lock`, `unlock`, `revision`. See [State](https://docs.clasp.to/core/state)
 - `emit(address, payload?)`: Emit event (ephemeral)
 - `stream(address, value)`: Stream sample (high-rate)
-- `gesture(address, id, phase, payload?)`: Touch or pen input; the phase is `start`, `move`, `end` or `cancel`
+- `gesture(address, id, phase, payload?)`: Touch or pen input; the phase is `start`, `move`, `end` or `cancel`. `gesture(address, { id, phase, ...payload })` works too
 - `timeline(address, keyframes, { loop?, startTime?, duration? })` or `timeline(address, { keyframes, loop, startTime, duration })`: Keyframe automation; subscribers read it with `timelineFrom(value)`
 
 These do not wait for an answer. When the relay refuses one, the client logs the error and keeps it for `getLastError()`.

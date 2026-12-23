@@ -114,7 +114,7 @@ The object `subscribeResumable()` returns has no exported type name. `cursor()` 
 |---------------------------------------------------------------------------------|---------|------------------------------------------------|
 | `emit(address: string, payload?: Value)`                                        | `void`  | Emit a one-shot event signal                   |
 | `stream(address: string, value: Value)`                                         | `void`  | Send a continuous stream value (no state storage)|
-| `gesture(address: string, id: number, phase: GesturePhase, payload?: Value)`    | `void`  | Send touch or pen input. `id` is an integer that ties the phases of one gesture together. Subscribers get the payload's fields plus `phase` and `gestureId` |
+| `gesture(address: string, id: number, phase: GesturePhase, payload?: Value)`    | `void`  | Send touch or pen input. `id` is an integer that ties the phases of one gesture together. Subscribers get the payload's fields plus `phase` and `gestureId`. Also takes one object, `gesture(address, { id, phase, ...payload })` |
 | `timeline(address: string, keyframes: TimelineKeyframe[], options?: TimelineOptions)` | `void`  | Send keyframe automation; subscribers get it as a map and play it |
 | `timeline(address: string, timeline: Partial<Timeline>)` | `void`  | The same, with keyframes and options in one object (`{ keyframes, loop, startTime, duration }`) |
 

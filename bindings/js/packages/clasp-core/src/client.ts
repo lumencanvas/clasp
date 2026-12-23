@@ -106,6 +106,8 @@ const NO_ACK_FEATURE = 'noack';
  * clasp.stream('/sensor/temperature', 23.5);
  * ```
  */
+type GesturePhase = 'start' | 'move' | 'end' | 'cancel';
+
 export class Clasp {
   private url: string;
   private options: ConnectOptions;
@@ -588,13 +590,33 @@ export class Clasp {
     gestureId: number,
     phase: 'start' | 'move' | 'end' | 'cancel',
     payload?: Value
+  ): void;
+  /**
+   * The gesture as one object, `{ id, phase, ...payload }`, as some 4.x apps
+   * call it. The id and phase are taken out; the other fields are the payload.
+   */
+  gesture(address: string, gesture: { id: number; phase: GesturePhase; [field: string]: Value }): void;
+  gesture(
+    address: string,
+    gestureId: number | { id: number; phase: GesturePhase; [field: string]: Value },
+    phase?: GesturePhase,
+    payload?: Value
   ): void {
+    let id: number;
+    if (typeof gestureId === 'object' && gestureId !== null) {
+      const { id: inner, phase: innerPhase, ...rest } = gestureId;
+      id = inner;
+      phase = phase ?? innerPhase;
+      payload = payload ?? (Object.keys(rest).length > 0 ? (rest as Value) : undefined);
+    } else {
+      id = gestureId;
+    }
     const msg: PublishMessage = {
       type: 'PUBLISH',
       address,
       signal: 'gesture',
       phase,
-      id: gestureId,
+      id,
       payload: payload ?? null,
       timestamp: this.time(),
     };
