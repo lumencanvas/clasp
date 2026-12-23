@@ -54,5 +54,5 @@ pub mod rule;
 
 pub use engine::{PendingAction, RulesEngine};
 pub use error::{Result, RulesError};
-pub use file::parse_rules_file;
+pub use file::{parse_rules_file, parse_rules_file_replacing};
 pub use rule::{CompareOp, Condition, Rule, RuleAction, Transform, Trigger};

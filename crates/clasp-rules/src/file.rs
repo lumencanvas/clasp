@@ -37,6 +37,19 @@ use crate::rule::{CompareOp, Condition, Rule, RuleAction, Transform, Trigger};
 /// keeps one rule per id, so a second rule with the id would silently
 /// replace the first.
 pub fn parse_rules_file(json: &str) -> Result<Vec<Rule>> {
+    read_rules(json, false).map(|(rules, _)| rules)
+}
+
+/// Parse a rules file as the 4.5 relay read one: as [`parse_rules_file`],
+/// except that a rule with the id of an earlier rule replaces that rule,
+/// which 4.5 did without a word. Each replacement is returned as a warning.
+/// For a relay that must keep starting with a 4.5 file; reading one so is
+/// deprecated.
+pub fn parse_rules_file_replacing(json: &str) -> Result<(Vec<Rule>, Vec<String>)> {
+    read_rules(json, true)
+}
+
+fn read_rules(json: &str, replace: bool) -> Result<(Vec<Rule>, Vec<String>)> {
     let document: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| RulesError::InvalidRule(format!("rules file is not JSON: {e}")))?;
     let items = match document {
@@ -60,19 +73,30 @@ pub fn parse_rules_file(json: &str) -> Result<Vec<Rule>> {
         .enumerate()
         .map(|(index, item)| parse_rule(index, item))
         .collect::<Result<Vec<_>>>()?;
+    let mut kept: Vec<Rule> = Vec::with_capacity(rules.len());
+    let mut warnings = Vec::new();
     let mut seen = std::collections::HashMap::new();
-    for (index, rule) in rules.iter().enumerate() {
+    for (index, rule) in rules.into_iter().enumerate() {
         if rule.id.is_empty() {
             return Err(RulesError::InvalidRule(format!("rule {index}: empty id")));
         }
-        if let Some(first) = seen.insert(rule.id.as_str(), index) {
-            return Err(RulesError::InvalidRule(format!(
-                "rule {index} ({}): rule {first} has the same id",
+        if let Some(earlier) = seen.insert(rule.id.clone(), index) {
+            if !replace {
+                return Err(RulesError::InvalidRule(format!(
+                    "rule {index} ({}): rule {earlier} has the same id",
+                    rule.id
+                )));
+            }
+            warnings.push(format!(
+                "rule {index} ({}) replaces rule {earlier}, which has the same id, as in 4.5. \
+                 Give each rule its own id: reading a file with a repeated id is deprecated",
                 rule.id
-            )));
+            ));
+            kept.retain(|kept| kept.id != rule.id);
         }
+        kept.push(rule);
     }
-    Ok(rules)
+    Ok((kept, warnings))
 }
 
 fn parse_rule(index: usize, item: serde_json::Value) -> Result<Rule> {
@@ -501,5 +525,40 @@ mod tests {
             let err = parse_rules_file(json).unwrap_err().to_string();
             assert!(err.contains(needle), "{json}: {err}");
         }
+    }
+
+    #[test]
+    fn a_repeated_id_replaces_the_earlier_rule_when_read_as_4_5() {
+        let json = r#"[{"id": "a", "trigger": {"type": "on_change", "pattern": "/a"},
+                        "actions": [{"type": "set", "address": "/first", "value": 1}]},
+                       {"id": "b", "trigger": {"type": "on_change", "pattern": "/b"},
+                        "actions": [{"type": "set", "address": "/b", "value": 1}]},
+                       {"id": "a", "trigger": {"type": "on_change", "pattern": "/a"},
+                        "actions": [{"type": "set", "address": "/second", "value": 1}]}]"#;
+        let (rules, warnings) = parse_rules_file_replacing(json).unwrap();
+        let ids: Vec<&str> = rules.iter().map(|rule| rule.id.as_str()).collect();
+        assert_eq!(ids, ["b", "a"]);
+        assert!(matches!(
+            &rules[1].actions[0],
+            RuleAction::Set { address, .. } if address == "/second"
+        ));
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0].contains("rule 2 (a) replaces rule 0"),
+            "{}",
+            warnings[0]
+        );
+
+        let (_, none) = parse_rules_file_replacing(
+            r#"[{"id": "a", "trigger": {"type": "on_change", "pattern": "/a"},
+                 "actions": [{"type": "set", "address": "/b", "value": 1}]}]"#,
+        )
+        .unwrap();
+        assert!(none.is_empty());
+        assert!(parse_rules_file_replacing(
+            r#"[{"id": "", "trigger": {"type": "on_change", "pattern": "/a"},
+                 "actions": [{"type": "set", "address": "/b", "value": 1}]}]"#
+        )
+        .is_err());
     }
 }
