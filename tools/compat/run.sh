@@ -5,7 +5,7 @@
 #   run.sh OLD_RELAY NEW_RELAY
 #
 # OLD_RELAY and NEW_RELAY are clasp-relay binaries. Fetches @clasp-to/core
-# 3.3.2, 4.0.3, 4.3.1 and 4.3.2 and clasp-to 4.2.0 into a scratch
+# 3.3.2, 4.0.3, 4.3.1 and 4.3.2, @clasp-to/sdk 4.5.0 and clasp-to 4.2.0 into a scratch
 # directory, builds the current JS client and both Rust checks, and prints
 # one line per check. Then relay-upgrade.sh runs the old relay and the new
 # one on the same data.
@@ -27,6 +27,16 @@ done
 python3 -m venv "$WORK/py42" && "$WORK/py42/bin/pip" install -q clasp-to==4.2.0
 python3 -m venv "$WORK/py-current" && "$WORK/py-current/bin/pip" install -q "$ROOT/bindings/python"
 (cd "$ROOT/bindings/js/packages/clasp-core" && npm run -s build >/dev/null)
+# The published SDK 4.5.0 as npm installs it today, and with the current
+# core in place of the one npm chose, as it will once that is released.
+mkdir -p "$WORK/sdk-4.5.0"
+(cd "$WORK/sdk-4.5.0" && echo '{"private":true}' >package.json &&
+  npm install -q --no-audit --no-fund @clasp-to/sdk@4.5.0 >/dev/null)
+cp -R "$WORK/sdk-4.5.0" "$WORK/sdk-core-now"
+rm -rf "$WORK/sdk-core-now/node_modules/@clasp-to/core"
+mkdir -p "$WORK/sdk-core-now/node_modules/@clasp-to/core"
+cp -R "$ROOT/bindings/js/packages/clasp-core/package.json" "$ROOT/bindings/js/packages/clasp-core/dist" \
+  "$WORK/sdk-core-now/node_modules/@clasp-to/core/"
 for p in rust-4.5 rust-current; do
   (cd "$HERE/$p" && CARGO_TARGET_DIR="$WORK/target-$p" cargo build -q)
 done
@@ -50,6 +60,8 @@ for relay in old new; do
       node "$HERE/legacy-compat.mjs" "$WORK/core-$v/package/dist/index.mjs" "$url" "legacy-$v-$relay" | tail -1
     done
     node "$HERE/legacy-compat.mjs" "$JSNOW" "$url" "legacy-current-$relay" | tail -1
+    node "$HERE/sdk-compat.mjs" "$WORK/sdk-4.5.0/node_modules" "$url" "sdk-4.5.0-$relay" | tail -1
+    node "$HERE/sdk-compat.mjs" "$WORK/sdk-core-now/node_modules" "$url" "sdk+core-now-$relay" | tail -1
   } >>"$WORK/results.jsonl" 2>>"$WORK/stderr.txt" || true
   kill "$pid"
   wait "$pid" 2>/dev/null || true

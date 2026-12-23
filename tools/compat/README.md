@@ -22,6 +22,13 @@ subscription, an event, a slashed subscriber of a bare write, a bare `**`,
 a GET by another client), that callbacks hear current values again after a
 reconnect, and both timeline call shapes.
 
+`sdk-compat.mjs` runs the published `@clasp-to/sdk` 4.5.0 twice: as npm
+installs it today, and with the current `@clasp-to/core` in place of the
+one npm chose. The SDK asks for `@clasp-to/core ^4.1.0`, so an app's next
+fresh install gets 4.4.0 once it is released. It checks SET, GET, events,
+streams and bundles through the SDK, and two `@clasp-to/crypto` 4.3.0
+peers (wire v1) exchanging a key and an encrypted value.
+
 `relay-upgrade.sh OLD_RELAY NEW_RELAY` upgrades a relay in place: the
 old one, started with `--auth-port` and `--persist` and no app config as
 the 4.5 Marketplace setup wrote them, registers an account and takes one
@@ -52,3 +59,8 @@ delivered); the other five pass.
 Results on 2026-12-23 (upgrade, 4.5.0 to the relay at 94042a6): the
 account logs in, all seven params are back, the 4.5 token is refused, and
 the 5.0 relay logs three warnings about the 4.5 command line.
+
+Results on 2026-12-23 (`sdk-compat.mjs`): all eight checks pass with SDK
+4.5.0 and core 4.3.2 against both relays, and with core 4.4.0 against the
+current relay. Not checked: an SDK 4.5.0 `room()` between two fresh
+clients did not decrypt within a few seconds against the 4.5 relay either.

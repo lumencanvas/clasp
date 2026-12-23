@@ -142,7 +142,7 @@ The old compose file has the digest from step 1. Do not start 4.5 on the data fo
 
 ## Wire compatibility
 
-The CLASP wire protocol is compatible both ways. A 4.5 client talks to a 5.0 router, and a 5.0 client talks to a 4.5 router. You can upgrade routers and clients in any order, with one exception: **E2E encryption** (wire v2) is not compatible with 4.x, so every peer in an encrypted group upgrades together.
+The CLASP wire protocol is compatible both ways. A 4.5 client talks to a 5.0 router, and a 5.0 client talks to a 4.5 router. You can upgrade routers and clients in any order, with one exception: **E2E encryption** (wire v2) is not compatible with 4.x, so every peer in an encrypted group upgrades together. A relay can move to 5.0 under a 4.x encrypted group: the router only carries the envelopes, and `@clasp-to/crypto` 4.3.0 peers exchange keys and values through a 5.0 relay as before.
 
 Clustering over NATS is new in 5.0. A 4.5 relay cannot join a 5.0 cluster; replace a single 4.5 relay with a single 5.0 relay first, then add pods.
 
