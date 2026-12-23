@@ -457,12 +457,12 @@ watch(connected, (isConnected) => {
 
         <div class="mode-description">
           <template v-if="mode === 'p2p'">
-            <strong>P2P Mode:</strong> Direct WebRTC connections between peers. Best quality, lowest latency.
+            <strong>P2P Mode:</strong> Direct WebRTC connections between peers.
             CLASP handles signaling only.
           </template>
           <template v-else>
             <strong>Relay Mode:</strong> Video encoded and streamed through CLASP router.
-            Works with any client/transport. Uses WebCodecs for H.264 encoding.
+            Uses WebCodecs for H.264 encoding.
             <p v-if="!webCodecsSupported" class="webcodecs-warning">
               WebCodecs is not supported in this browser. Relay mode may not work.
             </p>

@@ -9,15 +9,17 @@ conformance suite or a benchmark (for load, use [`clasp-bench`](../clasp-bench))
 cargo run -p clasp-test -- -u ws://localhost:7330 all
 ```
 
+The output has this shape (each check prints its own times):
+
 ```
 CLASP Test Utility
 
 Running all tests...
 
 Testing connection... PASS
-Testing 100 parameters... PASS (1.30ms)
-Testing pub/sub with 200 messages... PASS (200 received, 5.12ms)
-Testing latency (100 round trips)... PASS (avg: 155µs, min: 103µs, max: 797µs)
+Testing 100 parameters... PASS (<elapsed>ms)
+Testing pub/sub with 200 messages... PASS (200 received, <elapsed>ms)
+Testing latency (100 round trips)... PASS (avg: <avg>µs, min: <min>µs, max: <max>µs)
 
 All tests passed!
 ```
@@ -43,7 +45,7 @@ open relay or router.
 
 The relay queues at most 256 messages for each client by default
 (`--max-queued-messages`). Events sent faster than a client reads them
-past that are refused, and the client is told with ERROR 503. `pub-sub`
+past that are dropped, and the client is told with ERROR 503. `pub-sub`
 with a count above 256 can fail against a default relay for that reason:
 the failure message says so. Raise `--max-queued-messages` on the relay to
 test larger bursts.

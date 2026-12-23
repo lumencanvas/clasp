@@ -25,10 +25,12 @@ apps/chat/            Vue 3 SPA (Vite)
     router.js         Vue Router config
 
 deploy/relay/         Rust relay server (standalone binary)
+  config/chat.json    The chat app config: scopes, write rules, visibility
   src/
-    main.rs           WebSocket server, CLASP router, state persistence
-    auth.rs           HTTP auth API (register, login, guest, rate limiting)
+    main.rs           CLI parsing and logging
+    server.rs         CLASP router, listeners, state persistence (server/)
+    auth.rs           HTTP auth API (register, login, guest, logout, rate limiting)
 
-deploy/chat/          Docker Compose for local dev
+deploy/chat/          Docker Compose for local dev, DigitalOcean App Platform spec
 deploy/droplet/       Production deployment scripts (DigitalOcean)
 ```

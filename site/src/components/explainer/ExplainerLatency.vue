@@ -21,7 +21,7 @@ const versusColumns = `1.2fr repeat(${versus.headers.length - 1}, 1fr)`
     <div class="explainer-inner">
       <h2 class="fade-in">Performance</h2>
       <p class="subtitle fade-in">
-        Measured on DigitalOcean droplets with CLASP 5.0. The rig, the method and the raw results are in the repository.
+        Measured in December 2026 on DigitalOcean droplets with CLASP 5.0. The rig, the method and the raw results are in the repository.
       </p>
 
       <div class="perf-tabs fade-in">
@@ -49,7 +49,7 @@ const versusColumns = `1.2fr repeat(${versus.headers.length - 1}, 1fr)`
 
       <!-- Versus tab -->
       <div v-show="activeTab === 'versus'" class="tab-content">
-        <p class="tab-intro">The same load against each server on one 2 vCPU, 4 GB droplet, each with its defaults. Share of messages delivered and p99 latency. CLASP was the only one to deliver everything in fan-out and rooms. In fan-in it lost 0.05%, where Centrifugo and Mosquitto lost nothing, and Mosquitto needs far less memory per client.</p>
+        <p class="tab-intro">The same load against each server on one 2 vCPU, 4 GB droplet, each with its defaults. Share of messages delivered and p99 latency. CLASP was the only one to deliver everything in both fan-out and rooms. In fan-in it lost 0.05%, where Centrifugo and Mosquitto lost nothing, and Mosquitto needs far less memory per client.</p>
         <div class="compare-table">
           <div class="table-header" :style="{ gridTemplateColumns: versusColumns }">
             <div v-for="h in versus.headers" :key="h" class="th">{{ h }}</div>

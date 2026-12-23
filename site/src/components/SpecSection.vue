@@ -93,7 +93,7 @@ const welcomeMsg = `// WELCOME - server response with session info
   "session": "sess_a1b2c3",      // unique session ID
   "name": "CLASP Router",
   "time": 1704067200000000,      // server time in microseconds
-  "features": ["param", "event", "stream", "gesture", "timeline", "federation"]
+  "features": ["param", "event", "stream", "timeline", "gesture", "getid"]
 }`
 
 // Address patterns
@@ -180,7 +180,7 @@ const subscribeMsg = `// SUBSCRIBE - register for updates matching a pattern
   "pattern": "/lights/**",          // wildcard pattern
   "types": ["param", "event"],      // optional: filter by signal type
   "options": {
-    "maxRate": 30,                  // optional: rate limit
+    "max_rate": 30,                 // optional: rate limit
     "epsilon": 0.01                 // optional: ignore tiny changes
   }
 }`
@@ -250,7 +250,7 @@ Example: MIDI CC 7 on the first channel
          Channels are numbered 0-15 as on the wire.`
 
 // Timing
-const timingCode = `// Clock sync uses NTP-style exchange (SYNC messages)
+const timingCode = `// The router answers SYNC messages (NTP-style exchange)
 Client                           Server
   |                                |
   |-- SYNC { t1 } ---------------->|  t1 = client send time
@@ -505,7 +505,7 @@ const features = [
         >
           <h3 @click="toggleSection(specSections[1])">1. What is CLASP?</h3>
           <div class="spec-content">
-            <p>CLASP is a <b>universal protocol bridge</b> for connected devices. It connects everything: MIDI controllers, OSC apps, DMX lights, Art-Net fixtures, MQTT sensors, and WebSocket interfaces through a single unified address space.</p>
+            <p>CLASP is a <b>protocol bridge</b> for connected devices. It connects MIDI controllers, OSC apps, DMX lights, Art-Net fixtures, MQTT sensors, and WebSocket interfaces through a single unified address space.</p>
 
             <p style="margin-top: 1rem;">Under the hood, it's a <b>pub/sub protocol</b> (like MQTT) optimized for real-time media. What sets it apart is that it <b>bridges the gear you already have</b>: with a rule that maps one address to another, your TouchOSC tablet can control your DMX lights while your MIDI controller adjusts your VJ software.</p>
 
@@ -720,7 +720,7 @@ const features = [
         >
           <h3 @click="toggleSection(specSections[9])">9. Clock Sync</h3>
           <div class="spec-content">
-            <p>CLASP uses NTP-style synchronization for scheduled bundles:</p>
+            <p>The router answers NTP-style SYNC messages, so a client can estimate how far its clock is from the router's:</p>
             <CodeBlock :code="timingCode" language="plaintext" />
 
             <p style="margin-top: 1rem;"><b>When to use timestamps:</b></p>
@@ -729,7 +729,7 @@ const features = [
               <li>Stream data (for interpolation/buffering)</li>
               <li>Gesture events (for latency compensation)</li>
             </ul>
-            <p>Target accuracy: about 1 ms on a wired LAN, 5 ms on WiFi. It depends on how symmetric the network delay is.</p>
+            <p>The JavaScript, Python and Rust clients do not send SYNC. They take the offset from the server time in WELCOME, which is off by the one-way network delay.</p>
           </div>
         </section>
 

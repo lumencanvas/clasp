@@ -8,7 +8,7 @@ WebSocket. A scenario file says what the connections do; the result is JSON.
 cargo build --release -p clasp-bench
 ./target/release/clasp-bench example fanout > my-fanout.json
 ./target/release/clasp-bench run tools/clasp-bench/scenarios/fanout.json \
-  --set url=ws://10.0.0.5:7330 --set connections=5000 --out fanout-result.json
+  --set url=ws://relay-host:7330 --set connections=5000 --out fanout-result.json
 ```
 
 A one-line summary goes to standard error; the full result goes to `--out` or
@@ -25,8 +25,8 @@ standard output. Any field of the scenario can be overridden with
 | `rooms` | clients in rooms of `room_size`; each publishes to its room and subscribes to it | the usual app shape |
 | `reconnect_storm` | clients that connect, then all drop and come back | accept and handshake under a burst |
 
-`scenarios/` has the M2 set: `idle-subscribed`, `idle-bare`, `fanin`,
-`fanout`, `rooms`, `reconnect-storm` and `slow-consumers`.
+`scenarios/` has the set the rig runs: `idle-subscribed`, `idle-bare`,
+`fanin`, `fanout`, `rooms`, `reconnect-storm` and `slow-consumers`.
 
 Scenario fields (defaults in brackets):
 
@@ -71,6 +71,10 @@ Scenario fields (defaults in brackets):
   interval's sends, deliveries per router, latency, drops, rejoins and open
   connections per router, to `intervals_path` (default: standard error). For
   soaks, and to watch a failure test as it happens.
+
+The crate also builds `clasp-compare`, which puts the same load on CLASP, an
+MQTT broker or Centrifugo, measured by the same code (`clasp-compare --help`;
+the rig's `stage-v2.sh` runs it).
 
 ## Probes
 

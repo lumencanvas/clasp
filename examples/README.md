@@ -1,6 +1,6 @@
 # CLASP Examples
 
-Comprehensive examples demonstrating how to use CLASP in various scenarios across JavaScript, Python, and Rust.
+Examples of CLASP in JavaScript, Python, and Rust, one feature or scenario each.
 
 ## Quick Start
 
@@ -63,12 +63,12 @@ python3 -m http.server 8000
 # http://localhost:8000/examples/js/video-p2p.html
 ```
 
-**video-relay.html** - Demonstrates CLASP relay mode video streaming:
+**video-relay.html**: Demonstrates CLASP relay mode video streaming:
 camera capture, WebCodecs H.264 encoding, frame chunking, CLASP stream
 transport, chunk reassembly, WebCodecs decoding, and canvas rendering.
 Requires a browser with WebCodecs support (Chrome 94+).
 
-**video-p2p.html** - Demonstrates P2P video calling using WebRTC with
+**video-p2p.html**: Demonstrates P2P video calling using WebRTC with
 CLASP for signaling (offer/answer/ICE exchange). Room-based presence
 via CLASP params. Works in any modern browser with WebRTC support.
 
@@ -109,7 +109,7 @@ clasp-router = "5.0"  # If embedding a router
 
 | Example | Description |
 |---------|-------------|
-| `basic-client.rs` | Comprehensive client example |
+| `basic-client.rs` | Set, subscribe with a wildcard, emit, stream, get and an atomic bundle |
 | `signal_types.rs` | All 5 signal types, one client sending and one listening |
 | `bundles_and_scheduling.rs` | Atomic and scheduled bundles |
 | `late_joiner.rs` | State synchronization |
@@ -153,12 +153,16 @@ cargo run -p clasp-examples --features p2p --example p2p_webrtc
 | Video Relay (WebCodecs) | video-relay.html | - | - |
 | Video P2P (WebRTC) | video-p2p.html | - | - |
 
+## Browser Demos
+
+`examples/html/` holds single-file browser demos (`ephemeral-social.html`, `clubhouse-clone.html`, `fps-game.html`, `ghostcam.html`). Each connects to the public relay at `wss://relay.clasp.to`, set in a constant near the top of its script.
+
 ## Docker Compose
 
 A complete development environment is available:
 
 ```bash
-# Start the CLASP relay and an MQTT broker
+# From examples/: start the CLASP relay and an MQTT broker
 docker compose up -d
 
 # Stop
@@ -167,7 +171,7 @@ docker compose down
 
 ## Environment Variables
 
-All examples read `CLASP_URL` (default `ws://localhost:7330`) for the router to use. The security examples take their tokens from `READ_TOKEN`, `LIGHTS_TOKEN` and `ADMIN_TOKEN`, and the discovery example its rendezvous server from `RENDEZVOUS_URL`.
+The examples that connect to a router read `CLASP_URL` (default `ws://localhost:7330`); `relay-server.js`, `relay-test-harness.js` and the Rust `embedded-server` and `encrypted-client` start their own. The security examples take their tokens from `READ_TOKEN`, `LIGHTS_TOKEN` and `ADMIN_TOKEN`; the discovery example its rendezvous server from `RENDEZVOUS_URL` (default `http://localhost:7340`) and `RENDEZVOUS_TOKEN`; `easy-client-devices.js` the auth server from `CLASP_AUTH_URL`; and `encrypted-signals.js` and `easy-client-rooms.js` a room password from `ROOM_PASSWORD`.
 
 ## Running a CLASP Server
 

@@ -24,8 +24,8 @@ const mdnsRecord = computed(() => {
     txt: {
       version: '2',
       name: serviceName.value,
-      features: 'param,event,stream',
-      session: sessionId.value || 'not-connected',
+      features: 'pes',
+      ws: String(customPort.value),
     },
   }
 })
@@ -51,8 +51,8 @@ function copyConnectionUrl() {
     <div class="discovery-header">
       <h3>Service Discovery</h3>
       <p class="hint">
-        CLASP uses mDNS/DNS-SD for zero-configuration service discovery on local networks.
-        Desktop apps can scan for CLASP servers automatically.
+        A CLASP router can announce itself with mDNS/DNS-SD on a local network.
+        The CLASP Bridge desktop app finds servers by probing common ports on your machine and network.
       </p>
     </div>
 
@@ -67,8 +67,8 @@ function copyConnectionUrl() {
             <div class="step-content">
               <div class="step-title">Server Announces</div>
               <div class="step-desc">
-                CLASP servers broadcast their presence using mDNS on the
-                <code>_clasp._tcp.local.</code> service type.
+                A router started with <code>--announce</code> advertises itself with mDNS on the
+                <code>_clasp._tcp.local.</code> service type. The relay does not.
               </div>
             </div>
           </div>
@@ -80,7 +80,7 @@ function copyConnectionUrl() {
             <div class="step-content">
               <div class="step-title">Client Scans</div>
               <div class="step-desc">
-                Desktop/mobile apps browse for <code>_clasp._tcp</code> services
+                Rust apps using clasp-discovery browse for <code>_clasp._tcp</code> services
                 on the local network.
               </div>
             </div>
@@ -91,7 +91,7 @@ function copyConnectionUrl() {
           <div class="flow-step">
             <div class="step-number">3</div>
             <div class="step-content">
-              <div class="step-title">Auto-Connect</div>
+              <div class="step-title">Connect</div>
               <div class="step-desc">
                 App displays discovered servers with their name, version, and features.
                 User selects to connect.
@@ -105,7 +105,7 @@ function copyConnectionUrl() {
       <div class="discovery-card">
         <h4>mDNS Record Structure</h4>
         <p class="card-hint">
-          Each CLASP server publishes a service record with connection details.
+          An announcing router publishes a service record with connection details. Features are one letter each: p, e, s, t, g.
         </p>
 
         <div class="record-config">
@@ -125,27 +125,19 @@ function copyConnectionUrl() {
           <pre>{{ mdnsRecordFormatted }}</pre>
         </div>
 
-        <CodeSnippet :code="`// Server-side: Announce via mDNS
-server.announce({
-  name: '${serviceName.value}',
-  type: '_clasp._tcp.local.',
-  port: ${customPort},
-  txt: {
-    version: '2',
-    features: 'param,event,stream'
-  }
-});
+        <CodeSnippet :code="`# Server side: announce on the LAN
+clasp-router --listen 0.0.0.0:${customPort} --announce --name '${serviceName}'
 
-// Client-side: Browse for services
-const services = await clasp.discover();
-// Returns array of discovered servers`" />
+// Client side, in Rust (clasp-discovery): browse for services
+let mut discovery = Discovery::new();
+let mut events = discovery.start().await?;`" />
       </div>
 
       <!-- Try Discovery -->
       <div class="discovery-card">
         <h4>Try Discovery</h4>
         <p class="card-hint">
-          Use the CLASP desktop app to scan for servers on your network.
+          Use the CLASP desktop app to look for servers on your machine and network.
         </p>
 
         <div class="try-steps">
@@ -228,14 +220,14 @@ const services = await clasp.discover();
           </div>
         </div>
 
-        <CodeSnippet :code="`// In desktop/mobile apps (Node.js, Electron, native):
-import { discover } from '@clasp-to/discovery';
+        <CodeSnippet :code="`// Ask a relay's rendezvous server (@clasp-to/sdk):
+import { discover } from '@clasp-to/sdk';
 
-const servers = await discover();
-// [{ name: 'Studio A', host: '192.168.1.50', port: 7330 }]
+const servers = await discover({ rendezvousUrl: 'http://relay.example.com:7340' });
+// [{ name: 'Studio A', url: 'ws://192.168.1.50:7330' }]
 
-// In browsers, manually connect:
-const client = await ClaspBuilder('ws://192.168.1.50:7330')
+// Or connect to a URL you already have:
+const client = await new ClaspBuilder('ws://192.168.1.50:7330')
   .connect();`" />
       </div>
     </div>

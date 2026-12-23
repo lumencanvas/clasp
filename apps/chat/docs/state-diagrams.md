@@ -6,48 +6,50 @@ All diagrams use [Mermaid](https://mermaid.js.org/) syntax.
 
 ```mermaid
 flowchart TD
-    A[User opens app] --> B{Has token in localStorage?}
-    B -->|Yes| C[Navigate to /chat]
-    B -->|No| D[Navigate to /auth]
+    A[User opens /] --> E0{User choice}
+    E0 -->|Name + relay URL, Connect| H[POST /auth/guest]
+    E0 -->|Sign up or sign in| D[Navigate to /auth]
+    A2[User opens /chat without a token] --> D
 
     D --> E{User choice}
     E -->|Register| F[POST /auth/register]
     E -->|Login| G[POST /auth/login]
-    E -->|Guest| H[POST /auth/guest]
 
     F -->|Rate limit check| F1{IP blocked?}
     F1 -->|Yes| F2[429 Too Many Requests]
-    F1 -->|No| F3{Username taken?}
+    F1 -->|No| F3{Username taken, in any case?}
     F3 -->|Yes| F4[409 Conflict]
     F3 -->|No| F5[Argon2 hash password]
     F5 --> F6[Insert into SQLite]
     F6 --> F7[Generate CPSK token with scopes]
     F7 --> I
 
-    G -->|Rate limit check| G1{IP or username blocked?}
+    G -->|Rate limit check| G1{IP blocked?}
     G1 -->|Yes| G2[429 Too Many Requests]
-    G1 -->|No| G3[Lookup user in SQLite]
-    G3 -->|Not found| G4[401 Unauthorized]
+    G1 -->|No| G1b[Wait if the username has 5+ recent failures]
+    G1b --> G3[Lookup user in SQLite]
+    G3 -->|Not found| G5
     G3 -->|Found| G5[Argon2 verify password]
-    G5 -->|Wrong| G6[401 + record failed attempt]
-    G5 -->|Correct| G7[Clear rate limit + generate token]
+    G5 -->|Wrong or no user| G6[401 + record failed attempt]
+    G5 -->|Correct| G7[Clear username counter + generate token]
     G7 --> I
 
     H -->|Rate limit check| H1{IP blocked?}
     H1 -->|Yes| H2[429 Too Many Requests]
-    H1 -->|No| H3{user_id provided?}
-    H3 -->|Yes| H4{Valid format? Not taken?}
-    H4 -->|Invalid| H5[400/409 Error]
-    H4 -->|Valid| H6[Generate token with scopes]
-    H3 -->|No| H6
+    H1 -->|No| H3{user_id + guest_secret provided?}
+    H3 -->|Yes| H4{Valid format, a guest id, secret matches?}
+    H4 -->|No| H5[400/409 Error, app asks again without the id]
+    H4 -->|Yes| H6[Generate token with scopes]
+    H3 -->|No| H7[New guest id + guest_secret]
+    H7 --> H6
     H6 --> I
 
-    I[Store token + userId in localStorage] --> C
-    C --> J[useClasp.connect with token]
+    I[Store token + userId in localStorage] --> J[useClasp.connect with token]
     J --> K[WebSocket HELLO + token]
     K --> L[Relay validates token]
     L --> M[WELCOME + SNAPSHOT]
-    M --> N[App ready]
+    M --> C[Navigate to /chat]
+    C --> N[App ready]
 ```
 
 ## Room Lifecycle
@@ -74,7 +76,7 @@ stateDiagram-v2
     Active --> Active: Members join/leave
     Encrypted --> Encrypted: Members join/leave
 
-    Encrypted --> KeyRotation: Admin bans user
+    Encrypted --> KeyRotation: Creator or admin bans user
     note right of KeyRotation
         1. Forget the banned member's announcement
         2. Session makes a new group key
@@ -85,7 +87,7 @@ stateDiagram-v2
     Active --> Deleted: Creator deletes room
     Encrypted --> Deleted: Creator deletes room
     note right of Deleted
-        1. Set registry entry to null
+        1. Set registry entries to null (public and namespace)
         2. Remove from local state
         3. Leave room
     end note
@@ -109,7 +111,7 @@ sequenceDiagram
     B->>R: subscribe(/room/R1/_e2e/keyex/bob)
     B->>R: set(/room/R1/_e2e/pubkey/bob, signed announcement)
 
-    R->>A: UPDATE: /room/R1/_e2e/pubkey/bob
+    R->>A: SET: /room/R1/_e2e/pubkey/bob
 
     A->>A: Check signature, time, password proof
     A->>A: Pin Bob's identity key (TOFU)
@@ -117,7 +119,7 @@ sequenceDiagram
 
     A->>R: emit(/room/R1/_e2e/keyex/bob, signed key exchange)
 
-    R->>B: EVENT: /room/R1/_e2e/keyex/bob
+    R->>B: PUBLISH: /room/R1/_e2e/keyex/bob
 
     B->>B: Check signature, recipient, time, proof
     B->>B: Pin Alice's identity key, open room key
@@ -140,11 +142,11 @@ sequenceDiagram
     J->>J: Check hash(secret) == meta.passwordCheck
     J->>R: set(/room/R1/_e2e/pubkey/joiner, announcement + HMAC(secret) proof)
 
-    R->>H: UPDATE: /room/R1/_e2e/pubkey/joiner
+    R->>H: SET: /room/R1/_e2e/pubkey/joiner
 
     alt proof checks with H's secret
         H->>R: emit(/room/R1/_e2e/keyex/joiner, sealed key + proof)
-        R->>J: EVENT: sealed room key
+        R->>J: PUBLISH: sealed room key
         J->>J: Check proof, open room key
     else no proof or wrong secret
         Note over H: Skip key exchange
@@ -187,19 +189,19 @@ stateDiagram-v2
 | `PRESENCE_STALE` | 25,000 ms | Time before a participant is considered stale |
 | `TYPING_TIMEOUT` | 2,000 ms | Idle time before typing indicator clears |
 | `TYPING_EXPIRE` | 3,000 ms | Remote typing indicator auto-expiry |
-| `DISCONNECT_GRACE` | 5,000 ms | Grace period before marking disconnected |
+| `DISCONNECT_GRACE` | 5,000 ms | Grace period before a disconnected video peer connection is closed |
 
 ## Message Flow (Encrypted Room)
 
 ```mermaid
 flowchart TD
-    A[User types message] --> B{Rate limit check}
+    A[User types message] --> F{Waiting for key?}
+    F -->|Yes| G[Show key-wait warning]
+    F -->|No| B{Rate limit check}
     B -->|Blocked| C[Show throttle warning]
     B -->|OK| D{Starts with /?}
-    D -->|Yes| E[Route to plugin system]
-    D -->|No| F{Waiting for key?}
-    F -->|Yes| G[Show key-wait warning]
-    F -->|No| H[Build message payload]
+    D -->|Yes, a known command| E[Route to plugin system]
+    D -->|No, or unknown command| H[Build and sign message payload]
 
     H --> I{Room encrypted?}
     I -->|No| J[Emit plaintext payload]
@@ -235,10 +237,9 @@ stateDiagram-v2
     Connecting --> Connected: WELCOME received
     Connecting --> Disconnected: Connection error
 
-    Connected --> Disconnected: onDisconnect
-    Connected --> Reconnecting: Connection lost (auto-reconnect enabled)
-    Reconnecting --> Connected: onReconnect
-    Reconnecting --> Disconnected: Max retries exceeded
+    Connected --> Reconnecting: Connection lost (onDisconnect, auto-reconnect enabled)
+    Reconnecting --> Connected: WELCOME again (onConnect)
+    Reconnecting --> Disconnected: 10 attempts failed, or relay refused the token (ERROR 300 or 302)
 
     Connected --> Disconnected: useClasp.disconnect()
 ```
@@ -249,7 +250,8 @@ stateDiagram-v2
 flowchart TD
     A[joinChat called] --> B[Load cached messages from IndexedDB]
     B --> C[Subscribe to /room/rid/messages]
-    C --> D[Subscribe to /room/rid/presence/*]
+    C --> C2[Watch /room/rid/kicks/uid]
+    C2 --> D[Subscribe to /room/rid/presence/*]
     D --> E[Subscribe to /room/rid/typing/*]
     E --> F[Load room key from IndexedDB]
 
@@ -285,17 +287,17 @@ sequenceDiagram
     Note over A,B: Prerequisite: A and B are friends
 
     A->>A: createDM(B.id, B.name)
-    Note over A: roomId = dm-{sort(A.id, B.id)}
+    Note over A: roomId = dm-{first 8 of each id, sorted}
 
-    A->>R: set(/chat/room/{roomId}/meta, {type:DM, dmUsers})
-    A->>R: set(/chat/user/{B.id}/dms/{roomId}, {fromId, fromName, timestamp})
+    A->>R: set(/chat/room/{roomId}/meta, {type:DM, creatorId, dmUsers})
+    A->>R: set(/chat/user/{B.id}/dms/{roomId}, {fromId, fromName, roomId, timestamp})
 
-    R->>B: UPDATE: /chat/user/{B.id}/dms/{roomId}
+    R->>B: SET: /chat/user/{B.id}/dms/{roomId}
 
     Note over B: handleIncomingDM()
     B->>B: Add room to local state + joinedRoomIds
-    B->>R: get(/chat/room/{roomId}/meta)
-    R->>B: Room metadata (dmUsers map)
+    B->>R: subscribe(/chat/room/{roomId}/meta)
+    R->>B: SNAPSHOT: room metadata (dmUsers map)
 
     Note over A,B: Both can now exchange messages at /chat/room/{roomId}/messages
 ```

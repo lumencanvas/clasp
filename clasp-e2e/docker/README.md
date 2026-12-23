@@ -1,24 +1,31 @@
 # CLASP Docker Test Infrastructure
 
-Docker configurations for running CLASP tests at scale.
+Docker configurations for the CLASP integration tests.
 
 ## Quick Start
 
 ```bash
-# Build all images
+# Brokers for the integration tests (Mosquitto, Redis, Toxiproxy, an OSC echo server)
+docker-compose up -d
+cargo run -p clasp-e2e --bin broker-tests
+docker-compose down
+
+# Build the load test images
 docker-compose -f docker-compose.load-test.yml build
 
-# Run load tests (100 clients, 60 seconds)
+# Run load tests
 docker-compose -f docker-compose.load-test.yml up
 
 # Run chaos tests
 docker-compose -f docker-compose.chaos-test.yml up
 ```
 
+`broker-tests` finds the broker at `CLASP_MQTT_HOST` (default `localhost:1883`).
+
 ## Available Images
 
 ### Router (`router.dockerfile`)
-Minimal CLASP router image for testing and deployment.
+Minimal CLASP router image for testing.
 
 ```bash
 docker build -f router.dockerfile -t clasp-router ../..
@@ -26,21 +33,17 @@ docker run -p 7330:7330 clasp-router
 ```
 
 ### Load Generator (`load-generator.dockerfile`)
-Load testing tools with configurable parameters.
+Holds the `load-tests`, `sustained-load-benchmarks` and `soak-tests` binaries and runs `load-tests` by default.
 
 ```bash
 docker build -f load-generator.dockerfile -t clasp-load-generator ../..
-docker run -e ROUTER_URL=ws://host.docker.internal:7330 clasp-load-generator
+docker run clasp-load-generator
 ```
 
-Environment variables:
-- `ROUTER_URL` - WebSocket URL of router (default: `ws://clasp-router:7330`)
-- `NUM_CLIENTS` - Number of concurrent clients (default: 100)
-- `MESSAGES_PER_CLIENT` - Messages per client (default: 1000)
-- `DURATION_SECS` - Test duration in seconds (default: 60)
+`load-tests` measures the codec in process and does not connect to a router. The image sets `ROUTER_URL`, `NUM_CLIENTS`, `MESSAGES_PER_CLIENT` and `DURATION_SECS`, but none of its binaries reads them.
 
 ### Network Simulator (`network-sim.dockerfile`)
-Network impairment testing with Linux tc/netem.
+Network impairment testing with Linux tc/netem. Holds `network-simulation-tests`, `chaos-tests` and `simulate-network.sh`; its entrypoint is `/bin/bash`.
 
 ```bash
 docker build -f network-sim.dockerfile -t clasp-network-sim ../..
@@ -53,26 +56,28 @@ Network simulation parameters:
 - Second arg: Jitter in milliseconds
 - Third arg: Packet loss percentage
 
+The script impairs `eth0` (or `$INTERFACE`). `network-simulation-tests` and `chaos-tests` start their own router in the same process and talk to it over the loopback, so an impairment of `eth0` does not reach them; impair `lo` for that, as below.
+
 ## Compose Configurations
 
 ### Load Test (`docker-compose.load-test.yml`)
-Full load testing setup with router and generator.
+A router container and the load generator. The load generator runs `load-tests`, which does not use the router.
 
 ```bash
-# Default configuration
 docker-compose -f docker-compose.load-test.yml up
-
-# Custom configuration
-NUM_CLIENTS=1000 DURATION_SECS=300 \
-  docker-compose -f docker-compose.load-test.yml up
 ```
 
 ### Chaos Test (`docker-compose.chaos-test.yml`)
-Chaos engineering tests including network simulation.
+A router container, `chaos-tests`, and `network-simulation-tests` after `simulate-network.sh 50 10 1`.
 
 ```bash
 docker-compose -f docker-compose.chaos-test.yml up
 ```
+
+### Known problems
+
+- `router.dockerfile` builds `-p clasp-router`, the library crate, so there is no `clasp-router` binary to copy and the image does not build. The binary comes from `-p clasp-router-server` (`tools/clasp-router`), and it takes `--listen`, not the image's `--bind`.
+- The `chaos-runner` service's command is passed to the image's `/bin/bash` entrypoint, which cannot run a binary as a script.
 
 ## Manual Server Testing
 
@@ -80,10 +85,12 @@ For testing on a dedicated server:
 
 ```bash
 # 1. Start router
-./target/release/clasp-router --bind 0.0.0.0:7330 &
+cargo build --release -p clasp-router-server -p clasp-bench
+./target/release/clasp-router --listen 0.0.0.0:7330 &
 
-# 2. Run load tests from another machine
-ROUTER_URL=ws://your-server:7330 cargo run --release -p clasp-e2e --bin load-tests
+# 2. Load it from another machine (see tools/clasp-bench)
+./target/release/clasp-bench run tools/clasp-bench/scenarios/fanout.json \
+  --set url=ws://your-server:7330
 
 # 3. Monitor resources
 htop  # CPU/memory
@@ -99,7 +106,7 @@ Requires root access:
 sudo tc qdisc add dev lo root netem delay 50ms 10ms loss 1%
 
 # Run tests
-cargo test -p clasp-e2e --bin network-simulation-tests
+cargo run -p clasp-e2e --bin network-simulation-tests
 
 # Remove impairment
 sudo tc qdisc del dev lo root

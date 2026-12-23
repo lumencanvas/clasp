@@ -1,47 +1,66 @@
 # CLASP Integration Test Suite
 
-Comprehensive integration and load tests to verify the CLASP protocol implementation is real and functional.
+Integration, protocol and load tests for the CLASP implementation (crate `clasp-e2e`, not published).
 
 ## What This Tests
 
-1. **OSC Integration** - Bidirectional communication with real OSC libraries (rosc)
-2. **MIDI Integration** - MIDI message parsing/generation, virtual port detection
-3. **Art-Net Integration** - DMX over Ethernet with artnet_protocol library
-4. **CLASP-to-CLASP** - Inter-device communication, message encoding/decoding
-5. **Security Model** - JWT capability tokens, scope enforcement, rate limits
-6. **Load Testing** - Throughput, latency distribution, memory stability
+`run-all-tests` runs six groups in one process:
+
+1. **OSC Integration**: Bidirectional communication with a real OSC library (rosc)
+2. **MIDI Integration**: MIDI message parsing/generation, virtual port detection
+3. **Art-Net Integration**: DMX over Ethernet with the artnet_protocol library
+4. **CLASP-to-CLASP**: Message encoding/decoding, frames, patterns, bundles, state revisions
+5. **Security Model**: Scope and constraint checks on JWTs with CLASP scope claims (`jsonwebtoken`). These model the scope rules; `security-pentest` tests a router's CPSK tokens and scopes over the wire
+6. **Load Testing**: Codec throughput, latency distribution, memory stability
+
+The crate has more test and benchmark binaries; see the list below.
 
 ## Running Tests
 
 ### Run All Tests
 ```bash
-cargo run --bin run-all-tests
+cargo run -p clasp-e2e --bin run-all-tests
 ```
 
 ### Run Individual Test Suites
 ```bash
-# OSC tests
-cargo run --bin osc-integration
-
-# MIDI tests
-cargo run --bin midi-integration
-
-# Art-Net tests
-cargo run --bin artnet-integration
-
 # CLASP protocol tests
-cargo run --bin clasp-to-clasp
+cargo run -p clasp-e2e --bin clasp-to-clasp
 
 # Security tests
-cargo run --bin security-tests
+cargo run -p clasp-e2e --bin security-tests
 
 # Load tests
-cargo run --bin load-tests
+cargo run -p clasp-e2e --bin load-tests
 ```
+
+The OSC, MIDI and Art-Net groups run only as part of `run-all-tests`.
+
+### Other Binaries
+
+| Binary | What it runs |
+|--------|--------------|
+| `e2e-protocol-tests` | Multi-protocol end-to-end tests |
+| `relay-e2e` | Relay server end-to-end tests |
+| `public-relay-tests` | The main client features against the public relay, `wss://relay.clasp.to` |
+| `relay-stress-tests` | Relay stress tests |
+| `bridge-tests` | `clasp-bridge` bridges |
+| `broker-tests` | MQTT broker integration |
+| `network-tests`, `network-simulation-tests`, `chaos-tests` | Router behavior under simulated network conditions, crashes, disconnect storms and connection churn |
+| `security-pentest` | Attacks against a router in authenticated mode |
+| `soak-tests` | Long-running soak |
+| `embedded-tests` | `clasp-embedded` |
+| `hardware-tests` | Real MIDI, Art-Net and OSC devices, each turned on with `CLASP_TEST_MIDI`, `CLASP_TEST_ARTNET` or `CLASP_TEST_OSC` |
+| `p2p-connection-tests` | P2P connections |
+| `crypto-interop-tests`, `crypto-client-tests`, `crypto-e2e-tests` | E2E encryption, in process and through a router |
+| `defra-sync-tests` | DefraDB-backed state synchronization |
+| `proof-tests`, `conformance-report` | Protocol checks and a conformance report |
+| `real-benchmarks`, `latency-benchmarks`, `gesture-coalescing-benchmarks`, `rendezvous-benchmarks`, `clock-sync-benchmark`, `resilience-benchmark`, `cold-start-benchmarks`, `memory-benchmarks`, `sustained-load-benchmarks`, `fanout-load`, `protocol-comparison` | Benchmarks. For router and cluster load, use [`clasp-bench`](../tools/clasp-bench) |
+| `debug-benchmark`, `debug-subscription`, `debug-snapshot`, `debug-late-joiner`, `verify-patterns` | Debugging aids |
 
 ### Run Benchmarks
 ```bash
-cargo bench
+cargo bench -p clasp-e2e
 ```
 
 ## Test Categories
@@ -104,26 +123,29 @@ cargo bench
 - `Security: Scope intersection`
 
 ### Load Tests
-- `Load: Encoding throughput (10K msgs)` - Target: 50k+ msg/s
-- `Load: Decoding throughput (10K msgs)` - Target: 50k+ msg/s
-- `Load: Roundtrip throughput (5K msgs)` - Target: 20k+ msg/s
-- `Load: Large payload (64KB)`
-- `Load: Many small messages (50K)` - Target: 100k+ msg/s
-- `Load: Concurrent encoding (4 threads)` - Target: 100k+ msg/s
+- `Load: Encoding throughput (10K msgs)`: fails below 50k msg/s
+- `Load: Decoding throughput (10K msgs)`: fails below 50k msg/s
+- `Load: Roundtrip throughput (5K msgs)`: fails below 20k msg/s
+- `Load: Large payload (near 64KB limit)`
+- `Load: Many small messages (50K)`: fails below 100k msg/s
+- `Load: Concurrent encoding (4 threads)`: fails below 100k msg/s
 - `Load: Memory stability (100K msgs)`
-- `Load: Latency distribution (1K samples)` - Target: p99 < 1ms
+- `Load: Latency distribution (1K samples)`: fails at p99 over 1 ms
 
 ## Dependencies
 
 External libraries used to verify interoperability:
-- `rosc` - Real OSC protocol implementation
-- `midir` - Real MIDI I/O library
-- `artnet_protocol` - Real Art-Net protocol implementation
-- `jsonwebtoken` - JWT library for security testing
-- `hdrhistogram` - High-precision latency measurement
-- `criterion` - Benchmarking framework
+- `rosc`: OSC protocol implementation
+- `midir`: MIDI I/O library
+- `artnet_protocol`: Art-Net protocol implementation
+- `rumqttc`, `mqttbytes`: MQTT client and packets, for the broker tests
+- `jsonwebtoken`: JWT library for security testing
+- `hdrhistogram`: Latency percentiles
+- `criterion`: Benchmarking framework
 
 ## Output Example
+
+The shape of the output; each line's time is that test's duration on the machine that ran it.
 
 ```
    _____ _        _    ____  ____
@@ -139,15 +161,15 @@ External libraries used to verify interoperability:
 CLASP TEST SUITE RESULTS
 ============================================================
 
-[PASS] OSC: Receive float from external sender (0.15ms)
-[PASS] OSC: Send message to external receiver (0.23ms)
-[PASS] MIDI: Parse Control Change messages (0.08ms)
-[PASS] CLASP: All message types encode/decode (1.24ms)
-[PASS] Security: JWT token validation (0.42ms)
-[PASS] Load: Encoding throughput (10K msgs) (45.32ms)
+[PASS] OSC: Receive float from external sender (<ms>ms)
+[PASS] OSC: Send message to external receiver (<ms>ms)
+[PASS] MIDI: Parse Control Change messages (<ms>ms)
+[PASS] CLASP: All message types encode/decode (<ms>ms)
+[PASS] Security: JWT token validation (<ms>ms)
+[PASS] Load: Encoding throughput (10K msgs) (<ms>ms)
 ...
 
-------------------------------------------------------------
-Total: 47 | Passed: 47 | Failed: 0
-------------------------------------------------------------
+===========================================================================
+SUMMARY: Total: 55 | Passed: 55 | Failed: 0
+===========================================================================
 ```

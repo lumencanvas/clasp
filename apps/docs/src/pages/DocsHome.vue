@@ -4,7 +4,6 @@ import manifest from 'virtual:docs-manifest'
 import DocsSidebar from '../components/DocsSidebar.vue'
 
 const sdkCount = computed(() => manifest.filter(p => p.section === 'sdk').length)
-const bridgeCount = computed(() => manifest.filter(p => p.section === 'protocols').length)
 const refCount = computed(() => manifest.filter(p => p.section === 'reference').length)
 
 const sidebarOpen = ref(false)
@@ -74,7 +73,7 @@ client.on('/lights/*', (value, address) =&gt; console.log(address, value))</code
 
       <router-link to="/protocols" class="home-card">
         <h3>PROTOCOL BRIDGES</h3>
-        <p>{{ bridgeCount }} bridges: OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, WebSocket.</p>
+        <p>Bridges for OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP and WebSocket.</p>
       </router-link>
 
       <router-link to="/deployment/relay" class="home-card">

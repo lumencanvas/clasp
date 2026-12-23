@@ -1,10 +1,10 @@
 # clasp-service
 
-CLASP Bridge Service - A JSON-RPC service for managing protocol bridges.
+CLASP Bridge Service: a JSON-RPC style service for managing protocol bridges.
 
 ## Overview
 
-`clasp-service` is a headless service designed to be spawned by the CLASP desktop app (Electron). It communicates via stdin/stdout using JSON messages, allowing the desktop app to create and manage protocol bridges.
+`clasp-service` is a headless service designed to be spawned by the CLASP Bridge desktop app (Electron, `apps/bridge`). It communicates via stdin/stdout using JSON messages, one per line, allowing the desktop app to create and manage protocol bridges.
 
 ## Architecture
 
@@ -30,17 +30,19 @@ CLASP Bridge Service - A JSON-RPC service for managing protocol bridges.
 
 ## Supported Protocols
 
-Enabled via Cargo features:
+Enabled via Cargo features. All of them are default features; `lens` (WASM transforms) is opt-in, and `full` is every protocol plus `lens`:
 
 | Protocol | Feature Flag | Description |
 |----------|--------------|-------------|
 | OSC | `osc` | Open Sound Control |
 | MIDI | `midi` | Musical Instrument Digital Interface |
 | Art-Net | `artnet` | DMX over Ethernet |
+| sACN | `sacn` | Streaming ACN (E1.31) |
 | DMX | `dmx` | Direct DMX output |
 | MQTT | `mqtt` | Message Queue Telemetry Transport |
 | WebSocket | `websocket` | WebSocket client/server |
-| HTTP | `http` | HTTP REST API server |
+| Socket.IO | `socketio` | Socket.IO client |
+| HTTP | `http` | HTTP REST server or client |
 
 ## Building
 
@@ -48,8 +50,8 @@ Enabled via Cargo features:
 # Build with all features
 cargo build -p clasp-service --release --all-features
 
-# Build with specific features
-cargo build -p clasp-service --release --features "osc,midi,mqtt"
+# Build with only some protocols
+cargo build -p clasp-service --release --no-default-features --features "osc,midi,mqtt"
 ```
 
 ## Usage
@@ -60,10 +62,10 @@ The service is typically launched by the Electron app, but can be run manually f
 ./clasp-service
 ```
 
-Then send JSON commands via stdin:
+It first writes a `ready` message listing the protocols it was built with. Then send JSON commands via stdin, one per line:
 
 ```json
-{"type": "create_bridge", "source": "osc", "source_addr": "0.0.0.0:8000", "target": "midi", "target_addr": "default"}
+{"type": "create_bridge", "source": "osc", "source_addr": "0.0.0.0:8000", "target": "clasp", "target_addr": "internal"}
 ```
 
 ## JSON-RPC Commands
@@ -77,11 +79,13 @@ Create a new protocol bridge.
   "id": "optional-custom-id",
   "source": "osc",
   "source_addr": "0.0.0.0:8000",
-  "target": "midi",
-  "target_addr": "default",
+  "target": "osc",
+  "target_addr": "127.0.0.1:9000",
   "config": {}
 }
 ```
+
+`source` is the protocol and `source_addr` its address: a bind address, a URL, a broker, a MIDI port or a serial port, depending on the protocol. `target` is `clasp` for a bridge whose signals go to the app (as `signal` events); for OSC, MIDI and Art-Net, naming the bridge's own protocol makes `target_addr` its output. `config` holds the protocol's options.
 
 ### delete_bridge
 Remove an existing bridge.
@@ -159,9 +163,18 @@ Or for errors:
 {"type": "error", "message": "Error description"}
 ```
 
+A reply to a `send_signal` with a `request_id` carries it back; an error about one bridge carries its `bridge_id`.
+
 ## Events
 
 The service emits events for bridge activity:
+
+### ready
+Sent once at startup.
+
+```json
+{"type": "ready", "protocols": ["osc", "midi", "mqtt"]}
+```
 
 ### signal
 Received signal from a bridge. A bundle gives one `signal` per message. For a

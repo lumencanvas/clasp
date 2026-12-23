@@ -42,10 +42,9 @@ const signals = [
   {
     name: 'Gesture',
     color: '#f77f00',
-    desc: 'Time-series with begin/update/end lifecycle. Think: touch drag, fader sweep.',
+    desc: 'Phased input with start, move and end. Think: touch drag, fader sweep.',
     code: [
-      'clasp.gesture("/touch/1", {',
-      '  phase: "update",',
+      'clasp.gesture("/touch/1", 1, "move", {',
       '  x: 0.5,',
       '  y: 0.3',
       '})'
@@ -54,13 +53,12 @@ const signals = [
   {
     name: 'Timeline',
     color: '#6b4c9a',
-    desc: 'Scheduled bundles with transport controls. Coordinate lights, audio, and video in sync.',
+    desc: 'Keyframes on the shared clock, sent as one message for subscribers to play. Think: a light fade, an automation lane.',
     code: [
-      'clasp.bundle([',
-      '  { set: ["/lights/front", "#ff0044"] },',
-      '  { set: ["/audio/volume", 1.0] },',
-      '  { emit: ["/cue/start", "act2"] }',
-      '], { at: clasp.time() + 100000 })'
+      'clasp.timeline("/lights/front/dim", [',
+      '  { time: 0, value: 0.0 },',
+      '  { time: 2000000, value: 1.0 }',
+      '], { startTime: clasp.time() + 100000 })'
     ]
   }
 ]

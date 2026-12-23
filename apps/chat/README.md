@@ -84,14 +84,14 @@ cd deploy/relay
 cargo run --features full -- --auth-port 7350
 ```
 
-Pass `--app-config config/chat.json` for the chat-specific security rules (room creator checks, DM friendship validation, snapshot privacy); a relay started in a folder whose `config/` holds only that file also finds it, with a deprecation warning. You can also run via Docker Compose:
+Pass `--app-config config/chat.json` for the chat-specific security rules (room creator checks, DM friendship validation, snapshot privacy); a relay started in a folder whose `config/` holds that one JSON file also finds it, with a deprecation warning. You can also run the relay via Docker Compose:
 
 ```bash
-cd deploy/relay
-docker compose up
+cd deploy/chat
+docker compose up relay
 ```
 
-This starts a relay on `ws://localhost:7330` with auth on `http://localhost:7350`. Run the chat app with:
+This starts a relay on `ws://localhost:7330` with auth on `http://localhost:7350` and `config/chat.json` as its app config. Run the chat app with:
 
 ```bash
 VITE_RELAY_URL=ws://localhost:7330 VITE_AUTH_API_URL=http://localhost:7350 npm run dev

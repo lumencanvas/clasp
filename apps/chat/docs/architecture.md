@@ -12,7 +12,7 @@
 |  - IndexedDB     |          https://         |  - Scope enforce |
 |  - Web Crypto    | -----------------------> |  - Auth API      |
 |                  |     REST (register/       |  - SQLite users  |
-+------------------+     login/guest)          +------------------+
++------------------+     login/guest/logout)   +------------------+
                                                        |
                                                  State snapshot
                                                        |
@@ -25,9 +25,9 @@ The system has two main components:
 
 2. **Relay Server** (`deploy/relay/`): A Rust binary that runs two services:
    - **WebSocket server** (default port 7330): The CLASP protocol endpoint that handles real-time state synchronization and pub/sub messaging.
-   - **HTTP auth server** (default port 7350): REST endpoints for user registration, login, and guest access. Issues CPSK tokens with scoped permissions.
+   - **HTTP auth server** (`--auth-port`, 7350 in every chat deployment): REST endpoints for user registration, login, guest access and logout. Issues CPSK tokens with scoped permissions.
 
-All real-time communication flows through the CLASP protocol over a single WebSocket connection per client. The relay is *not* application-aware -- it stores and forwards state based on address paths and enforces scope-based access control.
+All real-time communication flows through the CLASP protocol over a single WebSocket connection per client. The relay has no chat code: it stores and forwards state by address, and enforces the token's scopes and the write and visibility rules of its app config (`deploy/relay/config/chat.json`).
 
 ## Frontend Architecture
 
@@ -37,8 +37,8 @@ The app has three route pages:
 
 | Route | Page | Purpose |
 |-------|------|---------|
-| `/` | `JoinPage.vue` | Landing page with relay URL input and join-link handling |
-| `/auth` | `AuthPage.vue` | Registration, login, and guest access forms |
+| `/` | `JoinPage.vue` | Landing page: display name, relay URL, guest access, join-link handling |
+| `/auth` | `AuthPage.vue` | Registration and login forms |
 | `/chat` | `ChatPage.vue` | Main chat interface (requires auth token) |
 
 Navigation guard in `router.js` redirects unauthenticated users from `/chat` to `/auth`, forwarding any `?join=` query parameter.
@@ -101,19 +101,19 @@ ChatPage.vue
 
 ### Composable Layer
 
-All state management uses Vue 3 composables (the Composition API). Each composable is a module-level singleton -- calling `useFoo()` from any component returns the same shared reactive state.
+All state management uses Vue 3 composables (the Composition API). Most composables keep module-level state, so calling `useFoo()` from any component returns the same shared reactive state; `useChat(roomId)` and `useAdmin(roomId)` make state per room.
 
 | Composable | Responsibility |
 |------------|----------------|
 | `useClasp` | WebSocket connection lifecycle, CLASP `set`/`emit`/`subscribe`/`get`/`stream`/`bundle` wrappers |
 | `useIdentity` | User identity (userId, displayName, avatarColor, status), profile announcement |
-| `useAuth` | HTTP auth API calls (register, login, logout), token/credential storage |
+| `useAuth` | HTTP auth API calls (register, login), token/credential storage, logout (clears local storage) |
 | `useRooms` | Room CRUD, join/leave, room registry discovery, DM creation |
 | `useChat` | Per-room messaging: send/receive/edit/delete, presence, typing, message signing and verification |
 | `useCrypto` | Room E2E on `@clasp-to/crypto` wire v2: one `E2ESession` per open room, signed key exchange, key rotation, password-gated key exchange |
 | `useSigning` | ECDSA P-256 message signing: non-extractable keypair generation, sign/verify, peer key cache |
-| `useKeyVerification` | TOFU key verification: peer signing key fingerprints, key change warnings, per-room warning state |
-| `useAdmin` | Room administration: kick/ban/unban, promote/demote admins, room meta updates |
+| `useKeyVerification` | TOFU key verification: members' E2E identity key fingerprints, key change warnings, per-room warning state |
+| `useAdmin` | Room administration: kick/ban/unban, promote/demote admins, room meta updates, moderator message delete |
 | `useNamespaces` | Namespace tree management: create/browse/subscribe, password protection, nested hierarchy |
 | `useFriends` | Friend requests: send/accept/reject, two-step handshake via CLASP state |
 | `useVideoRoom` | WebRTC video calls: SFU-less mesh via CLASP signaling, track management, per-peer audio level detection |
@@ -128,7 +128,7 @@ All state management uses Vue 3 composables (the Composition API). Each composab
 ```
 useChat ──────> useClasp
     │           useIdentity
-    │           useCrypto ──────> useClasp, useIdentity
+    │           useCrypto ──────> useClasp, useIdentity, useKeyVerification
     │           useSigning ────> useClasp, useIdentity
     │           useNotifications
     │           useStorage
@@ -136,11 +136,12 @@ useChat ──────> useClasp
     │
 useAdmin ─────> useClasp, useIdentity, useRooms, useCrypto
 useNamespaces > useClasp, useIdentity
-useFriends ──> useClasp, useIdentity
+useFriends ──> useClasp, useIdentity, useNotifications
+useRooms ────> useClasp, useIdentity, useFriends, useNamespaces
 useVideoRoom > useClasp, useIdentity, useAudioLevel
 useVideoLayout > (receives isScreenSharing + speakingPeerIds from useVideoRoom)
 useAudioLevel  > (standalone, used internally by useVideoRoom)
-useKeyVerification > (standalone, uses IndexedDB via storage.js)
+useKeyVerification > (standalone, reads pins from the key store via keyStore.js)
 useAuth ──────> (standalone HTTP, no CLASP dependency)
 ```
 
@@ -151,7 +152,7 @@ useAuth ──────> (standalone HTTP, no CLASP dependency)
 | `crypto.js` | `src/lib/` | Web Crypto API wrappers: ECDSA P-256 message signing, PBKDF2 |
 | `roomPassword.js` | `src/lib/` | Room secret, `passwordCheck` and password verification |
 | `keyStore.js` | `src/lib/` | The `@clasp-to/crypto` key store (IndexedDB `clasp-crypto-chat`) |
-| `storage.js` | `src/lib/` | IndexedDB operations: message cache, room secrets, signing keys |
+| `storage.js` | `src/lib/` | IndexedDB operations: message cache, room secrets, signing public keys |
 | `constants.js` | `src/lib/` | CLASP address prefixes, TTL values, room types, avatar colors |
 | `plugins.js` | `src/lib/` | Slash command system for chat (extensible plugin architecture) |
 | `markdown.js` | `src/lib/` | Lightweight markdown renderer (bold, italic, code, links, strikethrough) with XSS protection |
@@ -162,57 +163,65 @@ useAuth ──────> (standalone HTTP, no CLASP dependency)
 
 ### Binary Structure
 
-The relay is a single Rust binary (`clasp-relay`) with CLI arguments:
+The relay is a single Rust binary (`clasp-relay`). The flags a chat deployment uses:
 
 ```
 clasp-relay
-  --port <PORT>           WebSocket port (default: 7330)
-  --auth-port <PORT>      Auth HTTP port (default: 7350)
-  --data-dir <PATH>       State persistence directory
-  --cors-origin <ORIGINS> Comma-separated allowed CORS origins
+  --ws-port <PORT>         WebSocket port (default: 7330)
+  --auth-port <PORT>       Auth HTTP port; turns authentication on (off by default)
+  --auth-db <PATH>         SQLite accounts database (default: relay-auth.db)
+  --persist <PATH>         State snapshot file (off by default)
+  --app-config <PATH>      Scopes and rules (config/chat.json)
+  --cors-origin <ORIGINS>  Comma-separated allowed CORS origins
 ```
+
+The rest are in `clasp-relay --help` and the [relay CLI reference](../../../docs/reference/relay-cli.md).
 
 ### Internal Components
 
 ```
-main.rs
-├── CLI arg parsing (clap)
-├── WebSocket server (axum + tokio-tungstenite)
-│   ├── CLASP Router (clasp-router crate)
-│   │   ├── State store (HashMap<String, Value>)
-│   │   ├── Subscription matching (glob patterns)
-│   │   └── Scope enforcement (CpskValidator)
-│   ├── Connection handler
-│   │   ├── HELLO/WELCOME handshake
-│   │   ├── Token validation
-│   │   ├── Rate limiting (token bucket per session, --rate-limit)
-│   │   └── Binary frame codec
-│   └── State persistence
-│       ├── Periodic snapshot (60s interval)
-│       └── Atomic write (tmp + rename)
-│
-auth.rs
+main.rs                CLI arg parsing (clap), logging, then server.rs
+config/                Flags (cli.rs); 4.5 command lines read with a warning (legacy.rs)
+server.rs, server/
+├── router_setup.rs    CLASP Router (clasp-router crate)
+│   ├── State store (params by address, bounded by --max-params and --max-state-bytes)
+│   ├── Subscription matching (`*` and `**` patterns)
+│   ├── Scope enforcement on every frame in and out (CPSK tokens)
+│   ├── HELLO/WELCOME handshake and token validation
+│   ├── Token recheck every 15 s (--token-recheck); a session closes when its token expires
+│   ├── Rate limiting (token bucket per session, --rate-limit)
+│   └── Binary frame codec (clasp-core crate)
+├── protocols.rs       Listeners: WebSocket (tokio-tungstenite), and QUIC, MQTT, OSC when enabled
+├── app_rules.rs       App config write rules and snapshot visibility (chat.json)
+├── auth_servers.rs    Auth HTTP server, and the admin API with --admin-port
+└── persist.rs         State persistence
+    ├── Periodic snapshot (--persist-interval, default 30 s) and one at shutdown
+    └── Atomic write (tmp + rename)
+
+auth.rs, auth/
 ├── Auth HTTP server (axum)
 │   ├── POST /auth/register
 │   ├── POST /auth/login
-│   └── POST /auth/guest
-├── SQLite user database
-│   └── users(id, username, password_hash, created_at)
-├── Argon2 password hashing
-├── CPSK token generation with scoped permissions
-├── Rate limiting (per-IP and per-username)
+│   ├── POST /auth/guest
+│   └── POST /auth/logout (revokes the caller's token)
+├── SQLite database
+│   ├── users(id, username, password_hash, created_at)
+│   └── guests(id, secret_hash, last_seen)
+├── Argon2 password hashing (off the async runtime)
+├── CPSK token generation with scoped permissions (from the app config's scope templates)
+├── Rate limiting (per IP; failed logins per username add a delay)
 └── Configurable CORS
 ```
 
 ### State Persistence
 
-The relay maintains all CLASP state in memory as a `HashMap<String, serde_json::Value>`. This state is periodically serialized to disk:
+The relay keeps all CLASP params in memory. With `--persist`, they are serialized to disk:
 
-1. Every 60 seconds, the full state snapshot is written to `{data-dir}/state.json`
+1. Every `--persist-interval` seconds (default 30) and at shutdown, the full state snapshot is written to the `--persist` file (`/data/state.json` in the Docker Compose and droplet setups; the App Platform spec has none)
 2. Writes are atomic: data goes to a `.tmp` file first, then `rename()` replaces the live file
 3. On startup, the relay loads the snapshot to restore state
 
-Events (`emit()`) are not persisted -- they are fire-and-forget. Only `set()` params are included in the snapshot.
+Events (`emit()`) are not persisted: they are fire-and-forget. Only `set()` params are included in the snapshot.
 
 ## Data Flow
 
@@ -267,7 +276,7 @@ User fills RoomCreateDialog
         ├── Generate roomId (crypto.randomUUID)
         ├── set(/chat/registry/rooms/{roomId}, roomData)    [if public]
         ├── set(/chat/registry/ns/{ns}/{roomId}, roomData)  [if in namespace]
-        ├── set(/chat/room/{roomId}/meta, { name, type, encrypted, ... })
+        ├── set(/chat/room/{roomId}/meta, { name, type, encrypted, creatorId, ... })
         ├── Add to local rooms Map
         └── Auto-join (add to joinedRoomIds, persist to localStorage)
         │
@@ -285,8 +294,8 @@ User fills RoomCreateDialog
 
 | Store | Technology | Contents |
 |-------|-----------|----------|
-| localStorage | Web Storage | Auth token, userId, display name, avatar color, status, joined rooms, pinned namespaces, relay URL |
-| IndexedDB `clasp-chat` | IndexedDB | `messages` store (roomId-indexed message cache), `crypto-keys` store (room secrets of password rooms) |
+| localStorage | Web Storage | Auth token, userId, guest secret, display name, avatar color, status, joined rooms, pinned namespaces, relay URL |
+| IndexedDB `clasp-chat` | IndexedDB | `messages` store (roomId-indexed message cache), `crypto-keys` store (room secrets of password rooms), `signing-keys` store (the user's signing public key) |
 | IndexedDB `clasp-crypto-chat` | IndexedDB | E2E identity key, group keys, TOFU pins (`@clasp-to/crypto`) |
 | In-memory | JavaScript | Open `E2ESession`s, encrypted and keyed room sets, participant lists, typing indicators |
 
@@ -350,7 +359,7 @@ User A clicks "Message" on friend B's profile
         ├── Generate deterministic roomId: dm-{first8(A)}-{first8(B)}
         │   (sorted so both users generate the same ID)
         ├── If room already exists in rooms Map → return existing roomId
-        ├── set(/chat/room/{roomId}/meta, { name, type:DM, dmUsers })
+        ├── set(/chat/room/{roomId}/meta, { name, type:DM, creatorId, dmUsers })
         ├── set(/chat/user/{B}/dms/{roomId}, { fromId, fromName, roomId, timestamp })
         │   ↑ DM inbox notification (requires write:/chat/user/*/dms/* scope)
         ├── Add to joinedRoomIds + persist to localStorage

@@ -21,11 +21,12 @@ const signalData = {
   },
   event: {
     label: 'Event',
-    desc: 'Fire-and-forget. No state stored. If nobody is listening, the message is lost.',
+    desc: 'Fire-and-forget. No state stored. If nobody is listening, the message is lost, unless the relay keeps a replay log for it.',
     json: `{
-  "type": "EVENT",
+  "type": "PUBLISH",
   "address": "/cue/fire",
-  "value": { "cueId": "intro", "fadeTime": 2.0 }
+  "signal": "event",
+  "payload": { "cueId": "intro", "fadeTime": 2.0 }
 }`,
     use: 'Button presses, cue triggers, one-shot actions.'
   },
@@ -33,37 +34,43 @@ const signalData = {
     label: 'Stream',
     desc: 'High-rate data sent as fast as possible. No acknowledgment, no state. Optimized for throughput.',
     json: `{
-  "type": "STREAM",
+  "type": "PUBLISH",
   "address": "/sensors/accelerometer/x",
+  "signal": "stream",
   "value": 0.342
 }`,
     use: 'Sensor data, audio levels, motion tracking at 60Hz+.'
   },
   gesture: {
     label: 'Gesture',
-    desc: 'Time-series with lifecycle: begin, update, end. The router coalesces rapid updates (95-98% bandwidth savings).',
+    desc: 'Phased input: start, move, end. During a drag the router sends subscribers at most one move per coalescing interval (16 ms by default), and always the start and the end.',
     json: `{
-  "type": "GESTURE",
+  "type": "PUBLISH",
   "address": "/touch/1",
-  "value": { "phase": "update", "x": 0.5, "y": 0.3 },
-  "gestureId": "abc123"
+  "signal": "gesture",
+  "id": 1,
+  "phase": "move",
+  "payload": { "x": 0.5, "y": 0.3 }
 }`,
     use: 'Touch drags, fader sweeps, pen strokes.'
   },
   timeline: {
     label: 'Timeline',
-    desc: 'Scheduled sequences with transport controls (play, pause, seek). Clock-synced across all clients. Bundle multiple cues to fire at precise times.',
+    desc: 'Keyframes with times in microseconds from a start time on the router clock, sent as one message. Each subscriber plays it; the router does not. To fire several cues at one moment, send a BUNDLE with a timestamp instead.',
     json: `{
-  "type": "BUNDLE",
-  "at": 1706745600000000,
-  "messages": [
-    { "type": "SET", "address": "/lights/front/color", "value": "#ff0044" },
-    { "type": "SET", "address": "/lights/back/intensity", "value": 1.0 },
-    { "type": "EVENT", "address": "/audio/cue/start", "value": "act2-intro" },
-    { "type": "SET", "address": "/video/layer1/opacity", "value": 0.0 }
-  ]
+  "type": "PUBLISH",
+  "address": "/lights/front/intensity",
+  "signal": "timeline",
+  "value": {
+    "keyframes": [
+      { "time": 0, "value": 0.0, "easing": "linear" },
+      { "time": 2000000, "value": 1.0, "easing": "ease-out" }
+    ],
+    "loop": false,
+    "start_time": 1706745600000000
+  }
 }`,
-    use: 'Show cue lists, synchronized lighting + audio + video, timed animation sequences.'
+    use: 'Light fades, automation lanes, timed animation curves.'
   }
 }
 

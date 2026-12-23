@@ -11,8 +11,9 @@ useScrollAnimation(sectionRef)
     <div class="explainer-inner">
       <h2 class="fade-in">Clock Synchronization</h2>
       <p class="subtitle fade-in">
-        NTP-style clock sync lets every client agree on "now", to about a millisecond on a wired LAN.
-        Schedule a bundle and every device gets the change at the same moment.
+        Every client keeps an offset to the router's clock, taken from the server time in WELCOME,
+        and the router answers NTP-style SYNC messages for a closer estimate.
+        Schedule a bundle and the router applies all of it at that moment.
       </p>
 
       <div class="clock-diagram fade-in">
@@ -45,7 +46,7 @@ useScrollAnimation(sectionRef)
 
       <div class="formula-box fade-in">
         <div class="formula">offset = ((T2 - T1) + (T3 - T4)) / 2</div>
-        <div class="formula-note">Measured repeatedly and averaged; timestamps are in microseconds</div>
+        <div class="formula-note">The SYNC exchange; timestamps are in microseconds</div>
       </div>
     </div>
   </section>

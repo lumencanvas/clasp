@@ -55,11 +55,10 @@ room can be browsed).
    unless they also join it, but they can block its meta. This predates
    5.0.
 3. **A banned member's last presence stays listed** until it expires
-   (`--param-ttl`) or their app clears it on leaving; other members' apps
-   drop it as stale within half a minute.
-4. **Rooms created before 2026-12-18 have no `creatorId` in their meta.**
+   (`--param-ttl`; never on a relay run with `--no-ttl`, as the droplet
+   setup is) or their app clears it on leaving; other members' apps drop it
+   as stale within half a minute.
+4. **Rooms created by chat apps before 5.0 have no `creatorId` in their meta.**
    Their creator gets ERROR 403 on Promote, rename, visibility and password,
    and cannot repair it from the app, because changing the meta is itself
    creator only. New rooms are fine.
-
-These are tracked in `.internal/ROADMAP.md`.
