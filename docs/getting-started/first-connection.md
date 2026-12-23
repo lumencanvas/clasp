@@ -10,7 +10,7 @@ This guide walks you through connecting two clients to a CLASP router: one publi
 
 ## Prerequisites
 
-- Node.js 22+ (the publisher) and Python 3.9+ (the subscriber)
+- Node.js 22+ (the publisher) and Python 3.8+ (the subscriber)
 - A CLASP router running (see [Installation](../getting-started/README.md))
 
 ## Architecture
@@ -111,7 +111,7 @@ You should see temperature readings printing in the subscriber terminal as the p
 | Use events instead of state | `client.emit('/alerts/high-temp', { temp: 35 })` |
 | Subscribe more specifically | `on('/sensors/temperature')` instead of `on('/sensors/*')` |
 
-Events (via `emit()`) are fire-and-forget: they are not stored as state and will not be delivered to late joiners. Use `set()` when you need persistence, `emit()` when you need notifications.
+Events (via `emit()`) are not stored as state and will not be delivered to late joiners. Use `set()` when you need persistence, `emit()` when you need notifications.
 
 ## Understanding Addresses
 

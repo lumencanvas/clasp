@@ -38,7 +38,7 @@ Pre-shared key authentication. The simplest token type, designed for user-facing
 3. Client connects to the router WebSocket with the token in the Hello message.
 4. Router looks the token up in the relay's in-memory token store and creates a session with the token's scopes.
 
-Guest tokens (`POST /auth/guest`) skip the password step. They get the same scope templates as registered users, with `{userId}` set to the guest's id, so the templates decide what a guest can reach. With `--auth-port`, the relay does not start without `--app-config` unless `--no-guest` and `--no-register` turn both of those endpoints off. A token issued without scope templates (a login, with both off) grants nothing.
+Guest tokens (`POST /auth/guest`) skip the password step. They get the same scope templates as registered users, with `{userId}` set to the guest's id, so the templates decide what a guest can reach. A relay with `--auth-port` and no `--app-config` still starts, as 4.5 did, but gives every guest, registered user and login `read:/**` and `write:/**`, and logs a warning (deprecated). Pass `--app-config`, or turn both endpoints off with `--no-guest` and `--no-register`. A token issued without scope templates (a login, with both off) grants nothing.
 
 CPSK tokens live in the memory of the relay that issued them: they are lost when it restarts, and other relays in a cluster do not know them.
 

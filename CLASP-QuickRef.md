@@ -4,6 +4,8 @@ The full API on one page is in the [LLM Reference](docs/reference/llm-reference.
 
 ## Connection
 ```javascript
+import { Clasp } from '@clasp-to/core';
+
 const clasp = new Clasp('ws://localhost:7330');
 await clasp.connect();
 ```
@@ -49,7 +51,7 @@ clasp.bundle([...], { at: clasp.time() + 100000 });  // 100ms later
 
 | Type | Use | QoS | State? |
 |------|-----|-----|--------|
-| Param | Values with history | Confirm | Y |
+| Param | Current values, with a revision | Confirm | Y |
 | Event | Triggers | Confirm | N |
 | Stream | High-rate data | Fire | N |
 | Gesture | Touch/motion | Fire | N |
@@ -58,7 +60,7 @@ clasp.bundle([...], { at: clasp.time() + 100000 });  // 100ms later
 ## Discovery
 ```javascript
 // mDNS service: _clasp._tcp.local
-// UDP broadcast: port 7331
+// UDP broadcast: port 7331 (no router answers it yet)
 
 // In browser (no native discovery):
 const clasp = new Clasp('wss://192.168.1.42:7330');
@@ -67,7 +69,7 @@ const clasp = new Clasp('wss://192.168.1.42:7330');
 ## Frame Format (4 bytes minimum)
 ```
 [0]    Magic 'S' (0x53)
-[1]    Flags [QoS:2][TS:1][reserved:2][version:3]
+[1]    Flags [QoS:2][TS:1][encrypted:1][compressed:1][version:3]
 [2-3]  Payload length (uint16 BE)
 [4+]   Payload (binary encoded)
 ```
@@ -120,20 +122,21 @@ Wildcards (subscribe only):
 
 ## Common Ports
 - WebSocket: 7330
-- UDP Discovery: 7331
+- UDP Discovery: 7331 (no router answers it yet)
 - mDNS: 5353 (standard)
 
 ## Error Codes
 - 1xx: Protocol errors
 - 2xx: Address errors
 - 3xx: Permission errors
-- 4xx: State errors
+- 4xx: State errors (400 revision conflict, 401 lock held), plus 403 refused by a write rule, 410 replay history gone, 429 rate limit
 - 5xx: Server errors
 
 ## Security
 ```
 Scopes: read:/lumen/**   write:/lumen/layer/*/opacity   admin:/**
-Tokens: cpsk_... (login, guest)   cap_... (signed, delegatable)
+Tokens: cpsk_... (login, guest)   rtk_... (login, guest, with --token-signing-key)
+        cap_... (signed, delegatable)   ent_... (registered devices)
 ```
 See [Auth](docs/auth/README.md).
 

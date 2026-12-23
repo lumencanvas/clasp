@@ -39,16 +39,22 @@ client.close();
 pip install clasp-to
 ```
 
-Requires Python 3.9+.
+Requires Python 3.8+.
 
 Verify the installation:
 
 ```python
+import asyncio
 from clasp import Clasp
 
-client = Clasp('ws://localhost:7330', name='test')
-await client.connect()
-client.set('/hello', 'world')
+async def main():
+    client = Clasp('ws://localhost:7330', name='test')
+    await client.connect()
+    await client.set('/hello', 'world')
+    print(await client.get('/hello'))  # world
+    await client.close()
+
+asyncio.run(main())
 ```
 
 ### Rust

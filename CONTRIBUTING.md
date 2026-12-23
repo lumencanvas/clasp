@@ -11,7 +11,6 @@ Be respectful. We're all here to build cool stuff.
 ### Reporting Issues
 
 - Check existing issues first to avoid duplicates
-- Use the issue templates when available
 - Include reproduction steps for bugs
 - For feature requests, explain the use case
 
@@ -60,10 +59,10 @@ cargo build
 # Run tests
 cargo test --workspace
 
-# Build desktop app
+# Run the desktop app (Vite and Electron together)
 cd apps/bridge
 npm install
-npm run start
+npm run dev
 ```
 
 ### Project Structure
@@ -127,7 +126,7 @@ The desktop app is useful for manual testing:
 
 ```bash
 cd apps/bridge
-npm run start
+npm run dev
 ```
 
 ## Documentation
@@ -148,19 +147,18 @@ npm run start
 ### JavaScript/Vue
 
 - Use ES6+ features
-- Follow existing code style
-- No semicolons (project convention)
+- Follow the style of the file you change: some packages use semicolons and some do not
 
 ## Release Process
 
 Releases are automated via GitHub Actions when a tag is pushed:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v5.0.0
+git push origin v5.0.0
 ```
 
-This triggers builds for all platforms and creates a draft release.
+This builds the Rust binaries and the desktop app for each platform, pushes the relay image, and publishes a GitHub release with signed checksums. Packages for crates.io, npm and PyPI are published by hand; see [PUBLISHING.md](PUBLISHING.md).
 
 ## Getting Help
 

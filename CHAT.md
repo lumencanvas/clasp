@@ -14,10 +14,10 @@ Traditional chat apps require a dedicated server with REST endpoints, message da
 /chat/registry/rooms/{roomId}         -> SET  (public room discovery)
 /chat/user/{userId}/profile           -> SET  (display name, avatar)
 /chat/user/{userId}/friends/{friendId}-> SET  (friend list)
-/chat/requests/{targetId}             -> EMIT (friend request handshake)
+/chat/requests/{targetId}/{fromId}    -> SET  (friend request handshake)
 ```
 
-Messages are `EMIT` (fire-and-forget events), while presence and metadata are `SET` (persisted state that late-joiners receive automatically). Clients subscribe with wildcards (`/chat/room/*/presence/*`) and receive updates instantly. No polling, no REST calls.
+Messages are `EMIT` (events, which the relay does not store), while presence and metadata are `SET` (persisted state that late-joiners receive automatically). Clients subscribe with wildcards (`/chat/room/*/presence/*`) and receive updates instantly. No polling, no REST calls.
 
 ## End-to-End Encryption
 

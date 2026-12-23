@@ -28,7 +28,7 @@ Do not use CLASP for emergency stops, machine guarding, or anything where a late
 ## Access control
 
 - A relay started without auth lets anyone who can reach it read and write everything.
-- Login and guest tokens (`cpsk_`) are kept in memory. After a restart users log in again.
+- Login and guest tokens (`cpsk_`) are kept in memory. After a restart users log in again. Signed tokens (`rtk_`, with `--token-signing-key`) survive a restart but cannot be revoked.
 - A capability token cannot be taken back before it expires. Give them short lifetimes, or remove the trust anchor to refuse all of them.
 - With end-to-end encryption the relay cannot read values. It still sees addresses, sizes, timing and who is connected.
 - There has been no independent security audit.

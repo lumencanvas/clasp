@@ -115,12 +115,12 @@ A bridge is a small program that joins one protocol to the relay. Install the co
 ```bash
 cargo install clasp-cli
 
-clasp bridge -b osc -a 0.0.0.0:9000     # TouchOSC, Max, Resolume
+clasp bridge -b osc -a 0.0.0.0:9000 --output 192.168.1.20:9000   # TouchOSC, Max, Resolume
 clasp bridge -b midi                    # the default MIDI ports
 clasp sub "/**"                         # watch everything arrive
 ```
 
-The OSC message `/1/fader1` shows up at `/osc/1/fader1`. Writing to an address under `/osc` sends OSC back out.
+The OSC message `/1/fader1` shows up at `/osc/1/fader1`. Writing to an address under `/osc` sends OSC to the host and port given with `--output`; without it the OSC bridge only receives.
 
 Bridges share addresses, they do not guess what should control what. To make a fader drive a light, add a [rule](docs/server/rules.md) to the relay. The [TouchOSC to lights](docs/protocols/touchosc-to-lights.md) guide does this from start to finish.
 
@@ -178,7 +178,7 @@ Percentages are messages delivered. CLASP was the only one to deliver everything
 
 ## Upgrading from 4.x
 
-4.x clients work with a 5.0 relay and the other way round, which [`tools/compat`](tools/compat/) checks. A relay started with its 4.5 flags runs as before and logs a warning for each setting to change, so read [Upgrading to 5.0](docs/reference/upgrading-to-5.0.md) before you update a server. [CHANGELOG.md](CHANGELOG.md) lists everything.
+4.x clients work with a 5.0 relay and the other way round, which [`tools/compat`](tools/compat/) checks. A relay started with its 4.5 flags starts, reads them as 4.5 did and logs a warning for each setting to change (one exception: MQTT clients of an authenticated relay now need a token), so read [Upgrading to 5.0](docs/reference/upgrading-to-5.0.md) before you update a server. [CHANGELOG.md](CHANGELOG.md) lists everything.
 
 ## Documentation
 
@@ -198,7 +198,7 @@ cd clasp
 cargo test --workspace
 
 cd deploy/relay
-cargo run --release                     # WebSocket only
+cargo run --release                     # WebSocket and rendezvous only
 cargo run --release --features full     # every feature, as in the Docker image
 ```
 

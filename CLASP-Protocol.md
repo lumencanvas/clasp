@@ -1,16 +1,16 @@
 # CLASP Protocol Specification
 
 > [!IMPORTANT]
-> This is the original design document, kept for its reasoning. Parts of it were never built or have changed. The protocol as implemented is in the [Wire Protocol Specification](docs/reference/protocol-spec.md).
+> This is the original design document, kept for its reasoning. Parts of it were never built or have changed; those parts say so, and the code samples use the current APIs. The protocol as implemented is in the [Wire Protocol Specification](docs/reference/protocol-spec.md).
 
 **Creative Low-Latency Application Streaming Protocol**
 
-**Status**: Working Specification  
+**Status**: Original design document (see the note above)  
 **Author**: Developed for LumenCanvas and the creative tools community  
 **License**: CC0 1.0 Universal (Public Domain)
 
-> CLASP uses efficient binary encoding for compact, high-performance messaging.
-> SET messages are just 31 bytes. Encode/decode at 8-11M msg/s.
+> CLASP uses a compact binary encoding. A SET of a number is 16 bytes plus its address,
+> framing included: 30 bytes for `/lumen/opacity`.
 > Decoders support both binary encoding (default) and MessagePack (legacy compatibility).
 
 ---
@@ -19,9 +19,9 @@
 
 **What is CLASP?**
 
-Imagine you have a bunch of toys that can talk to each other - your keyboard, your lights, your tablet with cool visuals, and your computer. Right now, each toy speaks a different language. Your keyboard speaks "MIDI" (invented in 1983, before your parents were probably using computers!). Your lights might speak "DMX" or "Art-Net." Your tablet app probably speaks "WebSocket JSON" or something custom.
+Imagine you have a bunch of toys that can talk to each other: your keyboard, your lights, your tablet with cool visuals, and your computer. Right now, each toy speaks a different language. Your keyboard speaks "MIDI" (invented in 1983, before your parents were probably using computers!). Your lights might speak "DMX" or "Art-Net." Your tablet app probably speaks "WebSocket JSON" or something custom.
 
-CLASP is like giving all your toys a universal translator. But it's even better - it's a NEW language that's smarter than all the old ones. It remembers things (like "the brightness is currently 50%"), it's super fast (faster than you can blink), it works on WiFi, wired internet, or even Bluetooth, and it keeps secrets safe (so bad guys can't mess with your light show).
+CLASP is like giving all your toys a universal translator. But it's even better: it's a NEW language that's smarter than all the old ones. It remembers things (like "the brightness is currently 50%"), it's super fast (faster than you can blink), it works on WiFi, wired internet, or even Bluetooth, and it keeps secrets safe (so bad guys can't mess with your light show).
 
 **Why should I care?**
 
@@ -32,12 +32,12 @@ CLASP is like giving all your toys a universal translator. But it's even better 
 
 **The magic ingredients:**
 
-1. **Signals** - Not just messages, but signals with meaning: "this is a button press" vs "this is a fader position" vs "this is a timeline of changes"
-2. **Discovery** - Devices find each other automatically (like how your phone finds WiFi networks)
-3. **State** - Remembers what things are set to, so if you disconnect and reconnect, you don't lose everything
-4. **Timing** - Everything can be perfectly synchronized, even across the internet
-5. **Security** - Encrypted and permission-based, so only the right people can control the right things
-6. **Bridges** - Speaks the old languages too (MIDI, OSC, DMX), so your existing gear still works
+1. **Signals**: Not just messages, but signals with meaning: "this is a button press" vs "this is a fader position" vs "this is a timeline of changes"
+2. **Discovery**: Devices find each other automatically (like how your phone finds WiFi networks)
+3. **State**: Remembers what things are set to, so if you disconnect and reconnect, you don't lose everything
+4. **Timing**: Everyone shares one clock, so changes can be scheduled to happen together, even across the internet
+5. **Security**: Encrypted and permission-based, so only the right people can control the right things
+6. **Bridges**: Speaks the old languages too (MIDI, OSC, DMX), so your existing gear still works
 
 ---
 
@@ -67,7 +67,7 @@ Claiming "ESP32-friendly" while specifying 256-byte addresses and complex type s
 - 4KB RAM is tight; every byte matters
 
 ### 4. No API Design
-A protocol without a good API is just a spec document that collects dust. MIDI 2.0's slow adoption proves this - great spec, poor developer experience.
+A protocol without a good API is just a spec document that collects dust. MIDI 2.0's slow adoption proves this: great spec, poor developer experience.
 
 ### 5. State Conflict Resolution Was Handwavy
 "CRDT-ish" isn't a specification. Multi-controller scenarios need actual algorithms, not buzzwords.
@@ -99,12 +99,12 @@ A protocol without a good API is just a spec document that collects dust. MIDI 2
 
 ### Key Insights
 
-1. **mDNS works on LAN but fails in enterprise** - Need fallback mechanisms
-2. **WebRTC DataChannel achieves 1-10ms latency** - Worth the NAT traversal complexity
-3. **QUIC's connection migration survives IP changes** - Critical for mobile
-4. **MIDI 2.0's Property Exchange uses JSON** - Metadata doesn't need binary efficiency
-5. **sACN's multicast subscription model scales** - Devices should opt-in to streams
-6. **WiFi jitter kills musical timing** - Need jitter buffers and timestamp scheduling
+1. **mDNS works on LAN but fails in enterprise**: Need fallback mechanisms
+2. **WebRTC DataChannel achieves 1-10ms latency**: Worth the NAT traversal complexity
+3. **QUIC's connection migration survives IP changes**: Critical for mobile
+4. **MIDI 2.0's Property Exchange uses JSON**: Metadata doesn't need binary efficiency
+5. **sACN's multicast subscription model scales**: Devices should opt-in to streams
+6. **WiFi jitter kills musical timing**: Need jitter buffers and timestamp scheduling
 
 ---
 
@@ -137,7 +137,7 @@ A protocol without a good API is just a spec document that collects dust. MIDI 2
    Bundles can be scheduled for future execution. Clock sync is built-in, not bolted-on.
 
 7. **Security Without Ceremony**  
-   Encrypted by default, but local development doesn't require certificates.
+   Encrypted by default, but local development doesn't require certificates. (As built, a relay starts without TLS or auth, and a few flags turn them on.)
 
 8. **Legacy Is Respected**  
    MIDI, OSC, DMX bridges are defined in the spec, not afterthoughts.
@@ -155,8 +155,8 @@ A protocol without a good API is just a spec document that collects dust. MIDI 2
 ## 2.1 Transport Agnosticism
 
 CLASP is designed to be **transport-agnostic**. The protocol defines a binary frame format that can be carried over any byte-oriented transport. The frame format makes no assumptions about:
-- Packet ordering (handled by frame sequencing)
-- Reliability (handled by QoS levels)
+- Packet ordering (frames carry no sequence number; params carry revisions)
+- Reliability (QoS levels label each frame; the router does not resend a frame a client missed)
 - Connection semantics (stateless frames)
 - MTU size (length-prefixed, max 65KB)
 
@@ -210,14 +210,14 @@ CLASP uses a minimal binary frame format optimized for parsing efficiency:
 CLASP uses positional binary encoding for maximum efficiency:
 
 ```
-SET message (31 bytes for typical param):
-┌──────────┬──────────┬────────────┬─────────┬──────────┬──────────┐
-│ MsgType  │ Flags    │ AddrLen    │ Address │ Value    │ [Rev]    │
-│ 0x21     │ vtype+fl │ u16        │ UTF-8   │ encoded  │ u64?     │
-└──────────┴──────────┴────────────┴─────────┴──────────┴──────────┘
+SET message (12 bytes plus the address for a number, before the 4-byte frame header):
+┌──────────┬──────────┬────────────┬─────────┬──────────┬──────────┬──────────┐
+│ MsgType  │ Flags    │ AddrLen    │ Address │ Value    │ [Rev]    │ [TTL]    │
+│ 0x21     │ vtype+fl │ u16        │ UTF-8   │ encoded  │ u64?     │ u32?     │
+└──────────┴──────────┴────────────┴─────────┴──────────┴──────────┴──────────┘
 
-Flags byte: [7] has_revision [6] lock [5] unlock [3:0] value_type
-Value types: 0x00=null, 0x07=f64, 0x08=string, 0x09=bytes, 0x0A=array, 0x0B=map
+Flags byte: [7] has_revision [6] lock [5] unlock [4] has_ttl [3:0] value_type
+Value types: 0x00=null, 0x01=bool, 0x05=i64, 0x07=f64, 0x08=string, 0x09=bytes, 0x0A=array, 0x0B=map
 ```
 
 **MessagePack (Legacy)**: encoding bits `000`:
@@ -229,14 +229,13 @@ first payload byte: MessagePack map prefix (0x80-0x8F, 0xDE, 0xDF) indicates Mes
 
 CLASP uses compact binary encoding instead of MessagePack because:
 
-1. **55% smaller**: SET message 31 bytes vs 69 bytes
-2. **4x faster encode**: 8M msg/s vs 1.8M msg/s (Rust)
-3. **7x faster decode**: 11M msg/s vs 1.5M msg/s
-4. **Still debuggable**: Simple byte layout, no schema files needed
+1. **Smaller**: a SET is at least 40% smaller than with MessagePack and named keys (a codec test checks this)
+2. **Faster to encode and decode**: no key names to write or look up
+3. **Still debuggable**: Simple byte layout, no schema files needed
 
 ### 2.2.3 Embedded Optimization
 
-For severely constrained devices (< 8KB RAM), a "Lite" profile exists:
+For severely constrained devices (< 8KB RAM), a "Lite" profile was planned (it was never built; see `clasp-embedded` and the Arduino library in Part 13 for what exists):
 
 - Fixed 2-byte addresses (numeric IDs instead of paths)
 - No compression
@@ -247,10 +246,10 @@ Lite devices can communicate with full CLASP via a bridge.
 
 ## 2.3 WebSocket Specifics
 
-- URI: `wss://host:port/clasp` or `ws://host:port/clasp` (dev only)
+- URI: `wss://host:port` or `ws://host:port` (dev only). The router accepts any path, so `/clasp` works too
 - Subprotocol: `clasp` (binary encoding is default, MessagePack accepted for compatibility)
 - Binary mode only (no text frames)
-- Ping/Pong: Use WebSocket native ping/pong for keepalive
+- Ping/Pong: WebSocket native ping/pong for keepalive. The router pings a session that has been idle for its session timeout and closes it if there is no answer
 
 ```javascript
 const ws = new WebSocket('wss://localhost:7330/clasp', 'clasp');
@@ -275,7 +274,7 @@ const dcReliable = peerConnection.createDataChannel('clasp-reliable', {
 });
 ```
 
-**ICE/STUN/TURN**: Use standard WebRTC infrastructure. CLASP doesn't define signaling - use whatever works (WebSocket signaling server, manual SDP exchange, etc.)
+**ICE/STUN/TURN**: Use standard WebRTC infrastructure. CLASP doesn't define signaling; use whatever works (WebSocket signaling server, manual SDP exchange, etc.)
 
 ---
 
@@ -289,9 +288,11 @@ CLASP defines three discovery mechanisms in priority order:
 
 Service type: `_clasp._tcp.local`
 
+`clasp-router --announce` advertises it (`clasp-relay` does not), and the Rust crate `clasp-discovery` browses for it.
+
 TXT records:
 ```
-version=1
+version=2
 name=LumenCanvas Studio
 features=psetg      (p=Param, s=Stream, e=Event, t=Timeline, g=Gesture)
 ws=7330             (WebSocket port)
@@ -300,7 +301,7 @@ ws=7330             (WebSocket port)
 Example using avahi/Bonjour:
 ```
 LumenCanvas._clasp._tcp.local. 
-  TXT "version=1" "name=LumenCanvas Studio" "features=psetg" "ws=7330"
+  TXT "version=2" "name=LumenCanvas Studio" "features=psetg" "ws=7330"
   SRV 0 0 7330 studio.local.
   A 192.168.1.42
 ```
@@ -313,7 +314,7 @@ When mDNS is unavailable (common in enterprise networks):
 - Broadcast address: 255.255.255.255 or subnet broadcast
 - Message: `HELLO` packet (defined in §5.1)
 
-Devices respond with `ANNOUNCE` via unicast to sender.
+Devices respond with `WELCOME` via unicast to the sender. The discovering client then connects over WebSocket on port 7330 of the address that answered. As built, `clasp-discovery` sends the broadcast and reads the answers, but no CLASP router answers it yet.
 
 ### 3.1.3 Rendezvous Server (WAN Discovery)
 
@@ -340,7 +341,7 @@ GET /api/v1/discover?tag=lumen
 ]
 ```
 
-**Note**: Anthropic/LumenCanvas may operate a public rendezvous server. Self-hosting is also supported.
+**Note**: `clasp-relay` serves this API when started with `--rendezvous-port`, and `DELETE /api/v1/unregister/{id}` and `POST /api/v1/refresh/{id}` need the secret returned at registration. With auth on, register and discover need a token.
 
 ## 3.2 Browser Discovery Limitations
 
@@ -356,7 +357,7 @@ Browsers cannot:
 ```
 ┌──────────────┐     mDNS Query     ┌──────────────┐
 │   Browser    │ ────────────────X  │              │ (browsers can't mDNS)
-│   Client     │                    │   CLASP │
+│   Client     │                    │    CLASP     │
 │              │     WebSocket      │    Device    │
 │              │ ◄─────────────────►│              │
 └──────────────┘                    └──────────────┘
@@ -379,7 +380,7 @@ Browsers cannot:
 
 ## 4.1 Signal Type Overview
 
-CLASP distinguishes signal types at the protocol level. This isn't metadata - it affects routing, storage, reliability, and UI behavior.
+CLASP distinguishes signal types at the protocol level. This isn't metadata: it affects routing, storage, reliability, and UI behavior.
 
 | Type | Purpose | Default QoS | State? | Coalesce? |
 |------|---------|-------------|--------|-----------|
@@ -414,11 +415,13 @@ When two clients write simultaneously:
 
 | Strategy | Behavior | Use Case |
 |----------|----------|----------|
-| `lww` | Last-Write-Wins (by timestamp) | Default. Simple. |
+| `lww` | Last-Write-Wins (by arrival at the router) | Default. Simple. |
 | `max` | Keep maximum value | Meters, levels |
 | `min` | Keep minimum value | Limits |
 | `lock` | First writer holds lock | Exclusive control |
 | `merge` | Application-defined merge | Complex objects |
+
+As built, a SET cannot choose a strategy. The router stores every param with `lww`, and a SET with `lock` takes the lock described below. The other strategies exist on `clasp_core::state::ParamState` (`with_strategy`) for Rust code that keeps its own state.
 
 ### 4.2.2 Lock Strategy Details
 
@@ -428,19 +431,21 @@ For `lock` strategy:
 // Request lock
 SET { address: "/mixer/fader/1", value: 0.5, lock: true }
 
-// Server response if lock granted
-ACK { address: "/mixer/fader/1", locked: true, holder: "session:abc" }
+// Server response if lock granted (only to a client whose HELLO did not list `noack`)
+ACK { address: "/mixer/fader/1", revision: 7 }
 
-// Server response if lock denied
-ERROR { code: 401, message: "Lock held", holder: "session:xyz" }
+// Server response if lock denied (the holder is not named)
+ERROR { code: 401, message: "Parameter is locked by another session" }
 
-// Release lock
+// Release lock (only the holder can)
 SET { address: "/mixer/fader/1", value: 0.5, unlock: true }
 ```
 
+A lock also ends when the session that holds it ends.
+
 ## 4.3 Event (Triggers)
 
-Events are ephemeral - they happen and are gone.
+Events are ephemeral: they happen and are gone.
 
 ```javascript
 {
@@ -474,10 +479,12 @@ SUBSCRIBE {
   options: {
     maxRate: 30,        // Downsample to 30Hz
     epsilon: 0.01,      // Only send if change > 1%
-    window: 100         // Buffer 100ms of samples
+    window: 100         // Buffer 100ms of samples (not implemented)
   }
 }
 ```
+
+The router honors `maxRate` and `epsilon`; it ignores `window`.
 
 ## 4.5 Gesture (Phased Input)
 
@@ -550,7 +557,7 @@ Timelines are immutable once published. To modify, publish a new timeline. The r
 ```javascript
 {
   type: "HELLO",
-  version: 2,
+  version: 1,
   name: "LumenCanvas Controller",
   features: ["param", "event", "stream"],
   capabilities: {
@@ -565,12 +572,12 @@ Timelines are immutable once published. To modify, publish a new timeline. The r
 ```javascript
 {
   type: "WELCOME",
-  version: 2,
+  version: 1,
   session: "abc123",       // Assigned session ID
   name: "LumenCanvas Studio",
   features: ["param", "event", "stream", "timeline"],
-  time: 1704067200,        // Server time (µs)
-  token: "bearer:xyz..."   // Optional capability token
+  time: 1704067200000000,  // Server time (µs since the Unix epoch)
+  token: "bearer:xyz..."   // Optional (the router does not send one)
 }
 ```
 
@@ -614,7 +621,7 @@ Nodes advertise their signals:
   options: {
     maxRate: 30,
     epsilon: 0.01,
-    history: 1              // Request last 1 value
+    history: 1              // Not implemented: the router sends current values in a SNAPSHOT
   }
 }
 ```
@@ -666,7 +673,7 @@ An address with no value gets no reply unless the client's HELLO listed the `not
 
 ## 5.6 BUNDLE
 
-Atomic group of messages with optional scheduled execution:
+Atomic group of messages with optional scheduled execution. The router checks every message (scopes, write rules) before applying any, and refuses the whole bundle if one fails. A SET the state store then refuses (a lock, a revision) gets its own ERROR, and the rest still apply.
 
 ```javascript
 {
@@ -725,21 +732,28 @@ Error codes:
 
 ## 6.1 Scalar Types (Binary Encoding)
 
+Bytes count the type code and the data.
+
 | Type | Code | Bytes | Description |
 |------|---------|-------|-------------|
 | `null` | 0x00 | 1 | No value |
-| `bool` | 0x01/0x02 | 1 | false/true |
-| `i32` | 0x05 | 5 | Signed 32-bit (big-endian) |
-| `i64` | 0x06 | 9 | Signed 64-bit (big-endian) |
-| `f64` | 0x07 | 9 | 64-bit float (big-endian) |
+| `bool` | 0x01 | 2 | One byte, 0 = false, 1 = true |
+| `i8` | 0x02 | 2 | Signed 8-bit (decoded only) |
+| `i16` | 0x03 | 3 | Signed 16-bit, big-endian (decoded only) |
+| `i32` | 0x04 | 5 | Signed 32-bit, big-endian (decoded only) |
+| `i64` | 0x05 | 9 | Signed 64-bit, big-endian |
+| `f32` | 0x06 | 5 | 32-bit float, big-endian (decoded only) |
+| `f64` | 0x07 | 9 | 64-bit float, big-endian |
 | `str` | 0x08 | 3+ | Length-prefixed UTF-8 (u16 + bytes) |
-| `bin` | 0x09 | 5+ | Length-prefixed binary (u32 + bytes) |
-| `array` | 0x0A | 5+ | Length-prefixed (u32 + items) |
-| `map` | 0x0B | 5+ | Length-prefixed (u32 + key-value pairs) |
+| `bin` | 0x09 | 3+ | Length-prefixed binary (u16 + bytes) |
+| `array` | 0x0A | 3+ | Count-prefixed (u16 + items, each with its type code) |
+| `map` | 0x0B | 3+ | Count-prefixed (u16 + pairs of a string key and a typed value) |
+
+Encoders write every integer as `i64` and every float as `f64`; decoders also read the narrower codes.
 
 ## 6.2 Creative Primitives (Extension Types)
 
-Extension types for creative data (used in arrays):
+Extension types for creative data were planned (used in arrays). They were not built: the codec has no such codes, so send a vector or color as an array or a map.
 
 | Type | Ext Code | Encoding | Description |
 |------|----------|----------|-------------|
@@ -756,10 +770,10 @@ Extension types for creative data (used in arrays):
 Arrays and maps use length-prefixed encoding:
 
 ```javascript
-// Array (type 0x0A, then u32 count, then typed elements)
+// Array (type 0x0A, then u16 count, then typed elements)
 [0.5, 0.3, 0.8]
 
-// Map (type 0x0B, then u32 count, then key-value pairs)
+// Map (type 0x0B, then u16 count, then key-value pairs)
 { x: 0.5, y: 0.3, pressure: 0.8 }
 ```
 
@@ -772,43 +786,39 @@ Arrays and maps use length-prefixed encoding:
 | Mode | Use Case | Requirements |
 |------|----------|--------------|
 | **Open** | Development, trusted LAN | None |
-| **Encrypted** | Production | TLS for WebSocket, DTLS for UDP/DataChannel |
-| **Authenticated** | Multi-user | Encrypted + capability tokens |
+| **Encrypted** | Production | TLS for WebSocket, QUIC and MQTT; DTLS for WebRTC DataChannel |
+| **Authenticated** | Multi-user | Encrypted + tokens with scopes |
 
 ## 7.2 Encryption
 
 For WebSocket: Use WSS (TLS 1.3).
 
-For UDP/DataChannel: Use DTLS (built into WebRTC).
+For WebRTC DataChannel: DTLS (built into WebRTC). The raw UDP, TCP and serial transports are not encrypted.
 
 For native QUIC: TLS 1.3 is mandatory.
 
-## 7.3 Capability Tokens
+## 7.3 Tokens and Scopes
 
-JSON Web Tokens (JWT) with CLASP claims:
+The design called for JSON Web Tokens with value and rate constraints. That was not built. A client sends a token in HELLO, and the router turns it into scopes of the form `action:pattern`, with the actions `read`, `write`, `admin` and `federation`:
 
-```javascript
-{
-  "iss": "clasp:lumencanvas",
-  "sub": "user:moheeb",
-  "iat": 1704067200,
-  "exp": 1704153600,
-  "sf": {
-    "read": ["/lumen/**"],
-    "write": ["/lumen/scene/*/layer/*/opacity"],
-    "constraints": {
-      "/lumen/scene/*/layer/*/opacity": {
-        "range": [0, 1],
-        "maxRate": 60
-      }
-    }
-  }
-}
 ```
+read:/lumen/**
+write:/lumen/scene/*/layer/*/opacity
+write[param]:/mixer/**
+```
+
+| Prefix | Kind | Made by |
+|--------|------|---------|
+| `cpsk_` | Random token the router keeps in memory | `clasp token create`, or the relay's `/auth/register`, `/auth/login` and `/auth/guest` |
+| `rtk_` | Signed relay token (Ed25519) | The same relay endpoints, on a relay started with `--token-signing-key` |
+| `cap_` | Capability token (Ed25519); each delegation can only narrow its scopes | `clasp token cap create` and `clasp token cap delegate` |
+| `ent_` | Entity token for a device or service in the relay's registry | `clasp token entity mint` |
+
+Tokens carry no value or rate constraints. A relay limits each session's rate with `--rate-limit`, and its app config write rules check writes against the writer's identity and stored state. See [Auth](docs/auth/README.md).
 
 ## 7.4 Pairing (Zero-Config Security)
 
-For local/studio setups without PKI:
+Planned for local/studio setups without PKI, and not built:
 
 1. Server displays 6-digit code
 2. Client enters code (or scans QR)
@@ -845,13 +855,15 @@ Bridges are CLASP nodes that translate legacy protocols:
 ```
 MIDI → CLASP
 ─────────────────
-Note On/Off     → /midi/{device}/note      Event { note, velocity, channel }
-CC              → /midi/{device}/cc/{num}  Param u8
-Pitch Bend      → /midi/{device}/bend      Param i16 (-8192 to 8191)
-Program Change  → /midi/{device}/program   Event { program, channel }
-Clock           → /midi/{device}/clock     Event (24 PPQ)
-Start/Stop      → /midi/{device}/transport Event { state: "start"|"stop"|"continue" }
+Note On/Off     → /midi/{device}/ch/{ch}/note       Event { note, velocity, on }
+CC              → /midi/{device}/ch/{ch}/cc/{num}   Param 0 to 127
+Pitch Bend      → /midi/{device}/ch/{ch}/bend       Param (-8192 to 8191)
+Program Change  → /midi/{device}/ch/{ch}/program    Event, payload the program number
+Clock           → /midi/{device}/clock              Event (24 PPQ)
+Start/Stop      → /midi/{device}/transport          Event, payload "start", "stop" or "continue"
 ```
+
+`{device}` is the bridge's device name (`default` unless set) and `{ch}` is 0 to 15.
 
 ## 8.3 OSC Bridge Mapping
 
@@ -866,11 +878,13 @@ OSC Bundle [timetag]
 ```
 
 Type mapping:
-- OSC int32 → CLASP i32
-- OSC float32 → CLASP f32
+- OSC int32, int64 → CLASP integer
+- OSC float32, double → CLASP float
 - OSC string → CLASP str
 - OSC blob → CLASP bin
-- OSC timetag → CLASP timestamp
+- OSC bool, nil → CLASP bool, null
+- OSC timetag → CLASP bundle timestamp (NTP seconds since 1900 become Unix microseconds; "immediately" means no timestamp)
+- Several arguments → CLASP array
 
 ## 8.4 DMX/Art-Net/sACN Bridge Mapping
 
@@ -878,17 +892,18 @@ Type mapping:
 DMX Universe 1, Channel 47 = 255
   → CLASP SET /dmx/1/47 255
 
-Art-Net Universe 0:1:2, Channel 1-512
-  → CLASP /artnet/0/1/2/{channel} Param u8
+Art-Net Universe 0x12 (net 0, subnet 1, universe 2), Channel 1-512
+  → CLASP /artnet/18/{channel} Param 0 to 255
 
-sACN Universe 100, Priority 200
-  → CLASP /sacn/100/{channel} Param u8
-     (priority in metadata)
+sACN Universe 100, Channel 1-512
+  → CLASP /sacn/100/{channel} Param 0 to 255
 ```
+
+The DMX bridge only sends: a SET to `/dmx/{universe}/{channel}` goes out on the USB interface for that universe.
 
 ## 8.5 Bridge Announcements
 
-Bridges identify themselves with `bridge` metadata:
+The design had bridges identify themselves with `bridge` metadata. The bridges in `clasp-bridge` do not send ANNOUNCE yet:
 
 ```javascript
 {
@@ -914,7 +929,7 @@ All timestamps are 64-bit unsigned integers representing microseconds since:
 - **Session time**: Microseconds since session start (for relative timing)
 - **Unix time**: Microseconds since 1970-01-01 (for absolute timing)
 
-Session time is preferred for live performance (avoids UTC issues).
+Session time was planned for live performance (avoids UTC issues). The router uses Unix time on its own clock: WELCOME carries it, and clients keep an offset to it (`time()` in the JS client).
 
 ## 9.2 Clock Synchronization
 
@@ -940,7 +955,7 @@ Bundles with timestamps execute at the specified time:
 }
 ```
 
-**Tolerance**: Receivers execute bundles within ±1ms of scheduled time.
+The router holds a bundle whose timestamp (microseconds since the Unix epoch, on the router's clock) is in the future and applies it then. A bundle may be at most an hour ahead, a session may have 256 waiting (about 1 MiB), and they are dropped when the session ends. How close to its time a bundle runs depends on the router host's timers; no tolerance is guaranteed.
 
 ## 9.4 Jitter Buffer
 
@@ -963,39 +978,43 @@ Jitter Buffer: 20-50ms
 
 # Part 10: High-Level API Design
 
+The design sketched one API for every language. The clients that exist follow it closely; the samples below use their real names. Each SDK guide in `docs/sdk/` has the full API.
+
 ## 10.1 Design Philosophy
 
 The API should make simple things trivial:
 
 ```javascript
-// This should work in 3 lines
-const sf = new CLASP('wss://localhost:7330');
+// A few lines
+const sf = await new ClaspBuilder('wss://localhost:7330').connect();
 sf.on('/lumen/scene/*/layer/*/opacity', (value, address) => console.log(address, value));
 sf.set('/lumen/scene/0/layer/0/opacity', 0.5);
 ```
 
 ## 10.2 JavaScript API (Browser + Node)
 
+`@clasp-to/core` 4.4.0. In a page without a bundler, the script tag build gives the global `CLASP` (`CLASP.Clasp`, `CLASP.ClaspBuilder`).
+
 ### Connection
 
 ```javascript
-import { CLASP } from 'clasp';
+import { Clasp, ClaspBuilder } from '@clasp-to/core';
 
 // Simple connection
-const sf = new CLASP('wss://localhost:7330');
+const sf = new Clasp('wss://localhost:7330');
+await sf.connect();
 
 // With options
-const sf = new CLASP({
-  url: 'wss://localhost:7330',
-  name: 'My Controller',
-  token: 'bearer:...',
-  reconnect: true
-});
+const sf = await new ClaspBuilder('wss://localhost:7330')
+  .withName('My Controller')
+  .withToken('cpsk_...')
+  .withReconnect(true)
+  .connect();
 
 // Events
-sf.on('connect', () => console.log('Connected'));
-sf.on('disconnect', () => console.log('Disconnected'));
-sf.on('error', (err) => console.error(err));
+sf.onConnect(() => console.log('Connected'));
+sf.onDisconnect((reason) => console.log('Disconnected', reason));
+sf.onError((err) => console.error(err));
 ```
 
 ### Reading State
@@ -1006,7 +1025,7 @@ const opacity = await sf.get('/lumen/scene/0/layer/0/opacity');
 
 // Subscribe to changes
 sf.subscribe('/lumen/scene/*/layer/*/opacity', (value, address, meta) => {
-  console.log(`${address} = ${value} (rev: ${meta.revision})`);
+  console.log(`${address} = ${value} (rev: ${meta?.revision})`);
 });
 
 // Subscribe with options
@@ -1055,64 +1074,78 @@ sf.bundle([...], { at: sf.time() + 100000 }); // 100ms from now
 ### Discovery
 
 ```javascript
-import { discover } from 'clasp';
+import { discover } from '@clasp-to/sdk';
 
-// Find devices on LAN (native only, not browser)
-const devices = await discover({ timeout: 5000 });
-// [{ name: 'LumenCanvas', url: 'wss://192.168.1.42:7330', ... }]
+// Ask a relay's rendezvous server (clasp-relay --rendezvous-port)
+const routers = await discover({ rendezvousUrl: 'https://relay.example.com:7340', tag: 'lumen' });
 
 // In browser, use known endpoints or QR scanning
 ```
 
+The JavaScript clients do not query mDNS. The Rust crate `clasp-discovery` does mDNS and UDP broadcast discovery.
+
 ### Introspection
 
 ```javascript
-// Get available signals
-const signals = await sf.query('/lumen/**');
+// Signals the client has seen in ANNOUNCE and RESULT messages
+const signals = sf.querySignals('/lumen/**');
 // [{ address: '/lumen/scene/0/layer/0/opacity', type: 'param', ... }]
 ```
 
 ## 10.3 Python API
 
+`clasp-to` 4.3.0, an asyncio client:
+
 ```python
+import asyncio
 from clasp import Clasp
 
-# Connect
-sf = CLASP('wss://localhost:7330')
+async def main():
+    # Connect
+    sf = Clasp('wss://localhost:7330')
+    await sf.connect()
 
-# Subscribe
-@sf.on('/lumen/scene/*/layer/*/opacity')
-def on_opacity(value, address):
-    print(f'{address} = {value}')
+    # Subscribe
+    @sf.on('/lumen/scene/*/layer/*/opacity')
+    def on_opacity(value, address):
+        print(f'{address} = {value}')
 
-# Set
-sf.set('/lumen/scene/0/layer/0/opacity', 0.5)
+    # Set
+    await sf.set('/lumen/scene/0/layer/0/opacity', 0.5)
 
-# Event loop
-sf.run()  # or use asyncio
+    await asyncio.Event().wait()  # keep running
+
+asyncio.run(main())
 ```
 
-## 10.4 Embedded C API
+Outside asyncio code, `sf.run()` connects and handles messages until the connection ends.
 
-```c
-#include "clasp.h"
+## 10.4 Embedded API
 
-// Initialize (UDP mode)
-sf_ctx_t* sf = sf_init_udp("192.168.1.100", 7331);
+The design had a C API (`sf_init_udp`, `sf_set_f32`). It was not built. What exists is the Arduino library (C++, over raw TCP with any Arduino `Client` such as `WiFiClient`; it needs `clasp-router` built with its `tcp` feature, since `clasp-relay` has no TCP listener) and `clasp-embedded`, a `no_std` Rust crate without an allocator:
 
-// Send param
-sf_set_f32(sf, "/controller/fader/1", 0.75f);
+```cpp
+#include <WiFi.h>
+#include <Clasp.h>
 
-// Receive (polling)
-sf_message_t msg;
-while (sf_recv(sf, &msg, 0)) {
-    if (msg.type == SF_MSG_SET) {
-        printf("%s = %f\n", msg.address, msg.value.f32);
-    }
+WiFiClient tcp;
+ClaspClient clasp(tcp);
+
+void onFader(const char* address, ClaspValue value) {
+  if (value.type == ClaspValue::Float) Serial.println(value.f);
 }
 
-// Cleanup
-sf_free(sf);
+void setup() {
+  // ... join WiFi first
+  clasp.connect("192.168.1.100", 7330, "ESP32");
+  clasp.subscribe("/controller/fader/*", onFader);
+}
+
+void loop() {
+  clasp.loop();  // Receive and dispatch; false when disconnected
+  clasp.set("/sensors/light", (float)analogRead(34));
+  delay(100);
+}
 ```
 
 ---
@@ -1124,27 +1157,27 @@ sf_free(sf);
 | Level | Requirements | Target |
 |-------|--------------|--------|
 | **Minimal** | WebSocket, HELLO/WELCOME, SET/PUBLISH | Browser apps |
-| **Standard** | Minimal + SUBSCRIBE, Param/Event/Stream, MessagePack | Desktop apps |
+| **Standard** | Minimal + SUBSCRIBE, Param/Event/Stream | Desktop apps |
 | **Full** | Standard + Timeline, Gestures, Discovery, Bridges | Professional tools |
-| **Embedded** | UDP, numeric addresses, fixed types | Microcontrollers |
+| **Embedded** | Raw TCP or another link, a subset of messages, fixed buffers | Microcontrollers |
 
 ## 11.2 Minimal Implementation (~200 LOC)
 
 A minimal CLASP client needs:
 
 1. WebSocket connection
-2. MessagePack encode/decode
+2. The binary encoding (a router decodes MessagePack payloads too, but always answers in the binary encoding)
 3. HELLO/WELCOME handshake
 4. SET for sending params
-5. PUBLISH for receiving
+5. SUBSCRIBE, and decoding SNAPSHOT, SET and PUBLISH for receiving
 
 That's it. No discovery, no encryption, no complex state management.
 
 ## 11.3 Test Suite
 
 `tools/clasp-test` in the repository checks a running server: connection,
-parameters set and read back, events between two clients, and round-trip
-latency.
+parameters set and read back, events between two clients, round-trip
+latency, a stress run and several clients at once.
 
 ```bash
 cargo run -p clasp-test -- -u ws://localhost:7330 all
@@ -1158,21 +1191,21 @@ It is a smoke test, not a full conformance suite.
 
 ## 12.1 Feature Matrix
 
-| Feature | SF/2 | OSC | MIDI 2.0 | Art-Net | MQTT | WebSocket |
+| Feature | CLASP | OSC | MIDI 2.0 | Art-Net | MQTT | WebSocket |
 |---------|------|-----|----------|---------|------|-----------|
-| Browser native | ✓ | ✗ | ✗ | ✗ | △ | ✓ |
-| Typed data | ✓ | △ | ✓ | ✗ | ✗ | ✗ |
-| Semantic signals | ✓ | ✗ | △ | ✗ | ✗ | ✗ |
-| State management | ✓ | ✗ | △ | ✗ | △ | ✗ |
-| Conflict resolution | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
-| Time sync | ✓ | △ | △ | ✗ | ✗ | ✗ |
-| Scheduled messages | ✓ | △ | ✗ | ✗ | ✗ | ✗ |
-| Auto-discovery | ✓ | ✗ | △ | △ | ✗ | ✗ |
-| Encryption built-in | ✓ | ✗ | ✗ | ✗ | △ | △ |
-| Capability tokens | ✓ | ✗ | ✗ | ✗ | △ | ✗ |
-| Introspection | ✓ | ✗ | ✓ | △ | ✗ | ✗ |
-| Embedded friendly | ✓ | △ | △ | △ | ✓ | ✗ |
-| P2P support | ✓ | △ | ✗ | ✗ | ✗ | ✗ |
+| Browser native | Yes | No | No | No | Partial | Yes |
+| Typed data | Yes | Partial | Yes | No | No | No |
+| Semantic signals | Yes | No | Partial | No | No | No |
+| State management | Yes | No | Partial | No | Partial | No |
+| Conflict resolution | Yes | No | No | No | No | No |
+| Time sync | Yes | Partial | Partial | No | No | No |
+| Scheduled messages | Yes | Partial | No | No | No | No |
+| Auto-discovery | Yes | No | Partial | Partial | No | No |
+| Encryption built-in | Yes | No | No | No | Partial | Partial |
+| Capability tokens | Yes | No | No | No | Partial | No |
+| Introspection | Yes | No | Yes | Partial | No | No |
+| Embedded friendly | Yes | Partial | Partial | Partial | Yes | No |
+| P2P support | Yes | Partial | No | No | No | No |
 
 ## 12.2 Migration Paths
 
@@ -1187,14 +1220,14 @@ It is a smoke test, not a full conformance suite.
 - Gain: higher resolution, state, networking
 
 ### From WebSocket JSON
-- Replace JSON with MessagePack
+- Replace JSON with the CLASP binary encoding (the client libraries do this)
 - Add signal type semantics
 - Gain: efficiency, interoperability, discovery
 
 ### From MQTT
 - Similar pub/sub model
 - Add signal types
-- Gain: creative primitives, timing, state
+- Gain: locks and revisions, scheduled bundles, state for late joiners
 
 ---
 
@@ -1202,71 +1235,76 @@ It is a smoke test, not a full conformance suite.
 
 ## 13.1 Official Implementations
 
-| Name | Language | Status | Notes |
-|------|----------|--------|-------|
-| `clasp-js` | JavaScript | Reference | Browser + Node.js |
-| `clasp-py` | Python | Reference | Sync + async |
-| `clasp-rs` | Rust | Reference | Native + WASM |
-| `clasp-c` | C | Reference | Embedded friendly |
+All in this repository:
+
+| Name | Language | Version | Notes |
+|------|----------|---------|-------|
+| `@clasp-to/core` | JavaScript, TypeScript | 4.4.0 | Browser + Node.js 22 (`bindings/js/packages/clasp-core`) |
+| `@clasp-to/sdk`, `@clasp-to/crypto` | JavaScript, TypeScript | 5.0.0 | Higher-level client and end-to-end encryption |
+| `clasp-to` | Python | 4.3.0 | asyncio client (`bindings/python`) |
+| `clasp-client`, `clasp-core` and the other `clasp-*` crates | Rust | 5.0.0 | Native; `clasp-wasm` builds a browser client |
+| `clasp-embedded` | Rust (`no_std`) | 5.0.0 | No allocator, bring your own link |
+| Arduino library | C++ | 1.2.0 | ESP32, ESP8266 and other boards, over raw TCP (`bindings/arduino`) |
 
 ## 13.2 Router Implementation
 
-Reference router features:
-- Multi-transport (WS, WebRTC, UDP)
-- mDNS discovery
-- Bridge hosting
-- Recording/playback
-- Web admin UI
+Two router programs are built on the `clasp-router` crate:
+
+- **`clasp-relay`** (`deploy/relay`, also the Docker image `ghcr.io/lumencanvas/clasp-relay`): WebSocket (with `wss://` from `--ws-tls`), QUIC, MQTT and OSC servers, a rendezvous server for WAN discovery, auth with tokens and an app config, a journal with event replay, rules, federation, and clusters over NATS. Each feature is chosen when the relay is built and turned on with a flag.
+- **`clasp-router`** (`tools/clasp-router`, package `clasp-router-server`): one transport per process (WebSocket by default; QUIC and TCP with the `quic` and `tcp` features), mDNS announcement, CPSK tokens, and a journal with the `journal` feature.
+
+Apart from the relay's MQTT and OSC servers, bridges run outside the router: `clasp bridge` from the CLI, or the desktop Bridge app. There is no web admin UI.
 
 ```bash
-npx clasp-router --port 7330 --discovery mdns
+docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay
+
+cargo run --release -p clasp-router-server -- --listen 0.0.0.0:7330 --announce
 ```
 
 ---
 
 # Appendix A: Wire Format Examples
 
+Both examples are in the binary encoding, as `clasp_core::codec::encode` writes them.
+
 ## A.1 Simple SET Message
 
 ```
-Hex: 53 00 00 1A 82 A4 74 79 70 65 03 A7 61 64 64 72 65 73 73 
-     B1 2F 6C 75 6D 65 6E 2F 6F 70 61 63 69 74 79 A5 76 61 6C
-     75 65 CA 3F 40 00 00
+Hex: 53 41 00 1A 21 07 00 0E 2F 6C 75 6D 65 6E 2F 6F 70 61 63
+     69 74 79 3F E8 00 00 00 00 00 00
 
 Breakdown:
 53          Magic ('S')
-00          Flags (no timestamp, QoS fire, no encryption)
+41          Flags (QoS confirm, no timestamp, encoding 1 = binary)
 00 1A       Payload length (26 bytes)
-[MessagePack payload]:
-  82        Map with 2 entries
-  A4 type   Key: "type"
-  03        Value: 3 (SET)
-  A7 address Key: "address"
-  B1 ...    Value: "/lumen/opacity" (fixstr)
-  A5 value  Key: "value"
-  CA ...    Value: 0.75 (float32)
+[Binary payload]:
+  21        SET
+  07        Flags: no revision, no lock, value type f64
+  00 0E     Address length (14)
+  2F ... 79 "/lumen/opacity"
+  3F E8 ... Value: 0.75 (f64)
 ```
 
 ## A.2 Bundle with Timestamp
 
 ```
-Hex: 53 20 00 45 00 00 01 8D 6B 2F 3A 00 83 A4 74 79 70 65 06 
-     A9 74 69 6D 65 73 74 61 6D 70 CF 00 00 01 8D 6B 2F 4A 00
-     A8 6D 65 73 73 61 67 65 73 92 ...
+Hex: 53 81 00 38 30 80 00 02 00 06 0D D7 10 22 A6 A0 00 14 21 07
+     00 08 2F 6C 69 67 68 74 2F 31 3F F0 00 00 00 00 00 00 00 14
+     21 07 00 08 2F 6C 69 67 68 74 2F 32 00 00 00 00 00 00 00 00
 
 Breakdown:
 53          Magic ('S')
-20          Flags (timestamp present, QoS fire)
-00 45       Payload length (69 bytes)
-00 00 01 8D 6B 2F 3A 00  Timestamp (8 bytes, µs)
-[MessagePack payload]:
-  83        Map with 3 entries
-  A4 type   "type"
-  06        6 (BUNDLE)
-  A9 timestamp "timestamp"
-  CF ...    uint64 scheduled time
-  A8 messages "messages"
-  92 ...    Array of 2 messages
+81          Flags (QoS commit, no frame timestamp, encoding 1 = binary)
+00 38       Payload length (56 bytes)
+[Binary payload]:
+  30        BUNDLE
+  80        Flags: scheduled time present
+  00 02     2 messages
+  00 06 0D D7 10 22 A6 A0   Scheduled time (u64, µs since the Unix epoch)
+  00 14     Length of the first message (20 bytes)
+  21 07 00 08 "/light/1" 3F F0 ...   SET /light/1 1.0
+  00 14     Length of the second message
+  21 07 00 08 "/light/2" 00 00 ...   SET /light/2 0.0
 ```
 
 ---
@@ -1279,17 +1317,17 @@ Breakdown:
 |--------|------------|
 | Eavesdropping | TLS/DTLS encryption |
 | MITM | Server certificate verification |
-| Replay attacks | Timestamps + sequence numbers |
-| Unauthorized access | Capability tokens |
-| DoS (rate flooding) | Per-source rate limits |
-| Parameter manipulation | Range constraints in tokens |
+| Replay attacks | TLS, and tokens that expire; E2E key exchange tracks nonces |
+| Unauthorized access | Tokens with scopes |
+| DoS (rate flooding) | Per-session rate limits, session and queue limits |
+| Parameter manipulation | Write scopes and relay app config write rules (tokens carry no range constraints) |
 
 ## B.2 Recommendations
 
 1. **Always use WSS in production** (not WS)
-2. **Validate capability tokens** on every SET/PUBLISH
+2. **Check scopes** on every SET/PUBLISH (the router does)
 3. **Rate limit** aggressively (60Hz is plenty for most params)
-4. **Log security events** (failed auth, constraint violations)
+4. **Log security events** (failed auth, refused writes)
 5. **Expire tokens** (max 24h, shorter for high-security)
 
 ---

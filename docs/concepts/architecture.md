@@ -80,8 +80,8 @@ Here is what happens when a client calls `set("/lighting/zone-1/brightness", 0.8
 Client                    Transport         Router
   │                          │                 │
   │  1. Encode SET message   │                 │
-  │  (address + value +      │                 │
-  │   signal type + rev)     │                 │
+  │  (address + value,       │                 │
+  │   optional revision)     │                 │
   │ ─────────────────────────>                 │
   │                          │  2. Send frame  │
   │                          │ ───────────────>│
@@ -144,6 +144,7 @@ The relay ignores a flag for a feature it was not built with, and logs a warning
 | Signal bus | clasp-bus | `--nats-url` | Cross-pod delivery for a cluster of relays |
 | Presence | clasp-presence | `--redis-url` | A 404 for P2P signals to a session on a crashed pod (signals cross pods without it) |
 | Durable state | clasp-state-defra | `--state-backend defra` | One DefraDB parameter store shared by all pods |
+| Param buckets | clasp-bus (`ParamKv`) | `--state-backend kv` | Params in NATS JetStream key-value buckets shared by all pods |
 
 A minimal relay with no flags runs as a plain router: signals in, signals out, state management, no auth. Each flag adds a layer. A production deployment typically uses `--auth-port`, `--app-config`, and `--journal` at minimum.
 
@@ -153,7 +154,7 @@ A single relay handles thousands of concurrent clients. The parameter store is s
 
 Past one process, CLASP scales in two different ways.
 
-**A cluster** is one logical relay spread over several identical processes behind a load balancer. The pods share a NATS signal bus: each pod subscribes on NATS to the subjects that cover its own clients' subscriptions, a published signal reaches the pods with interest, and each pod delivers to its own clients. Parameter writes cross pods with a hybrid revision clock so every pod settles on the same value. Two optional backends sit behind traits: Redis presence, which routes a P2P signal to the pod holding its target session, and DefraDB, which gives all pods one durable parameter store. The default build links none of this. See [Running a Cluster](../deployment/cluster.md).
+**A cluster** is one logical relay spread over several identical processes behind a load balancer. The pods share a NATS signal bus: each pod subscribes on NATS to the subjects that cover its own clients' subscriptions, a published signal reaches the pods with interest, and each pod delivers to its own clients. Parameter writes cross pods with a hybrid revision clock so every pod settles on the same value. Optional backends sit behind traits: Redis presence, which adds a 404 for a P2P signal to a session on a crashed pod, and a durable parameter store shared by all pods, in NATS JetStream key-value buckets (`--state-backend kv`) or in DefraDB (`--state-backend defra`). The default build links none of this. See [Running a Cluster](../deployment/cluster.md).
 
 **Federation** links separate sites. Each site runs its own relay or cluster (a leaf), and a hub connects the leaves:
 

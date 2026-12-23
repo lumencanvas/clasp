@@ -31,7 +31,7 @@ client.on('/lights/*', (value, address) => console.log(address, value));
 |---|---|
 | **Protocol Bridges** | OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket |
 | **Signal Types** | Param, Event, Stream, Gesture, Timeline; event replay for resumable subscriptions |
-| **Transforms** | 18 built-in types + custom WASM modules via LensVM |
+| **Transforms** | 18 built-in types in the Bridge app; custom WASM modules via LensVM on the relay (`--lenses`) |
 | **State Management** | Revisions, conflict resolution, late-joiner sync |
 | **Auth** | CPSK tokens, Ed25519 capability delegation, entity registry |
 | **Server Features** | Rules engine, journal persistence, app config |

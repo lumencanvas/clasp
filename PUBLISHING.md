@@ -11,7 +11,7 @@
 - [ ] Versions bumped in `bindings/js/packages/*/package.json` (and `npm install --package-lock-only` in `bindings/js`), with the SDK's ranges on core and crypto
 - [ ] Version bumped in `bindings/python/pyproject.toml` and `python/clasp/__init__.py` (a test checks they match)
 - [ ] `cargo publish --workspace --dry-run` passes
-- [ ] CHANGELOG updated (if maintained)
+- [ ] `CHANGELOG.md` updated
 
 ---
 
@@ -36,8 +36,8 @@ cargo publish --workspace
 ```
 
 `clasp-e2e`, `clasp-examples` (examples/rust), `clasp-router-server`
-(tools/clasp-router) and `clasp-service` have `publish = false` and are
-skipped. CLASP crates appear in each other's
+(tools/clasp-router), `clasp-service`, `clasp-bench` and `clasp-test` have
+`publish = false` and are skipped. CLASP crates appear in each other's
 `[dev-dependencies]` by path only, so cargo leaves them out of the published
 crates; with `workspace = true` there, clasp-core and clasp-router would need
 each other first and the publish stops.
@@ -150,13 +150,16 @@ twine upload dist/*
 
 ## Docker Image (ghcr.io)
 
+A pushed `v*` tag builds and pushes the image in the release workflow (both tags below, signed with cosign). By hand, from the repository root (the root `Dockerfile` builds the relay from this checkout with `--locked --features full`):
+
 ```bash
-cd deploy/relay
-docker build --build-arg FEATURES=full -t ghcr.io/lumencanvas/clasp-relay:5.0.0 .
+docker build --target relay -t ghcr.io/lumencanvas/clasp-relay:5.0.0 .
 docker tag ghcr.io/lumencanvas/clasp-relay:5.0.0 ghcr.io/lumencanvas/clasp-relay:latest
 docker push ghcr.io/lumencanvas/clasp-relay:5.0.0
 docker push ghcr.io/lumencanvas/clasp-relay:latest
 ```
+
+`deploy/relay/Dockerfile` builds against the crates on crates.io instead, so it works only once they are published.
 
 ---
 
@@ -193,7 +196,7 @@ git tag v5.0.0
 git push --tags
 ```
 
-The CI workflow builds and attaches desktop app binaries (macOS, Windows, Linux) to the release automatically.
+The release workflow (`.github/workflows/release.yml`) builds the Rust binaries and the desktop app (macOS, Windows, Linux), attaches them to the release with signed checksums, and pushes the relay image.
 
 ---
 
