@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to CLASP. Older entries are in `docs-archive/appendix/changelog.md`.
+All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub Releases](https://github.com/lumencanvas/clasp/releases).
 
 ## [5.0.0] - Unreleased
 
@@ -188,3 +188,77 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - CI runs `cargo deny` (licenses, bans, sources) on both workspaces with every feature.
 - Unused dependencies removed (clasp-bridge `tower`, clasp-cli `ctrlc` and `toml`, clasp-identity `serde_json` and `unsigned-varint`, clasp-rules `tokio` and `tracing`); `clasp-wasm` pulls `serde-wasm-bindgen` only with `p2p`. `clasp-service --no-default-features` now builds without the default bridges (the workspace entry ignored its `default-features = false`).
 - Bridge app: vite 8 and vitest 5; its page loads from `app://bridge` and settings saved by 4.x are copied over on first start.
+
+## [4.5.0] - 2026-03-29
+
+- Relay: LensVM transforms (`--lenses`, `lens` feature), DefraDB journal backend (`--journal-backend defra`), journal query API under `/api/journal/*`.
+- Router: `SignalTransform` trait, applied to SETs.
+- CLI: `identity`, `entity`, `journal` and `crypto` subcommands.
+- `@clasp-to/sdk`: `RegistryClient`, `JournalClient`, `toEntityId` and `toDid`.
+- DigitalOcean Marketplace image, with the interactive `clasp-setup`.
+
+## [4.4.0] - 2026-03-28
+
+- New `clasp-lens` crate: WASM signal transforms on wasmtime, and `clasp lens validate`, `info` and `test`.
+- DefraDB access control (ACP) for configuration documents; `DefraConfigStore::new_with_acp()`.
+- `clasp-identity` `secp256k1` feature: a DefraDB identity derived from the Ed25519 identity (`clasp identity derive-defra`).
+
+## [4.3.1] - 2026-03-27
+
+- Bridge app: fixes for lost edits, broken transforms and IPC races.
+- Docs site: mobile navigation and tables; DefraDB section.
+
+## [4.3.0] - 2026-03-26
+
+- New `@clasp-to/sdk` and `@clasp-to/relay` packages.
+- Arduino library; TCP transport; a CDN browser bundle of `@clasp-to/core`.
+
+## [4.2.0] - 2026-03-08
+
+- Per-message TTL on SET.
+
+## [4.1.0] - 2026-03-05
+
+- End-to-end encryption: new `clasp-crypto` crate and `@clasp-to/crypto` package (AES-256-GCM, ECDH P-256, HKDF-SHA256, trust on first use, key rotation, replay protection), with a `CryptoClient` wrapper. The router never holds keys.
+
+## [4.0.3] - 2026-02-22
+
+- Relay: WebSocket upgrades through a proxy are accepted.
+
+## [4.0.2] - 2026-02-22
+
+- Relay: plain HTTP requests on the WebSocket port (health probes) are answered instead of refused.
+
+## [4.0.1] - 2026-02-22
+
+- 4.0.0 (published without a tag) and 4.0.1: distributed infrastructure, with journal, capability tokens, entity registry, rules engine and federation, as crates and relay features.
+- `clasp-relay` is a library as well as a binary, and takes auth scopes and write validators as arguments.
+
+## [3.5.0] - 2026-02-19
+
+- Chat app security: granular read scopes, a write validator for DMs and friend requests, and a snapshot filter that strips other users' private data.
+- `Session::has_strict_read_scope()` in `clasp-router`.
+
+## [3.4.0] - 2026-02-18
+
+- CLASP Chat reference app.
+
+## [3.3.0] - 2026-01-26
+
+- P2P: `send_p2p`, routing modes (`PreferP2P`, `P2POnly`, `ServerOnly`), data and connection failure events. 3.3.1 fixed video streaming and guarded payload sizes; 3.3.2 fixed the site.
+
+## [3.2.0] - 2026-01-26
+
+- Param and signal TTLs (`--param-ttl`, `--signal-ttl`, `--no-ttl`); ERROR 503 to a client whose buffer overflows; WAN discovery through a rendezvous server.
+
+## [3.1.0] - 2026-01-25
+
+- MQTT and OSC server adapters on the router, `serve_all()` and `MultiProtocolConfig`; per-client rate limits; relay `--mqtt-port`, `--osc-port`, `--quic-port`.
+
+## [3.0.1] - 2026-01-23
+
+- Documentation rewrite; test fixes.
+
+## [0.1.0] - 2026-01-15
+
+- First development releases (0.1.0 to 0.1.9): the binary protocol and its five signal types, router, WebSocket, QUIC, UDP and WebRTC transports, protocol bridges, Rust, JavaScript and Python clients, the `no_std` embedded client, the CLI and the desktop Bridge app.
