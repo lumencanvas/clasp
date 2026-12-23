@@ -107,6 +107,23 @@ describe('Snapshots that repeat held values', () => {
     expect(h.client.cached('/a/x')).toBe(5);
   });
 
+  it('repeats held values once after the WELCOME of a reconnect', () => {
+    const h = harness();
+    const internals = h.client as unknown as { handleMessage(m: Message): void };
+    const welcome = (): Message =>
+      ({ type: 'WELCOME', version: 1, session: 's', name: 'r', features: [], time: 0 }) as Message;
+    h.client.subscribe('/a/**', h.record('a'));
+    h.client.subscribe('/a/x', h.record('b'));
+    internals.handleMessage(welcome());
+    h.snapshot(h.param('/a/x', 1, 1));
+    h.snapshot(h.param('/a/x', 1, 1));
+    expect(h.seen).toEqual(['a /a/x=1', 'b /a/x=1']);
+    internals.handleMessage(welcome());
+    h.snapshot(h.param('/a/x', 1, 1));
+    h.snapshot(h.param('/a/x', 1, 1));
+    expect(h.seen).toEqual(['a /a/x=1', 'b /a/x=1', 'a /a/x=1', 'b /a/x=1']);
+  });
+
   it('compares maps, lists and bytes by content', () => {
     const h = harness();
     h.client.subscribe('/a/**', h.record('a'));
@@ -136,7 +153,7 @@ describe.skipIf(!RELAY_BUILT)('Snapshots against the relay', () => {
   let relay: ChildProcess | undefined;
   afterAll(() => relay?.kill());
 
-  it('gives each callback each value once, across overlapping subscriptions and a reconnect', async () => {
+  it('gives each callback each value once per connection, across overlapping subscriptions and a reconnect', async () => {
     const started = await spawnRelay();
     relay = started.relay;
     const writer = new Clasp(started.url, { reconnect: false });
@@ -158,12 +175,14 @@ describe.skipIf(!RELAY_BUILT)('Snapshots against the relay', () => {
     internals.ws?.close();
     expect(await until(() => !client.connected)).toBe(true);
     expect(await until(() => client.connected)).toBe(true);
+    // The reconnect repeats what the client held, once for each callback.
+    expect(await until(() => wide.length >= 4 && narrow.length >= 2)).toBe(true);
     writer.set('/lights/b', 3);
-    expect(await until(() => wide.length >= 3)).toBe(true);
+    expect(await until(() => wide.length >= 5)).toBe(true);
     await new Promise((r) => setTimeout(r, 200));
 
-    expect([...wide].sort()).toEqual(['/lights/a=1', '/lights/b=2', '/lights/b=3']);
-    expect(narrow).toEqual(['/lights/a=1']);
+    expect([...wide].sort()).toEqual(['/lights/a=1', '/lights/a=1', '/lights/b=2', '/lights/b=2', '/lights/b=3']);
+    expect(narrow).toEqual(['/lights/a=1', '/lights/a=1']);
     for (const c of [client, writer]) c.close();
   });
 });

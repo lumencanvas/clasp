@@ -31,6 +31,7 @@ impl Clasp {
         *self.session_id.write() = Some(welcome.session.clone());
         *self.connected.write() = true;
         self.pending_gets.welcome(&welcome.features);
+        self.subscriptions.forget_arrivals();
         *self.server.write() = Some(ServerInfo {
             name: welcome.name.clone(),
             version: welcome.version,

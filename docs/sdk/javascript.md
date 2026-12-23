@@ -434,7 +434,7 @@ connecting --> connected --> disconnecting --> disconnected
 
 Auto-reconnect uses exponential backoff starting from the configured `reconnectInterval` (default: 5000ms), scaling by 1.5x per attempt up to a 30-second cap. After 10 failed attempts it stops and calls `onError`.
 
-On successful reconnect, all existing subscriptions are automatically re-established and the router sends a fresh SNAPSHOT for matched params (late-joiner sync). A callback is called only for values that changed while the client was away: a value the client already holds, at the same revision, is not passed again to a subscription that had it. The same holds for the snapshot of a new subscription that overlaps an older one.
+On successful reconnect, all existing subscriptions are automatically re-established and the router sends a fresh SNAPSHOT for matched params (late-joiner sync). The first snapshot after the reconnect gives each callback the current values once, so an app that cleared what it showed when the connection dropped can draw it again. The snapshot of a new subscription that overlaps an older one does not repeat a value the older one already had at the same revision.
 
 ```javascript
 const client = await new ClaspBuilder('ws://localhost:7330')

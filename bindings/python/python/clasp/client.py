@@ -304,11 +304,7 @@ class Clasp:
                     raise TokenRefusedError(msg["code"], msg.get("message", ""))
 
                 if msg.get("type") == "WELCOME":
-                    self._gets.welcome(msg.get("features", []))
-                    self._server = ServerInfo(msg.get("name", ""), msg.get("version", 0), list(msg.get("features", [])))
-                    self._session_id = msg["session"]
-                    self._server_time_offset = msg["time"] - int(time.time() * 1_000_000)
-                    self._connected = True
+                    self._welcomed(msg)
                     break
 
             await self._resubscribe_all()
@@ -385,6 +381,19 @@ class Clasp:
         else:
             options = self._sub_options.get(sub_id)
         return {"type": "SUBSCRIBE", "id": sub_id, "pattern": pattern, "options": options}
+
+    def _welcomed(self, msg: Dict[str, Any]) -> None:
+        """Take in the router's WELCOME, on connecting and on each reconnect."""
+        self._gets.welcome(msg.get("features", []))
+        # Values held before a reconnect go to the callbacks once more, from
+        # the first snapshot that holds them, as in 4.2: an app may have
+        # cleared what it showed when the connection dropped. Later snapshots
+        # on this connection repeat them only to newer subscriptions.
+        self._param_arrivals.clear()
+        self._server = ServerInfo(msg.get("name", ""), msg.get("version", 0), list(msg.get("features", [])))
+        self._session_id = msg["session"]
+        self._server_time_offset = msg["time"] - int(time.time() * 1_000_000)
+        self._connected = True
 
     async def _resubscribe_all(self) -> None:
         """Send every subscription again after a reconnect; resumable ones

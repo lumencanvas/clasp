@@ -12,7 +12,7 @@ What changes for an app, device or deployment that already uses CLASP 4.x, and w
 
 | You run | Upgrade effort |
 |---|---|
-| A browser or Node app on `@clasp-to/core` with plain SET, GET, EMIT, SUBSCRIBE | Usually none. Check [addresses](#addresses-and-patterns), [`**` matching](#a-trailing--no-longer-matches-the-parent) and [callbacks on reconnect](#callbacks-are-not-repeated-for-values-you-already-have). |
+| A browser or Node app on `@clasp-to/core` with plain SET, GET, EMIT, SUBSCRIBE | Usually none. Check [addresses](#addresses-and-patterns), [`**` matching](#a-trailing--no-longer-matches-the-parent) and [callbacks on reconnect](#a-callback-gets-each-value-once-per-connection). |
 | An app that uses E2E encryption (`@clasp-to/crypto`, `clasp-crypto`) | **Must upgrade every peer at the same time.** See [E2E wire v2](#e2e-encryption-wire-v2). |
 | An app with logins on `clasp-relay` (`--auth-port`) | **Must check** the relay flags and token scopes. See [Relay](#relay-operators). |
 | A Rust program built on the CLASP crates | **Must** move to 5.0 crates and Rust 1.89, and fix compile errors. See [Rust API](#rust-api). |
@@ -182,9 +182,9 @@ Related fixes that may change what a callback sees:
 - MQTT keeps its own rule: `a/#` matches `a`.
 - App config rules (`write_rules`, `snapshot_*`) keep theirs: a final `**` matches the parent too.
 
-### Callbacks are not repeated for values you already have
+### A callback gets each value once per connection
 
-**Should check** if you redraw on reconnect. A subscription callback used to be called again for every value in every snapshot, including after each reconnect. Now a value the client already holds at the same revision is not delivered again. If your app relied on the repeat to redraw after a reconnect, use a connection hook that runs on every successful connect: JS `onConnect` (not `onReconnect`, which runs before each attempt), Python `on_connect`.
+**Need do nothing.** A subscription callback used to be called for a value by every snapshot that held it: the one after WELCOME and the one each SUBSCRIBE gets, so a subscription made before connecting saw each value twice, and again twice after each reconnect. The 5.0 clients (JS `@clasp-to/core` 4.4.0, Python, Rust) call it once per connection: once after connecting, and once more after each reconnect, so an app that clears what it shows when the connection drops can still redraw from the callbacks. The snapshot of a newer overlapping subscription does not repeat a value an older one already had at the same revision. To act on every successful connect, use JS `onConnect` (not `onReconnect`, which runs before each attempt) or Python `on_connect`.
 
 ### GET on a missing address fails at once
 

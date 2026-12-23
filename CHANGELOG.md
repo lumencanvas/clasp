@@ -109,7 +109,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - A param lock ends when its session does (disconnect, timeout, eviction). Before, it lasted until the param expired, and the client's next session could not unlock it.
 - Journal recovery restores the newest value of each param (only the first write since the last snapshot came back).
 - Large snapshots are split by size (frames past the payload limit were dropped silently).
-- Subscription callbacks are not called again for values the client already has; a throwing JS callback no longer stops other subscriptions.
+- A subscription callback gets each value once per connection: the snapshot after WELCOME and the one each SUBSCRIBE gets no longer both call it, and after a reconnect it gets the current values once, as in 4.x. A throwing JS callback no longer stops other subscriptions.
 - Pattern matching is the same in the router, snapshots, scopes, journals and every client (JS, Python, Rust, Arduino, embedded, Bridge app).
 - `max_sessions` holds under concurrent connects and covers QUIC.
 - Rust `Clasp::close()` closes the connection, after writing what was queued (up to 2 s). It dropped up to the last 100 messages sent before it.

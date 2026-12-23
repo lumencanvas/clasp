@@ -114,6 +114,15 @@ impl Subscriptions {
         }
     }
 
+    /// Treat every cached value as new again, so the first snapshot that
+    /// holds it gives it to every matching subscription once more. Called
+    /// for each WELCOME: values held before a reconnect go to the callbacks
+    /// again, as in 4.5, since an app may have cleared what it showed when
+    /// the connection dropped.
+    fn forget_arrivals(&self) {
+        self.param_arrivals.clear();
+    }
+
     /// Record that the value of `address` cached now is new.
     fn arrived(&self, address: &str, revision: Option<u64>) {
         let order = self.arrivals.fetch_add(1, Ordering::SeqCst) + 1;

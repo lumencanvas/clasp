@@ -60,6 +60,21 @@ async def test_a_value_is_not_repeated_to_a_new_subscription_given_it(client):
     assert seen == ["a /a/x=1", "b /a/x=1", "c /a/x=1"]
 
 
+async def test_held_values_repeat_once_after_the_welcome_of_a_reconnect(client):
+    seen, record = recorder()
+    client.subscribe("/a/**", record("a"))
+    client.subscribe("/a/x", record("b"))
+    welcome = {"type": "WELCOME", "session": "s", "name": "r", "version": 1, "features": [], "time": 0}
+    client._welcomed(welcome)
+    client._handle_message(snapshot(("/a/x", 1, 3)))
+    client._handle_message(snapshot(("/a/x", 1, 3)))
+    assert seen == ["a /a/x=1", "b /a/x=1"]
+    client._welcomed(welcome)
+    client._handle_message(snapshot(("/a/x", 1, 3)))
+    client._handle_message(snapshot(("/a/x", 1, 3)))
+    assert seen == ["a /a/x=1", "b /a/x=1", "a /a/x=1", "b /a/x=1"]
+
+
 async def test_a_new_revision_goes_to_everyone(client):
     seen, record = recorder()
     client.subscribe("/a/**", record("a"))

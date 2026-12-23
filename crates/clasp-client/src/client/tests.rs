@@ -156,6 +156,25 @@ fn a_repeated_value_reaches_each_new_subscription_once() {
     assert_eq!(h.take(), vec![at(1, "/a/x"), at(2, "/a/x"), at(3, "/a/x")]);
 }
 
+/// Each WELCOME, a reconnect's included, makes held values new again: the
+/// first snapshot after it gives them to every subscription once more.
+#[test]
+fn held_values_repeat_once_after_the_welcome_of_a_reconnect() {
+    let h = Harness::new();
+    h.subscribe(1, "/a/**", None);
+    h.subscribe(2, "/a/x", None);
+    h.subscriptions.forget_arrivals();
+    h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+    h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+    assert_eq!(h.take(), vec![at(1, "/a/x"), at(2, "/a/x")]);
+    h.subscriptions.forget_arrivals();
+    h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+    h.snapshot(&[("/a/x", Value::Int(1), 3)]);
+    let mut seen = h.take();
+    seen.sort();
+    assert_eq!(seen, vec![at(1, "/a/x"), at(2, "/a/x")]);
+}
+
 #[test]
 fn a_new_revision_goes_to_every_subscription() {
     let h = Harness::new();

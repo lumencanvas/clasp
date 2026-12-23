@@ -847,6 +847,12 @@ export class Clasp {
         this.serverInfo = { name: welcome.name, version: welcome.version, features: welcome.features };
         this.serverTimeOffset = welcome.time - Date.now() * 1000;
         this.pendingGets.welcome(welcome.features);
+        // Values the client held before a reconnect go to its callbacks once
+        // more, from the first snapshot that holds them, as in 4.3: an app
+        // may have cleared what it showed when the connection dropped.
+        // Later snapshots on this connection repeat them only to newer
+        // subscriptions.
+        this.paramArrivals.clear();
         break;
       }
 
