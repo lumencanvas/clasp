@@ -157,7 +157,8 @@ fn bootstrap_admin_token(cpsk_validator: &CpskValidator, path: &std::path::Path)
         // started all the same).
         if !(t.len() > CpskValidator::PREFIX.len() && t.starts_with(CpskValidator::PREFIX)) {
             tracing::warn!(
-                "{} does not hold a CLASP token ({}...), so there is no admin token, as in                  4.5. Delete the file and the relay generates one",
+                "{} does not hold a CLASP token ({}...), so there is no admin token, as in 4.5. \
+                 Delete the file and the relay generates one",
                 path.display(),
                 CpskValidator::PREFIX
             );

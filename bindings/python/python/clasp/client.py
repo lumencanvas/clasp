@@ -1393,7 +1393,7 @@ class Clasp:
 
         elif msg_type == "PUBLISH":
             address = msg["address"]
-            value = msg.get("value") or msg.get("payload")
+            value = msg["value"] if msg.get("value") is not None else msg.get("payload")
             self._notify_subscribers(address, value)
 
         elif msg_type == "LOGGED":

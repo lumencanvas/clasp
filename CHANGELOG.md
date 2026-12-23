@@ -61,7 +61,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Deprecated
 
-- 4.5 relay command lines. A 5.0 relay given one starts and behaves as 4.5 did, logging a warning for each option it reads so: an app config picked up from `/etc/clasp` or `./config` without `--app-config`; `--auth-port` without an app config (full access for guests and logins); `--token-ttl 0` (now a year); plaintext MQTT and OSC on an authenticated relay; `--persist-interval 0` (now 30 s); `--cert`/`--key` that nothing uses; `--trust-anchor` or `--registry-db` without `--auth-port`; a flag for a feature the binary lacks; an `--admin-token` file without a `cpsk_` token; an app config rule with `**` before its last segment; two rules in a `--rules` file with the same id (the later is used). See the upgrade guide, step 3.
+- 4.5 relay command lines. A 5.0 relay given one starts and behaves as 4.5 did, logging a warning for each option it reads so: an app config picked up from `/etc/clasp` or `./config` without `--app-config`; `--auth-port` without an app config (full access for guests and logins); `--token-ttl 0` (now a year); plaintext MQTT and OSC on an authenticated relay; `--persist-interval 0` (now 30 s); `--cert`/`--key` that nothing uses; `--trust-anchor` or `--registry-db` without `--auth-port`; a 4.5 flag for a feature the binary lacks; an `--admin-token` file without a `cpsk_` token; an app config rule with `**` before its last segment; two rules in a `--rules` file with the same id (the later is used). See the upgrade guide, step 3.
 - An address or pattern without its leading `/` (`room/x`, `room/**`), as 4.x apps sent. A router adds the `/` and sends that client its own spelling back, so such apps keep working, and subscriptions without the slash now work too (4.x refused them).
 
 ### Added
@@ -96,6 +96,8 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Fixed
 
+- Python: an event whose value is `0`, `False` or `""` reaches subscribers as that value (it was `None`).
+- Relay: an `on_interval` rule with `seconds: 0` is skipped with a warning (its timer task panicked, as in 4.5).
 - Demos app: when the relay refuses its token (expired, revoked, or unknown after a restart), a signed-in user is asked to sign in again and a guest gets a fresh token, instead of the client retrying the same token forever, including when the page opens with an expired saved token.
 - Chat app: the room creator can promote and demote admins, rename the room, and change its visibility and password. New rooms and DMs now carry `creatorId` in their meta, which the relay's chat rules check; before, the relay refused all of these with ERROR 403. Rooms created earlier keep the old behavior. A meta write must name its writer as `creatorId` (`chat.json`), the app waits for the room meta before writing it, and turning on encryption no longer drops the room password.
 - Chat app: Kick works (the relay refused it before) by writing a kick record the member's app honors; Ban is enforced by the relay, which refuses a banned member's writes under the room and stops sending them the room. No one can kick or ban the room's creator, and a banned admin moderates no one.

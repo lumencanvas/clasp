@@ -28,6 +28,13 @@ pub(super) fn spawn_interval_rules(
         return;
     };
     for (rule_id, seconds) in interval_rules {
+        if seconds == 0 {
+            // A zero period would panic the timer, as it did in 4.5.
+            tracing::warn!(
+                "Rule '{rule_id}' has on_interval seconds 0 and never runs: give at least 1"
+            );
+            continue;
+        }
         let engine = Arc::clone(&rules_engine);
         let state = Arc::clone(state);
         let deliverer = router.deliverer();

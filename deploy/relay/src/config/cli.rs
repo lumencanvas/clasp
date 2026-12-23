@@ -170,7 +170,8 @@ pub struct Cli {
     #[command(flatten)]
     pub journal_retention: JournalRetentionArgs,
 
-    /// DefraDB GraphQL endpoint URL (required when --journal-backend=defra)
+    /// DefraDB GraphQL endpoint URL for --journal-backend defra and
+    /// --state-backend defra (default http://localhost:9181)
     #[arg(long = "defra-url")]
     pub defra_url: Option<String>,
 
@@ -348,7 +349,8 @@ pub struct Cli {
 
     // -- App Config --
     /// JSON file defining scopes, write rules, and snapshot rules for the
-    /// application. Read only from this flag; the relay does not look for one.
+    /// application. Without it the relay uses the one JSON file in
+    /// /etc/clasp, or else ./config, as 4.5 did, with a deprecation warning.
     #[arg(long = "app-config")]
     pub app_config: Option<PathBuf>,
 
