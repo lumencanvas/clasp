@@ -521,9 +521,10 @@ pub struct PublishMessage {
 /// Per-message TTL mode
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum Ttl {
-    /// Sliding window -- resets on every read/write
+    /// Expires N seconds after the last write; reads do not extend it
     Sliding(u32),
-    /// Absolute -- expires N seconds after creation
+    /// Expires N seconds after the last write that set it (on a router this
+    /// behaves as `Sliding`)
     Absolute(u32),
     /// Never expires (overrides server TTL)
     Never,

@@ -22,7 +22,7 @@ pub enum EvictionStrategy {
     /// Evict least recently accessed entries (default)
     #[default]
     Lru,
-    /// Evict oldest entries by creation time
+    /// Evict the entries written longest ago
     OldestFirst,
     /// Reject new entries when at capacity
     RejectNew,

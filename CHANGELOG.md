@@ -116,7 +116,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Journal recovery restores the newest value of each param (only the first write since the last snapshot came back).
 - Large snapshots are split by size (frames past the payload limit were dropped silently).
 - A subscription callback gets each value once per connection: the snapshot after WELCOME and the one each SUBSCRIBE gets no longer both call it, and after a reconnect it gets the current values once, as in 4.x. A throwing JS callback no longer stops other subscriptions.
-- Pattern matching is the same in the router, snapshots, scopes, journals and every client (JS, Python, Rust, Arduino, embedded, Bridge app).
+- `*` and `**` match the same way in the router, snapshots, scopes, journals and every client (JS, Python, Rust, Arduino, embedded, Bridge app). Other glob characters (`?`, `[...]`, `{a,b}`) are literal for live delivery; use only `*` and `**` in patterns.
 - `max_sessions` holds under concurrent connects and covers QUIC.
 - Rust `Clasp::close()` closes the connection, after writing what was queued (up to 2 s). It dropped up to the last 100 messages sent before it.
 - JS `timeline()` takes the timeline as one object as well as keyframes and options; `disconnect()` is the same as `close()`.

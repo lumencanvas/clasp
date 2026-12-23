@@ -536,7 +536,7 @@ class Clasp:
             address: Parameter address
             value: Value to set
             ttl: Per-message TTL in seconds (0 = never expire, None = server default)
-            absolute: If True, TTL is absolute (from creation); if False, sliding (resets on access)
+            absolute: Sent as the absolute TTL flag. Both modes count from the last write; reads never extend a TTL
         """
         msg = {
             "type": "SET",
