@@ -107,7 +107,7 @@ All state management uses Vue 3 composables (the Composition API). Most composab
 |------------|----------------|
 | `useClasp` | WebSocket connection lifecycle, CLASP `set`/`emit`/`subscribe`/`get`/`stream`/`bundle` wrappers |
 | `useIdentity` | User identity (userId, displayName, avatarColor, status), profile announcement |
-| `useAuth` | HTTP auth API calls (register, login), token/credential storage, logout (clears local storage) |
+| `useAuth` | HTTP auth API calls (register, login), token/credential storage, logout (calls `/auth/logout` to revoke the token, then clears local storage) |
 | `useRooms` | Room CRUD, join/leave, room registry discovery, DM creation |
 | `useChat` | Per-room messaging: send/receive/edit/delete, presence, typing, message signing and verification |
 | `useCrypto` | Room E2E on `@clasp-to/crypto` wire v2: one `E2ESession` per open room, signed key exchange, key rotation, password-gated key exchange |

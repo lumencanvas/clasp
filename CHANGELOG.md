@@ -10,6 +10,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 
 ### Security
 
+- Chat app: logging out revokes the token on the relay (`/auth/logout`); before, it stayed valid until it expired.
 - Chat config: only a room listing's creator may change or delete it (`/chat/registry/rooms/{roomId}` and `/chat/registry/ns/...`); any user could before. App configs gain the lookup `{address}` (the address being written) and `allow_null` on `value_field_equals_session`.
 - Read scopes and the app config's visibility and redaction rules now apply to every frame a session is sent: live SET and PUBLISH, bundles, gestures, rule actions, MQTT and OSC, other pods, LOGGED, REPLAY, QUERY, federation. They applied only to snapshots and GET.
 - The snapshot after WELCOME holds only what the token may read.

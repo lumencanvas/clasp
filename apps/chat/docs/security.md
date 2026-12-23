@@ -13,7 +13,7 @@ The relay exposes four HTTP endpoints on the auth port (`--auth-port`, 7350 in t
 | `POST /auth/guest` | Create or resume a guest identity | `{ token, user_id, username }`, plus `guest_secret` for a new guest id |
 | `POST /auth/logout` | Revoke the bearer's own token | |
 
-`/auth/register` and `/auth/guest` can be turned off with `--no-register` and `--no-guest`. The chat app's logout clears its local storage and does not call `/auth/logout`.
+`/auth/register` and `/auth/guest` can be turned off with `--no-register` and `--no-guest`. The chat app's logout calls `/auth/logout`, so the token stops working at once, and clears its local storage; it signs out locally even if the relay cannot be reached.
 
 ### Password Hashing
 
