@@ -558,7 +558,6 @@ dependencies = [
 name = "clasp-discovery"
 version = "5.0.0"
 dependencies = [
- "anyhow",
  "async-trait",
  "axum 0.7.9",
  "clasp-core",
@@ -772,7 +771,6 @@ dependencies = [
 name = "clasp-transport"
 version = "5.0.0"
 dependencies = [
- "anyhow",
  "async-trait",
  "bytes",
  "clasp-core",
