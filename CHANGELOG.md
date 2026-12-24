@@ -2,7 +2,7 @@
 
 All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub Releases](https://github.com/lumencanvas/clasp/releases).
 
-## [5.0.0] - Unreleased
+## [5.0.0] - 2026-12-24
 
 Rust crates and `clasp-relay` 5.0.0, `@clasp-to/core` 4.4.0, `@clasp-to/crypto` 5.0.0, `@clasp-to/sdk` 5.0.0, `@clasp-to/relay` 0.2.0, Python 4.3.0, Arduino library 1.2.0. Minimum Rust 1.89.
 
