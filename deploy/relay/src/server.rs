@@ -1,829 +1,148 @@
-//! Server orchestration: router setup, transport configuration, and main run loop.
+//! Server orchestration: builds the router from a [`RelayConfig`], attaches
+//! what the configuration names, starts the side servers and serves until
+//! shutdown. Each step lives in a module of its own; `run` keeps their
+//! order.
 
-use crate::config::RelayConfig;
-use crate::cpsk::{write_secret_file, SharedValidator};
+mod app_rules;
+mod auth_servers;
+mod cluster;
+#[cfg(feature = "journal")]
+mod journal;
+mod persist;
+mod protocols;
+mod router_setup;
+mod shutdown;
+mod tasks;
+#[cfg(feature = "websocket")]
+mod ws_tls;
 
-use anyhow::{Context, Result};
-use clasp_core::security::{CpskValidator, ValidatorChain};
-use clasp_core::types::SnapshotMessage;
-use clasp_core::SecurityMode;
-use clasp_router::{MultiProtocolConfig, Router, RouterConfig, RouterState, RouterStateConfig};
+use crate::config::{boot_pod_id, RelayConfig};
+
+#[cfg(feature = "metrics")]
+use anyhow::Context;
+use anyhow::Result;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::signal;
 
 /// Main server entry point.
 ///
 /// Accepts a [`RelayConfig`] built either from CLI args or programmatically.
-/// The binary entrypoint does `Cli::parse()` -> `RelayConfig::from(cli)` -> `run(config)`.
-pub async fn run(config: RelayConfig) -> Result<()> {
+/// The binary entrypoint does `Cli::parse()` -> `RelayConfig::try_from(cli)` -> `run(config)`.
+pub async fn run(mut config: RelayConfig) -> Result<()> {
+    // The same rustls provider the binary installs, so an embedder's NATS
+    // over TLS does not panic. A provider installed before is kept.
+    crate::crypto::install_crypto_provider();
+
     tracing::info!("╔══════════════════════════════════════════════════════════════╗");
     tracing::info!("║           CLASP Multi-Protocol Relay Server                  ║");
     tracing::info!("╚══════════════════════════════════════════════════════════════╝");
 
+    for warning in config.read_as_4x().map_err(anyhow::Error::msg)? {
+        tracing::warn!("{}", warning);
+    }
+    config.validate_startup().map_err(anyhow::Error::msg)?;
+
     // Start Prometheus metrics exporter if configured
     #[cfg(feature = "metrics")]
     if let Some(metrics_port) = config.metrics_port {
-        let metrics_addr: SocketAddr = format!("{}:{}", config.host, metrics_port)
-            .parse()
-            .context("Invalid metrics address")?;
-        let builder = metrics_exporter_prometheus::PrometheusBuilder::new();
-        builder
-            .with_http_listener(metrics_addr)
-            .install()
-            .context("Failed to install Prometheus metrics exporter")?;
-        tracing::info!("Metrics: http://{}/metrics", metrics_addr);
-    }
-
-    // Create state store configuration based on config flags
-    let state_config = if config.no_ttl {
-        tracing::info!("TTL disabled: parameters and signals persist indefinitely");
-        RouterStateConfig::unlimited()
-    } else {
-        let param_ttl = if config.param_ttl > 0 {
-            Some(Duration::from_secs(config.param_ttl))
-        } else {
-            None
-        };
-        let signal_ttl = if config.signal_ttl > 0 {
-            Some(Duration::from_secs(config.signal_ttl))
-        } else {
-            None
-        };
-        tracing::info!(
-            "TTL enabled: param_ttl={:?}, signal_ttl={:?}",
-            param_ttl,
-            signal_ttl
+        let metrics_addr = SocketAddr::new(config.listen.metrics_host, metrics_port);
+        let handle = crate::metrics_export::install()
+            .context("Failed to install Prometheus metrics recorder")?;
+        let app = axum::Router::new().route(
+            "/metrics",
+            axum::routing::get(move || std::future::ready(handle.render())),
         );
-        RouterStateConfig {
-            param_config: clasp_core::state::StateStoreConfig {
-                max_params: Some(100_000),
-                param_ttl,
-                eviction: clasp_core::state::EvictionStrategy::Lru,
-            },
-            signal_ttl,
-            max_signals: Some(100_000),
-        }
-    };
-
-    // Determine security mode based on auth
-    let auth_enabled = config.auth_port.is_some();
-    let security_mode = if auth_enabled {
-        SecurityMode::Authenticated
-    } else {
-        SecurityMode::Open
-    };
-
-    // Create router configuration
-    let router_config = RouterConfig {
-        name: config.name.clone(),
-        security_mode,
-        max_sessions: config.max_sessions,
-        session_timeout: config.session_timeout,
-        features: {
-            let mut f = vec![
-                "param".to_string(),
-                "event".to_string(),
-                "stream".to_string(),
-                "timeline".to_string(),
-                "gesture".to_string(),
-            ];
-            #[cfg(feature = "federation")]
-            f.push("federation".to_string());
-            f
-        },
-        max_subscriptions_per_session: 100,
-        gesture_coalescing: true,
-        gesture_coalesce_interval_ms: 16,
-        max_messages_per_second: if auth_enabled { 30 } else { 0 },
-        rate_limiting_enabled: auth_enabled,
-        state_config,
-    };
-
-    let mut router = Router::new(router_config);
-
-    // Wire journal if configured
-    #[cfg(feature = "journal")]
-    let journal_for_api: Option<Arc<dyn clasp_journal::Journal>>;
-    #[cfg(feature = "journal")]
-    {
-        let journal_arc: Option<Arc<dyn clasp_journal::Journal>> = if let Some(ref path) = config.journal {
-            if config.journal_backend == "defra" {
-                #[cfg(feature = "defra")]
-                {
-                    let defra_url = config.defra_url.as_deref()
-                        .unwrap_or("http://localhost:9181");
-                    let journal = Arc::new(
-                        clasp_journal_defra::DefraJournal::new(defra_url)
-                            .await
-                            .expect("Failed to connect to DefraDB")
-                    );
-                    tracing::info!("Journal: DefraDB at {}", defra_url);
-                    Some(journal)
-                }
-                #[cfg(not(feature = "defra"))]
-                {
-                    anyhow::bail!("DefraDB journal backend requires the 'defra' feature. Rebuild with --features defra");
-                }
-            } else {
-                let journal = Arc::new(
-                    clasp_journal::SqliteJournal::new(
-                        path.to_str().expect("journal path must be valid UTF-8"),
-                    )
-                    .expect("Failed to open journal database"),
-                );
-                tracing::info!("Journal: SQLite at {}", path.display());
-                Some(journal)
-            }
-        } else if config.journal_memory {
-            let journal = Arc::new(
-                clasp_journal::SqliteJournal::in_memory()
-                    .expect("Failed to create in-memory journal"),
-            );
-            tracing::info!("Journal: in-memory");
-            Some(journal)
-        } else {
-            None
-        };
-
-        journal_for_api = journal_arc.as_ref().map(Arc::clone);
-
-        if let Some(journal) = journal_arc {
-            router = router.with_journal(journal);
-        }
+        crate::http_serve::spawn("Metrics", metrics_addr, app).await?;
     }
 
-    // Recover state from journal if available (after journal is wired, before serving)
-    #[cfg(feature = "journal")]
-    if config.journal.is_some() || config.journal_memory {
-        match router.state().recover_from_journal().await {
-            Ok(count) => {
-                if count > 0 {
-                    tracing::info!("Recovered {} params from journal", count);
-                }
-            }
-            Err(e) => tracing::warn!("Journal recovery failed: {}", e),
-        }
-    }
+    check(&config)?;
 
-    // Wire rules engine if configured
+    // The pod id identifies this process start in a cluster. It is built once
+    // here and given to the router, the signal bus (as its origin) and, later,
+    // the presence store. All three must hold the same string.
+    let pod_id = boot_pod_id(config.pod_id.as_deref());
+
+    let router = router_setup::new_router(&config, &pod_id);
+    #[cfg_attr(not(feature = "nats"), allow(unused_variables))]
+    let (router, nats_bus) = cluster::attach(router, &config, &pod_id).await?;
+    #[cfg(feature = "journal")]
+    let (router, journal) = journal::attach(router, &config).await?;
     #[cfg(feature = "rules")]
-    let mut interval_rules: Vec<(String, u64)> = Vec::new();
-    #[cfg(feature = "rules")]
-    if let Some(ref rules_path) = config.rules {
-        let json = std::fs::read_to_string(rules_path)
-            .with_context(|| format!("Failed to read rules file {}", rules_path.display()))?;
-        let rules: Vec<clasp_rules::Rule> = serde_json::from_str(&json)
-            .with_context(|| format!("Failed to parse rules JSON from {}", rules_path.display()))?;
-        let mut engine = clasp_rules::RulesEngine::new();
-        for rule in &rules {
-            if let clasp_rules::Trigger::OnInterval { seconds } = &rule.trigger {
-                interval_rules.push((rule.id.clone(), *seconds));
-            }
-            engine
-                .add_rule(rule.clone())
-                .with_context(|| format!("Failed to add rule '{}'", rule.id))?;
-        }
-        tracing::info!("Rules engine: {} rule(s) from {}", rules.len(), rules_path.display());
-        router = router.with_rules(engine);
-
-        if !interval_rules.is_empty() {
-            tracing::info!(
-                "Rules: {} interval trigger(s) registered",
-                interval_rules.len()
-            );
-        }
-    }
-
-    // Wire LensVM transforms if configured
+    let (router, interval_rules) = app_rules::attach_rules(router, &config)?;
     #[cfg(feature = "lens")]
-    if let Some(ref lenses_path) = config.lenses {
-        let json = std::fs::read_to_string(lenses_path)
-            .with_context(|| format!("Failed to read lenses file {}", lenses_path.display()))?;
+    let router = app_rules::attach_lenses(router, &config)?;
+    let mut router = router;
+    let write_validator = config.write_validator.take();
+    let snapshot_filter = config.snapshot_filter.take();
+    app_rules::attach_validators(&mut router, &config, write_validator, snapshot_filter);
+    persist::restore(&router, &config)?;
 
-        let lens_configs: Vec<crate::lens::LensConfigEntry> = serde_json::from_str(&json)
-            .with_context(|| format!("Failed to parse lenses JSON from {}", lenses_path.display()))?;
-
-        let transform = Arc::new(crate::lens::LensTransformPipeline::from_configs(&lens_configs)?);
-        tracing::info!("LensVM: {} transform(s) from {}", lens_configs.len(), lenses_path.display());
-        router = router.with_transforms(transform);
-    }
-
-    // Set up write validation and snapshot filtering.
-    // Explicit config.write_validator / .snapshot_filter (library API) takes precedence.
-    // Otherwise, if app_config has rules, create rule-based validators.
-    if let Some(validator) = config.write_validator {
-        router.set_write_validator_arc(validator);
-        tracing::info!("Custom write validator enabled (library override)");
-    } else if let Some(ref ac) = config.app_config {
-        if !ac.write_rules.is_empty() {
-            let v = Arc::new(crate::app_config::RuleWriteValidator::new(ac.write_rules.clone()));
-            router.set_write_validator_arc(v);
-            tracing::info!("Rule-based write validator: {} rule(s) from app config", ac.write_rules.len());
-        }
-    }
-    if let Some(filter) = config.snapshot_filter {
-        router.set_snapshot_filter_arc(filter);
-        tracing::info!("Custom snapshot filter enabled (library override)");
-    } else if let Some(ref ac) = config.app_config {
-        if !ac.snapshot_transforms.is_empty() || !ac.snapshot_visibility.is_empty() {
-            let f = Arc::new(crate::app_config::RuleSnapshotFilter::new(
-                ac.snapshot_transforms.clone(),
-                ac.snapshot_visibility.clone(),
-            ));
-            router.set_snapshot_filter_arc(f);
-            tracing::info!(
-                "Rule-based snapshot filter: {} transform(s), {} visibility rule(s) from app config",
-                ac.snapshot_transforms.len(),
-                ac.snapshot_visibility.len()
-            );
-        }
-    }
-
-    // Restore state from disk if --persist is set and file exists
-    if let Some(ref persist_path) = config.persist {
-        if persist_path.exists() {
-            match std::fs::read_to_string(persist_path) {
-                Ok(json) => match serde_json::from_str::<SnapshotMessage>(&json) {
-                    Ok(snapshot) => {
-                        let count = snapshot.params.len();
-                        let writer = "restore".to_string();
-                        for pv in snapshot.params {
-                            let _ = router.state().set(
-                                &pv.address,
-                                pv.value,
-                                &writer,
-                                Some(pv.revision),
-                                false,
-                                false,
-                                None,
-                            );
-                        }
-                        tracing::info!("Restored {} params from {}", count, persist_path.display());
-                    }
-                    Err(e) => {
-                        tracing::warn!("Failed to parse snapshot {}: {}", persist_path.display(), e);
-                    }
-                },
-                Err(e) => {
-                    tracing::warn!("Failed to read snapshot {}: {}", persist_path.display(), e);
-                }
-            }
-        } else {
-            tracing::info!("No existing snapshot at {}, starting fresh", persist_path.display());
-        }
-    }
-
-    // Create shared validator and start auth HTTP server if enabled
-    #[cfg(feature = "registry")]
-    let mut entity_store: Option<Arc<dyn clasp_registry::EntityStore>> = None;
-
-    if let Some(auth_port) = config.auth_port {
-        let cpsk_validator = Arc::new(if config.token_ttl > 0 {
-            tracing::info!("CPSK token default TTL: {}s", config.token_ttl);
-            CpskValidator::with_default_ttl(Duration::from_secs(config.token_ttl))
-        } else {
-            CpskValidator::new()
-        });
-
-        // Bootstrap admin token if --admin-token is set
-        if let Some(ref admin_token_path) = config.admin_token {
-            let token = if admin_token_path.exists() {
-                // Read existing token
-                let t = std::fs::read_to_string(admin_token_path)
-                    .with_context(|| format!("Failed to read admin token file {}", admin_token_path.display()))?
-                    .trim()
-                    .to_string();
-                tracing::info!("Admin token loaded from {}", admin_token_path.display());
-                t
-            } else {
-                // Generate new token and write to file
-                let t = CpskValidator::generate_token();
-                if let Some(parent) = admin_token_path.parent() {
-                    std::fs::create_dir_all(parent)
-                        .with_context(|| format!("Failed to create directory for admin token: {}", parent.display()))?;
-                }
-                // Write with restrictive permissions atomically to avoid TOCTOU
-                write_secret_file(admin_token_path, t.as_bytes())
-                    .with_context(|| format!("Failed to write admin token to {}", admin_token_path.display()))?;
-                tracing::info!("Admin token generated and saved to {}", admin_token_path.display());
-                t
-            };
-
-            // Register admin token with admin:/** scope, no expiry
-            use clasp_core::security::{Scope, TokenInfo};
-            let scopes = vec![Scope::new(clasp_core::security::Action::Admin, "/**")
-                .expect("valid admin scope")];
-            let info = TokenInfo::new(token.clone(), scopes).with_subject("admin-bootstrap".to_string());
-            cpsk_validator.register(token, info);
-            tracing::info!("Admin bootstrap token registered with admin:/** scope");
-        }
-
-        let mut chain = ValidatorChain::new();
-        chain.add(SharedValidator(Arc::clone(&cpsk_validator)));
-
-        // Add capability token validator if trust anchors provided
-        #[cfg(feature = "caps")]
-        if !config.trust_anchor.is_empty() {
-            let anchors: Vec<Vec<u8>> = {
-                let mut result = Vec::new();
-                for p in &config.trust_anchor {
-                    // Trust anchor files contain hex-encoded signing keys (same format
-                    // as `clasp key generate --out`). Read, hex-decode, derive public key.
-                    let contents = std::fs::read_to_string(p)
-                        .with_context(|| format!("Failed to read trust anchor file {}", p.display()))?;
-                    let hex_str = contents.trim();
-                    if hex_str.len() == 64 {
-                        // 64 hex chars = 32-byte signing key -> derive public key
-                        let key_bytes: Vec<u8> = (0..hex_str.len())
-                            .step_by(2)
-                            .map(|i| u8::from_str_radix(&hex_str[i..i + 2], 16)
-                                .map_err(|_| anyhow::anyhow!("Invalid hex in trust anchor file {}", p.display())))
-                            .collect::<anyhow::Result<Vec<u8>>>()?;
-                        let key_array: [u8; 32] = key_bytes.try_into()
-                            .map_err(|_| anyhow::anyhow!("Invalid key length in trust anchor file {}", p.display()))?;
-                        let signing_key = ed25519_dalek::SigningKey::from_bytes(&key_array);
-                        result.push(signing_key.verifying_key().to_bytes().to_vec());
-                    } else if hex_str.len() == 32 {
-                        // Raw 32-byte binary public key file
-                        let bytes = std::fs::read(p)
-                            .with_context(|| format!("Failed to read trust anchor file {}", p.display()))?;
-                        result.push(bytes);
-                    } else {
-                        anyhow::bail!(
-                            "Trust anchor file {} has unexpected size: expected 64 hex chars (signing key) or 32 raw bytes (public key), got {} chars",
-                            p.display(), hex_str.len()
-                        );
-                    }
-                }
-                result
-            };
-            chain.add(clasp_caps::CapabilityValidator::new(anchors, config.cap_max_depth));
-            tracing::info!(
-                "Capability tokens: {} trust anchor(s), max depth {}",
-                config.trust_anchor.len(),
-                config.cap_max_depth
-            );
-        }
-
-        // Add entity registry validator if configured
-        #[cfg(feature = "registry")]
-        if let Some(ref db_path) = config.registry_db {
-            let store: Arc<dyn clasp_registry::EntityStore> = Arc::new(
-                clasp_registry::SqliteEntityStore::open(
-                    db_path
-                        .to_str()
-                        .expect("registry-db path must be valid UTF-8"),
-                )
-                .expect("Failed to open entity registry database"),
-            );
-            chain.add(clasp_registry::EntityValidator::new(Arc::clone(&store)));
-            entity_store = Some(store);
-            tracing::info!("Entity registry: {}", db_path.display());
-        }
-
-        router.set_validator(chain);
-
-        // Extract scope templates and rate limits from app config
-        let scope_templates = config.app_config.as_ref().map(|ac| ac.scopes.clone());
-        let rate_config = config
-            .app_config
-            .as_ref()
-            .and_then(|ac| ac.rate_limits.clone())
-            .unwrap_or_default();
-
-        if scope_templates.is_some() {
-            tracing::info!(
-                "Auth scopes: {} template(s) from app config",
-                scope_templates.as_ref().unwrap().len()
-            );
-        } else {
-            tracing::warn!("No app config scopes -- tokens will have full read/write access");
-        }
-
-        let auth_state = Arc::new(
-            crate::auth::AuthState::new(
-                &config.auth_db,
-                Arc::clone(&cpsk_validator),
-                scope_templates,
-                rate_config,
-            )
-            .expect("Failed to initialize auth database"),
-        );
-        #[allow(unused_mut)]
-        let mut auth_app = crate::auth::auth_router(auth_state, config.cors_origin.as_deref());
-
-        // Mount entity registry REST routes if configured
-        #[cfg(feature = "registry")]
-        if let Some(ref store) = entity_store {
-            // Collect trust anchor public keys as hex strings for /api/trust-anchors
-            #[cfg(feature = "caps")]
-            let trust_anchor_hexes: Vec<String> = config
-                .trust_anchor
-                .iter()
-                .filter_map(|p| {
-                    let contents = std::fs::read_to_string(p).ok()?;
-                    let hex_str = contents.trim();
-                    if hex_str.len() == 64 {
-                        // Hex-encoded signing key -> derive public key hex
-                        let key_bytes: Vec<u8> = (0..hex_str.len())
-                            .step_by(2)
-                            .map(|i| u8::from_str_radix(&hex_str[i..i + 2], 16).ok())
-                            .collect::<Option<Vec<u8>>>()?;
-                        let key_array: [u8; 32] = key_bytes.try_into().ok()?;
-                        let signing_key = ed25519_dalek::SigningKey::from_bytes(&key_array);
-                        let pub_bytes = signing_key.verifying_key().to_bytes();
-                        Some(pub_bytes.iter().map(|b| format!("{:02x}", b)).collect::<String>())
-                    } else {
-                        // Raw binary -> hex-encode directly
-                        let bytes = std::fs::read(p).ok()?;
-                        Some(bytes.iter().map(|b| format!("{:02x}", b)).collect::<String>())
-                    }
-                })
-                .collect();
-            #[cfg(not(feature = "caps"))]
-            let trust_anchor_hexes: Vec<String> = Vec::new();
-
-            let reg_state = Arc::new(
-                crate::registry::RegistryState::new(
-                    Arc::clone(store),
-                    Arc::clone(&cpsk_validator),
-                )
-                .with_trust_anchors(trust_anchor_hexes, config.cap_max_depth)
-            );
-            auth_app = auth_app.merge(crate::registry::registry_router(reg_state));
-            tracing::info!("Entity REST API mounted at /api/entities (admin auth required)");
-            tracing::info!("Trust anchors API mounted at /api/trust-anchors (public)");
-        }
-
-        // Mount journal query REST routes if journal is configured
+    // The relay's token validator once auth is on, for other servers that
+    // check tokens (rendezvous).
+    #[cfg_attr(not(feature = "rendezvous"), allow(unused_variables))]
+    let auth_validator = auth_servers::start(
+        &mut router,
+        &config,
         #[cfg(feature = "journal")]
-        if let Some(ref journal) = journal_for_api {
-            let journal_state = Arc::new(crate::journal_api::JournalApiState {
-                journal: Arc::clone(journal),
-                validator: Arc::clone(&cpsk_validator),
-            });
-            auth_app = auth_app.merge(crate::journal_api::journal_router(journal_state));
-            tracing::info!("Journal REST API mounted at /api/journal/* (admin auth required)");
-        }
+        &journal,
+    )
+    .await?;
 
-        let auth_addr: SocketAddr = format!("{}:{}", config.host, auth_port).parse()?;
-        tracing::info!("Auth HTTP: http://{}", auth_addr);
-
-        let listener = tokio::net::TcpListener::bind(auth_addr).await?;
-        tokio::spawn(async move {
-            if let Err(e) = axum::serve(
-                listener,
-                auth_app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await
-            {
-                tracing::error!("Auth server error: {}", e);
-            }
-        });
-    }
-
-    // Build multi-protocol configuration
-    let mut protocols = Vec::new();
-
-    // WebSocket (default)
-    #[cfg(feature = "websocket")]
-    let websocket_addr = if !config.no_websocket {
-        let addr = format!("{}:{}", config.host, config.ws_port);
-        tracing::info!("WebSocket: ws://{}", addr);
-        protocols.push("WebSocket");
-        Some(addr)
-    } else {
-        None
-    };
-
-    #[cfg(not(feature = "websocket"))]
-    let websocket_addr: Option<String> = None;
-
-    // QUIC
-    #[cfg(feature = "quic")]
-    let quic_config = if let Some(quic_port) = config.quic_port {
-        let cert_path = config
-            .cert
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("--cert required for QUIC"))?;
-        let key_path = config
-            .key
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("--key required for QUIC"))?;
-
-        // Load certificate and key
-        let cert_pem = std::fs::read(cert_path)?;
-        let key_pem = std::fs::read(key_path)?;
-
-        // Parse PEM to DER
-        let cert_der = rustls_pemfile::certs(&mut cert_pem.as_slice())
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .next()
-            .ok_or_else(|| anyhow::anyhow!("No certificate found in PEM file"))?
-            .to_vec();
-
-        let key_der = rustls_pemfile::private_key(&mut key_pem.as_slice())?
-            .ok_or_else(|| anyhow::anyhow!("No private key found in PEM file"))?
-            .secret_der()
-            .to_vec();
-
-        let addr: SocketAddr = format!("{}:{}", config.host, quic_port).parse()?;
-        tracing::info!("QUIC: {}", addr);
-        protocols.push("QUIC");
-
-        Some(clasp_router::QuicServerConfig {
-            addr,
-            cert: cert_der,
-            key: key_der,
-        })
-    } else {
-        None
-    };
-
-    #[cfg(not(feature = "quic"))]
-    let _quic_config: Option<()> = None;
-
-    // MQTT
-    #[cfg(feature = "mqtt-server")]
-    let mqtt_config = if let Some(mqtt_port) = config.mqtt_port {
-        let addr = format!("{}:{}", config.host, mqtt_port);
-        tracing::info!("MQTT: mqtt://{} (namespace: {})", addr, config.mqtt_namespace);
-        protocols.push("MQTT");
-
-        Some(clasp_router::MqttServerConfig {
-            bind_addr: addr,
-            namespace: config.mqtt_namespace.clone(),
-            require_auth: false,
-            tls: None,
-            max_clients: config.max_sessions,
-            session_timeout_secs: config.session_timeout,
-        })
-    } else {
-        None
-    };
-
-    #[cfg(not(feature = "mqtt-server"))]
-    let _mqtt_config: Option<()> = None;
-
-    // OSC
-    #[cfg(feature = "osc-server")]
-    let osc_config = if let Some(osc_port) = config.osc_port {
-        let addr = format!("{}:{}", config.host, osc_port);
-        tracing::info!("OSC: udp://{} (namespace: {})", addr, config.osc_namespace);
-        protocols.push("OSC");
-
-        Some(clasp_router::OscServerConfig {
-            bind_addr: addr,
-            namespace: config.osc_namespace.clone(),
-            session_timeout_secs: 30,
-            auto_subscribe: false,
-        })
-    } else {
-        None
-    };
-
-    #[cfg(not(feature = "osc-server"))]
-    let _osc_config: Option<()> = None;
-
-    if protocols.is_empty() {
-        anyhow::bail!("No protocols enabled. Enable at least one of: WebSocket, QUIC, MQTT, OSC");
-    }
-
-    tracing::info!("Server name: {}", config.name);
-    tracing::info!("Protocols: {}", protocols.join(", "));
-    tracing::info!(
-        "Max sessions: {}, Timeout: {}s",
-        config.max_sessions,
-        config.session_timeout
-    );
-    tracing::info!("Security: {:?}", if auth_enabled { "Authenticated" } else { "Open" });
-    if config.no_ttl {
-        tracing::info!("TTL: disabled (unlimited parameter lifetime)");
-    } else {
-        tracing::info!("TTL: param={}s, signal={}s", config.param_ttl, config.signal_ttl);
-    }
-    tracing::info!("────────────────────────────────────────────────────────────────");
-
-    // Create multi-protocol config
-    let multi_config = MultiProtocolConfig {
-        #[cfg(feature = "websocket")]
-        websocket_addr,
-        #[cfg(feature = "quic")]
-        quic: quic_config,
-        #[cfg(feature = "mqtt-server")]
-        mqtt: mqtt_config,
-        #[cfg(feature = "osc-server")]
-        osc: osc_config,
-    };
-
-    // Log persistence config
-    if let Some(ref persist_path) = config.persist {
-        tracing::info!(
-            "Persistence: {} (interval: {}s)",
-            persist_path.display(),
-            config.persist_interval
-        );
-    } else {
-        tracing::info!("Persistence: disabled (use --persist <path> to enable)");
-    }
-
+    let (multi_config, protocols) = protocols::multi_protocol_config(&config)?;
+    protocols::log_banner(&config, &router, &protocols);
+    persist::log_config(&config);
     tracing::info!("Router initialized, accepting connections...");
 
-    // Start rendezvous server if enabled
     #[cfg(feature = "rendezvous")]
-    if config.rendezvous_port > 0 {
-        use crate::config::{RendezvousConfig, RendezvousServer};
+    crate::rendezvous::start(
+        &config.host,
+        config.rendezvous_port,
+        config.rendezvous_ttl,
+        auth_validator.clone(),
+    )
+    .await?;
 
-        let rendezvous_addr = format!("{}:{}", config.host, config.rendezvous_port);
-        tracing::info!(
-            "Rendezvous: http://{} (TTL: {}s)",
-            rendezvous_addr,
-            config.rendezvous_ttl
-        );
-
-        let rendezvous_config = RendezvousConfig {
-            ttl: config.rendezvous_ttl,
-            ..Default::default()
-        };
-        let rendezvous = RendezvousServer::new(rendezvous_config);
-
-        // Spawn rendezvous server in background
-        let rendezvous_addr_clone = rendezvous_addr.clone();
-        tokio::spawn(async move {
-            if let Err(e) = rendezvous.serve(&rendezvous_addr_clone).await {
-                tracing::error!("Rendezvous server error: {}", e);
-            }
-        });
-    }
-
-    // Get shared state refs for persistence, rules, and federation tasks
-    let (sessions_arc, subscriptions_arc, state_arc) = router.shared_state();
-
-    // Spawn interval rule timer tasks
+    let state = router.shared_state();
     #[cfg(feature = "rules")]
-    if !interval_rules.is_empty() {
-        if let Some(rules_engine) = router.rules_engine().cloned() {
-            for (rule_id, seconds) in interval_rules {
-                let engine = Arc::clone(&rules_engine);
-                let state = Arc::clone(&state_arc);
-                let sessions = Arc::clone(&sessions_arc);
-                let subs = Arc::clone(&subscriptions_arc);
-                tokio::spawn(async move {
-                    let mut interval = tokio::time::interval(Duration::from_secs(seconds));
-                    loop {
-                        interval.tick().await;
-                        let actions = engine.lock().evaluate_interval(
-                            &rule_id,
-                            |addr| state.get(addr),
-                        );
-                        if !actions.is_empty() {
-                            clasp_router::execute_rule_actions(actions, &state, &sessions, &subs);
-                        }
-                    }
-                });
-            }
-        }
-    }
-
-    // Spawn background persistence task if --persist is set
-    if let Some(ref path) = config.persist {
-        let bg_state = Arc::clone(&state_arc);
-        let bg_path = path.clone();
-        let bg_interval = config.persist_interval;
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(bg_interval));
-            interval.tick().await; // skip first immediate tick
-            loop {
-                interval.tick().await;
-                write_snapshot(&bg_state, &bg_path);
-            }
-        });
-    }
-
-    // Start federation leaf if configured
+    tasks::spawn_interval_rules(&router, &state, interval_rules);
+    persist::spawn_interval_writes(&state, &config);
     #[cfg(feature = "federation")]
-    if let Some(ref hub_url) = config.federation_hub {
-        let fed_config = clasp_federation::FederationConfig {
-            mode: clasp_federation::FederationMode::Leaf {
-                hub_endpoint: hub_url.clone(),
-            },
-            router_id: config
-                .federation_id
-                .clone()
-                .unwrap_or_else(|| {
-                    // Generate a unique ID from CPSK token generator
-                    let token = CpskValidator::generate_token();
-                    format!("relay-{}", &token[5..21])
-                }),
-            owned_namespaces: if config.federation_namespace.is_empty() {
-                vec!["/**".to_string()]
-            } else {
-                config.federation_namespace.clone()
-            },
-            auth_token: config.federation_token.clone(),
-            ..Default::default()
-        };
-        let fed_state = Arc::clone(&state_arc);
-        let fed_sessions = Arc::clone(&sessions_arc);
-        let fed_subs = Arc::clone(&subscriptions_arc);
-        tracing::info!(
-            "Federation: leaf mode, hub={}, id={}, namespaces={:?}",
-            hub_url,
-            fed_config.router_id,
-            fed_config.owned_namespaces
-        );
-        tokio::spawn(async move {
-            crate::federation::run_federation_leaf(fed_config, fed_state, fed_sessions, fed_subs).await;
-        });
-    }
+    tasks::spawn_federation_leaf(&router, &config);
+    #[cfg(feature = "nats")]
+    tasks::spawn_slow_consumer_log(&nats_bus);
 
     // Start health check server if configured
-    let health_state = Arc::new(crate::health::HealthState::new());
+    let health = Arc::new(crate::health::HealthState::new());
     if let Some(health_port) = config.health_port {
-        let health_addr: SocketAddr = format!("{}:{}", config.host, health_port)
-            .parse()
-            .context("Invalid health check address")?;
-        let hs = Arc::clone(&health_state);
-        tokio::spawn(async move {
-            crate::health::start_health_server(health_addr, hs).await;
-        });
+        let health_addr = SocketAddr::new(config.listen.health_host, health_port);
+        let app = crate::health::health_router(Arc::clone(&health));
+        crate::http_serve::spawn("Health", health_addr, app).await?;
     }
+    health.ready.store(true, std::sync::atomic::Ordering::Relaxed);
 
-    // Mark as ready
-    health_state.ready.store(true, std::sync::atomic::Ordering::Relaxed);
+    let drain = shutdown::Drain {
+        health,
+        drain_timeout: config.drain_timeout,
+        persist: config.persist.clone(),
+        #[cfg(feature = "nats")]
+        nats_bus,
+    };
+    shutdown::serve_until_shutdown(&router, multi_config, drain).await
+}
 
-    // Run serve_all alongside a shutdown signal listener
-    let shutdown_state = Arc::clone(&state_arc);
-    let persist_path_shutdown = config.persist.clone();
-    let drain_timeout = config.drain_timeout;
-
-    tokio::select! {
-        result = router.serve_all(multi_config) => {
-            result?;
-        }
-        _ = shutdown_signal() => {
-            tracing::info!("Shutdown signal received, starting graceful drain...");
-
-            // Mark as not ready so load balancers stop sending traffic
-            health_state.ready.store(false, std::sync::atomic::Ordering::Relaxed);
-
-            // Wait for in-flight messages to drain
-            tracing::info!("Draining connections (timeout: {:?})...", drain_timeout);
-            tokio::time::sleep(drain_timeout).await;
-
-            // Write final snapshot
-            if let Some(ref path) = persist_path_shutdown {
-                tracing::info!("Writing final snapshot before exit...");
-                write_snapshot(&shutdown_state, path);
-            }
-
-            tracing::info!("Shutdown complete");
-        }
+/// Reject flag combinations that cannot work, before anything connects.
+fn check(config: &RelayConfig) -> Result<()> {
+    config.validate_cluster().map_err(anyhow::Error::msg)?;
+    for warning in config.cluster_warnings() {
+        tracing::warn!("{}", warning);
     }
-
+    config.auth.check().map_err(anyhow::Error::msg)?;
+    config
+        .listen
+        .check(config.auth_port.is_some())
+        .map_err(anyhow::Error::msg)?;
+    if let Some(app_config) = &config.app_config {
+        app_config.validate().map_err(anyhow::Error::msg)?;
+    }
     Ok(())
-}
-
-/// Write a state snapshot atomically (write to .tmp then rename).
-fn write_snapshot(state: &RouterState, path: &std::path::Path) {
-    let snapshot = state.full_snapshot();
-    let count = snapshot.params.len();
-    match serde_json::to_string(&snapshot) {
-        Ok(json) => {
-            let tmp_path = path.with_extension("json.tmp");
-            if let Err(e) = std::fs::write(&tmp_path, &json) {
-                tracing::error!("Failed to write snapshot tmp: {}", e);
-                return;
-            }
-            if let Err(e) = std::fs::rename(&tmp_path, path) {
-                tracing::error!("Failed to rename snapshot: {}", e);
-                return;
-            }
-            tracing::debug!("Snapshot: {} params, {} bytes", count, json.len());
-        }
-        Err(e) => {
-            tracing::error!("Failed to serialize snapshot: {}", e);
-        }
-    }
-}
-
-/// Wait for SIGINT or SIGTERM.
-async fn shutdown_signal() {
-    let ctrl_c = signal::ctrl_c();
-    #[cfg(unix)]
-    {
-        let mut sigterm = signal::unix::signal(signal::unix::SignalKind::terminate())
-            .expect("Failed to register SIGTERM handler");
-        tokio::select! {
-            _ = ctrl_c => {}
-            _ = sigterm.recv() => {}
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        ctrl_c.await.ok();
-    }
 }

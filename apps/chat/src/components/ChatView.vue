@@ -4,9 +4,6 @@ import { useChat } from '../composables/useChat.js'
 import { useReactions } from '../composables/useReactions.js'
 import { useCrypto } from '../composables/useCrypto.js'
 import { useAdmin } from '../composables/useAdmin.js'
-import { useRooms } from '../composables/useRooms.js'
-import { useClasp } from '../composables/useClasp.js'
-import { ADDR } from '../lib/constants.js'
 import MessageList from './MessageList.vue'
 import MessageComposer from './MessageComposer.vue'
 import TypingIndicator from './TypingIndicator.vue'
@@ -40,9 +37,7 @@ const {
 
 const { toggleReaction, getMessageReactions } = useReactions(roomIdRef)
 const { isEncrypted, enableEncryption, encryptedRooms } = useCrypto()
-const { isRoomCreator, isAdmin, modDeleteMessage, subscribeBans, subscribeAdmins } = useAdmin(roomIdRef)
-const { currentRoom } = useRooms()
-const { set } = useClasp()
+const { isRoomCreator, isAdmin, modDeleteMessage, subscribeBans, subscribeAdmins, markEncrypted } = useAdmin(roomIdRef)
 
 const showAdmin = ref(false)
 
@@ -61,10 +56,7 @@ async function toggleEncryption() {
   if (!isEncrypted(props.roomId)) {
     await enableEncryption(props.roomId)
     // Persist encrypted flag in room meta (one-way: can enable, can't disable)
-    set(`${ADDR.ROOM}/${props.roomId}/meta`, {
-      ...currentRoom.value,
-      encrypted: true,
-    })
+    await markEncrypted()
   }
 }
 

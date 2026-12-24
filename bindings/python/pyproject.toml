@@ -37,7 +37,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://clasp.to"
-Documentation = "https://clasp.to/docs/python"
+Documentation = "https://github.com/lumencanvas/clasp/blob/main/docs/sdk/python.md"
 Repository = "https://github.com/lumencanvas/clasp"
 
 [tool.hatch.build.targets.wheel]
@@ -46,6 +46,9 @@ packages = ["python/clasp"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# Import the package from the source tree without installing it or setting
+# PYTHONPATH (pytest 7+).
+pythonpath = ["python"]
 
 [tool.mypy]
 python_version = "3.8"

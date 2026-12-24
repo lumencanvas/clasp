@@ -91,6 +91,8 @@ export interface Connection {
   // OSC
   bind?: string
   port?: number
+  // OSC / Art-Net: ip:port to send to; empty receives only
+  outputAddress?: string
   // MQTT
   host?: string
   topics?: string[]
@@ -101,13 +103,12 @@ export interface Connection {
   authEnabled?: boolean
   username?: string
   password?: string
-  // WebSocket
+  // WebSocket (server, client), sACN (receiver, sender, bidirectional)
   mode?: string
-  format?: string
-  pingInterval?: number
   // HTTP
   basePath?: string
   cors?: boolean
+  corsOrigins?: string
   // Art-Net / sACN
   subnet?: number
   universe?: number
@@ -123,36 +124,13 @@ export interface Connection {
   // MIDI
   inputPort?: string
   outputPort?: string
-  // Socket.IO (uses mode, address, namespace from above)
-  autoReconnect?: boolean
   // HTTP extended
   authToken?: string
-  timeout?: number
-  pollInterval?: number
-  // Art-Net / sACN extended
-  normalize?: boolean
-  artnetMode?: 'channel' | 'universe'
-  syncAddress?: string
   // DMX extended
-  baudRate?: number
-  direction?: 'input' | 'output' | 'both'
-  channels?: number
+  dmxInterface?: 'enttec-pro' | 'open-dmx' | 'ftdi' | 'virtual'
   refreshRate?: number
-  // MIDI extended
-  deviceName?: string
-  // WebSocket extended
-  customHeaders?: string
   // Security
   token?: string
-}
-
-export interface DirectLink {
-  id: string
-  source: AnyProtocol
-  sourceAddr: string
-  target: AnyProtocol
-  targetAddr: string
-  active: boolean
 }
 
 export interface SignalEndpoint {
@@ -402,7 +380,6 @@ export interface BridgeConfig {
   name: string
   routers: Partial<Router>[]
   servers: Partial<Connection>[]
-  bridges: Partial<DirectLink>[]
   mappings: Partial<SignalRoute>[]
 }
 
@@ -415,8 +392,21 @@ export interface Preset {
   category: string
   tags: string[]
   servers: Partial<Connection & Router>[]
-  bridges: Partial<DirectLink>[]
   mappings: Partial<SignalRoute>[]
+}
+
+export interface HealthResult {
+  healthy: boolean
+  checks: {
+    processRunning: boolean
+    /** null: not a TCP listener on this computer, so not checked */
+    portOpen: boolean | null
+    routerConnected: boolean
+    lastActivityRecent: boolean
+    noRecentErrors: boolean
+  }
+  status: string
+  uptime: number
 }
 
 // Electron IPC API shape (from preload)
@@ -426,9 +416,7 @@ export interface ClaspAPI {
   addServer: (address: string) => Promise<any>
   startServer: (config: any) => Promise<{ id: string }>
   stopServer: (id: string) => Promise<void>
-  getBridges: () => Promise<DirectLink[]>
-  createBridge: (config: any) => Promise<DirectLink>
-  deleteBridge: (id: string) => Promise<void>
+  exportCommands: (setup: { routers: Router[]; connections: Connection[] }) => Promise<{ cli: string; docker: string }>
   getServerLogs: (id: string) => Promise<LogEntry[]>
   testConnection: (address: string) => Promise<{ success: boolean; error?: string }>
   listSerialPorts: () => Promise<Array<{ path: string; name: string }>>
@@ -438,12 +426,12 @@ export interface ClaspAPI {
   testPortAvailable: (host: string, port: number) => Promise<{ success: boolean; error?: string }>
   getServerStats: (id: string) => Promise<ServerStats>
   getAllServerStats: () => Promise<ServerStats[]>
-  healthCheck: (id: string) => Promise<{ healthy: boolean }>
+  healthCheck: (id: string) => Promise<HealthResult | { healthy: false; error: string }>
   runDiagnostics: () => Promise<DiagnosticsResult>
-  getBridgeStatus: () => Promise<{ ready: boolean }>
+  getBridgeStatus: () => Promise<{ ready: boolean; protocols?: string[] | null }>
   sendTestSignal: (config: any) => Promise<{ success: boolean; error?: string }>
   sendTestSignalBatch: (signals: any[]) => Promise<any>
-  sendSignal: (bridgeId: string | any, address?: string, value?: any) => Promise<void>
+  routeSignal: (signal: { sourceId?: string; protocol: AnyProtocol; address: string; value: any }) => Promise<{ success: boolean; error?: string }>
   startLearnMode: (target: string) => Promise<void>
   stopLearnMode: () => Promise<void>
   getAppVersion: () => Promise<string>
@@ -473,6 +461,7 @@ export interface ClaspAPI {
   onLearnedSignal: (callback: (signal: Signal) => void) => () => void
   onServerStatsUpdate: (callback: (stats: ServerStats[]) => void) => () => void
   onBridgeReady: (callback: (ready: boolean) => void) => () => void
+  onBridgeProtocols: (callback: (protocols: string[] | null) => void) => () => void
   onBridgeRouterStatus: (callback: (status: { bridgeId: string; connected: boolean; error?: string; routerId?: string }) => void) => () => void
 }
 

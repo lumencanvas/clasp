@@ -1,0 +1,1 @@
+rooms-of-50: 20000 of 20000 connected (connect p99 134655 us); sent 400/s, delivered 19600/s (100.00%), latency p50 2547 p99 70399 max 2914303 us, 0 lost, 0 publishers and 0 subscribers dropped; client CPU 0.79/s

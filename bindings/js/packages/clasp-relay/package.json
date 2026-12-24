@@ -1,27 +1,28 @@
 {
   "name": "@clasp-to/relay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Programmatic CLASP relay server for Node.js",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs",
-      "require": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "require": "./dist/index.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "scripts": {
-    "build": "tsup src/index.ts --format cjs,esm --dts",
+    "build": "tsup src/index.ts --format cjs,esm --dts --shims",
     "test": "vitest run",
     "lint": "eslint src"
   },
   "dependencies": {
-    "@clasp-to/sdk": "^4.1.0"
+    "@clasp-to/sdk": "^5.0.0"
   },
   "devDependencies": {
     "@types/node": "^25.3.5",
@@ -32,12 +33,12 @@
     "ws": "^8.19.0"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/lumencanvas/clasp",
+    "url": "git+https://github.com/lumencanvas/clasp.git",
     "directory": "bindings/js/packages/clasp-relay"
   },
   "keywords": [

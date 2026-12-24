@@ -65,29 +65,6 @@ clasp.close();`,
     lang: 'javascript'
   },
 
-  'js-webrtc': {
-    code: `// Install: npm install @clasp-to/core
-
-import { Clasp } from '@clasp-to/core';
-
-// Connect via WebRTC data channel (P2P with NAT traversal)
-const clasp = new Clasp('webrtc://signal.example.com/room/stage1');
-await clasp.connect();
-
-// Same CLASP API over peer-to-peer data channels
-const unsubscribe = clasp.on('/lights/*/brightness', (value, address) => {
-  console.log(\`\${address} = \${value}\`);
-});
-
-clasp.set('/lights/kitchen/brightness', 0.75);
-
-clasp.emit('/cue/fire', { cueId: 'intro', fadeTime: 2.0 });
-
-unsubscribe();
-clasp.close();`,
-    lang: 'javascript'
-  },
-
   'py-ws': {
     code: `# Install: pip install clasp-to
 
@@ -117,18 +94,18 @@ async def main():
     brightness = await client.get('/lights/kitchen/brightness')
     print(f"Current: {brightness}")
 
-    # Keep running (processes incoming messages)
-    await client.run()
+    # Keep running while updates arrive
+    await asyncio.Event().wait()
 
 asyncio.run(main())`,
     lang: 'python'
   },
 
   'rs-ws': {
-    code: `// Cargo.toml: clasp-client = "3.0"
+    code: `// Cargo.toml: clasp-client = "5.0", clasp-core = "5.0"
 
-use clasp_client::{Clasp, ClaspBuilder};
-use clasp_core::Value;
+use clasp_client::ClaspBuilder;
+use clasp_core::{Message, SetMessage, Value};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -138,8 +115,8 @@ async fn main() -> anyhow::Result<()> {
         .connect()
         .await?;
 
-    // Subscribe with pattern matching
-    let _unsub = client.subscribe("/lights/**", |value, address| {
+    // Subscribe with pattern matching (returns the subscription id)
+    let _sub_id = client.subscribe("/lights/**", |value, address| {
         println!("{} = {:?}", address, value);
     }).await?;
 
@@ -153,229 +130,20 @@ async fn main() -> anyhow::Result<()> {
 
     // Scheduled bundle
     let now = client.time();
-    client.bundle(vec![
-        clasp_core::Message::Set(clasp_core::SetMessage {
+    client.bundle_at(vec![
+        Message::Set(SetMessage {
             address: "/light/1/intensity".into(),
             value: Value::Float(1.0),
-            ..Default::default()
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
         }),
-    ], Some(now + 100_000)).await?;
+    ], now + 100_000).await?;
 
     // Run until Ctrl-C
     tokio::signal::ctrl_c().await?;
-    client.close().await?;
-    Ok(())
-}`,
-    lang: 'rust'
-  },
-
-  'rs-webrtc': {
-    code: `// Cargo.toml: clasp-client = { version = "3.0", features = ["webrtc"] }
-
-use clasp_client::{ClaspBuilder, WebRtcTransport, WebRtcConfig};
-use clasp_core::Value;
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // Configure WebRTC transport (P2P with NAT traversal)
-    let transport = WebRtcTransport::new(
-        WebRtcConfig::builder()
-            .signaling_url("wss://signal.example.com")
-            .room("stage1")
-            .build()?,
-    );
-
-    let client = ClaspBuilder::with_transport(transport)
-        .name("Rust WebRTC Controller")
-        .connect()
-        .await?;
-
-    let _unsub = client.subscribe("/lights/**", |value, addr| {
-        println!("{} = {:?}", addr, value);
-    }).await?;
-
-    client.set("/lights/kitchen/brightness", Value::Float(0.75)).await?;
-
-    tokio::signal::ctrl_c().await?;
-    client.close().await?;
-    Ok(())
-}`,
-    lang: 'rust'
-  },
-
-  'rs-quic': {
-    code: `// Cargo.toml: clasp-client = { version = "3.0", features = ["quic"] }
-
-use clasp_client::{ClaspBuilder, QuicTransport, QuicConfig};
-use clasp_core::Value;
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // Configure QUIC transport
-    let transport = QuicTransport::new(
-        QuicConfig::builder()
-            .server_addr("127.0.0.1:7331")
-            .server_name("clasp-router")
-            .cert_path("certs/ca.pem")
-            .build()?,
-    );
-
-    // Connect with QUIC
-    let client = ClaspBuilder::with_transport(transport)
-        .name("Rust QUIC Controller")
-        .connect()
-        .await?;
-
-    // Same CLASP API — subscribe, set, emit
-    let _unsub = client.subscribe("/lights/**", |value, addr| {
-        println!("{} = {:?}", addr, value);
-    }).await?;
-
-    client.set("/lights/kitchen/brightness", Value::Float(0.75)).await?;
-
-    tokio::signal::ctrl_c().await?;
-    client.close().await?;
-    Ok(())
-}`,
-    lang: 'rust'
-  },
-
-  'rs-tcp': {
-    code: `// Cargo.toml: clasp-client = { version = "3.0", features = ["tcp"] }
-
-use clasp_client::{ClaspBuilder, TcpTransport, TcpConfig};
-use clasp_core::Value;
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // Configure TCP transport
-    let transport = TcpTransport::new(
-        TcpConfig::builder()
-            .server_addr("127.0.0.1:7332")
-            .nodelay(true)
-            .build()?,
-    );
-
-    // Connect with TCP
-    let client = ClaspBuilder::with_transport(transport)
-        .name("Rust TCP Controller")
-        .connect()
-        .await?;
-
-    // Same CLASP API — subscribe, set, emit
-    let _unsub = client.subscribe("/lights/**", |value, addr| {
-        println!("{} = {:?}", addr, value);
-    }).await?;
-
-    client.set("/lights/kitchen/brightness", Value::Float(0.75)).await?;
-
-    tokio::signal::ctrl_c().await?;
-    client.close().await?;
-    Ok(())
-}`,
-    lang: 'rust'
-  },
-
-  'rs-udp': {
-    code: `// Cargo.toml: clasp-client = { version = "3.0", features = ["udp"] }
-
-use clasp_client::{ClaspBuilder, UdpTransport, UdpConfig};
-use clasp_core::Value;
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // Configure UDP transport (lightweight, LAN-optimized)
-    let transport = UdpTransport::new(
-        UdpConfig::builder()
-            .server_addr("127.0.0.1:7333")
-            .broadcast(false)
-            .build()?,
-    );
-
-    let client = ClaspBuilder::with_transport(transport)
-        .name("Rust UDP Controller")
-        .connect()
-        .await?;
-
-    // Fire-and-forget — ideal for high-rate sensor streams
-    let _unsub = client.subscribe("/sensors/**", |value, addr| {
-        println!("{} = {:?}", addr, value);
-    }).await?;
-
-    client.stream("/sensors/accelerometer/x", Value::Float(0.342)).await?;
-
-    tokio::signal::ctrl_c().await?;
-    client.close().await?;
-    Ok(())
-}`,
-    lang: 'rust'
-  },
-
-  'rs-serial': {
-    code: `// Cargo.toml: clasp-client = { version = "3.0", features = ["serial"] }
-
-use clasp_client::{ClaspBuilder, SerialTransport, SerialConfig};
-use clasp_core::Value;
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // Configure serial port transport (direct hardware link)
-    let transport = SerialTransport::new(
-        SerialConfig::builder()
-            .port("/dev/ttyUSB0")
-            .baud_rate(115200)
-            .build()?,
-    );
-
-    let client = ClaspBuilder::with_transport(transport)
-        .name("Rust Serial Controller")
-        .connect()
-        .await?;
-
-    // Talk directly to a CLASP-speaking microcontroller
-    let _unsub = client.subscribe("/hw/**", |value, addr| {
-        println!("{} = {:?}", addr, value);
-    }).await?;
-
-    client.set("/hw/led/brightness", Value::Float(1.0)).await?;
-
-    tokio::signal::ctrl_c().await?;
-    client.close().await?;
-    Ok(())
-}`,
-    lang: 'rust'
-  },
-
-  'rs-ble': {
-    code: `// Cargo.toml: clasp-client = { version = "3.0", features = ["ble"] }
-
-use clasp_client::{ClaspBuilder, BleTransport, BleConfig};
-use clasp_core::Value;
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // Configure BLE transport (low-power wireless)
-    let transport = BleTransport::new(
-        BleConfig::builder()
-            .device_name("CLASP-Controller")
-            .service_uuid("0000ff00-0000-1000-8000-00805f9b34fb")
-            .build()?,
-    );
-
-    let client = ClaspBuilder::with_transport(transport)
-        .name("Rust BLE Controller")
-        .connect()
-        .await?;
-
-    // Control IoT devices over Bluetooth
-    let _unsub = client.subscribe("/ble/**", |value, addr| {
-        println!("{} = {:?}", addr, value);
-    }).await?;
-
-    client.set("/ble/light/on", Value::Bool(true)).await?;
-
-    tokio::signal::ctrl_c().await?;
-    client.close().await?;
+    client.close().await;
     Ok(())
 }`,
     lang: 'rust'
@@ -409,7 +177,7 @@ function selectLang(id) {
     <div class="explainer-inner">
       <h2 class="fade-in">Write in Your Language</h2>
       <p class="subtitle fade-in">
-        First-class SDKs for JavaScript, Python, and Rust. Same API shape, native idioms.
+        Clients for JavaScript, Python and Rust, with the same API shape in each.
       </p>
 
       <div class="lang-tabs fade-in">

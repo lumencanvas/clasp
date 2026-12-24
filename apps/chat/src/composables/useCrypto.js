@@ -1,349 +1,209 @@
 import { ref } from 'vue'
+import { E2ESession } from '@clasp-to/crypto'
 import { useClasp } from './useClasp.js'
 import { useIdentity } from './useIdentity.js'
 import { useKeyVerification } from './useKeyVerification.js'
 import { ADDR } from '../lib/constants.js'
-import {
-  generateRoomKey,
-  generateECDHKeyPair,
-  deriveSharedSecret,
-  encryptMessage,
-  decryptMessage,
-  exportKey,
-  importKey,
-} from '../lib/crypto.js'
+import { keyStore } from '../lib/keyStore.js'
 import { saveCryptoKey, loadCryptoKey } from '../lib/storage.js'
 
 /**
- * Per-room E2E encryption key management.
- * Keys stored in-memory + persisted to IndexedDB.
+ * Room E2E encryption on @clasp-to/crypto (wire v2).
+ *
+ * One E2ESession per open room, under `/chat/room/{roomId}`: signed and
+ * addressed key exchange on `{room}/_e2e/...`, TOFU on each member's
+ * identity key, envelopes bound to the address and the sender. In a
+ * password room the session holds the room secret (see lib/roomPassword.js)
+ * and gives or takes the key only with a proof of it.
  */
 
-// roomId -> CryptoKey
-const roomKeys = new Map()
+// Announcements and key exchange messages older than this are ignored.
+const MAX_MESSAGE_AGE = 10 * 60 * 1000
+
+// Rooms whose meta says they are encrypted
 const encryptedRooms = ref(new Set())
-// Rooms that require password proof for key exchange
-// roomId -> expectedPasswordHash (the hash to verify against)
-const passwordRooms = new Map()
+// Rooms this client holds the group key for
+const keyedRooms = ref(new Set())
+// roomId -> Promise<E2ESession>
+const sessions = new Map()
 
-// Cache peer ECDH public keys for key rotation distribution
-// roomId -> Map(peerId -> publicKeyJwk)
-const peerPublicKeys = new Map()
+function addTo(setRef, roomId) {
+  if (setRef.value.has(roomId)) return
+  setRef.value = new Set(setRef.value).add(roomId)
+}
 
-// ECDH key pair for this session (generated lazily)
-let ecdhKeyPair = null
-
-async function getECDHKeyPair() {
-  if (!ecdhKeyPair) {
-    ecdhKeyPair = await generateECDHKeyPair()
+function claspLike() {
+  const { set, emit, subscribe, connected } = useClasp()
+  return {
+    get connected() { return connected.value },
+    set,
+    emit,
+    subscribe,
   }
-  return ecdhKeyPair
+}
+
+const secretId = (roomId) => `${roomId}:secret`
+
+async function openSession(roomId) {
+  const { userId } = useIdentity()
+  const { reportKeyChange, isChangeAccepted } = useKeyVerification()
+  const secret = await loadCryptoKey(secretId(roomId)).catch(() => null)
+  const session = new E2ESession(claspLike(), {
+    identityId: userId.value,
+    basePath: `${ADDR.ROOM}/${roomId}`,
+    store: keyStore(),
+    passwordHash: secret || undefined,
+    maxAnnouncementAge: MAX_MESSAGE_AGE,
+    onKeyChange: (peerId, oldFingerprint, newFingerprint) => {
+      if (isChangeAccepted(roomId, peerId, newFingerprint)) return true
+      reportKeyChange(roomId, peerId, oldFingerprint, newFingerprint)
+      return false
+    },
+    onGroupKey: () => addTo(keyedRooms, roomId),
+  })
+  await session.start()
+  if (session.encrypted) addTo(keyedRooms, roomId)
+  return session
+}
+
+/** The room's session, opened on first use. */
+function session(roomId) {
+  let opening = sessions.get(roomId)
+  if (!opening) {
+    opening = openSession(roomId)
+    sessions.set(roomId, opening)
+    opening.catch(() => {
+      if (sessions.get(roomId) === opening) sessions.delete(roomId)
+    })
+  }
+  return opening
+}
+
+/** Close the room's session. Its keys stay in the key store. */
+function closeRoom(roomId) {
+  const opening = sessions.get(roomId)
+  if (!opening) return
+  sessions.delete(roomId)
+  opening.then((s) => s.destroy(), () => {})
+}
+
+/** Close every session (on logout or when local data is deleted). */
+function closeAll() {
+  for (const roomId of [...sessions.keys()]) closeRoom(roomId)
+  encryptedRooms.value = new Set()
+  keyedRooms.value = new Set()
 }
 
 /**
- * Initialize encryption for a room. Generates a new AES key and stores it.
+ * Make a new group key for the room and announce this member. Used when a
+ * room is created encrypted or encryption is turned on.
  */
 async function enableEncryption(roomId) {
-  const key = await generateRoomKey()
-  roomKeys.set(roomId, key)
-  encryptedRooms.value = new Set(encryptedRooms.value).add(roomId)
-
-  // Persist to IndexedDB
-  const exported = await exportKey(key)
-  await saveCryptoKey(roomId, exported)
-
-  // Publish our public key for key exchange
-  await publishPublicKey(roomId)
-
-  return key
+  const s = await session(roomId)
+  await s.enableEncryption()
+  addTo(encryptedRooms, roomId)
+  addTo(keyedRooms, roomId)
 }
 
-/**
- * Load a persisted room key from IndexedDB.
- */
+/** Open the room's session; true if a group key is held for it. */
 async function loadRoomKey(roomId) {
-  if (roomKeys.has(roomId)) return roomKeys.get(roomId)
-
-  try {
-    const exported = await loadCryptoKey(roomId)
-    if (!exported) return null
-
-    const key = await importKey(exported, 'aes')
-    roomKeys.set(roomId, key)
-    encryptedRooms.value = new Set(encryptedRooms.value).add(roomId)
-    return key
-  } catch (e) {
-    console.warn(`[crypto] Failed to load room key for ${roomId}:`, e)
-    return null
-  }
+  const s = await session(roomId)
+  return s.encrypted
 }
 
-/**
- * Publish our ECDH public key for key exchange.
- */
-async function publishPublicKey(roomId) {
-  const { set, connected } = useClasp()
-  const { userId } = useIdentity()
-  if (!connected.value) return
-
-  const kp = await getECDHKeyPair()
-  const pubJwk = await exportKey(kp.publicKey)
-
-  set(`${ADDR.ROOM}/${roomId}/crypto/pubkey/${userId.value}`, {
-    publicKey: pubJwk,
-    timestamp: Date.now(),
-  })
-}
-
-/**
- * Request the room key by publishing our ECDH public key.
- * Called when joining an encrypted room without a key.
- */
+/** Announce this member so others send the group key. */
 async function requestRoomKey(roomId) {
-  if (roomKeys.has(roomId)) return
-  await publishPublicKey(roomId)
+  const s = await session(roomId)
+  await s.requestGroupKey()
 }
 
 /**
- * Subscribe to key exchange events for a room.
- * When a new member publishes their public key, derive a shared secret
- * and send them the room key encrypted with it.
+ * Take part in the room's key exchange until the returned function is
+ * called (on leaving the room).
  */
 function subscribeKeyExchange(roomId) {
-  const { subscribe, emit: claspEmit, connected } = useClasp()
-  const { userId } = useIdentity()
-  const { verifyKey } = useKeyVerification()
+  session(roomId).catch((e) => console.warn(`[crypto] Could not open room ${roomId}:`, e))
+  return () => closeRoom(roomId)
+}
 
-  // Watch for new public keys
-  const unsubPubkey = subscribe(`${ADDR.ROOM}/${roomId}/crypto/pubkey/*`, async (data, address) => {
-    if (!data || !connected.value) return
-    const peerId = address.split('/').pop()
-    if (peerId === userId.value) return
-
-    // TOFU: verify peer's public key fingerprint
-    if (data.publicKey) {
-      try {
-        const result = await verifyKey(roomId, peerId, data.publicKey)
-        if (result.changed) {
-          console.warn(`[crypto] TOFU: Key changed for ${peerId} in room ${roomId}`)
-        }
-      } catch (e) {
-        console.warn(`[crypto] TOFU verification failed for ${peerId}:`, e)
-      }
-    }
-
-    // Cache peer's public key for future rotation distribution
-    if (!peerPublicKeys.has(roomId)) peerPublicKeys.set(roomId, new Map())
-    peerPublicKeys.get(roomId).set(peerId, data.publicKey)
-
-    const roomKey = roomKeys.get(roomId)
-    if (!roomKey) return // We don't have the room key
-
-    // If room is password-protected, verify peer has published a valid proof.
-    // Security (C4): compare proof.hash against the room's actual passwordHash,
-    // not just check for existence.
-    if (passwordRooms.has(roomId)) {
-      const expectedHash = passwordRooms.get(roomId)
-      const proof = await new Promise((resolve) => {
-        let settled = false
-        const unsub = subscribe(`${ADDR.ROOM}/${roomId}/crypto/proof/${peerId}`, (proofData) => {
-          if (settled) return
-          settled = true
-          unsub()
-          resolve(proofData)
-        })
-        setTimeout(() => {
-          if (settled) return
-          settled = true
-          unsub()
-          resolve(null)
-        }, 2000)
-      })
-      if (!proof || !proof.hash || proof.hash !== expectedHash) {
-        console.warn(`[crypto] Peer ${peerId} has no valid password proof, skipping key exchange`)
-        return
-      }
-    }
-
-    try {
-      // Derive shared secret with peer's public key
-      const peerPubKey = await importKey(data.publicKey, 'ecdh-public')
-      const kp = await getECDHKeyPair()
-      const sharedKey = await deriveSharedSecret(kp.privateKey, peerPubKey)
-
-      // Encrypt the room key with the shared secret
-      const roomKeyJwk = JSON.stringify(await exportKey(roomKey))
-      const encrypted = await encryptMessage(sharedKey, roomKeyJwk)
-
-      // Send the encrypted room key to the peer
-      claspEmit(`${ADDR.ROOM}/${roomId}/crypto/keyex/${peerId}`, {
-        fromId: userId.value,
-        encryptedKey: encrypted.ciphertext,
-        iv: encrypted.iv,
-        senderPublicKey: await exportKey(kp.publicKey),
-      })
-    } catch (e) {
-      console.warn(`[crypto] Key exchange failed for peer ${peerId}:`, e)
-    }
-  })
-
-  // Watch for encrypted room keys sent to us (accepts re-keying for rotation)
-  const unsubKeyex = subscribe(`${ADDR.ROOM}/${roomId}/crypto/keyex/${userId.value}`, async (data) => {
-    if (!data) return
-
-    try {
-      // TOFU: verify sender's public key fingerprint
-      if (data.senderPublicKey && data.fromId) {
-        try {
-          const result = await verifyKey(roomId, data.fromId, data.senderPublicKey)
-          if (result.changed) {
-            console.warn(`[crypto] TOFU: Sender key changed for ${data.fromId} during keyex`)
-          }
-        } catch (e) {
-          console.warn(`[crypto] TOFU verification failed for ${data.fromId}:`, e)
-        }
-      }
-
-      // Derive shared secret with sender's public key
-      const senderPubKey = await importKey(data.senderPublicKey, 'ecdh-public')
-      const kp = await getECDHKeyPair()
-      const sharedKey = await deriveSharedSecret(kp.privateKey, senderPubKey)
-
-      // Decrypt the room key
-      const roomKeyJwk = await decryptMessage(sharedKey, data.encryptedKey, data.iv)
-      const roomKey = await importKey(JSON.parse(roomKeyJwk), 'aes')
-
-      roomKeys.set(roomId, roomKey)
-      encryptedRooms.value = new Set(encryptedRooms.value).add(roomId)
-
-      // Persist
-      const exported = await exportKey(roomKey)
-      await saveCryptoKey(roomId, exported)
-    } catch (e) {
-      console.warn(`[crypto] Failed to receive room key:`, e)
-    }
-  })
-
-  return () => {
-    unsubPubkey()
-    unsubKeyex()
+/** Keep the room secret for a password room, and use it from now on. */
+async function setRoomSecret(roomId, secret) {
+  await saveCryptoKey(secretId(roomId), secret)
+  if (sessions.has(roomId)) {
+    closeRoom(roomId)
+    await session(roomId)
   }
 }
 
-/**
- * Encrypt a message text for a room. Returns { ciphertext, iv } or null if not encrypted.
- */
-async function encrypt(roomId, text) {
-  const key = roomKeys.get(roomId)
-  if (!key) return null
-  return encryptMessage(key, text)
+/** Encrypt `value` (any JSON value) for `address`; null without a key. */
+async function encrypt(roomId, address, value) {
+  const s = await session(roomId)
+  return s.encrypt(address, JSON.stringify(value))
 }
 
-/**
- * Decrypt a message for a room.
- * Returns { text } on success, or { error: 'no-key' | 'tampered' | 'failed' } on failure.
- * For backward compatibility, callers that only check for null can use decrypt().text.
- */
-async function decrypt(roomId, ciphertext, iv) {
-  const key = roomKeys.get(roomId) || await loadRoomKey(roomId)
-  if (!key) return null
+/** Decrypt an envelope received at `address`; null if it cannot be read. */
+async function decrypt(roomId, address, envelope) {
+  const s = await session(roomId)
+  const text = await s.decrypt(address, envelope)
+  if (text === null) return null
   try {
-    const text = await decryptMessage(key, ciphertext, iv)
-    return text
-  } catch (e) {
-    // AES-GCM throws OperationError when the authentication tag is invalid,
-    // indicating the message was tampered with or the wrong key was used.
-    if (e.name === 'OperationError') {
-      console.warn(`[crypto] Decryption auth tag failed for room ${roomId} — possible tampering`)
-    }
+    return JSON.parse(text)
+  } catch {
     return null
   }
 }
 
-/**
- * Check if a room has encryption enabled.
- */
+/** Whether a received value is an E2E envelope. */
+function isEnvelope(value) {
+  return !!value && typeof value === 'object' && value._e2e === 1 &&
+    typeof value.ct === 'string' && typeof value.iv === 'string'
+}
+
+/** Whether the room is encrypted (by its meta or because we turned it on). */
 function isEncrypted(roomId) {
   return encryptedRooms.value.has(roomId)
 }
 
-/**
- * Rotate the room key after a member is removed.
- * Generates a new AES key, publishes new public key to trigger re-exchange.
- */
-/**
- * Remove a peer's cached public key (e.g., after banning).
- * Prevents rotated keys from being sent to evicted users.
- */
+/** Whether this client holds the room's group key. */
+function hasKey(roomId) {
+  return keyedRooms.value.has(roomId)
+}
+
+/** Mark a room as encrypted (its meta says so). */
+function markEncrypted(roomId) {
+  addTo(encryptedRooms, roomId)
+}
+
+/** Stop sending rotated keys to a member (after a ban). */
 function removePeerKey(roomId, peerId) {
-  const peers = peerPublicKeys.get(roomId)
-  if (peers) peers.delete(peerId)
+  const opening = sessions.get(roomId)
+  if (opening) opening.then((s) => s.removePeer(peerId), () => {})
 }
 
+/** Make a new group key and send it to the members still in the room. */
 async function rotateRoomKey(roomId) {
-  if (!roomKeys.has(roomId)) return
-
-  // Generate new key
-  const newKey = await generateRoomKey()
-  roomKeys.set(roomId, newKey)
-  encryptedRooms.value = new Set(encryptedRooms.value).add(roomId)
-
-  // Persist to IndexedDB
-  const exported = await exportKey(newKey)
-  await saveCryptoKey(roomId, exported)
-
-  // Re-publish our public key to trigger key exchange with remaining members
-  await publishPublicKey(roomId)
-
-  // Proactively distribute new key to all cached peers
-  const cachedPeers = peerPublicKeys.get(roomId)
-  if (cachedPeers) {
-    const { emit: claspEmit } = useClasp()
-    const { userId } = useIdentity()
-    const kp = await getECDHKeyPair()
-    const roomKeyJwk = JSON.stringify(await exportKey(newKey))
-
-    for (const [peerId, peerPubKeyJwk] of cachedPeers) {
-      if (peerId === userId.value) continue
-      try {
-        const peerPubKey = await importKey(peerPubKeyJwk, 'ecdh-public')
-        const sharedKey = await deriveSharedSecret(kp.privateKey, peerPubKey)
-        const encrypted = await encryptMessage(sharedKey, roomKeyJwk)
-        claspEmit(`${ADDR.ROOM}/${roomId}/crypto/keyex/${peerId}`, {
-          fromId: userId.value,
-          encryptedKey: encrypted.ciphertext,
-          iv: encrypted.iv,
-          senderPublicKey: await exportKey(kp.publicKey),
-        })
-      } catch (e) {
-        console.warn(`[crypto] Failed to distribute rotated key to ${peerId}:`, e)
-      }
-    }
-  }
-}
-
-/**
- * Mark a room as password-protected for key exchange gating.
- * @param {string} roomId
- * @param {string} expectedHash - The room's passwordHash to verify proofs against
- */
-function markPasswordProtected(roomId, expectedHash) {
-  passwordRooms.set(roomId, expectedHash)
+  const s = await session(roomId)
+  await s.rotateKey()
 }
 
 export function useCrypto() {
   return {
     encryptedRooms,
+    keyedRooms,
     enableEncryption,
     loadRoomKey,
     requestRoomKey,
     subscribeKeyExchange,
-    publishPublicKey,
+    setRoomSecret,
     encrypt,
     decrypt,
+    isEnvelope,
     isEncrypted,
+    hasKey,
+    markEncrypted,
     rotateRoomKey,
     removePeerKey,
-    markPasswordProtected,
+    closeRoom,
+    closeAll,
   }
 }

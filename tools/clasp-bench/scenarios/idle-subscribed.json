@@ -1,0 +1,8 @@
+{
+  "name": "idle-subscribed",
+  "kind": "idle",
+  "connections": 10000,
+  "subscribe": true,
+  "duration_secs": 60,
+  "connect_rate": 1000
+}

@@ -52,6 +52,9 @@
 
 <div id="log">Waiting to connect...</div>
 
+<!-- Serve the repository root, so the built client is reachable. In your own page
+     use https://unpkg.com/@clasp-to/core instead. -->
+<script src="../../bindings/js/packages/clasp-core/dist/index.global.js"></script>
 <script type="module">
 // ============================================================================
 // CLASP Video P2P Example
@@ -63,7 +66,7 @@
 //   - Serve over localhost or HTTPS (camera requires secure context)
 // ============================================================================
 
-import { ClaspBuilder } from '../../bindings/js/packages/clasp-core/dist/index.js';
+const { ClaspBuilder } = CLASP;
 
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },

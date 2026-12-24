@@ -13,14 +13,13 @@ const TEMPLATES = [
   ]},
   { label: 'Room Messages', scopes: [
     { action: 'write', pattern: '/chat/room/*/messages/**' },
-    { action: 'subscribe', pattern: '/chat/room/**' }
+    { action: 'read', pattern: '/chat/room/**' }
   ]},
   { label: 'Global Read', scopes: [
-    { action: 'read', pattern: '/**' },
-    { action: 'subscribe', pattern: '/**' }
+    { action: 'read', pattern: '/**' }
   ]},
   { label: 'Admin All', scopes: [
-    { action: '*', pattern: '/**' }
+    { action: 'admin', pattern: '/**' }
   ]}
 ]
 

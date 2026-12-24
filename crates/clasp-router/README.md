@@ -2,45 +2,57 @@
 
 Message router and server for CLASP (Creative Low-Latency Application Streaming Protocol).
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
-- **Message Routing** - Route messages between connected clients
-- **Pattern Matching** - Wildcard subscriptions with `*` and `**`
-- **State Management** - Parameter state with revision tracking
-- **Session Management** - Track client connections and subscriptions
-- **Multiple Transports** - WebSocket, QUIC, TCP
-- **Protocol Adapters** - Accept MQTT and OSC clients directly (optional features)
-- **Rate Limiting** - Configurable per-client message rate limits
-- **Gesture Coalescing** - Reduce bandwidth for high-frequency gesture streams
+- **Message Routing**: Route messages between connected clients
+- **Pattern Matching**: Wildcard subscriptions with `*` and `**`
+- **State Management**: Parameter state with revision tracking
+- **Session Management**: Track client connections and subscriptions
+- **Multiple Transports**: WebSocket (also over TLS), QUIC, TCP
+- **Protocol Adapters**: Accept MQTT and OSC clients directly (optional features)
+- **Rate Limiting**: Configurable per-client message rate limits
+- **Gesture Coalescing**: Reduce bandwidth for high-frequency gesture streams
 
 ## Installation
 
 ```toml
 [dependencies]
-clasp-router = "3.5"
+clasp-router = "5.0"
 
 # Optional: Enable protocol adapters
-clasp-router = { version = "3.5", features = ["mqtt-server", "osc-server"] }
+clasp-router = { version = "5.0", features = ["mqtt-server", "osc-server"] }
 ```
+
+To run a server rather than embed one, use [`clasp-relay`](https://docs.clasp.to/deployment/relay).
+
+Requires Rust 1.89 or newer.
 
 ## Feature Flags
 
 | Feature | Description |
 |---------|-------------|
 | `websocket` | WebSocket transport (default) |
+| `websocket-tls` | WebSocket over TLS (`wss://`) served by the router (`serve_websocket_tls`) |
 | `quic` | QUIC transport with built-in TLS |
-| `tcp` | Raw TCP transport |
+| `tcp` | Turns on nothing in this crate; serve TCP with `serve_on` and `clasp_transport::TcpServer` |
 | `mqtt-server` | Accept MQTT clients directly |
+| `mqtts` | MQTT over TLS (includes `mqtt-server`) |
 | `osc-server` | Accept OSC clients via UDP |
 | `journal` | State persistence and replay via `clasp-journal` |
 | `rules` | Server-side automation via `clasp-rules` |
 | `federation` | Accept inbound federation peers |
 | `metrics` | Prometheus-compatible instrumentation via `metrics` crate |
-| `full` | All features enabled |
+| `nats` | Cross-pod signal bus over NATS, and the JetStream event log |
+| `defra-state` | Durable parameter state in DefraDB |
+| `wasm` | Client-only WASM build |
+| `full` | `websocket`, `quic`, `tcp`, `mqtt-server` and `osc-server`; not the other features |
+| `egress-oracle` | Checks every frame sent against the session's scopes and aborts on a violation; for test runs only |
 
 ## Basic Usage
 
-```rust
+```rust,no_run
 use clasp_router::{Router, RouterConfig};
 use clasp_core::SecurityMode;
 
@@ -52,11 +64,9 @@ async fn main() -> anyhow::Result<()> {
         session_timeout: 60,
         features: vec!["param".into(), "event".into()],
         security_mode: SecurityMode::Open,
-        max_subscriptions_per_session: 100,
-        gesture_coalescing: true,
-        gesture_coalesce_interval_ms: 16,
         max_messages_per_second: 1000,
         rate_limiting_enabled: true,
+        ..Default::default()
     });
 
     // Serve on WebSocket
@@ -69,7 +79,7 @@ async fn main() -> anyhow::Result<()> {
 
 Serve multiple protocols simultaneously with shared state:
 
-```rust
+```rust,no_run
 use clasp_router::{Router, RouterConfig, MultiProtocolConfig};
 
 #[tokio::main]
@@ -105,7 +115,8 @@ async fn main() -> anyhow::Result<()> {
 
 Accept MQTT clients directly without an external broker:
 
-```rust
+```rust,ignore
+// Needs the `mqtt-server` feature
 use clasp_router::MqttServerConfig;
 
 let mqtt_config = MqttServerConfig {
@@ -132,7 +143,8 @@ MQTT to CLASP mapping:
 
 Accept OSC clients via UDP with automatic session tracking:
 
-```rust
+```rust,ignore
+// Needs the `osc-server` feature
 use clasp_router::OscServerConfig;
 
 let osc_config = OscServerConfig {
@@ -150,16 +162,40 @@ let osc_config = OscServerConfig {
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `name` | String | "CLASP Router" | Server name shown to clients |
-| `max_sessions` | usize | 1000 | Maximum concurrent connections |
-| `session_timeout` | u64 | 300 | Session timeout in seconds |
+| `name` | String | "Clasp Router" | Server name shown to clients |
+| `features` | Vec<String> | the five signal types | Features listed in WELCOME |
+| `max_sessions` | usize | 100 | Maximum concurrent connections |
+| `session_timeout` | u64 | 300 | Idle time in seconds before the router checks a session is alive (0 = never). See [Idle sessions](#idle-sessions) |
 | `security_mode` | SecurityMode | Open | Authentication mode |
-| `max_subscriptions_per_session` | usize | 1000 | Max subscriptions per client |
+| `max_subscriptions_per_session` | usize | 1000 | Most subscriptions one session may hold (0 = unlimited); past it a SUBSCRIBE gets ERROR 429 |
 | `gesture_coalescing` | bool | true | Enable gesture move coalescing |
-| `gesture_coalesce_interval_ms` | u64 | 16 | Coalesce interval (16ms = 60fps) |
+| `gesture_coalesce_interval_ms` | u64 | 16 | Coalesce interval: each flush sends the latest move of each moving gesture (16 ms is about 60 a second; 0 turns coalescing off) |
 | `max_messages_per_second` | u32 | 1000 | Rate limit per client (0 = unlimited) |
+| `rate_limit_burst` | u32 | 0 | Operations a client may send at once above the rate (0 = twice the rate) |
 | `rate_limiting_enabled` | bool | true | Enable rate limiting |
 | `state_config` | RouterStateConfig | Default (1h TTL) | State store configuration |
+
+### Idle sessions
+
+A session is idle when nothing has been sent or received on it for
+`session_timeout` seconds (default 300). The router does not disconnect an
+idle session outright, because a client that is only quiet (a sensor that
+publishes every ten minutes, for example) is still a working client. Instead
+the idle sweep sends the session a CLASP `PING` and, on a WebSocket
+connection, a WebSocket ping as well. Anything that comes back keeps the
+session and its subscriptions: a `PONG`, any other CLASP message, or the
+WebSocket pong. A session that is still silent at the next sweep receives
+`ERROR 502` and its connection is closed, so the client knows to reconnect.
+
+Every WebSocket stack answers a WebSocket ping by itself, so a WebSocket client
+that ignores the CLASP `PING`, including older clients, stays connected through
+long quiet periods. Clients on other transports must answer `PING` with `PONG`;
+the Rust and JavaScript clients in this repository do. Traffic from MQTT and
+OSC clients counts as activity for their sessions.
+
+The sweep runs every `session_timeout / 4` seconds and no more often than
+every 10 seconds, so a dead connection is closed between one and two sweep
+intervals after it passes the timeout. `0` turns the sweep off.
 
 ### State Configuration (TTL)
 
@@ -175,9 +211,11 @@ let config = RouterConfig {
             max_params: Some(100_000),
             param_ttl: Some(Duration::from_secs(3600)), // 1 hour
             eviction: clasp_core::state::EvictionStrategy::Lru,
+            ..Default::default()
         },
         signal_ttl: Some(Duration::from_secs(3600)), // 1 hour
         max_signals: Some(100_000),
+        ..Default::default()
     },
     ..Default::default()
 };
@@ -194,6 +232,8 @@ let unlimited_config = RouterConfig {
 Rate limiting prevents clients from overwhelming the router:
 
 ```rust
+use clasp_router::RouterConfig;
+
 let config = RouterConfig {
     rate_limiting_enabled: true,
     max_messages_per_second: 500,  // 500 msg/s per client
@@ -201,7 +241,7 @@ let config = RouterConfig {
 };
 ```
 
-When a client exceeds the rate limit, excess messages are dropped and a warning is logged.
+Each session gets a token bucket of `max_messages_per_second` with a burst of `rate_limit_burst`; a BUNDLE costs one token per message in it. When a client exceeds the rate limit, each excess message is dropped, and the first one dropped after an admitted message is answered with ERROR 429, so a flood gets one error. The connection stays open.
 
 ### Buffer Overflow Notifications
 
@@ -211,22 +251,31 @@ When a client's receive buffer fills and messages are dropped, the router sends 
 
 Enable state persistence with the `journal` feature. The router records all SET and PUBLISH operations to an append-only journal for crash recovery and replay:
 
-```rust
+```rust,ignore
+// Needs the `journal` feature, and `sqlite` on clasp-journal. Inside an async fn.
 use clasp_journal::SqliteJournal;
+use clasp_router::{Router, RouterConfig};
 use std::sync::Arc;
 
 let journal = Arc::new(SqliteJournal::new("state.db")?);
-let router = Router::new(config).with_journal(journal);
+let router = Router::new(RouterConfig::default()).with_journal(journal);
+// Before serving: load what the journal holds. This is not automatic.
+let recovered = router.state().recover_from_journal().await?;
 ```
 
-On restart, state can be replayed from the journal. Clients can request replay of missed messages using the Replay handler.
+The router reads the journal only when you call `recover_from_journal`; it does not follow changes another process makes to it. Clients can request replay of missed messages using the Replay handler.
 
 ## Rules Engine
 
 Enable server-side automation with the `rules` feature. Rules are evaluated after state changes:
 
-```rust
-use clasp_rules::{Rule, Trigger, RuleAction, RulesEngine};
+```rust,ignore
+// Needs the `rules` feature
+use clasp_router::{Router, RouterConfig};
+use clasp_rules::RulesEngine;
+
+let engine = RulesEngine::new();
+let router = Router::new(RouterConfig::default()).with_rules(engine);
 ```
 
 The router evaluates matching rules on each SET/PUBLISH, executing actions like setting values, publishing events, or copying values with transforms. See [`clasp-rules`](../clasp-rules/) for rule definition syntax.
@@ -244,13 +293,13 @@ Federation operations handled by the router:
 | `RevisionVector` | Peer exchanges revision vectors for delta sync |
 | `SyncComplete` | Marks sync as complete |
 
-**Security:** In authenticated mode, federation peers must have scopes covering their declared namespaces. `RequestSync` and `RevisionVector` are validated against declared namespaces (peers cannot request data outside their declared scope). Resource limits prevent exhaustion: max 1,000 patterns per peer, max 10,000 entries per revision vector.
+**Security:** In authenticated mode, a federation peer needs a `federation:` scope (or `admin`) and a read scope for each namespace it declares. `RequestSync` and `RevisionVector` are validated against declared namespaces (peers cannot request data outside their declared scope). Resource limits prevent exhaustion: max 1,000 patterns per peer, max 10,000 entries per revision vector.
 
 Non-federation sessions that attempt `FederationSync` receive a 403 error.
 
 ## Architecture
 
-```
+```text
                     ┌─────────────────────────────────────────────────┐
                     │                  CLASP Router                   │
                     │  ┌─────────────────────────────────────────┐    │

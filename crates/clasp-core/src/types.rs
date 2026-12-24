@@ -3,6 +3,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod timeline_value;
+mod value_from;
+mod value_size;
+
 /// Message type codes
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -18,6 +22,7 @@ pub enum MessageType {
     Get = 0x22,
     Snapshot = 0x23,
     Replay = 0x24,
+    Logged = 0x25,
     Bundle = 0x30,
     Sync = 0x40,
     Ping = 0x41,
@@ -42,6 +47,7 @@ impl MessageType {
             0x22 => Some(MessageType::Get),
             0x23 => Some(MessageType::Snapshot),
             0x24 => Some(MessageType::Replay),
+            0x25 => Some(MessageType::Logged),
             0x30 => Some(MessageType::Bundle),
             0x40 => Some(MessageType::Sync),
             0x41 => Some(MessageType::Ping),
@@ -111,7 +117,7 @@ impl SignalType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ConflictStrategy {
-    /// Last write wins (by timestamp)
+    /// Last write wins: the last write to reach the router
     #[default]
     Lww,
     /// Keep maximum value
@@ -339,6 +345,9 @@ pub enum Message {
     #[serde(rename = "REPLAY")]
     Replay(ReplayMessage),
 
+    #[serde(rename = "LOGGED")]
+    Logged(LoggedMessage),
+
     #[serde(rename = "FEDERATION_SYNC")]
     FederationSync(FederationSyncMessage),
 
@@ -461,6 +470,15 @@ pub struct SubscribeOptions {
     pub history: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<u32>,
+    /// Ask for a resumable subscription on a router with an event log.
+    /// Logged events are then delivered as LOGGED messages carrying their
+    /// log sequence. `Some(n)` first replays the retained logged events after
+    /// sequence `n` that the session may read, so `Some(0)` replays everything
+    /// retained; `Some(u64::MAX)` starts from the present. A cursor older than
+    /// the log's retention is refused with ERROR 410. A router without an
+    /// event log ignores the option (its WELCOME has no "resume" feature).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<u64>,
 }
 
 /// UNSUBSCRIBE message
@@ -491,7 +509,11 @@ pub struct PublishMessage {
     pub phase: Option<GesturePhase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<u64>,
-    // For timelines
+    /// For a Timeline signal. On the wire a timeline is the PUBLISH value,
+    /// a map (see [`TimelineData::to_value`]): the encoder sends `timeline`
+    /// as the value when `value` and `payload` are `None`, and the decoder
+    /// fills it from a Timeline PUBLISH whose value describes one, keeping
+    /// the map in `value` too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<TimelineData>,
 }
@@ -499,9 +521,10 @@ pub struct PublishMessage {
 /// Per-message TTL mode
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum Ttl {
-    /// Sliding window -- resets on every read/write
+    /// Expires N seconds after the last write; reads do not extend it
     Sliding(u32),
-    /// Absolute -- expires N seconds after creation
+    /// Expires N seconds after the last write that set it (on a router this
+    /// behaves as `Sliding`)
     Absolute(u32),
     /// Never expires (overrides server TTL)
     Never,
@@ -526,12 +549,21 @@ pub struct SetMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GetMessage {
     pub address: String,
+    /// The client's id for this GET, which the reply carries back. Send one
+    /// only to a router whose WELCOME lists `getid`; an older router ignores
+    /// it and replies without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation_id: Option<u32>,
 }
 
 /// SNAPSHOT message - current state
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotMessage {
     pub params: Vec<ParamValue>,
+    /// The id of the GET this answers, when the GET carried one. `None` for
+    /// every other snapshot (after WELCOME, after a SUBSCRIBE).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation_id: Option<u32>,
 }
 
 /// Parameter value in snapshot
@@ -563,6 +595,18 @@ pub struct ReplayMessage {
     /// Filter by signal types
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<SignalType>,
+}
+
+/// LOGGED message: a PUBLISH from the router's event log, carrying the
+/// event's position in the log as `seq`. A session gets logged events as
+/// LOGGED once any of its subscriptions matching the address asked for
+/// `resume`; one frame then serves all of that session's matching
+/// subscriptions, plain ones included. A client resubscribes with the
+/// highest `seq` it has seen to get what it missed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoggedMessage {
+    pub seq: u64,
+    pub publish: PublishMessage,
 }
 
 /// Federation sync operation types
@@ -668,6 +712,7 @@ impl Message {
             Message::Get(_) => MessageType::Get,
             Message::Snapshot(_) => MessageType::Snapshot,
             Message::Replay(_) => MessageType::Replay,
+            Message::Logged(_) => MessageType::Logged,
             Message::FederationSync(_) => MessageType::FederationSync,
             Message::Bundle(_) => MessageType::Bundle,
             Message::Sync(_) => MessageType::Sync,

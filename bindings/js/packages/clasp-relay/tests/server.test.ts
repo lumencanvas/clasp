@@ -349,11 +349,12 @@ describe('config to args conversion', () => {
     expect(args).toContain('--no-ttl')
   })
 
-  it('logLevel takes priority over verbose', async () => {
+  it('logLevel goes to RUST_LOG and takes priority over verbose', async () => {
     await createRelay({ port: 7330, logLevel: 'debug', verbose: true })
     const args = mockSpawn.mock.calls[0][1] as string[]
-    expect(args).toContain('--log-level')
-    expect(args).toContain('debug')
+    const env = mockSpawn.mock.calls[0][2].env as Record<string, string>
+    expect(args).not.toContain('--log-level')
     expect(args).not.toContain('--verbose')
+    expect(env.RUST_LOG).toBe('debug')
   })
 })

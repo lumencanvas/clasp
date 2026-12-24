@@ -21,7 +21,7 @@ let failed = 0
 
 async function test(name, fn) {
   const relay = await createRelay({
-    port: 0,  // random port
+    port: 0,  // a free port; read it from relay.url
     drainTimeout: 1,
   })
 

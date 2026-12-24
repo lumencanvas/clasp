@@ -1,6 +1,6 @@
-# CLASP Relay -- DigitalOcean Marketplace 1-Click App
+# CLASP Relay: DigitalOcean Marketplace 1-Click App
 
-Pre-built DigitalOcean Droplet image with the CLASP relay server, Caddy reverse proxy, and an interactive setup script. Users create a Droplet from the Marketplace, SSH in, run `clasp-setup`, and get a production relay in under two minutes.
+Pre-built DigitalOcean Droplet image with the CLASP relay server, Caddy reverse proxy, and an interactive setup script. Users create a Droplet from the Marketplace, SSH in, and run `clasp-setup`, which asks a few questions and starts the relay.
 
 ## What's in the image
 
@@ -10,6 +10,7 @@ Pre-built DigitalOcean Droplet image with the CLASP relay server, Caddy reverse 
 - Caddy 2 container image (pre-pulled)
 - `clasp-setup` interactive configuration script
 - UFW firewall (SSH, HTTP/S, MQTT, OSC)
+- Host network tuning in `/etc/sysctl.d/99-clasp.conf` (`net.core.somaxconn`, socket buffer caps, connection tracking table); the generated Compose file raises the relay's `nofile` limit
 
 ## First-boot experience
 
@@ -23,6 +24,7 @@ ssh root@<droplet-ip>
 
    Get started:    clasp-setup
    Documentation:  https://docs.clasp.to
+   Source:         https://github.com/lumencanvas/clasp
 
    Status: NOT CONFIGURED
    Run:    clasp-setup
@@ -30,10 +32,11 @@ ssh root@<droplet-ip>
 
 Running `clasp-setup` prompts for:
 
-1. Deployment profile (Standard / Full / Minimal)
-2. Domain name and Let's Encrypt email
-3. Optional feature toggles (MQTT, OSC, rules engine)
-4. CORS origins
+1. Deployment profile (Standard / Full / IoT / Creative / Minimal)
+2. Domain name, Let's Encrypt email and server name
+3. Token lifetime and CORS origins
+4. Optional features (MQTT, OSC, snapshots, journal, capability tokens, entity registry, rules engine, LensVM, app config, federation)
+5. Advanced settings, if you want them (sessions, TTLs, QUIC, health, metrics, rendezvous, ports, logging)
 
 The script generates `/opt/clasp/docker-compose.yml` and `/opt/clasp/Caddyfile`, starts the containers, and prints the connection URL and admin token.
 
@@ -42,8 +45,12 @@ The script generates `/opt/clasp/docker-compose.yml` and `/opt/clasp/Caddyfile`,
 | Profile | Features |
 |---------|----------|
 | **Standard** | WebSocket + Caddy TLS + auth + persistence |
-| **Full** | Standard + MQTT bridge + OSC bridge + rules engine + metrics |
-| **Minimal** | WebSocket only, no TLS (testing or behind another proxy) |
+| **Full** | Standard + MQTT bridge + OSC bridge + SQLite journal + rules engine + entity registry + capability tokens + metrics |
+| **IoT / Sensors** | Standard + MQTT bridge + SQLite journal + rules engine |
+| **Creative / Live** | Standard + MQTT bridge + OSC bridge + shorter TTLs (params 300 s, signals 60 s) |
+| **Minimal** | WebSocket only: no TLS, no auth, no health port, no TTLs (testing or behind another proxy) |
+
+With auth on, MQTT clients must send a CLASP token as their MQTT password and are held to its scopes; anonymous MQTT clients are refused. MQTT is served over TLS (`--mqtt-tls`) only when QUIC is set up with a certificate; otherwise `clasp-setup` asks before serving it in the clear (`--allow-plaintext-mqtt`). OSC has no authentication, so on an authenticated relay the script serves it only if you agree (`--allow-unauthenticated-osc`). Without an app config, the script turns off guest access and registration (`--no-guest --no-register`).
 
 ## Building the image
 
@@ -59,11 +66,13 @@ packer build template.pkr.hcl
 
 This creates a snapshot in your DO account. The snapshot is replicated to all specified regions.
 
+`relay_version` only picks the relay image pulled into the snapshot. The relay runs the image named by `RELAY_IMAGE` in `files/clasp-setup`, so keep the two the same.
+
 Override defaults:
 
 ```bash
 packer build \
-  -var "relay_version=4.3.0" \
+  -var "relay_version=5.0.0" \
   -var "region=fra1" \
   template.pkr.hcl
 ```
@@ -93,10 +102,11 @@ packer build \
 | 22 | TCP | SSH |
 | 80 | TCP | HTTP (Caddy redirect to HTTPS) |
 | 443 | TCP/UDP | HTTPS + HTTP/3 (Caddy TLS termination) |
-| 1883 | TCP | MQTT bridge (optional, Full profile) |
-| 8000 | UDP | OSC bridge (optional, Full profile) |
+| 1883 | TCP | MQTT bridge (optional; Full, IoT and Creative profiles) |
+| 8000 | UDP | OSC bridge (optional; Full and Creative profiles) |
+| 4433 | UDP | QUIC (optional, advanced settings) |
 
-Ports 7330 (WebSocket), 7350 (auth), and 7360 (health) are internal to Docker and proxied through Caddy.
+With TLS, ports 7330 (WebSocket) and 7350 (auth) stay inside Docker and Caddy proxies them; Caddy probes 7360 (health). The admin API (7351) and metrics (9090) are published on the Droplet's loopback only. Without TLS (Minimal), 7330 and 7350 are published directly and 7360 on loopback.
 
 ## File layout on the Droplet
 
@@ -111,7 +121,12 @@ Ports 7330 (WebSocket), 7350 (auth), and 7360 (health) are internal to Docker an
   admin.token                       # Admin CPSK token
   auth.db                           # User auth database
   state.json                        # State snapshots
-  rules.json                        # Rules engine config
+  rules.json                        # Rules engine config (if enabled)
+  journal.db                        # SQLite journal (if enabled)
+  registry.db                       # Entity registry (if enabled)
+  app-config.json                   # App config (if enabled)
+  lenses.json                       # LensVM config (if enabled)
+  certs/                            # TLS certificate and key for QUIC
 /var/lib/digitalocean/
   application.info                  # Marketplace metadata
 /etc/update-motd.d/
@@ -120,9 +135,14 @@ Ports 7330 (WebSocket), 7350 (auth), and 7360 (health) are internal to Docker an
 
 ## Updating the relay
 
-```bash
-docker compose -f /opt/clasp/docker-compose.yml pull
-docker compose -f /opt/clasp/docker-compose.yml up -d
-```
+The compose file names one release (`clasp-relay:5.0.0`), so `docker compose pull` fetches the same version again. To move to another release, back up `/var/lib/clasp`, then do one of these:
 
-Or re-run `clasp-setup` to reconfigure and restart.
+- Change the tag on the `image:` line of the relay in `/opt/clasp/docker-compose.yml` and apply it:
+
+  ```bash
+  docker compose -f /opt/clasp/docker-compose.yml up -d relay
+  ```
+
+- Install the `clasp-setup` of the new release (`https://raw.githubusercontent.com/lumencanvas/clasp/v<version>/deploy/marketplace/digitalocean/files/clasp-setup`) and run it. It asks every question again and writes both files anew. Do this when the release notes say flags changed, as from 4.x to 5.0.
+
+See [Operations](../../../docs/deployment/operations.md) for backups and rollback, and [Upgrading to 5.0](../../../docs/reference/upgrading-to-5.0.md) for 4.x installs, which run `:latest`.

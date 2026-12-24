@@ -10,7 +10,7 @@
 #   docker run --cap-add=NET_ADMIN clasp-network-sim \
 #     /usr/local/bin/simulate-network.sh 100 20 5
 
-FROM rust:1.75-slim as builder
+FROM rust:1.89-slim as builder
 
 WORKDIR /app
 
@@ -45,7 +45,5 @@ COPY --from=builder /app/target/release/chaos-tests /usr/local/bin/
 COPY clasp-e2e/docker/simulate-network.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/simulate-network.sh
 
-# Environment
-ENV ROUTER_URL=ws://clasp-router:7330
 
 ENTRYPOINT ["/bin/bash"]

@@ -10,38 +10,14 @@ use anyhow::{anyhow, Result};
 use clasp_bridge::{Bridge, BridgeEvent};
 use clasp_core::{Message, SetMessage, Value};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, RwLock};
 use tracing::{debug, error, info};
 use uuid::Uuid;
 
-// Import all bridge types
-#[cfg(feature = "osc")]
-use clasp_bridge::{OscBridge, OscBridgeConfig};
-
-#[cfg(feature = "midi")]
-use clasp_bridge::{MidiBridge, MidiBridgeConfig};
-
-#[cfg(feature = "artnet")]
-use clasp_bridge::{ArtNetBridge, ArtNetBridgeConfig};
-
-#[cfg(feature = "dmx")]
-use clasp_bridge::{DmxBridge, DmxBridgeConfig, DmxInterfaceType};
-
-#[cfg(feature = "mqtt")]
-use clasp_bridge::{MqttBridge, MqttBridgeConfig};
-
-#[cfg(feature = "websocket")]
-use clasp_bridge::{WebSocketBridge, WebSocketBridgeConfig, WsMode};
-
-#[cfg(feature = "http")]
-use clasp_bridge::{HttpBridge, HttpBridgeConfig, HttpMode};
-
-#[cfg(feature = "socketio")]
-use clasp_bridge::{SocketIOBridge, SocketIOBridgeConfig};
-
-#[cfg(feature = "sacn")]
-use clasp_bridge::{SacnBridge, SacnBridgeConfig, SacnMode};
+mod output;
+mod release;
+mod signals;
 
 /// Request from Electron
 #[derive(Debug, Deserialize)]
@@ -70,6 +46,10 @@ enum Request {
         bridge_id: String,
         address: String,
         value: serde_json::Value,
+        /// Given back in the reply, so the caller can tell which signal it
+        /// is about.
+        #[serde(default)]
+        request_id: Option<String>,
     },
     #[serde(rename = "ping")]
     Ping,
@@ -82,14 +62,31 @@ enum Request {
 #[serde(tag = "type")]
 enum Response {
     #[serde(rename = "ok")]
-    Ok { data: serde_json::Value },
+    Ok {
+        data: serde_json::Value,
+        /// The `request_id` of the send_signal this answers, if it had one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
+    /// `bridge_id` is set when the request was for one bridge: a
+    /// create_bridge that failed names the bridge it was creating, so the
+    /// app can show the error on that connection.
     #[serde(rename = "error")]
-    Error { message: String },
+    Error {
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bridge_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
     #[serde(rename = "signal")]
     Signal {
         bridge_id: String,
         address: String,
         value: serde_json::Value,
+        /// "event" or "stream" for a published signal; absent for a SET.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signal_type: Option<&'static str>,
     },
     #[serde(rename = "bridge_event")]
     BridgeEvent {
@@ -97,8 +94,27 @@ enum Response {
         event: String,
         data: Option<String>,
     },
+    /// Sent once at startup. `protocols` lists the bridge protocols this
+    /// build includes, so the app can offer only those.
     #[serde(rename = "ready")]
-    Ready,
+    Ready { protocols: Vec<&'static str> },
+}
+
+impl Response {
+    fn ok(data: serde_json::Value) -> Self {
+        Self::Ok {
+            data,
+            request_id: None,
+        }
+    }
+
+    fn error(message: String, bridge_id: Option<String>) -> Self {
+        Self::Error {
+            message,
+            bridge_id,
+            request_id: None,
+        }
+    }
 }
 
 /// Bridge info for listing
@@ -189,296 +205,14 @@ impl BridgeService {
     ) -> Result<BridgeInfo> {
         let id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
 
-        // Create the appropriate bridge based on source protocol
-        let bridge: Box<dyn Bridge> = match source.as_str() {
-            #[cfg(feature = "osc")]
-            "osc" => {
-                let config = OscBridgeConfig {
-                    bind_addr: source_addr.clone(),
-                    remote_addr: if target == "osc" {
-                        Some(target_addr.clone())
-                    } else {
-                        None
-                    },
-                    namespace: "/osc".to_string(),
-                };
-                Box::new(OscBridge::new(config))
-            }
-
-            #[cfg(feature = "midi")]
-            "midi" => {
-                let config = MidiBridgeConfig {
-                    input_port: if source_addr == "default" {
-                        None
-                    } else {
-                        Some(source_addr.clone())
-                    },
-                    output_port: if target == "midi" && target_addr != "default" {
-                        Some(target_addr.clone())
-                    } else {
-                        None
-                    },
-                    namespace: "/midi".to_string(),
-                    device_name: "default".to_string(),
-                };
-                Box::new(MidiBridge::new(config))
-            }
-
-            #[cfg(feature = "artnet")]
-            "artnet" => {
-                let universes = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("universe"))
-                    .and_then(|v| v.as_u64())
-                    .map(|u| vec![u as u16])
-                    .unwrap_or_default();
-
-                let config = ArtNetBridgeConfig {
-                    bind_addr: source_addr.clone(),
-                    remote_addr: if target == "artnet" {
-                        Some(target_addr.clone())
-                    } else {
-                        None
-                    },
-                    universes,
-                    namespace: "/artnet".to_string(),
-                };
-                Box::new(ArtNetBridge::new(config))
-            }
-
-            #[cfg(feature = "dmx")]
-            "dmx" => {
-                let universe = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("universe"))
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u16;
-
-                let config = DmxBridgeConfig {
-                    port: Some(source_addr.clone()),
-                    interface_type: DmxInterfaceType::Virtual,
-                    universe,
-                    namespace: "/dmx".to_string(),
-                    refresh_rate: 44.0,
-                };
-                Box::new(DmxBridge::new(config))
-            }
-
-            #[cfg(feature = "mqtt")]
-            "mqtt" => {
-                let subscribe_topics = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("topics"))
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|t| t.as_str().map(String::from))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_else(|| vec!["#".to_string()]);
-
-                // Parse host:port from source_addr
-                let (broker_host, broker_port) = if let Some(idx) = source_addr.rfind(':') {
-                    let host = source_addr[..idx].to_string();
-                    let port = source_addr[idx + 1..].parse().unwrap_or(1883);
-                    (host, port)
-                } else {
-                    (source_addr.clone(), 1883)
-                };
-
-                let config = MqttBridgeConfig {
-                    broker_host,
-                    broker_port,
-                    client_id: format!("clasp-bridge-{}", id),
-                    username: None,
-                    password: None,
-                    subscribe_topics,
-                    qos: 0,
-                    keep_alive_secs: 60,
-                    namespace: "/mqtt".to_string(),
-                };
-                Box::new(MqttBridge::new(config))
-            }
-
-            #[cfg(feature = "websocket")]
-            "websocket" => {
-                let mode_str = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("mode"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("server");
-
-                let (mode, url) = if mode_str == "client" {
-                    // Client mode: source_addr is the WebSocket URL
-                    let url =
-                        if source_addr.starts_with("ws://") || source_addr.starts_with("wss://") {
-                            source_addr.clone()
-                        } else {
-                            format!("ws://{}", source_addr)
-                        };
-                    (WsMode::Client, url)
-                } else {
-                    // Server mode: source_addr is bind address
-                    (WsMode::Server, source_addr.clone())
-                };
-
-                let config = WebSocketBridgeConfig {
-                    mode,
-                    url,
-                    path: None,
-                    format: clasp_bridge::WsMessageFormat::Json,
-                    ping_interval_secs: 30,
-                    auto_reconnect: true,
-                    reconnect_delay_secs: 5,
-                    headers: std::collections::HashMap::new(),
-                    namespace: "/ws".to_string(),
-                };
-                Box::new(WebSocketBridge::new(config))
-            }
-
-            #[cfg(feature = "http")]
-            "http" => {
-                let base_path = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("base_path"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("/api")
-                    .to_string();
-
-                let cors = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("cors"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
-
-                let config = HttpBridgeConfig {
-                    mode: HttpMode::Server,
-                    url: source_addr.clone(),
-                    endpoints: vec![],
-                    cors_enabled: cors,
-                    cors_origins: vec![],
-                    base_path,
-                    timeout_secs: 30,
-                    namespace: "/http".to_string(),
-                    poll_interval_ms: 0,
-                    poll_endpoints: vec![],
-                };
-                Box::new(HttpBridge::new(config))
-            }
-
-            #[cfg(feature = "socketio")]
-            "socketio" => {
-                let sio_namespace = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("sio_namespace"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("/")
-                    .to_string();
-
-                let events = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("events"))
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|e| e.as_str().map(String::from))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_else(|| vec!["message".to_string()]);
-
-                let auth = extra_config.as_ref().and_then(|c| c.get("auth")).cloned();
-
-                let config = SocketIOBridgeConfig {
-                    url: source_addr.clone(),
-                    sio_namespace,
-                    events,
-                    auth,
-                    reconnect: true,
-                    namespace: "/socketio".to_string(),
-                };
-                Box::new(SocketIOBridge::new(config))
-            }
-
-            #[cfg(feature = "sacn")]
-            "sacn" => {
-                // Parse mode from config
-                let mode = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("mode"))
-                    .and_then(|v| v.as_str())
-                    .map(|s| match s {
-                        "sender" => SacnMode::Sender,
-                        "bidirectional" => SacnMode::Bidirectional,
-                        _ => SacnMode::Receiver,
-                    })
-                    .unwrap_or(SacnMode::Receiver);
-
-                // Parse universes from config or default to [1]
-                let universes: Vec<u16> = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("universes"))
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_u64().map(|n| n as u16))
-                            .collect()
-                    })
-                    .unwrap_or_else(|| vec![1]);
-
-                let priority = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("priority"))
-                    .and_then(|v| v.as_u64())
-                    .map(|n| n as u8)
-                    .unwrap_or(100);
-
-                let source_name = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("source_name"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("CLASP sACN Bridge")
-                    .to_string();
-
-                let multicast = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("multicast"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
-
-                let unicast_destinations: Vec<String> = extra_config
-                    .as_ref()
-                    .and_then(|c| c.get("unicast_destinations"))
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                let config = SacnBridgeConfig {
-                    mode,
-                    universes,
-                    source_name,
-                    priority,
-                    bind_address: if source_addr.is_empty() {
-                        None
-                    } else {
-                        Some(source_addr.clone())
-                    },
-                    multicast,
-                    unicast_destinations,
-                    namespace: "/sacn".to_string(),
-                    preview: false,
-                    sync_address: 0,
-                };
-                Box::new(SacnBridge::new(config))
-            }
-
-            _ => {
-                return Err(anyhow!("Unsupported source protocol: {}", source));
-            }
-        };
+        let bridge = clasp_bridge::create_bridge(clasp_bridge::BridgeSpec {
+            id: id.clone(),
+            protocol: source.clone(),
+            addr: source_addr.clone(),
+            target: target.clone(),
+            target_addr: target_addr.clone(),
+            options: extra_config.clone(),
+        })?;
 
         // Start the bridge
         let signal_tx = self.signal_tx.clone();
@@ -503,35 +237,13 @@ impl BridgeService {
                     while let Some(event) = event_rx.recv().await {
                         match event {
                             BridgeEvent::ToClasp(msg) => {
-                                // Track received messages
-                                {
-                                    let mut m = metrics_clone.write().await;
-                                    m.messages_received += 1;
+                                // One signal, or one per message of a bundle.
+                                let signals = signals::responses(&bridge_id, &msg);
+                                metrics_clone.write().await.messages_received +=
+                                    signals.len() as u64;
+                                for signal in signals {
+                                    let _ = signal_tx.send(signal).await;
                                 }
-
-                                // Extract address and value from the message
-                                let (address, value) = match &*msg {
-                                    Message::Set(set) => {
-                                        (set.address.clone(), value_to_json(&set.value))
-                                    }
-                                    Message::Publish(pub_msg) => {
-                                        let val = pub_msg
-                                            .value
-                                            .as_ref()
-                                            .map(value_to_json)
-                                            .unwrap_or(serde_json::json!(null));
-                                        (pub_msg.address.clone(), val)
-                                    }
-                                    _ => continue,
-                                };
-
-                                let _ = signal_tx
-                                    .send(Response::Signal {
-                                        bridge_id: bridge_id.clone(),
-                                        address,
-                                        value,
-                                    })
-                                    .await;
                             }
                             BridgeEvent::Connected => {
                                 let _ = signal_tx
@@ -618,6 +330,7 @@ impl BridgeService {
         let mut bridges = self.bridges.write().await;
         if let Some(mut bridge) = bridges.remove(id) {
             bridge.bridge.stop().await?;
+            release::udp_port(&bridge.info.source, &bridge.info.source_addr).await;
             Ok(())
         } else {
             Err(anyhow!("Bridge not found: {}", id))
@@ -769,8 +482,13 @@ impl BridgeService {
                 unlock: false,
                 ttl: None,
             });
-            bridge.bridge.send(msg).await?;
-            Ok(())
+            let sent = bridge.bridge.send(msg).await;
+            let mut metrics = bridge.metrics.write().await;
+            match &sent {
+                Ok(()) => metrics.messages_sent += 1,
+                Err(_) => metrics.errors += 1,
+            }
+            Ok(sent?)
         } else {
             Err(anyhow!("Bridge not found: {}", bridge_id))
         }
@@ -869,24 +587,22 @@ async fn main() -> Result<()> {
     let (tx, mut rx) = mpsc::channel::<Response>(100);
     let service = Arc::new(BridgeService::new(tx));
 
+    let lines = output::Lines::stdout();
+
     // Spawn stdout writer for async events
+    let events = lines.clone();
     let stdout_handle = tokio::spawn(async move {
-        let mut stdout = tokio::io::stdout();
         while let Some(response) = rx.recv().await {
-            if let Ok(json) = serde_json::to_string(&response) {
-                let _ = stdout.write_all(json.as_bytes()).await;
-                let _ = stdout.write_all(b"\n").await;
-                let _ = stdout.flush().await;
-            }
+            events.write(&response).await;
         }
     });
 
     // Send ready signal
-    let mut stdout = tokio::io::stdout();
-    let ready = serde_json::to_string(&Response::Ready)?;
-    stdout.write_all(ready.as_bytes()).await?;
-    stdout.write_all(b"\n").await?;
-    stdout.flush().await?;
+    lines
+        .write(&Response::Ready {
+            protocols: clasp_bridge::factory::protocols(),
+        })
+        .await;
 
     info!("Bridge service ready");
 
@@ -911,35 +627,16 @@ async fn main() -> Result<()> {
 
                 debug!("Received: {}", trimmed);
 
-                let response = match serde_json::from_str::<Request>(trimmed) {
+                let (response, is_shutdown) = match serde_json::from_str::<Request>(trimmed) {
                     Ok(request) => {
                         let is_shutdown = matches!(request, Request::Shutdown);
-                        let resp = handle_request(&service, request).await;
-
-                        // Send response
-                        if let Ok(json) = serde_json::to_string(&resp) {
-                            let mut stdout = tokio::io::stdout();
-                            let _ = stdout.write_all(json.as_bytes()).await;
-                            let _ = stdout.write_all(b"\n").await;
-                            let _ = stdout.flush().await;
-                        }
-
-                        if is_shutdown {
-                            break;
-                        }
-                        continue;
+                        (handle_request(&service, request).await, is_shutdown)
                     }
-                    Err(e) => Response::Error {
-                        message: format!("Invalid JSON: {}", e),
-                    },
+                    Err(e) => (Response::error(format!("Invalid JSON: {}", e), None), false),
                 };
-
-                // Send error response
-                if let Ok(json) = serde_json::to_string(&response) {
-                    let mut stdout = tokio::io::stdout();
-                    let _ = stdout.write_all(json.as_bytes()).await;
-                    let _ = stdout.write_all(b"\n").await;
-                    let _ = stdout.flush().await;
+                lines.write(&response).await;
+                if is_shutdown {
+                    break;
                 }
             }
             Err(e) => {
@@ -966,57 +663,42 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
             target_addr,
             config,
         } => match service
-            .create_bridge(id, source, source_addr, target, target_addr, config)
+            .create_bridge(id.clone(), source, source_addr, target, target_addr, config)
             .await
         {
-            Ok(info) => Response::Ok {
-                data: serde_json::to_value(info).unwrap_or(serde_json::json!(null)),
-            },
-            Err(e) => Response::Error {
-                message: e.to_string(),
-            },
+            Ok(info) => Response::ok(serde_json::to_value(info).unwrap_or(serde_json::json!(null))),
+            Err(e) => Response::error(e.to_string(), id),
         },
         Request::DeleteBridge { id } => match service.delete_bridge(&id).await {
-            Ok(()) => Response::Ok {
-                data: serde_json::json!({"deleted": id}),
-            },
-            Err(e) => Response::Error {
-                message: e.to_string(),
-            },
+            Ok(()) => Response::ok(serde_json::json!({"deleted": id})),
+            Err(e) => Response::error(e.to_string(), None),
         },
         Request::ListBridges => {
             let bridges = service.list_bridges().await;
-            Response::Ok {
-                data: serde_json::to_value(bridges).unwrap_or(serde_json::json!([])),
-            }
+            Response::ok(serde_json::to_value(bridges).unwrap_or(serde_json::json!([])))
         }
         Request::GetDiagnostics { bridge_id } => match service.get_diagnostics(bridge_id).await {
-            Ok(data) => Response::Ok { data },
-            Err(e) => Response::Error {
-                message: e.to_string(),
-            },
+            Ok(data) => Response::ok(data),
+            Err(e) => Response::error(e.to_string(), None),
         },
-        Request::HealthCheck => {
-            let health = service.health_check().await;
-            Response::Ok { data: health }
-        }
+        Request::HealthCheck => Response::ok(service.health_check().await),
         Request::SendSignal {
             bridge_id,
             address,
             value,
+            request_id,
         } => match service.send_signal(&bridge_id, address, value).await {
             Ok(()) => Response::Ok {
                 data: serde_json::json!({"sent": true}),
+                request_id,
             },
             Err(e) => Response::Error {
                 message: e.to_string(),
+                bridge_id: None,
+                request_id,
             },
         },
-        Request::Ping => Response::Ok {
-            data: serde_json::json!({"pong": true}),
-        },
-        Request::Shutdown => Response::Ok {
-            data: serde_json::json!({"shutdown": true}),
-        },
+        Request::Ping => Response::ok(serde_json::json!({"pong": true})),
+        Request::Shutdown => Response::ok(serde_json::json!({"shutdown": true})),
     }
 }

@@ -89,30 +89,66 @@
 //! - [`gesture`] - Gesture move coalescing for bandwidth optimization
 //! - [`error`] - Error types
 
+mod bus_interest;
+pub mod delivery;
 pub mod error;
+pub mod event_log;
 pub mod gesture;
 pub mod handlers;
 pub mod p2p;
+#[cfg(feature = "nats")]
+mod param_store;
+mod presence;
+pub mod rate_limit;
 pub mod router;
+mod scheduled;
 pub mod session;
 pub mod state;
+pub mod state_backend;
+#[cfg(feature = "defra-state")]
+pub mod state_defra;
+mod state_sync;
 pub mod subscription;
+mod telemetry;
+#[cfg(test)]
+mod test_fakes;
+mod throttle;
+mod write_path;
 
 // Protocol adapters (feature-gated)
 #[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
 pub mod adapters;
 
+pub use clasp_bus::{InboundSignal, LocalSignalBus, SignalBus};
+pub use clasp_presence::{InMemoryPresence, NoopPresence, PresenceStore};
+#[cfg(feature = "defra-state")]
+pub use clasp_state_defra::DefraStateConfig;
+/// The rustls `MultiProtocolConfig::websocket_tls` and
+/// `Router::serve_websocket_tls` take a `ServerConfig` from.
+#[cfg(feature = "websocket-tls")]
+pub use clasp_transport::rustls;
+/// The settings `MultiProtocolConfig::websocket_config` takes.
+#[cfg(feature = "websocket")]
+pub use clasp_transport::WebSocketConfig;
+pub use delivery::{Deliverer, WelcomeSnapshot};
 pub use error::{Result, RouterError};
+pub use event_log::{EventLog, ReplayConfig};
 pub use gesture::{GestureRegistry, GestureResult};
 pub use p2p::{analyze_address, P2PAddressType, P2PCapabilities};
+pub use rate_limit::{RateAdmit, RateLimit};
 #[cfg(feature = "quic")]
 pub use router::QuicServerConfig;
 pub use router::{
     MultiProtocolConfig, Router, RouterConfig, RouterConfigBuilder, SignalTransform,
-    SnapshotFilter, TransportConfig, WriteValidator,
+    SnapshotFilter, TransportConfig, Visibility, WriteValidator, DEFAULT_TOKEN_RECHECK_INTERVAL,
 };
-pub use session::{Session, SessionId};
+pub use session::{Session, SessionId, NO_ACK_FEATURE};
+#[cfg(feature = "journal")]
+pub use state::JOURNAL_QUEUE_BYTES;
 pub use state::{RouterState, RouterStateConfig};
+pub use state_backend::{InMemoryStateBackend, StateBackend};
+#[cfg(feature = "defra-state")]
+pub use state_defra::DefraStateBackend;
 pub use subscription::SubscriptionManager;
 
 #[cfg(feature = "rules")]
@@ -123,3 +159,9 @@ pub use router::execute_rule_actions;
 pub use adapters::{MqttServerAdapter, MqttServerConfig};
 #[cfg(feature = "osc-server")]
 pub use adapters::{OscServerAdapter, OscServerConfig};
+
+/// Compiles the samples in the README, except the `ignore`d ones that need
+/// features.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

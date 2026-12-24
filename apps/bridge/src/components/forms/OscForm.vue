@@ -32,6 +32,17 @@ function update(field: string, value: any) {
         @input="update('port', Number(($event.target as HTMLInputElement).value))"
       />
     </div>
+    <div class="form-group">
+      <label class="form-label">Output Address</label>
+      <input
+        class="input"
+        type="text"
+        placeholder="192.168.1.20:8000"
+        :value="modelValue.outputAddress ?? ''"
+        @input="update('outputAddress', ($event.target as HTMLInputElement).value)"
+      />
+      <div class="form-hint">IP address and port to send OSC to. Empty: this connection only receives.</div>
+    </div>
 
     <CollapsibleSection title="ADVANCED">
       <div class="form-group">
@@ -39,8 +50,8 @@ function update(field: string, value: any) {
         <input
           class="input"
           type="text"
-          placeholder="/"
-          :value="modelValue.namespace ?? '/'"
+          placeholder="osc"
+          :value="modelValue.namespace ?? ''"
           @input="update('namespace', ($event.target as HTMLInputElement).value)"
         />
       </div>

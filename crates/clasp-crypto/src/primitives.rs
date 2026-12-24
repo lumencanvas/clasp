@@ -15,7 +15,7 @@ use ecdsa::signature::{Signer, Verifier};
 use hkdf::Hkdf;
 use p256::{
     ecdsa::{Signature, SigningKey, VerifyingKey},
-    elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint},
+    elliptic_curve::{sec1::ToSec1Point, Generate},
     PublicKey, SecretKey,
 };
 use rand::RngCore;
@@ -75,11 +75,11 @@ pub fn decrypt(key: &[u8], ciphertext: &[u8], iv: &[u8]) -> Result<Vec<u8>> {
 /// Generate an ECDH P-256 key pair.
 /// Returns (SEC1-encoded public key, raw scalar private key).
 pub fn generate_ecdh_key_pair() -> ECDHKeyPair {
-    let secret = SecretKey::random(&mut OsRng);
+    let secret = SecretKey::generate();
     let public = secret.public_key();
 
     ECDHKeyPair {
-        public_key: public.to_encoded_point(false).as_bytes().to_vec(),
+        public_key: public.to_sec1_point(false).as_bytes().to_vec(),
         private_key: secret.to_bytes().to_vec(),
     }
 }
@@ -92,13 +92,11 @@ pub fn derive_shared_key(
 ) -> Result<Vec<u8>> {
     let info_str = info.unwrap_or("clasp-e2e-keyex-v1");
 
-    let secret = SecretKey::from_bytes(private_key.into())
+    let secret = SecretKey::from_bytes((&scalar_bytes(private_key, "ECDH private key")?).into())
         .map_err(|e| CryptoError::InvalidKey(format!("invalid ECDH private key: {e}")))?;
 
-    let peer_point = p256::EncodedPoint::from_bytes(peer_public_key)
+    let peer_pub = PublicKey::from_sec1_bytes(peer_public_key)
         .map_err(|e| CryptoError::InvalidKey(format!("invalid peer public key: {e}")))?;
-    let peer_pub: PublicKey = Option::from(PublicKey::from_encoded_point(&peer_point))
-        .ok_or_else(|| CryptoError::InvalidKey("peer public key is not on curve".into()))?;
 
     let shared_secret =
         p256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), peer_pub.as_affine());
@@ -114,34 +112,45 @@ pub fn derive_shared_key(
     Ok(result)
 }
 
+/// A P-256 scalar: exactly 32 bytes. (`from_slice` would also take shorter
+/// input and pad it; a key of the wrong length is an error here.)
+fn scalar_bytes(bytes: &[u8], what: &str) -> Result<[u8; 32]> {
+    bytes.try_into().map_err(|_| {
+        CryptoError::InvalidKey(format!("{what} must be 32 bytes, got {}", bytes.len()))
+    })
+}
+
+/// A P-256 signing key from its 32-byte private scalar.
+pub(crate) fn signing_key_from(private_key: &[u8]) -> Result<SigningKey> {
+    SigningKey::from_bytes((&scalar_bytes(private_key, "signing key")?).into())
+        .map_err(|e| CryptoError::InvalidKey(format!("invalid signing key: {e}")))
+}
+
 // --- ECDSA P-256 ---
 
 /// Generate an ECDSA P-256 signing key pair.
 pub fn generate_signing_key_pair() -> SigningKeyPair {
-    let signing_key = SigningKey::random(&mut OsRng);
+    let signing_key = SigningKey::generate();
     let verifying_key = signing_key.verifying_key();
 
     SigningKeyPair {
-        public_key: verifying_key.to_encoded_point(false).as_bytes().to_vec(),
+        public_key: verifying_key.to_sec1_point(false).as_bytes().to_vec(),
         private_key: signing_key.to_bytes().to_vec(),
     }
 }
 
 /// Sign data with an ECDSA P-256 private key.
 pub fn sign(private_key: &[u8], data: &[u8]) -> Result<Vec<u8>> {
-    let signing_key = SigningKey::from_bytes(private_key.into())
-        .map_err(|e| CryptoError::InvalidKey(format!("invalid signing key: {e}")))?;
+    let signing_key = signing_key_from(private_key)?;
     let signature: Signature = signing_key.sign(data);
     Ok(signature.to_bytes().to_vec())
 }
 
 /// Verify an ECDSA P-256 signature.
 pub fn verify(public_key: &[u8], data: &[u8], signature: &[u8]) -> Result<bool> {
-    let point = p256::EncodedPoint::from_bytes(public_key)
+    let verifying_key = VerifyingKey::from_sec1_bytes(public_key)
         .map_err(|e| CryptoError::InvalidKey(format!("invalid verifying key: {e}")))?;
-    let verifying_key = VerifyingKey::from_encoded_point(&point)
-        .map_err(|e| CryptoError::InvalidKey(format!("invalid verifying key: {e}")))?;
-    let sig = Signature::from_bytes(signature.into())
+    let sig = Signature::from_slice(signature)
         .map_err(|e| CryptoError::VerificationFailed(format!("invalid signature: {e}")))?;
 
     Ok(verifying_key.verify(data, &sig).is_ok())

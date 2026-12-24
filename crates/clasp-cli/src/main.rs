@@ -2,10 +2,13 @@
 //!
 //! Start protocol servers, bridges, and manage CLASP signals from the command line.
 
+mod bridge;
 mod crypto;
 mod entity;
+mod http_cmd;
 mod identity;
 mod journal;
+mod pubsub;
 mod server;
 mod tokens;
 
@@ -19,7 +22,7 @@ use ed25519_dalek::SigningKey;
 use std::path::PathBuf;
 use tokens::{create_token, default_token_file, format_timestamp, TokenStore};
 use tokio::sync::mpsc;
-use tracing::{info, warn};
+use tracing::info;
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
 /// CLASP - Creative Low-Latency Application Streaming Protocol
@@ -60,15 +63,48 @@ enum Commands {
         port: u16,
     },
 
-    /// Start a protocol bridge
+    /// Run a protocol bridge connected to a CLASP router
     Bridge {
-        /// Bridge type (osc, midi, artnet, mqtt, websocket, http)
-        #[arg(short, long)]
+        /// Protocol: osc, midi, artnet, sacn, dmx, mqtt, websocket, http,
+        /// socketio
+        #[arg(short, long, env = "CLASP_BRIDGE_PROTOCOL")]
         bridge_type: String,
 
-        /// Configuration options (key=value pairs)
+        /// The protocol side's address: bind address, URL, broker, MIDI port
+        /// or serial port. Defaults per protocol where one makes sense.
+        #[arg(short, long, env = "CLASP_BRIDGE_ADDR")]
+        addr: Option<String>,
+
+        /// For OSC, MIDI and Art-Net: where to send output of the same
+        /// protocol. Without it OSC and Art-Net only receive and MIDI uses
+        /// the first output port.
+        #[arg(long, env = "CLASP_BRIDGE_OUTPUT")]
+        output: Option<String>,
+
+        /// CLASP router URL
+        #[arg(
+            short,
+            long,
+            env = "CLASP_ROUTER",
+            default_value = "ws://localhost:7330"
+        )]
+        router: String,
+
+        /// Token for the router, if it requires one
+        #[arg(long, env = "CLASP_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+
+        /// Protocol options as key=value, repeatable (for example
+        /// -o universe=1 -o interface=enttec-pro). JSON arrays, objects,
+        /// true, false and plain numbers are taken as JSON; anything else is
+        /// text ("007" stays a string).
         #[arg(short, long)]
         opt: Vec<String>,
+
+        /// Protocol options as one JSON object, for configuring by
+        /// environment. `-o` options override its keys.
+        #[arg(long, env = "CLASP_BRIDGE_OPTIONS", hide = true)]
+        options_json: Option<String>,
     },
 
     /// Start an OSC server
@@ -92,8 +128,9 @@ enum Commands {
         #[arg(short, long, default_value = "1883")]
         port: u16,
 
-        /// Client ID
-        #[arg(short, long)]
+        /// Client ID. `-c ID` after `mqtt` also sets it, as in 4.5; the
+        /// global `-c` (config) is the same letter, so clap cannot declare it.
+        #[arg(long)]
         client_id: Option<String>,
 
         /// Topics to subscribe (supports wildcards)
@@ -114,41 +151,72 @@ enum Commands {
 
     /// Start an HTTP REST API server
     Http {
-        /// Bind address
-        #[arg(short, long, default_value = "0.0.0.0:3000")]
+        /// Bind address (another address than loopback needs --token or
+        /// --allow-unauthenticated)
+        #[arg(short, long, default_value = "127.0.0.1:3000")]
         bind: String,
 
         /// Base path for API endpoints
-        #[arg(short, long, default_value = "/api")]
+        #[arg(long, default_value = "/api")]
         base_path: String,
 
-        /// Enable CORS
-        #[arg(long, default_value = "true")]
-        cors: bool,
+        /// Bearer token every request but health must carry
+        #[arg(long, env = "CLASP_HTTP_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+
+        /// Browser origin allowed to call the API (repeat for more; `*` for any)
+        #[arg(long = "cors-origin")]
+        cors_origins: Vec<String>,
+
+        /// Listen on a non-loopback address without a token
+        #[arg(long)]
+        allow_unauthenticated: bool,
     },
 
-    /// Publish a value to a CLASP address
+    /// Set a value on a CLASP router, or send an event with --event
     Pub {
-        /// CLASP server URL
-        #[arg(short, long, default_value = "quic://localhost:7331")]
+        /// CLASP router URL
+        #[arg(
+            short,
+            long,
+            env = "CLASP_ROUTER",
+            default_value = "ws://localhost:7330"
+        )]
         server: String,
 
         /// Signal address
         address: String,
 
-        /// Value to publish (JSON format)
+        /// Value: JSON (0.5, true, "text", [1,2], {"a":1}) or plain text
         value: String,
+
+        /// Send an event instead of setting a param
+        #[arg(long)]
+        event: bool,
+
+        /// Token for the router, if it requires one
+        #[arg(long, env = "CLASP_TOKEN", hide_env_values = true)]
+        token: Option<String>,
     },
 
-    /// Subscribe to signals
+    /// Print every update a pattern receives, one `ADDRESS VALUE` line each
     Sub {
-        /// CLASP server URL
-        #[arg(short, long, default_value = "quic://localhost:7331")]
+        /// CLASP router URL
+        #[arg(
+            short,
+            long,
+            env = "CLASP_ROUTER",
+            default_value = "ws://localhost:7330"
+        )]
         server: String,
 
         /// Address pattern to subscribe to
         #[arg(default_value = "/**")]
         pattern: String,
+
+        /// Token for the router, if it requires one
+        #[arg(long, env = "CLASP_TOKEN", hide_env_values = true)]
+        token: Option<String>,
     },
 
     /// Show version and system info
@@ -186,7 +254,7 @@ enum Commands {
     /// Entity registry operations (via relay REST API)
     Entity {
         #[command(subcommand)]
-        action: EntityApiAction,
+        action: entity::EntityApiAction,
     },
 
     /// Journal query operations (via relay REST API)
@@ -333,42 +401,6 @@ enum IdentityAction {
     },
 }
 
-/// Entity registry API actions
-#[derive(Subcommand)]
-enum EntityApiAction {
-    /// List all entities from the relay registry
-    List {
-        /// Relay URL (e.g., http://localhost:3000)
-        #[arg(long, env = "CLASP_RELAY_URL")]
-        relay: String,
-    },
-
-    /// Get a single entity by ID
-    Get {
-        /// Entity ID
-        id: String,
-
-        /// Relay URL (e.g., http://localhost:3000)
-        #[arg(long, env = "CLASP_RELAY_URL")]
-        relay: String,
-    },
-
-    /// Create a new entity in the registry
-    Create {
-        /// Entity name
-        #[arg(long)]
-        name: String,
-
-        /// Entity type (device, user, service, router)
-        #[arg(long, default_value = "device")]
-        r#type: String,
-
-        /// Relay URL (e.g., http://localhost:3000)
-        #[arg(long, env = "CLASP_RELAY_URL")]
-        relay: String,
-    },
-}
-
 /// Journal query actions
 #[derive(Subcommand)]
 enum JournalAction {
@@ -478,17 +510,25 @@ enum CapAction {
         #[arg(short, long, default_value = "30d")]
         expires: String,
 
-        /// Audience public key (hex, optional -- omit for bearer token)
+        /// Grant the token to this public key (hex). The relay refuses a
+        /// granted token; the key holder delegates a token from it instead.
+        /// Omit to make a bearer token, which can be presented but not delegated.
         #[arg(long)]
         audience: Option<String>,
+
+        /// Identity the token acts for (user, device or service id). Kept by
+        /// every token delegated from it; relays use it for app-config write
+        /// rules, which refuse a token without one on the paths they cover.
+        #[arg(long)]
+        subject: Option<String>,
     },
 
-    /// Delegate (attenuate) a capability token to create a child
+    /// Delegate (attenuate) a granted capability token to create a child
     Delegate {
-        /// Parent token string (cap_...)
+        /// Parent token string (cap_...), granted to --key
         parent: String,
 
-        /// Path to child signing key file
+        /// Your signing key file: the key the parent was granted to
         #[arg(short, long)]
         key: PathBuf,
 
@@ -500,7 +540,8 @@ enum CapAction {
         #[arg(short, long, default_value = "7d")]
         expires: String,
 
-        /// Audience public key (hex, optional)
+        /// Grant the child to this public key (hex) so it can delegate
+        /// further. Omit to make a bearer token to present to a relay.
         #[arg(long)]
         audience: Option<String>,
     },
@@ -551,6 +592,9 @@ enum EntityAction {
         /// Path to signing key file
         #[arg(short, long)]
         key: PathBuf,
+        /// The relay the token is for (its --token-audience)
+        #[arg(long)]
+        audience: Option<String>,
     },
 
     /// Inspect an entity token (decode without full verification)
@@ -588,8 +632,8 @@ async fn main() -> Result<()> {
             server::run_server(&protocol, &bind, port, &mut shutdown_rx).await?;
         }
 
-        Commands::Bridge { bridge_type, opt } => {
-            run_bridge(&bridge_type, opt, &mut shutdown_rx).await?;
+        bridge @ Commands::Bridge { .. } => {
+            run_bridge(bridge, &mut shutdown_rx).await?;
         }
 
         Commands::Osc { port, bind } => {
@@ -614,6 +658,7 @@ async fn main() -> Result<()> {
                 host,
                 port
             );
+            let client_id = client_id.or_else(|| short_c_after("mqtt", std::env::args()));
             run_mqtt_bridge(&host, port, client_id, topic, &mut shutdown_rx).await?;
         }
 
@@ -630,7 +675,9 @@ async fn main() -> Result<()> {
         Commands::Http {
             bind,
             base_path,
-            cors,
+            token,
+            cors_origins,
+            allow_unauthenticated,
         } => {
             println!(
                 "{} Starting HTTP server on {} (base: {})",
@@ -638,31 +685,52 @@ async fn main() -> Result<()> {
                 bind,
                 base_path
             );
-            run_http_server(&bind, &base_path, cors, &mut shutdown_rx).await?;
+            let access = http_cmd::HttpAccess {
+                token,
+                cors_origins,
+                allow_unauthenticated,
+            };
+            http_cmd::run_http_server(&bind, &base_path, access, &mut shutdown_rx).await?;
         }
 
         Commands::Pub {
             server,
             address,
             value,
+            event,
+            token,
         } => {
-            println!(
-                "{} Publishing to {} -> {}",
-                "CLASP".cyan().bold(),
-                address.yellow(),
-                value
+            let client = pubsub::connect(&server, "clasp pub", token.as_deref()).await?;
+            let sent = pubsub::publish(&client, &address, pubsub::parse_value(&value), event).await;
+            client.close().await;
+            sent?;
+            eprintln!(
+                "{} {} {}",
+                "OK".green().bold(),
+                if event { "Sent event" } else { "Set" },
+                address.yellow()
             );
-            publish_value(&server, &address, &value).await?;
         }
 
-        Commands::Sub { server, pattern } => {
-            println!(
-                "{} Subscribing to {} on {}",
-                "CLASP".cyan().bold(),
+        Commands::Sub {
+            server,
+            pattern,
+            token,
+        } => {
+            let client = pubsub::connect(&server, "clasp sub", token.as_deref()).await?;
+            client
+                .subscribe(&pattern, |value, address| {
+                    println!("{}", pubsub::format_update(address, &value));
+                })
+                .await?;
+            eprintln!(
+                "{} Subscribed to {} on {} (Ctrl+C to stop)",
+                "OK".green().bold(),
                 pattern.yellow(),
                 server
             );
-            subscribe_pattern(&server, &pattern, &mut shutdown_rx).await?;
+            shutdown_rx.recv().await;
+            client.close().await;
         }
 
         Commands::Info => {
@@ -837,7 +905,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Entity { action } => {
-            handle_entity_api_command(action).await?;
+            entity::run(action).await?;
         }
 
         Commands::Journal { action } => {
@@ -874,25 +942,6 @@ fn handle_identity_command(action: IdentityAction) -> Result<()> {
                 "{} Derived secp256k1 key for DefraDB ACP",
                 "OK".green().bold()
             );
-        }
-    }
-    Ok(())
-}
-
-async fn handle_entity_api_command(action: EntityApiAction) -> Result<()> {
-    match action {
-        EntityApiAction::List { relay } => {
-            entity::handle_list(&relay).await?;
-        }
-        EntityApiAction::Get { id, relay } => {
-            entity::handle_get(&relay, &id).await?;
-        }
-        EntityApiAction::Create {
-            name,
-            r#type,
-            relay,
-        } => {
-            entity::handle_create(&relay, &name, &r#type).await?;
         }
     }
     Ok(())
@@ -970,53 +1019,53 @@ fn setup_logging(level: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-async fn run_bridge(
-    bridge_type: &str,
-    opts: Vec<String>,
-    shutdown_rx: &mut mpsc::Receiver<()>,
-) -> Result<()> {
+/// Run `clasp bridge`; `command` is the parsed `Commands::Bridge`.
+async fn run_bridge(command: Commands, shutdown_rx: &mut mpsc::Receiver<()>) -> Result<()> {
+    let Commands::Bridge {
+        bridge_type,
+        addr,
+        output,
+        router,
+        token,
+        opt,
+        options_json,
+    } = command
+    else {
+        unreachable!("run_bridge is given the bridge command");
+    };
+    let (bridge_type, router) = (bridge_type.as_str(), router.as_str());
+    let spec = bridge::spec(bridge_type, addr, output, options_json.as_deref(), &opt)?;
     println!(
-        "{} Starting {} bridge",
+        "{} Starting {} bridge on {} for {}",
         "CLASP".cyan().bold(),
-        bridge_type.green()
+        bridge_type.green(),
+        if spec.addr.is_empty() {
+            "(default)"
+        } else {
+            spec.addr.as_str()
+        },
+        router
     );
+    let made = clasp_bridge::create_bridge(spec)
+        .with_context(|| format!("creating the {} bridge", bridge_type))?;
 
-    // Parse options into a map
-    let _options: std::collections::HashMap<String, String> = opts
-        .iter()
-        .filter_map(|opt| {
-            let parts: Vec<&str> = opt.splitn(2, '=').collect();
-            if parts.len() == 2 {
-                Some((parts[0].to_string(), parts[1].to_string()))
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    match bridge_type {
-        "osc" => {
-            println!("  Use 'clasp osc' for OSC-specific options");
-        }
-        "mqtt" => {
-            println!("  Use 'clasp mqtt' for MQTT-specific options");
-        }
-        "websocket" | "ws" => {
-            println!("  Use 'clasp websocket' for WebSocket-specific options");
-        }
-        "http" => {
-            println!("  Use 'clasp http' for HTTP-specific options");
-        }
-        _ => {
-            println!("{}", format!("Unknown bridge type: {}", bridge_type).red());
-            return Ok(());
-        }
+    let mut builder =
+        clasp_client::Clasp::builder(router).name(&format!("clasp bridge {}", bridge_type));
+    if let Some(token) = token.as_deref() {
+        builder = builder.token(token);
     }
+    let client = builder
+        .connect()
+        .await
+        .with_context(|| format!("connecting to {}", router))?;
+    println!("{} Connected to {}", "OK".green().bold(), router);
 
-    // Wait for shutdown
-    shutdown_rx.recv().await;
+    bridge::forward(made, &client, async {
+        shutdown_rx.recv().await;
+    })
+    .await?;
+    client.close().await;
     println!("{}", "Bridge stopped".yellow());
-
     Ok(())
 }
 
@@ -1129,90 +1178,21 @@ async fn run_websocket(mode: &str, url: &str, shutdown_rx: &mut mpsc::Receiver<(
     Ok(())
 }
 
-async fn run_http_server(
-    bind: &str,
-    base_path: &str,
-    cors: bool,
-    shutdown_rx: &mut mpsc::Receiver<()>,
-) -> Result<()> {
-    use clasp_bridge::{Bridge, HttpBridge, HttpBridgeConfig, HttpMode};
-
-    let config = HttpBridgeConfig {
-        mode: HttpMode::Server,
-        url: bind.to_string(),
-        base_path: base_path.to_string(),
-        cors_enabled: cors,
-        ..Default::default()
-    };
-
-    let mut bridge = HttpBridge::new(config);
-    let mut event_rx = bridge.start().await?;
-
-    println!("{} HTTP server started", "OK".green().bold());
-    println!("  Endpoints:");
-    println!("    GET  {}/signals       - List all signals", base_path);
-    println!("    GET  {}/*path         - Get signal value", base_path);
-    println!("    PUT  {}/*path         - Set signal value", base_path);
-    println!("    POST {}/*path         - Publish event", base_path);
-    println!("    GET  {}/health        - Health check", base_path);
-
-    loop {
-        tokio::select! {
-            event = event_rx.recv() => {
-                if let Some(event) = event {
-                    println!("{} {:?}", "HTTP".cyan(), event);
-                }
-            }
-            _ = shutdown_rx.recv() => {
-                bridge.stop().await?;
-                break;
-            }
-        }
-    }
-
-    Ok(())
-}
-
-async fn publish_value(_server: &str, address: &str, value: &str) -> Result<()> {
-    // Parse value as JSON
-    let parsed: serde_json::Value = serde_json::from_str(value)
-        .or_else(|_| Ok::<_, serde_json::Error>(serde_json::Value::String(value.to_string())))?;
-
-    println!(
-        "{} Published {} = {}",
-        "OK".green().bold(),
-        address.yellow(),
-        serde_json::to_string_pretty(&parsed)?
-    );
-
-    // TODO: Connect to CLASP server and publish
-    warn!("Server connection not yet implemented");
-
-    Ok(())
-}
-
-async fn subscribe_pattern(
-    _server: &str,
-    pattern: &str,
-    shutdown_rx: &mut mpsc::Receiver<()>,
-) -> Result<()> {
-    println!(
-        "{} Subscribed to pattern: {}",
-        "OK".green().bold(),
-        pattern.yellow()
-    );
-
-    // TODO: Connect to CLASP server and subscribe
-    warn!("Server connection not yet implemented - press Ctrl+C to exit");
-
-    shutdown_rx.recv().await;
-
-    Ok(())
-}
-
 // =========================================================================
 // Key management
 // =========================================================================
+
+/// A trust anchor file, read the way the relay's --trust-anchor reads it:
+/// 32 raw bytes are a public key, 64 hex characters a signing key whose
+/// public key is used.
+fn read_anchor_file(path: &std::path::Path) -> Result<Vec<u8>> {
+    let raw = std::fs::read(path)
+        .with_context(|| format!("Failed to read key file: {}", path.display()))?;
+    if raw.len() == 32 {
+        return Ok(raw);
+    }
+    Ok(load_signing_key(path)?.verifying_key().to_bytes().to_vec())
+}
 
 pub(crate) fn load_signing_key(path: &std::path::Path) -> Result<SigningKey> {
     let hex_str = std::fs::read_to_string(path)
@@ -1254,6 +1234,8 @@ pub(crate) fn write_secret_file(path: &std::path::Path, data: &[u8]) -> std::io:
             .truncate(true)
             .mode(0o600)
             .open(path)?;
+        // A file that already existed keeps its mode on open: set it.
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         file.write_all(data)?;
     }
     #[cfg(not(unix))]
@@ -1330,9 +1312,10 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
             scopes,
             expires,
             audience,
+            subject,
         } => {
             let signing_key = load_signing_key(&key)?;
-            let scope_list: Vec<String> = scopes.split(',').map(|s| s.trim().to_string()).collect();
+            let scope_list = tokens::checked_cap_scopes(&scopes)?;
             let expires_at = parse_expiry_to_timestamp(&expires)?;
 
             let audience_bytes = if let Some(ref aud) = audience {
@@ -1341,13 +1324,21 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
                 None
             };
 
-            let token =
-                CapabilityToken::create_root(&signing_key, scope_list, expires_at, audience_bytes)?;
+            let token = CapabilityToken::create_root_with_subject(
+                &signing_key,
+                scope_list,
+                expires_at,
+                audience_bytes,
+                subject,
+            )?;
 
             let encoded = token.encode()?;
             println!("{}", encoded);
             eprintln!("{} Root capability token created", "OK".green().bold());
             eprintln!("  {}: {}", "Issuer".cyan(), hex_encode(&token.issuer));
+            if let Some(ref subject) = token.subject {
+                eprintln!("  {}: {}", "Subject".cyan(), subject);
+            }
             eprintln!("  {}: {}", "Scopes".cyan(), token.scopes.join(", "));
             eprintln!(
                 "  {}: {}",
@@ -1366,8 +1357,8 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
             let parent_token =
                 CapabilityToken::decode(&parent).context("Failed to decode parent token")?;
 
-            let child_key = load_signing_key(&key)?;
-            let scope_list: Vec<String> = scopes.split(',').map(|s| s.trim().to_string()).collect();
+            let delegator_key = load_signing_key(&key)?;
+            let scope_list = tokens::checked_cap_scopes(&scopes)?;
             let expires_at = parse_expiry_to_timestamp(&expires)?;
 
             let audience_bytes = if let Some(ref aud) = audience {
@@ -1377,7 +1368,7 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
             };
 
             let child =
-                parent_token.delegate(&child_key, scope_list, expires_at, audience_bytes)?;
+                parent_token.delegate(&delegator_key, scope_list, expires_at, audience_bytes)?;
 
             let encoded = child.encode()?;
             println!("{}", encoded);
@@ -1398,7 +1389,14 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
             println!("{}: v{}", "Version".cyan(), cap.version);
             println!("{}: {}", "Issuer".cyan(), hex_encode(&cap.issuer));
             if let Some(ref aud) = cap.audience {
-                println!("{}: {}", "Audience".cyan(), hex_encode(aud));
+                println!(
+                    "{}: {} (a grant: delegate from it, a relay will not accept it)",
+                    "Audience".cyan(),
+                    hex_encode(aud)
+                );
+            }
+            if let Some(ref subject) = cap.subject {
+                println!("{}: {}", "Subject".cyan(), subject);
             }
             println!("{}: {}", "Scopes".cyan(), cap.scopes.join(", "));
             println!(
@@ -1415,6 +1413,13 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
                 for (i, proof) in cap.proofs.iter().enumerate() {
                     println!("  [{}] issuer: {}", i, hex_encode(&proof.issuer));
                     println!("       scopes: {}", proof.scopes.join(", "));
+                    if !proof.is_complete() {
+                        println!(
+                            "       {}",
+                            "link predates chain verification; relays reject it, re-issue the token"
+                                .yellow()
+                        );
+                    }
                 }
             }
 
@@ -1439,8 +1444,7 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
 
             // Load trust anchor (file or hex string)
             let anchor_bytes = if std::path::Path::new(&trust_anchor).exists() {
-                let signing_key = load_signing_key(std::path::Path::new(&trust_anchor))?;
-                signing_key.verifying_key().to_bytes().to_vec()
+                read_anchor_file(std::path::Path::new(&trust_anchor))?
             } else {
                 hex_decode(&trust_anchor)?
             };
@@ -1477,6 +1481,14 @@ fn handle_cap_command(action: CapAction) -> Result<()> {
                     println!(
                         "{} Not a capability token (missing cap_ prefix)",
                         "FAIL".red().bold()
+                    );
+                    std::process::exit(1);
+                }
+                clasp_core::security::ValidationResult::Unavailable(reason) => {
+                    println!(
+                        "{} Token could not be checked: {}",
+                        "FAIL".red().bold(),
+                        reason
                     );
                     std::process::exit(1);
                 }
@@ -1529,12 +1541,12 @@ fn handle_entity_command(action: EntityAction) -> Result<()> {
             }
         }
 
-        EntityAction::Mint { key } => {
+        EntityAction::Mint { key, audience } => {
             let signing_key = load_signing_key(&key)?;
             let keypair = EntityKeypair::from_signing_key(signing_key)
                 .map_err(|e| anyhow::anyhow!("Failed to create entity keypair: {}", e))?;
 
-            let token = clasp_registry::generate_token(&keypair)
+            let token = clasp_registry::generate_token_for(&keypair, audience.as_deref())
                 .map_err(|e| anyhow::anyhow!("Failed to generate token: {}", e))?;
 
             println!("{}", token);
@@ -1597,6 +1609,98 @@ fn print_info() {
     println!("{}", "Examples:".green());
     println!("  clasp osc --port 9000            # Start OSC server");
     println!("  clasp mqtt --host broker.local   # Connect to MQTT broker");
-    println!("  clasp http --bind 0.0.0.0:3000   # Start HTTP REST API");
+    println!("  clasp http --bind 127.0.0.1:3000 # Start HTTP REST API");
     println!("  clasp websocket --mode server    # Start WebSocket server");
+}
+
+/// The value of the last `-c` written after `subcommand` on the command line.
+///
+/// In 4.5 `clasp mqtt -c ID` set the client ID: the global `-c` (config)
+/// shared the letter, which release builds of clap accepted and resolved in
+/// favor of the subcommand. Debug builds panicked on the clash, so the flag
+/// is now declared only as `--client-id`, and this keeps `-c ID` after the
+/// subcommand meaning what it did. `-c` before the subcommand is the config.
+fn short_c_after(subcommand: &str, args: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut args = args.into_iter().skip(1);
+    args.by_ref().find(|a| a == subcommand)?;
+    let mut value = None;
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        if arg == "-c" {
+            value = args.next();
+        } else if let Some(rest) = arg.strip_prefix("-c") {
+            if !rest.is_empty() && !arg.starts_with("--") {
+                value = Some(rest.strip_prefix('=').unwrap_or(rest).to_string());
+            }
+        }
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    fn argv(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
+    /// `clasp mqtt -c ID` sets the client ID as it did in 4.5.
+    #[test]
+    fn mqtt_short_c_is_still_the_client_id() {
+        for line in [
+            "clasp mqtt -c sensor-1",
+            "clasp mqtt -csensor-1",
+            "clasp mqtt -c=sensor-1",
+            "clasp -c conf.toml mqtt -H broker -c sensor-1",
+        ] {
+            assert_eq!(
+                short_c_after("mqtt", argv(line)).as_deref(),
+                Some("sensor-1"),
+                "{line}"
+            );
+        }
+        for line in [
+            "clasp -c conf.toml mqtt",
+            "clasp mqtt --client-id x",
+            "clasp mqtt --config conf.toml",
+        ] {
+            assert_eq!(short_c_after("mqtt", argv(line)), None, "{line}");
+        }
+        // Clap parses the same lines without error.
+        for line in [
+            "clasp mqtt -c sensor-1",
+            "clasp -c conf.toml mqtt -c sensor-1",
+        ] {
+            assert!(Cli::try_parse_from(argv(line)).is_ok(), "{line}");
+        }
+    }
+
+    /// Clap checks every subcommand's flags for clashes (two flags sharing a
+    /// short name panics at parse time in debug builds).
+    #[test]
+    fn the_command_line_is_well_formed() {
+        Cli::command().debug_assert();
+    }
+
+    /// The token never shows in --help, even when CLASP_TOKEN is set.
+    #[test]
+    fn help_hides_the_token() {
+        std::env::set_var("CLASP_TOKEN", "secret-token-xyz");
+        let mut cmd = Cli::command();
+        for name in ["bridge", "pub", "sub"] {
+            let help = cmd
+                .find_subcommand_mut(name)
+                .unwrap()
+                .render_long_help()
+                .to_string();
+            assert!(
+                !help.contains("secret-token-xyz"),
+                "{name} --help shows the token"
+            );
+        }
+    }
 }

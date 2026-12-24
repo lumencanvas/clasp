@@ -2,7 +2,9 @@
 import { ref, computed, watch, markRaw, type Component } from 'vue'
 import type { Connection, Protocol } from '../../lib/types'
 import { useConnections } from '../../composables/useConnections'
+import { useRouters } from '../../composables/useRouters'
 import { useNotifications } from '../../composables/useNotifications'
+import { useDiagnostics } from '../../composables/useDiagnostics'
 import { allProtocols, protocolNames, protocolHints } from '../../lib/constants'
 import RouterSelector from '../forms/RouterSelector.vue'
 import OscForm from '../forms/OscForm.vue'
@@ -28,7 +30,9 @@ const formRegistry: Record<Protocol, Component> = {
 }
 
 const { add, edit: editConn } = useConnections()
+const { routers } = useRouters()
 const { notify } = useNotifications()
+const { protocolAvailable } = useDiagnostics()
 
 const dialogRef = ref<HTMLDialogElement | null>(null)
 const isEdit = ref(false)
@@ -48,14 +52,15 @@ function open(connection?: Connection) {
     editId.value = connection.id
     name.value = connection.name
     protocol.value = (connection.protocol || connection.type || 'osc') as Protocol
-    routerId.value = connection.routerId || ''
+    // One that was removed has to be chosen again.
+    routerId.value = routers.value.some(r => r.id === connection.routerId) ? connection.routerId! : ''
     config.value = { ...connection }
   } else {
     isEdit.value = false
     editId.value = ''
     name.value = ''
     protocol.value = 'osc'
-    routerId.value = ''
+    routerId.value = routers.value.length === 1 ? routers.value[0].id : ''
     config.value = {}
   }
   dialogRef.value?.showModal()
@@ -66,6 +71,10 @@ function close() {
 }
 
 async function save() {
+  if (!routerId.value) {
+    notify(routers.value.length ? 'Choose the router this connection uses.' : 'Add a router first.', 'error')
+    return
+  }
   try {
     const connConfig = {
       ...config.value,
@@ -76,11 +85,10 @@ async function save() {
     }
     if (isEdit.value) {
       editConn(editId.value)
-      await add({ id: editId.value, ...connConfig })
-      notify('Connection updated', 'success')
+      // add() says itself what went wrong
+      if (await add({ id: editId.value, ...connConfig })) notify('Connection updated', 'success')
     } else {
-      await add(connConfig)
-      notify('Connection added', 'success')
+      if (await add(connConfig)) notify('Connection added', 'success')
     }
     close()
   } catch (e: any) {
@@ -107,11 +115,12 @@ defineExpose({ open, close })
           <div class="form-group">
             <label class="form-label">Protocol</label>
             <select v-model="protocol" class="select" :disabled="isEdit">
-              <option v-for="p in allProtocols" :key="p" :value="p">{{ protocolNames[p] || p }}</option>
+              <option v-for="p in allProtocols" :key="p" :value="p" :disabled="!protocolAvailable(p)">
+                {{ protocolNames[p] || p }}{{ protocolAvailable(p) ? '' : ' (not in this build)' }}
+              </option>
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Router</label>
             <RouterSelector v-model="routerId" />
           </div>
         </div>

@@ -4,6 +4,7 @@
 //! - Server mode: Expose CLASP signals as REST endpoints
 //! - Client mode: Bridge HTTP requests to CLASP signals
 
+use crate::http_guard;
 use crate::{Bridge, BridgeConfig, BridgeError, BridgeEvent, Result};
 use async_trait::async_trait;
 use axum::{
@@ -20,7 +21,6 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing::{debug, error, info};
 
@@ -81,18 +81,25 @@ pub struct HttpBridgeConfig {
     /// Bridge mode (server or client)
     #[serde(default)]
     pub mode: HttpMode,
-    /// Bind address for server mode (e.g., "0.0.0.0:3000")
+    /// Bind address for server mode (default "127.0.0.1:3000"; another
+    /// address needs `auth_token` or `allow_unauthenticated`)
     /// Base URL for client mode (e.g., "https://api.example.com")
     pub url: String,
     /// Configured endpoints
     #[serde(default)]
     pub endpoints: Vec<EndpointConfig>,
-    /// Enable CORS (server mode)
+    /// Enable CORS (server mode), for `cors_origins` only
     #[serde(default = "default_true")]
     pub cors_enabled: bool,
-    /// CORS allowed origins (empty = any)
+    /// Browser origins allowed to call the server; `*` for any, empty for none
     #[serde(default)]
     pub cors_origins: Vec<String>,
+    /// Bearer token every request but health must carry (server mode)
+    #[serde(default)]
+    pub auth_token: Option<String>,
+    /// Allow a non-loopback bind without `auth_token`
+    #[serde(default)]
+    pub allow_unauthenticated: bool,
     /// Base path prefix for all endpoints
     #[serde(default = "default_base_path")]
     pub base_path: String,
@@ -108,6 +115,14 @@ pub struct HttpBridgeConfig {
     /// Endpoints to poll in client mode
     #[serde(default)]
     pub poll_endpoints: Vec<String>,
+}
+
+impl HttpBridgeConfig {
+    fn cors_layer(&self) -> Option<tower_http::cors::CorsLayer> {
+        self.cors_enabled
+            .then(|| http_guard::cors_layer(&self.cors_origins))
+            .flatten()
+    }
 }
 
 fn default_true() -> bool {
@@ -130,7 +145,7 @@ impl Default for HttpBridgeConfig {
     fn default() -> Self {
         Self {
             mode: HttpMode::Server,
-            url: "0.0.0.0:3000".to_string(),
+            url: "127.0.0.1:3000".to_string(),
             endpoints: vec![
                 EndpointConfig {
                     path: "/signals".to_string(),
@@ -171,6 +186,8 @@ impl Default for HttpBridgeConfig {
             ],
             cors_enabled: true,
             cors_origins: vec![],
+            auth_token: None,
+            allow_unauthenticated: false,
             base_path: "/api".to_string(),
             timeout_secs: 30,
             namespace: "/http".to_string(),
@@ -321,12 +338,20 @@ async fn list_signals(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 async fn get_signal(State(state): State<AppState>, Path(path): Path<String>) -> impl IntoResponse {
-    let address = format!("/{}", path);
+    // The same address PUT, POST and DELETE use for this path. When nothing
+    // is there, the path as a whole address, which is what GET looked up
+    // before: GET /api/http/foo reads /http/foo, and GET /api/lights/x reads
+    // /lights/x, as delivered by the router.
+    let address = format!("{}/{}", state.namespace, path);
+    let whole_path = format!("/{}", path);
     let signals = state.signals.read();
+    let found = signals
+        .get_key_value(&address)
+        .or_else(|| signals.get_key_value(&whole_path));
 
-    if let Some(value) = signals.get(&address) {
+    if let Some((found_address, value)) = found {
         Json(serde_json::json!({
-            "address": address,
+            "address": found_address,
             "value": HttpBridge::value_to_json(value)
         }))
         .into_response()
@@ -508,14 +533,18 @@ impl Bridge for HttpBridge {
                     namespace: self.http_config.namespace.clone(),
                 };
 
-                let mut router = Self::build_router(app_state, &self.http_config.base_path);
-
-                // Add CORS if enabled
-                if self.http_config.cors_enabled {
-                    let cors = CorsLayer::new()
-                        .allow_origin(Any)
-                        .allow_methods(Any)
-                        .allow_headers(Any);
+                let cfg = &self.http_config;
+                let token = cfg.auth_token.as_deref().filter(|t| !t.is_empty());
+                http_guard::check_bind(&addr, token, cfg.allow_unauthenticated)?;
+                let mut router = Self::build_router(app_state, &cfg.base_path);
+                if let Some(token) = token {
+                    let guard = http_guard::Guard::new(token, &cfg.base_path);
+                    router = router.layer(axum::middleware::from_fn_with_state(
+                        guard,
+                        http_guard::require_token,
+                    ));
+                }
+                if let Some(cors) = cfg.cors_layer() {
                     router = router.layer(cors);
                 }
 
@@ -829,27 +858,5 @@ impl std::fmt::Display for HttpMethod {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_config_default() {
-        let config = HttpBridgeConfig::default();
-        assert!(config.cors_enabled);
-        assert!(!config.endpoints.is_empty());
-    }
-
-    #[test]
-    fn test_value_conversion() {
-        let json = serde_json::json!({
-            "intensity": 0.75,
-            "enabled": true,
-            "name": "main light"
-        });
-
-        let value = HttpBridge::json_to_value(json.clone());
-        let back = HttpBridge::value_to_json(&value);
-
-        assert_eq!(json, back);
-    }
-}
+#[path = "http_unit_tests.rs"]
+mod tests;

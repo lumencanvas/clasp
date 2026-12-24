@@ -2,24 +2,26 @@
 
 Persistent Ed25519 identity registry for devices, users, services, and routers in CLASP.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
-- **Entity Identity** - Ed25519 keypairs with globally unique `clasp:` IDs
-- **Entity Types** - Device, User, Service, Router
-- **Status Lifecycle** - Active, Suspended, Revoked
-- **Token Generation** - Ed25519-signed entity tokens (`ent_` prefix)
-- **Pluggable Storage** - In-memory or SQLite backends
-- **ValidatorChain Integration** - Works alongside CPSK and Capability validators
-- **Namespace-Based Scopes** - Entities can be scoped to namespace patterns
+- **Entity Identity**: Ed25519 keypairs with globally unique `clasp:` IDs
+- **Entity Types**: Device, User, Service, Router
+- **Status Lifecycle**: Active, Suspended, Revoked
+- **Token Generation**: Ed25519-signed entity tokens (`ent_` prefix), optionally for one relay (`generate_token_for`)
+- **Pluggable Storage**: in-memory or SQLite backends
+- **ValidatorChain Integration**: works alongside CPSK and Capability validators
+- **Namespace-Based Scopes**: entities can be scoped to namespace patterns
 
 ## Installation
 
 ```toml
 [dependencies]
-clasp-registry = "3.5"
+clasp-registry = "5.0"
 
 # With SQLite persistence
-clasp-registry = { version = "3.5", features = ["sqlite"] }
+clasp-registry = { version = "5.0", features = ["sqlite"] }
 ```
 
 ## Feature Flags
@@ -74,7 +76,7 @@ store.update_status(&entity.id, EntityStatus::Suspended).await?;
 ### SQLite Persistence
 
 ```rust
-#[cfg(feature = "sqlite")]
+// needs the `sqlite` feature
 use clasp_registry::SqliteEntityStore;
 
 let store = SqliteEntityStore::open("entities.db")?;
@@ -95,9 +97,10 @@ let store = Arc::new(MemoryEntityStore::new());
 store.create(&entity).await?;
 
 let validator = EntityValidator::new(store)
-    .with_max_token_age(3600); // reject tokens older than 1 hour
+    .with_max_token_age(3600); // reject tokens older than 1 hour (default: 30 days)
 
-// Implements clasp_core::security::TokenValidator
+// Implements clasp_core::security::TokenValidator. `validate` reads the store
+// with `block_in_place`, so call it on a multi-threaded tokio runtime.
 use clasp_core::security::TokenValidator;
 match validator.validate(&token) {
     clasp_core::security::ValidationResult::Valid(info) => {
@@ -116,7 +119,7 @@ Entity tokens use the `ent_` prefix followed by URL-safe base64-encoded MessageP
 ent_<base64url(msgpack(EntityTokenPayload))>
 ```
 
-The payload contains the entity ID, a timestamp, and an Ed25519 signature over both.
+The payload contains the entity ID, a timestamp in seconds, an optional audience (`aud`, the relay the token is for), and an Ed25519 signature over all of them. `EntityValidator::with_audience` accepts only tokens that name its audience.
 
 ## Configuration Reference
 

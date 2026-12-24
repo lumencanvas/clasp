@@ -1,0 +1,10 @@
+{
+  "name": "rooms-of-50",
+  "kind": "rooms",
+  "connections": 5000,
+  "room_size": 50,
+  "rate": 0.2,
+  "signal": "event",
+  "duration_secs": 60,
+  "warmup_secs": 10
+}

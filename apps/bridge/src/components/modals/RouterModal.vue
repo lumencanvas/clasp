@@ -18,6 +18,7 @@ const name = ref('')
 const port = ref(7330)
 const host = ref('0.0.0.0')
 const maxSessions = ref<number | undefined>()
+const announce = ref(false)
 const sessionTimeout = ref<number | undefined>()
 
 // Auth
@@ -112,6 +113,7 @@ function resetForm() {
   port.value = 7330
   host.value = '0.0.0.0'
   maxSessions.value = undefined
+  announce.value = false
   sessionTimeout.value = undefined
   authEnabled.value = false
   authPort.value = 7331
@@ -161,6 +163,7 @@ function loadFromRouter(router: Router) {
   port.value = parseInt(addrParts[1], 10) || 7330
   host.value = addrParts[0] || '0.0.0.0'
   maxSessions.value = router.maxSessions
+  announce.value = router.announce === true
   sessionTimeout.value = router.sessionTimeout
   authEnabled.value = router.authEnabled ?? false
   authPort.value = router.authPort ?? 7331
@@ -231,6 +234,7 @@ async function save() {
       name: name.value || 'CLASP Router',
       address: `${host.value}:${port.value}`,
       maxSessions: maxSessions.value,
+      announce: announce.value,
       sessionTimeout: sessionTimeout.value,
       authEnabled: authEnabled.value,
       token: token.value || undefined,
@@ -323,12 +327,16 @@ defineExpose({ open, close })
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Max Sessions</label>
-            <input v-model.number="maxSessions" class="input" type="number" placeholder="unlimited" />
+            <input v-model.number="maxSessions" class="input" type="number" placeholder="100" />
           </div>
           <div class="form-group">
             <label class="form-label">Session Timeout (s)</label>
             <input v-model.number="sessionTimeout" class="input" type="number" placeholder="300" />
           </div>
+        </div>
+
+        <div class="form-group">
+          <ToggleSwitch v-model="announce" label="Announce on the local network (mDNS)" />
         </div>
 
         <!-- Auth (CPSK) -->

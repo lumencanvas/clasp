@@ -27,52 +27,40 @@
 //! clasp-relay --mqtt-port 1883 --osc-port 8000 --quic-port 7331 --cert cert.pem --key key.pem
 //! ```
 
-mod app_config;
-mod auth;
-mod config;
-mod cpsk;
-#[cfg(feature = "federation")]
-mod federation;
-mod health;
-#[cfg(feature = "lens")]
-mod lens;
-#[cfg(feature = "journal")]
-mod journal_api;
-#[cfg(feature = "registry")]
-mod registry;
-mod server;
-
 use anyhow::Result;
 use clap::Parser;
-use config::RelayConfig;
+use clasp_relay::config::{self, RelayConfig};
+use clasp_relay::server;
 use tracing_subscriber::EnvFilter;
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    clasp_relay::crypto::install_crypto_provider();
     let cli = config::Cli::parse();
 
     // Setup logging (uses cli.verbose before conversion)
     let filter = if cli.verbose {
         EnvFilter::new("debug,clasp=trace")
     } else {
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))
+        let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+        clasp_relay::logging::quiet_dependencies(filter)
     };
+    let filter_text = filter.to_string();
 
     let use_json = std::env::var("LOG_FORMAT")
         .map(|v| v.eq_ignore_ascii_case("json"))
         .unwrap_or(false);
 
-    if use_json {
-        tracing_subscriber::fmt()
-            .json()
-            .with_env_filter(filter)
-            .init();
-    } else {
-        tracing_subscriber::fmt().with_env_filter(filter).init();
-    }
+    // Kept until exit: dropping it flushes the queued log lines.
+    let (_log_guard, dropped_lines) = clasp_relay::logging::init(filter, use_json);
+    clasp_relay::logging::report_dropped(dropped_lines);
+    tracing::debug!("Log filter: {}", filter_text);
 
     // Convert CLI args to RelayConfig (loads --app-config if specified)
-    let config = RelayConfig::from(cli);
+    let config = RelayConfig::try_from(cli).map_err(anyhow::Error::msg)?;
 
     // Rule-based validators are created in server.rs from the app config.
     // Library consumers can still inject compiled Rust validators via

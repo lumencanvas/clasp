@@ -32,19 +32,24 @@ The setup script walks you through profile selection, domain configuration, and 
 |---------|-------------|
 | **Standard** | WebSocket + Caddy TLS + auth + persistence + health checks |
 | **Full** | Standard + MQTT + OSC + journal + rules + metrics + entity registry + capability tokens |
+| **IoT / Sensors** | Standard + MQTT + journal + rules |
+| **Creative / Live** | Standard + MQTT + OSC + shorter TTLs (params 300 s, signals 60 s) |
 | **Minimal** | WebSocket only, no TLS, no auth (dev or behind another proxy) |
+
+In the Full profile auth is on, so MQTT clients must send a CLASP token as their MQTT password and are held to its scopes; anonymous MQTT clients are refused. The OSC port has no authentication: anyone who can reach UDP 8000 can read and write the OSC namespace.
 
 ## Configuration Sections
 
-After picking a profile, the setup script walks through these sections. Every question has a default, so you can press Enter through for a working deployment.
+After picking a profile, the setup script walks through these sections. Except for the domain, the email and a federation hub URL, every question has a default or can be left blank, so you can press Enter through for a working deployment. With auth on, MQTT and OSC are off unless you confirm them: the script says what each one exposes. Without an app config, guest and register are off and only the admin token works; see [App Config](../server/app-config.md).
 
-- **Core**: domain, email, CORS, server name, WebSocket port
+- **Domain and TLS**: domain, email, server name
+- **Authentication**: token TTL, CORS origins
 - **Protocol Bridges**: MQTT port/namespace, OSC port/namespace
-- **Security**: auth port, token TTL, capability tokens, entity registry
 - **Persistence**: state snapshots, journal backend (SQLite or DefraDB), DefraDB URL
+- **Security**: capability tokens (trust anchor, delegation depth), entity registry
 - **Automation**: rules engine JSON, LensVM transforms JSON, app config JSON
-- **Federation**: hub URL, router ID, owned namespaces
-- **Advanced** (opt-in): session limits, TTLs, QUIC, metrics, rendezvous, drain timeout
+- **Federation**: hub URL, router ID, owned namespaces, hub token
+- **Advanced** (opt-in): session limits, TTLs, QUIC, health port, drain timeout, metrics, rendezvous, WebSocket port, verbose logging
 
 ## What's Installed
 
@@ -56,6 +61,7 @@ The Droplet image includes:
 - Caddy 2 reverse proxy (pre-pulled)
 - `clasp-setup` interactive setup script
 - UFW firewall (SSH, HTTP/S, MQTT, OSC enabled)
+- Host tuning for many connections: `/etc/sysctl.d/99-clasp.conf` (listen backlog, socket buffer caps, connection tracking table) and a raised `nofile` limit in the generated Compose file. See [Scaling and Tuning](scaling.md)
 
 ## Ports
 
@@ -64,10 +70,11 @@ The Droplet image includes:
 | 22 | TCP | SSH |
 | 80 | TCP | HTTP (Caddy, redirects to HTTPS) |
 | 443 | TCP+UDP | HTTPS + HTTP/3 (Caddy TLS termination) |
-| 1883 | TCP | MQTT bridge (Full profile) |
-| 8000 | UDP | OSC bridge (Full profile) |
+| 1883 | TCP | MQTT bridge (Full, IoT and Creative profiles) |
+| 8000 | UDP | OSC bridge (Full and Creative profiles) |
+| 4433 | UDP | QUIC (if enabled in the advanced settings) |
 
-WebSocket (7330), auth (7350), and health (7360) are internal to Docker and proxied through Caddy.
+With TLS, WebSocket (7330) and auth (7350) stay inside Docker and Caddy proxies them; Caddy probes health (7360) there. The admin API (7351) and metrics (9090) are published on the Droplet's loopback only. Without TLS (Minimal), 7330 and 7350 are published directly and 7360 on loopback.
 
 ## File Layout
 
@@ -79,8 +86,11 @@ WebSocket (7330), auth (7350), and health (7360) are internal to Docker and prox
 /var/lib/clasp/auth.db              User auth database
 /var/lib/clasp/state.json           State snapshots
 /var/lib/clasp/journal.db           Journal (if enabled)
+/var/lib/clasp/registry.db          Entity registry (if enabled)
 /var/lib/clasp/rules.json           Rules engine config (if enabled)
 /var/lib/clasp/lenses.json          LensVM config (if enabled)
+/var/lib/clasp/app-config.json      App config (if enabled)
+/var/lib/clasp/certs/               TLS certificate and key for QUIC
 ```
 
 ## Connecting
@@ -116,13 +126,19 @@ docker compose -f /opt/clasp/docker-compose.yml restart
 # Stop
 docker compose -f /opt/clasp/docker-compose.yml down
 
-# Update to latest image
-docker compose -f /opt/clasp/docker-compose.yml pull
-docker compose -f /opt/clasp/docker-compose.yml up -d
-
-# Reconfigure
+# Reconfigure (stops the relay while it asks)
 clasp-setup
 ```
+
+### Updating
+
+The compose file names one release (`clasp-relay:5.0.0`), so `docker compose pull` only fetches that version again. To move to another release, back up `/var/lib/clasp` ([Operations](operations.md#back-up)), change the tag on the relay's `image:` line in `/opt/clasp/docker-compose.yml`, and apply it:
+
+```bash
+docker compose -f /opt/clasp/docker-compose.yml up -d relay
+```
+
+When the release notes say flags changed, install that release's `clasp-setup` and run it instead. An install made with 4.5 runs `:latest`, where `pull` does change the version: read [Upgrading to 5.0](../reference/upgrading-to-5.0.md#upgrade-a-relay-step-by-step) before you pull anything.
 
 ## Recommended Droplet Sizes
 
@@ -132,6 +148,8 @@ clasp-setup
 | Small production (< 100 clients) | Basic, 1 vCPU, 2 GB | $12 |
 | Medium production (< 1000 clients) | Basic, 2 vCPU, 4 GB | $24 |
 | Large production (1000+ clients) | CPU-Optimized, 4 vCPU, 8 GB | $84 |
+
+[Capacity and Sizing](capacity.md) has measured figures. The relay accepts 1000 clients until you raise the session limit in the advanced settings of `clasp-setup`.
 
 ## Building the Image Yourself
 

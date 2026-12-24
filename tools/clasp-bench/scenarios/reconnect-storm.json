@@ -1,0 +1,7 @@
+{
+  "name": "reconnect-storm",
+  "kind": "reconnect_storm",
+  "connections": 10000,
+  "connect_rate": 1000,
+  "connect_timeout_secs": 30
+}

@@ -1,9 +1,11 @@
 const { ipcMain, dialog, app } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { state, getMainWindow, isBridgeReady } = require('./state');
-const { sendToBridge, setLearnMode } = require('./bridge-service');
+const { state, getMainWindow } = require('./state');
+const { setLearnMode } = require('./bridge-service');
 const { startServer, stopServer } = require('./server-manager');
+const { exportCommands } = require('./cli-export');
+const { routeSignal } = require('./route-output');
 
 const configPath = path.join(app.getPath('userData'), 'clasp-config.json');
 
@@ -12,62 +14,16 @@ function gqlEscape(str) {
   return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 }
 
-function isPathAllowed(filePath) {
-  const resolvedPath = path.resolve(filePath);
-  const allowedDirs = [
-    app.getPath('userData'),
-    app.getPath('documents'),
-    app.getPath('downloads'),
-    app.getPath('home'),
-  ];
-  return allowedDirs.some(dir => resolvedPath.startsWith(dir));
-}
+const { createFileGrants } = require('./file-grants');
+
+// Files the user picked in this session's dialogs; nothing else.
+const fileGrants = createFileGrants();
 
 function registerFileHandlers() {
   ipcMain.handle('get-devices', async () => state.devices);
 
-  ipcMain.handle('get-bridges', async () => state.bridges);
-
-  ipcMain.handle('create-bridge', async (event, config) => {
-    if (isBridgeReady()) {
-      try {
-        sendToBridge({
-          type: 'create_bridge',
-          id: config.id || null,
-          source: config.source,
-          source_addr: config.sourceAddr,
-          target: config.target,
-          target_addr: config.targetAddr,
-        });
-
-        const bridge = {
-          id: config.id || Date.now().toString(),
-          source: config.source,
-          sourceAddr: config.sourceAddr,
-          target: config.target,
-          targetAddr: config.targetAddr,
-          active: true,
-        };
-        state.bridges.push(bridge);
-        return bridge;
-      } catch (e) {
-        console.error('Failed to create bridge:', e);
-        throw e;
-      }
-    }
-
-    const bridge = { id: Date.now().toString(), ...config, active: false };
-    state.bridges.push(bridge);
-    return bridge;
-  });
-
-  ipcMain.handle('delete-bridge', async (event, id) => {
-    if (isBridgeReady()) {
-      sendToBridge({ type: 'delete_bridge', id });
-    }
-    state.bridges = state.bridges.filter(b => b.id !== id);
-    return true;
-  });
+  // The setup as commands; secrets are replaced (see cli-export.js).
+  ipcMain.handle('export-commands', (event, setup) => exportCommands(setup));
 
   ipcMain.handle('add-server', async (event, address) => {
     const server = {
@@ -119,18 +75,8 @@ function registerFileHandlers() {
     return server ? server.logs : [];
   });
 
-  ipcMain.handle('send-signal', async (event, { bridgeId, address, value }) => {
-    if (isBridgeReady()) {
-      sendToBridge({
-        type: 'send_signal',
-        bridge_id: bridgeId,
-        address,
-        value,
-      });
-      return true;
-    }
-    return false;
-  });
+  // A signal route's output (see route-output.js).
+  ipcMain.handle('route-signal', (event, signal) => routeSignal(signal));
 
   // Learn mode
   ipcMain.handle('start-learn-mode', async (event, target) => {
@@ -175,7 +121,7 @@ function registerFileHandlers() {
   // File dialogs
   ipcMain.handle('show-save-dialog', async (event, options) => {
     const mainWindow = getMainWindow();
-    return dialog.showSaveDialog(mainWindow, {
+    const result = await dialog.showSaveDialog(mainWindow, {
       title: options.title || 'Save Configuration',
       defaultPath: options.defaultPath || 'clasp-config.json',
       filters: options.filters || [
@@ -183,11 +129,13 @@ function registerFileHandlers() {
         { name: 'All Files', extensions: ['*'] },
       ],
     });
+    if (!result.canceled) fileGrants.grantWrite(result.filePath);
+    return result;
   });
 
   ipcMain.handle('show-open-dialog', async (event, options) => {
     const mainWindow = getMainWindow();
-    return dialog.showOpenDialog(mainWindow, {
+    const result = await dialog.showOpenDialog(mainWindow, {
       title: options.title || 'Load Configuration',
       filters: options.filters || [
         { name: 'JSON Files', extensions: ['json'] },
@@ -195,12 +143,14 @@ function registerFileHandlers() {
       ],
       properties: ['openFile'],
     });
+    if (!result.canceled) fileGrants.grantRead(result.filePaths);
+    return result;
   });
 
   ipcMain.handle('write-file', async (event, { path: filePath, content }) => {
     try {
-      if (!isPathAllowed(filePath)) {
-        return { success: false, error: 'Access denied: path not in allowed directories' };
+      if (!fileGrants.canWrite(filePath)) {
+        return { success: false, error: 'Access denied: choose the file in a save dialog first' };
       }
       fs.writeFileSync(filePath, content, 'utf8');
       return { success: true };
@@ -211,8 +161,8 @@ function registerFileHandlers() {
 
   ipcMain.handle('read-file', async (event, filePath) => {
     try {
-      if (!isPathAllowed(filePath)) {
-        return { success: false, error: 'Access denied: path not in allowed directories' };
+      if (!fileGrants.canRead(filePath)) {
+        return { success: false, error: 'Access denied: choose the file in an open dialog first' };
       }
       const content = fs.readFileSync(filePath, 'utf8');
       return { success: true, content };

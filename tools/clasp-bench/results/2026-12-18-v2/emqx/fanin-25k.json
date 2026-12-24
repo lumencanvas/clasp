@@ -1,0 +1,47 @@
+{
+  "options": {
+    "proto": "mqtt",
+    "url": "mqtt://10.124.0.5:1883",
+    "kind": "fanin",
+    "connections": 1001,
+    "room": 50,
+    "rate": 25.0,
+    "warmup_secs": 5.0,
+    "secs": 30.0,
+    "connect_rate": 1000.0,
+    "connect_timeout_secs": 10.0
+  },
+  "connected": 1001,
+  "failures": {},
+  "connect_us": {
+    "count": 1001,
+    "mean": 3206.5,
+    "p50": 2071,
+    "p90": 6255,
+    "p99": 17167,
+    "p999": 19503,
+    "max": 19855
+  },
+  "open_at_end": 1000,
+  "sent": 749999,
+  "not_sent": 0,
+  "expected": 749999,
+  "delivered": 0,
+  "delivery_ratio": 0.0,
+  "delivered_per_sec": 0.0,
+  "latency_us": {
+    "count": 0,
+    "mean": 0.0,
+    "p50": 0,
+    "p90": 0,
+    "p99": 0,
+    "p999": 0,
+    "max": 0
+  },
+  "client": {
+    "user_cpu_secs": 2.787763,
+    "sys_cpu_secs": 9.21927,
+    "cpu_per_sec": 0.2927973233528318,
+    "max_rss_kb": 176000
+  }
+}

@@ -6,7 +6,6 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use clasp_crypto::types::PublicKeyAnnouncement;
 use clasp_crypto::{E2ESession, E2ESessionConfig, MemoryKeyStore};
 
 #[tokio::main]
@@ -54,7 +53,7 @@ async fn test_key_exchange() -> Result<()> {
         max_announcement_age: None,
     });
     bob.start().await?;
-    let bob_ann = bob.request_group_key()?.expect("Bob should announce");
+    let bob_ann = bob.request_group_key().await?.expect("Bob should announce");
 
     let keyex = alice
         .handle_peer_pubkey("bob", &bob_ann)
@@ -64,8 +63,8 @@ async fn test_key_exchange() -> Result<()> {
 
     assert!(bob.encrypted(), "Bob should have the group key");
 
-    let envelope = alice.encrypt("Hello from Alice")?;
-    let decrypted = bob.decrypt(&envelope).await?;
+    let envelope = alice.encrypt("/test/e2e/msg", "Hello from Alice")?;
+    let decrypted = bob.decrypt("/test/e2e/msg", &envelope).await?;
     assert_eq!(decrypted, "Hello from Alice");
 
     println!("OK");
@@ -102,12 +101,12 @@ async fn test_key_rotation() -> Result<()> {
         max_announcement_age: None,
     });
     bob.start().await?;
-    let bob_ann = bob.request_group_key()?.unwrap();
+    let bob_ann = bob.request_group_key().await?.unwrap();
     let keyex = alice.handle_peer_pubkey("bob", &bob_ann).await?.unwrap();
     bob.handle_key_exchange(&keyex).await?;
 
     // Encrypt before rotation
-    let old_envelope = alice.encrypt("before")?;
+    let old_envelope = alice.encrypt("/test/rotation/msg", "before")?;
 
     // Rotate
     let rotation_msgs = alice.rotate_key().await?;
@@ -119,12 +118,12 @@ async fn test_key_rotation() -> Result<()> {
     }
 
     // Old message should fail to decrypt
-    let old_result = bob.decrypt(&old_envelope).await;
+    let old_result = bob.decrypt("/test/rotation/msg", &old_envelope).await;
     assert!(old_result.is_err(), "Old message should fail");
 
     // New message should work
-    let new_envelope = alice.encrypt("after")?;
-    let decrypted = bob.decrypt(&new_envelope).await?;
+    let new_envelope = alice.encrypt("/test/rotation/msg", "after")?;
+    let decrypted = bob.decrypt("/test/rotation/msg", &new_envelope).await?;
     assert_eq!(decrypted, "after");
 
     println!("OK");
@@ -155,13 +154,13 @@ async fn test_multi_peer() -> Result<()> {
 
     let mut bob = E2ESession::new(mk_config("bob", store_b));
     bob.start().await?;
-    let bob_ann = bob.request_group_key()?.unwrap();
+    let bob_ann = bob.request_group_key().await?.unwrap();
     let keyex_b = alice.handle_peer_pubkey("bob", &bob_ann).await?.unwrap();
     bob.handle_key_exchange(&keyex_b).await?;
 
     let mut carol = E2ESession::new(mk_config("carol", store_c));
     carol.start().await?;
-    let carol_ann = carol.request_group_key()?.unwrap();
+    let carol_ann = carol.request_group_key().await?.unwrap();
     let keyex_c = alice
         .handle_peer_pubkey("carol", &carol_ann)
         .await?
@@ -169,16 +168,22 @@ async fn test_multi_peer() -> Result<()> {
     carol.handle_key_exchange(&keyex_c).await?;
 
     // All three should be able to encrypt/decrypt
-    let envelope = alice.encrypt("group message")?;
-    assert_eq!(bob.decrypt(&envelope).await?, "group message");
-    assert_eq!(carol.decrypt(&envelope).await?, "group message");
+    let envelope = alice.encrypt("/test/multi/msg", "group message")?;
+    assert_eq!(
+        bob.decrypt("/test/multi/msg", &envelope).await?,
+        "group message"
+    );
+    assert_eq!(
+        carol.decrypt("/test/multi/msg", &envelope).await?,
+        "group message"
+    );
 
     println!("OK");
     Ok(())
 }
 
 async fn test_tofu_violation() -> Result<()> {
-    print!("  TOFU violation: key change rejected without callback ... ");
+    print!("  TOFU violation: identity key change rejected without callback ... ");
 
     let store = Arc::new(MemoryKeyStore::new());
 
@@ -195,29 +200,31 @@ async fn test_tofu_violation() -> Result<()> {
     session.start().await?;
     session.enable_encryption().await?;
 
-    // First key from Bob — trusted
-    let bob_kp1 = clasp_crypto::generate_ecdh_key_pair();
-    let ann1 = PublicKeyAnnouncement {
-        public_key: clasp_crypto::public_key_to_jwk(&bob_kp1.public_key)?,
-        timestamp: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64,
-    };
+    // First identity key from Bob: trusted
+    let ann1 = bob_announcement().await?;
     session.handle_peer_pubkey("bob", &ann1).await?;
 
-    // Different key from Bob — should be rejected
-    let bob_kp2 = clasp_crypto::generate_ecdh_key_pair();
-    let ann2 = PublicKeyAnnouncement {
-        public_key: clasp_crypto::public_key_to_jwk(&bob_kp2.public_key)?,
-        timestamp: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64,
-    };
+    // Another identity key for Bob (a new key store): rejected
+    let ann2 = bob_announcement().await?;
     let result = session.handle_peer_pubkey("bob", &ann2).await;
     assert!(result.is_err(), "Should reject TOFU violation");
 
     println!("OK");
     Ok(())
+}
+
+/// An announcement by "bob" from a session with its own (new) key store.
+async fn bob_announcement() -> Result<clasp_crypto::PublicKeyAnnouncement> {
+    let mut bob = E2ESession::new(E2ESessionConfig {
+        identity_id: "bob".into(),
+        base_path: "/test/tofu".into(),
+        store: Arc::new(MemoryKeyStore::new()),
+        on_key_change: None,
+        password_hash: None,
+        rotation_interval: None,
+        on_rotation: None,
+        max_announcement_age: None,
+    });
+    bob.start().await?;
+    Ok(bob.request_group_key().await?.expect("bob announces"))
 }

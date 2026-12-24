@@ -11,7 +11,7 @@ import { ADDR } from '../lib/constants.js'
  * Only the creator can promote/demote admins and delete the room.
  */
 export function useAdmin(roomId) {
-  const { connected, set, emit: claspEmit, subscribe } = useClasp()
+  const { connected, set, get, emit: claspEmit, subscribe } = useClasp()
   const { userId } = useIdentity()
   const { currentRoom, updateRoomData } = useRooms()
   const { isEncrypted, rotateRoomKey, removePeerKey } = useCrypto()
@@ -43,12 +43,36 @@ export function useAdmin(roomId) {
   }
 
   /**
+   * The room meta to build a write on, or null while it has not arrived.
+   * Writing a partial meta would drop creatorId (and the password fields),
+   * and the relay then refuses the creator's later writes.
+   */
+  function loadedMeta() {
+    const meta = roomMeta.value
+    return meta && typeof meta === 'object' ? meta : null
+  }
+
+  /**
+   * Mark the room encrypted in its meta (creator only, one way). Reads the
+   * current meta first so the password fields and creatorId are kept.
+   */
+  async function markEncrypted() {
+    if (!connected.value || !roomId.value || !isRoomCreator.value) return
+    const rid = roomId.value
+    const meta = loadedMeta() || (await get(`${ADDR.ROOM}/${rid}/meta`))
+    if (!meta || typeof meta !== 'object' || meta.encrypted) return
+    set(`${ADDR.ROOM}/${rid}/meta`, { ...meta, encrypted: true })
+  }
+
+  /**
    * Update room name (admin). Also updates registry if public.
    */
   function updateRoomName(newName) {
-    if (!connected.value || !roomId.value || !isAdmin.value || !newName?.trim()) return
+    // Creator only: the relay's meta rule accepts no one else.
+    if (!connected.value || !roomId.value || !isRoomCreator.value || !newName?.trim()) return
     const rid = roomId.value
-    const meta = roomMeta.value || {}
+    const meta = loadedMeta()
+    if (!meta) return
     const updatedMeta = { ...meta, name: newName.trim() }
     set(`${ADDR.ROOM}/${rid}/meta`, updatedMeta)
 
@@ -70,7 +94,8 @@ export function useAdmin(roomId) {
   function togglePublic(makePublic) {
     if (!connected.value || !roomId.value || !isRoomCreator.value) return
     const rid = roomId.value
-    const meta = roomMeta.value || {}
+    const meta = loadedMeta()
+    if (!meta) return
     const updatedMeta = { ...meta, isPublic: makePublic }
     set(`${ADDR.ROOM}/${rid}/meta`, updatedMeta)
 
@@ -84,7 +109,7 @@ export function useAdmin(roomId) {
         creatorId: room.creatorId,
         creatorName: room.creatorName,
         createdAt: room.createdAt,
-        hasPassword: !!updatedMeta.passwordHash,
+        hasPassword: !!updatedMeta.passwordCheck,
       })
     } else {
       // Remove from registry
@@ -96,19 +121,23 @@ export function useAdmin(roomId) {
   }
 
   /**
-   * Update or remove room password (creator-only).
+   * Update or remove room password (creator-only). `password` holds the
+   * meta fields from newRoomPassword(), or is null to remove it.
    */
-  function updatePassword(hash, salt) {
+  function updatePassword(password) {
     if (!connected.value || !roomId.value || !isRoomCreator.value) return
     const rid = roomId.value
-    const meta = roomMeta.value || {}
+    const meta = loadedMeta()
+    if (!meta) return
     const updatedMeta = { ...meta }
-    if (hash && salt) {
-      updatedMeta.passwordHash = hash
-      updatedMeta.passwordSalt = salt
+    // Rooms from before 5.0 published the hash itself
+    delete updatedMeta.passwordHash
+    if (password) {
+      updatedMeta.passwordSalt = password.passwordSalt
+      updatedMeta.passwordCheck = password.passwordCheck
     } else {
-      delete updatedMeta.passwordHash
       delete updatedMeta.passwordSalt
+      delete updatedMeta.passwordCheck
     }
     set(`${ADDR.ROOM}/${rid}/meta`, updatedMeta)
 
@@ -117,7 +146,7 @@ export function useAdmin(roomId) {
       const room = currentRoom.value || {}
       set(`${ADDR.ROOM_REGISTRY}/${rid}`, {
         ...room,
-        hasPassword: !!(hash && salt),
+        hasPassword: !!password,
       })
     }
   }
@@ -176,24 +205,16 @@ export function useAdmin(roomId) {
   }
 
   /**
-   * Kick a user from the room (clear their presence).
+   * Kick a user: record the kick, which their app honors by leaving the
+   * room (kickWatch.js); everyone then sees them leave. Only the creator or
+   * an admin may write it (chat.json). They may join again; a ban keeps
+   * them out.
    */
   function kickUser(targetUserId) {
     if (!connected.value || !roomId.value || !isAdmin.value) return
-    const rid = roomId.value
-
-    // Clear their presence
-    set(`${ADDR.ROOM}/${rid}/presence/${targetUserId}`, null)
-
-    // Emit kick notice
-    claspEmit(`${ADDR.ROOM}/${rid}/messages`, {
-      type: 'text',
-      fromId: userId.value,
-      from: 'System',
-      msgId: `kick-${Date.now()}`,
-      text: `User was kicked from the room.`,
+    set(`${ADDR.ROOM}/${roomId.value}/kicks/${targetUserId}`, {
+      by: userId.value,
       timestamp: Date.now(),
-      avatarColor: '#6b7280',
     })
   }
 
@@ -210,11 +231,12 @@ export function useAdmin(roomId) {
       name: targetName || 'Unknown',
     }
 
+    // Kick first: once the ban is set the relay hides the room, the kick
+    // record included, from them.
+    kickUser(targetUserId)
+
     // Set ban record
     set(`${ADDR.ROOM}/${rid}/bans/${targetUserId}`, banRecord)
-
-    // Also kick them
-    kickUser(targetUserId)
 
     bannedUsers.value.set(targetUserId, { id: targetUserId, ...banRecord })
     bannedUsers.value = new Map(bannedUsers.value)
@@ -279,6 +301,7 @@ export function useAdmin(roomId) {
     subscribeBans,
     isUserBanned,
     updateRoomName,
+    markEncrypted,
     togglePublic,
     updatePassword,
     unbanUser,

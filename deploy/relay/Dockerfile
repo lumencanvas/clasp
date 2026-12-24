@@ -9,7 +9,9 @@
 # Run:
 #   docker run -p 7330:7330 clasp-relay
 
-FROM rust:1.85-slim-bookworm AS builder
+# 1.88: redis 1.8, used by the presence-redis feature in full, needs it.
+# 1.89: rusqlite 0.44 needs it.
+FROM rust:1.89-slim-bookworm AS builder
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y \
@@ -26,7 +28,9 @@ COPY src ./src
 # Strip [patch.crates-io] section (only used for local dev, not Docker builds)
 RUN sed -i '/^\[patch\.crates-io\]/,$d' Cargo.toml
 
-# Build the relay binary with all protocol support
+# Build the relay binary with all protocol support. Not --locked: the
+# committed Cargo.lock resolves the clasp crates through the path patch
+# stripped above. The root Dockerfile builds from the checkout, locked.
 RUN cargo build --release --features full
 
 # Runtime image
@@ -45,8 +49,10 @@ COPY --from=builder /app/target/release/clasp-relay /usr/local/bin/clasp-relay
 # Copy app config files
 COPY config /etc/clasp/
 
-# Create non-root user and data directory
-RUN useradd -r -s /bin/false clasp && \
+# Create non-root user and data directory. The uid and gid are fixed (999):
+# a host directory mounted at /data must be owned by them (clasp-setup
+# and deploy/droplet/setup.sh chown it).
+RUN groupadd -r -g 999 clasp && useradd -r -u 999 -g clasp -s /bin/false clasp && \
     mkdir -p /data && chown clasp:clasp /data
 WORKDIR /data
 USER clasp
@@ -65,4 +71,5 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD curl -sf http://localhost:7360/healthz || exit 1
 
 ENTRYPOINT ["clasp-relay"]
-CMD ["--ws-port", "7330", "--health-port", "7360", "--name", "relay.clasp.chat"]
+# The chat config in /etc/clasp is named, not found: finding it is deprecated.
+CMD ["--ws-port", "7330", "--health-port", "7360", "--name", "relay.clasp.chat", "--app-config", "/etc/clasp/chat.json"]

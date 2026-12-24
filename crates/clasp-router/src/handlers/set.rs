@@ -1,9 +1,9 @@
 //! SET message handler -- applies state changes and broadcasts to subscribers.
 
-use clasp_core::{codec, AckMessage, Action, ErrorMessage, Message, SecurityMode, SignalType};
-use tracing::warn;
+use clasp_core::{AckMessage, ErrorMessage, Message, SignalType};
 
-use super::{broadcast_to_subscriber_list, HandlerContext, MessageResult};
+use super::write_check::{check, Kind};
+use super::{HandlerContext, MessageResult};
 
 pub(crate) async fn handle(
     set: &clasp_core::SetMessage,
@@ -11,122 +11,22 @@ pub(crate) async fn handle(
 ) -> Option<MessageResult> {
     let session = ctx.session.as_ref()?;
 
-    // See pentest PAT-05: Subscription Scope Escape
-    if ctx.security_mode == SecurityMode::Authenticated
-        && !session.has_scope(Action::Write, &set.address)
-    {
-        warn!(
-            "Session {} denied SET to {} - insufficient scope",
-            session.id, set.address
-        );
-        let error = Message::Error(ErrorMessage {
-            code: 301,
-            message: "Insufficient scope for write operation".to_string(),
-            address: Some(set.address.clone()),
-            correlation_id: None,
-        });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
-    }
-
-    // SECURITY: Federation namespace enforcement -- prevents a compromised or
-    // misconfigured peer from writing to addresses outside its declared namespaces.
-    // Without this check, a peer could overwrite arbitrary state on the hub router.
-    // See pentest FED-01: Namespace Escape, FED-10: Cross-Namespace Write
-    #[cfg(feature = "federation")]
-    if session.is_federation_peer() {
-        let namespaces = session.federation_namespaces();
-        if !namespaces.is_empty() {
-            let in_scope = namespaces
-                .iter()
-                .any(|ns| clasp_core::address::glob_match(ns, &set.address));
-            if !in_scope {
-                warn!(
-                    "Federation peer {} denied SET to {} - outside declared namespaces",
-                    session.id, set.address
-                );
-                let error = Message::Error(ErrorMessage {
-                    code: 403,
-                    message: "SET outside declared federation namespace".to_string(),
-                    address: Some(set.address.clone()),
-                    correlation_id: None,
-                });
-                let bytes = codec::encode(&error).ok()?;
-                return Some(MessageResult::Send(bytes));
-            }
-        }
-    }
-
-    if let Some(ref validator) = ctx.write_validator {
-        if let Err(reason) = validator.validate_write(&set.address, &set.value, session, ctx.state)
-        {
-            warn!(
-                "Session {} denied SET to {} by write validator: {}",
-                session.id, set.address, reason
-            );
-            let error = Message::Error(ErrorMessage {
-                code: 403,
-                message: reason,
-                address: Some(set.address.clone()),
-                correlation_id: None,
-            });
-            let bytes = codec::encode(&error).ok()?;
-            return Some(MessageResult::Send(bytes));
-        }
+    if let Err(refusal) = check(ctx, session, &set.address, SignalType::Param, &set.value) {
+        let error = refusal.error(Kind::Set, &set.address, session);
+        return Some(MessageResult::Send(error));
     }
 
     // Apply signal transforms if configured (LensVM WASM transforms)
-    let transformed;
-    let set = if let Some(ref transforms) = ctx.transforms {
-        if let Some(new_value) = transforms.transform(&set.address, &set.value) {
-            transformed = clasp_core::SetMessage {
-                value: new_value,
-                ..set.clone()
-            };
-            &transformed
-        } else {
-            set
-        }
-    } else {
-        set
-    };
+    let transformed = crate::write_path::transformed(ctx.transforms.as_ref(), set);
+    let set: &clasp_core::SetMessage = &transformed;
+    crate::write_path::read_for_condition(set, ctx.state, ctx.bus_interest).await;
 
-    match ctx.state.apply_set(set, &session.id) {
-        Ok(revision) => {
-            let subscribers = ctx
-                .subscriptions
-                .find_subscribers(&set.address, Some(SignalType::Param));
-
-            #[cfg(feature = "metrics")]
-            metrics::histogram!("clasp_broadcast_fanout").record(subscribers.len() as f64);
-
-            let mut updated_set = set.clone();
-            updated_set.revision = Some(revision);
-            let broadcast_msg = Message::Set(updated_set);
-
-            if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                broadcast_to_subscriber_list(&bytes, &subscribers, ctx.sessions, None);
+    match store(set, session, ctx).await {
+        Ok((revision, frame)) => {
+            applied(set, frame, session, ctx).await;
+            if !session.wants_acks() {
+                return None;
             }
-
-            #[cfg(feature = "rules")]
-            if let Some(ref engine) = ctx.rules_engine {
-                let actions = engine.lock().evaluate(
-                    &set.address,
-                    &set.value,
-                    SignalType::Param,
-                    Some(session.id.as_str()),
-                    |addr| ctx.state.get(addr),
-                );
-                if !actions.is_empty() {
-                    crate::router::execute_rule_actions(
-                        actions,
-                        ctx.state,
-                        ctx.sessions,
-                        ctx.subscriptions,
-                    );
-                }
-            }
-
             let ack = Message::Ack(AckMessage {
                 address: Some(set.address.clone()),
                 revision: Some(revision),
@@ -134,20 +34,89 @@ pub(crate) async fn handle(
                 holder: None,
                 correlation_id: None,
             });
-            let ack_bytes = codec::encode(&ack).ok()?;
-            Some(MessageResult::Send(ack_bytes))
+            Some(MessageResult::Send(ack))
         }
-        Err(e) => {
-            #[cfg(feature = "metrics")]
-            metrics::counter!("clasp_errors_total", "code" => "400").increment(1);
-            let error = Message::Error(ErrorMessage {
-                code: 400,
-                message: format!("{:?}", e),
-                address: Some(set.address.clone()),
-                correlation_id: None,
-            });
-            let bytes = codec::encode(&error).ok()?;
-            Some(MessageResult::Send(bytes))
-        }
+        Err(error) => Some(MessageResult::Send(error)),
     }
+}
+
+/// Apply `set` for `session` and deliver it (see
+/// [`crate::write_path::write_param`]); the writer gets its own update
+/// through its subscription, if any. The revision and the encoded SET for
+/// the bus, or the ERROR for the client.
+// The ERROR is sent as is; boxing it would only move the allocation.
+#[allow(clippy::result_large_err)]
+pub(super) async fn store(
+    set: &clasp_core::SetMessage,
+    session: &crate::session::Session,
+    ctx: &HandlerContext<'_>,
+) -> Result<(u64, Option<bytes::Bytes>), Message> {
+    crate::write_path::write_param(
+        set,
+        &session.id,
+        None,
+        Some(ctx.bus_interest),
+        ctx.deliverer,
+    )
+    .await
+    .map_err(|e| refused(&set.address, e))
+}
+
+/// What follows an applied SET, on its own or in a BUNDLE: other pods hear
+/// of it, and rules run (see [`after_param_write`]).
+///
+/// [`after_param_write`]: crate::write_path::after_param_write
+pub(super) async fn applied(
+    set: &clasp_core::SetMessage,
+    frame: Option<bytes::Bytes>,
+    session: &crate::session::Session,
+    ctx: &HandlerContext<'_>,
+) {
+    session.locks.note(set);
+    // A write still in flight when its session was torn down (the idle
+    // sweep, a token recheck or an eviction can end a session at any time)
+    // lands after the teardown released the session's locks. Teardown takes
+    // the session out of the map before it releases, and the lock was noted
+    // above, so either the teardown released it or this sees the session
+    // gone and does.
+    if set.lock && !ctx.sessions.contains_key(&session.id) {
+        session
+            .locks
+            .release(&session.id, ctx.state, ctx.bus_interest);
+    }
+    crate::write_path::after_param_write(
+        set,
+        frame,
+        &session.id,
+        Some(ctx.bus_interest),
+        ctx.deliverer,
+    )
+    .await;
+}
+
+/// The ERROR for a SET to `address` that was not stored.
+pub(super) fn refused(address: &str, refusal: crate::write_path::WriteRefused) -> Message {
+    use crate::write_path::WriteRefused;
+    use clasp_core::error::ErrorCode;
+    use clasp_core::state::UpdateError;
+    let (code, message) = match refusal {
+        // The holder is a session id: do not tell other clients.
+        WriteRefused::Update(UpdateError::LockHeld { .. }) => (
+            ErrorCode::LockHeld as u16,
+            "Parameter is locked by another session".to_string(),
+        ),
+        WriteRefused::Update(other) => (400, other.to_string()),
+        WriteRefused::Unavailable(reason) => (
+            ErrorCode::ServiceUnavailable as u16,
+            format!("Strict parameter not written: {reason}"),
+        ),
+    };
+    #[cfg(feature = "metrics")]
+    metrics::counter!("clasp_errors_total", "code" => code.to_string()).increment(1);
+    Message::Error(ErrorMessage {
+        code,
+        message,
+        address: Some(address.to_string()),
+        correlation_id: None,
+    })
 }

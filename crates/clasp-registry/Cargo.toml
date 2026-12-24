@@ -2,6 +2,7 @@
 name = "clasp-registry"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Entity registry for CLASP - persistent identity for devices, users, and services"
@@ -24,7 +25,7 @@ rmp-serde = { workspace = true }
 tokio = { workspace = true }
 
 # Optional SQLite backend
-rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"], optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }

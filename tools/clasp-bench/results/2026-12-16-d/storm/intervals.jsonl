@@ -1,0 +1,8 @@
+{"t_secs":1.0,"phase":"connecting","open":[2000],"sent":0,"delivered":[0],"latency_us":{"count":0,"mean":0.0,"p50":0,"p90":0,"p99":0,"p999":0,"max":0},"dropped":0,"rejoined":0,"client_cpu_per_sec":0.69}
+{"t_secs":2.0,"phase":"connecting","open":[4000],"sent":0,"delivered":[0],"latency_us":{"count":0,"mean":0.0,"p50":0,"p90":0,"p99":0,"p999":0,"max":0},"dropped":0,"rejoined":0,"client_cpu_per_sec":0.64}
+{"t_secs":3.0,"phase":"connecting","open":[6000],"sent":0,"delivered":[0],"latency_us":{"count":0,"mean":0.0,"p50":0,"p90":0,"p99":0,"p999":0,"max":0},"dropped":0,"rejoined":0,"client_cpu_per_sec":0.65}
+{"t_secs":4.0,"phase":"connecting","open":[8000],"sent":0,"delivered":[0],"latency_us":{"count":0,"mean":0.0,"p50":0,"p90":0,"p99":0,"p999":0,"max":0},"dropped":0,"rejoined":0,"client_cpu_per_sec":0.64}
+{"t_secs":5.0,"phase":"connecting","open":[10000],"sent":0,"delivered":[0],"latency_us":{"count":0,"mean":0.0,"p50":0,"p90":0,"p99":0,"p999":0,"max":0},"dropped":0,"rejoined":0,"client_cpu_per_sec":0.64}
+{"t_secs":6.0,"phase":"storm","open":[10000],"sent":0,"delivered":[0],"latency_us":{"count":0,"mean":0.0,"p50":0,"p90":0,"p99":0,"p999":0,"max":0},"dropped":0,"rejoined":0,"client_cpu_per_sec":0.0}
+{"t_secs":7.0,"phase":"storm","open":[10000],"sent":0,"delivered":[0],"latency_us":{"count":0,"mean":0.0,"p50":0,"p90":0,"p99":0,"p999":0,"max":0},"dropped":0,"rejoined":0,"client_cpu_per_sec":1.68}
+{"t_secs":8.0,"phase":"close","open":[10000],"sent":0,"delivered":[0],"latency_us":{"count":0,"mean":0.0,"p50":0,"p90":0,"p99":0,"p999":0,"max":0},"dropped":0,"rejoined":0,"client_cpu_per_sec":1.9}

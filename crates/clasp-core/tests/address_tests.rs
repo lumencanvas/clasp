@@ -104,11 +104,12 @@ fn test_pattern_match_multiple_single_wildcards() {
 fn test_pattern_match_trailing_multi_wildcard() {
     let pattern = Address::parse("/lumen/**").unwrap();
 
-    let match1 = Address::parse("/lumen").unwrap();
+    // A trailing `**` needs at least one segment, as the router delivers.
+    let parent = Address::parse("/lumen").unwrap();
     let match2 = Address::parse("/lumen/layer").unwrap();
     let match3 = Address::parse("/lumen/layer/0/opacity").unwrap();
 
-    assert!(match1.matches(&pattern));
+    assert!(!parent.matches(&pattern));
     assert!(match2.matches(&pattern));
     assert!(match3.matches(&pattern));
 

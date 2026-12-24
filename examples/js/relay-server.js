@@ -5,23 +5,26 @@
  * from Node.js. No need to manually run the relay binary.
  *
  * Prerequisites:
- *   npm install @clasp-to/relay @clasp-to/core
- *   # Ensure clasp-relay binary is on PATH or set CLASP_RELAY_BIN
+ *   npm install @clasp-to/relay @clasp-to/sdk @clasp-to/core
+ *   # The clasp-relay binary comes with the platform package published with
+ *   # CLASP 5.0, or from source: put it on PATH or set CLASP_RELAY_BIN
  *
  * Usage:
  *   node examples/js/relay-server.js
  */
 
 const { createRelay } = require('@clasp-to/relay')
-const { ClaspBuilder } = require('@clasp-to/core')
+const { EasyClient } = require('@clasp-to/sdk')
+const { Clasp } = require('@clasp-to/core')
 
 async function main() {
   console.log('Starting CLASP relay server...')
 
-  // Start a relay with auth enabled
+  // Start a relay with auth enabled. Every token gets the app config's scopes.
   const relay = await createRelay(r => r
     .port(7330)
     .authPort(7350)
+    .appConfig({ scopes: ['read:/**', 'write:/demo/**'] })
     .name('Example Relay')
     .drainTimeout(5)
     .verbose()
@@ -35,10 +38,10 @@ async function main() {
     console.log(`  [relay] ${line}`)
   })
 
-  // Connect a client to the relay
-  const client = await new ClaspBuilder(relay.url)
-    .name('Example Client')
-    .connect()
+  // The relay wants a token: get a guest one from its auth server, then connect
+  const accounts = new EasyClient(new Clasp(relay.url), relay.url, { authUrl: relay.authUrl })
+  const guest = await accounts.guest({ name: 'Example Client' })
+  const client = await guest.connect()
 
   console.log('Client connected')
 

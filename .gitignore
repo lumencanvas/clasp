@@ -1,7 +1,14 @@
 # Rust
 **/target/
 **/*.rs.bk
+# Lockfiles of the workspace and the relay are committed (release builds
+# use --locked); those of fuzz targets, lenses and test fixtures are not.
 Cargo.lock
+!/Cargo.lock
+!/deploy/relay/Cargo.lock
+# cargo fuzz output: crashes and the corpus a run grows
+/crates/clasp-core/fuzz/artifacts/
+/crates/clasp-core/fuzz/new-corpus/
 
 # WASM build output
 /pkg/
@@ -69,3 +76,7 @@ ENV/
 # Rust specific
 *.pdb
 apps/docs/.vite/
+
+# Maintainer notes and benchmark rig state (droplet records, NATS test
+# password): kept on the maintainer's machine, not in the repository
+.internal/

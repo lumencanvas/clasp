@@ -18,9 +18,10 @@ variable "image_name" {
   default = "clasp-relay"
 }
 
+# Must match RELAY_IMAGE in files/clasp-setup, which the image runs.
 variable "relay_version" {
   type    = string
-  default = "latest"
+  default = "5.0.0"
 }
 
 variable "region" {
@@ -90,6 +91,11 @@ build {
   # Configure firewall
   provisioner "shell" {
     script = "scripts/03-ufw.sh"
+  }
+
+  # Apply host network tuning (listen backlog, socket buffer caps)
+  provisioner "shell" {
+    script = "scripts/04-sysctl.sh"
   }
 
   # DigitalOcean image cleanup (required for marketplace)

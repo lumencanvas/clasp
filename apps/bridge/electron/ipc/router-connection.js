@@ -3,51 +3,33 @@ const {
   runningServers, claspMonitors, bridgeRouterConnections,
   circuitBreakers, getMainWindow,
 } = require('./state');
-const { MSG, encodeClaspFrame, decodeClaspFrame } = require('./clasp-protocol');
+const { MSG, PROTOCOL_VERSION, encodeClaspFrame, decodeClaspFrame } = require('./clasp-protocol');
 const { CircuitBreaker, calculateBackoffDelay } = require('./circuit-breaker');
 const { ErrorType } = require('./error-classifier');
 const { persistLog } = require('./logging');
+const { directionOf } = require('./connection-io');
+const { findRouter } = require('./router-lookup');
+const { createEchoes } = require('./echoes');
+const { subscribeMessage, deliverToBridge, reportRefused } = require('./router-delivery');
 
-function findClaspRouter(routerId = null) {
-  if (routerId) {
-    const server = runningServers.get(routerId);
-    if (server && server.config?.type === 'clasp' && server.status === 'running' && server.port) {
-      return {
-        id: routerId,
-        address: server.config.address || `localhost:${server.port}`,
-        port: server.port,
-        token: server.config.token,
-      };
-    }
-  }
+// Connection attempts under way, per running connection: a retry and its
+// router coming back can both ask for one.
+const attempts = new WeakMap();
 
-  for (const [id, server] of runningServers) {
-    if (server.config?.type === 'clasp' && server.status === 'running' && server.port) {
-      return {
-        id,
-        address: server.config.address || `localhost:${server.port}`,
-        port: server.port,
-        token: server.config.token,
-      };
-    }
+/** Connect a connection to the router it was given. False when it cannot. */
+function connectBridgeToRouter(bridgeId) {
+  const bridge = runningServers.get(bridgeId);
+  if (!bridge) return Promise.resolve(false);
+  if (!attempts.has(bridge)) {
+    attempts.set(bridge, connectBridge(bridgeId, bridge).finally(() => attempts.delete(bridge)));
   }
-  return null;
+  return attempts.get(bridge);
 }
 
-async function connectBridgeToRouter(bridgeId, routerId = null) {
-  const bridge = runningServers.get(bridgeId);
-  const requestedRouterId = routerId || bridge?.config?.routerId;
-  const router = findClaspRouter(requestedRouterId);
-  const mainWindow = getMainWindow();
-
-  if (!router) {
-    if (mainWindow) {
-      mainWindow.webContents.send('bridge-router-status', {
-        bridgeId,
-        connected: false,
-        error: 'No CLASP router available',
-      });
-    }
+async function connectBridge(bridgeId, bridge) {
+  const { router, error } = findRouter(bridge.config?.routerId);
+  if (error) {
+    getMainWindow()?.webContents.send('bridge-router-status', { bridgeId, connected: false, error });
     return false;
   }
 
@@ -58,12 +40,8 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
     } catch (e) { /* ignore */ }
   }
 
-  const wsUrl = router.address.startsWith('ws://')
-    ? router.address
-    : `ws://${router.address}`;
-
   return new Promise((resolve) => {
-    const ws = new WebSocket(wsUrl);
+    const ws = new WebSocket(router.url);
     ws.binaryType = 'nodebuffer';
     let connected = false;
     let welcomed = false;
@@ -72,18 +50,27 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
     const connection = {
       ws,
       routerId: router.id,
-      routerAddress: router.address,
+      routerAddress: router.url,
       token: router.token,
       welcomed: false,
+      echoes: createEchoes(),
+      restored: new Map(), // address -> snapshot value already sent out
     };
 
     ws.on('open', () => {
       connected = true;
+      if (runningServers.get(bridgeId) !== bridge) {
+        // Stopped or edited meanwhile.
+        resolved = true;
+        ws.terminate();
+        resolve(false);
+        return;
+      }
       bridgeRouterConnections.set(bridgeId, connection);
 
       const helloMsg = {
         type: MSG.HELLO,
-        version: 3,
+        version: PROTOCOL_VERSION,
         name: `Bridge ${bridgeId}`,
         features: ['param', 'event', 'stream'],
       };
@@ -105,9 +92,12 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
               bridgeId,
               connected: true,
               routerId: router.id,
-              routerAddress: router.address,
+              routerAddress: router.url,
             });
           }
+          // Values set under the bridge's namespace go out through it.
+          const subscribe = subscribeMessage(bridge.config);
+          if (subscribe) ws.send(encodeClaspFrame(subscribe));
           if (!resolved) { resolved = true; resolve(true); }
           return;
         }
@@ -115,6 +105,11 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
         if (msg.type === MSG.ERROR) {
           const errorCode = msg.code || 0;
           const errorMessage = msg.message || 'Unknown error';
+          if (welcomed) {
+            // One refused message (a scope, a lock), not the connection.
+            reportRefused(bridgeId, connection, msg);
+            return;
+          }
           if (errorCode >= 300 && errorCode < 400) {
             ws.close();
             bridgeRouterConnections.delete(bridgeId);
@@ -133,8 +128,13 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
 
         if (msg.type === MSG.PING) {
           ws.send(encodeClaspFrame({ type: MSG.PONG }));
+          return;
         }
-      } catch (e) { /* decode error */ }
+
+        deliverToBridge(bridgeId, connection, msg);
+      } catch (e) {
+        console.error(`Bad message from the router for bridge ${bridgeId}:`, e);
+      }
     });
 
     ws.on('error', (err) => {
@@ -197,8 +197,8 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
           setTimeout(() => {
             const server = runningServers.get(router.id);
             const br = runningServers.get(bridgeId);
-            if (server && server.status === 'running' && br) {
-              connectBridgeToRouter(bridgeId, br.config?.routerId).then(success => {
+            if (server && server.status === 'running' && br && !bridgeRouterConnections.has(bridgeId)) {
+              connectBridgeToRouter(bridgeId).then(success => {
                 if (success) {
                   circuitBreaker.recordSuccess();
                   persistLog('info', 'Reconnection successful', { bridgeId });
@@ -248,24 +248,45 @@ async function connectBridgeToRouter(bridgeId, routerId = null) {
   });
 }
 
-function forwardSignalToRouter(bridgeId, address, value) {
+/** Connect the connections that use `routerId` and have lost it or wait for it. */
+function connectWaitingBridges(routerId) {
+  for (const [bridgeId, server] of runningServers) {
+    if (server.config?.type === 'clasp' || server.config?.routerId !== routerId) continue;
+    if (bridgeRouterConnections.has(bridgeId)) continue;
+    connectBridgeToRouter(bridgeId).catch((err) => {
+      console.error(`Failed to connect bridge ${bridgeId} to its router:`, err);
+    });
+  }
+}
+
+/** Close every connection to a router that stopped or was removed. */
+function dropBridgesOf(routerId, error) {
+  for (const [bridgeId, conn] of bridgeRouterConnections) {
+    if (conn.routerId !== routerId) continue;
+    bridgeRouterConnections.delete(bridgeId);
+    try { conn.ws.close(); } catch (e) { /* ignore */ }
+    getMainWindow()?.webContents.send('bridge-router-status', { bridgeId, connected: false, error });
+  }
+}
+
+/**
+ * Send what a bridge received to the router: a SET, or a PUBLISH for an
+ * event or stream (`signalType`), which the router does not keep.
+ */
+function forwardSignalToRouter(bridgeId, address, value, signalType = null) {
   const connection = bridgeRouterConnections.get(bridgeId);
   if (!connection || !connection.welcomed) return false;
   if (connection.ws.readyState !== 1) return false;
 
-  try {
-    const frame = encodeClaspFrame({
-      type: MSG.SET,
-      address,
-      value,
-    });
-    connection.ws.send(frame);
+  const server = runningServers.get(bridgeId);
+  if (server && !directionOf(server.config).input) return false;
 
-    const server = runningServers.get(bridgeId);
-    if (server && server.stats) {
-      server.stats.messagesOut++;
-      server.stats.lastActivity = Date.now();
-    }
+  try {
+    // The router sends a SET back to its writer, but not a PUBLISH.
+    if (!signalType) connection.echoes.sent(address, value);
+    connection.ws.send(encodeClaspFrame(signalType
+      ? { type: MSG.PUBLISH, address, signal: signalType, value }
+      : { type: MSG.SET, address, value }));
     return true;
   } catch (e) {
     console.error(`Failed to forward signal to router for bridge ${bridgeId}:`, e);
@@ -290,7 +311,7 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
 
       const helloMsg = {
         type: MSG.HELLO,
-        version: 3,
+        version: PROTOCOL_VERSION,
         name: 'CLASP Bridge Monitor',
         features: ['param', 'event', 'stream'],
       };
@@ -305,6 +326,7 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
 
         if (msg.type === MSG.WELCOME) {
           welcomed = true;
+          ws.welcomed = true; // route-output.js sends through it
           ws.send(encodeClaspFrame({
             type: MSG.SUBSCRIBE,
             id: 1,
@@ -318,7 +340,9 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
         if (msg.type === MSG.ERROR) {
           const errorCode = msg.code || 0;
           const errorMessage = msg.message || 'Unknown error';
-          if (errorCode >= 300 && errorCode < 400) {
+          // After WELCOME it is one refused message: a scoped token may not
+          // read /**, and connections can still use the router.
+          if (!welcomed && errorCode >= 300 && errorCode < 400) {
             ws.close();
             claspMonitors.delete(serverId);
             const mainWindow = getMainWindow();
@@ -327,7 +351,7 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
               status: 'error',
               error: `Authentication failed: ${errorMessage}`,
             });
-            reject(new Error(`Authentication failed: ${errorMessage}`));
+            reject(Object.assign(new Error(`Authentication failed: ${errorMessage}`), { refused: true }));
             return;
           }
           console.error(`CLASP error from server ${serverId}: ${errorCode} - ${errorMessage}`);
@@ -389,13 +413,12 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
     });
 
     ws.on('close', () => {
-      claspMonitors.delete(serverId);
+      if (claspMonitors.get(serverId) === ws) claspMonitors.delete(serverId);
+      if (!welcomed) reject(new Error('The router closed the connection'));
     });
 
-    ws.on('unexpected-response', () => { /* not a WS server */ });
-
     setTimeout(() => {
-      if (!connected) {
+      if (!welcomed) {
         ws.terminate();
         reject(new Error('Connection timeout'));
       }
@@ -404,8 +427,9 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
 }
 
 module.exports = {
-  findClaspRouter,
   connectBridgeToRouter,
+  connectWaitingBridges,
+  dropBridgesOf,
   forwardSignalToRouter,
   createClaspMonitor,
 };

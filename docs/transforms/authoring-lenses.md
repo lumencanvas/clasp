@@ -6,7 +6,7 @@ order: 2
 
 # Authoring Lenses
 
-This guide walks through creating a custom WASM transform module from scratch in Rust. The resulting `.wasm` file can be loaded into any CLASP bridge.
+This guide walks through creating a custom WASM transform module from scratch in Rust. The resulting `.wasm` file runs in the `clasp-lens` host and in `clasp-relay --lenses` (the Bridge app stores a WASM transform with a route but does not run it yet). A lens sees one value at a time: every call runs in a new instance, so nothing you store in a `static` or `thread_local` is there for the next value (parameters are set again before each call).
 
 ## Prerequisites
 
@@ -281,15 +281,25 @@ fn test_my_lens() {
 }
 ```
 
-## Signal Value Format
+The `clasp` CLI runs the same host from a shell:
 
-CLASP signal values are JSON objects with a `value` field. Your lens should expect and return this format:
-
-```json
-{"value": 0.5}
+```bash
+clasp lens validate my_lens.wasm
+clasp lens test my_lens.wasm --input '{"value": 0.5}' --params '{"scale_factor": 3.0}'
 ```
 
-The `value` field is typically `f64`, but can be any JSON type depending on the signal. Your lens should handle unexpected types gracefully (return the input unchanged or return an end-of-stream marker).
+## Signal Value Format
+
+The host passes JSON, and its shape depends on the host:
+
+| Host | Input and result |
+|------|------------------|
+| `clasp-relay --lenses` | The value itself, for example `0.5` |
+| Your own code with `LensHost` | Whatever you pass |
+
+The examples on this page use an object, `{"value": 0.5}`. For the relay, read and return the bare value instead: deserialize an `f64` (or a `serde_json::Value`) where the examples use `SignalValue`.
+
+A value can be any JSON type. Return an end-of-stream marker for one the lens cannot handle: the relay then stores the value as sent.
 
 ## Size Optimization
 
@@ -301,4 +311,4 @@ To minimize WASM binary size:
    ```bash
    wasm-opt -Oz -o optimized.wasm my_lens.wasm
    ```
-4. Typical lens sizes: 30-100KB uncompressed, 10-30KB gzipped
+4. For scale: the test lens in `crates/clasp-lens/tests/fixtures/scale_lens.wasm`, built this way without `wasm-opt`, is 84 KB, 42 KB gzipped

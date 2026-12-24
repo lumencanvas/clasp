@@ -3,16 +3,20 @@
 [![crates.io](https://img.shields.io/crates/v/clasp-crypto.svg)](https://crates.io/crates/clasp-crypto)
 [![docs.rs](https://docs.rs/clasp-crypto/badge.svg)](https://docs.rs/clasp-crypto)
 
-E2E encryption add-on for the [CLASP](https://clasp.to) protocol. Provides client-side encryption that is transparent to the router -- the router never holds keys or decrypts data.
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
+E2E encryption add-on for the [CLASP](https://clasp.to) protocol. Provides client-side encryption that is transparent to the router: the router never holds keys or decrypts data.
 
 ## Features
 
 - **AES-256-GCM** symmetric encryption for signal values
 - **ECDH P-256** key agreement for secure key exchange
 - **HKDF-SHA256** key derivation
-- **ECDSA P-256** digital signatures
-- **TOFU** (Trust On First Use) peer key verification
-- **Automatic key rotation** with configurable interval (minimum 60s)
+- **ECDSA P-256** identity keys: announcements and key exchange messages are signed and addressed (wire v2)
+- **TOFU** (Trust On First Use) pinning of peer identity keys; a group key is replaced only by a newer one from a pinned peer
+- **Envelopes bound to address and sender** (AES-GCM additional data)
+- **Password-gated rooms** with an HMAC proof per message (the password is never published)
+- **Key rotation** on a configurable interval (minimum 60s), driven by `maybe_rotate()`, or by `CryptoClient` as it sends and on `tick_rotations()`
 - **Replay protection** via nonce tracking
 - **Timestamp validation** for stale announcement rejection
 - **FileSystemKeyStore** for persistent key storage (behind `fs-store` feature)
@@ -40,10 +44,10 @@ session.start().await?;
 session.enable_encryption().await?;
 
 // Encrypt
-let envelope = session.encrypt(r#"{"fader": 0.75}"#)?;
+let envelope = session.encrypt("/myapp/signals/fader", r#"{"fader": 0.75}"#)?;
 
 // Decrypt
-let plaintext = session.decrypt(&envelope).await?;
+let plaintext = session.decrypt("/myapp/signals/fader", &envelope).await?;
 ```
 
 ## Feature Flags
@@ -55,7 +59,7 @@ let plaintext = session.decrypt(&envelope).await?;
 
 ## Documentation
 
-See the [E2E Encryption Guide](https://clasp.to/docs/auth/e2e-encryption) for the full protocol description, key exchange flow, and security properties.
+See the [E2E Encryption Guide](https://github.com/lumencanvas/clasp/blob/main/docs/auth/e2e-encryption.md) for the full protocol description, key exchange flow, and security properties.
 
 ## License
 

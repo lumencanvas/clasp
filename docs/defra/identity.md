@@ -10,11 +10,11 @@ The `clasp-identity` crate produces three interoperable identity formats from a 
 
 | Format | Example | Used By |
 |--------|---------|---------|
-| CLASP EntityId | `clasp:3vQB7B6mGG...` | clasp-registry, clasp-caps (auth tokens) |
-| W3C DID | `did:key:z6MkhaXg...` | DefraDB ACP (access control policies) |
-| libp2p PeerID | `12D3KooWPvQ8cn...` | DefraDB P2P networking |
+| CLASP EntityId | `clasp:3vQB7B6mGG...` | clasp-registry (entity ids) |
+| W3C DID | `did:key:z6MkhaXg...` | DID tooling (DefraDB ACP takes a secp256k1 identity instead: `DefraIdentity`, feature `secp256k1`) |
+| libp2p PeerID | `12D3KooWPvQ8cn...` | The peer id format of libp2p, which DefraDB uses for P2P |
 
-One key, three systems.
+One key, three formats.
 
 ## Usage
 
@@ -57,4 +57,4 @@ let id2 = Identity::from_bytes(&key_bytes)?;
 
 ## No libp2p Dependency
 
-PeerID encoding is implemented manually to avoid pulling in the full libp2p dependency tree. Key dependencies: `ed25519-dalek`, `bs58`, `sha2`, `unsigned-varint`, `zeroize`, `serde`, `thiserror`.
+PeerID encoding is implemented manually to avoid pulling in the full libp2p dependency tree. Key dependencies: `ed25519-dalek`, `rand`, `bs58`, `sha2`, `zeroize`, `serde`, `thiserror`, and `k256` with the `secp256k1` feature.

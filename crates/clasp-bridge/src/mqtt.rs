@@ -77,6 +77,16 @@ pub struct MqttBridge {
     mqtt_config: MqttBridgeConfig,
     client: Option<AsyncClient>,
     running: Arc<Mutex<bool>>,
+    tls: Option<MqttTls>,
+}
+
+/// Which certificates a TLS broker connection trusts.
+#[derive(Debug, Clone)]
+enum MqttTls {
+    /// The platform's root certificates.
+    Platform,
+    /// Only the CA certificates in this PEM.
+    Ca(Vec<u8>),
 }
 
 impl MqttBridge {
@@ -94,7 +104,22 @@ impl MqttBridge {
             mqtt_config,
             client: None,
             running: Arc::new(Mutex::new(false)),
+            tls: None,
         }
+    }
+
+    /// Connect to the broker over TLS, trusting the platform's root
+    /// certificates. Brokers on TLS usually listen on port 8883.
+    pub fn with_tls(mut self) -> Self {
+        self.tls = Some(MqttTls::Platform);
+        self
+    }
+
+    /// Connect to the broker over TLS, trusting only the CA certificates in
+    /// `pem` (for a broker with a private or self-signed certificate).
+    pub fn with_tls_ca(mut self, pem: Vec<u8>) -> Self {
+        self.tls = Some(MqttTls::Ca(pem));
+        self
     }
 
     /// Convert MQTT topic to CLASP address
@@ -189,6 +214,60 @@ impl MqttBridge {
     }
 }
 
+/// The connection options for `config`. A username without a password
+/// logs in with the username only (brokers that authenticate by client
+/// name, or by username with an empty password).
+fn mqtt_options(config: &MqttBridgeConfig) -> MqttOptions {
+    let mut options = MqttOptions::new(&config.client_id, &config.broker_host, config.broker_port);
+    options.set_keep_alive(Duration::from_secs(config.keep_alive_secs as u64));
+    if let Some(user) = &config.username {
+        options.set_credentials(user, config.password.as_deref().unwrap_or(""));
+    }
+    options
+}
+
+/// The TLS transport for `tls`. Fails, instead of connecting with no trusted
+/// roots, if the platform has no root certificates to offer.
+fn tls_transport(tls: &MqttTls) -> Result<rumqttc::Transport> {
+    use rumqttc::tokio_rustls::rustls::{self, ClientConfig, RootCertStore};
+    // rumqttc builds its CA config with the process-default provider.
+    // Binaries that also carry the HTTP client link ring next to aws-lc-rs,
+    // and with two linked and none chosen, rustls panics. Choose aws-lc-rs
+    // (rumqttc's own) unless the process already chose one.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    match tls {
+        MqttTls::Ca(pem) => Ok(rumqttc::Transport::tls(pem.clone(), None, None)),
+        MqttTls::Platform => {
+            let certs = rustls_native_certs::load_native_certs().map_err(|e| {
+                BridgeError::Other(format!(
+                    "MQTT over TLS: could not load the system root certificates: {}",
+                    e
+                ))
+            })?;
+            let mut roots = RootCertStore::empty();
+            let (_added, _ignored) = roots.add_parsable_certificates(certs);
+            if roots.is_empty() {
+                return Err(BridgeError::Other(
+                    "MQTT over TLS: the system has no root certificates; install them \
+                     (ca-certificates) or give the broker's CA with the tls_ca option"
+                        .to_string(),
+                ));
+            }
+            let provider = rustls::crypto::CryptoProvider::get_default()
+                .cloned()
+                .unwrap_or_else(|| {
+                    std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+                });
+            let config = ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(|e| BridgeError::Other(format!("MQTT over TLS: {}", e)))?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            Ok(rumqttc::Transport::tls_with_config(config.into()))
+        }
+    }
+}
+
 #[async_trait]
 impl Bridge for MqttBridge {
     fn config(&self) -> &BridgeConfig {
@@ -200,16 +279,9 @@ impl Bridge for MqttBridge {
             return Err(BridgeError::Other("Bridge already running".to_string()));
         }
 
-        // Create MQTT options
-        let mut mqttoptions = MqttOptions::new(
-            &self.mqtt_config.client_id,
-            &self.mqtt_config.broker_host,
-            self.mqtt_config.broker_port,
-        );
-        mqttoptions.set_keep_alive(Duration::from_secs(self.mqtt_config.keep_alive_secs as u64));
-
-        if let (Some(user), Some(pass)) = (&self.mqtt_config.username, &self.mqtt_config.password) {
-            mqttoptions.set_credentials(user, pass);
+        let mut mqttoptions = mqtt_options(&self.mqtt_config);
+        if let Some(tls) = &self.tls {
+            mqttoptions.set_transport(tls_transport(tls)?);
         }
 
         // Create client
@@ -345,6 +417,25 @@ impl Bridge for MqttBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_username_without_a_password_still_logs_in() {
+        let config = |username: Option<&str>, password: Option<&str>| MqttBridgeConfig {
+            username: username.map(String::from),
+            password: password.map(String::from),
+            ..Default::default()
+        };
+        let credentials = |c| mqtt_options(&c).credentials();
+        assert_eq!(
+            credentials(config(Some("u"), None)),
+            Some(rumqttc::Login::new("u", ""))
+        );
+        assert_eq!(
+            credentials(config(Some("u"), Some("p"))),
+            Some(rumqttc::Login::new("u", "p"))
+        );
+        assert_eq!(credentials(config(None, Some("p"))), None);
+    }
 
     #[test]
     fn test_config_default() {

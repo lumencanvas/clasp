@@ -17,16 +17,27 @@ Example:
     ...         print(f'{address} = {value}')
     ...
     ...     await sf.set('/lumen/layer/0/opacity', 0.75)
-    ...     sf.run()
+    ...     await asyncio.Event().wait()  # keep running
     >>>
     >>> asyncio.run(main())
 """
 
-__version__ = "3.0.1"
+__version__ = "4.3.0"
 __author__ = "LumenCanvas"
 
-from .client import Clasp, ClaspBuilder
+from .client import (
+    Clasp,
+    ClaspBuilder,
+    ClaspError,
+    NotFoundError,
+    ResumableSubscription,
+    RouterError,
+    TokenRefusedError,
+    RESUME_FROM_PRESENT,
+)
+from .timeline import timeline_from, timeline_value
 from .types import (
+    ServerInfo,
     Value,
     SignalType,
     QoS,
@@ -39,6 +50,15 @@ from .types import (
 __all__ = [
     "Clasp",
     "ClaspBuilder",
+    "ClaspError",
+    "NotFoundError",
+    "RouterError",
+    "TokenRefusedError",
+    "ResumableSubscription",
+    "RESUME_FROM_PRESENT",
+    "timeline_from",
+    "timeline_value",
+    "ServerInfo",
     "Value",
     "SignalType",
     "QoS",

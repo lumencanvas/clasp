@@ -6,7 +6,7 @@ order: 2
 
 # Rules Engine
 
-The rules engine lets you define server-side automation: when a value changes or crosses a threshold, automatically set other values, emit events, or transform data. Rules run on the relay, so they execute even when no client is connected and respond faster than a round-trip to an external service.
+The rules engine lets you define server-side automation: when a value changes or crosses a threshold, automatically set other values, emit events, or transform data. Rules run on the relay, for writes from CLASP, MQTT and OSC clients alike, and respond faster than a round-trip to an external service.
 
 ## Enable
 
@@ -46,7 +46,7 @@ A rules file contains a JSON object with a `rules` array. Each rule has the foll
 | `trigger` | Yes | What causes the rule to evaluate |
 | `conditions` | No | Additional state checks that must pass |
 | `actions` | Yes | What happens when the rule fires |
-| `cooldown` | No | Minimum seconds between firings (default `0`) |
+| `cooldown` | No | Minimum seconds between firings (default: none) |
 
 ## Triggers
 
@@ -54,7 +54,7 @@ Each rule has exactly one trigger. The trigger determines when the rule is evalu
 
 ### on_change
 
-Fires when any param matching the pattern is set to a new value.
+Fires when any param matching the pattern is set.
 
 ```json
 {
@@ -67,7 +67,7 @@ Wildcards `*` (single segment) and `**` (multi-segment) are supported. This trig
 
 ### on_threshold
 
-Fires when a specific param's value crosses a numeric threshold. The rule fires once on the crossing, not on every update above the threshold.
+Fires when a specific param is set to a number past the threshold. It fires on every such write, not once on the crossing: a sensor that keeps reporting values above 30 fires the rule each time, so pair it with a `cooldown`.
 
 ```json
 {
@@ -77,7 +77,7 @@ Fires when a specific param's value crosses a numeric threshold. The rule fires 
 }
 ```
 
-Use `above` to fire when the value rises past the threshold, or `below` to fire when it drops:
+Use `above` to fire for values greater than the threshold, or `below` for values less than it:
 
 ```json
 {
@@ -111,7 +111,9 @@ Fires periodically on a timer.
 }
 ```
 
-Useful for periodic state checks, heartbeat signals, or cleanup tasks.
+It fires once when the relay starts and then every `seconds` (at least 1). Useful for periodic state checks, heartbeat signals, or cleanup tasks.
+
+In a [cluster](../deployment/cluster.md#what-crosses-pods), every relay runs its own timer and applies the actions locally, so they do not reach other relays.
 
 ## Conditions
 
@@ -137,7 +139,7 @@ Each condition reads the current state at `address` and compares it to `value` u
 | `lt` | Less than |
 | `lte` | Less than or equal |
 
-Conditions are evaluated at the moment the trigger fires. If the state at the condition's address does not exist, the condition fails (unless the check is `eq` against `null`).
+Conditions are evaluated at the moment the trigger fires. If no value is stored at the condition's address, the condition fails. Both sides must have the same type: an integer `1` does not equal a float `1.0`, and `gt`, `gte`, `lt` and `lte` are false for anything but two numbers.
 
 ## Actions
 
@@ -157,7 +159,7 @@ Sets a param to a fixed value.
 
 ### publish
 
-Emits an event. The event is delivered to all subscribers but is not stored.
+Emits an event. The event is delivered to the matching subscribers and is not stored: it does not go into the event log even on a `--replay-pattern` address. In a [cluster](../deployment/cluster.md#what-crosses-pods), the events and SETs of a rule that a write triggered reach every relay; those of an `on_interval` rule stay on the relay whose timer fired.
 
 ```json
 {
@@ -169,7 +171,7 @@ Emits an event. The event is delivered to all subscribers but is not stored.
 
 ### set_from_trigger
 
-Copies the trigger's value to another address, optionally applying a transform. This is the most powerful action type -- it lets you derive values from incoming data.
+Copies the trigger's value to another address, optionally applying a transform, so you can derive values from incoming data. For an `on_event` trigger the value is the event's value; an `on_interval` trigger has none, so the target is set to null.
 
 ```json
 {
@@ -189,7 +191,7 @@ When no transform is specified, the trigger value is copied as-is (identity tran
 
 ### delay
 
-Pauses execution for the specified duration before continuing to the next action. Does not affect the trigger value.
+Parsed, but not carried out: the relay runs every action of a rule at once, so a delay pauses nothing.
 
 ```json
 {
@@ -198,7 +200,7 @@ Pauses execution for the specified duration before continuing to the next action
 }
 ```
 
-Use delays to sequence actions with timing gaps, for example turning on a warning light before sounding an alarm.
+To space actions in time, for example a warning light before an alarm, send the second write from a client.
 
 ## Transforms
 
@@ -234,31 +236,31 @@ Values below `min` become `min`; values above `max` become `max`.
 
 ### threshold
 
-Outputs one of two values depending on whether the input is above or below a threshold.
+Outputs `true` if the input is greater than `value` and `false` otherwise.
 
 ```json
-{"type": "threshold", "value": 50.0, "above": 1.0, "below": 0.0}
+{"type": "threshold", "value": 50.0}
 ```
 
-If input >= `value`, output is `above`. Otherwise, output is `below`.
+Other outputs are not supported: a file that sets `above` to anything but `true` or `below` to anything but `false` is refused when it loads.
 
 ### invert
 
-Subtracts the value from 1.0. Useful for inverting normalized (0-1) ranges.
+Subtracts the value from 1.0. Useful for inverting normalized (0-1) ranges. Give `min` and `max` to invert another range.
 
 ```json
 {"type": "invert"}
 ```
 
-Formula: `output = 1.0 - input`
+Formula: `output = max - (input - min)`, with `min` 0 and `max` 1 unless given.
 
 ## Loop Prevention
 
-Rule-generated actions are tagged with `origin: "rule:{ruleId}"`. When the rules engine evaluates triggers caused by rule actions, it skips any rule whose ID matches the origin tag. This prevents infinite loops where a rule's output triggers itself.
+Rule-generated actions are tagged with the origin `rule:{ruleId}` (`interval:{ruleId}` for an `on_interval` rule). A write or event made by a rule triggers no rules at all, its own or any other, so a rule cannot loop.
 
-For example, if rule `temp-alert` sets `/hvac/fan` to `true`, and another rule triggers on changes to `/hvac/**`, the second rule fires normally. But if `temp-alert` itself also triggers on `/hvac/**`, it will not re-fire from its own output.
+For example, if rule `temp-alert` sets `/hvac/fan` to `true`, a rule that triggers on changes to `/hvac/**` does not fire for that write. It fires when a client writes under `/hvac/`.
 
-Cross-rule chains (A triggers B triggers C) are allowed and execute in order. Only self-loops are prevented.
+Rules do not chain: rule A's output never triggers rule B. Give B the trigger of A instead.
 
 ## Complete Example
 
@@ -330,6 +332,6 @@ A rules file that monitors temperature, activates a fan, converts to Fahrenheit 
 
 ## Next Steps
 
-- [App Config](./app-config.md) -- declarative scopes and write rules
-- [Persistence](./persistence.md) -- state snapshots and journal
-- [Federation](./federation.md) -- multi-site state sync
+- [App Config](./app-config.md): declarative scopes and write rules
+- [Persistence](./persistence.md): state snapshots and journal
+- [Federation](./federation.md): multi-site state sync

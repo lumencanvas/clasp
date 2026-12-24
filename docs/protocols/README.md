@@ -6,7 +6,7 @@ order: 1
 
 # Protocol Bridges
 
-CLASP bridges 8 external protocols bidirectionally. Devices speaking OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, or WebSocket can participate in the same signal routing graph without modification. A lighting desk sending Art-Net, a synthesizer sending MIDI, and a web dashboard using WebSocket all share the same address space and see each other's state.
+CLASP bridges external protocols to its signals. Devices speaking OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, WebSocket or Socket.IO can participate in the same signal routing graph without modification. A lighting desk sending Art-Net, a synthesizer sending MIDI, and a web dashboard using WebSocket all share the same address space and see each other's state.
 
 ## How Bridging Works
 
@@ -16,7 +16,17 @@ A bridge sits between an external protocol and a CLASP router. It performs two t
 
 **Outbound**: the bridge subscribes to CLASP signals matching its namespace. When a signal arrives from the router, it translates it back into the external protocol's format and sends it to the external device.
 
-This bidirectional translation means any CLASP client can control an OSC synthesizer, any MQTT sensor can feed data to a web dashboard, and any Art-Net lighting fixture can be driven from a Python script -- all without those devices knowing CLASP exists.
+This bidirectional translation means any CLASP client can control an OSC synthesizer, any MQTT sensor can feed data to a web dashboard, and any Art-Net lighting fixture can be driven from a Python script, all without those devices knowing CLASP exists.
+
+## Bridges Do Not Talk to Each Other
+
+Each bridge only talks to the router. An OSC bridge puts what it receives under `/osc`, and an Art-Net bridge sends out what is set under `/artnet`, so running both does not make a fader move a light. Something has to copy the value from one address to the other, usually scaling it on the way:
+
+- **A rule in the relay**: needs no extra program. The relay must be built with the `rules` feature; its Docker image is, a plain `cargo build` is not.
+- **A signal route in the Bridge app**: works while the app is open.
+- **Your own client**: subscribes to one address and sets the other.
+
+[TouchOSC to lights](touchosc-to-lights.md) shows the first two.
 
 ## Two Modes
 
@@ -24,14 +34,18 @@ Bridges run in one of two modes depending on your deployment needs.
 
 ### Standalone Bridge
 
-A standalone bridge is a separate process that connects to a CLASP router as a client. Use the `clasp <protocol>` CLI commands:
+A standalone bridge is a separate process that connects to a CLASP router as a client. Run one with `clasp bridge`, or add a connection in the Bridge app:
 
 ```bash
-clasp osc --listen 8000 --target ws://localhost:7330
-clasp midi --target ws://localhost:7330
-clasp mqtt --broker mqtt://localhost:1883 --target ws://localhost:7330
-clasp http --port 8080 --target ws://localhost:7330
+clasp bridge -b osc -a 0.0.0.0:8000 -r ws://localhost:7330
+clasp bridge -b midi -a "IAC Driver Bus 1" -r ws://localhost:7330
+clasp bridge -b mqtt -a localhost:1883 -r ws://localhost:7330
+clasp bridge -b http -a 127.0.0.1:8080 -r ws://localhost:7330
 ```
+
+For a first setup, follow [TouchOSC to lights](touchosc-to-lights.md) step by step.
+
+See the [CLI reference](../reference/clasp-cli.md#clasp-bridge) for each protocol's address and options. (`clasp osc`, `clasp mqtt`, `clasp http` and `clasp websocket` only print what they receive; they do not connect to a router.)
 
 Standalone bridges can run on different machines from the router, making them suitable for distributed setups where protocol devices are on separate networks.
 
@@ -44,24 +58,39 @@ clasp-relay --mqtt-port 1883 --mqtt-namespace /mqtt
 clasp-relay --osc-port 8000 --osc-namespace /osc
 ```
 
+These need a relay built with the `mqtt-server` and `osc-server` features. The relay's Docker image is built with them (`--features full`); a plain `cargo build` of the relay is not, and then ignores `--mqtt-port` and `--osc-port`.
+
 Embedded mode provides lower latency (no network hop between bridge and router) and simpler deployment (one process instead of two). Use this when the relay and the protocol devices are on the same machine or network.
+
+### The Bridge App
+
+Some things work differently in the app than with `clasp bridge`:
+
+- A connection uses the router chosen in its form, one the app runs or a remote one added with **+ REMOTE**. If that router is unavailable, the connection says so and waits; it never uses another.
+- Signal routes run only while the app is open.
+- Bundles go to and from the router as separate values, so they are not applied all or none.
+- A whole number from a client, such as `1.0` sent to sACN, is read as level 1, not as full: send `255` for full. Signal routes already send levels.
+- After a reconnect, a connection that both receives and sends may send out the values it received before.
+- Changes to a running local router take effect when the app restarts.
+- **Export** (CLI) prints the `clasp bridge` command for each connection. Tokens and passwords in it are placeholders to fill in.
+- Direct links, a 4.x feature that never forwarded anything, are gone. Saved ones, and those in old config files, become connections and signal routes; a route that needs a channel or controller number starts turned off.
 
 ## Address Mapping
 
-External protocol addresses appear under a configurable namespace prefix in the CLASP address space. This prevents collisions between protocols and makes the origin of each signal clear.
+External protocol addresses appear under a namespace prefix in the CLASP address space. This prevents collisions between protocols and makes the origin of each signal clear.
 
 | Protocol | External Address | CLASP Address |
 |---|---|---|
 | OSC | `/synth/volume` | `/osc/synth/volume` |
 | MQTT | `sensors/temp` | `/mqtt/sensors/temp` |
-| MIDI | Channel 1, CC 74 | `/midi/ch/1/cc/74` |
+| MIDI | Channel 0 (the first), CC 74 | `/midi/default/ch/0/cc/74` |
 | Art-Net | Universe 1, Channel 1 | `/artnet/1/1` |
-| DMX | Channel 100 | `/dmx/100` |
+| DMX | Universe 0, Channel 100 | `/dmx/0/100` |
 | sACN | Universe 2, Channel 50 | `/sacn/2/50` |
-| HTTP | PUT `/v1/state/lights/on` | `/lights/on` |
-| WebSocket | `{"address": "/app/status"}` | `/app/status` |
+| HTTP | PUT `/api/lights/on` | `/http/lights/on` |
+| WebSocket | `{"address": "/app/status", "value": 1}` | `/app/status`, the address as given |
 
-The namespace prefix is configurable per bridge instance. You can run multiple bridges of the same protocol with different namespaces (e.g., `/osc/stage` and `/osc/foh`).
+These are the default namespaces. Every bridge can use another: `-o namespace=/stage` with `clasp bridge`, the Namespace field in the Bridge app (Socket.IO has none there), or the bridge's config from Rust. Give two bridges of one protocol different namespaces (for example `/stage` and `/foh`), so that each sends only its own addresses. The relay's embedded MQTT and OSC adapters take `--mqtt-namespace` and `--osc-namespace`.
 
 ## Signal Type Mapping
 
@@ -69,31 +98,36 @@ Each protocol's native message types map to CLASP signal types:
 
 | Protocol | Message Type | CLASP Signal Type |
 |---|---|---|
-| OSC | message | Param |
-| MIDI | CC | Param |
-| MIDI | Note On / Note Off | Event |
-| MQTT | retained message | Param |
-| MQTT | non-retained message | Event |
-| Art-Net | DMX frame | Stream |
-| DMX | channel value | Param |
-| sACN | DMX frame | Stream |
-| HTTP | GET | Get |
-| HTTP | PUT | Set |
+| OSC | message | Param (a SET) |
+| OSC | bundle | a bundle of SETs, applied all or none |
+| MIDI | CC, Pitch Bend | Param (a SET) |
+| MIDI | Note On / Off, Program Change, clock, transport | Event |
+| MQTT | every message, retained or not | Param (a SET) |
+| Art-Net | DMX frame | a SET for each channel that changed |
+| sACN | DMX frame | a SET for each channel that changed |
+| DMX | none (output only) | SETs set channels |
+| HTTP | PUT | Param (a SET) |
+| HTTP | POST | Event |
+| HTTP | GET | none: answered from the values the bridge holds |
+| WebSocket | JSON message | Param (a SET) |
+
+For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and Art-Net, whether an integer or a float. sACN keeps its own rule: an integer is a level, and a float is a fraction of full (0.5 is 127, 1.0 is 255). See each page.
 
 ## Available Bridges
 
 | Bridge | Transport | Page |
 |---|---|---|
-| OSC | UDP / TCP | [OSC Bridge](osc.md) |
+| OSC | UDP | [OSC Bridge](osc.md) |
 | MIDI | USB / virtual | [MIDI Bridge](midi.md) |
-| MQTT | TCP | [MQTT Bridge](mqtt.md) |
+| MQTT | TCP; TLS to an `mqtts://` broker, or on the relay with `--mqtt-tls`, `--cert` and `--key` | [MQTT Bridge](mqtt.md) |
 | Art-Net | UDP | [Art-Net Bridge](artnet.md) |
 | DMX | USB serial | [DMX Bridge](dmx.md) |
 | sACN | UDP multicast | [sACN Bridge](sacn.md) |
 | HTTP | TCP | [HTTP Bridge](http.md) |
 | WebSocket | TCP | [WebSocket Bridge](websocket.md) |
+| Socket.IO | TCP | none yet; see the [CLI reference](../reference/clasp-cli.md#clasp-bridge) |
 
-All bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`).
+All bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). `clasp bridge` and the Bridge app are built with all of them.
 
 ## Next Steps
 

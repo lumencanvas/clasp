@@ -1,0 +1,47 @@
+{
+  "options": {
+    "proto": "centrifugo",
+    "url": "ws://10.124.0.5:8000/connection/websocket",
+    "kind": "fanout",
+    "connections": 1001,
+    "room": 50,
+    "rate": 50.0,
+    "warmup_secs": 5.0,
+    "secs": 30.0,
+    "connect_rate": 1000.0,
+    "connect_timeout_secs": 10.0
+  },
+  "connected": 1001,
+  "failures": {},
+  "connect_us": {
+    "count": 1001,
+    "mean": 1934.6,
+    "p50": 1255,
+    "p90": 2855,
+    "p99": 12903,
+    "p999": 16151,
+    "max": 18783
+  },
+  "open_at_end": 1001,
+  "sent": 1500,
+  "not_sent": 0,
+  "expected": 1500000,
+  "delivered": 1500000,
+  "delivery_ratio": 1.0,
+  "delivered_per_sec": 50000.0,
+  "latency_us": {
+    "count": 1500000,
+    "mean": 263025.7,
+    "p50": 11479,
+    "p90": 1163263,
+    "p99": 2416639,
+    "p999": 2553855,
+    "max": 2590719
+  },
+  "client": {
+    "user_cpu_secs": 31.501551,
+    "sys_cpu_secs": 25.559602,
+    "cpu_per_sec": 1.3903960212967088,
+    "max_rss_kb": 294400
+  }
+}

@@ -13,134 +13,49 @@
 //! | Username/Password | Token auth |
 
 use bytes::{Bytes, BytesMut};
-use clasp_core::{codec, Message, SetMessage, SignalType, Value};
+use clasp_core::{SetMessage, SignalType};
 use dashmap::DashMap;
 use mqttbytes::v4::{
-    ConnAck, ConnectReturnCode, Packet, PingResp, PubAck, Publish, SubAck, SubscribeReasonCode,
+    ConnAck, ConnectReturnCode, Packet, PingResp, Publish, SubAck, SubscribeReasonCode,
 };
 use mqttbytes::QoS;
 use parking_lot::RwLock;
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+
+mod config;
+mod conn;
+mod login;
+pub use config::{MqttServerConfig, TlsConfig};
+mod session;
+use session::MqttSession;
+mod payload;
+mod rate;
+#[cfg(feature = "mqtts")]
+mod tls;
+use conn::{puback, refuse_connect, MqttStream};
+mod sender;
+mod topics;
+use payload::{mqtt_payload_to_value, value_to_mqtt_payload};
+use sender::MqttTransportSender;
 use tokio::sync::mpsc;
+use topics::{
+    clasp_address_to_mqtt_topic, hold_parent_topic, mqtt_topic_to_clasp_address,
+    mqtt_topic_to_clasp_pattern, parent_topic, PARENT_TOPIC,
+};
 use tracing::{debug, error, info, warn};
 
+use crate::bus_interest::BusInterest;
 use crate::error::{Result, RouterError};
+use crate::router::WriteValidator;
 use crate::session::{Session, SessionId};
 use crate::state::RouterState;
 use crate::subscription::{Subscription, SubscriptionManager};
 
-use clasp_core::security::{TokenValidator, ValidationResult};
-
-#[cfg(feature = "mqtts")]
-use tokio_rustls::TlsAcceptor;
-
-/// MQTT Server configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MqttServerConfig {
-    /// Bind address (e.g., "0.0.0.0:1883")
-    pub bind_addr: String,
-    /// CLASP namespace prefix for MQTT topics (default: "/mqtt")
-    #[serde(default = "default_namespace")]
-    pub namespace: String,
-    /// Require username/password authentication
-    #[serde(default)]
-    pub require_auth: bool,
-    /// TLS configuration (for MQTTS on port 8883)
-    #[serde(default)]
-    pub tls: Option<TlsConfig>,
-    /// Maximum clients (0 = unlimited)
-    #[serde(default)]
-    pub max_clients: usize,
-    /// Session timeout in seconds
-    #[serde(default = "default_session_timeout")]
-    pub session_timeout_secs: u64,
-}
-
-fn default_namespace() -> String {
-    "/mqtt".to_string()
-}
-
-fn default_session_timeout() -> u64 {
-    300
-}
-
-impl Default for MqttServerConfig {
-    fn default() -> Self {
-        Self {
-            bind_addr: "0.0.0.0:1883".to_string(),
-            namespace: "/mqtt".to_string(),
-            require_auth: false,
-            tls: None,
-            max_clients: 0,
-            session_timeout_secs: 300,
-        }
-    }
-}
-
-/// TLS configuration for MQTTS
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TlsConfig {
-    /// Path to certificate file (PEM format)
-    pub cert_path: String,
-    /// Path to private key file (PEM format)
-    pub key_path: String,
-}
-
-/// Internal MQTT session tracking
-struct MqttSession {
-    /// CLASP session ID
-    clasp_session_id: SessionId,
-    /// MQTT client ID
-    client_id: String,
-    /// Peer address
-    peer_addr: SocketAddr,
-    /// Active MQTT subscriptions (topic filter -> subscription ID)
-    mqtt_subscriptions: HashMap<String, u32>,
-    /// Next subscription ID
-    next_sub_id: AtomicU32,
-    /// Last activity
-    last_activity: RwLock<Instant>,
-    /// Sender channel to MQTT client
-    sender: mpsc::Sender<Bytes>,
-}
-
-impl MqttSession {
-    fn new(
-        clasp_session_id: SessionId,
-        client_id: String,
-        peer_addr: SocketAddr,
-        sender: mpsc::Sender<Bytes>,
-    ) -> Self {
-        Self {
-            clasp_session_id,
-            client_id,
-            peer_addr,
-            mqtt_subscriptions: HashMap::new(),
-            next_sub_id: AtomicU32::new(1),
-            last_activity: RwLock::new(Instant::now()),
-            sender,
-        }
-    }
-
-    fn touch(&self) {
-        *self.last_activity.write() = Instant::now();
-    }
-
-    fn idle_duration(&self) -> Duration {
-        self.last_activity.read().elapsed()
-    }
-
-    fn next_subscription_id(&self) -> u32 {
-        self.next_sub_id.fetch_add(1, Ordering::Relaxed)
-    }
-}
+use clasp_core::security::TokenValidator;
 
 /// MQTT Server Adapter
 ///
@@ -159,19 +74,38 @@ pub struct MqttServerAdapter {
     running: Arc<RwLock<bool>>,
     /// Token validator for authentication (if require_auth is true)
     validator: Option<Arc<dyn TokenValidator>>,
-    /// TLS acceptor (if configured)
-    #[cfg(feature = "mqtts")]
-    tls_acceptor: Option<TlsAcceptor>,
+    /// The router's write validator (app-config rules) and signal
+    /// transforms, applied to every PUBLISH like a CLASP SET
+    writes: crate::write_path::WriteHooks,
+    /// The router's cross-pod bus. With it, MQTT subscriptions register bus
+    /// interest and MQTT PUBLISHes reach other pods, as CLASP ones do.
+    bus: Option<Arc<BusInterest>>,
+    /// Delivery to CLASP sessions, with the router's visibility policy
+    /// once the router starts the adapter.
+    deliverer: crate::delivery::Deliverer,
+    /// How long a new connection has to finish TLS and send CONNECT.
+    connect_timeout: Duration,
 }
 
+/// How long a new connection has to finish TLS and send CONNECT.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 impl MqttServerAdapter {
-    /// Create a new MQTT server adapter
-    pub fn new(
+    /// Create a new MQTT server adapter over the router's own maps. Only
+    /// the router builds one (see `Router::serve_all`): it sets the
+    /// delivery path, with its snapshot filter, before serving.
+    pub(crate) fn new(
         config: MqttServerConfig,
         sessions: Arc<DashMap<SessionId, Arc<Session>>>,
         subscriptions: Arc<SubscriptionManager>,
         state: Arc<RouterState>,
     ) -> Self {
+        let deliverer = crate::delivery::Deliverer::new(
+            Arc::clone(&sessions),
+            Arc::clone(&subscriptions),
+            Arc::clone(&state),
+            None,
+        );
         Self {
             config,
             sessions,
@@ -180,9 +114,32 @@ impl MqttServerAdapter {
             mqtt_sessions: Arc::new(DashMap::new()),
             running: Arc::new(RwLock::new(false)),
             validator: None,
-            #[cfg(feature = "mqtts")]
-            tls_acceptor: None,
+            writes: Default::default(),
+            bus: None,
+            deliverer,
+            connect_timeout: CONNECT_TIMEOUT,
         }
+    }
+
+    #[cfg(test)]
+    fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
+    }
+
+    /// Join the router's cross-pod bus (the router does this when it starts
+    /// the adapter).
+    pub(crate) fn with_bus(mut self, bus: Arc<BusInterest>) -> Self {
+        self.bus = Some(bus);
+        self
+    }
+
+    /// Deliver through the router's delivery path, so MQTT clients and the
+    /// CLASP clients MQTT writes reach are held to its visibility policy
+    /// (the router does this when it starts the adapter).
+    pub(crate) fn with_deliverer(mut self, deliverer: crate::delivery::Deliverer) -> Self {
+        self.deliverer = deliverer;
+        self
     }
 
     /// Set a token validator for authentication
@@ -195,8 +152,33 @@ impl MqttServerAdapter {
         self
     }
 
+    /// Apply the router's write validator to MQTT PUBLISH, as the router
+    /// does to SET and PUBLISH from CLASP clients.
+    pub fn with_write_validator(mut self, validator: Arc<dyn WriteValidator>) -> Self {
+        self.writes.validator = Some(validator);
+        self
+    }
+
+    /// Apply the router's signal transforms to MQTT PUBLISH, as the router
+    /// does to a CLASP SET (the router does this when it starts the adapter).
+    pub(crate) fn with_transforms(mut self, transforms: Arc<dyn crate::SignalTransform>) -> Self {
+        self.writes.transforms = Some(transforms);
+        self
+    }
+
     /// Start the MQTT server
     pub async fn serve(&self) -> Result<()> {
+        let acceptor: conn::Acceptor = match &self.config.tls {
+            None => None,
+            #[cfg(feature = "mqtts")]
+            Some(tls) => Some(tls::acceptor(tls)?),
+            #[cfg(not(feature = "mqtts"))]
+            Some(_) => {
+                return Err(RouterError::Config(
+                    "MQTT TLS needs clasp-router built with the mqtts feature".into(),
+                ))
+            }
+        };
         let listener = TcpListener::bind(&self.config.bind_addr)
             .await
             .map_err(|e| RouterError::Transport(e.into()))?;
@@ -207,22 +189,31 @@ impl MqttServerAdapter {
         // Start session cleanup task
         self.start_cleanup_task();
 
+        // One permit per open connection, from accept to close: a client
+        // that has not sent CONNECT yet, or reuses a client id, counts too.
+        let slots = (self.config.max_clients > 0)
+            .then(|| Arc::new(tokio::sync::Semaphore::new(self.config.max_clients)));
+
         while *self.running.read() {
             match listener.accept().await {
                 Ok((stream, peer_addr)) => {
-                    // Check max clients
-                    if self.config.max_clients > 0
-                        && self.mqtt_sessions.len() >= self.config.max_clients
-                    {
-                        warn!(
-                            "Rejecting MQTT connection from {}: max clients reached",
-                            peer_addr
-                        );
-                        continue;
-                    }
+                    let slot = match slots.as_ref().map(|s| Arc::clone(s).try_acquire_owned()) {
+                        Some(Err(_)) => {
+                            warn!(
+                                "Rejecting MQTT connection from {}: max clients reached",
+                                peer_addr
+                            );
+                            continue;
+                        }
+                        Some(Ok(slot)) => Some(slot),
+                        None => None,
+                    };
 
-                    info!("MQTT connection from {}", peer_addr);
-                    self.spawn_connection_handler(stream, peer_addr);
+                    debug!("MQTT connection from {}", peer_addr);
+                    // Copy without the `mqtts` feature, a TLS acceptor with it.
+                    #[allow(clippy::clone_on_copy)]
+                    let acceptor = acceptor.clone();
+                    self.spawn_connection_handler(stream, peer_addr, acceptor, slot);
                 }
                 Err(e) => {
                     error!("MQTT accept error: {}", e);
@@ -240,6 +231,7 @@ impl MqttServerAdapter {
         let subscriptions = Arc::clone(&self.subscriptions);
         let running = Arc::clone(&self.running);
         let timeout = Duration::from_secs(self.config.session_timeout_secs);
+        let bus = self.bus.clone();
 
         tokio::spawn(async move {
             let check_interval = Duration::from_secs(30);
@@ -268,6 +260,9 @@ impl MqttServerAdapter {
                         // Clean up CLASP session
                         clasp_sessions.remove(&mqtt_session.clasp_session_id);
                         subscriptions.remove_session(&mqtt_session.clasp_session_id);
+                        if let Some(ref bus) = bus {
+                            bus.remove_session(&mqtt_session.clasp_session_id).await;
+                        }
                     }
                 }
             }
@@ -275,7 +270,13 @@ impl MqttServerAdapter {
     }
 
     /// Spawn a connection handler for an MQTT client
-    fn spawn_connection_handler(&self, stream: TcpStream, peer_addr: SocketAddr) {
+    fn spawn_connection_handler(
+        &self,
+        stream: TcpStream,
+        peer_addr: SocketAddr,
+        acceptor: conn::Acceptor,
+        slot: Option<tokio::sync::OwnedSemaphorePermit>,
+    ) {
         let config = self.config.clone();
         let sessions = Arc::clone(&self.sessions);
         let subscriptions = Arc::clone(&self.subscriptions);
@@ -283,8 +284,26 @@ impl MqttServerAdapter {
         let mqtt_sessions = Arc::clone(&self.mqtt_sessions);
         let running = Arc::clone(&self.running);
         let validator = self.validator.clone();
+        let writes = self.writes.clone();
+        let bus = self.bus.clone();
+        let deliverer = self.deliverer.clone();
+        let connect_deadline = tokio::time::Instant::now() + self.connect_timeout;
 
         tokio::spawn(async move {
+            let _slot = slot;
+            let stream =
+                match tokio::time::timeout_at(connect_deadline, conn::open(stream, acceptor)).await
+                {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(e)) => {
+                        debug!("MQTT connection {} failed TLS: {}", peer_addr, e);
+                        return;
+                    }
+                    Err(_) => {
+                        debug!("MQTT connection {} did not finish TLS in time", peer_addr);
+                        return;
+                    }
+                };
             if let Err(e) = handle_mqtt_connection(
                 stream,
                 peer_addr,
@@ -295,6 +314,10 @@ impl MqttServerAdapter {
                 mqtt_sessions,
                 running,
                 validator,
+                writes,
+                bus,
+                deliverer,
+                connect_deadline,
             )
             .await
             {
@@ -315,8 +338,9 @@ impl MqttServerAdapter {
 }
 
 /// Handle an individual MQTT connection
+#[allow(clippy::too_many_arguments)]
 async fn handle_mqtt_connection(
-    mut stream: TcpStream,
+    mut stream: MqttStream,
     peer_addr: SocketAddr,
     config: MqttServerConfig,
     clasp_sessions: Arc<DashMap<SessionId, Arc<Session>>>,
@@ -325,6 +349,10 @@ async fn handle_mqtt_connection(
     mqtt_sessions: Arc<DashMap<String, Arc<MqttSession>>>,
     running: Arc<RwLock<bool>>,
     validator: Option<Arc<dyn TokenValidator>>,
+    writes: crate::write_path::WriteHooks,
+    bus: Option<Arc<BusInterest>>,
+    deliverer: crate::delivery::Deliverer,
+    connect_deadline: tokio::time::Instant,
 ) -> Result<()> {
     let mut read_buf = BytesMut::with_capacity(4096);
 
@@ -337,8 +365,10 @@ async fn handle_mqtt_connection(
             return Ok(());
         }
 
-        // Read data
-        let n = stream.read_buf(&mut read_buf).await?;
+        // Read data, until the CONNECT deadline
+        let n = tokio::time::timeout_at(connect_deadline, stream.read_buf(&mut read_buf))
+            .await
+            .map_err(|_| RouterError::Protocol("no CONNECT in time".into()))??;
         if n == 0 {
             return Err(RouterError::Protocol("Connection closed".into()));
         }
@@ -361,88 +391,38 @@ async fn handle_mqtt_connection(
     };
 
     let client_id = connect.client_id.clone();
-    info!("MQTT CONNECT from {} (client_id: {})", peer_addr, client_id);
+    debug!("MQTT CONNECT from {} (client_id: {})", peer_addr, client_id);
 
-    // Validate credentials if required
-    if config.require_auth {
-        let login = match &connect.login {
-            Some(login) => login,
-            None => {
-                let connack = ConnAck {
-                    session_present: false,
-                    code: ConnectReturnCode::BadUserNamePassword,
-                };
-                let mut buf = BytesMut::new();
-                connack.write(&mut buf)?;
-                stream.write_all(&buf).await?;
-                return Err(RouterError::Auth("Authentication required".into()));
-            }
-        };
-
-        // Validate password as CLASP token
-        let token = &login.password;
-        if let Some(ref validator) = validator {
-            match validator.validate(token) {
-                ValidationResult::Valid(_token_info) => {
-                    debug!("MQTT client {} authenticated successfully", client_id);
-                }
-                ValidationResult::Invalid(reason) => {
-                    warn!("MQTT auth failed for {}: {}", client_id, reason);
-                    let connack = ConnAck {
-                        session_present: false,
-                        code: ConnectReturnCode::BadUserNamePassword,
-                    };
-                    let mut buf = BytesMut::new();
-                    connack.write(&mut buf)?;
-                    stream.write_all(&buf).await?;
-                    return Err(RouterError::Auth(format!("Invalid token: {}", reason)));
-                }
-                ValidationResult::NotMyToken => {
-                    warn!(
-                        "MQTT auth failed for {}: unrecognized token format",
-                        client_id
-                    );
-                    let connack = ConnAck {
-                        session_present: false,
-                        code: ConnectReturnCode::BadUserNamePassword,
-                    };
-                    let mut buf = BytesMut::new();
-                    connack.write(&mut buf)?;
-                    stream.write_all(&buf).await?;
-                    return Err(RouterError::Auth("Unrecognized token format".into()));
-                }
-                ValidationResult::Expired => {
-                    warn!("MQTT auth failed for {}: token expired", client_id);
-                    let connack = ConnAck {
-                        session_present: false,
-                        code: ConnectReturnCode::NotAuthorized,
-                    };
-                    let mut buf = BytesMut::new();
-                    connack.write(&mut buf)?;
-                    stream.write_all(&buf).await?;
-                    return Err(RouterError::Auth("Token expired".into()));
-                }
-            }
-        } else {
-            warn!("MQTT require_auth enabled but no validator configured - rejecting connection");
-            let connack = ConnAck {
-                session_present: false,
-                code: ConnectReturnCode::ServiceUnavailable,
-            };
-            let mut buf = BytesMut::new();
-            connack.write(&mut buf)?;
-            stream.write_all(&buf).await?;
-            return Err(RouterError::Auth("No token validator configured".into()));
+    // A valid token's scopes and expiry are kept on the session, so MQTT
+    // traffic is held to the same scopes as a CLASP client with that token.
+    let admitted = match login::admit(&config, validator.as_ref(), connect.login.as_ref()) {
+        Ok(admitted) => admitted,
+        Err((code, reason)) => {
+            warn!("MQTT auth failed for {}: {}", client_id, reason);
+            return refuse_connect(&mut stream, code, &reason).await;
         }
-    }
+    };
 
     // Create CLASP session (using a transport sender that writes to our channel)
-    let mqtt_sender = MqttTransportSender::new(tx.clone());
-    let clasp_session = Arc::new(Session::new(
+    let mqtt_sender = MqttTransportSender::new(tx.clone(), Arc::from(config.namespace.as_str()));
+    let mut clasp_session = Session::new(
         Arc::new(mqtt_sender),
         format!("mqtt:{}", client_id),
         vec!["mqtt".to_string()],
-    ));
+    );
+    match admitted {
+        login::Admitted::Token(token, info) => {
+            clasp_session.set_authenticated(token, info.subject, info.scopes);
+            clasp_session.set_token_expiry(info.expires_at);
+        }
+        login::Admitted::Anonymous(scopes) => {
+            clasp_session.set_scopes_without_token(login::ANONYMOUS_SUBJECT.into(), scopes)
+        }
+        login::Admitted::Open => {}
+    }
+    let clasp_session = Arc::new(clasp_session);
+    deliverer.attach(&clasp_session);
+    let session = Arc::clone(&clasp_session);
     let clasp_session_id = clasp_session.id.clone();
     clasp_sessions.insert(clasp_session_id.clone(), clasp_session);
 
@@ -453,7 +433,9 @@ async fn handle_mqtt_connection(
         peer_addr,
         tx,
     ));
-    mqtt_sessions.insert(client_id.clone(), Arc::clone(&mqtt_session));
+    // Keyed by the CLASP session, which is this connection's own: two
+    // connections with one client id do not replace each other.
+    mqtt_sessions.insert(clasp_session_id.clone(), Arc::clone(&mqtt_session));
 
     // Send CONNACK
     let connack = ConnAck {
@@ -469,6 +451,11 @@ async fn handle_mqtt_connection(
         client_id, clasp_session_id
     );
 
+    // The session ends when its token expires, or when the router evicts it
+    // (the token recheck found the token revoked).
+    let token_expiry = crate::session::sleep_until_token_expiry(session.token_expires_at());
+    tokio::pin!(token_expiry);
+
     // Main loop: handle incoming packets and outgoing messages
     loop {
         if !*running.read() {
@@ -476,17 +463,33 @@ async fn handle_mqtt_connection(
         }
 
         tokio::select! {
+            _ = &mut token_expiry => {
+                info!("MQTT client {}: token expired, disconnecting", client_id);
+                break;
+            }
+            _ = session.evicted() => {
+                info!("MQTT client {}: session closed by the router", client_id);
+                break;
+            }
+
             // Read from MQTT client
             result = stream.read_buf(&mut read_buf) => {
                 match result {
                     Ok(0) => {
-                        info!("MQTT client {} disconnected", client_id);
+                        debug!("MQTT client {} disconnected", client_id);
                         break;
                     }
                     Ok(_) => {
                         mqtt_session.touch();
+                        // Any packet, PINGREQ included, is activity for the
+                        // router's idle sweep too, which cannot probe an MQTT
+                        // client with a CLASP PING.
+                        session.touch();
 
-                        // Process all complete packets in buffer
+                        // Process all complete packets in buffer. A
+                        // DISCONNECT or a malformed packet ends the
+                        // connection.
+                        let mut close = false;
                         loop {
                             match mqttbytes::v4::read(&mut read_buf, 65535) {
                                 Ok(packet) => {
@@ -497,6 +500,9 @@ async fn handle_mqtt_connection(
                                         &subscriptions,
                                         &state,
                                         &clasp_sessions,
+                                        &writes,
+                                        bus.as_deref(),
+                                        &deliverer,
                                         &mut stream,
                                     ).await {
                                         warn!("Error handling MQTT packet: {}", e);
@@ -504,7 +510,8 @@ async fn handle_mqtt_connection(
 
                                     // Check for DISCONNECT
                                     if matches!(packet, Packet::Disconnect) {
-                                        info!("MQTT client {} sent DISCONNECT", client_id);
+                                        debug!("MQTT client {} sent DISCONNECT", client_id);
+                                        close = true;
                                         break;
                                     }
                                 }
@@ -513,10 +520,14 @@ async fn handle_mqtt_connection(
                                     break;
                                 }
                                 Err(e) => {
-                                    warn!("MQTT parse error: {}", e);
+                                    warn!("MQTT parse error from {}, closing: {}", client_id, e);
+                                    close = true;
                                     break;
                                 }
                             }
+                        }
+                        if close {
+                            break;
                         }
                     }
                     Err(e) => {
@@ -537,15 +548,19 @@ async fn handle_mqtt_connection(
     }
 
     // Cleanup
-    mqtt_sessions.remove(&client_id);
+    mqtt_sessions.remove(&clasp_session_id);
     clasp_sessions.remove(&clasp_session_id);
     subscriptions.remove_session(&clasp_session_id);
+    if let Some(ref bus) = bus {
+        bus.remove_session(&clasp_session_id).await;
+    }
 
-    info!("MQTT session {} cleaned up", client_id);
+    debug!("MQTT session {} cleaned up", client_id);
     Ok(())
 }
 
 /// Handle a single MQTT packet
+#[allow(clippy::too_many_arguments)]
 async fn handle_mqtt_packet(
     packet: &Packet,
     mqtt_session: &Arc<MqttSession>,
@@ -553,8 +568,29 @@ async fn handle_mqtt_packet(
     subscriptions: &Arc<SubscriptionManager>,
     state: &Arc<RouterState>,
     clasp_sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
-    stream: &mut TcpStream,
+    writes: &crate::write_path::WriteHooks,
+    bus: Option<&BusInterest>,
+    deliverer: &crate::delivery::Deliverer,
+    stream: &mut MqttStream,
 ) -> Result<()> {
+    // The scopes live on the CLASP session. One the router has already
+    // removed (evicted, its token revoked) is allowed nothing.
+    let session = clasp_sessions
+        .get(&mqtt_session.clasp_session_id)
+        .map(|entry| Arc::clone(entry.value()));
+    let may_read = |pattern: &str| {
+        session
+            .as_ref()
+            .is_some_and(|s| s.may_read_pattern(pattern))
+    };
+    let may_write = |address: &str| {
+        session
+            .as_ref()
+            .is_some_and(|s| s.has_write_scope(address, SignalType::Param))
+    };
+    if rate::refused(packet, session.as_deref(), &mqtt_session.client_id, stream).await? {
+        return Ok(());
+    }
     match packet {
         Packet::Subscribe(subscribe) => {
             debug!(
@@ -571,8 +607,48 @@ async fn handle_mqtt_packet(
                 // Convert MQTT topic filter to CLASP pattern
                 let clasp_pattern = mqtt_topic_to_clasp_pattern(&config.namespace, topic_filter);
 
-                // Create CLASP subscription
-                let sub_id = mqtt_session.next_subscription_id();
+                // The address limits a CLASP SUBSCRIBE is held to at decode.
+                if let Err(e) = clasp_core::limits::check_address(&clasp_pattern) {
+                    warn!(
+                        "MQTT client {} refused SUBSCRIBE: {}",
+                        mqtt_session.client_id, e
+                    );
+                    return_codes.push(SubscribeReasonCode::Failure);
+                    continue;
+                }
+
+                // Same rule as a CLASP SUBSCRIBE: an explicit read scope.
+                if !may_read(&clasp_pattern) {
+                    warn!(
+                        "MQTT client {} denied SUBSCRIBE to {}: insufficient scope",
+                        mqtt_session.client_id, clasp_pattern
+                    );
+                    return_codes.push(SubscribeReasonCode::Failure);
+                    continue;
+                }
+
+                // A SUBSCRIBE for a filter the client already holds replaces
+                // that subscription (MQTT 3.1.1, 3.8.4), so it keeps its id.
+                let existing = mqtt_session
+                    .mqtt_subscriptions
+                    .lock()
+                    .get(topic_filter.as_str())
+                    .copied();
+                // The router's per-session limit; replacing a held filter
+                // does not count.
+                let max = deliverer.max_subscriptions();
+                if existing.is_none()
+                    && max > 0
+                    && mqtt_session.mqtt_subscriptions.lock().len() >= max
+                {
+                    warn!(
+                        "MQTT client {} refused SUBSCRIBE to {}: subscription limit {} reached",
+                        mqtt_session.client_id, topic_filter, max
+                    );
+                    return_codes.push(SubscribeReasonCode::Failure);
+                    continue;
+                }
+                let sub_id = existing.unwrap_or_else(|| mqtt_session.next_subscription_id());
                 match Subscription::new(
                     sub_id,
                     mqtt_session.clasp_session_id.clone(),
@@ -581,16 +657,75 @@ async fn handle_mqtt_packet(
                     Default::default(),
                 ) {
                     Ok(subscription) => {
+                        // Cross-pod interest first, as for a CLASP SUBSCRIBE,
+                        // so a pod at its bus subject limit refuses before
+                        // anything changes.
+                        if let Some(bus) = bus {
+                            if !bus
+                                .add(&mqtt_session.clasp_session_id, sub_id, &clasp_pattern)
+                                .await
+                            {
+                                return_codes.push(SubscribeReasonCode::Failure);
+                                continue;
+                            }
+                        }
                         subscriptions.add(subscription);
+
+                        // The parent topic of `a/#`, when the token may read
+                        // it. The router delivers each write once per
+                        // session, so the two subscriptions never repeat one.
+                        let parent = parent_topic(topic_filter)
+                            .map(|parent| mqtt_topic_to_clasp_pattern(&config.namespace, parent))
+                            .filter(|parent| may_read(parent));
+                        let session_id = &mqtt_session.clasp_session_id;
+                        let parent = match hold_parent_topic(
+                            parent,
+                            session_id,
+                            sub_id | PARENT_TOPIC,
+                            subscriptions,
+                            bus,
+                        )
+                        .await
+                        {
+                            Ok(parent) => parent,
+                            Err(()) => {
+                                // Without its parent topic the filter would
+                                // be served in part: refuse all of it, as at
+                                // the subject limit.
+                                subscriptions.remove(session_id, sub_id);
+                                if let Some(bus) = bus {
+                                    bus.remove(session_id, sub_id).await;
+                                }
+                                mqtt_session
+                                    .mqtt_subscriptions
+                                    .lock()
+                                    .remove(topic_filter.as_str());
+                                return_codes.push(SubscribeReasonCode::Failure);
+                                continue;
+                            }
+                        };
+                        mqtt_session
+                            .mqtt_subscriptions
+                            .lock()
+                            .insert(topic_filter.clone(), sub_id);
                         return_codes.push(SubscribeReasonCode::Success(qos));
                         debug!(
                             "MQTT subscription {} -> CLASP pattern {}",
                             topic_filter, clasp_pattern
                         );
 
-                        // Send current state matching this pattern as retained messages
-                        let snapshot = state.snapshot(&clasp_pattern);
-                        for param in snapshot.params {
+                        // Send current state matching this pattern as
+                        // retained messages: what the client may read and
+                        // the visibility policy shows it.
+                        let mut snapshot = state.snapshot(&clasp_pattern);
+                        if let Some(parent) = &parent {
+                            snapshot.params.extend(state.snapshot(parent).params);
+                        }
+                        let retained = match session.as_deref() {
+                            Some(session) => deliverer.retained_for(session, snapshot.params),
+                            None => Vec::new(),
+                        };
+                        for param in retained {
                             let mqtt_topic =
                                 clasp_address_to_mqtt_topic(&config.namespace, &param.address);
                             let payload = value_to_mqtt_payload(&param.value);
@@ -632,7 +767,30 @@ async fn handle_mqtt_packet(
             // Parse payload to CLASP value
             let value = mqtt_payload_to_value(&publish.payload);
 
-            // Apply to state
+            // Same rules as a CLASP SET: the scope, then the router's write
+            // validator. MQTT 3.1.1 has no way to refuse a PUBLISH, so it is
+            // dropped (and still acknowledged at QoS 1, so the client does
+            // not resend it forever).
+            let refusal = if let Err(e) = clasp_core::limits::check_address(&clasp_address) {
+                Some(e.to_string())
+            } else if !may_write(&clasp_address) {
+                Some("insufficient scope".to_string())
+            } else {
+                session.as_deref().and_then(|session| {
+                    writes
+                        .validate(&clasp_address, &value, session, state)
+                        .err()
+                })
+            };
+            if let Some(reason) = refusal {
+                warn!(
+                    "MQTT client {} denied PUBLISH to {}: {}",
+                    mqtt_session.client_id, clasp_address, reason
+                );
+                return puback(stream, publish).await;
+            }
+
+            // Apply to state, after the signal transforms
             let set_msg = SetMessage {
                 address: clasp_address.clone(),
                 value: value.clone(),
@@ -641,35 +799,25 @@ async fn handle_mqtt_packet(
                 unlock: false,
                 ttl: None,
             };
+            let set_msg = writes.transformed(&set_msg).into_owned();
 
-            if let Ok(revision) = state.apply_set(&set_msg, &mqtt_session.clasp_session_id) {
-                // Broadcast to CLASP subscribers
-                let subscribers =
-                    subscriptions.find_subscribers(&clasp_address, Some(SignalType::Param));
-
-                let mut updated_set = set_msg.clone();
-                updated_set.revision = Some(revision);
-                let broadcast_msg = Message::Set(updated_set);
-
-                if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                    for sub_session_id in subscribers {
-                        // Don't send back to the MQTT sender
-                        if sub_session_id != mqtt_session.clasp_session_id {
-                            if let Some(sub_session) = clasp_sessions.get(&sub_session_id) {
-                                let _ = sub_session.try_send(bytes.clone());
-                            }
-                        }
-                    }
+            // Delivered to CLASP subscribers, not back to the MQTT sender.
+            let sender = &mqtt_session.clasp_session_id;
+            let stored =
+                crate::write_path::write_param(&set_msg, sender, Some(sender), bus, deliverer)
+                    .await;
+            match stored {
+                Ok((_, frame)) => {
+                    crate::write_path::after_param_write(&set_msg, frame, sender, bus, deliverer)
+                        .await;
                 }
-
-                // Send PUBACK for QoS 1
-                if publish.qos == QoS::AtLeastOnce {
-                    let puback = PubAck { pkid: publish.pkid };
-                    let mut buf = BytesMut::new();
-                    puback.write(&mut buf)?;
-                    stream.write_all(&buf).await?;
-                }
+                Err(e) => warn!(
+                    "MQTT client {} PUBLISH to {} not applied: {:?}",
+                    mqtt_session.client_id, clasp_address, e
+                ),
             }
+            // Acknowledged whether applied or not, as a refused one is.
+            puback(stream, publish).await?;
         }
 
         Packet::Unsubscribe(unsubscribe) => {
@@ -678,9 +826,17 @@ async fn handle_mqtt_packet(
                 mqtt_session.client_id, unsubscribe.topics
             );
 
-            // Remove subscriptions
-            // Note: We'd need to track which subscription IDs map to which topics
-            // For now, this is a simplified implementation
+            for topic in &unsubscribe.topics {
+                let removed = mqtt_session.mqtt_subscriptions.lock().remove(topic);
+                if let Some(sub_id) = removed {
+                    for id in [sub_id, sub_id | PARENT_TOPIC] {
+                        subscriptions.remove(&mqtt_session.clasp_session_id, id);
+                        if let Some(bus) = bus {
+                            bus.remove(&mqtt_session.clasp_session_id, id).await;
+                        }
+                    }
+                }
+            }
 
             // Send UNSUBACK
             let unsuback = mqttbytes::v4::UnsubAck {
@@ -700,7 +856,7 @@ async fn handle_mqtt_packet(
         }
 
         Packet::Disconnect => {
-            info!("MQTT DISCONNECT from {}", mqtt_session.client_id);
+            debug!("MQTT DISCONNECT from {}", mqtt_session.client_id);
             // Handled in main loop
         }
 
@@ -712,226 +868,5 @@ async fn handle_mqtt_packet(
     Ok(())
 }
 
-/// Convert MQTT topic filter to CLASP pattern
-///
-/// MQTT wildcards:
-/// - `+` matches a single level (CLASP: `*`)
-/// - `#` matches multiple levels (CLASP: `**`)
-fn mqtt_topic_to_clasp_pattern(namespace: &str, topic: &str) -> String {
-    let clasp_path = topic.replace('+', "*").replace('#', "**").replace('/', "/");
-    format!("{}/{}", namespace, clasp_path)
-}
-
-/// Convert MQTT topic to CLASP address (for publish)
-fn mqtt_topic_to_clasp_address(namespace: &str, topic: &str) -> String {
-    format!("{}/{}", namespace, topic)
-}
-
-/// Convert CLASP address to MQTT topic
-fn clasp_address_to_mqtt_topic(namespace: &str, address: &str) -> String {
-    address
-        .strip_prefix(namespace)
-        .unwrap_or(address)
-        .trim_start_matches('/')
-        .to_string()
-}
-
-/// Convert MQTT payload to CLASP Value
-fn mqtt_payload_to_value(payload: &[u8]) -> Value {
-    if let Ok(text) = std::str::from_utf8(payload) {
-        // Try JSON first
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(text) {
-            return json_to_clasp_value(json);
-        }
-        // Try as number
-        if let Ok(f) = text.parse::<f64>() {
-            return Value::Float(f);
-        }
-        // Try as bool
-        match text {
-            "true" => return Value::Bool(true),
-            "false" => return Value::Bool(false),
-            _ => {}
-        }
-        // Return as string
-        return Value::String(text.to_string());
-    }
-    Value::Bytes(payload.to_vec())
-}
-
-/// Convert serde JSON to CLASP Value
-fn json_to_clasp_value(json: serde_json::Value) -> Value {
-    match json {
-        serde_json::Value::Null => Value::Null,
-        serde_json::Value::Bool(b) => Value::Bool(b),
-        serde_json::Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Value::Int(i)
-            } else if let Some(f) = n.as_f64() {
-                Value::Float(f)
-            } else {
-                Value::Null
-            }
-        }
-        serde_json::Value::String(s) => Value::String(s),
-        serde_json::Value::Array(arr) => {
-            Value::Array(arr.into_iter().map(json_to_clasp_value).collect())
-        }
-        serde_json::Value::Object(obj) => {
-            let map: HashMap<String, Value> = obj
-                .into_iter()
-                .map(|(k, v)| (k, json_to_clasp_value(v)))
-                .collect();
-            Value::Map(map)
-        }
-    }
-}
-
-/// Convert CLASP Value to MQTT payload bytes
-fn value_to_mqtt_payload(value: &Value) -> Vec<u8> {
-    match value {
-        Value::Null => b"null".to_vec(),
-        Value::Bool(b) => (if *b { "true" } else { "false" }).as_bytes().to_vec(),
-        Value::Int(i) => i.to_string().into_bytes(),
-        Value::Float(f) => f.to_string().into_bytes(),
-        Value::String(s) => s.as_bytes().to_vec(),
-        Value::Bytes(b) => b.clone(),
-        Value::Array(_) | Value::Map(_) => {
-            serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec())
-        }
-    }
-}
-
-/// Transport sender implementation for MQTT clients
-struct MqttTransportSender {
-    tx: mpsc::Sender<Bytes>,
-}
-
-impl MqttTransportSender {
-    fn new(tx: mpsc::Sender<Bytes>) -> Self {
-        Self { tx }
-    }
-}
-
-#[async_trait::async_trait]
-impl clasp_transport::TransportSender for MqttTransportSender {
-    async fn send(&self, data: Bytes) -> std::result::Result<(), clasp_transport::TransportError> {
-        // MQTT clients receive CLASP messages as MQTT PUBLISH packets
-        // We need to convert the CLASP message to MQTT format
-        // For now, this is a placeholder - actual implementation would parse
-        // the CLASP message and convert to MQTT PUBLISH
-
-        // Decode CLASP message
-        if let Ok((msg, _)) = codec::decode(&data) {
-            if let Some(mqtt_data) = clasp_to_mqtt_publish(&msg) {
-                self.tx
-                    .send(mqtt_data)
-                    .await
-                    .map_err(|e| clasp_transport::TransportError::SendFailed(e.to_string()))?;
-            }
-        }
-        Ok(())
-    }
-
-    fn try_send(&self, data: Bytes) -> std::result::Result<(), clasp_transport::TransportError> {
-        if let Ok((msg, _)) = codec::decode(&data) {
-            if let Some(mqtt_data) = clasp_to_mqtt_publish(&msg) {
-                self.tx
-                    .try_send(mqtt_data)
-                    .map_err(|e| clasp_transport::TransportError::SendFailed(e.to_string()))?;
-            }
-        }
-        Ok(())
-    }
-
-    fn is_connected(&self) -> bool {
-        !self.tx.is_closed()
-    }
-
-    async fn close(&self) -> std::result::Result<(), clasp_transport::TransportError> {
-        // Channel will be closed when dropped
-        Ok(())
-    }
-}
-
-/// Convert CLASP message to MQTT PUBLISH packet bytes
-fn clasp_to_mqtt_publish(msg: &Message) -> Option<Bytes> {
-    let (address, value) = match msg {
-        Message::Set(set) => (&set.address, &set.value),
-        Message::Publish(pub_msg) => {
-            if let Some(val) = &pub_msg.value {
-                (&pub_msg.address, val)
-            } else {
-                return None;
-            }
-        }
-        Message::Snapshot(snapshot) => {
-            // For snapshots, we'd need to send multiple PUBLISH packets
-            // This is handled separately
-            return None;
-        }
-        _ => return None,
-    };
-
-    // Strip /mqtt prefix to get MQTT topic
-    let topic = address
-        .strip_prefix("/mqtt/")
-        .unwrap_or(address.trim_start_matches('/'));
-    let payload = value_to_mqtt_payload(value);
-
-    let publish = Publish::new(topic, QoS::AtMostOnce, payload);
-    let mut buf = BytesMut::new();
-    if publish.write(&mut buf).is_ok() {
-        Some(buf.freeze())
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_topic_to_clasp_pattern() {
-        assert_eq!(
-            mqtt_topic_to_clasp_pattern("/mqtt", "sensors/temp"),
-            "/mqtt/sensors/temp"
-        );
-        assert_eq!(
-            mqtt_topic_to_clasp_pattern("/mqtt", "sensors/+/temp"),
-            "/mqtt/sensors/*/temp"
-        );
-        assert_eq!(
-            mqtt_topic_to_clasp_pattern("/mqtt", "sensors/#"),
-            "/mqtt/sensors/**"
-        );
-    }
-
-    #[test]
-    fn test_address_to_topic() {
-        assert_eq!(
-            clasp_address_to_mqtt_topic("/mqtt", "/mqtt/sensors/temp"),
-            "sensors/temp"
-        );
-    }
-
-    #[test]
-    fn test_payload_parsing() {
-        // Number
-        let value = mqtt_payload_to_value(b"42.5");
-        assert!(matches!(value, Value::Float(f) if (f - 42.5).abs() < 0.001));
-
-        // Boolean
-        let value = mqtt_payload_to_value(b"true");
-        assert!(matches!(value, Value::Bool(true)));
-
-        // JSON
-        let value = mqtt_payload_to_value(b"{\"temp\": 25}");
-        assert!(matches!(value, Value::Map(_)));
-
-        // String
-        let value = mqtt_payload_to_value(b"hello world");
-        assert!(matches!(value, Value::String(s) if s == "hello world"));
-    }
-}
+mod tests;

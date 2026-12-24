@@ -32,16 +32,16 @@ clasp-identity (standalone, no DefraDB dependency)
 | Subscribe to DefraDB changes as CLASP signals | `clasp-defra-bridge` |
 | Sync configs between team members | `clasp-config-defra` |
 | Store device/user identities in DefraDB | `clasp-registry-defra` |
-| Run DefraDB sync through browsers/BLE/Serial | `clasp-defra-transport` |
+| Run DefraDB sync through browsers/BLE/Serial (experimental) | `clasp-defra-transport` |
 | Use one keypair for CLASP + DID + libp2p | `clasp-identity` |
 
 ## clasp-journal-defra
 
 **Purpose**: Implements the `Journal` trait against DefraDB's HTTP/GraphQL API.
 
-**Key type**: `DefraJournal` -- drop-in replacement for `SqliteJournal` or `MemoryJournal`.
+**Key type**: `DefraJournal`, a drop-in replacement for `SqliteJournal` or `MemoryJournal`.
 
-**Also exports**: `DefraClient` -- the shared HTTP client used by all other DefraDB crates.
+**Also exports**: `DefraClient`, the shared HTTP client used by all other DefraDB crates.
 
 ```rust
 use clasp_journal_defra::DefraJournal;
@@ -83,7 +83,7 @@ let bridge = DefraBridge::new("http://localhost:9181", vec!["User".into()]);
 
 **Purpose**: Store router/connection/bridge/rule configs in DefraDB with P2P sync and version history.
 
-**Key type**: `DefraConfigStore` with CRUD for 5 config types + snapshot management.
+**Key type**: `DefraConfigStore` with CRUD for 4 config types + snapshot management.
 
 **ACP module**: `policy.rs` provides the CLASP ACP policy definition (DPI YAML format), `@policy`-annotated schema variants, and policy ID resolution. See [Access Control (ACP)](acp.md) for details.
 
@@ -110,7 +110,7 @@ let store = DefraEntityStore::connect("http://localhost:9181").await?;
 
 ## clasp-defra-transport
 
-**Purpose**: Tunnel DefraDB P2P sync messages over CLASP transports (WebSocket, WebRTC, QUIC, BLE).
+**Purpose**: Tunnel DefraDB P2P sync messages over CLASP transports (WebSocket, WebRTC, QUIC, BLE). Experimental: received blocks are acknowledged but not written to DefraDB yet.
 
 **Key types**: `DefraTunnel`, `TunnelMessage` (7 variants: SyncRequest, DagBlock, HeadUpdate, BlockAck, PeerInfo, QueryForward, QueryResponse).
 
@@ -127,7 +127,7 @@ let tunnel = DefraTunnel::new("http://localhost:9181", "my-peer-id");
 
 **Key type**: `Identity`
 
-**secp256k1 feature**: Enable `secp256k1` for DefraDB ACP identity support. Provides `DefraIdentity` which can be derived deterministically from an Ed25519 `Identity` via HKDF, or generated independently.
+**secp256k1 feature**: Enable `secp256k1` for DefraDB ACP identity support. Provides `DefraIdentity` which can be derived deterministically from an Ed25519 `Identity` (the SHA-256 of its signing key and a fixed label), or generated independently.
 
 ```rust
 use clasp_identity::Identity;

@@ -1,4 +1,4 @@
-//! E2E encryption session — manages key exchange for one group/room/channel.
+//! E2E encryption session: manages key exchange for one group/room/channel.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -9,10 +9,12 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::{CryptoError, Result};
 use crate::primitives;
+use crate::signed::{self, Identity};
 use crate::storage::KeyStore;
 use crate::types::{
     E2EEnvelope, ECDHKeyPair, KeyData, KeyExchangeMessage, PublicKeyAnnouncement, TofuRecord,
 };
+use crate::wire::{self, WIRE_VERSION};
 
 /// Callback for TOFU key change events.
 /// Must return `true` to accept the new key, or `false` to reject.
@@ -31,6 +33,8 @@ pub struct E2ESessionConfig {
     pub base_path: String,
     pub store: Arc<dyn KeyStore>,
     pub on_key_change: Option<OnKeyChange>,
+    /// Shared secret of a password-gated session. It is never sent: peers
+    /// prove they know it with an HMAC over each signed message.
     pub password_hash: Option<String>,
     /// Automatic key rotation interval. If set, `maybe_rotate()` will
     /// trigger rotation when this duration has elapsed since the last rotation.
@@ -38,20 +42,33 @@ pub struct E2ESessionConfig {
     pub rotation_interval: Option<Duration>,
     /// Called after automatic key rotation completes.
     pub on_rotation: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// Maximum age of a peer's public key announcement before rejection.
-    /// Default: 5 minutes. Set to `None` to disable timestamp validation.
+    /// Maximum age of a peer's announcement or key exchange message before
+    /// rejection. `None` disables the check.
     pub max_announcement_age: Option<Duration>,
 }
 
 /// E2E encryption session state machine.
 ///
-/// Manages ECDH key exchange, group key distribution, TOFU verification,
-/// and encrypt/decrypt operations. This is the protocol layer that works
-/// with raw bytes and messages — the CryptoClient (behind `client` feature)
-/// wires it to a CLASP client.
+/// Manages signed key exchange, group key distribution, TOFU pinning of
+/// peer identity keys, and encrypt/decrypt operations. This is the
+/// protocol layer that works with messages; the CryptoClient (behind the
+/// `client` feature) wires it to a CLASP client.
+///
+/// Trust rules (wire v2):
+/// - Every announcement and key exchange message is signed by the
+///   sender's identity key; the identity key is pinned per peer on first
+///   use and a change goes through `on_key_change`.
+/// - The first group key is taken from any peer whose message verifies.
+///   A replacement (rotation) is taken only from a peer pinned before that
+///   message, and only if it is newer than the key held.
+/// - In a password-gated session every announcement and key exchange
+///   message carries a proof of the password bound to that message.
 pub struct E2ESession {
     config: E2ESessionConfig,
     group_key: Option<Vec<u8>>,
+    /// When the held group key was made (Unix ms).
+    key_timestamp: u64,
+    identity: Option<Identity>,
     ecdh_key_pair: Option<ECDHKeyPair>,
     peer_public_keys: HashMap<String, Vec<u8>>,
     started: bool,
@@ -69,6 +86,8 @@ impl E2ESession {
         Self {
             config,
             group_key: None,
+            key_timestamp: 0,
+            identity: None,
             ecdh_key_pair: None,
             peer_public_keys: HashMap::new(),
             started: false,
@@ -89,7 +108,16 @@ impl E2ESession {
         &self.config.base_path
     }
 
-    /// Start the session: attempt to load a persisted group key.
+    /// Fingerprint of this identity's signing key, for out-of-band
+    /// verification. `None` before `start`.
+    pub fn identity_fingerprint(&self) -> Option<String> {
+        self.identity
+            .as_ref()
+            .map(|id| primitives::fingerprint_jwk(&id.public_jwk))
+    }
+
+    /// Start the session: load or create the identity key and attempt to
+    /// load a persisted group key.
     pub async fn start(&mut self) -> Result<()> {
         if self.destroyed {
             return Err(CryptoError::SessionDestroyed);
@@ -97,6 +125,7 @@ impl E2ESession {
         if self.started {
             return Ok(());
         }
+        self.ensure_identity().await?;
         self.started = true;
 
         // Try loading persisted key (stored as JWK)
@@ -105,6 +134,7 @@ impl E2ESession {
             match primitives::jwk_to_group_key(&data.key) {
                 Ok(key) => {
                     self.group_key = Some(key);
+                    self.key_timestamp = data.stored_at;
                     // Restore rotation timestamp from persisted key
                     self.last_rotation = Some(data.stored_at);
                 }
@@ -123,66 +153,53 @@ impl E2ESession {
         if self.destroyed {
             return Err(CryptoError::SessionDestroyed);
         }
-
-        let mut key = Zeroizing::new(primitives::generate_group_key());
-        self.group_key = Some(key.to_vec());
-
+        self.ensure_identity().await?;
         let creation_time = now_ms();
-        self.last_rotation = Some(creation_time);
-
-        // Persist as JWK for JS interop
-        let jwk = primitives::group_key_to_jwk(&key)?;
-        key.zeroize();
-        self.config
-            .store
-            .save_group_key(
-                &self.session_id(),
-                KeyData {
-                    key: jwk,
-                    stored_at: creation_time,
-                },
-            )
+        self.install_group_key(primitives::generate_group_key(), creation_time)
             .await?;
-
+        self.last_rotation = Some(creation_time);
         self.make_public_key_announcement()
     }
 
     /// Create a public key announcement (for requestGroupKey).
-    pub fn request_group_key(&mut self) -> Result<Option<PublicKeyAnnouncement>> {
+    pub async fn request_group_key(&mut self) -> Result<Option<PublicKeyAnnouncement>> {
         if self.destroyed {
             return Err(CryptoError::SessionDestroyed);
         }
         if self.group_key.is_some() {
             return Ok(None);
         }
+        self.ensure_identity().await?;
         self.make_public_key_announcement().map(Some)
     }
 
-    /// Encrypt a string value into an E2EEnvelope.
-    pub fn encrypt(&self, value: &str) -> Result<E2EEnvelope> {
+    /// Encrypt a string value for `address` into an E2EEnvelope.
+    pub fn encrypt(&self, address: &str, value: &str) -> Result<E2EEnvelope> {
         if self.destroyed {
             return Err(CryptoError::SessionDestroyed);
         }
         let key = self.group_key.as_ref().ok_or(CryptoError::NoGroupKey)?;
-        let plaintext = value.as_bytes();
-        let (ciphertext, iv) = primitives::encrypt(key, plaintext)?;
+        let from = &self.config.identity_id;
+        let (ciphertext, iv) =
+            wire::encrypt_aad(key, value.as_bytes(), &wire::envelope_aad(address, from))?;
         Ok(E2EEnvelope {
             _e2e: 1,
+            v: WIRE_VERSION as u8,
+            from: from.clone(),
             ct: B64.encode(&ciphertext),
             iv: B64.encode(&iv),
-            v: 1,
         })
     }
 
-    /// Decrypt an E2EEnvelope back to a string.
-    pub async fn decrypt(&mut self, envelope: &E2EEnvelope) -> Result<String> {
+    /// Decrypt an E2EEnvelope received at `address` back to a string.
+    pub async fn decrypt(&mut self, address: &str, envelope: &E2EEnvelope) -> Result<String> {
         if self.destroyed {
             return Err(CryptoError::SessionDestroyed);
         }
         if envelope._e2e != 1 {
             return Err(CryptoError::DecryptionFailed("invalid E2E marker".into()));
         }
-        if envelope.v != 1 {
+        if u32::from(envelope.v) != WIRE_VERSION {
             return Err(CryptoError::DecryptionFailed(
                 "unsupported envelope version".into(),
             ));
@@ -195,6 +212,7 @@ impl E2ESession {
                     Some(data) => {
                         let k = primitives::jwk_to_group_key(&data.key)?;
                         self.group_key = Some(k.clone());
+                        self.key_timestamp = data.stored_at;
                         k
                     }
                     None => return Err(CryptoError::NoGroupKey),
@@ -208,17 +226,16 @@ impl E2ESession {
         let iv = B64
             .decode(&envelope.iv)
             .map_err(|e| CryptoError::DecryptionFailed(format!("invalid base64 iv: {e}")))?;
-        let plaintext = primitives::decrypt(&key, &ciphertext, &iv)?;
+        let aad = wire::envelope_aad(address, &envelope.from);
+        let plaintext = wire::decrypt_aad(&key, &ciphertext, &iv, &aad)?;
         String::from_utf8(plaintext)
             .map_err(|e| CryptoError::DecryptionFailed(format!("invalid UTF-8: {e}")))
     }
 
-    /// Handle a peer's public key announcement.
-    /// Returns a KeyExchangeMessage if we have the group key and should distribute it.
-    ///
-    /// **Password-gated sessions**: If `password_hash` is set, the caller must
-    /// verify the peer's password proof *before* calling this method. This method
-    /// does not enforce password gating — it is the caller's responsibility.
+    /// Handle a peer's public key announcement, published at
+    /// `{base}/_e2e/pubkey/{peer_id}`. Checks the signature, the password
+    /// proof (password-gated sessions) and the pinned identity key.
+    /// Returns a KeyExchangeMessage if we hold the group key.
     pub async fn handle_peer_pubkey(
         &mut self,
         peer_id: &str,
@@ -230,147 +247,88 @@ impl E2ESession {
         if peer_id == self.config.identity_id {
             return Ok(None);
         }
-
-        // Timestamp validation: reject announcements that are too old or too far in the future
-        if let Some(max_age) = self.config.max_announcement_age {
-            let now = now_ms();
-            let ts = announcement.timestamp;
-            let max_age_ms = max_age.as_millis() as u64;
-            let max_future_ms = DEFAULT_MAX_ANNOUNCEMENT_FUTURE.as_millis() as u64;
-            if ts + max_age_ms < now {
-                return Err(CryptoError::Other(format!(
-                    "announcement from {peer_id} is too old ({} ms)",
-                    now.saturating_sub(ts)
-                )));
-            }
-            if ts > now + max_future_ms {
-                return Err(CryptoError::Other(format!(
-                    "announcement from {peer_id} is too far in the future ({} ms)",
-                    ts.saturating_sub(now)
-                )));
-            }
-        }
-
-        // Convert JWK to SEC1 for internal crypto operations
+        self.check_freshness(peer_id, "announcement", announcement.timestamp)?;
+        signed::check_announcement(
+            &self.config.base_path,
+            peer_id,
+            announcement,
+            self.config.password_hash.as_deref(),
+        )?;
         let peer_pub_bytes = primitives::jwk_to_public_key(&announcement.public_key)?;
-
-        // TOFU verification (uses JWK fingerprint for JS interop)
-        self.verify_peer_key(peer_id, &announcement.public_key)
+        self.verify_peer_identity(peer_id, &announcement.identity_key)
             .await?;
-
-        // Cache SEC1 bytes for crypto
         self.peer_public_keys
             .insert(peer_id.to_string(), peer_pub_bytes.clone());
 
-        // Only distribute if we have the group key
-        let group_key = Zeroizing::new(match &self.group_key {
-            Some(k) => k.clone(),
+        let group_key = match &self.group_key {
+            Some(k) => Zeroizing::new(k.clone()),
             None => return Ok(None),
-        });
-
-        // Derive shared key and encrypt the group key as JWK JSON (JS interop)
-        self.ensure_ecdh_key_pair();
-        let kp = self.ecdh_key_pair();
-        let shared = Zeroizing::new(primitives::derive_shared_key(
-            &kp.private_key,
-            &peer_pub_bytes,
-            None,
-        )?);
-        let group_key_jwk = primitives::group_key_to_jwk(&group_key)?;
-        let mut group_key_json = Zeroizing::new(
-            serde_json::to_string(&group_key_jwk)
-                .map_err(|e| CryptoError::Serialization(e.to_string()))?,
-        );
-        let (ct, iv) = primitives::encrypt(&shared, group_key_json.as_bytes())?;
-        group_key_json.zeroize();
-
-        let sender_pub_jwk = primitives::public_key_to_jwk(&kp.public_key)?;
-
-        Ok(Some(KeyExchangeMessage {
-            from_id: self.config.identity_id.clone(),
-            encrypted_key: B64.encode(&ct),
-            iv: B64.encode(&iv),
-            sender_public_key: sender_pub_jwk,
-        }))
+        };
+        self.ensure_identity().await?;
+        self.seal_for(peer_id, &peer_pub_bytes, &group_key)
+            .map(Some)
     }
 
-    /// Handle a key exchange message sent to us.
-    /// Decrypts and stores the group key.
+    /// Handle a key exchange message sent to us. Checks it, then takes the
+    /// group key: the first one from any verified peer, a replacement only
+    /// from a peer pinned before this message and only if it is newer.
     pub async fn handle_key_exchange(&mut self, msg: &KeyExchangeMessage) -> Result<()> {
         if self.destroyed {
             return Err(CryptoError::SessionDestroyed);
         }
-        // Reject empty sender ID — prevents TOFU bypass
-        if msg.from_id.is_empty() {
-            return Err(CryptoError::InvalidKey(
-                "key exchange message missing sender ID".into(),
-            ));
-        }
+        signed::check_keyex(
+            &self.config.base_path,
+            &self.config.identity_id,
+            msg,
+            self.config.password_hash.as_deref(),
+        )?;
+        self.check_freshness(&msg.from_id, "key exchange message", msg.timestamp)?;
 
         // Replay protection: reject messages with previously seen nonces
         let nonce_key = format!("{}:{}", msg.from_id, msg.iv);
-        if !self.seen_nonces.insert(nonce_key) {
+        if self.seen_nonces.contains(&nonce_key) {
             return Err(CryptoError::Other(format!(
                 "replayed key exchange message from {}",
                 msg.from_id
             )));
         }
-        // Cap nonce set size to prevent unbounded growth
-        if self.seen_nonces.len() > 10_000 {
-            self.seen_nonces.clear();
+
+        if self.group_key.is_some() {
+            // Checked before pinning: a refused message pins nothing, so a
+            // second one from the same sender is refused too.
+            if !self.is_pinned(&msg.from_id, &msg.identity_key).await? {
+                return Err(CryptoError::VerificationFailed(format!(
+                    "{} is not a known member and cannot replace the group key",
+                    msg.from_id
+                )));
+            }
+            if msg.timestamp <= self.key_timestamp {
+                return Err(CryptoError::VerificationFailed(format!(
+                    "group key from {} is not newer than the one held",
+                    msg.from_id
+                )));
+            }
         }
 
-        let sender_pub = primitives::jwk_to_public_key(&msg.sender_public_key)?;
-
-        // TOFU verify sender (uses JWK fingerprint)
-        self.verify_peer_key(&msg.from_id, &msg.sender_public_key)
+        self.verify_peer_identity(&msg.from_id, &msg.identity_key)
             .await?;
-
-        // Cache sender's public key for future key rotations
-        self.peer_public_keys
-            .insert(msg.from_id.clone(), sender_pub.clone());
 
         self.ensure_ecdh_key_pair();
-        let kp = self.ecdh_key_pair();
-        let shared = Zeroizing::new(primitives::derive_shared_key(
-            &kp.private_key,
-            &sender_pub,
-            None,
-        )?);
-
-        let ct = B64
-            .decode(&msg.encrypted_key)
-            .map_err(|e| CryptoError::DecryptionFailed(format!("invalid base64: {e}")))?;
-        let iv = B64
-            .decode(&msg.iv)
-            .map_err(|e| CryptoError::DecryptionFailed(format!("invalid base64: {e}")))?;
-
-        let decrypted = primitives::decrypt(&shared, &ct, &iv)?;
-        let mut key_json = Zeroizing::new(
-            String::from_utf8(decrypted)
-                .map_err(|e| CryptoError::DecryptionFailed(format!("invalid UTF-8: {e}")))?,
+        let (key, _jwk) = signed::open(
+            &self.config.base_path,
+            &self.config.identity_id,
+            msg,
+            self.ecdh_key_pair(),
+        )?;
+        if self.seen_nonces.len() >= 10_000 {
+            self.seen_nonces.clear();
+        }
+        self.seen_nonces.insert(nonce_key);
+        self.peer_public_keys.insert(
+            msg.from_id.clone(),
+            primitives::jwk_to_public_key(&msg.sender_public_key)?,
         );
-        let key_jwk: serde_json::Value = serde_json::from_str(&key_json)
-            .map_err(|e| CryptoError::DecryptionFailed(format!("invalid JWK JSON: {e}")))?;
-        key_json.zeroize();
-        let mut group_key = Zeroizing::new(primitives::jwk_to_group_key(&key_jwk)?);
-
-        self.group_key = Some(group_key.to_vec());
-        group_key.zeroize();
-
-        // Persist as JWK
-        self.config
-            .store
-            .save_group_key(
-                &self.session_id(),
-                KeyData {
-                    key: key_jwk,
-                    stored_at: now_ms(),
-                },
-            )
-            .await?;
-
-        Ok(())
+        self.install_group_key(key.to_vec(), msg.timestamp).await
     }
 
     /// Rotate the group key. Returns KeyExchangeMessages for all cached peers.
@@ -381,62 +339,29 @@ impl E2ESession {
         if self.group_key.is_none() {
             return Ok(vec![]);
         }
+        self.ensure_identity().await?;
 
-        // Zeroize old key before replacing
-        if let Some(ref mut old_key) = self.group_key {
-            old_key.zeroize();
-        }
-        let mut new_key = Zeroizing::new(primitives::generate_group_key());
-        self.group_key = Some(new_key.to_vec());
-
-        let rotation_time = now_ms();
+        // A rotation in the same millisecond as the key it replaces would
+        // not be newer to the peers that hold that key.
+        let rotation_time = now_ms().max(self.key_timestamp + 1);
+        let new_key = Zeroizing::new(primitives::generate_group_key());
+        self.install_group_key(new_key.to_vec(), rotation_time)
+            .await?;
         self.last_rotation = Some(rotation_time);
         self.rotation_count += 1;
 
-        let jwk = primitives::group_key_to_jwk(&new_key)?;
-        let mut group_key_json = Zeroizing::new(
-            serde_json::to_string(&jwk).map_err(|e| CryptoError::Serialization(e.to_string()))?,
-        );
-        new_key.zeroize();
-        self.config
-            .store
-            .save_group_key(
-                &self.session_id(),
-                KeyData {
-                    key: jwk,
-                    stored_at: rotation_time,
-                },
-            )
-            .await?;
-
-        // Distribute to all cached peers
-        self.ensure_ecdh_key_pair();
-        let kp = self.ecdh_key_pair();
-        let sender_pub_jwk = primitives::public_key_to_jwk(&kp.public_key)?;
-        let mut messages = Vec::new();
-
-        for (peer_id, peer_pub) in &self.peer_public_keys {
-            if *peer_id == self.config.identity_id {
-                continue;
-            }
-            if let Ok(shared) = primitives::derive_shared_key(&kp.private_key, peer_pub, None) {
-                let mut shared = Zeroizing::new(shared);
-                if let Ok((ct, iv)) = primitives::encrypt(&shared, group_key_json.as_bytes()) {
-                    messages.push((
-                        peer_id.clone(),
-                        KeyExchangeMessage {
-                            from_id: self.config.identity_id.clone(),
-                            encrypted_key: B64.encode(&ct),
-                            iv: B64.encode(&iv),
-                            sender_public_key: sender_pub_jwk.clone(),
-                        },
-                    ));
-                }
-                shared.zeroize();
+        let peers: Vec<(String, Vec<u8>)> = self
+            .peer_public_keys
+            .iter()
+            .filter(|(id, _)| **id != self.config.identity_id)
+            .map(|(id, pk)| (id.clone(), pk.clone()))
+            .collect();
+        let mut messages = Vec::with_capacity(peers.len());
+        for (peer_id, peer_pub) in peers {
+            if let Ok(msg) = self.seal_for(&peer_id, &peer_pub, &new_key) {
+                messages.push((peer_id, msg));
             }
         }
-        group_key_json.zeroize();
-
         Ok(messages)
     }
 
@@ -496,8 +421,10 @@ impl E2ESession {
             key.zeroize();
         }
         self.group_key = None;
-        // ECDHKeyPair implements ZeroizeOnDrop, so dropping clears it
+        // ECDHKeyPair implements ZeroizeOnDrop and Identity holds its
+        // private key in Zeroizing, so dropping clears them
         self.ecdh_key_pair = None;
+        self.identity = None;
         self.peer_public_keys.clear();
         self.seen_nonces.clear();
     }
@@ -506,6 +433,101 @@ impl E2ESession {
 
     fn session_id(&self) -> String {
         self.config.base_path.clone()
+    }
+
+    async fn install_group_key(&mut self, key: Vec<u8>, timestamp: u64) -> Result<()> {
+        let jwk = primitives::group_key_to_jwk(&key)?;
+        if let Some(ref mut old) = self.group_key {
+            old.zeroize();
+        }
+        self.group_key = Some(key);
+        self.key_timestamp = timestamp;
+        self.config
+            .store
+            .save_group_key(
+                &self.session_id(),
+                KeyData {
+                    key: jwk,
+                    stored_at: timestamp,
+                },
+            )
+            .await
+    }
+
+    /// Load this identity's signing key, or create and persist one.
+    async fn ensure_identity(&mut self) -> Result<()> {
+        if self.identity.is_some() {
+            return Ok(());
+        }
+        let id = &self.config.identity_id;
+        let identity = match self.config.store.load_identity_key(id).await? {
+            Some(data) => Identity::from_private(&wire::jwk_to_signing_key(&data.key)?)?,
+            None => {
+                let identity = Identity::generate()?;
+                let jwk = wire::signing_key_to_jwk(&identity.private_key)?;
+                self.config
+                    .store
+                    .save_identity_key(
+                        id,
+                        KeyData {
+                            key: jwk,
+                            stored_at: now_ms(),
+                        },
+                    )
+                    .await?;
+                identity
+            }
+        };
+        self.identity = Some(identity);
+        Ok(())
+    }
+
+    fn identity(&self) -> Result<&Identity> {
+        self.identity
+            .as_ref()
+            .ok_or_else(|| CryptoError::Other("session not started".into()))
+    }
+
+    fn seal_for(
+        &mut self,
+        peer_id: &str,
+        peer_pub: &[u8],
+        group_key: &[u8],
+    ) -> Result<KeyExchangeMessage> {
+        self.ensure_ecdh_key_pair();
+        signed::seal(
+            &self.config.base_path,
+            &self.config.identity_id,
+            peer_id,
+            self.identity()?,
+            self.ecdh_key_pair(),
+            peer_pub,
+            group_key,
+            self.key_timestamp,
+            self.config.password_hash.as_deref(),
+        )
+    }
+
+    fn check_freshness(&self, peer_id: &str, what: &str, ts: u64) -> Result<()> {
+        let Some(max_age) = self.config.max_announcement_age else {
+            return Ok(());
+        };
+        let now = now_ms();
+        let max_age_ms = max_age.as_millis() as u64;
+        let max_future_ms = DEFAULT_MAX_ANNOUNCEMENT_FUTURE.as_millis() as u64;
+        if ts.saturating_add(max_age_ms) < now {
+            return Err(CryptoError::Other(format!(
+                "{what} from {peer_id} is too old ({} ms)",
+                now.saturating_sub(ts)
+            )));
+        }
+        if ts > now + max_future_ms {
+            return Err(CryptoError::Other(format!(
+                "{what} from {peer_id} is too far in the future ({} ms)",
+                ts.saturating_sub(now)
+            )));
+        }
+        Ok(())
     }
 
     /// Ensure the ECDH key pair is initialized. Call this before accessing
@@ -523,31 +545,45 @@ impl E2ESession {
 
     fn make_public_key_announcement(&mut self) -> Result<PublicKeyAnnouncement> {
         self.ensure_ecdh_key_pair();
-        let kp = self.ecdh_key_pair();
-        let jwk = primitives::public_key_to_jwk(&kp.public_key)?;
-        Ok(PublicKeyAnnouncement {
-            public_key: jwk,
-            timestamp: now_ms(),
-        })
+        let ecdh = primitives::public_key_to_jwk(&self.ecdh_key_pair().public_key)?;
+        signed::announcement(
+            &self.config.base_path,
+            &self.config.identity_id,
+            self.identity()?,
+            ecdh,
+            now_ms(),
+            self.config.password_hash.as_deref(),
+        )
     }
 
-    /// TOFU verification using JWK fingerprint (matches JS implementation).
-    /// Always stores the record on first use. On key change, calls the
-    /// `on_key_change` callback which must return `true` to accept.
-    /// If no callback is set, key changes are rejected.
-    async fn verify_peer_key(
+    /// Whether `identity_jwk` is the key already pinned for `peer_id`.
+    async fn is_pinned(&self, peer_id: &str, identity_jwk: &serde_json::Value) -> Result<bool> {
+        let fp = primitives::fingerprint_jwk(identity_jwk);
+        Ok(self
+            .config
+            .store
+            .load_tofu_record(&self.tofu_id(peer_id))
+            .await?
+            .is_some_and(|r| primitives::constant_time_eq(r.fingerprint.as_bytes(), fp.as_bytes())))
+    }
+
+    fn tofu_id(&self, peer_id: &str) -> String {
+        format!("{}:{}:identity", self.config.base_path, peer_id)
+    }
+
+    /// TOFU on the peer's identity key: pin it on first use. On a key
+    /// change, calls `on_key_change`, which must return `true` to accept;
+    /// without it, changes are rejected.
+    async fn verify_peer_identity(
         &self,
         peer_id: &str,
-        public_key_jwk: &serde_json::Value,
+        identity_jwk: &serde_json::Value,
     ) -> Result<()> {
-        let fp = primitives::fingerprint_jwk(public_key_jwk);
-        let record_id = format!("{}:{}", self.config.base_path, peer_id);
+        let fp = primitives::fingerprint_jwk(identity_jwk);
+        let record_id = self.tofu_id(peer_id);
 
-        let stored = self.config.store.load_tofu_record(&record_id).await?;
-
-        match stored {
+        match self.config.store.load_tofu_record(&record_id).await? {
             None => {
-                // First time — trust on first use
                 self.config
                     .store
                     .save_tofu_record(
@@ -558,10 +594,10 @@ impl E2ESession {
                         },
                     )
                     .await?;
+                Ok(())
             }
             Some(record) => {
                 if !primitives::constant_time_eq(record.fingerprint.as_bytes(), fp.as_bytes()) {
-                    // Key changed — check if caller accepts
                     let accepted = self
                         .config
                         .on_key_change
@@ -571,8 +607,6 @@ impl E2ESession {
                     if !accepted {
                         return Err(CryptoError::TofuViolation(peer_id.to_string()));
                     }
-                    // Update the stored record to the new fingerprint,
-                    // preserving original first_seen
                     self.config
                         .store
                         .save_tofu_record(
@@ -584,10 +618,9 @@ impl E2ESession {
                         )
                         .await?;
                 }
+                Ok(())
             }
         }
-
-        Ok(())
     }
 }
 
@@ -607,552 +640,5 @@ fn now_ms() -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::storage::MemoryKeyStore;
-
-    fn test_config(store: Arc<dyn KeyStore>) -> E2ESessionConfig {
-        E2ESessionConfig {
-            identity_id: "alice".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store,
-            on_key_change: None,
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: None,
-        }
-    }
-
-    #[tokio::test]
-    async fn session_starts_without_key() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        assert!(!session.encrypted());
-    }
-
-    #[tokio::test]
-    async fn enable_encryption_creates_key() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-        assert!(session.encrypted());
-    }
-
-    #[tokio::test]
-    async fn encrypt_decrypt_round_trip() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        let envelope = session.encrypt("Hello, world!").unwrap();
-        assert_eq!(envelope._e2e, 1);
-        assert_eq!(envelope.v, 1);
-
-        let decrypted = session.decrypt(&envelope).await.unwrap();
-        assert_eq!(decrypted, "Hello, world!");
-    }
-
-    #[tokio::test]
-    async fn persists_and_loads_key() {
-        let store = Arc::new(MemoryKeyStore::new());
-
-        let mut session1 = E2ESession::new(test_config(store.clone()));
-        session1.start().await.unwrap();
-        session1.enable_encryption().await.unwrap();
-        let envelope = session1.encrypt("hello").unwrap();
-
-        let mut session2 = E2ESession::new(test_config(store));
-        session2.start().await.unwrap();
-        assert!(session2.encrypted());
-
-        let decrypted = session2.decrypt(&envelope).await.unwrap();
-        assert_eq!(decrypted, "hello");
-    }
-
-    #[tokio::test]
-    async fn key_exchange_between_peers() {
-        let store_a = Arc::new(MemoryKeyStore::new());
-        let store_b = Arc::new(MemoryKeyStore::new());
-
-        let mut alice = E2ESession::new(E2ESessionConfig {
-            identity_id: "alice".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store: store_a,
-            on_key_change: None,
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: None,
-        });
-        alice.start().await.unwrap();
-        let _alice_announcement = alice.enable_encryption().await.unwrap();
-
-        let mut bob = E2ESession::new(E2ESessionConfig {
-            identity_id: "bob".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store: store_b,
-            on_key_change: None,
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: None,
-        });
-        bob.start().await.unwrap();
-        let bob_announcement = bob.request_group_key().unwrap().unwrap();
-
-        let keyex = alice
-            .handle_peer_pubkey("bob", &bob_announcement)
-            .await
-            .unwrap();
-        assert!(keyex.is_some());
-
-        bob.handle_key_exchange(&keyex.unwrap()).await.unwrap();
-        assert!(bob.encrypted());
-
-        let envelope = alice.encrypt("secret message").unwrap();
-        let decrypted = bob.decrypt(&envelope).await.unwrap();
-        assert_eq!(decrypted, "secret message");
-    }
-
-    #[tokio::test]
-    async fn rotate_key_invalidates_old_messages() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        let old_envelope = session.encrypt("before rotation").unwrap();
-        session.rotate_key().await.unwrap();
-
-        let result = session.decrypt(&old_envelope).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn tofu_detects_key_change_and_accepts() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        let store = Arc::new(MemoryKeyStore::new());
-        let changed = Arc::new(AtomicBool::new(false));
-        let changed_clone = changed.clone();
-
-        let mut session = E2ESession::new(E2ESessionConfig {
-            identity_id: "alice".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store: store.clone(),
-            on_key_change: Some(Arc::new(move |_peer, _old, _new| {
-                changed_clone.store(true, Ordering::SeqCst);
-                true // accept the key change
-            })),
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: None,
-        });
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        // First key from Bob — TOFU, trusted
-        let bob_kp1 = primitives::generate_ecdh_key_pair();
-        let ann1 = PublicKeyAnnouncement {
-            public_key: primitives::public_key_to_jwk(&bob_kp1.public_key).unwrap(),
-            timestamp: now_ms(),
-        };
-        session.handle_peer_pubkey("bob", &ann1).await.unwrap();
-        assert!(!changed.load(Ordering::SeqCst));
-
-        // Different key from Bob — should trigger change, accepted by callback
-        let bob_kp2 = primitives::generate_ecdh_key_pair();
-        let ann2 = PublicKeyAnnouncement {
-            public_key: primitives::public_key_to_jwk(&bob_kp2.public_key).unwrap(),
-            timestamp: now_ms(),
-        };
-        session.handle_peer_pubkey("bob", &ann2).await.unwrap();
-        assert!(changed.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test]
-    async fn tofu_rejects_key_change_without_callback() {
-        let store = Arc::new(MemoryKeyStore::new());
-
-        // No onKeyChange callback — key changes should be rejected
-        let mut session = E2ESession::new(test_config(store.clone()));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        // First key from Bob — TOFU, trusted
-        let bob_kp1 = primitives::generate_ecdh_key_pair();
-        let ann1 = PublicKeyAnnouncement {
-            public_key: primitives::public_key_to_jwk(&bob_kp1.public_key).unwrap(),
-            timestamp: now_ms(),
-        };
-        session.handle_peer_pubkey("bob", &ann1).await.unwrap();
-
-        // Different key from Bob — should be rejected (no callback)
-        let bob_kp2 = primitives::generate_ecdh_key_pair();
-        let ann2 = PublicKeyAnnouncement {
-            public_key: primitives::public_key_to_jwk(&bob_kp2.public_key).unwrap(),
-            timestamp: now_ms(),
-        };
-        let result = session.handle_peer_pubkey("bob", &ann2).await;
-        assert!(matches!(result, Err(CryptoError::TofuViolation(_))));
-    }
-
-    #[tokio::test]
-    async fn tofu_rejects_key_change_when_callback_returns_false() {
-        let store = Arc::new(MemoryKeyStore::new());
-
-        let mut session = E2ESession::new(E2ESessionConfig {
-            identity_id: "alice".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store: store.clone(),
-            on_key_change: Some(Arc::new(|_peer, _old, _new| false)),
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: None,
-        });
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        let bob_kp1 = primitives::generate_ecdh_key_pair();
-        let ann1 = PublicKeyAnnouncement {
-            public_key: primitives::public_key_to_jwk(&bob_kp1.public_key).unwrap(),
-            timestamp: now_ms(),
-        };
-        session.handle_peer_pubkey("bob", &ann1).await.unwrap();
-
-        let bob_kp2 = primitives::generate_ecdh_key_pair();
-        let ann2 = PublicKeyAnnouncement {
-            public_key: primitives::public_key_to_jwk(&bob_kp2.public_key).unwrap(),
-            timestamp: now_ms(),
-        };
-        let result = session.handle_peer_pubkey("bob", &ann2).await;
-        assert!(matches!(result, Err(CryptoError::TofuViolation(_))));
-    }
-
-    #[tokio::test]
-    async fn tofu_stores_records_without_callback() {
-        let store = Arc::new(MemoryKeyStore::new());
-
-        // No onKeyChange callback
-        let mut session = E2ESession::new(test_config(store.clone()));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        let bob_kp = primitives::generate_ecdh_key_pair();
-        let ann = PublicKeyAnnouncement {
-            public_key: primitives::public_key_to_jwk(&bob_kp.public_key).unwrap(),
-            timestamp: now_ms(),
-        };
-        session.handle_peer_pubkey("bob", &ann).await.unwrap();
-
-        // TOFU record should be stored even without callback
-        let record = store.load_tofu_record("/test/room/1:bob").await.unwrap();
-        assert!(record.is_some());
-    }
-
-    #[tokio::test]
-    async fn empty_from_id_rejected() {
-        let store_a = Arc::new(MemoryKeyStore::new());
-        let store_b = Arc::new(MemoryKeyStore::new());
-
-        let mut alice = E2ESession::new(E2ESessionConfig {
-            identity_id: "alice".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store: store_a,
-            on_key_change: None,
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: None,
-        });
-        alice.start().await.unwrap();
-
-        let mut bob = E2ESession::new(E2ESessionConfig {
-            identity_id: "bob".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store: store_b,
-            on_key_change: None,
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: None,
-        });
-        bob.start().await.unwrap();
-        bob.enable_encryption().await.unwrap();
-        let bob_announcement = bob.request_group_key().unwrap();
-
-        // Craft a message with empty from_id
-        let msg = KeyExchangeMessage {
-            from_id: String::new(),
-            encrypted_key: "AAAA".to_string(),
-            iv: "BBBB".to_string(),
-            sender_public_key: serde_json::json!({}),
-        };
-        let result = alice.handle_key_exchange(&msg).await;
-        assert!(matches!(result, Err(CryptoError::InvalidKey(_))));
-
-        // Suppress unused variable warning
-        drop(bob_announcement);
-    }
-
-    #[tokio::test]
-    async fn encrypt_after_destroy_fails() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-        session.destroy();
-
-        let result = session.encrypt("test");
-        assert!(matches!(result, Err(CryptoError::SessionDestroyed)));
-    }
-
-    #[tokio::test]
-    async fn decrypt_after_destroy_fails() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-        let envelope = session.encrypt("test").unwrap();
-        session.destroy();
-
-        let result = session.decrypt(&envelope).await;
-        assert!(matches!(result, Err(CryptoError::SessionDestroyed)));
-    }
-
-    #[tokio::test]
-    async fn handle_peer_pubkey_after_destroy_fails() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-        session.destroy();
-
-        let bob_kp = primitives::generate_ecdh_key_pair();
-        let ann = PublicKeyAnnouncement {
-            public_key: primitives::public_key_to_jwk(&bob_kp.public_key).unwrap(),
-            timestamp: now_ms(),
-        };
-        let result = session.handle_peer_pubkey("bob", &ann).await;
-        assert!(matches!(result, Err(CryptoError::SessionDestroyed)));
-    }
-
-    #[tokio::test]
-    async fn handle_key_exchange_after_destroy_fails() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        session.destroy();
-
-        let msg = KeyExchangeMessage {
-            from_id: "bob".to_string(),
-            encrypted_key: "AAAA".to_string(),
-            iv: "BBBB".to_string(),
-            sender_public_key: serde_json::json!({}),
-        };
-        let result = session.handle_key_exchange(&msg).await;
-        assert!(matches!(result, Err(CryptoError::SessionDestroyed)));
-    }
-
-    #[tokio::test]
-    async fn decrypt_rejects_unknown_envelope_version() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        let envelope = E2EEnvelope {
-            _e2e: 1,
-            ct: "AAAA".to_string(),
-            iv: "BBBB".to_string(),
-            v: 2,
-        };
-        let result = session.decrypt(&envelope).await;
-        assert!(matches!(result, Err(CryptoError::DecryptionFailed(_))));
-    }
-
-    #[tokio::test]
-    async fn should_rotate_returns_false_without_interval() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-        assert!(!session.should_rotate());
-    }
-
-    #[tokio::test]
-    async fn rotation_tracks_count_and_timestamp() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(test_config(store));
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        assert_eq!(session.rotation_count(), 0);
-        assert!(session.last_rotation().is_some()); // set by enable_encryption
-
-        session.rotate_key().await.unwrap();
-        assert_eq!(session.rotation_count(), 1);
-
-        session.rotate_key().await.unwrap();
-        assert_eq!(session.rotation_count(), 2);
-    }
-
-    #[tokio::test]
-    async fn maybe_rotate_triggers_when_due() {
-        use std::sync::atomic::{AtomicU32, Ordering};
-
-        let store = Arc::new(MemoryKeyStore::new());
-        let rotation_cb_count = Arc::new(AtomicU32::new(0));
-        let cb_clone = rotation_cb_count.clone();
-
-        let mut session = E2ESession::new(E2ESessionConfig {
-            identity_id: "alice".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store,
-            on_key_change: None,
-            password_hash: None,
-            rotation_interval: Some(Duration::from_secs(60)),
-            on_rotation: Some(Arc::new(move || {
-                cb_clone.fetch_add(1, Ordering::SeqCst);
-            })),
-            max_announcement_age: None,
-        });
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        // Not due yet (just created)
-        let result = session.maybe_rotate().await.unwrap();
-        assert!(result.is_none());
-
-        // Force last_rotation to the past
-        session.last_rotation = Some(now_ms() - 120_000);
-        let result = session.maybe_rotate().await.unwrap();
-        assert!(result.is_some());
-        assert_eq!(rotation_cb_count.load(Ordering::SeqCst), 1);
-        assert_eq!(session.rotation_count(), 1);
-    }
-
-    #[tokio::test]
-    async fn timestamp_validation_rejects_old_announcement() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(E2ESessionConfig {
-            identity_id: "alice".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store,
-            on_key_change: None,
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: Some(Duration::from_secs(300)),
-        });
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        let bob_kp = primitives::generate_ecdh_key_pair();
-        let old_announcement = PublicKeyAnnouncement {
-            public_key: primitives::public_key_to_jwk(&bob_kp.public_key).unwrap(),
-            timestamp: now_ms() - 600_000, // 10 min ago
-        };
-        let result = session.handle_peer_pubkey("bob", &old_announcement).await;
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("too old"));
-    }
-
-    #[tokio::test]
-    async fn timestamp_validation_rejects_future_announcement() {
-        let store = Arc::new(MemoryKeyStore::new());
-        let mut session = E2ESession::new(E2ESessionConfig {
-            identity_id: "alice".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store,
-            on_key_change: None,
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: Some(Duration::from_secs(300)),
-        });
-        session.start().await.unwrap();
-        session.enable_encryption().await.unwrap();
-
-        let bob_kp = primitives::generate_ecdh_key_pair();
-        let future_announcement = PublicKeyAnnouncement {
-            public_key: primitives::public_key_to_jwk(&bob_kp.public_key).unwrap(),
-            timestamp: now_ms() + 60_000, // 1 min in future
-        };
-        let result = session
-            .handle_peer_pubkey("bob", &future_announcement)
-            .await;
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("future"));
-    }
-
-    #[tokio::test]
-    async fn replay_protection_rejects_duplicate_key_exchange() {
-        let store_a = Arc::new(MemoryKeyStore::new());
-        let store_b = Arc::new(MemoryKeyStore::new());
-
-        // Alice has the group key
-        let mut alice = E2ESession::new(E2ESessionConfig {
-            identity_id: "alice".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store: store_a,
-            on_key_change: None,
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: None,
-        });
-        alice.start().await.unwrap();
-        alice.enable_encryption().await.unwrap();
-
-        // Bob requests the key
-        let mut bob = E2ESession::new(E2ESessionConfig {
-            identity_id: "bob".to_string(),
-            base_path: "/test/room/1".to_string(),
-            store: store_b,
-            on_key_change: None,
-            password_hash: None,
-            rotation_interval: None,
-            on_rotation: None,
-            max_announcement_age: None,
-        });
-        bob.start().await.unwrap();
-        let bob_announcement = bob.request_group_key().unwrap().unwrap();
-
-        // Alice distributes key to Bob
-        let keyex = alice
-            .handle_peer_pubkey("bob", &bob_announcement)
-            .await
-            .unwrap()
-            .unwrap();
-
-        // First receive should succeed
-        bob.handle_key_exchange(&keyex).await.unwrap();
-
-        // Replay of the same message should fail
-        let result = bob.handle_key_exchange(&keyex).await;
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("replayed"));
-    }
-
-    #[tokio::test]
-    async fn persisted_key_restores_last_rotation() {
-        let store = Arc::new(MemoryKeyStore::new());
-
-        let mut session1 = E2ESession::new(test_config(store.clone()));
-        session1.start().await.unwrap();
-        session1.enable_encryption().await.unwrap();
-        let rotation_ts = session1.last_rotation().unwrap();
-        assert!(rotation_ts > 0);
-
-        let mut session2 = E2ESession::new(test_config(store));
-        session2.start().await.unwrap();
-        assert_eq!(session2.last_rotation(), Some(rotation_ts));
-    }
-}
+#[path = "protocol_tests.rs"]
+mod tests;

@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
 use crate::{Bridge, BridgeConfig, BridgeError, BridgeEvent, Result};
 
@@ -159,6 +159,16 @@ impl Bridge for OscBridge {
                     Ok((len, from)) => {
                         debug!("OSC received {} bytes from {}", len, from);
 
+                        // Bundles nested past the limit would overflow
+                        // the decoder's stack.
+                        if !clasp_core::limits::osc_nesting_within(
+                            &buf[..len],
+                            clasp_core::limits::MAX_OSC_BUNDLE_DEPTH,
+                        ) {
+                            debug!("OSC packet from {} nests bundles too deep", from);
+                            continue;
+                        }
+
                         // Parse OSC packet
                         match rosc::decoder::decode_udp(&buf[..len]) {
                             Ok((_, packet)) => {
@@ -223,7 +233,8 @@ impl Bridge for OscBridge {
                 Message::Publish(pub_msg) => &pub_msg.address,
                 _ => "",
             };
-            warn!(
+            // Every SET is downgraded, so this is one line per message sent.
+            debug!(
                 address = %address,
                 original_qos = ?original_qos,
                 "CLASP->OSC: QoS downgraded to Fire (UDP has no delivery guarantees)"
@@ -319,17 +330,24 @@ fn packet_to_messages(packet: &OscPacket, namespace: &str) -> Option<Vec<Message
             if messages.is_empty() {
                 None
             } else {
-                // Wrap in bundle with timestamp
-                let timestamp = bundle.timetag.seconds as u64 * 1_000_000
-                    + (bundle.timetag.fractional as u64 * 1_000_000 / u32::MAX as u64);
-
                 Some(vec![Message::Bundle(clasp_core::BundleMessage {
-                    timestamp: Some(timestamp),
+                    timestamp: timetag_to_micros(bundle.timetag.seconds, bundle.timetag.fractional),
                     messages,
                 })])
             }
         }
     }
+}
+
+/// Seconds from the NTP epoch (1900), which OSC timetags count from, to
+/// the Unix epoch, which CLASP timestamps count from.
+const NTP_TO_UNIX_SECONDS: u64 = 2_208_988_800;
+
+/// An OSC timetag as a CLASP bundle timestamp (Unix microseconds). The
+/// timetag 0.1 means "immediately", and so does a time before 1970.
+fn timetag_to_micros(seconds: u32, fractional: u32) -> Option<u64> {
+    let unix = (seconds as u64).checked_sub(NTP_TO_UNIX_SECONDS)?;
+    Some(unix * 1_000_000 + ((fractional as u64 * 1_000_000) >> 32))
 }
 
 #[cfg(test)]
@@ -343,6 +361,19 @@ mod tests {
         assert_eq!(
             osc_arg_to_value(&OscType::String("test".to_string())),
             Value::String("test".to_string())
+        );
+    }
+
+    #[test]
+    fn a_timetag_counts_from_1900_and_becomes_unix_microseconds() {
+        assert_eq!(timetag_to_micros(0, 1), None);
+        assert_eq!(timetag_to_micros(2_208_988_799, 0), None);
+        assert_eq!(timetag_to_micros(2_208_988_800, 0), Some(0));
+        // 2026-12-27T00:00:00Z and a half second
+        let unix = 1_798_329_600u64;
+        assert_eq!(
+            timetag_to_micros((unix + NTP_TO_UNIX_SECONDS) as u32, 1 << 31),
+            Some(unix * 1_000_000 + 500_000)
         );
     }
 

@@ -2,13 +2,11 @@
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRouters } from '../../composables/useRouters'
 import { useConnections } from '../../composables/useConnections'
-import { useBridges } from '../../composables/useBridges'
 import { useMonitor } from '../../composables/useMonitor'
 import EmptyState from '../shared/EmptyState.vue'
 
 const { routers } = useRouters()
 const { connections } = useConnections()
-const { bridges } = useBridges()
 const { signalRate } = useMonitor()
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
@@ -16,7 +14,7 @@ const containerRef = ref<HTMLDivElement | null>(null)
 
 interface FlowNode {
   id: string
-  type: 'router' | 'connection' | 'bridge'
+  type: 'router' | 'connection'
   name: string
   protocol?: string
   status: string

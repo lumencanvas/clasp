@@ -11,6 +11,8 @@
  */
 
 import { encode as msgpackEncode, decode as msgpackDecode } from '@msgpack/msgpack';
+import { encodeCorrelation, withCorrelation } from './correlation';
+import { featureBits, featureNames, HELLO_FEATURES, WELCOME_FEATURES } from './feature-bits';
 import {
   Message,
   QoS,
@@ -63,6 +65,7 @@ export const MSG = {
   SET: 0x21,
   GET: 0x22,
   SNAPSHOT: 0x23,
+  LOGGED: 0x25,
   BUNDLE: 0x30,
   SYNC: 0x40,
   PING: 0x41,
@@ -72,6 +75,12 @@ export const MSG = {
   QUERY: 0x60,
   RESULT: 0x61,
 } as const;
+
+/**
+ * The `resume` value that asks the router to start a resumable subscription
+ * from the present (the largest u64).
+ */
+export const RESUME_FROM_PRESENT = 0xffffffffffffffffn;
 
 /** Value type codes */
 export const VAL = {
@@ -300,6 +309,11 @@ export function encodeMessageBinary(message: Message): Uint8Array {
     case 'PUBLISH':
       offset = encodePublish(view, offset, message);
       break;
+    case 'LOGGED':
+      view.setUint8(offset++, MSG.LOGGED);
+      view.setBigUint64(offset, BigInt(message.seq), false);
+      offset = encodePublishBody(view, offset + 8, message.publish);
+      break;
     case 'SET':
       offset = encodeSet(view, offset, message);
       break;
@@ -469,7 +483,11 @@ function encodeSet(view: DataView, offset: number, msg: SetMessage): number {
 
 function encodePublish(view: DataView, offset: number, msg: PublishMessage): number {
   view.setUint8(offset++, MSG.PUBLISH);
+  return encodePublishBody(view, offset, msg);
+}
 
+/** A PUBLISH without its type byte, as PUBLISH and LOGGED carry it. */
+function encodePublishBody(view: DataView, offset: number, msg: PublishMessage): number {
   const sigCode = msg.signal ? getSignalTypeCode(msg.signal) : SIG.EVENT;
   const phaseCode = msg.phase ? getPhaseCode(msg.phase) : PHASE.START;
 
@@ -529,16 +547,7 @@ function encodeHello(view: DataView, offset: number, msg: HelloMessage): number 
   view.setUint8(offset++, MSG.HELLO);
   view.setUint8(offset++, msg.version);
 
-  // Feature flags
-  let features = 0;
-  for (const f of msg.features) {
-    if (f === 'param') features |= 0x80;
-    if (f === 'event') features |= 0x40;
-    if (f === 'stream') features |= 0x20;
-    if (f === 'gesture') features |= 0x10;
-    if (f === 'timeline') features |= 0x08;
-  }
-  view.setUint8(offset++, features);
+  view.setUint8(offset++, featureBits(msg.features, HELLO_FEATURES));
 
   // Name
   offset = encodeString(view, offset, msg.name);
@@ -558,16 +567,7 @@ function encodeWelcome(view: DataView, offset: number, msg: WelcomeMessage): num
   view.setUint8(offset++, MSG.WELCOME);
   view.setUint8(offset++, msg.version);
 
-  // Feature flags
-  let features = 0;
-  for (const f of msg.features) {
-    if (f === 'param') features |= 0x80;
-    if (f === 'event') features |= 0x40;
-    if (f === 'stream') features |= 0x20;
-    if (f === 'gesture') features |= 0x10;
-    if (f === 'timeline') features |= 0x08;
-  }
-  view.setUint8(offset++, features);
+  view.setUint8(offset++, featureBits(msg.features, WELCOME_FEATURES));
 
   // Server time
   view.setBigUint64(offset, BigInt(msg.time), false);
@@ -662,6 +662,7 @@ function encodeSubscribe(view: DataView, offset: number, msg: SubscribeMessage):
     if (msg.options.epsilon !== undefined) optFlags |= 0x02;
     if (msg.options.history !== undefined) optFlags |= 0x04;
     if (msg.options.window !== undefined) optFlags |= 0x08;
+    if (msg.options.resume !== undefined) optFlags |= 0x10;
     view.setUint8(offset++, optFlags);
 
     if (msg.options.maxRate !== undefined) {
@@ -680,6 +681,11 @@ function encodeSubscribe(view: DataView, offset: number, msg: SubscribeMessage):
       view.setUint32(offset, msg.options.window, false);
       offset += 4;
     }
+    // Last, so decoders that predate it read the other options unchanged.
+    if (msg.options.resume !== undefined) {
+      view.setBigUint64(offset, BigInt(msg.options.resume), false);
+      offset += 8;
+    }
   } else {
     view.setUint8(offset++, 0);
   }
@@ -697,7 +703,7 @@ function encodeUnsubscribe(view: DataView, offset: number, msg: UnsubscribeMessa
 function encodeGet(view: DataView, offset: number, msg: GetMessage): number {
   view.setUint8(offset++, MSG.GET);
   offset = encodeString(view, offset, msg.address);
-  return offset;
+  return encodeCorrelation(view, offset, msg.correlationId);
 }
 
 function encodeSnapshot(view: DataView, offset: number, msg: SnapshotMessage): number {
@@ -724,7 +730,7 @@ function encodeSnapshot(view: DataView, offset: number, msg: SnapshotMessage): n
     }
   }
 
-  return offset;
+  return encodeCorrelation(view, offset, msg.correlationId);
 }
 
 function encodeBundle(view: DataView, offset: number, msg: BundleMessage): number {
@@ -874,6 +880,12 @@ function decodeV3Binary(data: Uint8Array): Message {
       return decodeUnsubscribe(view, offset);
     case MSG.PUBLISH:
       return decodePublish(view, offset);
+    case MSG.LOGGED:
+      return {
+        type: 'LOGGED',
+        seq: Number(view.getBigUint64(offset, false)),
+        publish: decodePublish(view, offset + 8),
+      };
     case MSG.SET:
       return decodeSet(view, offset);
     case MSG.GET:
@@ -1005,12 +1017,7 @@ function decodeHello(view: DataView, offset: number): HelloMessage {
   const version = view.getUint8(offset++);
   const featureFlags = view.getUint8(offset++);
 
-  const features: string[] = [];
-  if (featureFlags & 0x80) features.push('param');
-  if (featureFlags & 0x40) features.push('event');
-  if (featureFlags & 0x20) features.push('stream');
-  if (featureFlags & 0x10) features.push('gesture');
-  if (featureFlags & 0x08) features.push('timeline');
+  const features = featureNames(featureFlags, HELLO_FEATURES);
 
   const [name, o1] = decodeString(view, offset);
   offset = o1;
@@ -1029,12 +1036,7 @@ function decodeWelcome(view: DataView, offset: number): WelcomeMessage {
   const version = view.getUint8(offset++);
   const featureFlags = view.getUint8(offset++);
 
-  const features: string[] = [];
-  if (featureFlags & 0x80) features.push('param');
-  if (featureFlags & 0x40) features.push('event');
-  if (featureFlags & 0x20) features.push('stream');
-  if (featureFlags & 0x10) features.push('gesture');
-  if (featureFlags & 0x08) features.push('timeline');
+  const features = featureNames(featureFlags, WELCOME_FEATURES);
 
   const time = Number(view.getBigUint64(offset, false));
   offset += 8;
@@ -1160,6 +1162,11 @@ function decodeSubscribe(view: DataView, offset: number): SubscribeMessage {
       options.window = view.getUint32(offset, false);
       offset += 4;
     }
+    if (optFlags & 0x10) {
+      const resume = view.getBigUint64(offset, false);
+      offset += 8;
+      options.resume = resume <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(resume) : resume;
+    }
   }
 
   return { type: 'SUBSCRIBE', id, pattern, types: types.length > 0 ? types : undefined, options };
@@ -1171,8 +1178,8 @@ function decodeUnsubscribe(view: DataView, offset: number): UnsubscribeMessage {
 }
 
 function decodeGet(view: DataView, offset: number): GetMessage {
-  const [address, _] = decodeString(view, offset);
-  return { type: 'GET', address };
+  const [address, end] = decodeString(view, offset);
+  return withCorrelation({ type: 'GET', address }, view, end);
 }
 
 function decodeSnapshot(view: DataView, offset: number): SnapshotMessage {
@@ -1206,7 +1213,7 @@ function decodeSnapshot(view: DataView, offset: number): SnapshotMessage {
     params.push({ address, value, revision, writer, timestamp });
   }
 
-  return { type: 'SNAPSHOT', params };
+  return withCorrelation({ type: 'SNAPSHOT', params }, view, offset);
 }
 
 function decodeBundle(view: DataView, offset: number): BundleMessage {

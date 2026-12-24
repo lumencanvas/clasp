@@ -6,11 +6,11 @@ order: 6
 
 # Rules Schema
 
-Complete reference for the rules engine JSON file loaded via the `--rules` CLI flag or the `set_rules_engine()` router method. For a guided walkthrough of building rules, see the examples below.
+Complete reference for the rules engine JSON file loaded via the `--rules` relay flag. In Rust, `clasp_rules::parse_rules_file` reads the same format, and `Router::with_rules` installs the engine. For a guided walkthrough of building rules, see the examples below.
 
 ## Top-Level Structure
 
-A rules file is a JSON object with a single `rules` key containing an array of Rule objects.
+A rules file is a JSON object with a single `rules` key containing an array of Rule objects. A bare array of Rule objects is accepted too. The relay refuses to start if any rule does not parse or has an empty id, and names the rule in the error. Give each rule its own id: when two share one, the later replaces the earlier, as in 4.5, and the relay logs a warning (deprecated). `clasp_rules::parse_rules_file` refuses such a file.
 
 ```json
 {
@@ -25,13 +25,13 @@ A rules file is a JSON object with a single `rules` key containing an array of R
 
 | Field        | Type           | Required | Default | Description                                         |
 |--------------|----------------|----------|---------|-----------------------------------------------------|
-| `id`         | string         | Yes      | --      | Unique identifier for the rule                      |
-| `name`       | string         | Yes      | --      | Human-readable name                                 |
+| `id`         | string         | Yes      | none    | Unique identifier for the rule                      |
+| `name`       | string         | No       | the id  | Human-readable name                                 |
 | `enabled`    | bool           | No       | `true`  | Whether the rule is active                          |
-| `trigger`    | Trigger        | Yes      | --      | What causes the rule to evaluate                    |
+| `trigger`    | Trigger        | Yes      | none    | What causes the rule to evaluate                    |
 | `conditions` | Condition[]    | No       | `[]`    | All conditions must be true for actions to execute  |
-| `actions`    | RuleAction[]   | Yes      | --      | Actions to execute when triggered and conditions met|
-| `cooldown`   | number         | No       | --      | Minimum seconds between firings                     |
+| `actions`    | RuleAction[]   | Yes      | none    | Actions to execute when triggered and conditions met; at least one |
+| `cooldown`   | number         | No       | none    | Minimum seconds between firings (fractions allowed) |
 
 ## Triggers
 
@@ -55,7 +55,7 @@ Fires when a parameter matching the glob pattern changes value.
 
 ### on_threshold
 
-Fires when a numeric parameter crosses a threshold boundary. The rule fires on the transition, not while the value remains above or below.
+Fires on each write of a numeric value past the threshold to the address. It fires on every such write, not only when the value crosses: a sensor that reports 31, 32, 33 fires the rule three times, so give the rule a `cooldown` to fire it less often. Writes of a value that is not a number do not fire it.
 
 ```json
 {
@@ -69,10 +69,10 @@ Fires when a numeric parameter crosses a threshold boundary. The rule fires on t
 |-----------|--------|----------|-----------------------------------------------|
 | `type`    | string | Yes      | Must be `"on_threshold"`                      |
 | `address` | string | Yes      | Exact CLASP address to monitor                |
-| `above`   | number | No*      | Fire when value crosses upward past this value |
-| `below`   | number | No*      | Fire when value crosses downward past this value |
+| `above`   | number | No*      | Fire when the value written is greater than this |
+| `below`   | number | No*      | Fire when the value written is less than this |
 
-*At least one of `above` or `below` must be specified. Both may be specified to fire on either crossing.
+*At least one of `above` or `below` must be specified. With both, the rule fires when the value is above `above` or below `below`.
 
 ### on_event
 
@@ -92,7 +92,7 @@ Fires when an event signal is emitted matching the glob pattern.
 
 ### on_interval
 
-Fires periodically on a timer.
+Fires periodically on a timer, the first time when the relay starts.
 
 ```json
 {
@@ -104,11 +104,11 @@ Fires periodically on a timer.
 | Field     | Type   | Required | Description                        |
 |-----------|--------|----------|------------------------------------|
 | `type`    | string | Yes      | Must be `"on_interval"`            |
-| `seconds` | number | Yes      | Interval in seconds between firings |
+| `seconds` | number | Yes      | Interval in seconds between firings, at least 1 |
 
 ## Conditions
 
-Conditions are optional guards. When present, all conditions must evaluate to true for the rule's actions to execute. Each condition reads a current parameter value and compares it using an operator.
+Conditions are optional guards. When present, all conditions must evaluate to true for the rule's actions to execute. Each condition reads a current parameter value and compares it using an operator. A condition on an address with no value is false.
 
 ```json
 {
@@ -128,12 +128,14 @@ Conditions are optional guards. When present, all conditions must evaluate to tr
 
 | Operator | Description              | Applicable Types          |
 |----------|--------------------------|---------------------------|
-| `eq`     | Equal to                 | All types                 |
-| `ne`     | Not equal to             | All types                 |
+| `eq`     | Equal to                 | Numbers, booleans, strings |
+| `ne`     | Not equal to             | Numbers, booleans, strings |
 | `gt`     | Greater than             | Numbers                   |
 | `gte`    | Greater than or equal to | Numbers                   |
 | `lt`     | Less than                | Numbers                   |
 | `lte`    | Less than or equal to    | Numbers                   |
+
+Both sides must have the same type, or the condition is false. An integer and a float are different types: `"value": 1` does not match a stored `1.0`, so write `1.0` to compare with a float param. Arrays, maps, bytes and null never compare equal.
 
 ## Actions
 
@@ -159,7 +161,7 @@ Sets a parameter to a fixed value.
 
 ### publish
 
-Emits an event signal.
+Sends a PUBLISH to the matching subscribers: an event, unless `signal` names another type.
 
 ```json
 {
@@ -173,11 +175,12 @@ Emits an event signal.
 |-----------|--------|----------|--------------------------|
 | `type`    | string | Yes      | Must be `"publish"`      |
 | `address` | string | Yes      | Event address to emit on |
-| `value`   | any    | Yes      | Event payload            |
+| `value`   | any    | No       | Event payload            |
+| `signal`  | string | No       | `event` (default), `stream`, `gesture` or `timeline` |
 
 ### set_from_trigger
 
-Copies the value that caused the trigger to fire, optionally applying a transform, and sets it on a target address. Only valid with `on_change` and `on_threshold` triggers.
+Copies the value that caused the trigger to fire, optionally applying a transform, and sets it on a target address. With `on_event` the trigger value is the event's value; an `on_interval` trigger has no value, so the target is set to null.
 
 ```json
 {
@@ -191,11 +194,11 @@ Copies the value that caused the trigger to fire, optionally applying a transfor
 |-------------|-----------|----------|--------------------------------------|
 | `type`      | string    | Yes      | Must be `"set_from_trigger"`         |
 | `address`   | string    | Yes      | Target CLASP address                 |
-| `transform` | Transform | Yes      | Transform to apply to trigger value  |
+| `transform` | Transform | No       | Transform to apply to trigger value; `identity` if not given |
 
 ### delay
 
-Pauses execution for a specified duration before the next action in the sequence runs.
+Accepted, but the relay does not carry it out: every action of a rule runs at once, so a `delay` pauses nothing. To space actions in time, trigger them from a client.
 
 ```json
 {
@@ -207,11 +210,11 @@ Pauses execution for a specified duration before the next action in the sequence
 | Field          | Type   | Required | Description                |
 |----------------|--------|----------|----------------------------|
 | `type`         | string | Yes      | Must be `"delay"`          |
-| `milliseconds` | number | Yes      | Pause duration in milliseconds |
+| `milliseconds` | number | Yes      | Pause duration in milliseconds (not applied) |
 
 ## Transforms
 
-Transforms modify a numeric value before it is written. Used by the `set_from_trigger` action.
+Transforms modify a numeric value before it is written. Used by the `set_from_trigger` action. A value that is not a number passes through every transform unchanged, and the result of `scale`, `clamp` and `invert` is a float.
 
 ### identity
 
@@ -234,7 +237,7 @@ Applies a linear transformation: `output = value * factor + offset`.
 | Field    | Type   | Required | Description        |
 |----------|--------|----------|--------------------|
 | `factor` | number | Yes      | Multiplication factor |
-| `offset` | number | Yes      | Additive offset    |
+| `offset` | number | No       | Additive offset; `0` if not given |
 
 Input `100` with `factor: 1.8, offset: 32` produces output `212` (Celsius to Fahrenheit).
 
@@ -255,29 +258,29 @@ Input `150` with `min: 0, max: 100` produces output `100`.
 
 ### threshold
 
-Converts a numeric value to one of two binary outputs based on a cutoff.
+Converts a numeric value to `true` when it is greater than the cutoff and `false` otherwise.
 
 ```json
-{ "type": "threshold", "value": 50, "above": true, "below": false }
+{ "type": "threshold", "value": 50 }
 ```
 
 | Field   | Type   | Required | Description                              |
 |---------|--------|----------|------------------------------------------|
 | `value` | number | Yes      | Threshold cutoff                         |
-| `above` | any    | Yes      | Output when input >= threshold           |
-| `below` | any    | Yes      | Output when input < threshold            |
+| `above` | bool   | No       | Output when input > threshold; only `true` is supported |
+| `below` | bool   | No       | Output otherwise; only `false` is supported |
 
-Input `75` with `value: 50, above: true, below: false` produces output `true`.
+Input `75` with `value: 50` produces `true`; input `50` produces `false`. A file that asks for other outputs is refused when it loads.
 
 ### invert
 
-Computes `1.0 - value`. Useful for inverting normalized (0.0--1.0) values.
+Computes `max - (value - min)`, with `min` 0 and `max` 1 unless given, so by default `1.0 - value`. Useful for inverting normalized (0.0 to 1.0) values.
 
 ```json
 { "type": "invert" }
 ```
 
-Input `0.3` produces output `0.7`.
+Input `0.3` produces output `0.7`. With `{ "type": "invert", "min": 0, "max": 255 }`, input `55` produces `200`.
 
 ## Complete Example
 
@@ -347,5 +350,5 @@ A rules file that monitors temperature sensors and mirrors light values:
 
 ## Next Steps
 
-- [App Config Schema](app-config-schema.md) -- scopes, write rules, and rate limits for the relay server
-- [Router Config](router-config.md) -- embedding a router in Rust with `RouterConfig`
+- [App Config Schema](app-config-schema.md): scopes, write rules, and rate limits for the relay server
+- [Router Config](router-config.md): embedding a router in Rust with `RouterConfig`

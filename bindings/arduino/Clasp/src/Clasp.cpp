@@ -17,20 +17,30 @@ void _clasp_set_millis_increment(unsigned long inc) { _millis_auto_increment = i
 void _clasp_reset_millis() { _millis_counter = 0; _millis_auto_increment = 0; }
 #endif
 
-ClaspClient::ClaspClient(Client& client)
+// Nothing in this file may use CLASP_MAX_PACKET_SIZE, CLASP_MAX_SUBSCRIPTIONS
+// or CLASP_KEEPALIVE_MS: a sketch may define them, and this file cannot see it.
+
+ClaspClientBase::ClaspClientBase(Client& client, uint8_t* txBuf, uint8_t* rxBuf,
+                                 uint16_t bufSize, Subscription* subs, uint8_t maxSubs,
+                                 unsigned long keepaliveMs)
   : _client(&client)
   , _connected(false)
   , _welcomed(false)
+  , _txBuf(txBuf)
+  , _rxBuf(rxBuf)
+  , _bufSize(bufSize)
   , _rxPos(0)
   , _rxState(WAIT_TCP_PREFIX)
   , _rxFrameLen(0)
+  , _subs(subs)
+  , _maxSubs(maxSubs)
   , _nextSubId(1)
+  , _keepaliveMs(keepaliveMs)
   , _lastActivity(0)
 {
-  memset(_subs, 0, sizeof(_subs));
 }
 
-bool ClaspClient::connect(const char* host, uint16_t port, const char* name) {
+bool ClaspClientBase::connect(const char* host, uint16_t port, const char* name) {
   if (!_client->connect(host, port)) {
     return false;
   }
@@ -43,7 +53,7 @@ bool ClaspClient::connect(const char* host, uint16_t port, const char* name) {
 
   // Send HELLO
   size_t frameLen = ClaspCodec::buildHelloFrame(
-    _txBuf, sizeof(_txBuf), name ? name : "arduino"
+    _txBuf, _bufSize, name ? name : "arduino"
   );
   if (frameLen == 0 || !sendFrame(_txBuf, frameLen)) {
     disconnect();
@@ -65,14 +75,22 @@ bool ClaspClient::connect(const char* host, uint16_t port, const char* name) {
     return false;
   }
 
+  // The router knows nothing of an earlier connection's subscriptions.
+  for (uint8_t i = 0; i < _maxSubs; i++) {
+    if (_subs[i].active && !sendSubscribe(_subs[i].pattern, _subs[i].subId)) {
+      disconnect();
+      return false;
+    }
+  }
+
   return true;
 }
 
-bool ClaspClient::connected() {
+bool ClaspClientBase::connected() {
   return _connected && _client->connected();
 }
 
-void ClaspClient::disconnect() {
+void ClaspClientBase::disconnect() {
   if (_client->connected()) {
     _client->stop();
   }
@@ -82,70 +100,70 @@ void ClaspClient::disconnect() {
   _rxState = WAIT_TCP_PREFIX;
 }
 
-bool ClaspClient::set(const char* address, float value) {
+bool ClaspClientBase::set(const char* address, float value) {
   if (!connected()) return false;
-  size_t len = ClaspCodec::buildSetFrame(_txBuf, sizeof(_txBuf), address, value);
+  size_t len = ClaspCodec::buildSetFrame(_txBuf, _bufSize, address, value);
   return len > 0 && sendFrame(_txBuf, len);
 }
 
-bool ClaspClient::set(const char* address, int32_t value) {
+bool ClaspClientBase::set(const char* address, int32_t value) {
   if (!connected()) return false;
-  size_t len = ClaspCodec::buildSetFrame(_txBuf, sizeof(_txBuf), address, value);
+  size_t len = ClaspCodec::buildSetFrame(_txBuf, _bufSize, address, value);
   return len > 0 && sendFrame(_txBuf, len);
 }
 
-bool ClaspClient::set(const char* address, const char* value) {
+bool ClaspClientBase::set(const char* address, const char* value) {
   if (!connected()) return false;
-  size_t len = ClaspCodec::buildSetFrame(_txBuf, sizeof(_txBuf), address, value);
+  size_t len = ClaspCodec::buildSetFrame(_txBuf, _bufSize, address, value);
   return len > 0 && sendFrame(_txBuf, len);
 }
 
-bool ClaspClient::set(const char* address, bool value) {
+bool ClaspClientBase::set(const char* address, bool value) {
   if (!connected()) return false;
-  size_t len = ClaspCodec::buildSetFrame(_txBuf, sizeof(_txBuf), address, value);
+  size_t len = ClaspCodec::buildSetFrame(_txBuf, _bufSize, address, value);
   return len > 0 && sendFrame(_txBuf, len);
 }
 
-bool ClaspClient::emit(const char* address) {
+bool ClaspClientBase::emit(const char* address) {
   if (!connected()) return false;
-  size_t len = ClaspCodec::buildEmitFrame(_txBuf, sizeof(_txBuf), address);
+  size_t len = ClaspCodec::buildEmitFrame(_txBuf, _bufSize, address);
   return len > 0 && sendFrame(_txBuf, len);
 }
 
-bool ClaspClient::emit(const char* address, float value) {
+bool ClaspClientBase::emit(const char* address, float value) {
   if (!connected()) return false;
-  size_t len = ClaspCodec::buildEmitFrame(_txBuf, sizeof(_txBuf), address, value);
+  size_t len = ClaspCodec::buildEmitFrame(_txBuf, _bufSize, address, value);
   return len > 0 && sendFrame(_txBuf, len);
 }
 
-bool ClaspClient::stream(const char* address, float value) {
+bool ClaspClientBase::stream(const char* address, float value) {
   if (!connected()) return false;
-  size_t len = ClaspCodec::buildStreamFrame(_txBuf, sizeof(_txBuf), address, value);
+  size_t len = ClaspCodec::buildStreamFrame(_txBuf, _bufSize, address, value);
   return len > 0 && sendFrame(_txBuf, len);
 }
 
-bool ClaspClient::subscribe(const char* pattern, MessageCallback callback) {
+bool ClaspClientBase::subscribe(const char* pattern, MessageCallback callback) {
   if (!connected()) return false;
 
-  // Find a free slot
+  // A longer pattern would be cut short, and then match something else
+  if (strlen(pattern) >= MAX_PATTERN) return false;
+
+  // Find a free slot, unless connect() already restored this subscription
   int slot = -1;
-  for (int i = 0; i < CLASP_MAX_SUBSCRIPTIONS; i++) {
+  for (int i = 0; i < _maxSubs; i++) {
     if (!_subs[i].active) {
-      slot = i;
-      break;
+      if (slot < 0) slot = i;
+    } else if (_subs[i].callback == callback && strcmp(_subs[i].pattern, pattern) == 0) {
+      return true;
     }
   }
   if (slot < 0) return false; // No free slots
 
   uint32_t subId = _nextSubId++;
-
-  // Send SUBSCRIBE frame
-  size_t len = ClaspCodec::buildSubscribeFrame(_txBuf, sizeof(_txBuf), pattern, subId);
-  if (len == 0 || !sendFrame(_txBuf, len)) return false;
+  if (!sendSubscribe(pattern, subId)) return false;
 
   // Store subscription
-  strncpy(_subs[slot].pattern, pattern, sizeof(_subs[slot].pattern) - 1);
-  _subs[slot].pattern[sizeof(_subs[slot].pattern) - 1] = '\0';
+  strcpy(_subs[slot].pattern, pattern);
   _subs[slot].callback = callback;
   _subs[slot].subId = subId;
   _subs[slot].active = true;
@@ -153,24 +171,33 @@ bool ClaspClient::subscribe(const char* pattern, MessageCallback callback) {
   return true;
 }
 
-bool ClaspClient::unsubscribe(const char* pattern) {
-  if (!connected()) return false;
+bool ClaspClientBase::sendSubscribe(const char* pattern, uint32_t subId) {
+  size_t len = ClaspCodec::buildSubscribeFrame(_txBuf, _bufSize, pattern, subId);
+  return len > 0 && sendFrame(_txBuf, len);
+}
+
+bool ClaspClientBase::unsubscribe(const char* pattern) {
+  bool online = connected();
 
   // Find and remove from local subscriptions
-  for (int i = 0; i < CLASP_MAX_SUBSCRIPTIONS; i++) {
+  for (int i = 0; i < _maxSubs; i++) {
     if (_subs[i].active && strcmp(_subs[i].pattern, pattern) == 0) {
+      if (!online) {
+        _subs[i].active = false;
+        break;
+      }
       // Send UNSUBSCRIBE frame with the subscription ID
-      size_t len = ClaspCodec::buildUnsubscribeFrame(_txBuf, sizeof(_txBuf), _subs[i].subId);
+      size_t len = ClaspCodec::buildUnsubscribeFrame(_txBuf, _bufSize, _subs[i].subId);
       if (len == 0 || !sendFrame(_txBuf, len)) return false;
       _subs[i].active = false;
       break;
     }
   }
 
-  return true;
+  return online;
 }
 
-bool ClaspClient::loop() {
+bool ClaspClientBase::loop() {
   if (!_client->connected()) {
     _connected = false;
     return false;
@@ -189,18 +216,10 @@ bool ClaspClient::loop() {
       if (_rxPos >= CLASP_TCP_PREFIX_SIZE) {
         _rxFrameLen = ClaspCodec::readTcpPrefix(_rxBuf);
 
-        if (_rxFrameLen == 0 || _rxFrameLen > sizeof(_rxBuf) - CLASP_TCP_PREFIX_SIZE) {
-          // Invalid or too large: skip by discarding bytes
-          uint32_t remaining = _rxFrameLen;
-          while (remaining > 0 && _client->available() > 0) {
-            uint8_t discard[64];
-            int chunk = remaining > 64 ? 64 : (int)remaining;
-            if (chunk > _client->available()) chunk = _client->available();
-            int got2 = _client->read(discard, chunk);
-            if (got2 <= 0) break;
-            remaining -= got2;
-          }
+        if (_rxFrameLen == 0 || _rxFrameLen > _bufSize - CLASP_TCP_PREFIX_SIZE) {
+          // Empty or too large: drop it. Its bytes may still be on the way.
           _rxPos = 0;
+          if (_rxFrameLen > 0) _rxState = SKIP_FRAME;
           continue;
         }
 
@@ -208,6 +227,15 @@ bool ClaspClient::loop() {
         _rxPos = 0;
         _rxState = WAIT_FRAME;
       }
+    }
+
+    if (_rxState == SKIP_FRAME) {
+      uint32_t chunk = _rxFrameLen < _bufSize ? _rxFrameLen : _bufSize;
+      int got = _client->read(_rxBuf, chunk);
+      if (got <= 0) break;
+      _rxFrameLen -= got;
+      if (_rxFrameLen == 0) _rxState = WAIT_TCP_PREFIX;
+      continue;
     }
 
     if (_rxState == WAIT_FRAME) {
@@ -236,18 +264,16 @@ bool ClaspClient::loop() {
   }
 
   // Keepalive
-#if CLASP_KEEPALIVE_MS > 0
-  if (_welcomed && (millis() - _lastActivity) >= CLASP_KEEPALIVE_MS) {
-    size_t len = ClaspCodec::buildPongFrame(_txBuf, sizeof(_txBuf));
+  if (_keepaliveMs > 0 && _welcomed && (millis() - _lastActivity) >= _keepaliveMs) {
+    size_t len = ClaspCodec::buildPongFrame(_txBuf, _bufSize);
     if (len > 0) sendFrame(_txBuf, len);
     _lastActivity = millis();
   }
-#endif
 
   return _connected;
 }
 
-bool ClaspClient::sendFrame(const uint8_t* buf, size_t len) {
+bool ClaspClientBase::sendFrame(const uint8_t* buf, size_t len) {
   if (!_client->connected()) return false;
   // buf already contains TCP prefix + frame, write it all
   size_t written = _client->write(buf, len);
@@ -258,7 +284,7 @@ bool ClaspClient::sendFrame(const uint8_t* buf, size_t len) {
   return false;
 }
 
-void ClaspClient::processMessage(const uint8_t* payload, uint16_t len) {
+void ClaspClientBase::processMessage(const uint8_t* payload, uint16_t len) {
   _lastActivity = millis();
 
   if (len < 1) return;
@@ -270,7 +296,7 @@ void ClaspClient::processMessage(const uint8_t* payload, uint16_t len) {
       break;
 
     case CLASP_MSG_PING: {
-      size_t pongLen = ClaspCodec::buildPongFrame(_txBuf, sizeof(_txBuf));
+      size_t pongLen = ClaspCodec::buildPongFrame(_txBuf, _bufSize);
       if (pongLen > 0) sendFrame(_txBuf, pongLen);
       break;
     }
@@ -352,6 +378,9 @@ void ClaspClient::processMessage(const uint8_t* payload, uint16_t len) {
 
         ClaspValue val;
         size_t valConsumed = ClaspCodec::readValueData(p, remaining, vtype, val);
+        // An array or map: its length is unknown here, so the rest of the
+        // snapshot cannot be found.
+        if (valConsumed == 0 && vtype != CLASP_VAL_NULL) break;
         p += valConsumed;
         remaining -= valConsumed;
 
@@ -388,7 +417,7 @@ void ClaspClient::processMessage(const uint8_t* payload, uint16_t len) {
   }
 }
 
-void ClaspClient::dispatchMessage(uint8_t /* msgType */, const char* address,
+void ClaspClientBase::dispatchMessage(uint8_t /* msgType */, const char* address,
                                   uint16_t addrLen, const ClaspValue& value) {
   // Null-terminate the address in-place (it's in our rx buffer).
   // Safe: callers always have at least one byte after the address
@@ -397,7 +426,7 @@ void ClaspClient::dispatchMessage(uint8_t /* msgType */, const char* address,
   char saved = addrMut[addrLen];
   addrMut[addrLen] = '\0';
 
-  for (int i = 0; i < CLASP_MAX_SUBSCRIPTIONS; i++) {
+  for (int i = 0; i < _maxSubs; i++) {
     if (_subs[i].active && _subs[i].callback) {
       if (ClaspCodec::matchPattern(_subs[i].pattern, addrMut)) {
         _subs[i].callback(addrMut, value);

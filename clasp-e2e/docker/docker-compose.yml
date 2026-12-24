@@ -7,7 +7,7 @@
 #
 # Usage:
 #   docker-compose up -d
-#   cargo run -p clasp-test-suite --bin broker-tests
+#   cargo run -p clasp-e2e --bin broker-tests
 #   docker-compose down
 
 version: '3.8'

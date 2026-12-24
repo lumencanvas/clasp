@@ -20,7 +20,7 @@
 //! they are converted back to OSC and sent to the subscribed UDP clients.
 
 use bytes::Bytes;
-use clasp_core::{codec, Message, SetMessage, SignalType, Value};
+use clasp_core::{codec, Message, SetMessage, Value};
 use dashmap::DashMap;
 use parking_lot::RwLock;
 use rosc::{OscBundle, OscMessage, OscPacket, OscType};
@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tracing::{debug, error, info, warn};
 
+use crate::bus_interest::BusInterest;
 use crate::error::{Result, RouterError};
 use crate::session::{Session, SessionId};
 use crate::state::RouterState;
@@ -52,6 +53,21 @@ pub struct OscServerConfig {
     /// Auto-subscribe new sessions to all OSC addresses
     #[serde(default)]
     pub auto_subscribe: bool,
+    /// Most sessions at once; each UDP source address is one. Packets from
+    /// a new source past it are dropped. 0 = unlimited.
+    #[serde(default = "default_max_sessions")]
+    pub max_sessions: usize,
+    /// Most sessions from one IP address (its ports). 0 = unlimited.
+    #[serde(default = "default_max_sessions_per_ip")]
+    pub max_sessions_per_ip: usize,
+}
+
+fn default_max_sessions() -> usize {
+    1024
+}
+
+fn default_max_sessions_per_ip() -> usize {
+    16
 }
 
 fn default_namespace() -> String {
@@ -69,6 +85,8 @@ impl Default for OscServerConfig {
             namespace: "/osc".to_string(),
             session_timeout_secs: 30,
             auto_subscribe: false,
+            max_sessions: default_max_sessions(),
+            max_sessions_per_ip: default_max_sessions_per_ip(),
         }
     }
 }
@@ -129,25 +147,78 @@ pub struct OscServerAdapter {
     running: Arc<RwLock<bool>>,
     /// UDP socket for sending replies
     socket: Arc<RwLock<Option<Arc<UdpSocket>>>>,
+    /// The router's cross-pod bus. With it, OSC auto-subscriptions register
+    /// bus interest and OSC messages reach other pods, as CLASP SETs do.
+    bus: Option<Arc<BusInterest>>,
+    /// Delivery to CLASP sessions, with the router's visibility policy
+    /// once the router starts the adapter.
+    deliverer: crate::delivery::Deliverer,
+    /// The router's write rules and signal transforms, applied to every
+    /// OSC message like a CLASP SET.
+    writes: crate::write_path::WriteHooks,
 }
 
 impl OscServerAdapter {
-    /// Create a new OSC server adapter
-    pub fn new(
+    /// Create a new OSC server adapter over the router's own maps. Only
+    /// the router builds one (see `Router::serve_all`): it sets the
+    /// delivery path, with its snapshot filter, before serving.
+    pub(crate) fn new(
         config: OscServerConfig,
         sessions: Arc<DashMap<SessionId, Arc<Session>>>,
         subscriptions: Arc<SubscriptionManager>,
         state: Arc<RouterState>,
     ) -> Self {
+        let deliverer = crate::delivery::Deliverer::new(
+            Arc::clone(&sessions),
+            Arc::clone(&subscriptions),
+            Arc::clone(&state),
+            None,
+        );
+        let namespace = super::namespace::prefix(&config.namespace);
         Self {
-            config,
+            config: OscServerConfig {
+                namespace,
+                ..config
+            },
             sessions,
             subscriptions,
             state,
             osc_sessions: Arc::new(DashMap::new()),
             running: Arc::new(RwLock::new(false)),
             socket: Arc::new(RwLock::new(None)),
+            bus: None,
+            deliverer,
+            writes: Default::default(),
         }
+    }
+
+    /// Join the router's cross-pod bus (the router does this when it starts
+    /// the adapter).
+    pub(crate) fn with_bus(mut self, bus: Arc<BusInterest>) -> Self {
+        self.bus = Some(bus);
+        self
+    }
+
+    /// Deliver through the router's delivery path, so OSC peers and the
+    /// CLASP clients OSC writes reach are held to its visibility policy
+    /// (the router does this when it starts the adapter).
+    pub(crate) fn with_deliverer(mut self, deliverer: crate::delivery::Deliverer) -> Self {
+        self.deliverer = deliverer;
+        self
+    }
+
+    /// Apply the router's write validator (app-config write rules) to OSC
+    /// messages, as the router does to a CLASP SET.
+    pub fn with_write_validator(mut self, validator: Arc<dyn crate::WriteValidator>) -> Self {
+        self.writes.validator = Some(validator);
+        self
+    }
+
+    /// Apply the router's signal transforms to OSC messages (the router
+    /// does this when it starts the adapter).
+    pub(crate) fn with_transforms(mut self, transforms: Arc<dyn crate::SignalTransform>) -> Self {
+        self.writes.transforms = Some(transforms);
+        self
     }
 
     /// Start the OSC server
@@ -175,9 +246,23 @@ impl OscServerAdapter {
                 Ok((len, peer_addr)) => {
                     let data = &buf[..len];
 
+                    if !clasp_core::limits::osc_nesting_within(
+                        data,
+                        clasp_core::limits::MAX_OSC_BUNDLE_DEPTH,
+                    ) {
+                        debug!("OSC packet from {} nests bundles too deep", peer_addr);
+                        continue;
+                    }
+
                     // Get or create session for this peer
-                    let osc_session = self.get_or_create_session(peer_addr);
+                    let Some(osc_session) = self.get_or_create_session(peer_addr).await else {
+                        continue;
+                    };
                     osc_session.touch();
+                    // A packet is activity for the router's idle sweep too.
+                    if let Some(session) = self.sessions.get(&osc_session.clasp_session_id) {
+                        session.touch();
+                    }
 
                     // Parse and handle OSC packet
                     match rosc::decoder::decode_udp(data) {
@@ -198,19 +283,39 @@ impl OscServerAdapter {
         Ok(())
     }
 
-    /// Get or create an OSC session for a peer address
-    fn get_or_create_session(&self, peer_addr: SocketAddr) -> Arc<OscSession> {
+    /// Get or create an OSC session for a peer address; `None` when a new
+    /// one would pass the session caps.
+    async fn get_or_create_session(&self, peer_addr: SocketAddr) -> Option<Arc<OscSession>> {
         if let Some(session) = self.osc_sessions.get(&peer_addr) {
-            return Arc::clone(session.value());
+            // The router's idle sweep may have evicted the CLASP session. Then
+            // this peer starts over with a new one rather than keep a session
+            // the router no longer routes to.
+            if self.sessions.contains_key(&session.clasp_session_id) {
+                return Some(Arc::clone(session.value()));
+            }
+        }
+        if let Some((_, stale)) = self.osc_sessions.remove(&peer_addr) {
+            self.subscriptions.remove_session(&stale.clasp_session_id);
+            if let Some(ref bus) = self.bus {
+                bus.remove_session(&stale.clasp_session_id).await;
+            }
+        }
+        if self.at_session_cap(peer_addr) {
+            return None;
         }
 
         // Create new OSC session
-        let osc_sender = OscTransportSender::new(peer_addr, Arc::clone(&self.socket));
+        let osc_sender = OscTransportSender::new(
+            peer_addr,
+            Arc::clone(&self.socket),
+            self.config.namespace.clone(),
+        );
         let clasp_session = Arc::new(Session::new(
             Arc::new(osc_sender),
             format!("osc:{}", peer_addr),
             vec!["osc".to_string()],
         ));
+        self.deliverer.attach(&clasp_session);
         let clasp_session_id = clasp_session.id.clone();
         self.sessions
             .insert(clasp_session_id.clone(), Arc::clone(&clasp_session));
@@ -228,6 +333,18 @@ impl OscServerAdapter {
                 vec![],
                 Default::default(),
             ) {
+                // OSC cannot be told about a refusal, so a pod at its bus
+                // subject limit still delivers this pod's own writes to the
+                // peer, and only the cross-pod ones are missing.
+                if let Some(ref bus) = self.bus {
+                    if !bus.add(&clasp_session_id, sub_id, &pattern).await {
+                        warn!(
+                            "OSC peer {} gets no writes from other pods under {}: this pod \
+                             is at its bus subject limit",
+                            peer_addr, pattern
+                        );
+                    }
+                }
                 self.subscriptions.add(subscription);
                 osc_session.subscriptions.write().insert(pattern);
             }
@@ -235,9 +352,35 @@ impl OscServerAdapter {
 
         self.osc_sessions
             .insert(peer_addr, Arc::clone(&osc_session));
-        info!("New OSC session from {} -> {}", peer_addr, clasp_session_id);
+        debug!("New OSC session from {} -> {}", peer_addr, clasp_session_id);
 
-        osc_session
+        Some(osc_session)
+    }
+
+    /// Whether a session for a new source would pass the total cap or the
+    /// cap for its IP.
+    fn at_session_cap(&self, peer_addr: SocketAddr) -> bool {
+        let (max, per_ip) = (self.config.max_sessions, self.config.max_sessions_per_ip);
+        if max > 0 && self.osc_sessions.len() >= max {
+            debug!("OSC packet from {} dropped: at {} sessions", peer_addr, max);
+            return true;
+        }
+        if per_ip > 0 {
+            let ip = peer_addr.ip();
+            let from_ip = self
+                .osc_sessions
+                .iter()
+                .filter(|entry| entry.key().ip() == ip)
+                .count();
+            if from_ip >= per_ip {
+                debug!(
+                    "OSC packet from {} dropped: {} sessions from its IP",
+                    peer_addr, per_ip
+                );
+                return true;
+            }
+        }
+        false
     }
 
     /// Handle an OSC packet
@@ -253,6 +396,26 @@ impl OscServerAdapter {
     }
 
     /// Handle an OSC message
+    /// The router's per-session rate limit: each OSC message costs one, and
+    /// one over the limit is dropped.
+    fn over_rate_limit(&self, osc_session: &OscSession) -> bool {
+        let Some(session) = self.sessions.get(&osc_session.clasp_session_id) else {
+            return false;
+        };
+        match session.take_rate(1) {
+            crate::RateAdmit::Allowed => false,
+            crate::RateAdmit::Refused { first } => {
+                if first {
+                    warn!(
+                        "OSC peer {} is over the rate limit; dropping its messages",
+                        osc_session.peer_addr
+                    );
+                }
+                true
+            }
+        }
+    }
+
     async fn handle_osc_message(&self, osc_session: &Arc<OscSession>, msg: OscMessage) {
         debug!(
             "OSC message from {}: {} {:?}",
@@ -261,43 +424,69 @@ impl OscServerAdapter {
 
         // Convert OSC address to CLASP address
         let clasp_address = format!("{}{}", self.config.namespace, msg.addr);
+        if let Err(e) = clasp_core::limits::check_address(&clasp_address) {
+            debug!("OSC message from {} refused: {}", osc_session.peer_addr, e);
+            return;
+        }
+        if self.over_rate_limit(osc_session) {
+            return;
+        }
 
         // Convert OSC args to CLASP value
         let value = osc_args_to_value(&msg.args);
 
-        // Apply to state
+        // The router's write rules, as for a CLASP SET.
+        if self.writes.validator.is_some() {
+            let session = self
+                .sessions
+                .get(&osc_session.clasp_session_id)
+                .map(|entry| Arc::clone(entry.value()));
+            let refused = match session {
+                Some(session) => self
+                    .writes
+                    .validate(&clasp_address, &value, &session, &self.state)
+                    .err(),
+                None => Some("no session".to_string()),
+            };
+            if let Some(reason) = refused {
+                debug!(
+                    "OSC message from {} to {} refused: {}",
+                    osc_session.peer_addr, clasp_address, reason
+                );
+                return;
+            }
+        }
+
+        // Apply to state, after the signal transforms
         let set_msg = SetMessage {
             address: clasp_address.clone(),
-            value: value.clone(),
+            value,
             revision: None,
             lock: false,
             unlock: false,
             ttl: None,
         };
+        let set_msg = self.writes.transformed(&set_msg).into_owned();
 
-        if let Ok(revision) = self
-            .state
-            .apply_set(&set_msg, &osc_session.clasp_session_id)
-        {
-            // Broadcast to CLASP subscribers
-            let subscribers = self
-                .subscriptions
-                .find_subscribers(&clasp_address, Some(SignalType::Param));
-
-            let mut updated_set = set_msg.clone();
-            updated_set.revision = Some(revision);
-            let broadcast_msg = Message::Set(updated_set);
-
-            if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                for sub_session_id in subscribers {
-                    // Don't send back to the OSC sender
-                    if sub_session_id != osc_session.clasp_session_id {
-                        if let Some(sub_session) = self.sessions.get(&sub_session_id) {
-                            let _ = sub_session.try_send(bytes.clone());
-                        }
-                    }
-                }
-            }
+        // Delivered to CLASP subscribers, not back to the OSC sender.
+        let sender = &osc_session.clasp_session_id;
+        let stored = crate::write_path::write_param(
+            &set_msg,
+            sender,
+            Some(sender),
+            self.bus.as_deref(),
+            &self.deliverer,
+        )
+        .await;
+        if let Ok((_, frame)) = stored {
+            crate::write_path::after_param_write(
+                &set_msg,
+                frame,
+                sender,
+                self.bus.as_deref(),
+                &self.deliverer,
+            )
+            .await;
         }
     }
 
@@ -315,6 +504,7 @@ impl OscServerAdapter {
         let subscriptions = Arc::clone(&self.subscriptions);
         let running = Arc::clone(&self.running);
         let timeout = Duration::from_secs(self.config.session_timeout_secs);
+        let bus = self.bus.clone();
 
         tokio::spawn(async move {
             let check_interval = Duration::from_secs(10);
@@ -343,6 +533,9 @@ impl OscServerAdapter {
                         // Clean up CLASP session
                         clasp_sessions.remove(&osc_session.clasp_session_id);
                         subscriptions.remove_session(&osc_session.clasp_session_id);
+                        if let Some(ref bus) = bus {
+                            bus.remove_session(&osc_session.clasp_session_id).await;
+                        }
                     }
                 }
             }
@@ -350,7 +543,7 @@ impl OscServerAdapter {
     }
 
     /// Start outgoing message handler
-    fn start_outgoing_handler(&self, socket: Arc<UdpSocket>) {
+    fn start_outgoing_handler(&self, _socket: Arc<UdpSocket>) {
         // This is handled through the OscTransportSender
         // which converts CLASP messages to OSC and sends them
     }
@@ -447,11 +640,21 @@ fn value_to_osc_args(value: &Value) -> Vec<OscType> {
 struct OscTransportSender {
     peer_addr: SocketAddr,
     socket: Arc<RwLock<Option<Arc<UdpSocket>>>>,
+    /// The adapter's namespace prefix, taken off outgoing addresses.
+    namespace: String,
 }
 
 impl OscTransportSender {
-    fn new(peer_addr: SocketAddr, socket: Arc<RwLock<Option<Arc<UdpSocket>>>>) -> Self {
-        Self { peer_addr, socket }
+    fn new(
+        peer_addr: SocketAddr,
+        socket: Arc<RwLock<Option<Arc<UdpSocket>>>>,
+        namespace: String,
+    ) -> Self {
+        Self {
+            peer_addr,
+            socket,
+            namespace,
+        }
     }
 }
 
@@ -459,15 +662,15 @@ impl OscTransportSender {
 impl clasp_transport::TransportSender for OscTransportSender {
     async fn send(&self, data: Bytes) -> std::result::Result<(), clasp_transport::TransportError> {
         let socket = self.socket.read().clone();
-        let socket = socket.ok_or_else(|| clasp_transport::TransportError::NotConnected)?;
+        let socket = socket.ok_or(clasp_transport::TransportError::NotConnected)?;
 
         // Decode CLASP message and convert to OSC
         if let Ok((msg, _)) = codec::decode(&data) {
-            if let Some(osc_data) = clasp_to_osc(&msg) {
+            if let Some(osc_data) = clasp_to_osc(&msg, &self.namespace) {
                 socket
                     .send_to(&osc_data, self.peer_addr)
                     .await
-                    .map_err(|e| clasp_transport::TransportError::Io(e))?;
+                    .map_err(clasp_transport::TransportError::Io)?;
             }
         }
         Ok(())
@@ -479,7 +682,7 @@ impl clasp_transport::TransportSender for OscTransportSender {
         let socket = self.socket.read().clone();
         if let Some(socket) = socket {
             if let Ok((msg, _)) = codec::decode(&data) {
-                if let Some(osc_data) = clasp_to_osc(&msg) {
+                if let Some(osc_data) = clasp_to_osc(&msg, &self.namespace) {
                     // Use try_send equivalent - for UDP this is effectively instant
                     let _ = socket.try_send_to(&osc_data, self.peer_addr);
                 }
@@ -498,8 +701,9 @@ impl clasp_transport::TransportSender for OscTransportSender {
     }
 }
 
-/// Convert CLASP message to OSC packet bytes
-fn clasp_to_osc(msg: &Message) -> Option<Vec<u8>> {
+/// Convert CLASP message to OSC packet bytes, taking the adapter's
+/// namespace prefix off the address
+fn clasp_to_osc(msg: &Message, namespace: &str) -> Option<Vec<u8>> {
     let (address, value) = match msg {
         Message::Set(set) => (&set.address, &set.value),
         Message::Publish(pub_msg) => {
@@ -512,8 +716,13 @@ fn clasp_to_osc(msg: &Message) -> Option<Vec<u8>> {
         _ => return None,
     };
 
-    // Strip /osc prefix to get OSC address
-    let osc_addr = address.strip_prefix("/osc").unwrap_or(address).to_string();
+    // Strip the namespace (it used to be a fixed "/osc", whatever the
+    // namespace was) to get the OSC address
+    let osc_addr = address
+        .strip_prefix(namespace)
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(address)
+        .to_string();
 
     let args = value_to_osc_args(value);
     let msg = OscMessage {
@@ -525,31 +734,4 @@ fn clasp_to_osc(msg: &Message) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_osc_args_to_value() {
-        // Single int
-        let args = vec![OscType::Int(42)];
-        let value = osc_args_to_value(&args);
-        assert!(matches!(value, Value::Int(42)));
-
-        // Multiple args become array
-        let args = vec![
-            OscType::Float(1.0),
-            OscType::Float(2.0),
-            OscType::Float(3.0),
-        ];
-        let value = osc_args_to_value(&args);
-        assert!(matches!(value, Value::Array(_)));
-    }
-
-    #[test]
-    fn test_value_to_osc_args() {
-        let value = Value::Float(42.5);
-        let args = value_to_osc_args(&value);
-        assert_eq!(args.len(), 1);
-        assert!(matches!(args[0], OscType::Float(f) if (f - 42.5).abs() < 0.001));
-    }
-}
+mod tests;

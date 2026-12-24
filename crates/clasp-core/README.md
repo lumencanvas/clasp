@@ -2,6 +2,8 @@
 
 Core types and encoding for the CLASP (Creative Low-Latency Application Streaming Protocol).
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
 - **Message Types**: Set, Publish, Subscribe, Bundle, Snapshot, etc.
@@ -13,7 +15,7 @@ Core types and encoding for the CLASP (Creative Low-Latency Application Streamin
 ## Usage
 
 ```rust
-use clasp_core::{Message, SetMessage, Value, codec};
+use clasp_core::{codec, Message, SetMessage, Ttl, Value};
 
 // Create a set message
 let msg = Message::Set(SetMessage {
@@ -30,11 +32,12 @@ let encoded = codec::encode(&msg).unwrap();
 
 // Decode (auto-detects v2/v3)
 let (decoded, _frame) = codec::decode(&encoded).unwrap();
+assert!(matches!(decoded, Message::Set(set) if set.value == Value::Float(0.75)));
 ```
 
 ## Binary Encoding
 
-CLASP binary encoding is 55% smaller and 4-7x faster than JSON/MessagePack:
+CLASP binary encoding is 55% smaller and 4 to 5 times faster than JSON/MessagePack:
 
 | Metric | JSON | CLASP Binary |
 |--------|------|--------------|
@@ -50,7 +53,7 @@ CLASP uses hierarchical addresses with wildcard support:
 |---------|---------|
 | `/lights/front` | Exact match |
 | `/lights/*` | Single segment wildcard |
-| `/lights/**` | Multi-segment wildcard |
+| `/lights/**` | Multi-segment wildcard: one or more segments, so not `/lights` itself |
 | `/lights/zone5*` | Embedded wildcard |
 
 ## License

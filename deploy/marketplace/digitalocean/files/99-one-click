@@ -17,7 +17,9 @@ MOTD
 if [ -f /opt/clasp/docker-compose.yml ]; then
   if docker compose -f /opt/clasp/docker-compose.yml ps --format '{{.Status}}' 2>/dev/null | grep -q "Up"; then
     echo "   Status: RUNNING"
-    DOMAIN=$(grep -oP 'name.*"\K[^"]+' /opt/clasp/docker-compose.yml 2>/dev/null || echo "unknown")
+    # The compose file lists "--name" and its value on the next line.
+    DOMAIN=$(grep -A1 -- '"--name"' /opt/clasp/docker-compose.yml 2>/dev/null | tail -1 | sed 's/^[ -]*"//; s/"$//')
+    DOMAIN=${DOMAIN:-unknown}
     echo "   Relay:  wss://${DOMAIN}"
   else
     echo "   Status: STOPPED"

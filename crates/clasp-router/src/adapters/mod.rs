@@ -31,8 +31,14 @@
 //! Adapters share the router's core state (sessions, subscriptions, state storage)
 //! and translate between their native protocol and CLASP semantics.
 
+#[cfg(feature = "mqtt-server")]
 pub mod mqtt_server;
+#[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
+mod namespace;
+#[cfg(feature = "osc-server")]
 pub mod osc_server;
 
-pub use mqtt_server::{MqttServerAdapter, MqttServerConfig};
+#[cfg(feature = "mqtt-server")]
+pub use mqtt_server::{MqttServerAdapter, MqttServerConfig, TlsConfig};
+#[cfg(feature = "osc-server")]
 pub use osc_server::{OscServerAdapter, OscServerConfig};

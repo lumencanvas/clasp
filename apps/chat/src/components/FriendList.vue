@@ -30,7 +30,7 @@ const emit = defineEmits(['message', 'accept', 'decline', 'remove', 'view-profil
 
       <!-- Friends -->
       <div class="section-label">
-        All Friends — {{ friends.length }}
+        All Friends: {{ friends.length }}
       </div>
       <div v-if="!friends.length" class="empty">
         <p>No friends yet</p>

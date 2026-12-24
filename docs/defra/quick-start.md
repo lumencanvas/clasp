@@ -10,7 +10,7 @@ order: 1
 
 ```bash
 # Single node (development)
-docker run -d --name defra -p 9181:9181 sourcenetwork/defradb:latest \
+docker run -d --name defra -p 9181:9181 sourcenetwork/defradb:1.2.0 \
   start --url 0.0.0.0:9181 --no-keyring
 
 # Verify it's running
@@ -36,7 +36,9 @@ Start with DefraDB as the journal backend:
   --journal-defra-url http://localhost:9181
 ```
 
-The router provisions schemas automatically on first connect. All SET operations are journaled to DefraDB asynchronously.
+The router provisions schemas automatically when it starts. SETs and PUBLISHes are journaled to DefraDB asynchronously.
+
+`clasp-relay` (built with the `defra` feature, as the Docker image is) takes `--journal FILE --journal-backend defra --defra-url http://localhost:9181`; it needs `--journal` to turn the journal on but does not use the file.
 
 ## 3. Connect a Client
 
@@ -74,12 +76,19 @@ clasp-router --listen 0.0.0.0:7331 --journal --journal-backend defra \
   --journal-defra-url http://localhost:9182
 ```
 
-A client setting `/lights/brightness` on Router A will see the value appear on Router B after DefraDB syncs (typically 1-5 seconds on a local network).
+DefraDB copies Router A's journal entries to node 2 within seconds. Router B does **not** pick them up while it runs: a router reads its journal only once, at startup. Set `/lights/brightness` on Router A, wait for the sync, then restart Router B, and it recovers the value.
+
+For values that appear on the other router while both run, use one of these:
+
+- the [state store](state-store.md), `clasp-relay --state-backend defra`, which polls DefraDB for remote changes (every 5 seconds by default)
+- a [cluster](../deployment/cluster.md) over NATS, which carries each write to the other pods at once
 
 ## Available Journal Backends
 
-| Backend | Flag | Use Case |
-|---------|------|----------|
-| Memory | `--journal-backend memory` | Development, no persistence |
-| SQLite | `--journal-backend sqlite --journal-path ./journal.db` | Single node, persistent |
-| DefraDB | `--journal-backend defra --journal-defra-url URL` | Multi-node, P2P sync |
+Each needs `--journal` and a `clasp-router` built with the feature named.
+
+| Backend | Flag | Feature | Use Case |
+|---------|------|---------|----------|
+| Memory | `--journal-backend memory` (the default) | `journal` | Development, no persistence |
+| SQLite | `--journal-backend sqlite --journal-path ./journal.db` | `journal-sqlite` | Single node, persistent |
+| DefraDB | `--journal-backend defra --journal-defra-url URL` | `journal-defra` | Entries copied to other nodes; a router reads them at startup |

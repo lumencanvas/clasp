@@ -1,12 +1,17 @@
+# Deploys the relay to the demo droplet, by hand only ("Run workflow", on main:
+# the droplet pulls its compose file from main).
+#
+# It does not run on push and never pushes :latest. Releases are built and
+# signed by release.yml, which publishes the version tag and :latest; a build
+# from here would replace that image with an unsigned one. Relays installed
+# by the 4.5 marketplace setup run :latest, so they would pick it up too.
+# This workflow pushes one sha- tag, and the droplet runs it by digest.
+#
+# The first move of a droplet from 4.x to 5.0 needs manual steps first: see
+# docs/reference/upgrading-to-5.0.md, "Upgrade a relay, step by step".
 name: Deploy Relay
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'deploy/relay/**'
-      - 'deploy/droplet/**'
-      - 'crates/**'
-      - '.github/workflows/deploy-relay.yml'
+  workflow_dispatch:
 
 jobs:
   build-and-deploy:
@@ -16,38 +21,54 @@ jobs:
       packages: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # From this checkout, --locked (root Dockerfile), as release.yml does.
       - name: Build and push relay image
-        uses: docker/build-push-action@v6
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: ./deploy/relay
-          file: deploy/relay/Dockerfile
+          context: .
+          file: Dockerfile
+          target: relay
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/clasp-relay:latest
+          tags: ghcr.io/${{ github.repository_owner }}/clasp-relay:sha-${{ github.sha }}
+
+      # The droplet's SSH host key, so the deploy cannot be sent to another
+      # host: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the
+      # droplet gives the SHA256 fingerprint to store in this secret.
+      - name: Require the host key fingerprint
+        env:
+          FINGERPRINT: ${{ secrets.DROPLET_SSH_FINGERPRINT }}
+        run: test -n "$FINGERPRINT" || { echo "Set the DROPLET_SSH_FINGERPRINT secret"; exit 1; }
 
       - name: Deploy to Droplet
-        uses: appleboy/ssh-action@v1
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1
         with:
           host: ${{ secrets.DROPLET_IP }}
           username: root
           key: ${{ secrets.DROPLET_SSH_KEY }}
-          envs: GHCR_TOKEN
+          fingerprint: ${{ secrets.DROPLET_SSH_FINGERPRINT }}
+          envs: GHCR_TOKEN,RELAY_IMAGE
           script: |
             echo "$GHCR_TOKEN" | docker login ghcr.io -u github-actions --password-stdin
             cd /opt/clasp
             git pull origin main
             cd deploy/droplet
+            # Run the image just built, by digest, not whatever :latest is.
+            sed -i '/^RELAY_IMAGE=/d' .env
+            echo "RELAY_IMAGE=$RELAY_IMAGE" >> .env
             docker compose pull relay
             docker compose up -d
             docker logout ghcr.io
             docker image prune -f
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELAY_IMAGE: ghcr.io/${{ github.repository_owner }}/clasp-relay@${{ steps.build.outputs.digest }}

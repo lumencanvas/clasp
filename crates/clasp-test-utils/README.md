@@ -2,13 +2,17 @@
 
 Common test helpers and utilities for CLASP (Creative Low-Latency Application Streaming Protocol) test suites.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
-- **TestRouter** - RAII-wrapped test router with automatic cleanup
-- **ValueCollector** - Thread-safe value collection for subscription testing
-- **Condition-based waiting** - Avoid flaky tests with proper async waiting
-- **Port allocation** - Find available ports for test servers
-- **Assertion helpers** - Enhanced assertions for test readability
+- **TestRouter**: RAII-wrapped test router with automatic cleanup
+- **ValueCollector**: Thread-safe value collection for subscription testing
+- **Condition-based waiting**: Avoid flaky tests with proper async waiting
+- **Port allocation**: Find available ports for test servers
+- **Assertion helpers**: Enhanced assertions for test readability
+- **Proxy**: A TCP forwarder in front of a router that a test can cut and restore, to drop a client's connection
+- **Lens helpers**: `lens_helpers::load_test_lens` and `assert_lens_transform` (feature `lens`)
 
 ## Usage
 

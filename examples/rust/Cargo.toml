@@ -1,0 +1,64 @@
+[package]
+name = "clasp-examples"
+description = "Runnable Rust examples for CLASP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+# The examples are compiled by `cargo test --workspace`, so they keep up with
+# the API. Run one with `cargo run -p clasp-examples --example <name>`.
+[lib]
+path = "lib.rs"
+
+[features]
+# The P2P example needs WebRTC, which the other examples do not.
+p2p = ["clasp-client/p2p"]
+
+[dependencies]
+anyhow = { workspace = true }
+bytes = { workspace = true }
+clasp-client = { workspace = true }
+clasp-core = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+
+# Used only by the examples, not by lib.rs.
+[dev-dependencies]
+clasp-crypto = { workspace = true }
+clasp-router = { workspace = true }
+
+[[example]]
+name = "basic-client"
+path = "basic-client.rs"
+
+[[example]]
+name = "bundles_and_scheduling"
+path = "bundles_and_scheduling.rs"
+
+[[example]]
+name = "embedded-server"
+path = "embedded-server.rs"
+
+[[example]]
+name = "encrypted-client"
+path = "encrypted-client.rs"
+
+[[example]]
+name = "late_joiner"
+path = "late_joiner.rs"
+
+[[example]]
+name = "p2p_webrtc"
+path = "p2p_webrtc.rs"
+required-features = ["p2p"]
+
+[[example]]
+name = "security_tokens"
+path = "security_tokens.rs"
+
+[[example]]
+name = "signal_types"
+path = "signal_types.rs"

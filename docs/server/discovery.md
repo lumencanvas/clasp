@@ -1,90 +1,62 @@
 ---
 title: Discovery
-description: Automatic device and router discovery
+description: Finding CLASP routers on a LAN or across the internet
 order: 5
 ---
 
 # Discovery
 
-CLASP supports automatic discovery so clients can find routers without hardcoded URLs. Three discovery methods cover both LAN and WAN scenarios, and all CLASP SDKs provide a unified `discover()` API that cascades through available methods.
+Clients can find a router without a hardcoded URL in three ways. Which ones work depends on what the router side runs and which SDK the client uses.
 
-## Discovery Methods
+| Method | Scope | Router side | Client side |
+|--------|-------|-------------|-------------|
+| mDNS | LAN | `clasp-router --announce`, or `ServiceAdvertiser` in Rust | Rust `clasp-discovery` |
+| UDP broadcast | LAN | `BroadcastResponder` in Rust (port 7331) | Rust `clasp-discovery` |
+| Rendezvous | WAN | `clasp-relay --rendezvous-port` hosts the registry; devices register over HTTP | Rust `clasp-discovery`, JS `@clasp-to/sdk` |
 
-| Method | Scope | How It Works | Enable |
-|--------|-------|--------------|--------|
-| mDNS | LAN | Bonjour/Avahi service announcement | Automatic in SDKs |
-| UDP Broadcast | LAN | Broadcast/response on port 7331 | Automatic in SDKs |
-| Rendezvous | WAN | Central relay registry | `--rendezvous-port 7340` |
-
-On a local network, mDNS and UDP broadcast work without any server-side configuration. For discovery across the internet, use the rendezvous server.
+The production relay (`clasp-relay`) does not announce itself over mDNS and does not answer UDP broadcasts. It can host a rendezvous server, but it does not register itself with one. If clients need to find a relay automatically, register it with a rendezvous server yourself (see below) or publish its URL through DNS.
 
 ## mDNS
 
-mDNS provides zero-configuration LAN discovery. The relay announces itself as a `_clasp._tcp.local` service, and clients find it through standard mDNS/DNS-SD queries.
+The standalone router announces itself as a `_clasp._tcp.local.` service when started with `--announce`:
 
-Platform support:
-
-| Platform | Implementation |
-|----------|----------------|
-| macOS | Bonjour (built-in) |
-| Linux | Avahi (install `avahi-daemon` if not present) |
-| Windows | Bonjour for Windows or built-in mDNS responder |
-
-The relay automatically announces itself on startup. No flags are needed. The announcement includes the router's name, WebSocket port, and protocol version.
-
-Clients using the CLASP SDKs discover mDNS services automatically:
-
-```javascript
-import { discover } from '@clasp-to/core';
-
-const devices = await discover({ timeout: 3000 });
-// [{ name: 'My Relay', url: 'ws://192.168.1.50:7330', source: 'mdns' }]
+```bash
+clasp-router --listen 0.0.0.0:7330 --announce --name "Studio Router"
 ```
 
-```python
-from clasp import discover
+On Linux this needs a running mDNS responder (`avahi-daemon`); macOS has Bonjour built in.
 
-devices = discover(timeout=3.0)
-# [Device(name='My Relay', url='ws://192.168.1.50:7330', source='mdns')]
-```
+In Rust, `clasp_discovery::mdns::ServiceAdvertiser` announces from your own program, and `Discovery` browses:
 
 ```rust
-use clasp_discovery::discover;
+use clasp_discovery::Discovery;
 
-let devices = discover(DiscoveryConfig {
-    timeout: Duration::from_secs(3),
-    ..Default::default()
-}).await?;
+let mut discovery = Discovery::new(); // mDNS and broadcast on by default
+for device in discovery.discover_all().await? {
+    println!("{} {:?}", device.name, device.ws_url());
+}
 ```
+
+`Discovery::start()` returns a channel of `DiscoveryEvent::Found`, `Lost` and `Error` events for continuous browsing.
 
 ## UDP Broadcast
 
-UDP broadcast is a fallback for networks where mDNS is unavailable or blocked (some enterprise networks, certain Wi-Fi configurations). The client broadcasts a discovery packet on port 7331, and any relay on the network responds with its connection info.
+UDP broadcast is a fallback for networks where mDNS is blocked. A client broadcasts a probe on port 7331 and every `BroadcastResponder` on the subnet answers with its name and port. Run a responder next to your router:
 
-The default broadcast port is 7331. To change it on the relay:
+```rust
+use clasp_discovery::broadcast::BroadcastResponder;
 
-```bash
-clasp-relay --broadcast-port 8331
+let responder = BroadcastResponder::bind(7331, "Studio Router".into(), vec!["param".into()]).await?;
+tokio::spawn(async move { responder.run().await });
 ```
 
-On the client side, specify the matching port in the discovery config:
-
-```javascript
-const devices = await discover({
-  broadcastPort: 8331,
-  timeout: 3000
-});
-```
-
-UDP broadcast only works within the same network broadcast domain. It does not cross routers or VLANs.
+The client side is part of `Discovery` (`DiscoveryConfig::broadcast` and `broadcast_port`). Broadcasts do not cross routers or VLANs.
 
 ## Rendezvous Server
 
-The rendezvous server enables discovery across the internet. Relays register with a central rendezvous service, and clients query the service to find available routers.
+The rendezvous server is a small HTTP registry for discovery across the internet. Devices register their endpoints; clients list them.
 
-### Start the Rendezvous Service
-
-The relay can run a rendezvous service on a dedicated port:
+### Host it on the relay
 
 ```bash
 clasp-relay --rendezvous-port 7340 --rendezvous-ttl 300
@@ -92,93 +64,79 @@ clasp-relay --rendezvous-port 7340 --rendezvous-ttl 300
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--rendezvous-port` | none | Port for the rendezvous HTTP service |
+| `--rendezvous-port` | `0` (off) | Port for the rendezvous HTTP service |
 | `--rendezvous-ttl` | `300` | Seconds before a registration expires |
 
-### Register a Relay
+The API:
 
-Other relays register with the rendezvous service:
+| Route | Purpose |
+|-------|---------|
+| `POST /api/v1/register` | Register a device; returns `id`, `secret` and `ttl` |
+| `GET /api/v1/discover?tag=` | List registered devices, optionally by `tag` or `feature`; `limit` (100 by default, at most 1000) |
+| `POST /api/v1/refresh/:id` | Keep a registration alive |
+| `DELETE /api/v1/unregister/:id` | Remove a registration |
+| `GET /api/v1/health` | Health check |
+
+Only a device's registrant can refresh or unregister it: send the `secret` from the register response as `Authorization: Bearer <secret>`. With `--auth-port`, registering and discovering also need a token the relay accepts, in the same header. A registration body is at most 4 KB; one source address (an IPv6 /64) can hold 10 registrations (429 past that) and the server 10,000 (503 when full; nothing is evicted).
+
+### Register a relay
+
+A registration lists the device's endpoints by name. The JS SDK uses `wss` if present, else `ws`; Rust's `Device::ws_url()` returns only the `ws` endpoint, so read `endpoints["wss"]` yourself:
 
 ```bash
-clasp-relay \
-  --rendezvous-url http://rendezvous.example.com:7340 \
-  --rendezvous-refresh 120 \
-  --rendezvous-tag "production"
+curl -X POST http://rendezvous.example.com:7340/api/v1/register \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <token>' \
+  -d '{"name":"Prod Relay","endpoints":{"wss":"wss://relay.example.com"},"tags":["production"]}'
 ```
 
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--rendezvous-url` | none | URL of the rendezvous service |
-| `--rendezvous-refresh` | `120` | Seconds between registration renewals |
-| `--rendezvous-tag` | none | Optional tag for filtering |
+Refresh it before the TTL runs out (`POST /api/v1/refresh/<id>` with the returned secret), or it expires. In Rust, `RendezvousClient` does both and keeps the secret for you:
 
-The relay re-registers at the refresh interval to keep its entry alive. If a relay shuts down or fails to renew, its entry expires after the TTL.
+```rust
+use clasp_discovery::rendezvous::RendezvousClient;
 
-### Client Discovery via Rendezvous
+let client = RendezvousClient::new("http://rendezvous.example.com:7340").with_token(token);
+let reg = client.register(registration).await?;
+// before the TTL runs out:
+client.refresh(&reg.id).await?;
+```
 
-Clients query the rendezvous service to find available routers:
+`Discovery::register_with_rendezvous` registers and refreshes on a timer, but it sends no token, so it only works against a rendezvous server on a relay without auth.
+
+### Discover through rendezvous
+
+JavaScript:
 
 ```javascript
-const devices = await discover({
+import { discover, watch } from '@clasp-to/sdk';
+
+const routers = await discover({
   rendezvousUrl: 'http://rendezvous.example.com:7340',
-  rendezvousTag: 'production',
-  timeout: 5000
-});
-// [{ name: 'Prod Relay', url: 'ws://relay.example.com:7330', source: 'rendezvous' }]
-```
-
-## Client-Side Discovery
-
-The SDK `discover()` function cascades through available discovery methods in order:
-
-1. **mDNS** -- queries the local network for `_clasp._tcp.local` services.
-2. **UDP Broadcast** -- broadcasts on the configured port and waits for responses.
-3. **Rendezvous** -- queries the rendezvous URL if configured.
-
-All discovered devices are returned in a single list with a `source` field indicating how each was found.
-
-```javascript
-import { discover } from '@clasp-to/core';
-
-const devices = await discover({
+  tag: 'production',
+  token,            // only for a relay with auth
   timeout: 5000,
-  rendezvousUrl: 'http://rendezvous.example.com:7340'
 });
+// [{ name: 'Prod Relay', url: 'wss://relay.example.com' }]
 
-for (const device of devices) {
-  console.log(`${device.name} at ${device.url} (via ${device.source})`);
-}
+const stop = watch((event) => {
+  // event.type is 'found', 'lost' or 'error'
+  console.log(event.type, event.name, event.url);
+}, { rendezvousUrl: 'http://rendezvous.example.com:7340', interval: 5000 });
 ```
 
-Discovery events are also available for real-time monitoring:
+`watch` polls the rendezvous server and reports a router as lost when it drops out of the list.
 
-```javascript
-import { DiscoveryListener } from '@clasp-to/core';
+Rust: set `DiscoveryConfig::rendezvous_url` (and `rendezvous_tag`) and call `discover_wan()`, or `discover_all()` for LAN and WAN together. These send no token; against a relay with auth, call `RendezvousClient::with_token(..).discover(tag)` instead.
 
-const listener = new DiscoveryListener();
+## Local probing (JavaScript)
 
-listener.on('found', (device) => {
-  console.log(`Found: ${device.name} at ${device.url}`);
-});
+Browsers cannot do mDNS or UDP. Without `rendezvousUrl`, `discover()` falls back to `discoverLocal()`, which probes ports 7330 to 7339 on this machine by calling `/auth/guest` on port + 20 (the usual `--auth-port` offset). It finds only relays on the same machine that run an auth listener at that offset.
 
-listener.on('lost', (deviceId) => {
-  console.log(`Lost: ${deviceId}`);
-});
-
-listener.start();
-```
-
-The listener emits three event types:
-
-| Event | Description |
-|-------|-------------|
-| `found` | A new device was discovered |
-| `lost` | A previously discovered device is no longer available |
-| `error` | A discovery method encountered an error |
+The Python SDK has no discovery API; connect by URL.
 
 ## Manual Connection
 
-Discovery is optional. You can always connect directly by providing the relay URL:
+Discovery is optional. Connecting by URL is the right choice when the address is known and stable (a cloud deployment with a DNS name), or when network policy blocks discovery:
 
 ```javascript
 import { ClaspBuilder } from '@clasp-to/core';
@@ -188,14 +146,8 @@ const client = await new ClaspBuilder('ws://192.168.1.50:7330')
   .connect();
 ```
 
-Manual connection is the right choice when:
-
-- The relay address is known and stable (e.g., a cloud deployment with a DNS name).
-- Discovery is blocked by network policy.
-- You want deterministic connection behavior without scanning.
-
 ## Next Steps
 
-- [Relay Server](../deployment/relay.md) -- relay deployment and configuration
-- [Federation](./federation.md) -- multi-site state sync
-- [Getting Started](../getting-started/README.md) -- first connection tutorial
+- [Relay Server](../deployment/relay.md): relay deployment and configuration
+- [Federation](./federation.md): multi-site state sync
+- [Getting Started](../getting-started/README.md): first connection tutorial

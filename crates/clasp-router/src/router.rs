@@ -28,15 +28,16 @@
 
 use clasp_core::{
     codec, CpskValidator, ErrorMessage, Message, SecurityMode, SignalType, TokenValidator,
+    ValidationResult,
 };
-#[cfg(feature = "rules")]
-use clasp_core::{PublishMessage, SetMessage};
 
 #[cfg(feature = "journal")]
 use clasp_journal::Journal;
 #[cfg(feature = "rules")]
 use clasp_rules::RulesEngine;
-use clasp_transport::{TransportEvent, TransportReceiver, TransportSender, TransportServer};
+#[cfg(test)]
+use clasp_transport::TransportEvent;
+use clasp_transport::{TransportReceiver, TransportSender, TransportServer};
 use dashmap::DashMap;
 use parking_lot::RwLock;
 use std::net::SocketAddr;
@@ -47,257 +48,45 @@ use tracing::{debug, error, info, warn, Instrument};
 use clasp_transport::WebSocketServer;
 
 #[cfg(feature = "quic")]
-use clasp_transport::{QuicConfig, QuicTransport};
+use clasp_transport::QuicTransport;
 
 use crate::{
     error::{Result, RouterError},
     gesture::GestureRegistry,
-    handlers,
     p2p::P2PCapabilities,
+    presence::SessionPresence,
     session::{Session, SessionId},
-    state::{RouterState, RouterStateConfig},
+    state::RouterState,
     subscription::SubscriptionManager,
 };
 use std::time::Duration;
 
-/// Application-specific write validation callback.
-///
-/// Called after scope checks but before `state.apply_set()` for SET operations,
-/// and before broadcast for PUBLISH operations. Allows the application to enforce
-/// semantic authorization rules (e.g., "only room creators can modify admin paths").
-pub trait WriteValidator: Send + Sync {
-    /// Validate a write operation.
-    ///
-    /// - `address`: the CLASP address being written to
-    /// - `value`: the value being written
-    /// - `session`: the session performing the write
-    /// - `state`: the current router state (for looking up existing values)
-    ///
-    /// Returns `Ok(())` to allow the write, or `Err(message)` to reject it.
-    fn validate_write(
-        &self,
-        address: &str,
-        value: &clasp_core::Value,
-        session: &Session,
-        state: &RouterState,
-    ) -> std::result::Result<(), String>;
-}
+pub use crate::delivery::{Deliverer, SnapshotFilter, Visibility};
 
-/// Application-specific snapshot filtering callback.
-///
-/// Called before sending the initial SNAPSHOT after WELCOME, and before sending
-/// subscription snapshots. Allows the application to strip sensitive fields
-/// or restrict visibility of certain paths.
-pub trait SnapshotFilter: Send + Sync {
-    /// Filter a snapshot before delivery to a session.
-    ///
-    /// - `params`: the snapshot parameters to filter
-    /// - `session`: the session receiving the snapshot
-    /// - `state`: the current router state
-    ///
-    /// Returns the filtered list of parameters.
-    fn filter_snapshot(
-        &self,
-        params: Vec<clasp_core::ParamValue>,
-        session: &Session,
-        state: &RouterState,
-    ) -> Vec<clasp_core::ParamValue>;
-}
+mod background;
+mod config;
+mod hooks;
+mod presence_heartbeat;
+mod serve;
+mod teardown;
+mod token_recheck;
 
-/// Signal transform applied to SET values before storage.
-///
-/// Transforms are matched by address pattern and applied in order.
-/// Used by LensVM to run WASM transforms on the router's hot path.
-pub trait SignalTransform: Send + Sync {
-    /// Transform a value for the given address. Return None to pass through unchanged.
-    fn transform(&self, address: &str, value: &clasp_core::Value) -> Option<clasp_core::Value>;
-}
-
-/// Timeout for clients to complete the handshake (send Hello message)
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Transport configuration for multi-transport serving.
-///
-/// Use with `Router::serve_multi()` to run multiple transports simultaneously.
-#[derive(Debug, Clone)]
-pub enum TransportConfig {
-    /// WebSocket transport (default, works everywhere)
-    #[cfg(feature = "websocket")]
-    WebSocket {
-        /// Listen address, e.g., "0.0.0.0:7330"
-        addr: String,
-    },
-
-    /// QUIC transport (high-performance, requires UDP)
-    ///
-    /// **WARNING**: Not supported on DigitalOcean App Platform or most PaaS.
-    /// Use a VPS/Droplet for QUIC support.
-    #[cfg(feature = "quic")]
-    Quic {
-        /// Listen address
-        addr: SocketAddr,
-        /// TLS certificate (DER format)
-        cert: Vec<u8>,
-        /// TLS private key (DER format)
-        key: Vec<u8>,
-    },
-}
-
-/// Multi-protocol server configuration.
-///
-/// Configure which protocols the router should accept connections on.
-/// All configured protocols share the same router state.
-///
-/// # Example
-///
-/// ```no_run
-/// use clasp_router::{Router, MultiProtocolConfig};
-///
-/// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-/// let router = Router::default();
-/// let config = MultiProtocolConfig {
-///     websocket_addr: Some("0.0.0.0:7330".into()),
-///     #[cfg(feature = "mqtt-server")]
-///     mqtt: None,
-///     #[cfg(feature = "osc-server")]
-///     osc: None,
-///     ..Default::default()
-/// };
-/// router.serve_all(config).await?;
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone, Default)]
-pub struct MultiProtocolConfig {
-    /// WebSocket listen address (e.g., "0.0.0.0:7330")
-    #[cfg(feature = "websocket")]
-    pub websocket_addr: Option<String>,
-
-    /// QUIC configuration
-    #[cfg(feature = "quic")]
-    pub quic: Option<QuicServerConfig>,
-
-    /// MQTT server configuration
-    #[cfg(feature = "mqtt-server")]
-    pub mqtt: Option<crate::adapters::MqttServerConfig>,
-
-    /// OSC server configuration
-    #[cfg(feature = "osc-server")]
-    pub osc: Option<crate::adapters::OscServerConfig>,
-}
-
-/// QUIC server configuration
+use background::{BackgroundTaskGuard, BackgroundTasks, BusInbound};
 #[cfg(feature = "quic")]
-#[derive(Debug, Clone)]
-pub struct QuicServerConfig {
-    /// Listen address
-    pub addr: SocketAddr,
-    /// TLS certificate (DER format)
-    pub cert: Vec<u8>,
-    /// TLS private key (DER format)
-    pub key: Vec<u8>,
-}
-
-/// Router configuration
-#[derive(Debug, Clone)]
-pub struct RouterConfig {
-    /// Server name
-    pub name: String,
-    /// Supported features
-    pub features: Vec<String>,
-    /// Maximum sessions
-    pub max_sessions: usize,
-    /// Session timeout (seconds)
-    pub session_timeout: u64,
-    /// Security mode (Open or Authenticated)
-    pub security_mode: SecurityMode,
-    /// Maximum subscriptions per session (0 = unlimited)
-    pub max_subscriptions_per_session: usize,
-    /// Enable gesture move coalescing (reduces bandwidth for high-frequency touch input)
-    pub gesture_coalescing: bool,
-    /// Gesture move coalesce interval in milliseconds (default: 16ms = 60fps)
-    pub gesture_coalesce_interval_ms: u64,
-    /// Maximum messages per second per client (0 = unlimited)
-    pub max_messages_per_second: u32,
-    /// Enable rate limiting
-    pub rate_limiting_enabled: bool,
-    /// State store configuration (TTL, limits)
-    pub state_config: RouterStateConfig,
-}
-
-impl Default for RouterConfig {
-    fn default() -> Self {
-        Self {
-            name: "Clasp Router".to_string(),
-            features: vec![
-                "param".to_string(),
-                "event".to_string(),
-                "stream".to_string(),
-                "timeline".to_string(),
-                "gesture".to_string(),
-            ],
-            max_sessions: 100,
-            session_timeout: 300,
-            security_mode: SecurityMode::Open,
-            max_subscriptions_per_session: 1000, // 0 = unlimited
-            gesture_coalescing: true,
-            gesture_coalesce_interval_ms: 16,
-            max_messages_per_second: 1000, // 1000 msgs/sec default
-            rate_limiting_enabled: true,
-            state_config: RouterStateConfig::default(), // 1 hour TTL by default
-        }
-    }
-}
-
-/// Builder for RouterConfig
-#[derive(Debug, Clone, Default)]
-pub struct RouterConfigBuilder {
-    config: RouterConfig,
-}
-
-impl RouterConfigBuilder {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn name(mut self, name: impl Into<String>) -> Self {
-        self.config.name = name.into();
-        self
-    }
-
-    pub fn max_sessions(mut self, max: usize) -> Self {
-        self.config.max_sessions = max;
-        self
-    }
-
-    pub fn session_timeout(mut self, secs: u64) -> Self {
-        self.config.session_timeout = secs;
-        self
-    }
-
-    pub fn security_mode(mut self, mode: SecurityMode) -> Self {
-        self.config.security_mode = mode;
-        self
-    }
-
-    pub fn gesture_coalescing(mut self, enabled: bool) -> Self {
-        self.config.gesture_coalescing = enabled;
-        self
-    }
-
-    pub fn gesture_coalesce_interval_ms(mut self, ms: u64) -> Self {
-        self.config.gesture_coalesce_interval_ms = ms;
-        self
-    }
-
-    pub fn build(self) -> RouterConfig {
-        self.config
-    }
-}
+pub use config::QuicServerConfig;
+pub use config::{MultiProtocolConfig, RouterConfig, RouterConfigBuilder, TransportConfig};
+pub use hooks::{SignalTransform, WriteValidator};
+use teardown::{close_evicted, send_close_error, SessionHoldings};
+pub use token_recheck::DEFAULT_TOKEN_RECHECK_INTERVAL;
 
 /// Clasp router
 pub struct Router {
-    config: RouterConfig,
+    /// Shared: every connection task holds it, so a clone is one pointer
+    /// rather than a copy of the config's strings for each client.
+    config: Arc<RouterConfig>,
+    /// Identity of this process incarnation in the cluster. See
+    /// [`Router::pod_id`].
+    pod_id: String,
     /// Active sessions
     sessions: Arc<DashMap<SessionId, Arc<Session>>>,
     /// Subscription manager
@@ -306,6 +95,11 @@ pub struct Router {
     state: Arc<RouterState>,
     /// Running flag
     running: Arc<RwLock<bool>>,
+    /// Broadcast shutdown signal. Sending `true` wakes the accept loop and every
+    /// connection read loop so they exit promptly instead of staying parked in
+    /// `accept()`/`recv()` until the next network event. Wrapped in an `Arc` so
+    /// `clone_internal` shares one sender across all transport tasks.
+    shutdown: Arc<tokio::sync::watch::Sender<bool>>,
     /// Token validator (None = always reject in authenticated mode)
     token_validator: Option<Arc<dyn TokenValidator>>,
     /// P2P capabilities tracker
@@ -318,6 +112,38 @@ pub struct Router {
     snapshot_filter: Option<Arc<dyn SnapshotFilter>>,
     /// Signal transform pipeline for SET values
     transforms: Option<Arc<dyn SignalTransform>>,
+    /// Cross-pod signal bus plus its subject-interest reference counts.
+    /// Defaults to the in-process `LocalSignalBus` (a no-op), so a single node
+    /// behaves exactly as before; `with_signal_bus` swaps in a real backend
+    /// (NATS) for the symmetric cluster.
+    bus_interest: Arc<crate::bus_interest::BusInterest>,
+    /// Receiver for signals arriving from the cross-pod bus, set by
+    /// `with_signal_bus`. The inbound task started at serve time holds the
+    /// lock for as long as it runs and releases it when it ends, so a later
+    /// serve can pick the same receiver up again. Shared across
+    /// `clone_internal`. `None` on the default in-process bus.
+    bus_inbound: Option<BusInbound>,
+    /// Session presence: the store recording which pod owns each session,
+    /// this pod's mailbox subscription state and the direct-delivery miss
+    /// counter. Defaults to the no-op store, which disables all of it.
+    /// Shared across `clone_internal`.
+    presence: Arc<SessionPresence>,
+    /// How often the presence heartbeat refreshes this pod's sessions.
+    presence_heartbeat: Duration,
+    /// Event log for resumable subscriptions, if replay is configured.
+    event_log: Option<Arc<crate::event_log::EventLog>>,
+    #[cfg(feature = "nats")]
+    param_kv: crate::param_store::KvOptions,
+    /// How often every session's token is validated again, so a revoked
+    /// token stops being served. Zero turns the recheck off.
+    token_recheck: Duration,
+    /// Start-once guard and live count for the background maintenance tasks,
+    /// shared across `clone_internal`.
+    background: Arc<BackgroundTasks>,
+    /// What a new session gets after WELCOME.
+    welcome_snapshot: crate::WelcomeSnapshot,
+    /// Connections under the `max_sessions` cap, shared across clones.
+    connection_slots: Arc<connection_slots::ConnectionSlots>,
     /// Rules engine for server-side automation
     #[cfg(feature = "rules")]
     rules_engine: Option<Arc<parking_lot::Mutex<RulesEngine>>>,
@@ -326,31 +152,87 @@ pub struct Router {
 impl Router {
     /// Create a new router with the given configuration
     pub fn new(config: RouterConfig) -> Self {
-        let gesture_registry = if config.gesture_coalescing {
-            Some(Arc::new(GestureRegistry::new(Duration::from_millis(
-                config.gesture_coalesce_interval_ms,
-            ))))
-        } else {
-            None
-        };
+        // At a zero interval no flush task runs, so there is nothing to
+        // coalesce with: moves are forwarded as they come.
+        let gesture_registry =
+            if config.gesture_coalescing && config.gesture_coalesce_interval_ms > 0 {
+                Some(Arc::new(GestureRegistry::new(Duration::from_millis(
+                    config.gesture_coalesce_interval_ms,
+                ))))
+            } else {
+                None
+            };
 
         let state = Arc::new(RouterState::with_config(config.state_config.clone()));
 
+        let (shutdown, _) = tokio::sync::watch::channel(false);
+        let pod_id = uuid::Uuid::new_v4().to_string();
+        let presence = Arc::new(SessionPresence::noop(&pod_id));
+
         Self {
-            config,
+            config: Arc::new(config),
+            pod_id,
             sessions: Arc::new(DashMap::new()),
             subscriptions: Arc::new(SubscriptionManager::new()),
             state,
             running: Arc::new(RwLock::new(false)),
+            shutdown: Arc::new(shutdown),
             token_validator: None,
             p2p_capabilities: Arc::new(P2PCapabilities::new()),
             gesture_registry,
             write_validator: None,
             snapshot_filter: None,
             transforms: None,
+            bus_interest: Arc::new(crate::bus_interest::BusInterest::new(Arc::new(
+                clasp_bus::LocalSignalBus::new(),
+            ))),
+            bus_inbound: None,
+            presence,
+            presence_heartbeat: clasp_presence::DEFAULT_HEARTBEAT_INTERVAL,
+            event_log: None,
+            #[cfg(feature = "nats")]
+            param_kv: Default::default(),
+            token_recheck: DEFAULT_TOKEN_RECHECK_INTERVAL,
+            background: Arc::new(BackgroundTasks::default()),
+            welcome_snapshot: crate::WelcomeSnapshot::Full,
+            connection_slots: Arc::default(),
             #[cfg(feature = "rules")]
             rules_engine: None,
         }
+    }
+
+    /// Set this router's pod id, replacing the generated default.
+    ///
+    /// See [`pod_id`](Self::pod_id) for the two rules the value must satisfy:
+    /// it must equal the origin given to the signal bus, and it must be unique
+    /// per process start.
+    pub fn with_pod_id(mut self, pod_id: impl Into<String>) -> Self {
+        self.pod_id = pod_id.into();
+        // Presence entries and the mailbox subject carry the pod id.
+        self.presence = Arc::new(self.presence.with_pod_id(&self.pod_id));
+        self
+    }
+
+    /// The pod id: the identity of this process incarnation in a cluster.
+    ///
+    /// `Router::new` generates a random UUID v4. A single node never needs to
+    /// change it. In a cluster two rules apply:
+    ///
+    /// - It must equal the origin passed to the signal bus constructor (for
+    ///   NATS, the `origin` argument of `NatsSignalBus::connect`). Other pods
+    ///   see that origin as `InboundSignal::origin` and treat it as this pod's
+    ///   identity, so the two must be the same string. The usual pattern is to
+    ///   build the router first and connect the bus with `router.pod_id()`, or
+    ///   to choose one id and give it to both.
+    /// - It must be unique per process start. A restarted pod must not reuse
+    ///   the id of its previous incarnation. Peers key per-origin bookkeeping
+    ///   (such as duplicate suppression of bus messages, whose sequence numbers
+    ///   restart from zero in a new process) on this id, so a reused id makes
+    ///   them mistake the new process for the old one and drop its signals. Do
+    ///   not derive it from a stable hostname or StatefulSet ordinal alone; add
+    ///   a per-start random or time component, or keep the generated default.
+    pub fn pod_id(&self) -> &str {
+        &self.pod_id
     }
 
     /// Create a router with a token validator for authenticated mode
@@ -393,17 +275,209 @@ impl Router {
         self
     }
 
+    /// Use a cross-pod signal bus (e.g. NATS) for real-time signal delivery
+    /// between router pods, replacing the in-process default.
+    ///
+    /// `inbound` is the receiver returned alongside the bus by its constructor
+    /// (e.g. `NatsSignalBus::connect`). The bus origin must be this router's
+    /// [`pod_id`](Self::pod_id).
+    ///
+    /// This only stores the bus and the receiver. The task that fans received
+    /// signals out to local subscribers (via the normal delivery path, without
+    /// re-publishing) is one of the router's background tasks: it starts when
+    /// the router is first served and reads the state the router has then. So
+    /// this builder composes with the state-replacing builders (`with_journal`,
+    /// `with_defra_state`) in any order, and needs no runtime. Signals that
+    /// arrive before the router is served wait in the bus's bounded channel.
+    pub fn with_signal_bus(
+        mut self,
+        bus: Arc<dyn clasp_bus::SignalBus>,
+        inbound: tokio::sync::mpsc::Receiver<clasp_bus::InboundSignal>,
+    ) -> Self {
+        let max_subjects = self.bus_interest.max_subjects();
+        let state_sync = self.bus_interest.state_sync_enabled();
+        self.bus_interest = Arc::new(crate::bus_interest::BusInterest::new(bus));
+        self.bus_interest.set_max_subjects(max_subjects);
+        self.bus_interest.set_state_sync(state_sync);
+        self.bus_inbound = Some(Arc::new(tokio::sync::Mutex::new(inbound)));
+        self
+    }
+
+    /// Whether a pod that starts to need a bus subject asks the other pods
+    /// for the Param values under it (on by default; no effect without a
+    /// bus).
+    ///
+    /// The bus only carries a write to the pods that had interest when it
+    /// was made, so with in-memory state a client subscribing on a pod that
+    /// had none would miss values written earlier on other pods. With this
+    /// on, the pod fetches them when it first subscribes the subject, and
+    /// the client gets them as SETs right after its snapshot. Turn it off
+    /// when every pod reads one shared store (`with_defra_state`), where
+    /// there is nothing to fetch.
+    pub fn with_bus_state_sync(self, enabled: bool) -> Self {
+        self.bus_interest.set_state_sync(enabled);
+        self
+    }
+
+    /// What a new session is sent after WELCOME (see
+    /// [`WelcomeSnapshot`](crate::WelcomeSnapshot)).
+    pub fn with_welcome_snapshot(mut self, policy: crate::WelcomeSnapshot) -> Self {
+        self.welcome_snapshot = policy;
+        self
+    }
+
+    /// Cap the distinct signal-bus subjects this pod subscribes to (0, the
+    /// default, is unlimited). Each distinct subscription pattern costs the
+    /// pod one or two NATS subscriptions; clients that subscribe to many
+    /// distinct patterns can grow that without bound. Past the cap, a
+    /// SUBSCRIBE that needs a subject the pod does not hold yet gets ERROR
+    /// 429; patterns already covered still work. No effect without a bus.
+    pub fn with_bus_subject_limit(self, max: usize) -> Self {
+        self.bus_interest.set_max_subjects(max);
+        self
+    }
+
+    /// Record this router's sessions in a shared presence store, so other
+    /// pods can find which pod holds a session.
+    ///
+    /// With a store configured the router claims each session it accepts
+    /// through HELLO under its [`pod_id`](Self::pod_id), refreshes all of them
+    /// from one heartbeat task (see
+    /// [`with_presence_heartbeat`](Self::with_presence_heartbeat)), and removes
+    /// each entry when its session ends. A session the store reports as owned
+    /// by another pod is evicted locally: the newest registration wins. MQTT
+    /// and OSC adapter sessions are not recorded.
+    ///
+    /// Cluster direct routing needs both this and a cross-pod bus
+    /// ([`with_signal_bus`](Self::with_signal_bus)). When both are set the
+    /// router subscribes its own mailbox subject at serve time, before it
+    /// accepts a connection, and a P2P signal for a session on another pod is
+    /// forwarded to that pod's mailbox instead of failing with 404. Delivery
+    /// is at most once: the forward is not acknowledged, so a signal sent to a
+    /// pod that has crashed is lost without an error until that pod's entries
+    /// pass the store TTL, after which the sender gets 404 again.
+    ///
+    /// Presence is advisory. A store error never drops a connection: it is
+    /// logged and the heartbeat tries again.
+    ///
+    /// This only stores the handle. Nothing is spawned and the store is not
+    /// called until the router is served. The default is
+    /// [`NoopPresence`](clasp_presence::NoopPresence), which turns all of the
+    /// above off.
+    pub fn with_presence(mut self, store: Arc<dyn clasp_presence::PresenceStore>) -> Self {
+        self.presence = Arc::new(SessionPresence::new(store, &self.pod_id));
+        self
+    }
+
+    /// Log the Events published to some addresses, so subscriptions that ask
+    /// for `resume` get them with a sequence number and can catch up on what
+    /// they missed after a reconnect. See [`EventLog`](crate::EventLog).
+    ///
+    /// A log made with [`EventLog::new`](crate::EventLog::new) is in this
+    /// router's memory, so it only serves a single node: serving fails if a
+    /// cross-pod bus is configured as well. A cluster uses
+    /// `EventLog::shared` (feature `nats`), which every pod reads.
+    pub fn with_event_log(mut self, log: Arc<crate::event_log::EventLog>) -> Self {
+        self.event_log = Some(log);
+        self
+    }
+
+    /// Set how often the presence heartbeat refreshes this pod's sessions.
+    ///
+    /// Keep it at half the store TTL or less, so one missed heartbeat does not
+    /// expire a live session. The default is
+    /// [`DEFAULT_HEARTBEAT_INTERVAL`](clasp_presence::DEFAULT_HEARTBEAT_INTERVAL),
+    /// which pairs with the default TTL. A zero interval is raised to one
+    /// millisecond. Has no effect without
+    /// [`with_presence`](Self::with_presence).
+    pub fn with_presence_heartbeat(mut self, interval: Duration) -> Self {
+        self.presence_heartbeat = interval
+            .max(Duration::from_millis(1))
+            .min(Duration::from_secs(365 * 24 * 3600));
+        self
+    }
+
+    /// Set how often the router validates every session's token again.
+    ///
+    /// Scopes are granted at HELLO. Without a recheck, a token revoked
+    /// afterwards (for example with [`CpskValidator::revoke`]) keeps its
+    /// session, subscriptions and writes until the client disconnects. Each
+    /// pass runs the token through the validator again and closes the
+    /// session if the token is gone, invalid or expired (errors 300 and 302),
+    /// or if it now grants different scopes (error 301; the client
+    /// reconnects to pick them up). A token's own expiry does not wait for a
+    /// pass: the session closes at that moment.
+    ///
+    /// Only runs in authenticated mode with a validator. The default is
+    /// [`DEFAULT_TOKEN_RECHECK_INTERVAL`]. Zero turns the recheck off.
+    pub fn with_token_recheck(mut self, interval: Duration) -> Self {
+        self.token_recheck = interval;
+        self
+    }
+
+    /// How many direct frames arrived in this pod's mailbox for a session it
+    /// does not hold, since the router was built.
+    ///
+    /// A miss means the sender acted on presence that was out of date: the
+    /// target disconnected between the lookup and the delivery, or its entry
+    /// had not yet expired. The frame is dropped and never forwarded again. A
+    /// steady count is normal churn; a climbing one points at stale entries.
+    pub fn direct_delivery_misses(&self) -> u64 {
+        self.presence.direct_misses()
+    }
+
     /// Create a router with a journal for state persistence.
     ///
     /// The journal records all state mutations, enabling crash recovery
     /// and REPLAY message support.
     #[cfg(feature = "journal")]
     pub fn with_journal(mut self, journal: Arc<dyn Journal>) -> Self {
-        // We need to recreate the state with journal support
-        let mut state = RouterState::with_config(self.config.state_config.clone());
-        state.set_journal(journal);
-        self.state = Arc::new(state);
+        // Set the journal on the existing state so a previously configured
+        // parameter backend (e.g. `with_defra_state`) is preserved. At builder
+        // time the state Arc is unshared; fall back to rebuilding only if it has
+        // already been shared (which would drop a non-default backend).
+        match Arc::get_mut(&mut self.state) {
+            Some(state) => state.set_journal(journal),
+            None => {
+                let mut state = RouterState::with_config(self.config.state_config.clone());
+                state.set_journal(journal);
+                self.state = Arc::new(state);
+            }
+        }
         self
+    }
+
+    /// Create a router whose parameter state is durable, backed by DefraDB.
+    ///
+    /// Connects to DefraDB at `defra_url`, provisions the schema, preloads the
+    /// cached parameter state (so a restarted node reloads its state), and
+    /// starts the background write-back worker. This replaces the default
+    /// in-memory parameter store; sessions, subscriptions, and routing are
+    /// unchanged. A journal configured by `with_journal` is carried forward, so
+    /// the two builders compose in either order. Available with the
+    /// `defra-state` feature.
+    #[cfg(feature = "defra-state")]
+    pub async fn with_defra_state(
+        mut self,
+        defra_url: &str,
+        defra_config: clasp_state_defra::DefraStateConfig,
+    ) -> crate::Result<Self> {
+        let backend = crate::state_defra::DefraStateBackend::new(defra_url, defra_config)
+            .await
+            .map_err(|e| crate::RouterError::State(e.to_string()))?;
+        // `mut` is only used when the journal feature carries a journal forward.
+        #[cfg_attr(not(feature = "journal"), allow(unused_mut))]
+        let mut state = RouterState::with_backend(
+            crate::state_backend::ParamBackend::Defra(Box::new(backend)),
+            self.config.state_config.clone(),
+        );
+        // Carry a previously configured journal forward across the rebuild.
+        #[cfg(feature = "journal")]
+        if let Some(journal) = self.state.journal().cloned() {
+            state.set_journal(journal);
+        }
+        self.state = Arc::new(state);
+        Ok(self)
     }
 
     /// Create a router with a rules engine for server-side automation.
@@ -435,517 +509,30 @@ impl Router {
         self.config.security_mode
     }
 
-    // =========================================================================
-    // Transport-Agnostic Methods
-    // =========================================================================
-
-    /// Serve using any TransportServer implementation.
-    ///
-    /// This is the core method that all transport-specific methods use internally.
-    /// Use this when you have a custom transport or want full control.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use clasp_router::Router;
-    /// use clasp_transport::WebSocketServer;
-    ///
-    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let router = Router::default();
-    /// let server = WebSocketServer::bind("0.0.0.0:7330").await?;
-    /// router.serve_on(server).await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub async fn serve_on<S>(&self, mut server: S) -> Result<()>
-    where
-        S: TransportServer + 'static,
-        S::Sender: 'static,
-        S::Receiver: 'static,
-    {
-        info!("Router accepting connections");
-        *self.running.write() = true;
-
-        // Start session cleanup task if timeout is configured
-        if self.config.session_timeout > 0 {
-            self.start_session_cleanup_task();
-        }
-
-        // Start gesture flush task if coalescing is enabled
-        if let Some(ref registry) = self.gesture_registry {
-            self.start_gesture_flush_task(Arc::clone(registry));
-        }
-
-        // Start state cleanup task (removes stale params and signals)
-        self.start_state_cleanup_task();
-
-        while *self.running.read() {
-            match server.accept().await {
-                Ok((sender, receiver, addr)) => {
-                    // Enforce max_sessions limit
-                    let current_sessions = self.sessions.len();
-                    if current_sessions >= self.config.max_sessions {
-                        warn!(
-                            "Rejecting connection from {}: max sessions reached ({}/{})",
-                            addr, current_sessions, self.config.max_sessions
-                        );
-                        // Connection will be closed when sender/receiver are dropped
-                        continue;
-                    }
-
-                    info!("New connection from {}", addr);
-                    #[cfg(feature = "metrics")]
-                    metrics::gauge!("clasp_sessions_active").increment(1.0);
-                    self.handle_connection(Arc::new(sender), receiver, addr);
-                }
-                Err(e) => {
-                    warn!("Accept error: {}", e);
-                }
-            }
-        }
-
-        Ok(())
+    /// The router's state, shared: for tasks that outlive a borrow of the
+    /// router, such as persistence and retention.
+    pub fn shared_state(&self) -> Arc<RouterState> {
+        Arc::clone(&self.state)
     }
 
-    /// Start background task to flush stale gesture moves
-    fn start_gesture_flush_task(&self, registry: Arc<GestureRegistry>) {
-        // Skip gesture flush task if coalescing is disabled (interval is 0)
-        if self.config.gesture_coalesce_interval_ms == 0 {
-            return;
-        }
-
-        let sessions = Arc::clone(&self.sessions);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let running = Arc::clone(&self.running);
-        let flush_interval = Duration::from_millis(self.config.gesture_coalesce_interval_ms);
-
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(flush_interval);
-
-            loop {
-                ticker.tick().await;
-
-                if !*running.read() {
-                    break;
-                }
-
-                // Flush any stale buffered moves
-                let to_flush = registry.flush_stale();
-                for pub_msg in to_flush {
-                    let msg = Message::Publish(pub_msg.clone());
-                    let subscribers =
-                        subscriptions.find_subscribers(&pub_msg.address, Some(SignalType::Gesture));
-
-                    if let Ok(bytes) = codec::encode(&msg) {
-                        for sub_session_id in subscribers {
-                            if let Some(sub_session) = sessions.get(&sub_session_id) {
-                                crate::handlers::try_send_with_drop_tracking_sync(
-                                    sub_session.value(),
-                                    bytes.clone(),
-                                    &sub_session_id,
-                                );
-                            }
-                        }
-                    }
-                }
-
-                // Cleanup very old gestures (> 5 minutes with no end)
-                registry.cleanup_stale(Duration::from_secs(300));
-            }
-
-            debug!("Gesture flush task stopped");
-        });
-    }
-
-    /// Start background task to clean up timed-out sessions
-    fn start_session_cleanup_task(&self) {
-        let sessions = Arc::clone(&self.sessions);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let running = Arc::clone(&self.running);
-        let timeout_secs = self.config.session_timeout;
-
-        tokio::spawn(async move {
-            let check_interval = std::time::Duration::from_secs(timeout_secs / 4)
-                .max(std::time::Duration::from_secs(10));
-            let timeout = std::time::Duration::from_secs(timeout_secs);
-
-            loop {
-                tokio::time::sleep(check_interval).await;
-
-                if !*running.read() {
-                    break;
-                }
-
-                // Find and remove timed-out sessions
-                let timed_out: Vec<SessionId> = sessions
-                    .iter()
-                    .filter(|entry| entry.value().idle_duration() > timeout)
-                    .map(|entry| entry.key().clone())
-                    .collect();
-
-                for session_id in timed_out {
-                    if let Some((id, session)) = sessions.remove(&session_id) {
-                        info!(
-                            "Session {} timed out after {:?} idle",
-                            id,
-                            session.idle_duration()
-                        );
-                        subscriptions.remove_session(&id);
-                    }
-                }
-            }
-
-            debug!("Session cleanup task stopped");
-        });
-    }
-
-    /// Start background task to clean up stale state entries
-    fn start_state_cleanup_task(&self) {
-        let state = Arc::clone(&self.state);
-        let running = Arc::clone(&self.running);
-        #[cfg(feature = "metrics")]
-        let sessions = Arc::clone(&self.sessions);
-        #[cfg(feature = "metrics")]
-        let subscriptions = Arc::clone(&self.subscriptions);
-
-        tokio::spawn(async move {
-            // Clean up every 60 seconds
-            let cleanup_interval = std::time::Duration::from_secs(60);
-
-            loop {
-                tokio::time::sleep(cleanup_interval).await;
-
-                if !*running.read() {
-                    break;
-                }
-
-                // Run cleanup on state store
-                let (params_removed, signals_removed) = state.cleanup_stale();
-
-                if params_removed > 0 || signals_removed > 0 {
-                    debug!(
-                        "State cleanup: removed {} stale params, {} stale signals",
-                        params_removed, signals_removed
-                    );
-                }
-
-                // Update absolute gauge values periodically
-                #[cfg(feature = "metrics")]
-                {
-                    metrics::gauge!("clasp_state_params_active").set(state.len() as f64);
-                    metrics::gauge!("clasp_sessions_active").set(sessions.len() as f64);
-                    metrics::gauge!("clasp_subscriptions_active").set(subscriptions.len() as f64);
-                }
-            }
-
-            debug!("State cleanup task stopped");
-        });
-    }
-
-    // =========================================================================
-    // WebSocket Transport
-    // =========================================================================
-
-    /// Start the router on WebSocket (default, recommended).
-    ///
-    /// WebSocket is the universal baseline transport:
-    /// - Works in browsers
-    /// - Works on all hosting platforms (including DO App Platform)
-    /// - Easy firewall/proxy traversal
-    ///
-    /// Default port: 7330
-    #[cfg(feature = "websocket")]
-    pub async fn serve_websocket(&self, addr: &str) -> Result<()> {
-        let server = WebSocketServer::bind(addr).await?;
-        info!("WebSocket server listening on {}", addr);
-        self.serve_on(server).await
-    }
-
-    /// Backward-compatible alias for `serve_websocket`.
-    #[cfg(feature = "websocket")]
-    pub async fn serve(&self, addr: &str) -> Result<()> {
-        self.serve_websocket(addr).await
-    }
-
-    // =========================================================================
-    // QUIC Transport (feature-gated)
-    // =========================================================================
-
-    /// Start the router on QUIC.
-    ///
-    /// QUIC is ideal for native applications:
-    /// - 0-RTT connection establishment
-    /// - Connection migration (mobile networks)
-    /// - Built-in encryption (TLS 1.3)
-    /// - Lower latency than WebSocket
-    ///
-    /// **WARNING**: QUIC requires UDP, which is NOT supported on:
-    /// - DigitalOcean App Platform
-    /// - Many PaaS providers
-    /// - Some corporate firewalls
-    ///
-    /// Use a VPS/Droplet for QUIC support.
-    ///
-    /// Default port: 7331 (to avoid conflict with WebSocket on 7330)
-    #[cfg(feature = "quic")]
-    pub async fn serve_quic(
-        &self,
-        addr: SocketAddr,
-        cert_der: Vec<u8>,
-        key_der: Vec<u8>,
-    ) -> Result<()> {
-        let server = QuicTransport::new_server(addr, cert_der, key_der)
-            .map_err(|e| RouterError::Transport(e))?;
-        info!("QUIC server listening on {}", addr);
-        self.serve_quic_transport(server).await
-    }
-
-    /// Internal: Serve using a QuicTransport server.
-    ///
-    /// QUIC has a different accept pattern (connection then stream),
-    /// so we need special handling.
-    #[cfg(feature = "quic")]
-    async fn serve_quic_transport(&self, server: QuicTransport) -> Result<()> {
-        *self.running.write() = true;
-
-        while *self.running.read() {
-            match server.accept().await {
-                Ok(connection) => {
-                    let addr = connection.remote_address();
-                    info!("QUIC connection from {}", addr);
-
-                    // Accept bidirectional stream for CLASP protocol
-                    match connection.accept_bi().await {
-                        Ok((sender, receiver)) => {
-                            self.handle_connection(Arc::new(sender), receiver, addr);
-                        }
-                        Err(e) => {
-                            error!("QUIC stream accept error: {}", e);
-                        }
-                    }
-                }
-                Err(e) => {
-                    error!("QUIC accept error: {}", e);
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    // =========================================================================
-    // Multi-Transport Support
-    // =========================================================================
-
-    /// Serve on multiple transports simultaneously.
-    ///
-    /// All transports share the same router state, so a client connected via
-    /// WebSocket can communicate with a client connected via QUIC.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use clasp_router::{Router, TransportConfig};
-    ///
-    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let router = Router::default();
-    /// router.serve_multi(vec![
-    ///     TransportConfig::WebSocket { addr: "0.0.0.0:7330".into() },
-    ///     // QUIC requires feature and UDP support
-    ///     // TransportConfig::Quic { addr: "0.0.0.0:7331".parse()?, cert, key },
-    /// ]).await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub async fn serve_multi(&self, transports: Vec<TransportConfig>) -> Result<()> {
-        use futures::future::try_join_all;
-
-        if transports.is_empty() {
-            return Err(RouterError::Config("No transports configured".into()));
-        }
-
-        let mut handles = vec![];
-
-        for config in transports {
-            let router = self.clone_internal();
-            let handle = tokio::spawn(async move {
-                match config {
-                    #[cfg(feature = "websocket")]
-                    TransportConfig::WebSocket { addr } => router.serve_websocket(&addr).await,
-                    #[cfg(feature = "quic")]
-                    TransportConfig::Quic { addr, cert, key } => {
-                        router.serve_quic(addr, cert, key).await
-                    }
-                    #[allow(unreachable_patterns)]
-                    _ => Err(RouterError::Config(
-                        "Transport not enabled at compile time".into(),
-                    )),
-                }
-            });
-            handles.push(handle);
-        }
-
-        // Wait for all transports (or first error)
-        let results = try_join_all(handles)
-            .await
-            .map_err(|e| RouterError::Config(format!("Transport task failed: {}", e)))?;
-
-        // Check for errors from any transport
-        for result in results {
-            result?;
-        }
-
-        Ok(())
-    }
-
-    /// Serve all configured protocols simultaneously.
-    ///
-    /// This is the recommended way to run a multi-protocol CLASP server.
-    /// All protocols share the same router state, so clients connected via
-    /// different protocols can communicate seamlessly.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use clasp_router::{Router, MultiProtocolConfig};
-    ///
-    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let router = Router::default();
-    /// let config = MultiProtocolConfig {
-    ///     websocket_addr: Some("0.0.0.0:7330".into()),
-    ///     ..Default::default()
-    /// };
-    /// router.serve_all(config).await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub async fn serve_all(&self, config: MultiProtocolConfig) -> Result<()> {
-        use futures::future::select_all;
-
-        let mut handles: Vec<tokio::task::JoinHandle<Result<()>>> = vec![];
-        let mut protocol_names: Vec<&str> = vec![];
-
-        // WebSocket server
-        #[cfg(feature = "websocket")]
-        if let Some(ref addr) = config.websocket_addr {
-            info!("Starting WebSocket server on {}", addr);
-            protocol_names.push("WebSocket");
-            let router = self.clone_internal();
-            let addr = addr.clone();
-            handles.push(tokio::spawn(
-                async move { router.serve_websocket(&addr).await },
-            ));
-        }
-
-        // QUIC server
-        #[cfg(feature = "quic")]
-        if let Some(ref quic_config) = config.quic {
-            info!("Starting QUIC server on {}", quic_config.addr);
-            protocol_names.push("QUIC");
-            let router = self.clone_internal();
-            let addr = quic_config.addr;
-            let cert = quic_config.cert.clone();
-            let key = quic_config.key.clone();
-            handles.push(tokio::spawn(async move {
-                router.serve_quic(addr, cert, key).await
-            }));
-        }
-
-        // MQTT server adapter
-        #[cfg(feature = "mqtt-server")]
-        if let Some(mqtt_config) = config.mqtt {
-            info!("Starting MQTT server on {}", mqtt_config.bind_addr);
-            protocol_names.push("MQTT");
-            let adapter = crate::adapters::MqttServerAdapter::new(
-                mqtt_config,
-                Arc::clone(&self.sessions),
-                Arc::clone(&self.subscriptions),
-                Arc::clone(&self.state),
-            );
-            handles.push(tokio::spawn(async move { adapter.serve().await }));
-        }
-
-        // OSC server adapter
-        #[cfg(feature = "osc-server")]
-        if let Some(osc_config) = config.osc {
-            info!("Starting OSC server on {}", osc_config.bind_addr);
-            protocol_names.push("OSC");
-            let adapter = crate::adapters::OscServerAdapter::new(
-                osc_config,
-                Arc::clone(&self.sessions),
-                Arc::clone(&self.subscriptions),
-                Arc::clone(&self.state),
-            );
-            handles.push(tokio::spawn(async move { adapter.serve().await }));
-        }
-
-        if handles.is_empty() {
-            return Err(RouterError::Config("No protocols configured".into()));
-        }
-
-        info!(
-            "Multi-protocol server running with {} protocols: {}",
-            handles.len(),
-            protocol_names.join(", ")
-        );
-
-        *self.running.write() = true;
-
-        // Start session cleanup task
-        if self.config.session_timeout > 0 {
-            self.start_session_cleanup_task();
-        }
-
-        // Start gesture flush task if coalescing is enabled
-        if let Some(ref registry) = self.gesture_registry {
-            self.start_gesture_flush_task(Arc::clone(registry));
-        }
-
-        // Start state cleanup task (removes stale params and signals)
-        self.start_state_cleanup_task();
-
-        // Wait for any server to complete (usually due to error or shutdown)
-        loop {
-            if handles.is_empty() {
-                break;
-            }
-
-            let (result, _index, remaining) = select_all(handles).await;
-            handles = remaining;
-
-            match result {
-                Ok(Ok(())) => {
-                    // Server completed normally (shutdown)
-                    debug!("Protocol server completed normally");
-                }
-                Ok(Err(e)) => {
-                    error!("Protocol server error: {}", e);
-                    // Continue running other servers
-                }
-                Err(e) => {
-                    error!("Protocol server task panicked: {}", e);
-                    // Continue running other servers
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Get shared state references for use by adapters
-    #[allow(clippy::type_complexity)]
-    pub fn shared_state(
-        &self,
-    ) -> (
-        Arc<DashMap<SessionId, Arc<Session>>>,
-        Arc<SubscriptionManager>,
-        Arc<RouterState>,
-    ) {
-        (
+    /// The router's delivery path: every frame to a session goes through
+    /// it, and each session gets what its scopes and the visibility policy
+    /// (see [`set_snapshot_filter`](Self::set_snapshot_filter)) let it see.
+    /// Take it after configuring the router; it does not follow a filter
+    /// set later.
+    pub fn deliverer(&self) -> Deliverer {
+        let deliverer = Deliverer::new(
             Arc::clone(&self.sessions),
             Arc::clone(&self.subscriptions),
             Arc::clone(&self.state),
+            self.snapshot_filter.clone(),
         )
+        .with_rate_limit(self.config.rate_limit())
+        .with_max_subscriptions(self.config.max_subscriptions_per_session)
+        .with_welcome_snapshot(self.welcome_snapshot);
+        #[cfg(feature = "rules")]
+        let deliverer = deliverer.with_rules(self.rules_engine.clone());
+        deliverer
     }
 
     /// Internal clone for spawning transport tasks.
@@ -953,16 +540,29 @@ impl Router {
     fn clone_internal(&self) -> Self {
         Self {
             config: self.config.clone(),
+            pod_id: self.pod_id.clone(),
             sessions: Arc::clone(&self.sessions),
             subscriptions: Arc::clone(&self.subscriptions),
             state: Arc::clone(&self.state),
             running: Arc::clone(&self.running),
+            shutdown: Arc::clone(&self.shutdown),
             token_validator: self.token_validator.clone(),
             p2p_capabilities: Arc::clone(&self.p2p_capabilities),
             gesture_registry: self.gesture_registry.clone(),
             write_validator: self.write_validator.clone(),
             snapshot_filter: self.snapshot_filter.clone(),
             transforms: self.transforms.clone(),
+            bus_interest: Arc::clone(&self.bus_interest),
+            bus_inbound: self.bus_inbound.clone(),
+            presence: Arc::clone(&self.presence),
+            presence_heartbeat: self.presence_heartbeat,
+            event_log: self.event_log.clone(),
+            #[cfg(feature = "nats")]
+            param_kv: self.param_kv.clone(),
+            token_recheck: self.token_recheck,
+            background: Arc::clone(&self.background),
+            welcome_snapshot: self.welcome_snapshot,
+            connection_slots: Arc::clone(&self.connection_slots),
             #[cfg(feature = "rules")]
             rules_engine: self.rules_engine.clone(),
         }
@@ -976,255 +576,21 @@ impl Router {
             .unwrap_or(0)
     }
 
-    /// Handle a new connection
-    fn handle_connection(
-        &self,
-        sender: Arc<dyn TransportSender>,
-        mut receiver: impl TransportReceiver + 'static,
-        addr: SocketAddr,
-    ) {
-        let sessions = Arc::clone(&self.sessions);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let state = Arc::clone(&self.state);
-        let config = self.config.clone();
-        let running = Arc::clone(&self.running);
-        let token_validator = self.token_validator.clone();
-        let security_mode = self.config.security_mode;
-        let p2p_capabilities = Arc::clone(&self.p2p_capabilities);
-        let gesture_registry = self.gesture_registry.clone();
-        let write_validator = self.write_validator.clone();
-        let snapshot_filter = self.snapshot_filter.clone();
-        let transforms = self.transforms.clone();
-        #[cfg(feature = "rules")]
-        let rules_engine = self.rules_engine.clone();
-
-        let conn_span =
-            tracing::info_span!("connection", session_id = tracing::field::Empty, remote = %addr);
-
-        tokio::spawn(
-            async move {
-                let mut session: Option<Arc<Session>> = None;
-                let mut handshake_complete = false;
-
-                // Phase 1: Wait for Hello message with timeout
-                let handshake_result = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
-                    loop {
-                        match receiver.recv().await {
-                            Some(TransportEvent::Data(data)) => {
-                                // Decode and check if it's a Hello message
-                                match codec::decode(&data) {
-                                    Ok((msg, _)) => {
-                                        if matches!(msg, Message::Hello(_)) {
-                                            return Some(data);
-                                        } else {
-                                            // Non-Hello message before handshake
-                                            warn!(
-                                            "Received non-Hello message before handshake from {}",
-                                            addr
-                                        );
-                                            return None;
-                                        }
-                                    }
-                                    Err(e) => {
-                                        warn!("Decode error during handshake from {}: {}", addr, e);
-                                        return None;
-                                    }
-                                }
-                            }
-                            Some(TransportEvent::Disconnected { .. }) | None => {
-                                return None;
-                            }
-                            Some(TransportEvent::Error(e)) => {
-                                error!("Transport error during handshake from {}: {}", addr, e);
-                                return None;
-                            }
-                            _ => {}
-                        }
-                    }
-                })
-                .await;
-
-                // Check handshake result
-                let hello_data = match handshake_result {
-                    Ok(Some(data)) => data,
-                    Ok(None) => {
-                        info!("Handshake failed for {}", addr);
-                        return;
-                    }
-                    Err(_) => {
-                        warn!(
-                            "Handshake timeout for {} after {:?}",
-                            addr, HANDSHAKE_TIMEOUT
-                        );
-                        return;
-                    }
-                };
-
-                // Process the Hello message
-                if let Ok((msg, frame)) = codec::decode(&hello_data) {
-                    let ctx = handlers::HandlerContext {
-                        session: &session,
-                        sender: &sender,
-                        sessions: &sessions,
-                        subscriptions: &subscriptions,
-                        state: &state,
-                        config: &config,
-                        security_mode,
-                        token_validator: &token_validator,
-                        p2p_capabilities: &p2p_capabilities,
-                        gesture_registry: &gesture_registry,
-                        write_validator: &write_validator,
-                        snapshot_filter: &snapshot_filter,
-                        transforms: &transforms,
-                        #[cfg(feature = "rules")]
-                        rules_engine: &rules_engine,
-                    };
-                    if let Some(response) = handlers::handle_message(&msg, &frame, &ctx).await {
-                        match response {
-                            handlers::MessageResult::NewSession(s) => {
-                                tracing::Span::current()
-                                    .record("session_id", tracing::field::display(&s.id));
-                                session = Some(s);
-                                handshake_complete = true;
-                            }
-                            handlers::MessageResult::Send(bytes) => {
-                                let _ = sender.send(bytes).await;
-                            }
-                            handlers::MessageResult::Disconnect => {
-                                info!(
-                                    "Disconnecting client {} due to auth failure during handshake",
-                                    addr
-                                );
-                                return;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-
-                if !handshake_complete {
-                    debug!("Handshake incomplete for {}", addr);
-                    return;
-                }
-
-                // Phase 2: Main message loop (after successful handshake)
-                while *running.read() {
-                    match receiver.recv().await {
-                        Some(TransportEvent::Data(data)) => {
-                            // Check rate limit before processing
-                            if config.rate_limiting_enabled {
-                                if let Some(ref s) = session {
-                                    if !s.check_rate_limit(config.max_messages_per_second) {
-                                        warn!(
-                                            "Rate limit exceeded for session {} ({} msgs/sec > {})",
-                                            s.id,
-                                            s.messages_per_second(),
-                                            config.max_messages_per_second
-                                        );
-                                        // Send error and continue (don't disconnect for rate limiting)
-                                        let error = Message::Error(ErrorMessage {
-                                            code: 429, // Too Many Requests
-                                            message: format!(
-                                                "Rate limit exceeded: {} messages/second",
-                                                config.max_messages_per_second
-                                            ),
-                                            address: None,
-                                            correlation_id: None,
-                                        });
-                                        if let Ok(bytes) = codec::encode(&error) {
-                                            let _ = sender.send(bytes).await;
-                                        }
-                                        continue;
-                                    }
-                                }
-                            }
-
-                            // Decode message
-                            match codec::decode(&data) {
-                                Ok((msg, frame)) => {
-                                    let ctx = handlers::HandlerContext {
-                                        session: &session,
-                                        sender: &sender,
-                                        sessions: &sessions,
-                                        subscriptions: &subscriptions,
-                                        state: &state,
-                                        config: &config,
-                                        security_mode,
-                                        token_validator: &token_validator,
-                                        p2p_capabilities: &p2p_capabilities,
-                                        gesture_registry: &gesture_registry,
-                                        write_validator: &write_validator,
-                                        snapshot_filter: &snapshot_filter,
-                                        transforms: &transforms,
-                                        #[cfg(feature = "rules")]
-                                        rules_engine: &rules_engine,
-                                    };
-                                    if let Some(response) =
-                                        handlers::handle_message(&msg, &frame, &ctx).await
-                                    {
-                                        match response {
-                                            handlers::MessageResult::NewSession(s) => {
-                                                session = Some(s);
-                                            }
-                                            handlers::MessageResult::Send(bytes) => {
-                                                if let Err(e) = sender.send(bytes).await {
-                                                    error!("Send error: {}", e);
-                                                    break;
-                                                }
-                                            }
-                                            handlers::MessageResult::Broadcast(bytes, exclude) => {
-                                                handlers::broadcast_to_subscribers(
-                                                    &bytes, &sessions, &exclude,
-                                                );
-                                            }
-                                            handlers::MessageResult::Disconnect => {
-                                                info!(
-                                                    "Disconnecting client {} due to auth failure",
-                                                    addr
-                                                );
-                                                break;
-                                            }
-                                            handlers::MessageResult::None => {}
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    warn!("Decode error from {}: {}", addr, e);
-                                }
-                            }
-                        }
-                        Some(TransportEvent::Disconnected { reason }) => {
-                            info!("Client {} disconnected: {:?}", addr, reason);
-                            break;
-                        }
-                        Some(TransportEvent::Error(e)) => {
-                            error!("Transport error from {}: {}", addr, e);
-                            break;
-                        }
-                        None => {
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-
-                // Cleanup session
-                if let Some(s) = session {
-                    info!("Removing session {}", s.id);
-                    sessions.remove(&s.id);
-                    subscriptions.remove_session(&s.id);
-                    p2p_capabilities.unregister(&s.id);
-                    #[cfg(feature = "metrics")]
-                    metrics::gauge!("clasp_sessions_active").decrement(1.0);
-                }
-            }
-            .instrument(conn_span),
-        );
-    }
-
-    /// Stop the router
+    /// Stop the router.
+    ///
+    /// Flips the running flag and broadcasts a shutdown signal so the accept
+    /// loop stops accepting and every connection read loop breaks promptly.
+    /// In-flight queued sends drain as each connection's sender is dropped.
     pub fn stop(&self) {
         *self.running.write() = false;
+        // The background tasks exit on the shutdown signal below. Clear the
+        // start-once guard first so a later serve starts a new set.
+        self.background
+            .started
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        // Wake the accept loop and all connection read loops. Ignore the error
+        // returned when there are no live receivers (nothing was serving).
+        let _ = self.shutdown.send(true);
     }
 
     /// Get session count
@@ -1249,718 +615,114 @@ impl Default for Router {
     }
 }
 
-/// Execute pending actions produced by the rules engine.
+/// Execute pending actions produced by the rules engine, on this pod only.
 ///
-/// Applies SET actions to state and broadcasts to subscribers.
-/// PUBLISH actions are encoded and broadcast to matching subscribers.
-/// Actions carry an origin like "rule:my_rule_id" to prevent re-triggering.
+/// SET actions are applied to state and delivered, PUBLISH actions
+/// delivered, each to the subscribers whose scopes and the visibility
+/// policy let them see it. Actions carry an origin like "rule:my_rule_id"
+/// to prevent re-triggering.
+///
+/// Nothing is sent to other pods. The router runs the rules a SET or PUBLISH
+/// triggers through a path that also puts their results on its signal bus,
+/// since only the pod that took the write runs them. This function is for
+/// callers that run rules on their own, such as an interval timer, which in
+/// a cluster runs on every pod: sending those results across too would
+/// repeat each action once per pod. Take `deliverer` from
+/// [`Router::deliverer`].
 #[cfg(feature = "rules")]
-pub fn execute_rule_actions(
-    actions: Vec<clasp_rules::PendingAction>,
-    state: &Arc<RouterState>,
-    sessions: &Arc<DashMap<SessionId, Arc<Session>>>,
-    subscriptions: &Arc<SubscriptionManager>,
-) {
-    for action in actions {
-        match action.action {
-            clasp_rules::RuleAction::Set { address, value } => {
-                match state.set(
-                    &address,
-                    value.clone(),
-                    &action.origin,
-                    None,
-                    false,
-                    false,
-                    None,
-                ) {
-                    Ok(revision) => {
-                        let subscribers =
-                            subscriptions.find_subscribers(&address, Some(SignalType::Param));
-                        let set_msg = Message::Set(SetMessage {
-                            address: address.clone(),
-                            value,
-                            revision: Some(revision),
-                            lock: false,
-                            unlock: false,
-                            ttl: None,
-                        });
-                        if let Ok(bytes) = codec::encode(&set_msg) {
-                            for sub_session_id in subscribers {
-                                if let Some(sub_session) = sessions.get(&sub_session_id) {
-                                    crate::handlers::try_send_with_drop_tracking_sync(
-                                        sub_session.value(),
-                                        bytes.clone(),
-                                        &sub_session_id,
-                                    );
-                                }
-                            }
-                        }
-                        debug!("Rule {} applied SET to {}", action.rule_id, address);
-                    }
-                    Err(e) => {
-                        warn!("Rule {} SET to {} failed: {:?}", action.rule_id, address, e);
-                    }
-                }
-            }
-            clasp_rules::RuleAction::Publish {
-                address,
-                signal,
-                value,
-            } => {
-                let pub_msg = Message::Publish(PublishMessage {
-                    address: address.clone(),
-                    signal: Some(signal),
-                    value,
-                    payload: None,
-                    samples: None,
-                    rate: None,
-                    id: None,
-                    phase: None,
-                    timestamp: None,
-                    timeline: None,
-                });
-                let subscribers = subscriptions.find_subscribers(&address, Some(signal));
-                if let Ok(bytes) = codec::encode(&pub_msg) {
-                    for sub_session_id in subscribers {
-                        if let Some(sub_session) = sessions.get(&sub_session_id) {
-                            crate::handlers::try_send_with_drop_tracking_sync(
-                                sub_session.value(),
-                                bytes.clone(),
-                                &sub_session_id,
-                            );
-                        }
-                    }
-                }
-                debug!("Rule {} applied PUBLISH to {}", action.rule_id, address);
-            }
-            clasp_rules::RuleAction::SetFromTrigger { address, transform } => {
-                if let Some(current) = state.get(&address) {
-                    let transformed = transform.apply(&current);
-                    match state.set(
-                        &address,
-                        transformed.clone(),
-                        &action.origin,
-                        None,
-                        false,
-                        false,
-                        None,
-                    ) {
-                        Ok(revision) => {
-                            let subscribers =
-                                subscriptions.find_subscribers(&address, Some(SignalType::Param));
-                            let set_msg = Message::Set(SetMessage {
-                                address: address.clone(),
-                                value: transformed,
-                                revision: Some(revision),
-                                lock: false,
-                                unlock: false,
-                                ttl: None,
-                            });
-                            if let Ok(bytes) = codec::encode(&set_msg) {
-                                for sub_session_id in subscribers {
-                                    if let Some(sub_session) = sessions.get(&sub_session_id) {
-                                        crate::handlers::try_send_with_drop_tracking_sync(
-                                            sub_session.value(),
-                                            bytes.clone(),
-                                            &sub_session_id,
-                                        );
-                                    }
-                                }
-                            }
-                            debug!(
-                                "Rule {} applied SetFromTrigger to {}",
-                                action.rule_id, address
-                            );
-                        }
-                        Err(e) => {
-                            warn!(
-                                "Rule {} SetFromTrigger to {} failed: {:?}",
-                                action.rule_id, address, e
-                            );
-                        }
-                    }
-                }
-            }
-            clasp_rules::RuleAction::Delay { .. } => {
-                // Delay actions are handled at a higher level (relay timer tasks)
-            }
-        }
-    }
+pub fn execute_rule_actions(actions: Vec<clasp_rules::PendingAction>, deliverer: &Deliverer) {
+    deliverer.execute_rule_actions(actions);
 }
 
-/// Check if a federation `request` pattern is covered by a `declared` namespace pattern.
-///
-/// A request is covered if every address it could match is also matched by the declared
-/// namespace. This handles:
-/// - Exact match: `/sensors/temp` covered by `/sensors/temp`
-/// - Concrete within glob: `/sensors/temp/1` covered by `/sensors/**`
-/// - Sub-pattern within glob: `/sensors/temp/**` covered by `/sensors/**`
+/// Whether a federation `request` pattern is covered by a `declared`
+/// namespace: every address the request can match is one the namespace
+/// matches, by [`Pattern::covers`](clasp_core::address::Pattern::covers).
+/// `/sensors/temp/**` is covered by `/sensors/**`; `/a/x/c` is not covered by
+/// `/a/**/b`, which an earlier version of this check let through.
 #[cfg(feature = "federation")]
 pub(crate) fn federation_pattern_covered_by(request: &str, declared: &str) -> bool {
-    // Exact match
-    if request == declared {
-        return true;
-    }
-
-    // If the request has no wildcards, we can use glob_match to check if
-    // the declared namespace covers it as a literal address.
-    // We must NOT do this when request contains wildcards, because glob_match
-    // would treat `**` in the request as literal characters.
-    let request_has_wildcards = request.contains('*');
-    if !request_has_wildcards && clasp_core::address::glob_match(declared, request) {
-        return true;
-    }
-
-    // Sub-pattern check: strip wildcards from request and check prefix coverage
-    // e.g., `/sensors/temp/**` is covered by `/sensors/**`
-    let decl_parts: Vec<&str> = declared.split('/').filter(|s| !s.is_empty()).collect();
-    let req_parts: Vec<&str> = request.split('/').filter(|s| !s.is_empty()).collect();
-
-    let mut di = 0;
-    let mut ri = 0;
-
-    while di < decl_parts.len() && ri < req_parts.len() {
-        let dp = decl_parts[di];
-        let rp = req_parts[ri];
-
-        if dp == "**" {
-            // Declared namespace has **, covers everything below this prefix
-            return true;
-        }
-
-        if rp == "**" {
-            // Request has ** — it's wider than anything except declared **
-            // (which was already checked above)
-            return false;
-        }
-
-        if dp == "*" {
-            // Declared * matches any single segment in request
-            // (rp == "**" already handled above)
-            if rp == "*" {
-                // Both are single wildcards — equivalent at this position
-                di += 1;
-                ri += 1;
-                continue;
-            }
-            // rp is a literal — covered by declared *
-            di += 1;
-            ri += 1;
-            continue;
-        }
-
-        if rp == "*" {
-            // Request has * where declared has literal — request is wider, not covered
-            return false;
-        }
-
-        if dp != rp {
-            return false;
-        }
-
-        di += 1;
-        ri += 1;
-    }
-
-    // If declared is exhausted but request still has segments, not covered
-    // (unless declared ended with **)
-    if di < decl_parts.len() && decl_parts[di] == "**" {
-        return true;
-    }
-
-    di >= decl_parts.len() && ri >= req_parts.len()
+    request == declared
+        || clasp_core::address::Pattern::compile(declared).is_ok_and(|ns| ns.covers(request))
 }
+
+mod connection;
+mod connection_slots;
+mod idle_sweep;
+use idle_sweep::evict_idle_sessions;
+#[cfg(test)]
+use idle_sweep::{evict_if_still_idle, idle_sessions};
 
 #[cfg(all(test, feature = "federation"))]
-mod federation_tests {
-    use super::*;
+mod federation_tests;
 
-    // --- federation_pattern_covered_by tests ---
+#[cfg(all(test, feature = "federation"))]
+mod federation_scope_tests;
 
-    #[test]
-    fn test_exact_match() {
-        assert!(federation_pattern_covered_by(
-            "/sensors/temp",
-            "/sensors/temp"
-        ));
-    }
-
-    #[test]
-    fn test_concrete_within_globstar() {
-        assert!(federation_pattern_covered_by(
-            "/sensors/temp/1",
-            "/sensors/**"
-        ));
-        assert!(federation_pattern_covered_by(
-            "/sensors/temp",
-            "/sensors/**"
-        ));
-    }
-
-    #[test]
-    fn test_sub_pattern_within_globstar() {
-        assert!(federation_pattern_covered_by(
-            "/sensors/temp/**",
-            "/sensors/**"
-        ));
-        assert!(federation_pattern_covered_by(
-            "/sensors/temp/*",
-            "/sensors/**"
-        ));
-    }
-
-    #[test]
-    fn test_globstar_root_covers_all() {
-        assert!(federation_pattern_covered_by("/sensors/**", "/**"));
-        assert!(federation_pattern_covered_by("/anything/deep/path", "/**"));
-    }
-
-    #[test]
-    fn test_disjoint_namespaces_rejected() {
-        assert!(!federation_pattern_covered_by("/audio/**", "/sensors/**"));
-        assert!(!federation_pattern_covered_by(
-            "/audio/mixer",
-            "/sensors/**"
-        ));
-    }
-
-    #[test]
-    fn test_wider_pattern_rejected() {
-        // Request for /** but declared only /sensors/**
-        assert!(!federation_pattern_covered_by("/**", "/sensors/**"));
-    }
-
-    #[test]
-    fn test_wildcard_in_request_wider_than_literal() {
-        // /sensors/* is wider than /sensors/temp (declared)
-        assert!(!federation_pattern_covered_by(
-            "/sensors/*",
-            "/sensors/temp"
-        ));
-    }
-
-    #[test]
-    fn test_declared_single_wildcard() {
-        // Declared /sensors/*, request /sensors/temp — covered
-        assert!(federation_pattern_covered_by("/sensors/temp", "/sensors/*"));
-    }
-
-    // --- Session federation feature tests ---
-
-    #[test]
-    fn test_federation_peer_detection() {
-        let fed_session = Session::stub_federation("hub-peer");
-        assert!(fed_session.is_federation_peer());
-
-        let normal_session = Session::stub(None);
-        assert!(!normal_session.is_federation_peer());
-    }
-
-    #[test]
-    fn test_federation_namespaces_lifecycle() {
-        let session = Session::stub_federation("peer");
-        assert!(session.federation_namespaces().is_empty());
-
-        session
-            .set_federation_namespaces(vec!["/sensors/**".to_string(), "/lights/**".to_string()]);
-        let ns = session.federation_namespaces();
-        assert_eq!(ns.len(), 2);
-        assert!(ns.contains(&"/sensors/**".to_string()));
-        assert!(ns.contains(&"/lights/**".to_string()));
-
-        // Re-declare replaces
-        session.set_federation_namespaces(vec!["/audio/**".to_string()]);
-        let ns = session.federation_namespaces();
-        assert_eq!(ns.len(), 1);
-        assert_eq!(ns[0], "/audio/**");
-    }
-
-    #[test]
-    fn test_federation_router_id() {
-        let session = Session::stub_federation("peer");
-        assert!(session.federation_router_id().is_none());
-
-        session.set_federation_router_id("hub-alpha".to_string());
-        assert_eq!(session.federation_router_id().unwrap(), "hub-alpha");
-    }
-
-    #[test]
-    fn test_federation_subscription_id_range() {
-        // Federation subscriptions use IDs starting at 50000
-        // User subscriptions typically use small sequential IDs
-        // Verify the ranges don't overlap with typical usage
-        let session = Session::stub_federation("peer");
-        session.add_subscription(1); // user sub
-        session.add_subscription(50000); // federation sub
-        session.add_subscription(50001); // federation sub
-
-        let subs = session.subscriptions();
-        assert_eq!(subs.len(), 3);
-        assert!(subs.contains(&1));
-        assert!(subs.contains(&50000));
-        assert!(subs.contains(&50001));
-
-        // Remove federation sub, user sub remains
-        session.remove_subscription(50000);
-        let subs = session.subscriptions();
-        assert_eq!(subs.len(), 2);
-        assert!(subs.contains(&1));
-        assert!(!subs.contains(&50000));
-    }
-
-    // --- Resource limit constant tests ---
-
-    #[test]
-    fn test_resource_limits_are_sane() {
-        // Verify the constants are within reasonable bounds
-        // (these are compile-time checks essentially)
-        const MAX_PATTERNS: usize = 1000;
-        const MAX_REVISIONS: usize = 10_000;
-        assert!(MAX_PATTERNS > 0 && MAX_PATTERNS <= 10_000);
-        assert!(MAX_REVISIONS > 0 && MAX_REVISIONS <= 100_000);
-    }
-
-    // --- Pattern matcher edge case / fuzz tests ---
-
-    #[test]
-    fn test_empty_strings() {
-        // Empty patterns should not match anything useful
-        assert!(federation_pattern_covered_by("", ""));
-        assert!(!federation_pattern_covered_by("/a", ""));
-        assert!(!federation_pattern_covered_by("", "/a"));
-    }
-
-    #[test]
-    fn test_root_slash_only() {
-        // Root path edge cases
-        assert!(federation_pattern_covered_by("/", "/"));
-        assert!(federation_pattern_covered_by("/", "/**"));
-    }
-
-    #[test]
-    fn test_trailing_slash() {
-        // Trailing slash creates an empty segment that gets filtered
-        assert!(federation_pattern_covered_by("/sensors/", "/sensors/**"));
-        assert!(federation_pattern_covered_by(
-            "/sensors/temp/",
-            "/sensors/**"
-        ));
-    }
-
-    #[test]
-    fn test_double_slashes() {
-        // Double slashes create empty segments that get filtered
-        assert!(federation_pattern_covered_by(
-            "//sensors//temp",
-            "/sensors/**"
-        ));
-    }
-
-    #[test]
-    fn test_deep_nesting_under_globstar() {
-        assert!(federation_pattern_covered_by("/a/b/c/d/e/f/g", "/**"));
-        assert!(federation_pattern_covered_by("/a/b/c/d/e/f/g/**", "/**"));
-        assert!(federation_pattern_covered_by("/a/b/c/d/e", "/a/**"));
-        assert!(!federation_pattern_covered_by("/a/b/c/d/e", "/b/**"));
-    }
-
-    #[test]
-    fn test_single_wildcard_depth_mismatch() {
-        // /a/* covers one level under /a/; request for deeper path is NOT covered
-        assert!(federation_pattern_covered_by("/a/b", "/a/*"));
-        assert!(!federation_pattern_covered_by("/a/b/c", "/a/*"));
-    }
-
-    #[test]
-    fn test_wildcard_request_vs_literal_declared() {
-        // Request with wildcard is wider than literal — should be rejected
-        assert!(!federation_pattern_covered_by("/a/*", "/a/b"));
-        assert!(!federation_pattern_covered_by("/a/**", "/a/b"));
-        assert!(!federation_pattern_covered_by("/a/**", "/a/b/c"));
-    }
-
-    #[test]
-    fn test_request_globstar_vs_declared_single_wildcard() {
-        // /a/** is wider than /a/* — should be rejected
-        assert!(!federation_pattern_covered_by("/a/**", "/a/*"));
-    }
-
-    #[test]
-    fn test_mixed_wildcards_in_declared() {
-        // Declared /a/*/c/** should cover /a/x/c/d
-        assert!(federation_pattern_covered_by("/a/x/c/d", "/a/*/c/**"));
-        // But not /a/x/y/d (wrong segment at position 2)
-        assert!(!federation_pattern_covered_by("/a/x/y/d", "/a/*/c/**"));
-    }
-
-    #[test]
-    fn test_request_pattern_with_wildcards_in_middle() {
-        // Request /a/*/c is wider at position 1 than declared /a/b/**
-        // even though declared covers deeper paths under /a/b
-        assert!(!federation_pattern_covered_by("/a/*/c", "/a/b/**"));
-    }
-
-    #[test]
-    fn test_identical_wildcard_patterns() {
-        assert!(federation_pattern_covered_by("/**", "/**"));
-        assert!(federation_pattern_covered_by("/a/**", "/a/**"));
-        assert!(federation_pattern_covered_by("/a/*", "/a/*"));
-    }
-
-    #[test]
-    fn test_path_traversal_segments() {
-        // ".." is just a literal segment in CLASP, not filesystem traversal
-        assert!(!federation_pattern_covered_by(
-            "/../sensors/temp",
-            "/sensors/**"
-        ));
-        assert!(federation_pattern_covered_by("/../sensors/temp", "/**"));
-    }
-
-    #[test]
-    fn test_single_segment_patterns() {
-        assert!(federation_pattern_covered_by("/a", "/a"));
-        assert!(!federation_pattern_covered_by("/a", "/b"));
-        assert!(federation_pattern_covered_by("/a", "/*"));
-        assert!(federation_pattern_covered_by("/a", "/**"));
-    }
-
-    #[test]
-    fn test_declared_shorter_than_request_no_wildcard() {
-        // Declared /a/b does not cover /a/b/c — no wildcard means exact depth only
-        assert!(!federation_pattern_covered_by("/a/b/c", "/a/b"));
-    }
-
-    #[test]
-    fn test_request_shorter_than_declared() {
-        // Request /a doesn't match declared /a/b (request must be within declared scope)
-        assert!(!federation_pattern_covered_by("/a", "/a/b"));
-    }
-}
+#[cfg(all(test, feature = "federation"))]
+mod federation_write_tests;
 
 #[cfg(test)]
-mod transform_tests {
-    use super::*;
-    use clasp_core::Value;
+mod egress_harness;
 
-    /// A test transform that doubles numeric values for /sensors/** addresses.
-    struct DoubleTransform;
+#[cfg(test)]
+mod egress_fuzz_tests;
+#[cfg(test)]
+mod egress_paths_tests;
+#[cfg(test)]
+mod egress_tests;
+#[cfg(test)]
+mod limits_tests;
+#[cfg(feature = "quic")]
+mod quic_serve;
+#[cfg(all(test, feature = "quic"))]
+mod quic_serve_tests;
+#[cfg(test)]
+mod rate_limit_tests;
 
-    impl SignalTransform for DoubleTransform {
-        fn transform(&self, address: &str, value: &Value) -> Option<Value> {
-            if clasp_core::address::glob_match("/sensors/**", address) {
-                match value {
-                    Value::Float(f) => Some(Value::Float(f * 2.0)),
-                    Value::Int(i) => Some(Value::Int(i * 2)),
-                    _ => None,
-                }
-            } else {
-                None
-            }
-        }
-    }
+#[cfg(test)]
+mod transform_tests;
 
-    /// A transform that always returns None (passthrough / no-op).
-    struct PassthroughTransform;
+#[cfg(test)]
+mod pod_id_tests;
 
-    impl SignalTransform for PassthroughTransform {
-        fn transform(&self, _address: &str, _value: &Value) -> Option<Value> {
-            None
-        }
-    }
+#[cfg(all(test, feature = "websocket"))]
+mod bus_inbound_tests;
 
-    /// A transform that clamps floats into [0.0, 1.0].
-    struct ClampTransform;
+#[cfg(all(test, feature = "websocket"))]
+mod background_task_tests;
 
-    impl SignalTransform for ClampTransform {
-        fn transform(&self, _address: &str, value: &Value) -> Option<Value> {
-            match value {
-                Value::Float(f) => {
-                    let clamped = f.clamp(0.0, 1.0);
-                    if (clamped - f).abs() > f64::EPSILON {
-                        Some(Value::Float(clamped))
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            }
-        }
-    }
+#[cfg(test)]
+mod peer_harness;
+#[cfg(test)]
+mod resume_tests;
+#[cfg(test)]
+mod scope_tests;
+#[cfg(test)]
+mod session_lifecycle_tests;
+#[cfg(test)]
+mod token_recheck_tests;
 
-    // -- Transform trait logic tests --
+#[cfg(all(test, feature = "journal"))]
+mod replay_tests;
 
-    #[test]
-    fn transform_applied_to_matching_address() {
-        let t = DoubleTransform;
-        let result = t.transform("/sensors/temp", &Value::Float(22.5));
-        assert_eq!(result, Some(Value::Float(45.0)));
-    }
+#[cfg(test)]
+mod snapshot_chunk_tests;
 
-    #[test]
-    fn transform_applied_to_int_value() {
-        let t = DoubleTransform;
-        let result = t.transform("/sensors/pressure", &Value::Int(50));
-        assert_eq!(result, Some(Value::Int(100)));
-    }
+#[cfg(test)]
+mod gesture_session_tests;
 
-    #[test]
-    fn transform_skips_non_matching_address() {
-        let t = DoubleTransform;
-        let result = t.transform("/lights/brightness", &Value::Float(0.5));
-        assert_eq!(result, None);
-    }
+#[cfg(test)]
+mod scheduled_bundle_tests;
 
-    #[test]
-    fn transform_handles_nested_glob_pattern() {
-        let t = DoubleTransform;
-        // ** should match multiple path segments
-        let result = t.transform("/sensors/room1/temp", &Value::Int(20));
-        assert_eq!(result, Some(Value::Int(40)));
-    }
+#[cfg(test)]
+mod presence_heartbeat_tests;
 
-    #[test]
-    fn transform_returns_none_for_non_numeric_on_match() {
-        let t = DoubleTransform;
-        // Address matches but value type is string -- transform returns None (passthrough)
-        let result = t.transform("/sensors/name", &Value::String("probe-1".into()));
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn passthrough_transform_always_returns_none() {
-        let t = PassthroughTransform;
-        assert_eq!(t.transform("/anything", &Value::Float(1.0)), None);
-        assert_eq!(t.transform("/sensors/temp", &Value::Int(42)), None);
-        assert_eq!(t.transform("/a/b/c", &Value::String("hello".into())), None);
-    }
-
-    #[test]
-    fn clamp_transform_caps_high_value() {
-        let t = ClampTransform;
-        assert_eq!(
-            t.transform("/vol", &Value::Float(1.5)),
-            Some(Value::Float(1.0))
-        );
-    }
-
-    #[test]
-    fn clamp_transform_floors_low_value() {
-        let t = ClampTransform;
-        assert_eq!(
-            t.transform("/vol", &Value::Float(-0.3)),
-            Some(Value::Float(0.0))
-        );
-    }
-
-    #[test]
-    fn clamp_transform_passes_through_in_range() {
-        let t = ClampTransform;
-        // Value already in [0, 1] -- returns None (no change)
-        assert_eq!(t.transform("/vol", &Value::Float(0.5)), None);
-    }
-
-    #[test]
-    fn clamp_transform_ignores_non_float() {
-        let t = ClampTransform;
-        assert_eq!(t.transform("/vol", &Value::Int(5)), None);
-    }
-
-    // -- First-match-wins: simulates the SET handler's transform selection --
-
-    /// A chain of transforms where the first match wins, mirroring set.rs logic:
-    ///   if let Some(new_value) = transforms.transform(addr, val) { use new_value }
-    ///   else { use original }
-    struct ChainTransform {
-        inner: Vec<Arc<dyn SignalTransform>>,
-    }
-
-    impl SignalTransform for ChainTransform {
-        fn transform(&self, address: &str, value: &Value) -> Option<Value> {
-            for t in &self.inner {
-                if let Some(v) = t.transform(address, value) {
-                    return Some(v);
-                }
-            }
-            None
-        }
-    }
-
-    #[test]
-    fn chain_first_match_wins() {
-        // ClampTransform fires first (clamps 5.0 to 1.0),
-        // DoubleTransform would double it but never runs
-        let chain = ChainTransform {
-            inner: vec![Arc::new(ClampTransform), Arc::new(DoubleTransform)],
-        };
-        let result = chain.transform("/sensors/level", &Value::Float(5.0));
-        assert_eq!(result, Some(Value::Float(1.0)));
-    }
-
-    #[test]
-    fn chain_falls_through_to_second() {
-        // For a non-sensor address, DoubleTransform returns None.
-        // ClampTransform returns None for in-range values.
-        // Put DoubleTransform first: it skips /lights, then ClampTransform fires.
-        let chain = ChainTransform {
-            inner: vec![Arc::new(DoubleTransform), Arc::new(ClampTransform)],
-        };
-        let result = chain.transform("/lights/dim", &Value::Float(2.0));
-        assert_eq!(result, Some(Value::Float(1.0)));
-    }
-
-    #[test]
-    fn chain_all_passthrough() {
-        let chain = ChainTransform {
-            inner: vec![
-                Arc::new(PassthroughTransform),
-                Arc::new(PassthroughTransform),
-            ],
-        };
-        let result = chain.transform("/any", &Value::Float(42.0));
-        assert_eq!(result, None);
-    }
-
-    // -- Router structural tests --
-
-    #[test]
-    fn router_accepts_transform() {
-        let config = RouterConfig::default();
-        let router = Router::new(config).with_transforms(Arc::new(DoubleTransform));
-        assert!(router.transforms.is_some());
-    }
-
-    #[test]
-    fn router_without_transform_has_none() {
-        let config = RouterConfig::default();
-        let router = Router::new(config);
-        assert!(router.transforms.is_none());
-    }
-
-    #[test]
-    fn router_state_set_bypasses_transform() {
-        // Verify that calling state().set() directly does NOT apply transforms.
-        // This documents the important design fact: transforms only run in the
-        // SET message handler (handlers/set.rs), not in the state store.
-        let config = RouterConfig::default();
-        let router = Router::new(config).with_transforms(Arc::new(DoubleTransform));
-        let writer = "test-session".to_string();
-
-        router
-            .state()
-            .set(
-                "/sensors/temp",
-                Value::Float(22.5),
-                &writer,
-                None,
-                false,
-                false,
-                None,
-            )
-            .unwrap();
-
-        // Value is 22.5, NOT 45.0 -- state.set() bypasses the transform pipeline
-        let stored = router.state().get("/sensors/temp").unwrap();
-        assert_eq!(stored, Value::Float(22.5));
-    }
-}
+#[cfg(all(test, feature = "osc-server"))]
+mod event_log_serve_tests;
+#[cfg(test)]
+mod get_correlation_tests;
+#[cfg(feature = "nats")]
+mod param_kv;
+#[cfg(test)]
+mod session_id_exposure_tests;
+mod wait_stopped;

@@ -219,19 +219,25 @@ impl Bridge for ArtNetBridge {
 
     async fn send(&self, message: Message) -> Result<()> {
         if let Message::Set(set) = &message {
-            // Parse address: /artnet/{universe}/{channel}
-            let parts: Vec<&str> = set.address.split('/').collect();
+            // Parse address: {namespace}/{universe}/{channel}
+            let parts: Vec<&str> = set
+                .address
+                .strip_prefix(self.artnet_config.namespace.as_str())
+                .and_then(|rest| rest.strip_prefix('/'))
+                .map(|rest| rest.split('/').collect())
+                .unwrap_or_default();
 
-            if parts.len() >= 4 {
-                let universe: u16 = parts[2]
+            if parts.len() >= 2 {
+                let universe: u16 = parts[0]
                     .parse()
                     .map_err(|_| BridgeError::Mapping("Invalid universe".to_string()))?;
-                let channel: usize = parts[3]
+                let channel: usize = parts[1]
                     .parse()
                     .map_err(|_| BridgeError::Mapping("Invalid channel".to_string()))?;
 
                 if channel > 0 && channel <= 512 {
-                    let value = set.value.as_i64().unwrap_or(0).clamp(0, 255) as u8;
+                    // Every number is a level 0 to 255, as for DMX.
+                    let value = crate::mapping::dmx_level(&set.value);
 
                     // Get the DMX data, update it, then release the lock before await
                     let dmx_copy = {
@@ -326,5 +332,81 @@ mod tests {
         let config = ArtNetBridgeConfig::default();
         assert_eq!(config.namespace, "/artnet");
         assert!(config.universes.is_empty());
+    }
+
+    fn set(address: &str, value: Value) -> Message {
+        Message::Set(SetMessage {
+            address: address.into(),
+            value,
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        })
+    }
+
+    /// The DMX data of the next ArtDmx packet the node gets.
+    async fn next_frame(node: &UdpSocket) -> Vec<u8> {
+        let mut buf = vec![0u8; 1024];
+        let (len, _) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), node.recv_from(&mut buf))
+                .await
+                .expect("an ArtDmx packet")
+                .unwrap();
+        match ArtCommand::from_buffer(&buf[..len]).unwrap() {
+            ArtCommand::Output(output) => output.data.to_vec(),
+            other => panic!("expected ArtDmx, got {:?}", other),
+        }
+    }
+
+    /// Every number is a level (a float rounds to the nearest one) and a
+    /// value that is not a number sets 0, as in 4.5.0, checked on the ArtDmx
+    /// packets the bridge sends.
+    #[tokio::test]
+    async fn values_become_levels_on_the_wire() {
+        let node = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut bridge = ArtNetBridge::new(ArtNetBridgeConfig {
+            bind_addr: "127.0.0.1:0".to_string(),
+            remote_addr: Some(node.local_addr().unwrap().to_string()),
+            ..Default::default()
+        });
+        let _events = bridge.start().await.unwrap();
+        bridge
+            .send(set("/artnet/0/1", Value::Float(127.6)))
+            .await
+            .unwrap();
+        assert_eq!(next_frame(&node).await[0], 128);
+        bridge
+            .send(set("/artnet/0/2", Value::Float(200.0)))
+            .await
+            .unwrap();
+        assert_eq!(next_frame(&node).await[1], 200, "200.0 is level 200");
+        bridge
+            .send(set("/artnet/0/1", Value::String("x".into())))
+            .await
+            .unwrap();
+        let data = next_frame(&node).await;
+        assert_eq!((data[0], data[1]), (0, 200), "a string sets 0");
+        bridge.stop().await.unwrap();
+    }
+
+    /// Output reads the universe and channel after the namespace, whatever
+    /// its depth.
+    #[tokio::test]
+    async fn output_works_under_a_namespace_of_several_segments() {
+        let node = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut bridge = ArtNetBridge::new(ArtNetBridgeConfig {
+            bind_addr: "127.0.0.1:0".to_string(),
+            remote_addr: Some(node.local_addr().unwrap().to_string()),
+            namespace: "/stage/artnet".to_string(),
+            ..Default::default()
+        });
+        let _events = bridge.start().await.unwrap();
+        bridge
+            .send(set("/stage/artnet/0/3", Value::Int(42)))
+            .await
+            .unwrap();
+        assert_eq!(next_frame(&node).await[2], 42);
+        bridge.stop().await.unwrap();
     }
 }

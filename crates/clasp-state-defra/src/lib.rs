@@ -24,6 +24,7 @@ mod convert;
 mod error;
 mod schema;
 mod store;
+mod write_queue;
 
 pub use error::{DefraStateError, Result};
 pub use store::{CacheStats, DefraStateConfig, DefraStateStore};

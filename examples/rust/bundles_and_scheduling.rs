@@ -3,27 +3,59 @@
 //! Demonstrates atomic bundles and scheduled execution.
 //!
 //! Usage:
-//!   cargo run --example bundles_and_scheduling
+//!   cargo run -p clasp-examples --example bundles_and_scheduling
 
 use clasp_client::Clasp;
-use clasp_core::{Message, BundleMessage, SetMessage, PublishMessage};
+use clasp_core::{Message, PublishMessage, SetMessage, SignalType, Value};
+use serde_json::json;
 use std::env;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// A SET for a bundle.
+fn set(address: &str, value: impl Into<Value>) -> Message {
+    Message::Set(SetMessage {
+        address: address.to_string(),
+        value: value.into(),
+        revision: None,
+        lock: false,
+        unlock: false,
+        ttl: None,
+    })
+}
+
+/// An event for a bundle.
+fn emit(address: &str, payload: impl Into<Value>) -> Message {
+    Message::Publish(PublishMessage {
+        address: address.to_string(),
+        signal: Some(SignalType::Event),
+        value: None,
+        payload: Some(payload.into()),
+        samples: None,
+        rate: None,
+        id: None,
+        phase: None,
+        timestamp: None,
+        timeline: None,
+    })
+}
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> anyhow::Result<()> {
     println!("=== CLASP Bundles & Scheduling Example (Rust) ===\n");
 
     let url = env::var("CLASP_URL").unwrap_or_else(|_| "ws://localhost:7330".to_string());
 
-    let client = Clasp::connect_to(&url).await?;
+    let client = Clasp::builder(&url).name("Bundle Demo").connect().await?;
     println!("Connected to CLASP server");
 
-    // Subscribe to see all changes
-    client.subscribe("/**", |value, address| {
-        let time = chrono::Local::now().format("%H:%M:%S%.3f");
-        println!("[{}] {} = {:?}", time, address, value);
-    }).await?;
+    // Print every change, with the time since the start that it arrived.
+    let started = Instant::now();
+    client
+        .subscribe("/show/**", move |value, address| {
+            let at = started.elapsed().as_secs_f64();
+            println!("[+{:.3}s] {} = {:?}", at, address, value);
+        })
+        .await?;
 
     tokio::time::sleep(Duration::from_millis(100)).await;
 
@@ -33,25 +65,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n--- 1. Atomic Bundle ---");
     println!("Setting multiple values atomically...");
 
-    client.bundle(vec![
-        Message::Set(SetMessage {
-            address: "/scene/active".to_string(),
-            value: "sunset".into(),
-            revision: None,
-        }),
-        Message::Set(SetMessage {
-            address: "/lights/1/brightness".to_string(),
-            value: 0.8.into(),
-            revision: None,
-        }),
-        Message::Set(SetMessage {
-            address: "/lights/2/brightness".to_string(),
-            value: 0.6.into(),
-            revision: None,
-        }),
-    ], None).await?;
-
+    client
+        .bundle(vec![
+            set("/show/scene/active", "sunset"),
+            set("/show/lights/1/brightness", 0.8),
+            set(
+                "/show/lights/1/color",
+                json!({"r": 255, "g": 180, "b": 100}),
+            ),
+            set("/show/lights/2/brightness", 0.6),
+            emit("/show/scene/activated", json!({"name": "sunset"})),
+        ])
+        .await?;
     println!("Atomic bundle sent!");
+
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     // =====================
@@ -59,23 +86,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // =====================
     println!("\n--- 2. Scheduled Bundle ---");
 
-    let server_time = client.time();
-    let execute_at = server_time + 2_000_000; // 2 seconds from now
+    let execute_at = client.time() + 2_000_000; // server time, 2 seconds from now
     println!("Scheduling bundle for 2 seconds from now...");
 
-    client.bundle(vec![
-        Message::Set(SetMessage {
-            address: "/scheduled/counter".to_string(),
-            value: 1.into(),
-            revision: None,
-        }),
-    ], Some(execute_at)).await?;
+    client
+        .bundle_at(
+            vec![
+                set("/show/scheduled/counter", 1),
+                emit("/show/scheduled/triggered", json!({"scheduled": true})),
+            ],
+            execute_at,
+        )
+        .await?;
 
     println!("Scheduled bundle sent! Waiting for execution...");
     tokio::time::sleep(Duration::from_millis(2500)).await;
 
     // =====================
-    // 3. Animation Sequence
+    // 3. Chained Animation
     // =====================
     println!("\n--- 3. Chained Scheduled Bundles (Animation) ---");
     println!("Creating a 5-step fade animation...");
@@ -83,22 +111,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let animation_start = client.time() + 500_000;
     let step_duration = 200_000;
 
-    for i in 0..=5 {
-        let brightness = i as f64 / 5.0;
-        let execute_time = animation_start + (i as i64 * step_duration);
-
-        client.bundle(vec![
-            Message::Set(SetMessage {
-                address: "/animation/brightness".to_string(),
-                value: brightness.into(),
-                revision: None,
-            }),
-            Message::Set(SetMessage {
-                address: "/animation/step".to_string(),
-                value: (i as i64).into(),
-                revision: None,
-            }),
-        ], Some(execute_time)).await?;
+    for i in 0..=5u64 {
+        client
+            .bundle_at(
+                vec![
+                    set("/show/animation/brightness", i as f64 / 5.0),
+                    set("/show/animation/step", i as i64),
+                ],
+                animation_start + i * step_duration,
+            )
+            .await?;
     }
 
     println!("Animation scheduled! Watching...");
@@ -109,25 +131,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // =====================
     println!("\n--- 4. Mixed Bundle with Events and Params ---");
 
-    client.bundle(vec![
-        Message::Set(SetMessage {
-            address: "/cue/current".to_string(),
-            value: "intro".into(),
-            revision: None,
-        }),
-        Message::Publish(PublishMessage {
-            address: "/cue/started".to_string(),
-            signal: clasp_core::SignalType::Event,
-            payload: Some(serde_json::json!({"name": "intro"})),
-            value: None,
-            timestamp: None,
-        }),
-    ], None).await?;
-
+    client
+        .bundle(vec![
+            set("/show/cue/current", "intro"),
+            set("/show/cue/progress", 0),
+            emit("/show/cue/started", json!({"name": "intro"})),
+        ])
+        .await?;
     println!("Mixed bundle sent!");
+
     tokio::time::sleep(Duration::from_millis(500)).await;
 
-    drop(client);
+    client.close().await;
     println!("\n=== Bundle demos complete ===");
     Ok(())
 }

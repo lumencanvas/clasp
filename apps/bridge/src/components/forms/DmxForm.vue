@@ -14,7 +14,15 @@ function update(field: string, value: any) {
   emit('update:modelValue', { ...props.modelValue, [field]: value })
 }
 
+// A new connection starts on the ENTTEC Pro. A saved connection without an
+// interface predates the choice and runs virtual, so it shows as virtual.
+const interfaceShown = () =>
+  props.modelValue.dmxInterface ?? (props.modelValue.id ? 'virtual' : 'enttec-pro')
+
 onMounted(async () => {
+  if (!props.modelValue.id && !props.modelValue.dmxInterface) {
+    update('dmxInterface', 'enttec-pro')
+  }
   try {
     const ports = await listSerialPorts()
     if (ports) {
@@ -42,6 +50,31 @@ onMounted(async () => {
       </select>
     </div>
 
+    <div class="form-group">
+      <label class="form-label">Interface</label>
+      <select
+        class="select"
+        :value="interfaceShown()"
+        @change="update('dmxInterface', ($event.target as HTMLSelectElement).value)"
+      >
+        <option value="enttec-pro">ENTTEC DMX USB Pro (or compatible)</option>
+        <option value="open-dmx">ENTTEC Open DMX USB / FTDI cable</option>
+        <option value="virtual">Virtual (no hardware)</option>
+      </select>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">Universe</label>
+      <input
+        class="input"
+        type="number"
+        min="0"
+        placeholder="0"
+        :value="modelValue.universe ?? 0"
+        @input="update('universe', Number(($event.target as HTMLInputElement).value))"
+      />
+    </div>
+
     <CollapsibleSection title="ADVANCED">
       <div class="form-group">
         <label class="form-label">Namespace</label>
@@ -51,40 +84,6 @@ onMounted(async () => {
           placeholder="dmx"
           :value="modelValue.namespace ?? ''"
           @input="update('namespace', ($event.target as HTMLInputElement).value)"
-        />
-      </div>
-      <div class="form-group">
-        <label class="form-label">Direction</label>
-        <select
-          class="select"
-          :value="modelValue.direction ?? 'output'"
-          @change="update('direction', ($event.target as HTMLSelectElement).value)"
-        >
-          <option value="input">Input</option>
-          <option value="output">Output</option>
-          <option value="both">Both</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Channels</label>
-        <input
-          class="input"
-          type="number"
-          min="1"
-          max="512"
-          placeholder="512"
-          :value="modelValue.channels ?? 512"
-          @input="update('channels', Number(($event.target as HTMLInputElement).value))"
-        />
-      </div>
-      <div class="form-group">
-        <label class="form-label">Baud Rate</label>
-        <input
-          class="input"
-          type="number"
-          placeholder="250000"
-          :value="modelValue.baudRate ?? 250000"
-          @input="update('baudRate', Number(($event.target as HTMLInputElement).value))"
         />
       </div>
       <div class="form-group">

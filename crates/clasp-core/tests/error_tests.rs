@@ -397,7 +397,7 @@ async fn test_very_long_address() {
     // Either ACK, error, or timeout is acceptable - test passes if we reach here
 }
 
-/// Test: Empty address MUST return ERROR 400 (Bad Request - invalid address)
+/// Test: Empty address MUST return ERROR 200 (invalid address)
 #[tokio::test]
 async fn test_empty_address_returns_error_400() {
     let router = TestRouter::start().await;
@@ -426,31 +426,20 @@ async fn test_empty_address_returns_error_400() {
         .await
         .expect("Failed to send");
 
-    // Server MUST return ERROR 400 for invalid addresses
+    // The decoder refuses it and the router answers ERROR 200
     let response = recv_message(&mut receiver, Duration::from_secs(2)).await;
 
     match response {
-        Some(Message::Error(err)) => {
-            assert_eq!(
-                err.code, 400,
-                "Empty address should return error code 400, got {}",
-                err.code
-            );
-        }
-        Some(Message::Ack(_)) => {
-            // Some servers may accept empty address - log it
-            eprintln!("Note: Server accepted empty address (permissive mode)");
-        }
-        None => {
-            // Timeout or disconnect - acceptable for protocol violation
-        }
-        Some(_) => {
-            // Other messages unexpected
-        }
+        Some(Message::Error(err)) => assert_eq!(
+            err.code, 200,
+            "Empty address should return error code 200, got {}",
+            err.code
+        ),
+        other => panic!("empty address should be refused, got {other:?}"),
     }
 }
 
-/// Test: Invalid address formats MUST return ERROR 400
+/// Test: Invalid address formats MUST return ERROR 200
 #[tokio::test]
 async fn test_invalid_address_returns_error_400() {
     let router = TestRouter::start().await;
@@ -465,10 +454,11 @@ async fn test_invalid_address_returns_error_400() {
         "Handshake should succeed"
     );
 
-    // Test various invalid address formats
+    // Test various address formats. One without its leading slash is taken
+    // as if it had one (deprecated, for 4.x apps).
     let invalid_addresses = vec![
         "//double/slash",           // Double leading slash
-        "no/leading/slash",         // Missing leading slash
+        "no/leading/slash",         // Missing leading slash: taken
         "/unclosed/**/wildcard/**", // Valid actually, but test anyway
     ];
 
@@ -493,16 +483,18 @@ async fn test_invalid_address_returns_error_400() {
         // that the server considers valid). The key is no crash.
         match response {
             Some(Message::Error(err)) => {
-                // Invalid address should return 400
+                // Invalid address should return 200
+                assert_ne!(addr, "no/leading/slash", "taken, not refused: {err:?}");
                 assert!(
-                    err.code == 400 || err.code == 0,
-                    "Invalid address '{}' should return error code 400, got {}",
+                    err.code == 200,
+                    "Invalid address '{}' should return error code 200, got {}",
                     addr,
                     err.code
                 );
             }
             Some(Message::Ack(_)) => {
-                // Server accepted the address - this is fine for some "invalid" formats
+                // Server accepted the address: fine for some "invalid"
+                // formats, such as an empty segment, which 4.5 took too.
             }
             None => {
                 // No response - server may have ignored or we timed out

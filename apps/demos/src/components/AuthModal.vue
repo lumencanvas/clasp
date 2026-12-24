@@ -3,9 +3,9 @@ import { ref } from 'vue'
 import { useRelay } from '../composables/useRelay.js'
 
 const emit = defineEmits(['close'])
-const { loginAsGuest, register, login, connect } = useRelay()
+const { loginAsGuest, register, login, connect, sessionExpired } = useRelay()
 
-const mode = ref('guest') // 'guest' | 'login' | 'register'
+const mode = ref(sessionExpired.value ? 'login' : 'guest') // 'guest' | 'login' | 'register'
 const name = ref('')
 const username = ref('')
 const password = ref('')
@@ -15,6 +15,9 @@ const err = ref('')
 async function submit() {
   err.value = ''
   loading.value = true
+  // After an expired session the open page still holds the old client and
+  // its subscriptions: reload it with the new token instead.
+  const wasExpired = sessionExpired.value
   try {
     if (mode.value === 'guest') {
       await loginAsGuest(name.value || 'Guest')
@@ -22,6 +25,10 @@ async function submit() {
       await register(username.value, password.value)
     } else {
       await login(username.value, password.value)
+    }
+    if (wasExpired) {
+      window.location.reload()
+      return
     }
     await connect()
     emit('close')
@@ -48,6 +55,7 @@ async function submit() {
       </div>
 
       <form @submit.prevent="submit" class="modal-body">
+        <p v-if="sessionExpired" class="hint">Your session expired. Sign in again to keep going.</p>
         <template v-if="mode === 'guest'">
           <label>
             <span class="lbl">Display name</span>

@@ -1,6 +1,6 @@
 {
   "name": "clasp-chat",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -18,7 +18,8 @@
     "vue": "^3.5.26"
   },
   "dependencies": {
-    "@clasp-to/core": "^4.3.1",
+    "@clasp-to/core": "^4.4.0",
+    "@clasp-to/crypto": "^5.0.0",
     "vue-router": "^4.6.4"
   }
 }

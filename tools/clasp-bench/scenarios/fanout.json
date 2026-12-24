@@ -1,0 +1,9 @@
+{
+  "name": "fanout-50k",
+  "kind": "fanout",
+  "connections": 1000,
+  "rate": 50,
+  "signal": "event",
+  "duration_secs": 60,
+  "warmup_secs": 10
+}

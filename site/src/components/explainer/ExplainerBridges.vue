@@ -10,29 +10,29 @@ const bridges = [
     from: 'MIDI',
     to: 'CLASP',
     native: 'CC 7, Channel 1, Value 100',
-    clasp: '/midi/launchpad/cc/1/7  →  SET 0.787',
-    desc: 'CC, notes, pitchbend, program changes. 14-bit CC support. Values normalized 0.0-1.0.'
+    clasp: '/midi/default/ch/0/cc/7  →  SET 100',
+    desc: 'CC, notes, pitch bend, program changes, clock and transport. Channels are numbered 0-15 as on the wire; values keep their MIDI range.'
   },
   {
     from: 'OSC',
     to: 'CLASP',
     native: '/1/fader1  f:0.8',
-    clasp: '/1/fader1  →  SET 0.8',
-    desc: 'OSC paths preserved as-is. Bundle support. Type tags maintained in translation.'
+    clasp: '/osc/1/fader1  →  SET 0.8',
+    desc: 'OSC paths are kept as they are, under the /osc namespace.'
   },
   {
     from: 'DMX',
     to: 'CLASP',
     native: 'Universe 1, Channel 42, Value 200',
     clasp: '/dmx/1/42  →  SET 200',
-    desc: 'ENTTEC Pro and Open DMX USB. Art-Net universe mapping via /artnet/{universe}/{channel}.'
+    desc: 'Output only, through ENTTEC DMX USB Pro and Open DMX USB. Art-Net and sACN go both ways, at /artnet/{universe}/{channel} and /sacn/{universe}/{channel}.'
   },
   {
     from: 'MQTT',
     to: 'CLASP',
     native: 'Topic: sensors/temp  Payload: 22.5',
     clasp: '/mqtt/sensors/temp  →  SET 22.5',
-    desc: 'v3.1.1 and v5. Topics map directly to CLASP addresses. QoS levels preserved.'
+    desc: 'MQTT 3.1.1. Topics map to CLASP addresses under the /mqtt namespace.'
   }
 ]
 </script>
@@ -42,14 +42,14 @@ const bridges = [
     <div class="explainer-inner">
       <h2 class="fade-in">Protocol Bridges</h2>
       <p class="subtitle fade-in">
-        Bidirectional translation. Every protocol keeps working as-is. CLASP bridges handle the conversion.
+        Your gear keeps speaking its own protocol. A bridge turns its messages into CLASP addresses, and writes to those addresses go back out.
       </p>
 
       <div class="bridge-list">
         <div v-for="bridge in bridges" :key="bridge.from" class="bridge-row stagger">
           <div class="bridge-labels">
             <span class="bridge-from">{{ bridge.from }}</span>
-            <span class="bridge-arrow">&harr;</span>
+            <span class="bridge-arrow" v-html="bridge.from === 'DMX' ? '&larr;' : '&harr;'"></span>
             <span class="bridge-to">{{ bridge.to }}</span>
           </div>
           <div class="bridge-translation">

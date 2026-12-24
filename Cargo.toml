@@ -24,22 +24,25 @@ members = [
     "crates/clasp-registry-defra",
     "crates/clasp-config-defra",
     "crates/clasp-state-defra",
+    "crates/clasp-bus",
+    "crates/clasp-presence",
     "crates/clasp-lens",
     "tools/clasp-service",
+    "tools/clasp-test",
     "tools/clasp-router",
+    "tools/clasp-bench",
     "clasp-e2e",
+    "examples/rust",
 ]
 
 [workspace.package]
-version = "4.5.0"
+version = "5.0.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/lumencanvas/clasp"
 homepage = "https://clasp.to"
-documentation = "https://docs.rs/clasp-core"
-rust-version = "1.75"
+rust-version = "1.89"
 authors = ["LumenCanvas"]
-description = "Creative Low-Latency Application Streaming Protocol"
 keywords = ["osc", "midi", "dmx", "artnet", "protocol"]
 categories = ["multimedia", "network-programming"]
 
@@ -55,8 +58,8 @@ serde_json = "1.0"
 rmp-serde = "1.1"
 
 # Networking
-tokio-tungstenite = { version = "0.21", features = ["native-tls"] }
-quinn = "0.11"
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+quinn = { version = "0.11", default-features = false, features = ["log", "runtime-tokio", "rustls-aws-lc-rs", "bloom"] }
 socket2 = "0.5"
 
 # Protocols
@@ -95,40 +98,40 @@ ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 rand = "0.8"
 bs58 = "0.5"
 base64 = "0.22"
-rusqlite = { version = "0.32", features = ["bundled"] }
 serde_bytes = "0.11"
 
 # Internal crates
-clasp-core = { version = "4.5", path = "crates/clasp-core" }
-clasp-transport = { version = "4.5", path = "crates/clasp-transport" }
-clasp-discovery = { version = "4.5", path = "crates/clasp-discovery" }
-clasp-bridge = { version = "4.5", path = "crates/clasp-bridge" }
-clasp-router = { version = "4.5", path = "crates/clasp-router" }
-clasp-client = { version = "4.5", path = "crates/clasp-client" }
-clasp-embedded = { version = "4.5", path = "crates/clasp-embedded" }
-clasp-cli = { version = "4.5", path = "crates/clasp-cli" }
-clasp-test-utils = { version = "4.5", path = "crates/clasp-test-utils" }
-clasp-registry = { version = "4.5", path = "crates/clasp-registry" }
-clasp-journal = { version = "4.5", path = "crates/clasp-journal" }
-clasp-federation = { version = "4.5", path = "crates/clasp-federation" }
-clasp-caps = { version = "4.5", path = "crates/clasp-caps" }
-clasp-rules = { version = "4.5", path = "crates/clasp-rules" }
-clasp-crypto = { version = "4.5", path = "crates/clasp-crypto" }
-clasp-identity = { version = "4.5", path = "crates/clasp-identity" }
-clasp-journal-defra = { version = "4.5", path = "crates/clasp-journal-defra" }
-clasp-defra-bridge = { version = "4.5", path = "crates/clasp-defra-bridge" }
-clasp-defra-transport = { version = "4.5", path = "crates/clasp-defra-transport" }
-clasp-registry-defra = { version = "4.5", path = "crates/clasp-registry-defra" }
-clasp-config-defra = { version = "4.5", path = "crates/clasp-config-defra" }
-clasp-state-defra = { version = "4.5", path = "crates/clasp-state-defra" }
-clasp-lens = { version = "4.5", path = "crates/clasp-lens" }
+clasp-core = { version = "5.0", path = "crates/clasp-core" }
+clasp-transport = { version = "5.0", path = "crates/clasp-transport" }
+clasp-discovery = { version = "5.0", path = "crates/clasp-discovery" }
+# No default features here, so clasp-service can build with only the
+# bridges it asks for; members that want the defaults say so.
+clasp-bridge = { version = "5.0", path = "crates/clasp-bridge", default-features = false }
+clasp-router = { version = "5.0", path = "crates/clasp-router" }
+clasp-client = { version = "5.0", path = "crates/clasp-client" }
+clasp-embedded = { version = "5.0", path = "crates/clasp-embedded" }
+clasp-test-utils = { version = "5.0", path = "crates/clasp-test-utils" }
+clasp-registry = { version = "5.0", path = "crates/clasp-registry" }
+clasp-journal = { version = "5.0", path = "crates/clasp-journal" }
+clasp-caps = { version = "5.0", path = "crates/clasp-caps" }
+clasp-rules = { version = "5.0", path = "crates/clasp-rules" }
+clasp-crypto = { version = "5.0", path = "crates/clasp-crypto" }
+clasp-identity = { version = "5.0", path = "crates/clasp-identity" }
+clasp-journal-defra = { version = "5.0", path = "crates/clasp-journal-defra" }
+clasp-config-defra = { version = "5.0", path = "crates/clasp-config-defra" }
+clasp-state-defra = { version = "5.0", path = "crates/clasp-state-defra" }
+clasp-bus = { version = "5.0", path = "crates/clasp-bus" }
+clasp-presence = { version = "5.0", path = "crates/clasp-presence" }
+clasp-lens = { version = "5.0", path = "crates/clasp-lens" }
 reqwest = { version = "0.12", features = ["json"] }
-chrono = { version = "0.4", features = ["serde"] }
 
 [profile.release]
 lto = true
 codegen-units = 1
-panic = "abort"
+# Panics unwind (the default): a panic in one connection's task ends that
+# task, and tokio keeps the server running. With "abort" any panic ended the
+# whole clasp-router or clasp-service process. Targets without unwinding,
+# such as wasm32, keep their own default.
 
 [profile.release-wasm]
 inherits = "release"

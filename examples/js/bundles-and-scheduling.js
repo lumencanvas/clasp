@@ -4,7 +4,18 @@
  * Demonstrates atomic bundles and scheduled execution:
  * - Atomic bundles: Multiple messages executed together
  * - Scheduled bundles: Execute at a specific future time
- * - Cancellable scheduled bundles
+ * - Mixed bundles of params and events
+ *
+ * A bundle holds `set` entries (params) and `emit` entries (events):
+ *
+ *   client.bundle([
+ *     { set: ['/light/1', 1.0] },
+ *     { emit: ['/cue/done', { cue: 'crossfade' }] }
+ *   ], { at: client.time() + 2_000_000 });   // optional: server time in microseconds
+ *
+ * The router does not send a client its own events, so this example uses
+ * two clients: a controller that sends the bundles and a watcher that prints
+ * what arrives.
  *
  * Usage:
  *   node bundles-and-scheduling.js
@@ -14,21 +25,30 @@ import { Clasp } from '@clasp-to/core';
 
 const CLASP_URL = process.env.CLASP_URL || 'ws://localhost:7330';
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function main() {
   console.log('=== CLASP Bundles & Scheduling Example ===\n');
 
-  const client = new Clasp(CLASP_URL);
-  await client.connect({ name: 'Bundle Demo' });
+  const client = new Clasp(CLASP_URL, { name: 'Bundle Demo' });
+  await client.connect();
   console.log('Connected to CLASP server');
 
+  const watcher = new Clasp(CLASP_URL, { name: 'Bundle Watcher' });
+  await watcher.connect();
+  console.log('Watcher connected (prints everything the bundles deliver)');
+
   // Subscribe to see all changes
-  client.on('/**', (value, address) => {
+  watcher.on('/show/**', (value, address, meta) => {
+    // A value that arrives with `meta` is the router's snapshot of state it
+    // already held when we subscribed. Skip it: we only want to see changes.
+    if (meta) return;
     const time = new Date().toISOString().slice(11, 23);
     console.log(`[${time}] ${address} = ${JSON.stringify(value)}`);
   });
 
   // Wait for subscription to be active
-  await new Promise(r => setTimeout(r, 100));
+  await sleep(100);
 
   // =====================
   // 1. Atomic Bundle
@@ -36,25 +56,27 @@ async function main() {
   console.log('\n--- 1. Atomic Bundle ---');
   console.log('Setting multiple values atomically...');
 
-  // All these changes happen together - subscribers see them as one update
-  await client.bundle([
-    { type: 'set', address: '/scene/active', value: 'sunset' },
-    { type: 'set', address: '/lights/1/brightness', value: 0.8 },
-    { type: 'set', address: '/lights/1/color', value: { r: 255, g: 180, b: 100 } },
-    { type: 'set', address: '/lights/2/brightness', value: 0.6 },
-    { type: 'set', address: '/lights/2/color', value: { r: 255, g: 150, b: 80 } },
-    { type: 'emit', address: '/scene/activated', payload: { name: 'sunset', time: Date.now() } }
+  // The router checks every entry against the token's scopes and the write
+  // rules before it applies any: if one is not allowed, none of them happen.
+  // (A SET that a lock refuses fails on its own; the rest still apply.)
+  client.bundle([
+    { set: ['/show/scene/active', 'sunset'] },
+    { set: ['/show/lights/1/brightness', 0.8] },
+    { set: ['/show/lights/1/color', { r: 255, g: 180, b: 100 }] },
+    { set: ['/show/lights/2/brightness', 0.6] },
+    { set: ['/show/lights/2/color', { r: 255, g: 150, b: 80 }] },
+    { emit: ['/show/scene/activated', { name: 'sunset', time: Date.now() }] }
   ]);
   console.log('Atomic bundle sent!');
 
-  await new Promise(r => setTimeout(r, 500));
+  await sleep(500);
 
   // =====================
   // 2. Scheduled Bundle
   // =====================
   console.log('\n--- 2. Scheduled Bundle ---');
 
-  // Get current server time (synchronized via NTP-style protocol)
+  // Get current server time (microseconds, synchronized with the router)
   const serverTime = client.time();
   console.log(`Server time: ${serverTime}`);
 
@@ -62,15 +84,15 @@ async function main() {
   const executeAt = serverTime + 2_000_000; // 2 seconds in microseconds
   console.log(`Scheduling bundle for: ${new Date(executeAt / 1000).toISOString()}`);
 
-  await client.bundle([
-    { type: 'set', address: '/scheduled/counter', value: 1 },
-    { type: 'emit', address: '/scheduled/triggered', payload: { scheduled: true } }
+  client.bundle([
+    { set: ['/show/scheduled/counter', 1] },
+    { emit: ['/show/scheduled/triggered', { scheduled: true }] }
   ], { at: executeAt });
 
   console.log('Scheduled bundle sent! Waiting for execution...');
 
   // Wait for the scheduled time
-  await new Promise(r => setTimeout(r, 2500));
+  await sleep(2500);
 
   // =====================
   // 3. Chained Scheduled Bundles (Animation)
@@ -86,85 +108,53 @@ async function main() {
     const brightness = i / 5;
     const executeTime = animationStart + (i * stepDuration);
 
-    await client.bundle([
-      { type: 'set', address: '/animation/brightness', value: brightness },
-      { type: 'set', address: '/animation/step', value: i }
+    client.bundle([
+      { set: ['/show/animation/brightness', brightness] },
+      { set: ['/show/animation/step', i] }
     ], { at: executeTime });
   }
 
   console.log('Animation scheduled! Watching...');
-  await new Promise(r => setTimeout(r, 2000));
+  await sleep(2000);
+
+  // A scheduled bundle cannot be cancelled once it is sent: the client has no
+  // call for it. To change plans, send another bundle for the same addresses.
 
   // =====================
-  // 4. Cancellable Scheduled Bundle
+  // 4. Mixed Bundle with Events and Params
   // =====================
-  console.log('\n--- 4. Cancellable Scheduled Bundle ---');
+  console.log('\n--- 4. Mixed Bundle with Events and Params ---');
 
-  const cancelTime = client.time() + 5_000_000; // 5 seconds from now
-  console.log('Scheduling a bundle for 5 seconds from now...');
-
-  const bundleId = await client.bundle([
-    { type: 'set', address: '/cancel/test', value: 'should not see this' }
-  ], { at: cancelTime, id: 'cancel-demo' });
-
-  console.log(`Bundle scheduled with ID: ${bundleId}`);
-  console.log('Waiting 1 second then cancelling...');
-
-  await new Promise(r => setTimeout(r, 1000));
-
-  // Cancel the scheduled bundle
-  await client.cancelBundle(bundleId);
-  console.log('Bundle cancelled!');
-
-  console.log('Waiting to verify it was cancelled...');
-  await new Promise(r => setTimeout(r, 5000));
-  console.log('If no message appeared, cancellation worked!');
-
-  // =====================
-  // 5. Mixed Bundle with Events and Params
-  // =====================
-  console.log('\n--- 5. Mixed Bundle with Events and Params ---');
-
-  await client.bundle([
+  client.bundle([
     // Params (stateful)
-    { type: 'set', address: '/cue/current', value: 'intro' },
-    { type: 'set', address: '/cue/progress', value: 0 },
+    { set: ['/show/cue/current', 'intro'] },
+    { set: ['/show/cue/progress', 0] },
 
     // Events (one-shot triggers)
-    { type: 'emit', address: '/cue/started', payload: { name: 'intro' } },
-    { type: 'emit', address: '/log/entry', payload: { msg: 'Cue started', level: 'info' } }
+    { emit: ['/show/cue/started', { name: 'intro' }] },
+    { emit: ['/show/log/entry', { msg: 'Cue started', level: 'info' }] }
   ]);
   console.log('Mixed bundle sent!');
 
-  await new Promise(r => setTimeout(r, 500));
+  await sleep(500);
 
   // =====================
-  // 6. Conditional Bundle (with revision check)
+  // 5. Reading the Result Back
   // =====================
-  console.log('\n--- 6. Conditional Bundle (Optimistic Locking) ---');
+  console.log('\n--- 5. Reading the Result Back ---');
 
-  // Get current value and revision
-  const current = await client.get('/counter');
-  const revision = current?.revision || 0;
-  console.log(`Current counter revision: ${revision}`);
+  // The params a bundle sets are ordinary params. get() resolves to the value
+  // itself. (A bundle cannot be made conditional on a param's revision: the
+  // client has no call for that.)
+  const cue = await client.get('/show/cue/current');
+  const brightness = await client.get('/show/animation/brightness');
+  console.log(`Current cue: ${cue}`);
+  console.log(`Final animation brightness: ${brightness}`);
 
-  // Only apply if revision matches (optimistic locking)
-  try {
-    await client.bundle([
-      { type: 'set', address: '/counter', value: (current?.value || 0) + 1 }
-    ], { ifRevision: revision });
-    console.log('Conditional bundle applied!');
-  } catch (err) {
-    if (err.code === 'REVISION_MISMATCH') {
-      console.log('Revision mismatch - someone else modified the value');
-    } else {
-      throw err;
-    }
-  }
+  await sleep(500);
 
-  await new Promise(r => setTimeout(r, 500));
-
-  await client.disconnect();
+  client.close();
+  watcher.close();
   console.log('\n=== Bundle demos complete ===');
 }
 

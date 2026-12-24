@@ -36,9 +36,19 @@
 //!   read:/**                 - Read everything
 //!   write:/lights/**         - Control lights namespace
 //!   admin:/**                - Full access
+//!
+//! A write scope can be limited to signal types, listed in brackets and
+//! separated by `|`:
+//!   write[param]:/mixer/**          - SET only
+//!   write[event|stream]:/input/**   - PUBLISH events and streams only
+//!
+//! Types: param (SET), event, stream, gesture, timeline (PUBLISH by its
+//! signal type; a PUBLISH that names none counts as an event). The list
+//! limits what the scope may write; it does not change what it may read.
 //! ```
 
 use crate::address::Pattern;
+use crate::types::SignalType;
 use crate::{Error, Result};
 use std::collections::HashMap;
 use std::fmt;
@@ -55,6 +65,10 @@ pub enum Action {
     Write,
     /// Full access: all operations
     Admin,
+    /// Act as a federation peer for the namespaces the pattern covers. It
+    /// grants no read or write of its own: a peer still needs those scopes
+    /// for the data it syncs.
+    Federation,
 }
 
 impl Action {
@@ -64,6 +78,7 @@ impl Action {
             Action::Admin => true, // Admin allows everything
             Action::Write => matches!(other, Action::Write | Action::Read),
             Action::Read => matches!(other, Action::Read),
+            Action::Federation => matches!(other, Action::Federation),
         }
     }
 }
@@ -74,6 +89,7 @@ impl fmt::Display for Action {
             Action::Read => write!(f, "read"),
             Action::Write => write!(f, "write"),
             Action::Admin => write!(f, "admin"),
+            Action::Federation => write!(f, "federation"),
         }
     }
 }
@@ -86,8 +102,111 @@ impl FromStr for Action {
             "read" | "r" => Ok(Action::Read),
             "write" | "w" => Ok(Action::Write),
             "admin" | "a" | "*" => Ok(Action::Admin),
+            "federation" => Ok(Action::Federation),
             _ => Err(Error::InvalidPattern(format!("unknown action: {}", s))),
         }
+    }
+}
+
+/// A set of signal types, for a write scope limited to some of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct SignalTypes(u8);
+
+const SIGNAL_TYPE_NAMES: [(SignalType, &str); 5] = [
+    (SignalType::Param, "param"),
+    (SignalType::Event, "event"),
+    (SignalType::Stream, "stream"),
+    (SignalType::Gesture, "gesture"),
+    (SignalType::Timeline, "timeline"),
+];
+
+impl SignalTypes {
+    /// No signal types.
+    pub const NONE: Self = Self(0);
+
+    fn bit(signal: SignalType) -> u8 {
+        match signal {
+            SignalType::Param => 1,
+            SignalType::Event => 1 << 1,
+            SignalType::Stream => 1 << 2,
+            SignalType::Gesture => 1 << 3,
+            SignalType::Timeline => 1 << 4,
+        }
+    }
+
+    /// The set holding just `signal`.
+    pub fn of(signal: SignalType) -> Self {
+        Self(Self::bit(signal))
+    }
+
+    /// This set with `signal` added.
+    pub fn with(self, signal: SignalType) -> Self {
+        Self(self.0 | Self::bit(signal))
+    }
+
+    /// Whether the set holds `signal`.
+    pub fn contains(self, signal: SignalType) -> bool {
+        self.0 & Self::bit(signal) != 0
+    }
+
+    /// Whether every type in this set is also in `other`.
+    pub fn is_subset(self, other: SignalTypes) -> bool {
+        self.0 & !other.0 == 0
+    }
+
+    /// Whether the set is empty.
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The types in the set, in a fixed order.
+    pub fn iter(self) -> impl Iterator<Item = SignalType> {
+        SIGNAL_TYPE_NAMES
+            .into_iter()
+            .map(|(signal, _)| signal)
+            .filter(move |signal| self.contains(*signal))
+    }
+}
+
+impl fmt::Display for SignalTypes {
+    /// `param|event`, the form a scope lists them in.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+        for (signal, name) in SIGNAL_TYPE_NAMES {
+            if self.contains(signal) {
+                if !first {
+                    f.write_str("|")?;
+                }
+                f.write_str(name)?;
+                first = false;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for SignalTypes {
+    type Err = Error;
+
+    /// Parse `param|event`. Names are case-insensitive; the list must not be
+    /// empty.
+    fn from_str(s: &str) -> Result<Self> {
+        let mut set = SignalTypes::NONE;
+        for name in s.split('|') {
+            let name = name.trim().to_lowercase();
+            let signal = SIGNAL_TYPE_NAMES
+                .iter()
+                .find(|(_, n)| *n == name)
+                .map(|(signal, _)| *signal)
+                .ok_or_else(|| {
+                    Error::InvalidPattern(format!(
+                        "unknown signal type '{}' (expected param, event, stream, gesture or timeline)",
+                        name
+                    ))
+                })?;
+            set = set.with(signal);
+        }
+        Ok(set)
     }
 }
 
@@ -97,6 +216,9 @@ pub struct Scope {
     action: Action,
     pattern: Pattern,
     raw: String,
+    /// For a write scope, the only signal types it may write. `None` allows
+    /// every type.
+    signals: Option<SignalTypes>,
 }
 
 impl Scope {
@@ -107,10 +229,29 @@ impl Scope {
             action,
             pattern,
             raw: format!("{}:{}", action, pattern_str),
+            signals: None,
         })
     }
 
-    /// Parse a scope from string format "action:pattern"
+    /// Create a write scope limited to `signals`, written
+    /// `write[param|event]:pattern`.
+    pub fn new_write(pattern_str: &str, signals: SignalTypes) -> Result<Self> {
+        if signals.is_empty() {
+            return Err(Error::InvalidPattern(
+                "a write scope needs at least one signal type".to_string(),
+            ));
+        }
+        let pattern = Pattern::compile(pattern_str)?;
+        Ok(Self {
+            action: Action::Write,
+            pattern,
+            raw: format!("write[{}]:{}", signals, pattern_str),
+            signals: Some(signals),
+        })
+    }
+
+    /// Parse a scope from string format "action:pattern", where a write
+    /// action may name signal types: "write[event|stream]:pattern"
     pub fn parse(s: &str) -> Result<Self> {
         let parts: Vec<&str> = s.splitn(2, ':').collect();
         if parts.len() != 2 {
@@ -120,19 +261,69 @@ impl Scope {
             )));
         }
 
-        let action = Action::from_str(parts[0])?;
+        let (action_str, signals) = match parts[0].split_once('[') {
+            None => (parts[0], None),
+            Some((action_str, list)) => {
+                let list = list.strip_suffix(']').ok_or_else(|| {
+                    Error::InvalidPattern(format!("unclosed signal type list in scope: {}", s))
+                })?;
+                (action_str, Some(list.parse::<SignalTypes>()?))
+            }
+        };
+        let action = Action::from_str(action_str)?;
+        if signals.is_some() && action != Action::Write {
+            return Err(Error::InvalidPattern(format!(
+                "only a write scope can name signal types, got: {}",
+                s
+            )));
+        }
         let pattern = Pattern::compile(parts[1])?;
 
         Ok(Self {
             action,
             pattern,
             raw: s.to_string(),
+            signals,
         })
     }
 
-    /// Check if this scope allows the given action on the given address
+    /// Check if this scope allows the given action on the given address.
+    ///
+    /// A write scope limited to signal types answers `false` for
+    /// `Action::Write`, since the type of the write is not known here: use
+    /// [`allows_write`](Self::allows_write). Its reads are not limited.
     pub fn allows(&self, action: Action, address: &str) -> bool {
+        if action == Action::Write && self.signals.is_some() {
+            return false;
+        }
         self.action.allows(action) && self.pattern.matches(address)
+    }
+
+    /// Check if this scope allows the given action on every address that
+    /// `pattern` can match (see [`Pattern::covers`]). For a pattern without
+    /// wildcards this is [`allows`](Self::allows). Use it where the address
+    /// is a subscription pattern or other glob: `read:/a/*` allows the
+    /// address `/a/**` (its `*` matches that segment) but not the pattern.
+    pub fn allows_pattern(&self, action: Action, pattern: &str) -> bool {
+        if action == Action::Write && self.signals.is_some() {
+            return false;
+        }
+        self.action.allows(action) && self.pattern.covers(pattern)
+    }
+
+    /// Check if this scope allows writing a `signal` to `address`: a SET is a
+    /// param, a PUBLISH has the signal type it declares (event if none).
+    pub fn allows_write(&self, address: &str, signal: SignalType) -> bool {
+        let type_allowed = match self.signals {
+            Some(allowed) => allowed.contains(signal),
+            None => true,
+        };
+        self.action.allows(Action::Write) && type_allowed && self.pattern.matches(address)
+    }
+
+    /// For a write scope limited to signal types, those types.
+    pub fn signal_types(&self) -> Option<SignalTypes> {
+        self.signals
     }
 
     /// Get the action for this scope
@@ -211,6 +402,14 @@ impl TokenInfo {
             .any(|scope| scope.allows(action, address))
     }
 
+    /// Check if one scope of the token allows the given action on every
+    /// address `pattern` can match, as [`Scope::allows_pattern`].
+    pub fn has_scope_for_pattern(&self, action: Action, pattern: &str) -> bool {
+        self.scopes
+            .iter()
+            .any(|scope| scope.allows_pattern(action, pattern))
+    }
+
     /// Set the subject
     pub fn with_subject(mut self, subject: impl Into<String>) -> Self {
         self.subject = Some(subject.into());
@@ -247,6 +446,9 @@ pub enum ValidationResult {
     Invalid(String),
     /// Token has expired
     Expired,
+    /// The token could not be checked now (its store could not be read,
+    /// say). Not a verdict on the token: the client may try again.
+    Unavailable(String),
 }
 
 /// Trait for token validators
@@ -300,6 +502,13 @@ impl CpskValidator {
                 info.expires_at = Some(SystemTime::now() + ttl);
             }
         }
+        self.tokens.write().unwrap().insert(token, info);
+    }
+
+    /// Register a token exactly as given: a token without an expiry never
+    /// expires, whatever the default TTL. For long-lived operator tokens
+    /// such as an admin bootstrap token.
+    pub fn register_without_default_ttl(&self, token: String, info: TokenInfo) {
         self.tokens.write().unwrap().insert(token, info);
     }
 
@@ -524,286 +733,13 @@ pub fn to_unix_timestamp(time: SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
-/// Parse a Unix timestamp to SystemTime
+/// Parse a Unix timestamp to SystemTime. Timestamps past the year 9999
+/// (a token's "never") become 9999-12-31, which every platform can hold;
+/// adding a larger one to the epoch panicked.
 pub fn from_unix_timestamp(ts: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(ts)
+    const YEAR_9999_END: u64 = 253_402_300_799;
+    UNIX_EPOCH + Duration::from_secs(ts.min(YEAR_9999_END))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_action_allows() {
-        assert!(Action::Admin.allows(Action::Read));
-        assert!(Action::Admin.allows(Action::Write));
-        assert!(Action::Admin.allows(Action::Admin));
-
-        assert!(Action::Write.allows(Action::Read));
-        assert!(Action::Write.allows(Action::Write));
-        assert!(!Action::Write.allows(Action::Admin));
-
-        assert!(Action::Read.allows(Action::Read));
-        assert!(!Action::Read.allows(Action::Write));
-        assert!(!Action::Read.allows(Action::Admin));
-    }
-
-    #[test]
-    fn test_action_from_str() {
-        assert_eq!(Action::from_str("read").unwrap(), Action::Read);
-        assert_eq!(Action::from_str("write").unwrap(), Action::Write);
-        assert_eq!(Action::from_str("admin").unwrap(), Action::Admin);
-        assert_eq!(Action::from_str("r").unwrap(), Action::Read);
-        assert_eq!(Action::from_str("w").unwrap(), Action::Write);
-        assert_eq!(Action::from_str("a").unwrap(), Action::Admin);
-        assert!(Action::from_str("invalid").is_err());
-    }
-
-    #[test]
-    fn test_scope_parse() {
-        let scope = Scope::parse("read:/**").unwrap();
-        assert_eq!(scope.action(), Action::Read);
-        assert!(scope.allows(Action::Read, "/any/path"));
-        assert!(!scope.allows(Action::Write, "/any/path"));
-
-        let scope = Scope::parse("write:/lights/**").unwrap();
-        assert!(scope.allows(Action::Write, "/lights/room/1"));
-        assert!(scope.allows(Action::Read, "/lights/room/1"));
-        assert!(!scope.allows(Action::Write, "/sensors/temp"));
-        assert!(!scope.allows(Action::Read, "/sensors/temp"));
-
-        let scope = Scope::parse("admin:/**").unwrap();
-        assert!(scope.allows(Action::Admin, "/any/path"));
-        assert!(scope.allows(Action::Write, "/any/path"));
-        assert!(scope.allows(Action::Read, "/any/path"));
-    }
-
-    #[test]
-    fn test_scope_wildcards() {
-        let scope = Scope::parse("read:/lumen/scene/*/layer/**").unwrap();
-        assert!(scope.allows(Action::Read, "/lumen/scene/0/layer/1/opacity"));
-        assert!(scope.allows(Action::Read, "/lumen/scene/main/layer/2"));
-        assert!(!scope.allows(Action::Read, "/lumen/scene/0/effect"));
-    }
-
-    #[test]
-    fn test_token_info() {
-        let scopes = vec![
-            Scope::parse("read:/**").unwrap(),
-            Scope::parse("write:/lights/**").unwrap(),
-        ];
-        let info = TokenInfo::new("test_token".to_string(), scopes);
-
-        assert!(info.has_scope(Action::Read, "/any/path"));
-        assert!(info.has_scope(Action::Write, "/lights/room"));
-        assert!(!info.has_scope(Action::Write, "/sensors/temp"));
-        assert!(!info.is_expired());
-    }
-
-    #[test]
-    fn test_token_expiry() {
-        let scopes = vec![Scope::parse("read:/**").unwrap()];
-        let info = TokenInfo::new("test_token".to_string(), scopes)
-            .with_expires_at(SystemTime::now() - Duration::from_secs(1));
-        assert!(info.is_expired());
-
-        let scopes = vec![Scope::parse("read:/**").unwrap()];
-        let info = TokenInfo::new("test_token".to_string(), scopes)
-            .with_expires_in(Duration::from_secs(3600));
-        assert!(!info.is_expired());
-    }
-
-    #[test]
-    fn test_cpsk_validator() {
-        let validator = CpskValidator::new();
-
-        // Generate and register a token
-        let token = CpskValidator::generate_token();
-        assert!(token.starts_with("cpsk_"));
-        assert_eq!(token.len(), 37); // "cpsk_" + 32 chars
-
-        let scopes = vec![Scope::parse("read:/**").unwrap()];
-        let info = TokenInfo::new(token.clone(), scopes);
-        validator.register(token.clone(), info);
-
-        // Validate
-        match validator.validate(&token) {
-            ValidationResult::Valid(info) => {
-                assert!(info.has_scope(Action::Read, "/test"));
-            }
-            _ => panic!("expected valid token"),
-        }
-
-        // Unknown token
-        match validator.validate("cpsk_unknown") {
-            ValidationResult::Invalid(_) => {}
-            _ => panic!("expected invalid token"),
-        }
-
-        // Wrong prefix
-        match validator.validate("jwt_token") {
-            ValidationResult::NotMyToken => {}
-            _ => panic!("expected not my token"),
-        }
-
-        // Revoke
-        assert!(validator.revoke(&token));
-        match validator.validate(&token) {
-            ValidationResult::Invalid(_) => {}
-            _ => panic!("expected invalid after revoke"),
-        }
-    }
-
-    #[test]
-    fn test_validator_chain() {
-        let mut chain = ValidatorChain::new();
-
-        let cpsk = CpskValidator::new();
-        let token = CpskValidator::generate_token();
-        let scopes = vec![Scope::parse("admin:/**").unwrap()];
-        cpsk.register(token.clone(), TokenInfo::new(token.clone(), scopes));
-        chain.add(cpsk);
-
-        match chain.validate(&token) {
-            ValidationResult::Valid(_) => {}
-            _ => panic!("expected valid token"),
-        }
-
-        match chain.validate("unknown_token") {
-            ValidationResult::Invalid(_) => {}
-            _ => panic!("expected invalid token"),
-        }
-    }
-
-    #[test]
-    fn test_validator_chain_as_trait_object() {
-        let mut chain = ValidatorChain::new();
-
-        let cpsk = CpskValidator::new();
-        let token = CpskValidator::generate_token();
-        let scopes = vec![Scope::parse("admin:/**").unwrap()];
-        cpsk.register(token.clone(), TokenInfo::new(token.clone(), scopes));
-        chain.add(cpsk);
-
-        // Use through &dyn TokenValidator (trait object dispatch)
-        let validator: &dyn TokenValidator = &chain;
-        assert_eq!(validator.name(), "ValidatorChain");
-
-        match validator.validate(&token) {
-            ValidationResult::Valid(info) => {
-                assert!(info.has_scope(Action::Admin, "/any/path"));
-            }
-            _ => panic!("expected valid token through trait object"),
-        }
-
-        match validator.validate("unknown_prefix_token") {
-            ValidationResult::Invalid(_) => {}
-            _ => panic!("expected invalid for unknown token"),
-        }
-    }
-
-    #[test]
-    fn test_parse_scopes() {
-        let scopes = parse_scopes("read:/**, write:/lights/**").unwrap();
-        assert_eq!(scopes.len(), 2);
-        assert!(scopes[0].allows(Action::Read, "/any"));
-        assert!(scopes[1].allows(Action::Write, "/lights/1"));
-    }
-
-    #[test]
-    fn test_parse_duration() {
-        assert_eq!(
-            parse_duration("7d").unwrap(),
-            Duration::from_secs(7 * 86400)
-        );
-        assert_eq!(
-            parse_duration("24h").unwrap(),
-            Duration::from_secs(24 * 3600)
-        );
-        assert_eq!(parse_duration("30m").unwrap(), Duration::from_secs(30 * 60));
-        assert_eq!(parse_duration("60s").unwrap(), Duration::from_secs(60));
-        assert_eq!(parse_duration("120").unwrap(), Duration::from_secs(120));
-        assert!(parse_duration("").is_err());
-        assert!(parse_duration("abc").is_err());
-    }
-
-    #[test]
-    fn test_security_mode() {
-        assert_eq!(SecurityMode::from_str("open").unwrap(), SecurityMode::Open);
-        assert_eq!(
-            SecurityMode::from_str("authenticated").unwrap(),
-            SecurityMode::Authenticated
-        );
-        assert_eq!(
-            SecurityMode::from_str("auth").unwrap(),
-            SecurityMode::Authenticated
-        );
-    }
-
-    #[test]
-    fn test_cpsk_default_ttl() {
-        let validator = CpskValidator::with_default_ttl(Duration::from_secs(3600));
-        let token = CpskValidator::generate_token();
-        let scopes = vec![Scope::parse("read:/**").unwrap()];
-
-        // Register without explicit expiry — default TTL should be applied
-        let info = TokenInfo::new(token.clone(), scopes);
-        assert!(info.expires_at.is_none());
-        validator.register(token.clone(), info);
-
-        // Token should have an expiry now
-        let tokens = validator.tokens.read().unwrap();
-        let stored = tokens.get(&token).unwrap();
-        assert!(stored.expires_at.is_some());
-        assert!(!stored.is_expired());
-    }
-
-    #[test]
-    fn test_cpsk_default_ttl_no_override() {
-        let validator = CpskValidator::with_default_ttl(Duration::from_secs(3600));
-        let token = CpskValidator::generate_token();
-        let scopes = vec![Scope::parse("read:/**").unwrap()];
-
-        // Register with explicit expiry — default TTL should NOT override
-        let explicit_expiry = SystemTime::now() + Duration::from_secs(7200);
-        let info = TokenInfo::new(token.clone(), scopes).with_expires_at(explicit_expiry);
-        validator.register(token.clone(), info);
-
-        let tokens = validator.tokens.read().unwrap();
-        let stored = tokens.get(&token).unwrap();
-        // Should keep the explicit 7200s expiry, not the 3600s default
-        let stored_expiry = stored.expires_at.unwrap();
-        let diff = stored_expiry
-            .duration_since(SystemTime::now())
-            .unwrap()
-            .as_secs();
-        assert!(diff > 3600, "explicit expiry should be preserved");
-    }
-
-    #[test]
-    fn test_cpsk_token_uniqueness() {
-        use std::collections::HashSet;
-
-        let mut tokens = HashSet::new();
-        for _ in 0..10_000 {
-            let token = CpskValidator::generate_token();
-            assert!(
-                tokens.insert(token.clone()),
-                "duplicate token generated: {}",
-                token
-            );
-        }
-        assert_eq!(tokens.len(), 10_000);
-    }
-
-    #[test]
-    fn test_cpsk_token_format() {
-        let token = CpskValidator::generate_token();
-        assert!(token.starts_with("cpsk_"));
-        // UUID simple format is 32 hex chars, so total is 37 chars
-        assert_eq!(token.len(), 37);
-        // Verify the UUID part is valid hex
-        let uuid_part = &token[5..];
-        assert!(uuid_part.chars().all(|c| c.is_ascii_hexdigit()));
-    }
-}
+mod tests;

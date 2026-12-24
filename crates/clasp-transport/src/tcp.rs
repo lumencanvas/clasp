@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
 use crate::error::{Result, TransportError};
 use crate::traits::{TransportEvent, TransportReceiver, TransportSender, TransportServer};
@@ -68,6 +68,11 @@ impl TcpTransport {
         let stream = TcpStream::connect(addr)
             .await
             .map_err(|e| TransportError::ConnectionFailed(e.to_string()))?;
+
+        // Disable Nagle for low-latency small messages.
+        if let Err(e) = stream.set_nodelay(true) {
+            warn!("Failed to set TCP_NODELAY on {}: {}", addr, e);
+        }
 
         // Enable TCP keepalive if configured
         if self.config.keepalive_secs > 0 {
@@ -283,6 +288,11 @@ impl TransportServer for TcpServer {
             .map_err(|e| TransportError::AcceptFailed(e.to_string()))?;
 
         info!("TCP connection accepted from {}", peer_addr);
+
+        // Disable Nagle for low-latency small messages.
+        if let Err(e) = stream.set_nodelay(true) {
+            warn!("Failed to set TCP_NODELAY on {}: {}", peer_addr, e);
+        }
 
         let connected = Arc::new(Mutex::new(true));
         let (outgoing_tx, outgoing_rx) = mpsc::channel::<Bytes>(DEFAULT_CHANNEL_BUFFER_SIZE);

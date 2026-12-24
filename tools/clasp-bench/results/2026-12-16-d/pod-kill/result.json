@@ -1,0 +1,107 @@
+{
+  "scenario": {
+    "name": "rooms-of-50",
+    "kind": "rooms",
+    "url": "ws://127.0.0.1:7330",
+    "urls": [
+      "ws://127.0.0.1:8080"
+    ],
+    "token": null,
+    "tls_accept_invalid_certs": false,
+    "connections": 10000,
+    "room_size": 50,
+    "rate": 0.2,
+    "signal": "param",
+    "payload_bytes": 0,
+    "duration_secs": 120.0,
+    "warmup_secs": 10.0,
+    "drain_secs": 2.0,
+    "connect_rate": 2000.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 1.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": true,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-16-d/pod-kill/intervals.jsonl"
+  },
+  "started_unix": 1797475918,
+  "elapsed_secs": 137.329885437,
+  "connects": {
+    "attempted": 10000,
+    "ok": 10000,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 10000,
+      "mean": 4614.9,
+      "p50": 3235,
+      "p90": 5607,
+      "p99": 43839,
+      "p999": 92031,
+      "max": 113343
+    }
+  },
+  "traffic": {
+    "publishers": 10000,
+    "reading_subscribers": 10000,
+    "slow_subscribers": 0,
+    "sent": 240357,
+    "expected": 11777493,
+    "delivered": 11755431,
+    "delivery_ratio": 0.998126766027371,
+    "sent_per_sec": 2002.975,
+    "delivered_per_sec": 97961.925,
+    "latency_us": {
+      "count": 11755431,
+      "mean": 99268.3,
+      "p50": 17343,
+      "p90": 318975,
+      "p99": 675327,
+      "p999": 888319,
+      "max": 1180671
+    },
+    "send_lag_us": {
+      "count": 240357,
+      "mean": 9344.4,
+      "p50": 2273,
+      "p90": 20447,
+      "p99": 123071,
+      "p999": 291839,
+      "max": 335615
+    },
+    "gaps": 793,
+    "reordered": 0,
+    "dropped_publishers": 2000,
+    "dropped_subscribers": 0
+  },
+  "rejoin": {
+    "dropped_connections": 2000,
+    "drops": 2000,
+    "rejoins": 2000,
+    "not_back": 0,
+    "rejoin_us": {
+      "count": 2000,
+      "mean": 1146204.3,
+      "p50": 1172479,
+      "p90": 1975295,
+      "p99": 2441215,
+      "p999": 2533375,
+      "max": 2596863
+    },
+    "open_at_end": [
+      10000
+    ]
+  },
+  "client": {
+    "user_cpu_secs": 139.001686,
+    "sys_cpu_secs": 96.870435,
+    "cpu_per_sec": 1.717558565270967,
+    "max_rss_kb": 1396052
+  }
+}

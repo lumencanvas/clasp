@@ -8,7 +8,7 @@ import { AVATAR_COLORS, USER_STATUSES, DEFAULT_RELAY_URL, AUTH_API_URL } from '.
 const router = useRouter()
 const route = useRoute()
 const { connecting, connected, error: claspError, url, connect } = useClasp()
-const { userId, displayName, avatarColor, status, setDisplayName, setAvatarColor, setStatus, setUserId } = useIdentity()
+const { userId, displayName, avatarColor, status, setDisplayName, setAvatarColor, setStatus, setUserId, getGuestSecret, setGuestSecret } = useIdentity()
 
 const nameInput = ref(displayName.value)
 const serverUrl = ref(url.value)
@@ -21,39 +21,35 @@ async function handleConnect() {
   setDisplayName(nameInput.value.trim())
   url.value = serverUrl.value
 
-  // Try guest token for auth-enabled relays
+  // Try guest token for auth-enabled relays. The relay issues the guest id
+  // and a secret with it; a returning guest sends both to keep its id.
+  const name = nameInput.value.trim()
+  const requestGuest = (body) => fetch(`${AUTH_API_URL}/auth/guest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
   try {
-    const res = await fetch(`${AUTH_API_URL}/auth/guest`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: nameInput.value.trim(), user_id: userId.value }),
-    })
+    const secret = getGuestSecret()
+    const body = secret ? { name, user_id: userId.value, guest_secret: secret } : { name }
+    let res = await requestGuest(body)
+    if (res.status === 409 && body.user_id) {
+      const data = await res.clone().json().catch(() => ({}))
+      if (!(data.error || '').includes('name belongs')) {
+        // Our id is gone (registered since, or forgotten): start a new one
+        setGuestSecret(null)
+        res = await requestGuest({ name })
+      }
+    }
     if (res.ok) {
       const data = await res.json()
+      if (data.guest_secret) setGuestSecret(data.guest_secret)
+      if (data.user_id) setUserId(data.user_id)
       localStorage.setItem('clasp-chat-token', data.token)
     } else if (res.status === 409) {
-      const data = await res.json()
-      const msg = data.error || ''
-      if (msg.includes('identity belongs to a registered user')) {
-        // Stale UUID from a previous registration — generate a fresh one and retry once
-        setUserId(crypto.randomUUID())
-        const retry = await fetch(`${AUTH_API_URL}/auth/guest`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: nameInput.value.trim(), user_id: userId.value }),
-        })
-        if (retry.ok) {
-          const retryData = await retry.json()
-          localStorage.setItem('clasp-chat-token', retryData.token)
-        } else {
-          const retryData = await retry.json()
-          localError.value = retryData.error || 'That name is taken by a registered user'
-          return
-        }
-      } else {
-        localError.value = msg || 'That name is taken by a registered user'
-        return
-      }
+      const data = await res.json().catch(() => ({}))
+      localError.value = data.error || 'That name is taken by a registered user'
+      return
     }
   } catch {
     // Open relay, no auth needed

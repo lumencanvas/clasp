@@ -88,7 +88,7 @@ function simulateConflict() {
       <h3>Security Features</h3>
       <p class="hint">
         Explore CLASP's security model including CPSK (Capability Pre-Shared Key) authentication,
-        scoped permissions, parameter locking, and conflict resolution strategies.
+        scoped permissions, parameter locking, and how concurrent writes are decided.
       </p>
     </div>
 
@@ -97,8 +97,9 @@ function simulateConflict() {
       <div class="security-card full-width">
         <h4>CPSK Token (Capability Pre-Shared Key)</h4>
         <p class="card-hint">
-          CLASP uses CPSK tokens for authentication. Tokens are generated server-side via CLI and
-          contain scoped permissions for read/write access to specific address patterns.
+          CLASP uses CPSK tokens for authentication. A relay's auth server issues them at login,
+          registration or guest join, and the CLI makes them for a router started with
+          <code>--token-file</code>. Each carries scopes: read or write access to address patterns.
         </p>
 
         <div class="token-builder">
@@ -182,7 +183,7 @@ const client = await Clasp.builder('wss://venue.example.com')
             <span>Read all sensor values</span>
           </div>
           <div class="example">
-            <code>write:/user/${tokenConfig.subject}/**</code>
+            <code>write:/user/{{ tokenConfig.subject }}/**</code>
             <span>Write only to own namespace</span>
           </div>
         </div>
@@ -194,7 +195,7 @@ const client = await Clasp.builder('wss://venue.example.com')
 const scopes = [
   'read:/**',        // Read anything
   'write:/my/**',    // Write to /my/...
-  'admin:/config/*'  // Admin access to /config
+  'admin:/config/*'  // Admin access to /config/<name>
 ];`" />
       </div>
 
@@ -249,7 +250,9 @@ client.set('${lockAddress}', value, {
       <div class="security-card">
         <h4>Conflict Resolution</h4>
         <p class="card-hint">
-          CLASP supports multiple strategies for resolving concurrent write conflicts.
+          clasp-relay and clasp-router decide concurrent writes by last write wins. A client that
+          must not overwrite a newer value sends the revision it read, or takes a lock. The other
+          strategies below exist in clasp-core's param state, but neither server can be set to use them.
         </p>
 
         <div class="strategies">
@@ -262,11 +265,11 @@ client.set('${lockAddress}', value, {
             <div class="strategy-name">{{ s.toUpperCase() }}</div>
             <div class="strategy-desc">
               {{ {
-                lww: 'Last Write Wins (timestamp)',
+                lww: 'Last Write Wins',
                 max: 'Keep highest value',
                 min: 'Keep lowest value',
                 lock: 'Exclusive access required',
-                merge: 'CRDT-style merge'
+                merge: 'Accept every write; the app merges'
               }[s] }}
             </div>
           </div>
@@ -288,8 +291,7 @@ client.set('${lockAddress}', value, {
           </button>
         </div>
 
-        <CodeSnippet :code="`// Server-side strategy configuration
-// Strategy: ${conflictStrategy.toUpperCase()}
+        <CodeSnippet :code="`// Strategy: ${conflictStrategy.toUpperCase()} (clasp-core param state)
 
 // With ${conflictStrategy}:
 // A writes: ${value1}
@@ -297,7 +299,10 @@ client.set('${lockAddress}', value, {
 // Result: ${conflictStrategy === 'max' ? Math.max(value1, value2) :
   conflictStrategy === 'min' ? Math.min(value1, value2) :
   value2 // lww - last wins
-}`" />
+}
+
+// On clasp-relay, refuse a stale write instead:
+client.set('${conflictAddress}', ${value2}, { revision: lastSeenRevision });`" />
       </div>
     </div>
   </div>
@@ -393,7 +398,7 @@ input:disabled {
   opacity: 0.5;
 }
 
-/* Token Builder — Mobile-first: single column */
+/* Token Builder. Mobile-first: single column */
 .token-builder {
   display: flex;
   flex-direction: column;

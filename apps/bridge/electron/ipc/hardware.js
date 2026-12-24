@@ -3,7 +3,7 @@ const os = require('os');
 const { execSync } = require('child_process');
 const WebSocket = require('ws');
 const { state, getMainWindow } = require('./state');
-const { MSG, encodeClaspFrame, decodeClaspFrame } = require('./clasp-protocol');
+const { MSG, PROTOCOL_VERSION, encodeClaspFrame, decodeClaspFrame } = require('./clasp-protocol');
 
 async function probeServer(host, port) {
   return new Promise((resolve) => {
@@ -42,7 +42,7 @@ async function probeServer(host, port) {
         try {
           const hello = encodeClaspFrame({
             type: MSG.HELLO,
-            version: 3,
+            version: PROTOCOL_VERSION,
             name: 'CLASP Scanner',
             features: ['param', 'event', 'stream'],
           });

@@ -8,52 +8,65 @@ order: 1
 
 Complete reference documentation for CLASP CLIs, protocol specification, configuration schemas, and SDK APIs.
 
+## Upgrading
+
+- [Upgrading to 5.0](upgrading-to-5.0.md): what changes for apps, devices and deployments on 4.x, and what to do
+
+## For coding assistants
+
+- [LLM Reference](llm-reference.md): the whole API on one page, with the common mistakes listed first
+
 ## CLIs
 
-- [Relay CLI Reference](relay-cli.md) -- complete `clasp-relay` command-line reference
-- [CLASP CLI Reference](clasp-cli.md) -- complete `clasp` command-line reference
+- [Relay CLI Reference](relay-cli.md): complete `clasp-relay` command-line reference
+- [CLASP CLI Reference](clasp-cli.md): complete `clasp` command-line reference
+
+## Operations
+
+- [Metrics](metrics.md): the Prometheus metrics of the relay and router
 
 ## Protocol
 
-- [Wire Protocol Specification](protocol-spec.md) -- binary frame format, message types, value encoding
+- [Wire Protocol Specification](protocol-spec.md): binary frame format, message types, value encoding
 
 ## Configuration Schemas
 
-- [App Config Schema](app-config-schema.md) -- JSON schema for scopes, write rules, snapshot transforms, and rate limits
-- [Rules Schema](rules-schema.md) -- complete JSON schema for the rules engine
-- [Router Config](router-config.md) -- `RouterConfig` reference for embedding routers in Rust
+- [App Config Schema](app-config-schema.md): JSON schema for scopes, write rules, snapshot transforms, and rate limits
+- [Rules Schema](rules-schema.md): complete JSON schema for the rules engine
+- [Router Config](router-config.md): `RouterConfig` reference for embedding routers in Rust
+
 ## Transforms
 
-- [WASM Transforms](../transforms/wasm-transforms.md) -- custom signal transforms via LensVM WebAssembly modules
-- [Authoring Lenses](../transforms/authoring-lenses.md) -- writing custom WASM lens modules in Rust
+- [WASM Transforms](../transforms/wasm-transforms.md): custom signal transforms via LensVM WebAssembly modules
+- [Authoring Lenses](../transforms/authoring-lenses.md): writing custom WASM lens modules in Rust
 
 ## Transports
 
-- [Transport Guide](../core/transports.md) -- WebSocket, QUIC, TCP, UDP, Serial, BLE configuration and usage
+- [Transport Guide](../core/transports.md): WebSocket, QUIC, TCP, UDP, Serial, BLE configuration and usage
 
 ## SDK APIs
 
 ### Rust
 
-- [Rust Crates Overview](rust-crates.md) -- all CLASP Rust crates, dependencies, and feature flags
+- [Rust Crates Overview](rust-crates.md): all CLASP Rust crates, dependencies, and feature flags
 
 ### JavaScript
 
-- [JavaScript API](js-api.md) -- complete `@clasp-to/core` API reference
+- [JavaScript API](js-api.md): complete `@clasp-to/core` API reference
 
 ### Python
 
-- [Python API](python-api.md) -- complete `clasp-to` API reference
+- [Python API](python-api.md): complete `clasp-to` API reference
 
 ## Bridges
 
-- [OSC Bridge](../protocols/osc.md) -- OSC to CLASP mapping
-- [MIDI Bridge](../protocols/midi.md) -- MIDI to CLASP mapping
-- [Art-Net Bridge](../protocols/artnet.md) -- Art-Net to CLASP mapping
-- [DMX Bridge](../protocols/dmx.md) -- DMX to CLASP mapping
-- [MQTT Bridge](../protocols/mqtt.md) -- MQTT to CLASP mapping
-- [sACN Bridge](../protocols/sacn.md) -- sACN to CLASP mapping
-- [HTTP Bridge](../protocols/http.md) -- HTTP to CLASP mapping
+- [OSC Bridge](../protocols/osc.md): OSC to CLASP mapping
+- [MIDI Bridge](../protocols/midi.md): MIDI to CLASP mapping
+- [Art-Net Bridge](../protocols/artnet.md): Art-Net to CLASP mapping
+- [DMX Bridge](../protocols/dmx.md): DMX to CLASP mapping
+- [MQTT Bridge](../protocols/mqtt.md): MQTT to CLASP mapping
+- [sACN Bridge](../protocols/sacn.md): sACN to CLASP mapping
+- [HTTP Bridge](../protocols/http.md): HTTP to CLASP mapping
 
 ## Next Steps
 

@@ -1,12 +1,20 @@
 ---
 title: P2P & WebRTC
-description: Direct peer-to-peer communication without routing through the relay
+description: Direct peer-to-peer data between clients, with the router carrying the signaling
 order: 6
 ---
 
 # P2P & WebRTC
 
-CLASP supports direct peer-to-peer communication using WebRTC DataChannels. P2P connections bypass the relay entirely, giving you lower latency and higher throughput for use cases like video streaming, large file transfers, and privacy-sensitive data.
+CLASP clients can open WebRTC DataChannels to each other. The router carries the signaling (offers, answers and ICE candidates); once the channel is open, data goes directly between the two peers and the router never sees it.
+
+| Client | P2P support |
+|--------|-------------|
+| Rust, `clasp-client` with the `p2p` feature | Built in: peers announce themselves, `connect_to_peer`, `send_p2p`, events, routing modes |
+| Rust, `clasp-transport` with the `webrtc` feature | `WebRtcTransport`, the DataChannel layer, for programs that do their own signaling. See [WebRTC transport](../transports/webrtc.md) |
+| Browser, `clasp-wasm` with the `p2p` feature | `WasmP2PManager` and `WasmP2PConnection`: announcements and WebRTC setup through the router, `send_reliable` and `send_unreliable` on the link |
+| Browser (`@clasp-to/core`) | No P2P API. Use the browser's `RTCPeerConnection` and carry its signaling over CLASP, as the [video example](#video-streaming) does |
+| Python | None |
 
 ## When to Use P2P vs Relay
 
@@ -15,295 +23,101 @@ CLASP supports direct peer-to-peer communication using WebRTC DataChannels. P2P 
 | Latency | Server round-trip | Direct (sub-millisecond on LAN) |
 | Throughput | Limited by server bandwidth | Limited only by peer connection |
 | Privacy | Data passes through server | Data stays between peers |
-| NAT traversal | Server handles it | Requires STUN/TURN |
-| Reliability | Server guarantees delivery | Best-effort (unreliable channel) or ordered (reliable channel) |
-| Discovery | Built-in addressing | Requires rendezvous server |
-| Scale | Hundreds of clients | Best for 2-10 peers |
+| NAT traversal | Server handles it | Requires STUN, sometimes TURN |
+| Reliability | Per signal type | Reliable (ordered) or unreliable channel |
+| Discovery | Built-in addressing | Peers announce themselves through the router |
+| Scale | Thousands of clients | Best for 2-10 peers |
 
 **Use P2P for**: video/audio streaming, large sensor payloads, latency-critical control, private data exchange.
 
 **Use the relay for**: many-to-many broadcast, state persistence, late-joiner sync, NAT-unfriendly networks.
 
-## P2PManager
+## How Signaling Works
 
-The `P2PManager` class handles peer discovery, signaling, and WebRTC connection setup. It uses a rendezvous server (typically the CLASP relay) for initial peer discovery and SDP/ICE exchange, then establishes direct DataChannel connections.
+The router is the signaling channel; no separate rendezvous server is involved.
 
-### JavaScript
+- A P2P client publishes an announcement on `/clasp/p2p/announce` after it connects, and subscribes to that address, so peers learn each other's session ids.
+- Offers, answers and ICE candidates are PUBLISHes to `/clasp/p2p/signal/{target session id}`. The router hands each one only to that session, on whichever pod holds it in a cluster, and never to other subscribers of the address.
+- With authentication, a peer's token needs to read and write under `/clasp/p2p/` (for example `read:/clasp/p2p/** write:/clasp/p2p/**`).
 
-```javascript
-import { P2PManager } from '@clasp-to/core';
+## Rust
 
-const p2p = new P2PManager({
-  peerId: 'my-peer',
-  rendezvousUrl: 'https://relay.clasp.to',
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' }
-  ],
-  useUnreliableChannel: true
-});
-```
-
-### Python
-
-```python
-from clasp_to import P2PManager
-
-p2p = P2PManager(
-    peer_id='my-peer',
-    rendezvous_url='https://relay.clasp.to',
-    ice_servers=[
-        {'urls': 'stun:stun.l.google.com:19302'},
-        {'urls': 'stun:stun1.l.google.com:19302'},
-    ],
-    use_unreliable_channel=True,
-)
-```
-
-### Rust
+Enable the `p2p` feature of `clasp-client` and give the builder a `P2PConfig`:
 
 ```rust
-use clasp_transport::p2p::{P2PConfig, P2PManager};
+use bytes::Bytes;
+use clasp_client::{Clasp, P2PEvent, RoutingMode, SendResult};
+use clasp_core::P2PConfig;
 
-let config = P2PConfig {
-    peer_id: "my-peer".to_string(),
-    rendezvous_url: "https://relay.clasp.to".to_string(),
-    ice_servers: vec![
-        "stun:stun.l.google.com:19302".to_string(),
-        "stun:stun1.l.google.com:19302".to_string(),
-    ],
-    use_unreliable_channel: true,
-    ..Default::default()
-};
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let client = Clasp::builder("ws://localhost:7330")
+        .name("P2P App")
+        .p2p_config(P2PConfig::default())
+        .connect()
+        .await?;
 
-let p2p = P2PManager::new(config).await?;
-```
-
-### Constructor Options
-
-| Option | Type | Description |
-|--------|------|-------------|
-| `peerId` | `string` | Unique identifier for this peer |
-| `rendezvousUrl` | `string` | URL of the rendezvous/signaling server |
-| `iceServers` | `array` | STUN/TURN server configuration |
-| `useUnreliableChannel` | `bool` | Enable the unreliable (unordered) DataChannel for streams |
-
-## Registration
-
-Before other peers can discover you, register with the rendezvous server:
-
-```javascript
-await p2p.register({
-  tags: ['demo', 'webrtc'],
-  metadata: {
-    name: 'My Peer',
-    capabilities: ['chat', 'sensors']
-  }
-});
-```
-
-Tags allow filtering during discovery. Metadata is freeform and returned to discovering peers.
-
-## Discovery
-
-Find other registered peers, optionally filtering by tags:
-
-```javascript
-const peers = await p2p.discover({ tags: ['demo'] });
-for (const p of peers) {
-  console.log(`${p.id}: ${p.metadata?.name}`);
-}
-```
-
-In Rust, `discover` takes an optional tag list and a limit:
-
-```rust
-let peers = p2p.discover(Some(vec!["demo".to_string()]), 100).await?;
-```
-
-## Connecting
-
-Initiate a direct connection to a discovered peer:
-
-```javascript
-const peer = await p2p.connect('peer-b');
-console.log(`Connected to ${peer.id}`);
-```
-
-The `connect()` call handles SDP offer/answer exchange and ICE candidate negotiation behind the scenes. It resolves once the DataChannel is open.
-
-## Peer Operations
-
-Once connected, a peer object supports CLASP-style operations over the direct connection:
-
-```javascript
-// Set a value (reliable channel -- ordered delivery)
-peer.set('/chat/greeting', 'Hello!');
-
-// Stream data (unreliable channel -- low latency, no ordering)
-peer.stream('/sensor/accel', { x: 0.1, y: -0.3, z: 9.8 });
-
-// Subscribe to incoming data
-peer.on('/chat/*', (value, address) => {
-  console.log(`${address}: ${value}`);
-});
-
-// Emit a one-shot event
-peer.emit('/action/ping', { ts: Date.now() });
-```
-
-### Dual Channels
-
-When `useUnreliableChannel` is enabled, the P2PManager creates two DataChannels:
-
-| Channel | Ordering | Use Case |
-|---------|----------|----------|
-| **Reliable** | Ordered, guaranteed delivery | State (`set`), events (`emit`), control messages |
-| **Unreliable** | Unordered, best-effort | Streams (`stream`), video frames, sensor data |
-
-`set()` and `emit()` always use the reliable channel. `stream()` uses the unreliable channel when available, falling back to reliable if not.
-
-## Events
-
-Handle connection lifecycle events:
-
-```javascript
-p2p.on('connection', (peer) => {
-  console.log(`Peer connected: ${peer.id}`);
-});
-
-p2p.on('disconnection', (peerId) => {
-  console.log(`Peer disconnected: ${peerId}`);
-});
-
-p2p.on('error', (err) => {
-  console.error(`Error: ${err.message}`);
-});
-```
-
-In Rust, use the `connections()` receiver:
-
-```rust
-let mut rx = p2p.connections();
-while let Some(peer) = rx.recv().await {
-    println!("Peer connected: {}", peer.id());
-}
-```
-
-## ICE/STUN/TURN Configuration
-
-WebRTC requires ICE servers for NAT traversal. STUN servers help peers discover their public IP. TURN servers relay traffic when direct connections fail.
-
-```javascript
-const p2p = new P2PManager({
-  peerId: 'my-peer',
-  rendezvousUrl: 'https://relay.clasp.to',
-  iceServers: [
-    // Public STUN (free, no auth)
-    { urls: 'stun:stun.l.google.com:19302' },
-
-    // Private TURN (for NAT-heavy networks)
-    {
-      urls: 'turn:turn.example.com:3478',
-      username: 'user',
-      credential: 'pass'
-    }
-  ]
-});
-```
-
-For production, you should run your own TURN server (e.g., coturn) to guarantee connectivity when peers are behind symmetric NATs.
-
-## Auto-Fallback to Relay
-
-If a P2P connection fails (ICE negotiation timeout, incompatible NATs, firewall restrictions), the P2PManager can automatically fall back to routing through the CLASP relay. This is transparent to application code -- `peer.set()` and `peer.stream()` continue to work, just with higher latency.
-
-## Complete Example (JavaScript)
-
-```javascript
-import { P2PManager } from '@clasp-to/core';
-
-const PEER_ID = process.env.PEER_ID || `peer-${Date.now()}`;
-const CONNECT_TO = process.env.CONNECT_TO;
-
-const p2p = new P2PManager({
-  peerId: PEER_ID,
-  rendezvousUrl: 'https://relay.clasp.to',
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' }
-  ],
-  useUnreliableChannel: true
-});
-
-// Handle incoming connections
-p2p.on('connection', (peer) => {
-  console.log(`Peer connected: ${peer.id}`);
-
-  peer.on('/chat/*', (value, address) => {
-    console.log(`[${peer.id}] ${address}: ${value}`);
-  });
-
-  peer.on('/sensor/accel', (value) => {
-    console.log(`[${peer.id}] Accel: x=${value.x}, y=${value.y}, z=${value.z}`);
-  });
-});
-
-p2p.on('disconnection', (peerId) => {
-  console.log(`Peer disconnected: ${peerId}`);
-});
-
-// Register
-await p2p.register({
-  tags: ['demo', 'webrtc'],
-  metadata: { name: `Demo Peer ${PEER_ID}` }
-});
-
-// Connect to a specific peer (if specified)
-if (CONNECT_TO) {
-  const peer = await p2p.connect(CONNECT_TO);
-
-  // Reliable channel: state
-  peer.set('/chat/greeting', `Hello from ${PEER_ID}!`);
-
-  // Unreliable channel: high-rate sensor stream
-  setInterval(() => {
-    const t = Date.now() / 1000;
-    peer.stream('/sensor/accel', {
-      x: Math.sin(t),
-      y: Math.cos(t),
-      z: Math.sin(t * 0.5)
+    client.on_p2p_event(|event| match event {
+        P2PEvent::PeerAnnounced { session_id, .. } => println!("peer {session_id} is here"),
+        P2PEvent::Connected { peer_session_id } => println!("connected to {peer_session_id}"),
+        P2PEvent::Data { peer_session_id, data, reliable } => {
+            println!("{} bytes from {peer_session_id} (reliable={reliable})", data.len())
+        }
+        P2PEvent::ConnectionFailed { peer_session_id, reason } => {
+            println!("no P2P link to {peer_session_id}: {reason}")
+        }
+        P2PEvent::Disconnected { peer_session_id, .. } => println!("{peer_session_id} left"),
     });
-  }, 100);
+
+    // A session id from a PeerAnnounced event.
+    client.connect_to_peer("other-session-id").await?;
+
+    match client.send_p2p("other-session-id", Bytes::from("hello"), true).await? {
+        SendResult::P2P => println!("sent directly"),
+        SendResult::Relay => println!("sent through the router"),
+    }
+    Ok(())
 }
-
-// Discover other peers
-const peers = await p2p.discover({ tags: ['demo'] });
-console.log(`Found ${peers.length} peer(s)`);
 ```
 
-Run in two terminals:
+`send_p2p(peer, data, reliable)` sends on the reliable (ordered) or the unreliable channel. `client.is_peer_connected(peer)` says whether a direct link is open.
 
-```bash
-# Terminal 1
-PEER_ID=peer-a node p2p-webrtc.js
+### Routing Modes and Fallback
 
-# Terminal 2
-PEER_ID=peer-b CONNECT_TO=peer-a node p2p-webrtc.js
-```
+`client.set_p2p_routing_mode(mode)` chooses how `send_p2p` reaches a peer:
+
+| Mode | Behavior |
+|------|----------|
+| `RoutingMode::PreferP2P` (default) | Direct when a link is open; otherwise through the router |
+| `RoutingMode::P2POnly` | Direct only; an error when there is no link |
+| `RoutingMode::ServerOnly` | Always through the router |
+
+Through the router, the data travels as a signal to the peer's session (`{type: "data", from, data}`), so it reaches that peer alone, in order, and arrives as a `P2PEvent::Data` with `reliable: true`. `send_p2p` returns `SendResult::Relay` once the router has it queued. The `clasp-wasm` P2P manager ignores data signals.
+
+### P2PConfig
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `ice_servers` | Two Google STUN servers | STUN or TURN URLs |
+| `turn_servers` | none | `TurnServer { url, username, credential }`. Not passed to WebRTC in 5.0, so it has no effect |
+| `connection_timeout_secs` | 30 | How long a connection attempt may take |
+| `max_retries` | 3 | Not used in 5.0: a timed out attempt raises `ConnectionFailed` and is not retried |
+| `auto_fallback` | `true` | When a direct send fails, send through the router instead of returning the error, and use the router for that peer for the next 60 seconds |
+
+Peers behind symmetric NATs need a TURN server (for example coturn). The Rust client has no way yet to give WebRTC TURN credentials; in the browser, pass them to `RTCPeerConnection`.
 
 ## Video Streaming
 
-P2P is the primary transport for video in CLASP. There are two approaches depending on your topology.
+There are two approaches to video, depending on your topology.
 
 ### P2P Video (Direct WebRTC)
 
-For 1:1 or small-group video, use the P2PManager's unreliable channel to stream video frames directly between peers. The `examples/js/video-p2p.html` example uses CLASP for signaling (SDP/ICE exchange) and native WebRTC `RTCPeerConnection` for the media stream:
+For 1:1 or small-group video in the browser, use WebRTC's own media streams with CLASP carrying the signaling. The `examples/js/video-p2p.html` example uses CLASP for the SDP and ICE exchange and the browser's `RTCPeerConnection` for the media:
 
 1. Peers join a room by setting presence at `/video/room/{room}/presence/{session}`
 2. When a new peer appears, the lexicographically-higher session creates an SDP offer
 3. ICE candidates and SDP answers are exchanged via CLASP events at `/video/room/{room}/signal/{peerId}`
-4. Once connected, video flows directly over WebRTC -- not through the CLASP relay
+4. Once connected, video flows directly over WebRTC, not through the CLASP relay
 
 ```javascript
 // Simplified flow (see examples/js/video-p2p.html for full code)
@@ -366,6 +180,6 @@ function handleEncodedFrame(chunk, metadata) {
 
 ## Next Steps
 
-- [Signal Types](./signals.md) -- understand when to use streams vs params vs events
-- [Clock Sync & Timing](./timing.md) -- synchronize actions across peers
-- [JavaScript SDK](../sdk/javascript.md) -- full client API reference
+- [Signal Types](./signals.md): understand when to use streams vs params vs events
+- [Clock Sync & Timing](./timing.md): synchronize actions across peers
+- [JavaScript SDK](../sdk/javascript.md): full client API reference

@@ -218,7 +218,7 @@ impl RulesEngine {
 
     /// Evaluate an interval rule by ID.
     ///
-    /// Unlike `evaluate()`, this doesn't match on address/signal_type — it fires
+    /// Unlike `evaluate()`, this doesn't match on address/signal_type: it fires
     /// the rule directly (checking enabled, cooldown, and conditions).
     /// Returns actions that should be executed by the router.
     pub fn evaluate_interval<F>(&mut self, rule_id: &str, state_lookup: F) -> Vec<PendingAction>

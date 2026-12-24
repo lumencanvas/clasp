@@ -1,0 +1,1 @@
+fanin-25k: 1001 of 1001 connected (connect p99 6947 us); sent 25000/s, delivered 7063/s (28.25%), latency p50 18671 p99 39647 max 71935 us, 1238851 coalesced, 0 publishers and 0 subscribers dropped; client CPU 1.05/s

@@ -1,0 +1,31 @@
+[package]
+name = "clasp-presence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Session presence abstraction for CLASP: which pod owns a session, no-op by default"
+
+[features]
+default = []
+# The reusable PresenceStore conformance suite (conformance::run). It waits
+# past the store TTL with tokio sleeps, so it pulls tokio in. Backends enable
+# this feature from their dev-dependencies only; the default build stays
+# dependency-free and WASM-compatible.
+conformance = ["dep:tokio"]
+# RedisPresence: presence in Redis 6.2+ or Valkey. Optional, so the default
+# build never compiles the redis crate.
+redis = ["dep:redis", "dep:tokio"]
+# rediss:// URLs for RedisPresence, through rustls with the platform's native
+# root certificates.
+redis-tls = ["redis", "redis/tokio-rustls-comp"]
+
+[dependencies]
+async-trait = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, optional = true, features = ["time"] }
+redis = { version = "1.8", default-features = false, features = ["tokio-comp", "connection-manager", "script"], optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time", "net"] }

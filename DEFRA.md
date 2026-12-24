@@ -1,24 +1,23 @@
 # CLASP + DefraDB
 
-CLASP routes signals between devices at microsecond speed but forgets everything on restart. DefraDB is a peer-to-peer document database that persists data and syncs it between nodes via Merkle CRDTs.
+DefraDB is a peer-to-peer document database that syncs documents between nodes with Merkle CRDTs. Six crates connect it to CLASP. This page describes the crates and the decisions behind them, for people who work on them. To use DefraDB with a relay, read [docs/defra](docs/defra/README.md).
 
-Six crates connect them. CLASP gets persistent, distributed state. DefraDB gets a potential data ingestion path from IoT protocols it doesn't speak natively (MQTT, BLE, Serial).
+| You want | Crate | In the relay |
+|---|---|---|
+| Params kept in DefraDB, shared by the pods of a cluster | `clasp-state-defra` | `--state-backend defra --defra-url URL` |
+| A history of SETs and PUBLISHes you can query with GraphQL | `clasp-journal-defra` | `--journal FILE --journal-backend defra --defra-url URL` (the file is not used) |
+| Documents as CLASP addresses, both ways | `clasp-defra-bridge` | library only |
+| Device identities in DefraDB | `clasp-registry-defra` | library only |
+| Configurations in DefraDB | `clasp-config-defra` | library only |
+| DefraDB sync messages over CLASP | `clasp-defra-transport` | library only, experimental |
 
-## What this does for CLASP
+What to expect:
 
-This is primarily a CLASP feature. It solves three real problems:
-
-**State survives restarts.** The write-through cache (`clasp-state-defra`) keeps the sub-100us hot path intact. Writes flush to DefraDB asynchronously. On restart, state loads from DefraDB. No data loss.
-
-**Multi-router sync without custom federation.** Two CLASP routers backed by peered DefraDB nodes converge state automatically through Merkle CRDTs. DefraDB handles the replication. CLASP handles the real-time routing.
-
-**Queryable signal history.** The journal backend (`clasp-journal-defra`) stores every SET and PUBLISH as a DefraDB document. You can query signal history with GraphQL filters, time ranges, and pattern matching.
-
-## What this might do for DefraDB
-
-CLASP bridges MQTT, BLE, Serial, HTTP, and WebSocket. DefraDB speaks HTTP/GraphQL and libp2p. If you have sensors or devices that need to write to DefraDB, CLASP can act as the protocol adapter. This is speculative and depends on whether DefraDB's target users need hardware protocol bridging.
-
-CLASP also tunnels DefraDB sync messages over WebSocket and WebRTC via `clasp-defra-transport`, which could help with browser-based DefraDB peers. DefraDB's browser P2P support is still in development.
+- Writes reach DefraDB in the background. Those still waiting when a relay is killed are lost.
+- A relay sees what another relay wrote at its next sync (every 5 seconds by default). For changes delivered at once, run a [cluster](docs/deployment/cluster.md).
+- A relay restores params from the journal only when it starts.
+- The relay does not trim a DefraDB journal: `--journal-max-entries` applies only to SQLite.
+- If you do not already use DefraDB, a [snapshot file or the SQLite journal](docs/server/persistence.md) is simpler.
 
 ## The Six DefraDB Crates
 
@@ -28,7 +27,7 @@ The foundation. Implements CLASP's `Journal` trait against DefraDB's HTTP/GraphQ
 
 Every other DefraDB crate depends on the `DefraClient` exported by this crate.
 
-By using DefraDB as the journal backend, CLASP gets multi-node replication of journal state for free via Merkle CRDTs. No explicit federation protocol needed.
+DefraDB nodes that are peered replicate the journal between them.
 
 ```rust
 use clasp_journal_defra::DefraJournal;
@@ -39,15 +38,13 @@ journal.append(entry).await?;
 let history = journal.query("/lights/**", None, None, Some(100), &[]).await?;
 ```
 
-**Tests**: 20 unit (conversions, query format, doc parsing) + 4 integration (append, query, snapshot, compact against live DefraDB)
-
 ### clasp-state-defra
 
-The most consequential crate. A write-through cache backed by DefraDB.
+A write-through cache backed by DefraDB.
 
-The hot path (`get`/`set`) operates on a DashMap in-memory cache at sub-100us. Writes queue to an unbounded channel and flush asynchronously to DefraDB via a background worker. A separate sync task polls DefraDB for remote changes from P2P peers and merges them into the local cache using revision comparison.
+`get` and `set` work on an in-memory cache and do not wait for the network. Writes go into a bounded write-back queue that keeps the latest write per address and flush asynchronously to DefraDB via a background worker. A separate sync task (`start_sync`) polls DefraDB for remote changes and merges them into the local cache using revision comparison.
 
-This is the crate that makes CLASP's ephemeral router state durable and distributed.
+The relay uses it with `--state-backend defra --defra-url ...` (feature `defra-state`). In a cluster every pod points at the same DefraDB; writes are ordered by `(revision, origin)` with wall-clock revisions, as described in [docs/defra/state-store.md](docs/defra/state-store.md#conflict-resolution).
 
 ```rust
 use clasp_state_defra::{DefraStateStore, DefraStateConfig};
@@ -56,7 +53,7 @@ use clasp_core::Value;
 let store = DefraStateStore::new("http://localhost:9181", DefraStateConfig::default()).await?;
 let _writer = store.start_writer();
 
-// Hot path: sub-100us (DashMap, no network)
+// In memory, no network
 store.set("/synth/osc1/freq", Value::Float(440.0), "session-1", None, false, false, None)?;
 let freq = store.get("/synth/osc1/freq"); // Some(Float(440.0))
 ```
@@ -65,9 +62,8 @@ Configuration knobs via `DefraStateConfig`:
 - `max_cache_size`: default 10,000 params
 - `sync_interval`: default 5 seconds
 - `preload`: load all state from DefraDB on startup
-- `write_batch_size`: batch size for async flush
-
-**Tests**: 19 unit (cache, conflict resolution, TTL, conversions) + 3 integration (write-through persistence, load from DefraDB, two-node P2P sync)
+- `write_batch_size`: default 100 queued writes taken by the worker at a time (each is still its own DefraDB request)
+- `max_pending_writes`: default 100,000 distinct addresses waiting to be written
 
 ### clasp-defra-bridge
 
@@ -78,9 +74,9 @@ Bidirectional signal bridge. Maps DefraDB documents to CLASP addresses:
 /defra/{collection}/{docID}/{field}  specific field
 ```
 
-A `DefraWatcher` polls DefraDB for document changes and emits CLASP signals. A `DefraWriter` subscribes to `/defra/**` on the CLASP router and writes incoming signals back to DefraDB. An `OriginTracker` prevents echo loops with a configurable TTL-based suppression window (default 5s).
+A `DefraWatcher` polls DefraDB for document changes and emits CLASP signals. A `DefraWriter` subscribes to `/defra/**` on the CLASP router and writes incoming signals back to DefraDB. The bridge records each address it writes in an `OriginTracker` (5 s window by default), but the watcher does not check it yet, so a value written from CLASP comes back to CLASP at the next poll.
 
-This is what lets any CLASP client (a TouchOSC surface, a web dashboard, an Arduino) subscribe to database mutations as real-time signals.
+A CLASP client can subscribe to document changes this way. They arrive at the watcher's poll interval (500 ms by default).
 
 ```rust
 use clasp_defra_bridge::{DefraBridge, SignalSender, SignalReceiver};
@@ -93,11 +89,9 @@ bridge.run(sender, receiver, shutdown).await?;
 
 Uses trait injection (`SignalSender`, `SignalReceiver`) instead of depending on `clasp-client` directly. Testable with mocks.
 
-**Tests**: 17 unit (addresses, conversions, origin tracker, watcher diff detection, writer) + 2 doc-tests
-
 ### clasp-defra-transport
 
-Tunnels DefraDB P2P sync over CLASP transports. DefraDB uses LibP2P, which has limited browser support. CLASP has production WebSocket, WebRTC, and WASM clients.
+Tunnels DefraDB P2P sync over CLASP transports. DefraDB uses LibP2P, which has limited browser support. CLASP has WebSocket, WebRTC and WASM clients.
 
 This crate wraps DefraDB sync messages as `TunnelMessage` variants:
 
@@ -113,13 +107,11 @@ This crate wraps DefraDB sync messages as `TunnelMessage` variants:
 
 Address namespace: `/defra/sync/{peer_id}/{collection}`
 
-This breaks DefraDB out of the LibP2P-only world. Browsers, BLE devices, serial-connected microcontrollers, anything behind restrictive NATs: all can participate in DefraDB replication through CLASP's transport layer.
-
-**Tests**: 10 unit (protocol roundtrips, address parsing, peer registration) + 2 integration
+Experimental: the crate defines and encodes the messages and tracks peers. A received `DagBlock` is acknowledged but not written to the local DefraDB, and no relay or client uses the crate yet.
 
 ### clasp-registry-defra
 
-Stores CLASP entity identity records (devices, users, services, routers) in DefraDB. Implements the `EntityStore` trait. Device registrations, status changes, and revocations replicate automatically across peers via Merkle CRDTs.
+Stores CLASP entity identity records (devices, users, services, routers) in DefraDB. Implements the `EntityStore` trait. Device registrations, status changes, and revocations replicate between peered DefraDB nodes.
 
 ```rust
 use clasp_registry_defra::DefraEntityStore;
@@ -129,8 +121,6 @@ let store = DefraEntityStore::connect("http://localhost:9181").await?;
 store.create(&entity).await?;
 store.update_status(&entity_id, EntityStatus::Revoked).await?;
 ```
-
-**Tests**: 6 unit (conversions, hex encoding) + 6 integration (CRUD, find by tag/namespace, status propagation)
 
 ### clasp-config-defra
 
@@ -149,8 +139,6 @@ let store = DefraConfigStore::new("http://localhost:9181").await?;
 store.save_router(&config).await?;
 let snapshot = store.export_json().await?;
 ```
-
-**Tests**: 13 unit (type roundtrips, conversion parsing) + 5 integration (CRUD, snapshots, import/export)
 
 ## Supporting Crate: clasp-identity
 
@@ -171,43 +159,6 @@ println!("{}", id.did());       // did:key:z6Mk...
 println!("{}", id.peer_id());   // 12D3KooW...
 ```
 
-**Tests**: 17 unit (deterministic generation, format validation, roundtrips, cross-format key consistency, sign/verify)
-
-## What This Unlocks
-
-### State survives router restarts
-
-`DefraStateStore` preloads all state from DefraDB on startup. Kill the router, restart it, every param is back at its last value. Late-joining clients get the full current state: including everything written before the last reboot.
-
-### Multi-router topologies without federation
-
-Two CLASP routers backed by peered DefraDB nodes converge state automatically. Router A sets `/lights/brightness` to 0.8. DefraDB syncs the document. Router B's sync worker picks it up. Any client on Router B sees the change. No federation protocol needed: DefraDB's Merkle CRDTs handle it.
-
-### Browser-to-browser DefraDB sync
-
-The transport tunnel breaks DefraDB out of LibP2P. A web app using CLASP's WASM client can participate in DefraDB replication via WebSocket or WebRTC. This is something DefraDB alone cannot do today.
-
-### Database mutations as real-time signals
-
-The bridge maps DefraDB changes to subscribable CLASP signals. A dashboard subscribes to `/defra/SensorData/*/temperature` and gets real-time updates whenever any sensor document changes. CLASP's wildcard pattern matching applies to database content.
-
-### Distributed configuration management
-
-Show configs, device registrations, routing rules: all stored as DefraDB documents with automatic P2P sync, version history, and DID-based access control. A touring show connects at a new venue and pulls the full production config from any peer that has it.
-
-## CLI Usage
-
-```bash
-# Memory journal (default, no persistence)
-clasp-router --journal --journal-backend memory
-
-# SQLite journal (persistent, single node)
-clasp-router --journal --journal-backend sqlite --journal-path ./journal.db
-
-# DefraDB journal (persistent + P2P sync)
-clasp-router --journal --journal-backend defra --journal-defra-url http://localhost:9181
-```
-
 ## Test Infrastructure
 
 ### Docker Compose (2-node DefraDB cluster)
@@ -218,21 +169,6 @@ bash setup.sh    # starts nodes, provisions 8 schemas, sets up bidirectional P2P
 bash teardown.sh # stops and cleans up
 ```
 
-### Test Summary
-
-| Crate | Unit | Integration | Doc | Total |
-|-------|------|-------------|-----|-------|
-| clasp-identity | 17 | 0 | 0 | 17 |
-| clasp-journal-defra | 20 | 4 | 1 | 25 |
-| clasp-registry-defra | 6 | 6 | 1 | 13 |
-| clasp-defra-bridge | 17 | 0 | 2 | 19 |
-| clasp-config-defra | 13 | 5 | 1 | 19 |
-| clasp-defra-transport | 10 | 2 | 0 | 12 |
-| clasp-state-defra | 19 | 3 | 1 | 23 |
-| **Total** | **102** | **20** | **6** | **128** |
-
-Plus 3 E2E sync tests (`cargo run -p clasp-e2e --bin defra-sync-tests`) and 5 criterion benchmarks (`cargo bench -p clasp-state-defra`).
-
 ### E2E Sync Tests
 
 Verify end-to-end state propagation across two DefraDB nodes:
@@ -241,7 +177,7 @@ Verify end-to-end state propagation across two DefraDB nodes:
 2. `test_state_store_sync`: set param via DefraStateStore on node 1, verify on node 2
 3. `test_config_sync`: save router config on node 1, load from node 2
 
-All three pass with 3-5 second sync windows on a local Docker network.
+Each test waits 3 to 4 seconds for DefraDB to replicate on a local Docker network.
 
 ## Architecture Decisions
 
@@ -252,7 +188,7 @@ DefraDB is Go, CLASP is Rust. HTTP/GraphQL is the cleanest boundary: no CGO, no 
 DefraDB documents get CIDs, not sequential IDs. Local AtomicU64 counter initialized from max(seq) on startup. Cross-router sync uses DefraDB's native Merkle CRDT replication.
 
 ### ADR-003: Pattern matching simplification
-CLASP uses `*` (one segment) and `**` (multi-segment) wildcards. DefraDB `_like` only supports `%`. Both map to `%` for journal queries. Exact segment matching happens at the CLASP router level.
+CLASP uses `*` (one segment) and `**` (multi-segment) wildcards. DefraDB `_like` only supports `%`. Both map to `%` for journal queries, which can select too much (`%` also crosses `/`), so the journal then keeps only the entries CLASP's own matcher accepts.
 
 ### ADR-004: No cyclic re-export
 `clasp-journal-defra` is standalone, not a feature flag on `clasp-journal`. Avoids cyclic dependency.
@@ -261,14 +197,14 @@ CLASP uses `*` (one segment) and `**` (multi-segment) wildcards. DefraDB `_like`
 `SignalSender` and `SignalReceiver` traits, not direct `clasp-client` dependency. Enables mock-based unit testing.
 
 ### ADR-006: Write-through cache
-DashMap for sub-100us hot path. Unbounded channel + background worker for async DefraDB writes. CLASP conflict strategies (LWW, Max, Min, Lock) enforced in CLASP layer; DefraDB stores resolved results.
+DashMap for reads and writes in memory. A bounded, per-address coalescing write-back queue and a background worker for async DefraDB writes (before 5.0 it was an unbounded channel, which a slow DefraDB could grow without limit). CLASP conflict strategies (LWW, Max, Min, Lock) enforced in CLASP layer; DefraDB stores resolved results.
 
 ### ADR-007: Timestamps stored as seconds
 DefraDB `Int` is 32-bit signed. CLASP timestamps (microseconds) are divided by 1,000,000 for storage and multiplied back on read. Valid until 2038. If DefraDB adds Int64, migrate to microsecond precision.
 
 ## DefraDB API Notes
 
-Verified against DefraDB `latest` Docker image (2026-03):
+Verified against the DefraDB `latest` Docker image (2026-03). CI and the Marketplace setup pin DefraDB 1.2.0.
 
 - Schema provisioning: `POST /api/v0/collections` with raw SDL body (`Content-Type: text/plain`)
 - Create mutation: `add_X` (not `create_X`)

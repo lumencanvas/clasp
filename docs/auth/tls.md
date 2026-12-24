@@ -6,17 +6,38 @@ order: 5
 
 # TLS Setup
 
-TLS encrypts all traffic between clients and the relay. It is required for production deployments and mandatory for QUIC transport.
+TLS encrypts the traffic between clients and the relay. Use it whenever tokens or data cross a network you do not control. QUIC always uses it.
 
 ## Relay Configuration
 
-Pass a PEM-encoded certificate and private key to the relay:
+For WebSocket, end TLS at a reverse proxy (next section), or in the relay with `--ws-tls` and a PEM certificate and key:
 
 ```bash
-clasp-relay --cert /path/to/cert.pem --key /path/to/key.pem
+clasp-relay --ws-tls --cert /path/to/cert.pem --key /path/to/key.pem
 ```
 
-Once TLS is enabled, clients connect via `wss://` instead of `ws://`.
+Clients then connect with `wss://` to `--ws-port`. The startup log shows `WebSocket: wss://...`.
+
+**`--cert` and `--key` alone do not turn on `wss://`.** They only name the files. Three options use them:
+
+| Option | What becomes TLS |
+|---|---|
+| `--ws-tls` | WebSocket on `--ws-port` |
+| `--quic-port` | QUIC |
+| `--mqtt-port` with `--mqtt-tls` | MQTT, which then accepts TLS only |
+
+With `--quic-port` or `--mqtt-tls` but no `--ws-tls`, the WebSocket port stays plaintext. With none of the three, the relay warns that the certificate is not used. MQTT needs `--mqtt-tls` for TLS: in 4.5, `--cert` and `--key` were for QUIC only, and a 4.5 command line keeps MQTT in the clear.
+
+The relay does not get certificates itself. It picks up a renewed certificate for `--ws-tls` within a minute, without a restart. For QUIC and MQTT, restart the relay after a renewal.
+
+## Health probes with `--ws-tls`
+
+On a `--ws-tls` port the relay answers a plain HTTP request with 200, but an HTTPS request that is not a WebSocket upgrade gets an empty reply. A load balancer that probes over HTTPS therefore marks the relay as down. Probe over plain HTTP, or better, use the health port, which is plain HTTP and also knows when the relay is draining:
+
+```bash
+clasp-relay --ws-tls --cert cert.pem --key key.pem --health-port 7360 --health-host 0.0.0.0
+curl http://localhost:7360/readyz
+```
 
 ## Let's Encrypt (Production)
 
@@ -46,7 +67,7 @@ openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem \
 Start the relay:
 
 ```bash
-clasp-relay --cert cert.pem --key key.pem
+clasp-relay --ws-tls --cert cert.pem --key key.pem
 ```
 
 Note: clients must disable certificate verification when using self-signed certificates, since the certificate is not issued by a trusted CA.
@@ -65,7 +86,7 @@ mkcert localhost 127.0.0.1 ::1
 Start the relay with the generated files:
 
 ```bash
-clasp-relay --cert localhost+2.pem --key localhost+2-key.pem
+clasp-relay --ws-tls --cert localhost+2.pem --key localhost+2-key.pem
 ```
 
 This is the recommended approach for local development since mkcert certificates are trusted by your system's certificate store without requiring clients to disable verification.
@@ -107,16 +128,16 @@ QUIC transport requires TLS. Enable QUIC by specifying a port alongside the cert
 clasp-relay --quic-port 7331 --cert cert.pem --key key.pem
 ```
 
-QUIC provides lower latency than WebSocket for real-time applications, especially on unreliable networks, thanks to its built-in multiplexing and connection migration.
+The relay needs the `quic` feature (in `full` and the Docker image). The CLASP client libraries connect over WebSocket; see [QUIC](../transports/quic.md) for who can use this port.
 
 ## Docker
 
-Mount certificate files as read-only volumes:
+Mount certificate files as read-only volumes. The relay runs as uid 999 and must be able to read the key:
 
 ```bash
 docker run -p 7330:7330 \
   -v /path/to/certs:/certs:ro \
-  clasp-relay --cert /certs/cert.pem --key /certs/key.pem
+  clasp-relay --ws-tls --cert /certs/cert.pem --key /certs/key.pem
 ```
 
 For Docker Compose:
@@ -129,7 +150,7 @@ services:
       - "7330:7330"
     volumes:
       - ./certs:/certs:ro
-    command: --cert /certs/cert.pem --key /certs/key.pem
+    command: --ws-tls --cert /certs/cert.pem --key /certs/key.pem
 ```
 
 ## Troubleshooting
@@ -139,10 +160,11 @@ services:
 | Certificate not trusted | Self-signed or unknown CA | Use a trusted CA, mkcert for dev, or disable verification in dev clients |
 | Hostname mismatch | CN/SAN does not match connection URL | Regenerate cert with correct hostname in CN or SAN |
 | Certificate expired | Cert past its validity period | Renew the certificate; use Caddy for auto-renewal |
-| Connection refused on `wss://` | Relay started without TLS flags | Add `--cert` and `--key` flags to the relay |
+| TLS handshake fails on `wss://` | The port serves plaintext: `--cert` and `--key` were given without `--ws-tls` | Add `--ws-tls` |
+| Load balancer marks the relay as down | It probes a `--ws-tls` port over HTTPS | Probe `--health-port` over HTTP |
 | Mixed `ws://` and `wss://` | Client scheme does not match relay config | Use `wss://` when TLS is enabled, `ws://` when it is not |
 
 ## Next Steps
 
-- [Auth Overview](../auth/README.md) -- token types and security modes
-- [CPSK Tokens](cpsk.md) -- combine TLS with token authentication
+- [Auth Overview](../auth/README.md): token types and security modes
+- [CPSK Tokens](cpsk.md): combine TLS with token authentication

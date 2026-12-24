@@ -1,116 +1,52 @@
 ---
 title: Why CLASP
-description: Why CLASP exists and how it compares to alternatives
+description: The problem CLASP solves, how it compares, and who it is for
 order: 1
 ---
 
 # Why CLASP
 
-CLASP exists because real-time systems suffer from protocol fragmentation, and existing protocols each lack features that modern applications need. A lighting designer using DMX, a musician sending OSC, and a web developer using WebSocket are all solving the same fundamental problem -- moving signals between devices in real time -- but their tools cannot talk to each other without custom glue code.
+A lighting desk speaks Art-Net, a tablet sends OSC, a keyboard sends MIDI, sensors publish to MQTT and the control page is a browser. Each pair that has to work together needs its own adapter, and each adapter has to answer the same questions again: what is the current value, who may change it, and what happens when two people move the same fader?
 
-CLASP is a unified signal protocol that bridges these worlds. It provides a shared state model, semantic signal types, security, and server-side logic so that engineers can build real-time systems without reinventing infrastructure.
+CLASP answers them once. Every device and app connects to one relay and shares values at named addresses. Each protocol needs one bridge, whatever is on the other side.
 
-## The Problem
+## What you get
 
-Real-time and creative systems rely on a patchwork of protocols, each designed for a specific domain:
+**Current values.** The relay remembers the last value of every param and gives it to a client the moment it subscribes. A page opened in the middle of a show starts in the right state.
 
-| Domain | Protocols |
-|---|---|
-| Lighting | DMX-512, Art-Net, sACN |
-| Audio / Creative | OSC, MIDI |
-| IoT | MQTT, CoAP |
-| Web | WebSocket, HTTP, SSE |
+**Signal types.** A fader position, a button press and a motion sensor need different treatment when the network is busy. CLASP has a type for each, so a slow client skips old fader positions and is told when it has missed a cue. See [Signals](../core/signals.md).
 
-This creates an N-squared integration problem. Every new device or service needs a custom adapter for every protocol it talks to. A lighting console that speaks Art-Net cannot coordinate with a web dashboard over WebSocket unless someone writes a bespoke bridge between the two. Add OSC for audio control, MQTT for IoT sensors, and MIDI for hardware -- and the number of custom adapters grows quadratically.
+**Bridges.** OSC, MIDI, Art-Net, sACN, DMX, MQTT, HTTP and WebSocket. A [rule](../server/rules.md) says which address drives which, for example a MIDI knob that sets an Art-Net channel. No code is needed. See [Protocols](../protocols/README.md).
 
-Beyond connectivity, these protocols disagree on fundamentals. Some have state, some do not. Some have security, most do not. None of them share a namespace scheme, a conflict resolution strategy, or a timing model. The result is that every production team, every installation, every product builds its own ad-hoc middleware layer and maintains it forever.
+**Shared control without surprises.** The last write wins by default. A client can lock an address while it holds it, or write only if nobody else has changed the value first. See [State](../core/state.md).
 
-## What CLASP Provides
+**Timing.** Clients agree on the relay's clock, and a bundle can be scheduled so that several changes happen together. See [Timing](../core/timing.md).
 
-### 1. Protocol Bridge
+**Access control.** Tokens carry read and write scopes such as `write:/lights/**`. An app config decides what users and guests may do, without code. See [Auth](../auth/README.md).
 
-One integration per protocol, not N-squared pairs. The OSC bridge handles all OSC devices. The MQTT bridge handles all MQTT devices. Devices on different protocols communicate through the CLASP router without knowing anything about each other's wire format.
+**Room to grow.** Several relays can act as one [cluster](../deployment/cluster.md), and separate sites can be [federated](../server/federation.md).
 
-A MIDI controller can set a parameter that an Art-Net fixture reads -- through two bridges and one router, with no custom code.
+## How it compares
 
-### 2. Semantic Signals
+| | Choose it when | CLASP adds |
+|---|---|---|
+| **OSC** | Two programs on one network already speak it | Current values, access control, delivery over the internet, browsers |
+| **MQTT** | You have very many small devices, or need redelivery (QoS 1 and 2) | Typed signals, locks and revisions, scheduled changes, bridges to stage protocols |
+| **Your own WebSocket server** | One app with a message format you fully control | Wildcards, state for late joiners, auth, clients in several languages |
+| **Kafka, NATS JetStream** | Every message must be kept and processed | Low latency shared state for people and devices |
 
-CLASP defines five signal types instead of generic byte messages. The router handles each type differently:
+CLASP does not replace these protocols. Your gear keeps speaking OSC or MQTT, and CLASP connects it.
 
-- **Param** -- Stateful value. The router stores the current value and delivers it to late joiners. Conflict resolution applies.
-- **Event** -- Fire-and-forget trigger. No state retained. Delivered to current subscribers only.
-- **Stream** -- High-rate continuous data. Optimized for throughput, optional lossy delivery on congestion.
-- **Gesture** -- Phased input with begin/update/end lifecycle. The router tracks active gestures and can cancel orphans.
-- **Timeline** -- Automation curve. Keyframes with interpolation, scheduled execution via synchronized clocks.
+## Who it is for
 
-This eliminates an entire class of application-layer code. The router already knows that a Param should be stored and a Stream should be dropped under pressure -- your application does not need to implement that logic.
+- **Shows and installations**: tie OSC, MIDI and lighting together, with a web page for control.
+- **Multiplayer pages and collaborative tools**: shared state, presence and late joiners without writing a server.
+- **Sensors and home setups**: MQTT devices, dashboards and rules, all on your own network.
 
-### 3. State Management
+It is not for safety functions, and it does not redeliver messages a client missed. Read [Limits](limits.md) before you decide.
 
-Every Param has a current value that the router maintains. This solves three problems that plague stateless protocols like OSC:
+## Next
 
-- **Late joiners** get a snapshot of all current state when they connect. No need to poll or wait for the next update.
-- **Conflict resolution** is built in. When two clients write the same Param simultaneously, the router resolves the conflict using a configurable strategy: last-writer-wins, max, min, lock, or merge.
-- **Revisions** track every change. Clients can detect missed updates and request replay from the journal.
-
-### 4. Security
-
-Three token types cover different deployment scenarios:
-
-- **CPSK** (`cpsk_`) -- Pre-shared key authentication. Register, login, and guest flows. Simple, suitable for user-facing applications.
-- **Capability** (`cap_`) -- Ed25519-signed, delegatable tokens following the UCAN model. A root token can issue narrower tokens offline. Suitable for IoT devices and third-party access.
-- **Entity** (`ent_`) -- Registry-backed persistent identity for devices and services. Status lifecycle (active, inactive, revoked) managed through a REST API.
-
-All three token types enforce scoped permissions on every operation. A token with `read:/lighting/**` can subscribe to lighting data but cannot write to it, and cannot see anything outside `/lighting/`.
-
-### 5. Server-Side Logic
-
-Three features that eliminate the need for custom server code:
-
-- **Rules engine** -- Reactive automation. "When `/sensors/motion` becomes true, set `/lighting/zone-1/brightness` to 100." Evaluated server-side on every state change.
-- **App config** -- Declarative write rules and visibility controls. Define who can write where, which clients can see which data, and how snapshots are transformed before delivery. Loaded from a configuration file, no code required.
-- **Journal** -- Persistence and REPLAY queries. Every state change is recorded. Clients can query historical values. State survives router restarts.
-
-### 6. Federation
-
-Multi-site deployment with hub-leaf topology. Each site runs its own relay. A hub relay aggregates state from leaf relays, enforcing namespace ownership to prevent conflicts. State changes propagate automatically across sites.
-
-This enables scenarios like a touring show with a local relay at each venue and a cloud hub for centralized monitoring, or a museum installation with independent galleries that share visitor data.
-
-### 7. Transport Flexibility
-
-CLASP runs over multiple transports with the same API:
-
-- **WebSocket** -- Browser-compatible, works through proxies and firewalls.
-- **QUIC** -- Low-latency, multiplexed, connection migration for native clients.
-- **UDP** -- Minimal overhead for embedded devices and local networks.
-- **Serial** -- Direct hardware connection for microcontrollers.
-- **BLE** -- Wireless IoT devices without Wi-Fi infrastructure.
-
-A client written against the CLASP API works identically regardless of transport. The transport is a deployment decision, not an application decision.
-
-## Why Not Just Use...
-
-| Protocol | Limitation CLASP Addresses |
-|---|---|
-| OSC | No state management, no standard namespaces, UDP only (no reliability), no security model, no persistence, no conflict resolution |
-| MQTT | No semantic signal types, no timing primitives, no conflict resolution, no protocol bridging, separate broker ecosystem |
-| Custom WebSocket | Every team invents their own message format, no interop between projects, no bridges to hardware protocols, no discovery |
-| MIDI 2.0 | Hardware-focused transport, not designed for network distribution, limited data types, no pub/sub, no state management |
-| gRPC / REST | Request-response only, no pub/sub, no real-time streaming, no device bridging, no state synchronization |
-
-CLASP is not a replacement for these protocols. OSC devices still speak OSC, MQTT sensors still speak MQTT. CLASP bridges them into a unified system where they can share state, coordinate timing, and operate under a single security model.
-
-## Who Benefits
-
-- **Live performance** (VJ, lighting, audio) -- Bridge OSC, MIDI, and DMX through one system. Shared state means the lighting console and the VJ software always agree on the current scene.
-- **Installation art** -- Federated multi-site deployments, offline operation with journal persistence, embedded sensor nodes on ESP32 or RP2040 with the 3KB client.
-- **Home automation** -- IoT bridge (MQTT), rules engine for automation logic, mobile web apps via WebSocket. No cloud dependency required.
-- **Collaborative tools** -- Real-time state sync with conflict resolution, per-user auth and data isolation, late-joiner snapshots.
-- **Embedded systems** -- The `clasp-embedded` crate compiles to approximately 3KB with `no_std` support. Runs on bare-metal microcontrollers with Serial or UDP transport.
-
-## Next Steps
-
-- [Architecture](./architecture.md) -- How the crates fit together and how messages flow through the system.
-- [Security Model](./security-model.md) -- Token types, scope enforcement, and threat model.
-- [First Connection](../getting-started/first-connection.md) -- Connect a client to a router in five minutes.
+- [Getting Started](../getting-started/README.md)
+- [Architecture](architecture.md)
+- [Security Model](security-model.md)

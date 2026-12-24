@@ -13,14 +13,14 @@ use bytes::Bytes;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
 use crate::error::{Result, TransportError};
 use crate::traits::{TransportEvent, TransportReceiver, TransportSender};
 
 #[cfg(feature = "ble")]
 use btleplug::api::{
-    Central, CentralEvent, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType,
+    Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType,
 };
 #[cfg(feature = "ble")]
 use btleplug::platform::{Adapter, Manager, Peripheral};
@@ -139,10 +139,7 @@ impl BleTransport {
                 }
 
                 // Check if device advertises CLASP service
-                let has_clasp_service = props
-                    .services
-                    .iter()
-                    .any(|uuid| *uuid == CLASP_SERVICE_UUID);
+                let has_clasp_service = props.services.contains(&CLASP_SERVICE_UUID);
 
                 devices.push(BleDevice {
                     name,

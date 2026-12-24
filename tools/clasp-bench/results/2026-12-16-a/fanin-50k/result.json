@@ -1,0 +1,86 @@
+{
+  "scenario": {
+    "name": "fanin-25k",
+    "kind": "fanin",
+    "url": "ws://10.124.0.5:7330",
+    "token": null,
+    "tls_accept_invalid_certs": true,
+    "connections": 1000,
+    "room_size": 50,
+    "rate": 50.0,
+    "signal": "param",
+    "payload_bytes": 0,
+    "duration_secs": 60.0,
+    "warmup_secs": 10.0,
+    "drain_secs": 2.0,
+    "connect_rate": 500.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-16-a/fanin-50k/intervals.jsonl"
+  },
+  "started_unix": 1797463996,
+  "elapsed_secs": 74.038214894,
+  "connects": {
+    "attempted": 1001,
+    "ok": 1001,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 1001,
+      "mean": 4290.3,
+      "p50": 3523,
+      "p90": 7435,
+      "p99": 12791,
+      "p999": 15319,
+      "max": 15735
+    }
+  },
+  "traffic": {
+    "publishers": 1000,
+    "reading_subscribers": 1,
+    "slow_subscribers": 0,
+    "sent": 3000000,
+    "expected": 3000000,
+    "delivered": 76087,
+    "delivery_ratio": 0.025362333333333334,
+    "sent_per_sec": 50000.0,
+    "delivered_per_sec": 1268.1166666666666,
+    "latency_us": {
+      "count": 76087,
+      "mean": 21808.1,
+      "p50": 11943,
+      "p90": 20271,
+      "p99": 438527,
+      "p999": 951807,
+      "max": 1105919
+    },
+    "send_lag_us": {
+      "count": 3000000,
+      "mean": 1202.4,
+      "p50": 1178,
+      "p90": 1839,
+      "p99": 2417,
+      "p999": 2881,
+      "max": 3681
+    },
+    "gaps": 3403560,
+    "reordered": 0,
+    "dropped_publishers": 0,
+    "dropped_subscribers": 0
+  },
+  "client": {
+    "user_cpu_secs": 83.712058,
+    "sys_cpu_secs": 54.672579999999996,
+    "cpu_per_sec": 1.8690974410731582,
+    "max_rss_kb": 159804
+  }
+}

@@ -15,6 +15,7 @@ const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{
   close: []
   'add-router': []
+  'add-remote': []
   'add-connection': []
   'edit-router': [router: any]
   'edit-connection': [connection: any]
@@ -43,6 +44,7 @@ const { routeCount } = useRoutes()
       </div>
       <div class="sidebar-buttons">
         <button class="btn btn-primary btn-sm" @click="$emit('add-router')">+ ROUTER</button>
+        <button class="btn btn-secondary btn-sm" @click="$emit('add-remote')" title="Use a router on another machine">+ REMOTE</button>
       </div>
     </div>
 

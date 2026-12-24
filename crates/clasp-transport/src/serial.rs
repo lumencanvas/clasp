@@ -63,12 +63,9 @@ impl Default for SerialConfig {
     }
 }
 
-/// Serial transport for CLASP
+/// Serial transport for CLASP: connects through its associated functions.
 #[cfg(feature = "serial")]
-pub struct SerialTransport {
-    config: SerialConfig,
-    port_name: String,
-}
+pub struct SerialTransport;
 
 #[cfg(feature = "serial")]
 impl SerialTransport {
@@ -91,7 +88,7 @@ impl SerialTransport {
         port_name: &str,
         config: SerialConfig,
     ) -> Result<(SerialSender, SerialReceiver)> {
-        use tokio_serial::{SerialPortBuilderExt, SerialStream};
+        use tokio_serial::SerialPortBuilderExt;
 
         let port = tokio_serial::new(port_name, config.baud_rate)
             .open_native_async()

@@ -9,7 +9,7 @@ const router = useRouter()
 const route = useRoute()
 const { authError, authLoading, authUserId, register, login } = useAuth()
 const { connect, disconnect } = useClasp()
-const { userId, setUserId, setDisplayName } = useIdentity()
+const { userId, setUserId, setDisplayName, getGuestSecret, setGuestSecret } = useIdentity()
 
 // Clear any stale guest token so we get a fresh auth
 disconnect()
@@ -32,13 +32,16 @@ async function handleSubmit() {
       authError.value = 'Password must be at least 6 characters'
       return
     }
-    let ok = await register(username.value.trim(), password.value, userId.value)
-    if (!ok && authError.value && authError.value.includes('identity')) {
-      // Stale UUID from a previous registration — generate a fresh one and retry
-      setUserId(crypto.randomUUID())
-      ok = await register(username.value.trim(), password.value, userId.value)
+    // A guest keeps its id when it signs up, if it holds the id's secret
+    const secret = getGuestSecret()
+    let ok = await register(username.value.trim(), password.value, userId.value, secret)
+    if (!ok && secret && authError.value && authError.value.includes('identity')) {
+      // The guest id is not ours any more: sign up with a new one
+      setGuestSecret(null)
+      ok = await register(username.value.trim(), password.value, null, null)
     }
     if (ok) {
+      setGuestSecret(null)
       if (authUserId.value) setUserId(authUserId.value)
       setDisplayName(username.value.trim())
       await connect(username.value.trim())

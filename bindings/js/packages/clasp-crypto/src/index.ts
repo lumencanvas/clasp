@@ -29,12 +29,25 @@ export type {
   TofuRecord,
 } from './types'
 
+// Wire format v2 (shared with the Rust crate)
+export {
+  WIRE_VERSION,
+  announceInput,
+  keyexInput,
+  envelopeAad,
+  keyexAad,
+  encryptAad,
+  decryptAad,
+  passwordProof,
+} from './wire'
+export type { PublicKeyAnnouncement, KeyExchangeMessage } from './signed'
+
 // Storage
 export { MemoryKeyStore, IndexedDBKeyStore } from './storage'
 
 // Protocol (Layer 2)
 export { E2ESession } from './protocol'
-export type { ClaspLike } from './protocol'
+export type { ClaspLike, SubscribeLimits } from './protocol'
 
 // Client wrapper
 export { CryptoClient } from './client'

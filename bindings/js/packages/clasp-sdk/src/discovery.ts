@@ -6,33 +6,48 @@ const DEFAULT_DISCOVERY_TIMEOUT = 3000
 /** Default poll interval in milliseconds. */
 const DEFAULT_POLL_INTERVAL = 5000
 
-/**
- * Discover CLASP routers on the local network.
- * Uses the rendezvous/discovery endpoint if available.
- *
- * @param options.timeout - Discovery timeout in milliseconds (default: 3000)
- * @param options.rendezvousUrl - Optional rendezvous server URL
- */
-export async function discover(options: {
+/** Options for discovery through a rendezvous server. */
+export interface RendezvousOptions {
+  /** Discovery timeout in milliseconds (default: 3000). */
   timeout?: number
+  /** Rendezvous server base URL, such as `http://relay.example.com:7340`. */
   rendezvousUrl?: string
-} = {}): Promise<DiscoveredRouter[]> {
-  const { timeout = DEFAULT_DISCOVERY_TIMEOUT, rendezvousUrl } = options
+  /** Only devices registered with this tag. */
+  tag?: string
+  /** Bearer token, needed when the rendezvous server is on a relay with auth. */
+  token?: string
+}
+
+/**
+ * Discover CLASP routers.
+ *
+ * With `rendezvousUrl`, asks that rendezvous server for its registered
+ * devices. Without it, probes routers on this machine (see `discoverLocal`).
+ */
+export async function discover(options: RendezvousOptions = {}): Promise<DiscoveredRouter[]> {
+  const { timeout = DEFAULT_DISCOVERY_TIMEOUT, rendezvousUrl, tag, token } = options
 
   if (rendezvousUrl) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeout)
     try {
-      const res = await fetch(`${rendezvousUrl}/discover`, {
+      const base = rendezvousUrl.replace(/\/+$/, '')
+      const query = tag ? `?tag=${encodeURIComponent(tag)}` : ''
+      const headers: Record<string, string> = {}
+      if (token) headers.Authorization = `Bearer ${token}`
+      const res = await fetch(`${base}/api/v1/discover${query}`, {
+        headers,
         signal: controller.signal,
       })
       if (!res.ok) return []
       const data = await res.json()
       const devices = Array.isArray(data) ? data : data.devices || []
-      return devices.map((d: Record<string, unknown>) => ({
-        name: (d.name as string) || 'Unknown',
-        url: (d.url as string) || (d.endpoints as string[])?.[0] || '',
-      }))
+      return devices
+        .map((d: Record<string, unknown>) => ({
+          name: (d.name as string) || 'Unknown',
+          url: deviceUrl(d),
+        }))
+        .filter((r: DiscoveredRouter) => r.url !== '')
     } catch {
       return []
     } finally {
@@ -41,6 +56,21 @@ export async function discover(options: {
   }
 
   return discoverLocal({ timeout })
+}
+
+/**
+ * The WebSocket URL of a registered device: its `wss` endpoint, else its
+ * `ws` endpoint, else a plain `url` field.
+ */
+function deviceUrl(d: Record<string, unknown>): string {
+  const endpoints = d.endpoints
+  if (endpoints && typeof endpoints === 'object' && !Array.isArray(endpoints)) {
+    const map = endpoints as Record<string, unknown>
+    for (const key of ['wss', 'ws']) {
+      if (typeof map[key] === 'string') return map[key] as string
+    }
+  }
+  return typeof d.url === 'string' ? d.url : ''
 }
 
 /**
@@ -101,16 +131,16 @@ export async function discoverLocal(options: {
  */
 export function watch(
   callback: (event: DiscoveryEvent) => void,
-  options: { rendezvousUrl: string; interval?: number; timeout?: number } = { rendezvousUrl: '' }
+  options: RendezvousOptions & { rendezvousUrl: string; interval?: number } = { rendezvousUrl: '' }
 ): () => void {
-  const { rendezvousUrl, interval = DEFAULT_POLL_INTERVAL, timeout } = options
+  const { rendezvousUrl, interval = DEFAULT_POLL_INTERVAL, timeout, tag, token } = options
   const known = new Map<string, DiscoveredRouter>()
   let stopped = false
 
   const poll = async () => {
     if (stopped) return
     try {
-      const routers = await discover({ rendezvousUrl, timeout })
+      const routers = await discover({ rendezvousUrl, timeout, tag, token })
       const currentUrls = new Set<string>()
 
       for (const router of routers) {

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-RELAY_VERSION="${RELAY_VERSION:-latest}"
+RELAY_VERSION="${RELAY_VERSION:-5.0.0}"
 
 echo "==> Setting up CLASP Relay (${RELAY_VERSION})"
 
@@ -10,7 +10,7 @@ mkdir -p /opt/clasp /var/lib/clasp
 
 # Pull the relay image so first boot is fast
 docker pull "ghcr.io/lumencanvas/clasp-relay:${RELAY_VERSION}"
-docker pull caddy:2-alpine
+docker pull caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 
 # Install marketplace files
 cp /tmp/clasp-files/clasp-setup /usr/local/bin/clasp-setup

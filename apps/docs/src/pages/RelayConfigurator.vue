@@ -10,6 +10,11 @@ import WriteRuleBuilder from '../components/configurator/WriteRuleBuilder.vue'
 import VisibilityBuilder from '../components/configurator/VisibilityBuilder.vue'
 import TransformBuilder from '../components/configurator/TransformBuilder.vue'
 import RuleBuilder from '../components/configurator/RuleBuilder.vue'
+import { rulesFile } from '../components/configurator/rulesFile.js'
+import { PRODUCTION_DEFAULTS, relayCli, relayProblems, relayUrl } from '../components/configurator/relayCli.js'
+import { bridgeCommands } from '../components/configurator/bridgeCommands.js'
+import ProductionSection from '../components/configurator/ProductionSection.vue'
+import ClusterSection from '../components/configurator/ClusterSection.vue'
 
 // ---------- Defaults ----------
 const DEFAULTS = {
@@ -27,29 +32,29 @@ const DEFAULTS = {
   rulesEnabled: false, rulesPath: 'rules.json',
   federationEnabled: false, federationHub: '', federationId: '',
   federationNamespaces: [], federationToken: '',
-  healthEnabled: false, healthPort: 8080,
-  metricsEnabled: false, metricsPort: 9090,
-  drainTimeout: 30, rendezvousPort: 7340, rendezvousTtl: 300,
+  healthEnabled: false, healthPort: 8080, healthHost: '127.0.0.1',
+  metricsEnabled: false, metricsPort: 9090, metricsHost: '127.0.0.1',
+  drainTimeout: 30, rendezvousPort: 0, rendezvousTtl: 300,
   trustAnchors: [], capMaxDepth: 5,
   registryEnabled: false, registryDbPath: '',
 
   // Standalone Bridges
-  artnetEnabled: false, artnetNamespace: '/artnet', artnetInterface: '0.0.0.0',
-  artnetUniverses: '0-15', artnetNormalize: false, artnetMode: 'channel',
+  artnetEnabled: false, artnetBind: '0.0.0.0:6454', artnetUniverse: '', artnetOutput: '',
 
-  dmxEnabled: false, dmxSerialPort: '', dmxNamespace: '/dmx', dmxBaud: 250000,
-  dmxDirection: 'both', dmxChannels: '1-512', dmxRefresh: 40,
+  dmxEnabled: false, dmxSerialPort: '', dmxInterface: 'enttec-pro', dmxUniverse: 0, dmxRefresh: 40,
 
-  sacnEnabled: false, sacnNamespace: '/sacn', sacnInterface: '0.0.0.0',
-  sacnUniverses: '1-10', sacnPriority: 100, sacnMode: 'channel', sacnSourceName: 'clasp-sacn',
+  sacnEnabled: false, sacnMode: 'receiver', sacnUniverses: '1', sacnPriority: 100,
+  sacnSourceName: 'CLASP sACN Bridge',
 
-  midiEnabled: false, midiDevice: '', midiNamespace: '/midi',
+  midiEnabled: false, midiInput: '', midiOutput: '',
 
-  httpBridgeEnabled: false, httpBridgePort: 8080, httpBridgeBind: '0.0.0.0',
-  httpBridgeCors: '*', httpBridgeToken: '',
+  httpBridgeEnabled: false, httpBridgePort: 3000, httpBridgeBind: '127.0.0.1',
+  httpBridgeOrigins: '',
 
-  wsBridgeEnabled: false, wsBridgePort: 9000, wsBridgeBind: '0.0.0.0',
-  wsBridgeToken: ''
+  wsBridgeEnabled: false, wsBridgePort: 8080, wsBridgeBind: '127.0.0.1',
+
+  // 5.0: limits, security, cluster
+  ...PRODUCTION_DEFAULTS
 }
 
 // ---------- State ----------
@@ -127,96 +132,8 @@ function applyPreset(presetConfig) {
 }
 
 // ---------- Output: CLI Command ----------
-const cliOutput = computed(() => {
-  const lines = ['clasp-relay']
-  const f = (flag, val, def) => {
-    if (val !== def && val !== '' && val !== false) lines.push(`  ${flag} ${val}`)
-  }
-  const b = (flag, val) => { if (val) lines.push(`  ${flag}`) }
-
-  f('--ws-port', config.wsPort, 7330)
-  f('--host', config.host, '0.0.0.0')
-  f('--name', `"${config.name}"`, `"CLASP Relay"`)
-  b('--no-websocket', config.noWebsocket)
-  f('--max-sessions', config.maxSessions, 1000)
-  f('--session-timeout', config.sessionTimeout, 300)
-
-  if (config.authEnabled) {
-    lines.push('  --auth')
-    f('--auth-port', config.authPort, 7350)
-    f('--auth-db', config.authDb, 'relay-auth.db')
-    if (config.adminTokenPath) f('--admin-token-path', config.adminTokenPath, '')
-    f('--token-ttl', config.tokenTtl, 86400)
-    if (config.corsOrigin) f('--cors-origin', config.corsOrigin, '')
-  }
-
-  if (config.quicEnabled) {
-    lines.push('  --quic')
-    f('--quic-port', config.quicPort, 7331)
-    if (config.certPath) f('--cert', config.certPath, '')
-    if (config.keyPath) f('--key', config.keyPath, '')
-  }
-
-  if (config.mqttEnabled) {
-    lines.push('  --mqtt')
-    f('--mqtt-port', config.mqttPort, 1883)
-    f('--mqtt-namespace', config.mqttNamespace, '/mqtt')
-  }
-
-  if (config.oscEnabled) {
-    lines.push('  --osc')
-    f('--osc-port', config.oscPort, 9000)
-    f('--osc-namespace', config.oscNamespace, '/osc')
-  }
-
-  f('--param-ttl', config.paramTtl, 3600)
-  f('--signal-ttl', config.signalTtl, 3600)
-  b('--no-ttl', config.noTtl)
-
-  if (config.persistEnabled) {
-    lines.push('  --persist')
-    if (config.persistPath) f('--persist-path', config.persistPath, '')
-    f('--persist-interval', config.persistInterval, 30)
-  }
-
-  if (config.journalEnabled) {
-    lines.push('  --journal')
-    if (config.journalPath) f('--journal-path', config.journalPath, '')
-    b('--journal-memory', config.journalMemory)
-  }
-
-  if (config.appConfigEnabled) {
-    lines.push('  --app-config app-config.json')
-  }
-
-  if (config.rulesEnabled) {
-    f('--rules', config.rulesPath, '')
-  }
-
-  if (config.federationEnabled) {
-    lines.push('  --federation')
-    if (config.federationHub) f('--federation-hub', config.federationHub, '')
-    if (config.federationId) f('--federation-id', config.federationId, '')
-    if (config.federationToken) f('--federation-token', config.federationToken, '')
-  }
-
-  if (config.healthEnabled) {
-    lines.push('  --health')
-    f('--health-port', config.healthPort, 8080)
-  }
-
-  if (config.metricsEnabled) {
-    lines.push('  --metrics')
-    f('--metrics-port', config.metricsPort, 9090)
-  }
-
-  f('--drain-timeout', config.drainTimeout, 30)
-  f('--rendezvous-port', config.rendezvousPort, 7340)
-  f('--rendezvous-ttl', config.rendezvousTtl, 300)
-
-  if (lines.length === 1) return lines[0]
-  return lines.join(' \\\n')
-})
+const cliOutput = computed(() => relayCli(config))
+const problems = computed(() => relayProblems(config))
 
 // ---------- Output: app-config.json ----------
 const appConfigOutput = computed(() => {
@@ -314,34 +231,14 @@ function formatCheck(c) {
 const rulesOutput = computed(() => {
   if (!config.rulesEnabled || !config.rules.length) return '(Enable Rules Engine and add rules to generate)'
 
-  const rules = config.rules
-    .filter(r => r.name && r.trigger?.type)
-    .map(r => {
-      const rule = { id: r.id, name: r.name, trigger: { ...r.trigger } }
-      if (r.conditions?.length) rule.conditions = r.conditions.filter(c => c.address)
-      if (r.actions?.length) {
-        rule.actions = r.actions.map(a => {
-          const out = { type: a.type }
-          if (a.address) out.address = a.address
-          if (a.type === 'set_from_trigger') {
-            if (a.transform) out.transform = a.transform
-          } else if (a.value !== undefined && a.value !== '') {
-            out.value = a.value
-          }
-          if (a.type === 'delay' && a.delayMs) out.delay_ms = a.delayMs
-          return out
-        })
-      }
-      if (r.cooldown) rule.cooldown_ms = r.cooldown
-      return rule
-    })
-
-  return JSON.stringify({ rules }, null, 2)
+  const file = rulesFile(config.rules)
+  if (!file.rules.length) return '(Give a rule a trigger and an action to generate)'
+  return JSON.stringify(file, null, 2)
 })
 
 // ---------- Output: Client Examples ----------
 const clientOutput = computed(() => {
-  const wsUrl = `ws://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.wsPort}`
+  const wsUrl = relayUrl(config)
   const authUrl = config.authEnabled ? `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.authPort}` : ''
 
   let js = `import { ClaspBuilder } from '@clasp-to/core'\n\n`
@@ -352,18 +249,18 @@ const clientOutput = computed(() => {
     js += `  // .withAuth(token)\n`
   }
   js += `  .connect()\n\n`
-  js += `// Set a value\nclient.set('/my/path', { value: 42 })\n\n`
+  js += `// Set a value\nclient.set('/my/path', 42)\n\n`
   js += `// Subscribe to changes\nclient.on('/my/**', (value, address) => {\n  console.log(address, value)\n})`
 
-  let rust = `use clasp_client::ClaspClient;\n\n`
-  rust += `let client = ClaspClient::builder("${wsUrl}")\n`
+  let rust = `use clasp_client::Clasp;\n\n`
+  rust += `let client = Clasp::builder("${wsUrl}")\n`
   rust += `    .name("My App")\n`
   if (config.authEnabled) {
-    rust += `    // .auth(token)\n`
+    rust += `    // .token(token)\n`
   }
   rust += `    .connect()\n`
   rust += `    .await?;\n\n`
-  rust += `client.set("/my/path", json!({ "value": 42 })).await?;`
+  rust += `client.set("/my/path", 42).await?;`
 
   return { js, rust }
 })
@@ -375,83 +272,33 @@ const adminOutput = computed(() => {
   const base = `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.authPort}`
 
   return `# Register a new user
-curl -X POST ${base}/register \\
+curl -X POST ${base}/auth/register \\
   -H "Content-Type: application/json" \\
   -d '{"username": "alice", "password": "secret123"}'
 
 # Login
-curl -X POST ${base}/login \\
+curl -X POST ${base}/auth/login \\
   -H "Content-Type: application/json" \\
   -d '{"username": "alice", "password": "secret123"}'
 
 # Guest token
-curl -X POST ${base}/guest \\
+curl -X POST ${base}/auth/guest \\
   -H "Content-Type: application/json" \\
-  -d '{"name": "Visitor"}'`
+  -d '{"name": "Visitor"}'${config.adminPort ? `
+
+# Admin API (on the relay host only: it listens on 127.0.0.1).
+# Revoke every token of a user, then read the journal (needs --journal)
+curl -X POST http://127.0.0.1:${config.adminPort}/auth/revoke \\
+  -H "Authorization: Bearer $ADMIN_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{"subject": "u-1733400000000-a1b2c3d4"}'
+
+curl "http://127.0.0.1:${config.adminPort}/api/journal/query?pattern=/chat/**&limit=100" \\
+  -H "Authorization: Bearer $ADMIN_TOKEN"` : ''}`
 })
 
 // ---------- Output: Standalone Bridges ----------
-const bridgesOutput = computed(() => {
-  const target = `ws://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.wsPort}`
-  const cmds = []
-
-  if (config.artnetEnabled) {
-    const parts = [`clasp bridge artnet --target ${target}`]
-    if (config.artnetNamespace !== '/artnet') parts.push(`--namespace ${config.artnetNamespace}`)
-    if (config.artnetInterface !== '0.0.0.0') parts.push(`--interface ${config.artnetInterface}`)
-    if (config.artnetUniverses !== '0-15') parts.push(`--universes ${config.artnetUniverses}`)
-    if (config.artnetNormalize) parts.push('--normalize')
-    if (config.artnetMode !== 'channel') parts.push(`--mode ${config.artnetMode}`)
-    cmds.push('# Art-Net bridge (DMX over Ethernet)\n' + parts.join(' \\\n  '))
-  }
-
-  if (config.dmxEnabled) {
-    const port = config.dmxSerialPort || '/dev/ttyUSB0'
-    const parts = [`clasp bridge dmx --port ${port} --target ${target}`]
-    if (config.dmxNamespace !== '/dmx') parts.push(`--namespace ${config.dmxNamespace}`)
-    if (config.dmxBaud !== 250000) parts.push(`--baud ${config.dmxBaud}`)
-    if (config.dmxDirection !== 'both') parts.push(`--direction ${config.dmxDirection}`)
-    if (config.dmxChannels !== '1-512') parts.push(`--channels ${config.dmxChannels}`)
-    if (config.dmxRefresh !== 40) parts.push(`--refresh ${config.dmxRefresh}`)
-    cmds.push('# DMX bridge (USB serial)\n' + parts.join(' \\\n  '))
-  }
-
-  if (config.sacnEnabled) {
-    const parts = [`clasp bridge sacn --target ${target}`]
-    if (config.sacnNamespace !== '/sacn') parts.push(`--namespace ${config.sacnNamespace}`)
-    if (config.sacnInterface !== '0.0.0.0') parts.push(`--interface ${config.sacnInterface}`)
-    if (config.sacnUniverses !== '1-10') parts.push(`--universes ${config.sacnUniverses}`)
-    if (config.sacnPriority !== 100) parts.push(`--priority ${config.sacnPriority}`)
-    if (config.sacnMode !== 'channel') parts.push(`--mode ${config.sacnMode}`)
-    if (config.sacnSourceName !== 'clasp-sacn') parts.push(`--source-name "${config.sacnSourceName}"`)
-    cmds.push('# sACN bridge (E1.31 multicast)\n' + parts.join(' \\\n  '))
-  }
-
-  if (config.midiEnabled) {
-    const parts = [`clasp bridge midi --target ${target}`]
-    if (config.midiDevice) parts.push(`--device "${config.midiDevice}"`)
-    if (config.midiNamespace !== '/midi') parts.push(`--namespace ${config.midiNamespace}`)
-    cmds.push('# MIDI bridge\n' + parts.join(' \\\n  '))
-  }
-
-  if (config.httpBridgeEnabled) {
-    const parts = [`clasp bridge http --port ${config.httpBridgePort} --target ${target}`]
-    if (config.httpBridgeBind !== '0.0.0.0') parts.push(`--bind ${config.httpBridgeBind}`)
-    if (config.httpBridgeCors !== '*') parts.push(`--cors "${config.httpBridgeCors}"`)
-    if (config.httpBridgeToken) parts.push(`--token "${config.httpBridgeToken}"`)
-    cmds.push('# HTTP REST bridge\n' + parts.join(' \\\n  '))
-  }
-
-  if (config.wsBridgeEnabled) {
-    const parts = [`clasp bridge websocket --port ${config.wsBridgePort} --target ${target}`]
-    if (config.wsBridgeBind !== '0.0.0.0') parts.push(`--bind ${config.wsBridgeBind}`)
-    if (config.wsBridgeToken) parts.push(`--token "${config.wsBridgeToken}"`)
-    cmds.push('# WebSocket JSON bridge\n' + parts.join(' \\\n  '))
-  }
-
-  if (!cmds.length) return '(Enable standalone bridges to generate commands)'
-  return cmds.join('\n\n')
-})
+const bridgesOutput = computed(() => bridgeCommands(config))
 
 // ---------- Port Conflict Detection ----------
 const portConflicts = computed(() => {
@@ -464,6 +311,7 @@ const portConflicts = computed(() => {
   }
   add(config.wsPort, 'WebSocket')
   if (config.authEnabled) add(config.authPort, 'Auth')
+  if (config.authEnabled) add(config.adminPort, 'Admin API')
   if (config.quicEnabled) add(config.quicPort, 'QUIC')
   if (config.mqttEnabled) add(config.mqttPort, 'MQTT (embedded)')
   if (config.oscEnabled) add(config.oscPort, 'OSC (embedded)')
@@ -484,7 +332,7 @@ const portConflicts = computed(() => {
     <div class="rc-form">
       <div class="rc-header">
         <h1>RELAY CONFIGURATOR</h1>
-        <p class="rc-subtitle">Build your clasp-relay CLI command, app-config, and rules visually.</p>
+        <p class="rc-subtitle">Build your clasp-relay command, app config and rules. The Docker image has every feature; from source, build with <code>--features full</code>.</p>
         <div class="rc-toolbar">
           <PresetSelector @apply="applyPreset" />
           <button class="rc-link-btn" @click="copyLink">
@@ -495,6 +343,9 @@ const portConflicts = computed(() => {
 
       <div v-if="portConflicts.length" class="rc-warnings">
         <div v-for="w in portConflicts" :key="w" class="rc-warning">Port conflict: {{ w }}</div>
+      </div>
+      <div v-if="problems.length" class="rc-warnings">
+        <div v-for="w in problems" :key="w" class="rc-warning">{{ w }}</div>
       </div>
 
       <!-- CORE -->
@@ -523,16 +374,21 @@ const portConflicts = computed(() => {
         </template>
       </ConfigSection>
 
+      <ProductionSection :config="config" />
+
       <!-- TRANSPORTS & EMBEDDED BRIDGES -->
-      <ConfigSection title="Transports & Embedded Bridges" :badge="[config.quicEnabled && 'QUIC', config.mqttEnabled && 'MQTT', config.oscEnabled && 'OSC'].filter(Boolean).join('+') || ''">
+      <ConfigSection title="Transports & Embedded Bridges" :badge="[config.wsTls && 'WSS', config.quicEnabled && 'QUIC', config.mqttEnabled && 'MQTT', config.oscEnabled && 'OSC'].filter(Boolean).join('+') || ''">
         <div class="rc-subsection">
-          <FieldRow label="QUIC / TLS">
+          <FieldRow label="WSS (native TLS)" hint="wss:// on the WS port, no proxy">
+            <ToggleSwitch v-model="config.wsTls" />
+          </FieldRow>
+          <FieldRow label="QUIC">
             <ToggleSwitch v-model="config.quicEnabled" />
           </FieldRow>
-          <template v-if="config.quicEnabled">
-            <FieldRow label="QUIC Port" type="number" v-model="config.quicPort" hint="default: 7331" />
-            <FieldRow label="Cert Path" v-model="config.certPath" placeholder="/path/to/cert.pem" />
-            <FieldRow label="Key Path" v-model="config.keyPath" placeholder="/path/to/key.pem" />
+          <FieldRow v-if="config.quicEnabled" label="QUIC Port" type="number" v-model="config.quicPort" hint="default: 7331" />
+          <template v-if="config.quicEnabled || config.wsTls">
+            <FieldRow label="Cert Path" v-model="config.certPath" placeholder="/path/to/fullchain.pem" hint="reloaded when renewed" />
+            <FieldRow label="Key Path" v-model="config.keyPath" placeholder="/path/to/privkey.pem" />
           </template>
         </div>
         <div class="rc-subsection">
@@ -557,25 +413,16 @@ const portConflicts = computed(() => {
 
       <!-- STANDALONE BRIDGES -->
       <ConfigSection title="Standalone Bridges" :badge="[config.artnetEnabled && 'ArtNet', config.dmxEnabled && 'DMX', config.sacnEnabled && 'sACN', config.midiEnabled && 'MIDI', config.httpBridgeEnabled && 'HTTP', config.wsBridgeEnabled && 'WS'].filter(Boolean).join('+') || ''">
-        <p class="rc-section-note">Separate processes that connect to the relay as clients. Each runs as <code>clasp bridge &lt;protocol&gt;</code>.</p>
+        <p class="rc-section-note">Separate processes that connect to the relay as clients. Each runs as <code>clasp bridge -b &lt;protocol&gt;</code>.</p>
 
         <div class="rc-subsection">
           <FieldRow label="Art-Net">
             <ToggleSwitch v-model="config.artnetEnabled" />
           </FieldRow>
           <template v-if="config.artnetEnabled">
-            <FieldRow label="Namespace" v-model="config.artnetNamespace" hint="default: /artnet" />
-            <FieldRow label="Interface" v-model="config.artnetInterface" hint="default: 0.0.0.0" />
-            <FieldRow label="Universes" v-model="config.artnetUniverses" hint="default: 0-15" />
-            <FieldRow label="Normalize" hint="map 0-255 to 0.0-1.0">
-              <ToggleSwitch v-model="config.artnetNormalize" />
-            </FieldRow>
-            <FieldRow label="Mode">
-              <select class="rc-select" v-model="config.artnetMode">
-                <option value="channel">channel</option>
-                <option value="universe">universe</option>
-              </select>
-            </FieldRow>
+            <FieldRow label="Listen" v-model="config.artnetBind" hint="default: 0.0.0.0:6454" />
+            <FieldRow label="Universe" v-model="config.artnetUniverse" placeholder="all" />
+            <FieldRow label="Send to" v-model="config.artnetOutput" placeholder="node:6454 (optional)" />
           </template>
         </div>
 
@@ -585,36 +432,35 @@ const portConflicts = computed(() => {
           </FieldRow>
           <template v-if="config.dmxEnabled">
             <FieldRow label="Serial Port" v-model="config.dmxSerialPort" placeholder="/dev/ttyUSB0" />
-            <FieldRow label="Namespace" v-model="config.dmxNamespace" hint="default: /dmx" />
-            <FieldRow label="Baud Rate" type="number" v-model="config.dmxBaud" hint="default: 250000" />
-            <FieldRow label="Direction">
-              <select class="rc-select" v-model="config.dmxDirection">
-                <option value="both">both</option>
-                <option value="input">input</option>
-                <option value="output">output</option>
+            <FieldRow label="Interface">
+              <select class="rc-select" v-model="config.dmxInterface">
+                <option value="enttec-pro">enttec-pro</option>
+                <option value="open-dmx">open-dmx</option>
+                <option value="virtual">virtual</option>
               </select>
             </FieldRow>
-            <FieldRow label="Channels" v-model="config.dmxChannels" hint="default: 1-512" />
-            <FieldRow label="Refresh (Hz)" type="number" v-model="config.dmxRefresh" hint="default: 40" />
+            <FieldRow label="Universe" type="number" v-model="config.dmxUniverse" hint="default: 0" />
+            <FieldRow label="Refresh (Hz)" type="number" v-model="config.dmxRefresh" hint="default: 40, max 44" :min="1" :max="44" />
           </template>
         </div>
 
         <div class="rc-subsection">
-          <FieldRow label="sACN (E1.31)">
+          <FieldRow label="sACN">
             <ToggleSwitch v-model="config.sacnEnabled" />
           </FieldRow>
           <template v-if="config.sacnEnabled">
-            <FieldRow label="Namespace" v-model="config.sacnNamespace" hint="default: /sacn" />
-            <FieldRow label="Interface" v-model="config.sacnInterface" hint="default: 0.0.0.0" />
-            <FieldRow label="Universes" v-model="config.sacnUniverses" hint="default: 1-10" />
-            <FieldRow label="Priority" type="number" v-model="config.sacnPriority" hint="default: 100" :min="0" :max="200" />
             <FieldRow label="Mode">
               <select class="rc-select" v-model="config.sacnMode">
-                <option value="channel">channel</option>
-                <option value="universe">universe</option>
+                <option value="receiver">receiver</option>
+                <option value="sender">sender</option>
+                <option value="bidirectional">bidirectional</option>
               </select>
             </FieldRow>
-            <FieldRow label="Source Name" v-model="config.sacnSourceName" hint="default: clasp-sacn" />
+            <FieldRow label="Universes" v-model="config.sacnUniverses" hint="comma separated, default: 1" />
+            <template v-if="config.sacnMode !== 'receiver'">
+              <FieldRow label="Priority" type="number" v-model="config.sacnPriority" hint="default: 100" :min="0" :max="200" />
+              <FieldRow label="Source Name" v-model="config.sacnSourceName" hint="default: CLASP sACN Bridge" />
+            </template>
           </template>
         </div>
 
@@ -623,8 +469,8 @@ const portConflicts = computed(() => {
             <ToggleSwitch v-model="config.midiEnabled" />
           </FieldRow>
           <template v-if="config.midiEnabled">
-            <FieldRow label="Device" v-model="config.midiDevice" placeholder="Launchpad Pro (optional)" />
-            <FieldRow label="Namespace" v-model="config.midiNamespace" hint="default: /midi" />
+            <FieldRow label="Input" v-model="config.midiInput" placeholder="first input (optional)" />
+            <FieldRow label="Output" v-model="config.midiOutput" placeholder="first output (optional)" />
           </template>
         </div>
 
@@ -633,10 +479,9 @@ const portConflicts = computed(() => {
             <ToggleSwitch v-model="config.httpBridgeEnabled" />
           </FieldRow>
           <template v-if="config.httpBridgeEnabled">
-            <FieldRow label="Port" type="number" v-model="config.httpBridgePort" hint="default: 8080" />
-            <FieldRow label="Bind" v-model="config.httpBridgeBind" hint="default: 0.0.0.0" />
-            <FieldRow label="CORS" v-model="config.httpBridgeCors" hint="default: *" />
-            <FieldRow label="Auth Token" v-model="config.httpBridgeToken" placeholder="optional Bearer token" />
+            <FieldRow label="Port" type="number" v-model="config.httpBridgePort" hint="default: 3000" />
+            <FieldRow label="Bind" v-model="config.httpBridgeBind" hint="127.0.0.1: this machine only" />
+            <FieldRow label="Web origins" v-model="config.httpBridgeOrigins" placeholder="https://app.example.com" hint="pages allowed to call it" />
           </template>
         </div>
 
@@ -645,9 +490,8 @@ const portConflicts = computed(() => {
             <ToggleSwitch v-model="config.wsBridgeEnabled" />
           </FieldRow>
           <template v-if="config.wsBridgeEnabled">
-            <FieldRow label="Port" type="number" v-model="config.wsBridgePort" hint="default: 9000" />
-            <FieldRow label="Bind" v-model="config.wsBridgeBind" hint="default: 0.0.0.0" />
-            <FieldRow label="Auth Token" v-model="config.wsBridgeToken" placeholder="optional token" />
+            <FieldRow label="Port" type="number" v-model="config.wsBridgePort" hint="default: 8080" />
+            <FieldRow label="Bind" v-model="config.wsBridgeBind" hint="127.0.0.1: this machine only" />
           </template>
         </div>
       </ConfigSection>
@@ -667,14 +511,14 @@ const portConflicts = computed(() => {
           <ToggleSwitch v-model="config.persistEnabled" />
         </FieldRow>
         <template v-if="config.persistEnabled">
-          <FieldRow label="Persist Path" v-model="config.persistPath" placeholder="./relay-data" />
+          <FieldRow label="Persist Path" v-model="config.persistPath" placeholder="relay-state.json" />
           <FieldRow label="Persist Interval" type="number" v-model="config.persistInterval" hint="seconds, default: 30" />
         </template>
         <FieldRow label="Enable Journal">
           <ToggleSwitch v-model="config.journalEnabled" />
         </FieldRow>
         <template v-if="config.journalEnabled">
-          <FieldRow label="Journal Path" v-model="config.journalPath" placeholder="./journal" />
+          <FieldRow label="Journal Path" v-model="config.journalPath" placeholder="relay-journal.db" />
           <FieldRow label="In-Memory Journal" hint="store journal in memory only">
             <ToggleSwitch v-model="config.journalMemory" />
           </FieldRow>
@@ -740,6 +584,8 @@ const portConflicts = computed(() => {
         </template>
       </ConfigSection>
 
+      <ClusterSection :config="config" />
+
       <!-- OPERATIONS -->
       <ConfigSection title="Operations">
         <FieldRow label="Health Check">
@@ -747,15 +593,17 @@ const portConflicts = computed(() => {
         </FieldRow>
         <template v-if="config.healthEnabled">
           <FieldRow label="Health Port" type="number" v-model="config.healthPort" hint="default: 8080" />
+          <FieldRow label="Health Host" v-model="config.healthHost" hint="default: 127.0.0.1; 0.0.0.0 for container probes" />
         </template>
         <FieldRow label="Metrics">
           <ToggleSwitch v-model="config.metricsEnabled" />
         </FieldRow>
         <template v-if="config.metricsEnabled">
           <FieldRow label="Metrics Port" type="number" v-model="config.metricsPort" hint="default: 9090" />
+          <FieldRow label="Metrics Host" v-model="config.metricsHost" hint="default: 127.0.0.1" />
         </template>
         <FieldRow label="Drain Timeout" type="number" v-model="config.drainTimeout" hint="seconds, default: 30" />
-        <FieldRow label="Rendezvous Port" type="number" v-model="config.rendezvousPort" hint="default: 7340" />
+        <FieldRow label="Rendezvous Port" type="number" v-model="config.rendezvousPort" hint="default: 0 (off)" />
         <FieldRow label="Rendezvous TTL" type="number" v-model="config.rendezvousTtl" hint="seconds, default: 300" />
       </ConfigSection>
     </div>

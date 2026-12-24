@@ -25,6 +25,7 @@ pub mod address;
 pub mod codec;
 pub mod error;
 pub mod frame;
+pub mod limits;
 #[cfg(feature = "std")]
 pub mod p2p;
 #[cfg(feature = "std")]
@@ -47,8 +48,8 @@ pub use p2p::{
 };
 #[cfg(feature = "std")]
 pub use security::{
-    Action, CpskValidator, Scope, SecurityMode, TokenInfo, TokenValidator, ValidationResult,
-    ValidatorChain,
+    Action, CpskValidator, Scope, SecurityMode, SignalTypes, TokenInfo, TokenValidator,
+    ValidationResult, ValidatorChain,
 };
 pub use state::ParamState;
 pub use time::Timestamp;
@@ -73,3 +74,8 @@ pub const WS_SUBPROTOCOL: &str = "clasp";
 
 /// mDNS service type
 pub const MDNS_SERVICE_TYPE: &str = "_clasp._tcp.local.";
+
+/// Compiles the samples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

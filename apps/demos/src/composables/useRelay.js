@@ -1,4 +1,5 @@
 import { ref, shallowRef, readonly } from 'vue'
+import { isRefusalError, lastErrorRefused } from './tokenRefusal.js'
 
 const RELAY_URL = import.meta.env.VITE_RELAY_URL || 'wss://demo-relay.clasp.to'
 const AUTH_URL = import.meta.env.VITE_AUTH_URL || 'https://demo-relay.clasp.to'
@@ -10,6 +11,8 @@ const userName = ref(localStorage.getItem('clasp_demo_name') || '')
 const authToken = ref(localStorage.getItem('clasp_demo_token') || '')
 const authMode = ref(localStorage.getItem('clasp_demo_auth') || '') // 'guest' | 'user'
 const error = ref(null)
+// Set when a registered user's token was refused: they have to sign in again.
+const sessionExpired = ref(false)
 
 let activeToken = null
 
@@ -27,6 +30,7 @@ async function authRequest(endpoint, body) {
 }
 
 function saveAuth(token, name, mode) {
+  sessionExpired.value = false
   authToken.value = token
   userName.value = name
   authMode.value = mode
@@ -63,6 +67,7 @@ function logout() {
   userName.value = ''
   authMode.value = ''
   activeToken = null
+  sessionExpired.value = false
   localStorage.removeItem('clasp_demo_token')
   localStorage.removeItem('clasp_demo_name')
   localStorage.removeItem('clasp_demo_auth')
@@ -77,6 +82,34 @@ function disconnect() {
   activeToken = null
 }
 
+// A guest reload after a refusal, so a relay that refuses even fresh guest
+// tokens does not reload the page in a loop.
+const GUEST_RELOAD_KEY = 'clasp_demo_refused_at'
+
+/**
+ * The relay refused this client's token (expired, revoked, or forgotten by
+ * a restart). Stop the client, which would otherwise retry the same token.
+ * A guest gets a fresh token by reloading the page; a registered user's
+ * token is dropped and they are asked to sign in again.
+ */
+function onTokenRefused() {
+  disconnect()
+  if (authMode.value === 'user') {
+    authToken.value = ''
+    localStorage.removeItem('clasp_demo_token')
+    sessionExpired.value = true
+    error.value = 'Your session expired. Sign in again.'
+    return
+  }
+  const last = Number(sessionStorage.getItem(GUEST_RELOAD_KEY) || 0)
+  if (Date.now() - last < 30000) {
+    error.value = 'The relay refused a new guest token.'
+    return
+  }
+  sessionStorage.setItem(GUEST_RELOAD_KEY, String(Date.now()))
+  window.location.reload()
+}
+
 /**
  * Ensure we have a valid auth token. Guest tokens are refreshed every time
  * to avoid the 10-second timeout when a stale token hits the relay.
@@ -85,6 +118,9 @@ function disconnect() {
 async function ensureAuth(fallbackName) {
   // Registered users keep their token -- only guests need a fresh one
   if (authMode.value === 'user' && authToken.value) return
+  // A user whose session expired signs in again; a demo page mounting
+  // meanwhile must not quietly turn them into a guest.
+  if (sessionExpired.value) throw new Error('Your session expired. Sign in again.')
 
   // Get a fresh guest token. Avoids stale CPSK tokens after relay restart.
   // If the name conflicts with a registered user (409), use a generic name.
@@ -116,13 +152,22 @@ async function connect() {
     connected.value = false
   }
 
-  const { ClaspBuilder } = await import('@clasp-to/core')
-  const builder = new ClaspBuilder(RELAY_URL)
-    .withName(userName.value || 'demo-user')
-    .withReconnect(true)
-  if (token) builder.withToken(token)
-
-  const c = await builder.connect()
+  // Built by hand rather than with ClaspBuilder.connect(), so a first
+  // connect that fails still leaves a handle: core 4.3 keeps reconnecting
+  // that client, and only its last ERROR says the token was refused (the
+  // rejection itself reads "Connection closed before WELCOME").
+  const { Clasp } = await import('@clasp-to/core')
+  const options = { name: userName.value || 'demo-user', reconnect: true }
+  if (token) options.token = token
+  const c = new Clasp(RELAY_URL, options)
+  try {
+    await c.connect()
+  } catch (e) {
+    const refused = isRefusalError(e) || lastErrorRefused(c)
+    try { c.close() } catch {}
+    if (refused) onTokenRefused()
+    throw e
+  }
 
   client.value = c
   connected.value = true
@@ -130,8 +175,16 @@ async function connect() {
   sessionId.value = c.session || null
   error.value = null
 
-  c.onDisconnect(() => { connected.value = false })
-  c.onError((e) => { error.value = e?.message || 'Connection error' })
+  c.onDisconnect(() => {
+    if (client.value !== c) return
+    connected.value = false
+    if (lastErrorRefused(c)) onTokenRefused()
+  })
+  c.onError((e) => {
+    if (client.value !== c) return
+    error.value = e?.message || 'Connection error'
+    if (isRefusalError(e)) onTokenRefused()
+  })
   c.onReconnect(() => { connected.value = true; error.value = null })
 
   return c
@@ -146,6 +199,7 @@ export function useRelay() {
     authToken: readonly(authToken),
     authMode: readonly(authMode),
     error: readonly(error),
+    sessionExpired: readonly(sessionExpired),
     RELAY_URL,
     AUTH_URL,
     connect,

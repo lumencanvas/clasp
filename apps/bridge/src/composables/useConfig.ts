@@ -1,10 +1,10 @@
 import { useElectron } from './useElectron'
 import { useRouters } from './useRouters'
 import { useConnections } from './useConnections'
-import { useBridges } from './useBridges'
 import { useRoutes } from './useRoutes'
+import { isUp } from '../lib/choose-router'
 import { useNotifications } from './useNotifications'
-import { exportConfig, importConfig, downloadConfig, loadConfigFromFile, mergeConfig } from '../lib/config-io.js'
+import { exportConfig, importConfig, downloadConfig, loadConfigFromFile } from '../lib/config-io.js'
 
 export function useConfig() {
   const { invoke } = useElectron()
@@ -13,12 +13,10 @@ export function useConfig() {
   async function exportToFile() {
     const { routers } = useRouters()
     const { connections } = useConnections()
-    const { bridges } = useBridges()
     const { routes } = useRoutes()
 
     const state = {
       servers: connections.value,
-      bridges: bridges.value,
       mappings: routes.value,
       routers: routers.value,
     }
@@ -86,7 +84,7 @@ export function useConfig() {
 
   async function applyImportedConfig(config: any) {
     const { connections, remove: removeConn, add: addConn } = useConnections()
-    const { bridges, remove: removeBridge, add: addBridge } = useBridges()
+    const { routers } = useRouters()
     const { routes: existingRoutes, remove: removeRoute, add: addRoute } = useRoutes()
 
     // Stop and remove existing connections
@@ -94,30 +92,25 @@ export function useConfig() {
       await removeConn(conn.id)
     }
 
-    // Remove existing bridges
-    for (const bridge of [...bridges.value]) {
-      await removeBridge(bridge.id)
-    }
-
     // Remove existing routes
     for (const route of [...existingRoutes.value]) {
       removeRoute(route.id)
     }
 
-    // Add imported connections (servers)
+    // A file does not say which router, so the user is told which one it is.
+    const router = routers.value.find(isUp) ?? routers.value[0]
     for (const server of config.servers) {
-      await addConn(server)
+      await addConn({ ...server, routerId: router?.id })
     }
-
-    // Add imported bridges
-    for (const bridge of config.bridges) {
-      await addBridge(bridge)
+    if (router && config.servers.length && routers.value.length > 1) {
+      notify(`The imported connections use router "${router.name}". Edit one to change it.`, 'info')
     }
 
     // Add imported mappings (routes)
     for (const mapping of config.mappings) {
       addRoute(mapping)
     }
+    for (const note of config.notes ?? []) notify(note, 'warning')
   }
 
   return {

@@ -1,6 +1,6 @@
 # @clasp-to/core
 
-JavaScript/TypeScript client for CLASP - Creative Low-Latency Application Streaming Protocol.
+JavaScript/TypeScript client for CLASP (Creative Low-Latency Application Streaming Protocol).
 
 [![npm](https://img.shields.io/npm/v/@clasp-to/core)](https://www.npmjs.com/package/@clasp-to/core)
 [![License](https://img.shields.io/npm/l/@clasp-to/core)](LICENSE)
@@ -11,12 +11,21 @@ JavaScript/TypeScript client for CLASP - Creative Low-Latency Application Stream
 npm install @clasp-to/core
 ```
 
+Works in browsers and in Node.js 22 or later. On an older Node.js, which has no `WebSocket`, install `ws` and set it before you connect:
+
+```javascript
+import { WebSocket } from 'ws';
+globalThis.WebSocket ??= WebSocket;
+```
+
+For encrypted rooms, accounts and config builders on top of this client, use [`@clasp-to/sdk`](https://www.npmjs.com/package/@clasp-to/sdk).
+
 ## Quick Start
 
 ```typescript
-import { Clasp, ClaspBuilder } from '@clasp-to/core';
+import { ClaspBuilder } from '@clasp-to/core';
 
-// Connect to a CLASP server
+// Connect to a CLASP relay
 const client = await new ClaspBuilder('ws://localhost:7330')
   .withName('My App')
   .connect();
@@ -27,19 +36,19 @@ client.on('/lumen/layer/*/opacity', (value, address) => {
 });
 
 // Set a parameter
-await client.set('/lumen/layer/0/opacity', 0.75);
+client.set('/lumen/layer/0/opacity', 0.75);
 
 // Get a parameter
 const opacity = await client.get('/lumen/layer/0/opacity');
 
 // Emit an event
-await client.emit('/cue/fire', { id: 'intro' });
+client.emit('/cue/fire', { id: 'intro' });
 
 // Stream high-rate data
 client.stream('/fader/1', 0.5);
 
 // Close when done
-await client.close();
+client.close();
 ```
 
 ## API
@@ -49,7 +58,6 @@ await client.close();
 ```typescript
 const client = await new ClaspBuilder(url)
   .withName('Client Name')        // Set client name
-  .withFeatures(['param', 'event']) // Specify features
   .withReconnect(true, 5000)      // Auto-reconnect with interval
   .connect();
 ```
@@ -58,15 +66,21 @@ const client = await new ClaspBuilder(url)
 
 #### Reading
 
-- `get(address)` - Get parameter value
-- `on(pattern, callback)` - Subscribe to address pattern
-- `cached(address)` - Get cached value (sync)
+- `get(address)`: Get parameter value, from the cache while a subscription keeps it current and from the relay otherwise
+- `getOptional(address)`: As `get`, but `undefined` when nothing is set there
+- `on(pattern, callback, { maxRate?, epsilon? })`: Subscribe to an address pattern; the callback gets `(value, address, meta)`. `meta` holds the revision of a param
+- `subscribeResumable(pattern, callback, { after? })`: Subscribe with a replay cursor on a relay started with `--replay-pattern`. Returns `{ id, cursor(), unsubscribe() }`; save `cursor()` and pass it as `after` to resume. See the [Event Replay docs](https://docs.clasp.to/core/replay)
+- `cached(address)`: Get cached value (sync)
 
 #### Writing
 
-- `set(address, value, { ttl? })` - Set parameter (stateful, optional TTL in microseconds)
-- `emit(address, payload?)` - Emit event (ephemeral)
-- `stream(address, value)` - Stream sample (high-rate)
+- `set(address, value, options?)`: Set parameter (stateful). Options: `ttl` in seconds (`0` never expires), `absolute`, `lock`, `unlock`, `revision`. See [State](https://docs.clasp.to/core/state)
+- `emit(address, payload?)`: Emit event (ephemeral)
+- `stream(address, value)`: Stream sample (high-rate)
+- `gesture(address, id, phase, payload?)`: Touch or pen input; the phase is `start`, `move`, `end` or `cancel`. `gesture(address, { id, phase, ...payload })` works too
+- `timeline(address, keyframes, { loop?, startTime?, duration? })` or `timeline(address, { keyframes, loop, startTime, duration })`: Keyframe automation; subscribers read it with `timelineFrom(value)`
+
+These do not wait for an answer. When the relay refuses one, the client logs the error and keeps it for `getLastError()`.
 
 #### Bundles
 
@@ -83,10 +97,13 @@ client.bundle([...], { at: client.time() + 100000 }); // 100ms later
 
 #### Utilities
 
-- `time()` - Get server-synced time (microseconds)
-- `connected` - Check connection status
-- `sessionId` - Get session ID
-- `close()` - Close connection
+- `time()`: Get server-synced time (microseconds)
+- `connected`: Check connection status
+- `session`: This connection's session id
+- `server`: The relay's `{ name, version, features }` from its WELCOME, or `null` before connecting
+- `getLastError()`, `clearError()`: The last error the relay sent
+- `onConnect`, `onDisconnect`, `onReconnect`, `onError`: Connection callbacks; `onReconnect` runs before each attempt, `onConnect` once one works
+- `close()`, or its alias `disconnect()`: Close connection
 
 ### Address Patterns
 
@@ -96,27 +113,29 @@ CLASP supports wildcards in subscriptions:
 |---------|---------|
 | `/lights/front` | Exact match |
 | `/lights/*` | Single segment wildcard |
-| `/lights/**` | Multi-segment wildcard |
+| `/lights/**` | Multi-segment wildcard (one or more segments, not `/lights` itself) |
 
 ## Browser Compatibility
 
-`@clasp-to/core` works in both Node.js and browser environments.
+`@clasp-to/core` works in Node.js and in browsers.
 
 ### Browser Support
 
 | Browser | Version | Notes |
 |---------|---------|-------|
-| Chrome | 68+ | Full support |
-| Firefox | 63+ | Full support |
-| Safari | 12+ | Full support |
-| Edge | 79+ | Full support (Chromium) |
-| IE | Not supported | Use Edge or polyfills |
+| Chrome | 80+ | Full support |
+| Firefox | 74+ | Full support |
+| Safari | 15+ | Full support |
+| Edge | 80+ | Full support (Chromium) |
+| IE | Not supported | Use Edge |
 
 ### Bundle Size
 
-- **Browser (IIFE)**: ~40KB minified, ~12KB gzipped
-- **ESM**: ~58KB
-- **CJS**: ~60KB
+| Build | Size | Gzipped |
+|-------|------|---------|
+| Script tag (`index.global.js`, minified) | 47 KB | 14 KB |
+| ES module (`index.mjs`) | 74 KB | 17 KB |
+| CommonJS (`index.js`) | 76 KB | 18 KB |
 
 ### CDN (Script Tag)
 
@@ -142,7 +161,7 @@ Also available via jsDelivr:
 
 ```html
 <script type="module">
-import { Clasp } from 'https://unpkg.com/@clasp-to/core/dist/index.mjs';
+import { Clasp } from 'https://esm.sh/@clasp-to/core@4.4.0';
 
 const clasp = new Clasp('wss://your-server.com:7330');
 await clasp.connect();
@@ -186,7 +205,7 @@ function useClasp(url) {
 }
 
 function Fader({ address }) {
-  const { client, connected } = useClasp('wss://localhost:7330');
+  const { client, connected } = useClasp('ws://localhost:7330');
   const [value, setValue] = useState(0);
 
   useEffect(() => {
@@ -220,11 +239,13 @@ function Fader({ address }) {
 
 - **No mDNS discovery**: Browsers cannot perform mDNS lookups. Provide explicit server URLs.
 - **No raw UDP/TCP**: Only WebSocket transport is available in browsers.
-- **CORS**: Server must allow cross-origin connections if client is served from different domain.
+- **Secure pages**: A page served over `https://` can connect only to `wss://`, except to localhost.
 
 ## Documentation
 
-Visit **[clasp.to](https://clasp.to)** for full documentation.
+- [Two Browser Tabs](https://docs.clasp.to/getting-started/two-browser-tabs): the shortest start
+- [JavaScript SDK](https://docs.clasp.to/sdk/javascript): the guide
+- [JavaScript API](https://docs.clasp.to/reference/js-api): every method
 
 ## License
 

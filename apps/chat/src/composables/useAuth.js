@@ -9,13 +9,16 @@ const authLoading = ref(false)
 
 const isAuthenticated = computed(() => !!token.value)
 
-async function register(username, password, existingUserId) {
+async function register(username, password, existingUserId, guestSecret) {
   authLoading.value = true
   authError.value = null
 
   try {
     const body = { username, password }
-    if (existingUserId) body.user_id = existingUserId
+    if (existingUserId && guestSecret) {
+      body.user_id = existingUserId
+      body.guest_secret = guestSecret
+    }
     const res = await fetch(`${AUTH_API_URL}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -80,6 +83,14 @@ async function login(username, password) {
 }
 
 function logout() {
+  // Revoke the token on the relay too, so a copy of it stops working now
+  // rather than when it expires. The local sign-out does not wait for it.
+  if (token.value) {
+    fetch(`${AUTH_API_URL}/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token.value}` },
+    }).catch(() => {})
+  }
   token.value = null
   authUserId.value = null
   authUsername.value = null

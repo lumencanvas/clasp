@@ -7,9 +7,9 @@
 #   docker build -f load-generator.dockerfile -t clasp-load-generator ../..
 #
 # Run:
-#   docker run -e ROUTER_URL=ws://router:7330 clasp-load-generator
+#   docker run clasp-load-generator
 
-FROM rust:1.75-slim as builder
+FROM rust:1.89-slim as builder
 
 WORKDIR /app
 
@@ -38,11 +38,8 @@ COPY --from=builder /app/target/release/load-tests /usr/local/bin/
 COPY --from=builder /app/target/release/sustained-load-benchmarks /usr/local/bin/
 COPY --from=builder /app/target/release/soak-tests /usr/local/bin/
 
-# Environment variables for configuration
-ENV ROUTER_URL=ws://clasp-router:7330
-ENV NUM_CLIENTS=100
-ENV MESSAGES_PER_CLIENT=1000
-ENV DURATION_SECS=60
+# The test binaries start their own router in the container and read no
+# environment variables, so there is nothing to configure here.
 
 # Default: run load tests
 CMD ["load-tests"]

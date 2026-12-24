@@ -2,17 +2,20 @@
 
 Bidirectional bridge between DefraDB document mutations and CLASP real-time signals.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## What it does
 
 - **DefraDB -> CLASP**: Watches DefraDB collections for changes, emits CLASP signals
 - **CLASP -> DefraDB**: Listens for CLASP SET on `/defra/**`, updates DefraDB documents
-- **Echo prevention**: OriginTracker with TTL suppresses feedback loops
+- **Echo tracking**: an OriginTracker records the addresses the bridge writes, but the watcher does not check it yet, so a CLASP write comes back once at the next poll
 
 ## Address convention
 
 ```
-/defra/{collection}/{docID}          -- whole document (EMIT on create)
-/defra/{collection}/{docID}/{field}  -- specific field (SET on update)
+/defra/{collection}/{docID}          whole document (EMIT on create)
+/defra/{collection}/{docID}/{field}  specific field (SET on update)
+/defra/{collection}/{docID}/deleted  EMIT of null on delete
 ```
 
 CLASP clients subscribe with wildcards: `/defra/User/*/status`

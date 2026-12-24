@@ -117,12 +117,23 @@ class TestPatternMatching:
         assert client._match_pattern(pattern, "/test/foo/bar/value") is True
 
     def test_trailing_wildcard(self):
+        # A trailing ** needs a segment, as on the router: /test/** does not
+        # match /test itself.
         client = Clasp("ws://localhost:7330")
         pattern = "/test/**"
-        assert client._match_pattern(pattern, "/test") is True
+        assert client._match_pattern(pattern, "/test") is False
         assert client._match_pattern(pattern, "/test/foo") is True
         assert client._match_pattern(pattern, "/test/foo/bar") is True
         assert client._match_pattern(pattern, "/other/test") is False
+        assert client._match_pattern("/**", "/a") is True
+
+    def test_partial_wildcard(self):
+        client = Clasp("ws://localhost:7330")
+        pattern = "/zone5*/level"
+        assert client._match_pattern(pattern, "/zone5/level") is True
+        assert client._match_pattern(pattern, "/zone51/level") is True
+        assert client._match_pattern(pattern, "/zone/level") is False
+        assert client._match_pattern(pattern, "/zone51/x/level") is False
 
 
 class TestClaspError:

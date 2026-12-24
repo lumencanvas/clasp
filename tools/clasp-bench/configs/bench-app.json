@@ -1,0 +1,25 @@
+{
+  "scopes": [
+    "read:/bench/**",
+    "write:/bench/**"
+  ],
+  "write_rules": [
+    {
+      "path": "/bench/rooms/{room}/{member}",
+      "checks": [
+        {
+          "type": "state_field_equals_session",
+          "lookup": "/bench/owners/{member}",
+          "field": "owner",
+          "allow_if_missing": true
+        }
+      ]
+    }
+  ],
+  "rate_limits": {
+    "login_max_attempts": 1000000,
+    "login_window_secs": 60,
+    "register_max_attempts": 1000000,
+    "register_window_secs": 60
+  }
+}

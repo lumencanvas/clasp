@@ -1,115 +1,68 @@
 //! BUNDLE message handler -- atomic multi-message operations.
 //!
 //! Validates all inner SET/PUBLISH messages before applying any (two-phase
-//! commit). If any message fails scope or write validation, the entire
-//! bundle is rejected.
+//! commit), with the checks each would pass on its own (scope, federation
+//! namespace, write rules). If any fails, the entire bundle is rejected.
+//! A bundle with a timestamp in the future waits until then (see
+//! `scheduled`).
 
-use clasp_core::{
-    codec, AckMessage, Action, ErrorMessage, Message, SecurityMode, SetMessage, SignalType,
-};
-use tracing::{debug, error, warn};
+use clasp_core::{AckMessage, BundleMessage, Message, PublishMessage, SetMessage, SignalType};
+use tracing::debug;
 
-use super::{broadcast_to_subscriber_list, HandlerContext, MessageResult};
+use super::write_check::{check, Kind};
+use super::{HandlerContext, MessageResult};
+use crate::Session;
+
+mod scheduled;
 
 pub(crate) async fn handle(
-    bundle: &clasp_core::BundleMessage,
+    bundle: &BundleMessage,
     ctx: &HandlerContext<'_>,
 ) -> Option<MessageResult> {
     let session = ctx.session.as_ref()?;
+    if let Some(wait) = bundle.timestamp.and_then(crate::scheduled::wait_until) {
+        return scheduled::schedule(bundle, wait, session, ctx);
+    }
+    apply(bundle, session, ctx).await
+}
 
-    // PHASE 1: Validate ALL messages first (atomic validation)
+/// The SETs and PUBLISHes of a bundle, once each has passed the checks it
+/// would pass on its own; or the error that refuses the whole bundle.
+type Validated<'b> = (Vec<&'b SetMessage>, Vec<&'b PublishMessage>);
+
+fn validate<'b>(
+    bundle: &'b BundleMessage,
+    session: &Session,
+    ctx: &HandlerContext<'_>,
+) -> Result<Validated<'b>, Box<Message>> {
     let mut validated_sets: Vec<&SetMessage> = Vec::new();
-    let mut validated_pubs: Vec<&clasp_core::PublishMessage> = Vec::new();
+    let mut validated_pubs: Vec<&PublishMessage> = Vec::new();
 
     for inner_msg in &bundle.messages {
         match inner_msg {
             Message::Set(set) => {
-                if ctx.security_mode == SecurityMode::Authenticated
-                    && !session.has_scope(Action::Write, &set.address)
+                if let Err(refusal) =
+                    check(ctx, session, &set.address, SignalType::Param, &set.value)
                 {
-                    warn!(
-                        "Session {} denied bundled SET to {} - rejecting entire bundle",
-                        session.id, set.address
-                    );
-                    let err = Message::Error(ErrorMessage {
-                        code: 403,
-                        message: format!(
-                            "Bundle rejected: insufficient scope for SET to {}",
-                            set.address
-                        ),
-                        address: Some(set.address.clone()),
-                        correlation_id: None,
-                    });
-                    let err_bytes = codec::encode(&err).ok()?;
-                    return Some(MessageResult::Send(err_bytes));
+                    return Err(Box::new(refusal.bundle_error(
+                        Kind::Set,
+                        &set.address,
+                        session,
+                    )));
                 }
-
-                if let Some(ref validator) = ctx.write_validator {
-                    if let Err(reason) =
-                        validator.validate_write(&set.address, &set.value, session, ctx.state)
-                    {
-                        warn!(
-                            "Session {} denied bundled SET to {} by write validator - rejecting entire bundle: {}",
-                            session.id, set.address, reason
-                        );
-                        let err = Message::Error(ErrorMessage {
-                            code: 403,
-                            message: format!("Bundle rejected: {}", reason),
-                            address: Some(set.address.clone()),
-                            correlation_id: None,
-                        });
-                        let err_bytes = codec::encode(&err).ok()?;
-                        return Some(MessageResult::Send(err_bytes));
-                    }
-                }
-
                 validated_sets.push(set);
             }
             Message::Publish(pub_msg) => {
-                if ctx.security_mode == SecurityMode::Authenticated
-                    && !session.has_scope(Action::Write, &pub_msg.address)
-                {
-                    warn!(
-                        "Session {} denied bundled PUBLISH to {} - rejecting entire bundle",
-                        session.id, pub_msg.address
-                    );
-                    let err = Message::Error(ErrorMessage {
-                        code: 403,
-                        message: format!(
-                            "Bundle rejected: insufficient scope for PUBLISH to {}",
-                            pub_msg.address
-                        ),
-                        address: Some(pub_msg.address.clone()),
-                        correlation_id: None,
-                    });
-                    let err_bytes = codec::encode(&err).ok()?;
-                    return Some(MessageResult::Send(err_bytes));
+                let null = clasp_core::Value::Null;
+                let value = pub_msg.value.as_ref().unwrap_or(&null);
+                let signal = pub_msg.signal.unwrap_or(SignalType::Event);
+                if let Err(refusal) = check(ctx, session, &pub_msg.address, signal, value) {
+                    return Err(Box::new(refusal.bundle_error(
+                        Kind::Publish,
+                        &pub_msg.address,
+                        session,
+                    )));
                 }
-
-                if let Some(ref validator) = ctx.write_validator {
-                    let pub_value = pub_msg
-                        .value
-                        .as_ref()
-                        .cloned()
-                        .unwrap_or(clasp_core::Value::Null);
-                    if let Err(reason) =
-                        validator.validate_write(&pub_msg.address, &pub_value, session, ctx.state)
-                    {
-                        warn!(
-                            "Session {} denied bundled PUBLISH to {} by write validator - rejecting entire bundle: {}",
-                            session.id, pub_msg.address, reason
-                        );
-                        let err = Message::Error(ErrorMessage {
-                            code: 403,
-                            message: format!("Bundle rejected: {}", reason),
-                            address: Some(pub_msg.address.clone()),
-                            correlation_id: None,
-                        });
-                        let err_bytes = codec::encode(&err).ok()?;
-                        return Some(MessageResult::Send(err_bytes));
-                    }
-                }
-
                 validated_pubs.push(pub_msg);
             }
             _ => {
@@ -117,44 +70,78 @@ pub(crate) async fn handle(
             }
         }
     }
+    Ok((validated_sets, validated_pubs))
+}
 
-    // PHASE 2: Apply all validated changes atomically
+/// Validate every entry, then apply them all.
+async fn apply(
+    bundle: &BundleMessage,
+    session: &Session,
+    ctx: &HandlerContext<'_>,
+) -> Option<MessageResult> {
+    let (validated_sets, validated_pubs) = match validate(bundle, session, ctx) {
+        Ok(validated) => validated,
+        Err(refusal) => return Some(MessageResult::Send(*refusal)),
+    };
+
+    // Conditional SETs read the buckets where this pod's copy may be old,
+    // all at once and before any SET applies, so the bundle applies without
+    // waiting on NATS between its SETs. A transform changes only the value.
+    futures::future::join_all(
+        validated_sets
+            .iter()
+            .map(|set| crate::write_path::read_for_condition(set, ctx.state, ctx.bus_interest)),
+    )
+    .await;
+
+    // Apply all validated changes atomically
     let mut applied_revisions: Vec<(String, u64)> = Vec::new();
 
     for set in &validated_sets {
-        match ctx.state.apply_set(set, &session.id) {
-            Ok(revision) => {
+        // Signal transforms, as for a SET on its own.
+        let transformed = crate::write_path::transformed(ctx.transforms.as_ref(), set);
+        let set: &SetMessage = &transformed;
+        // A strict SET waits for the buckets; the next SET waits for it, so
+        // the bundle's SETs apply in order.
+        match super::set::store(set, session, ctx).await {
+            Ok((revision, frame)) => {
                 applied_revisions.push((set.address.clone(), revision));
-
-                let subscribers = ctx
-                    .subscriptions
-                    .find_subscribers(&set.address, Some(SignalType::Param));
-
-                let mut updated_set: SetMessage = (*set).clone();
-                updated_set.revision = Some(revision);
-                let broadcast_msg = Message::Set(updated_set);
-
-                if let Ok(bytes) = codec::encode(&broadcast_msg) {
-                    broadcast_to_subscriber_list(&bytes, &subscribers, ctx.sessions, None);
-                }
+                // Other pods and rules, as for a SET on its own.
+                super::set::applied(set, frame, session, ctx).await;
             }
-            Err(e) => {
-                error!("Bundle SET apply failed after validation: {}", e);
+            Err(error) => {
+                // As for a SET on its own: the client hears of it, with or
+                // without ACKs.
+                debug!("Bundled SET to {} not applied", set.address);
+                let _ = ctx.deliverer.reply(session, &error).await;
             }
         }
     }
 
     for pub_msg in &validated_pubs {
-        let subscribers = ctx
-            .subscriptions
-            .find_subscribers(&pub_msg.address, pub_msg.signal);
-
         let inner_msg = Message::Publish((*pub_msg).clone());
-        if let Ok(bytes) = codec::encode(&inner_msg) {
-            broadcast_to_subscriber_list(&bytes, &subscribers, ctx.sessions, Some(&session.id));
+
+        // A P2P signal or announce takes the same route as when it is sent on
+        // its own. Fanning a signal out by address would show it to every
+        // `/clasp/p2p/signal/**` or `/**` subscriber, on this pod and, through
+        // the bus, on every other pod. An error for the signal goes to the
+        // sender as it would for a standalone PUBLISH; the bundle is still
+        // acknowledged.
+        if let Some(result) = super::publish::handle_p2p(pub_msg, &inner_msg, ctx, session).await {
+            if let Some(MessageResult::Send(error)) = result {
+                let _ = ctx.deliverer.reply(session, &error).await;
+            }
+            continue;
         }
+
+        // Subscribers, other pods, the journal and rules, as for a PUBLISH
+        // on its own.
+        super::publish::deliver(pub_msg, &inner_msg, session, ctx).await;
     }
 
+    if !session.wants_acks() {
+        return None;
+    }
     let ack = Message::Ack(AckMessage {
         address: None,
         revision: applied_revisions.last().map(|(_, r)| *r),
@@ -162,6 +149,5 @@ pub(crate) async fn handle(
         holder: None,
         correlation_id: None,
     });
-    let ack_bytes = codec::encode(&ack).ok()?;
-    Some(MessageResult::Send(ack_bytes))
+    Some(MessageResult::Send(ack))
 }

@@ -106,7 +106,7 @@ onMounted(() => {
       <input
         v-model="settings.token"
         type="password"
-        placeholder="JWT token"
+        placeholder="cpsk_... or cap_..."
         :disabled="connected"
       />
     </div>

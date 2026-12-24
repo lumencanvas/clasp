@@ -143,19 +143,15 @@ async fn test_p2p_connection_establishment() {
 
     // Set up P2P event handler for client B
     client_b.on_p2p_event(move |event| match event {
-        P2PEvent::Connected { peer_session_id } => {
-            if peer_session_id == session_a_for_callback {
-                connected_clone.store(true, Ordering::SeqCst);
-            }
+        P2PEvent::Connected { peer_session_id } if peer_session_id == session_a_for_callback => {
+            connected_clone.store(true, Ordering::SeqCst);
         }
         P2PEvent::ConnectionFailed {
             peer_session_id,
             reason,
-        } => {
-            if peer_session_id == session_a_for_callback {
-                eprintln!("  Connection failed: {}", reason);
-                failed_clone.store(true, Ordering::SeqCst);
-            }
+        } if peer_session_id == session_a_for_callback => {
+            eprintln!("  Connection failed: {}", reason);
+            failed_clone.store(true, Ordering::SeqCst);
         }
         _ => {}
     });
@@ -511,20 +507,16 @@ async fn test_p2p_data_transfer() {
 
     // Set up P2P event handler for client B (receiver)
     client_b.on_p2p_event(move |event| match event {
-        P2PEvent::Connected { peer_session_id } => {
-            if peer_session_id == session_a {
-                connected_clone.store(true, Ordering::SeqCst);
-            }
+        P2PEvent::Connected { peer_session_id } if peer_session_id == session_a => {
+            connected_clone.store(true, Ordering::SeqCst);
         }
         P2PEvent::Data {
             peer_session_id,
             data,
             reliable: _,
-        } => {
-            if peer_session_id == session_a {
-                *received_payload_clone.lock().unwrap() = data.to_vec();
-                data_received_clone.store(true, Ordering::SeqCst);
-            }
+        } if peer_session_id == session_a => {
+            *received_payload_clone.lock().unwrap() = data.to_vec();
+            data_received_clone.store(true, Ordering::SeqCst);
         }
         _ => {}
     });

@@ -6,6 +6,8 @@ order: 1
 
 # Installation
 
+New to CLASP? Start with [Two Browser Tabs](two-browser-tabs.md): one Docker command and one HTML file, nothing to install. This page covers the client libraries and the relay.
+
 CLASP provides client libraries for JavaScript, Python, and Rust, plus a standalone relay server for production deployment. Install the client library for your language and optionally run a local router for development.
 
 ## Client Libraries
@@ -16,7 +18,9 @@ CLASP provides client libraries for JavaScript, Python, and Rust, plus a standal
 npm install @clasp-to/core
 ```
 
-Current version: **4.1.0**. Requires Node.js 18+ or any modern browser.
+Requires Node.js 22 or later, or any modern browser. Older Node.js versions have no `WebSocket`: install `ws` and set it before you connect, with `import { WebSocket } from 'ws'` and `globalThis.WebSocket ??= WebSocket`.
+
+Use `@clasp-to/core` unless you need what [`@clasp-to/sdk`](../sdk/easy-client.md) adds: encrypted rooms, accounts on a relay with auth, and config builders. It contains core.
 
 Verify the installation:
 
@@ -25,6 +29,8 @@ import { ClaspBuilder } from '@clasp-to/core';
 
 const client = await new ClaspBuilder('ws://localhost:7330').withName('test').connect();
 client.set('/hello', 'world');
+console.log(await client.get('/hello')); // world
+client.close();
 ```
 
 ### Python
@@ -33,16 +39,22 @@ client.set('/hello', 'world');
 pip install clasp-to
 ```
 
-Current version: **4.1.0**. Requires Python 3.9+.
+Requires Python 3.8+.
 
 Verify the installation:
 
 ```python
+import asyncio
 from clasp import Clasp
 
-client = Clasp('ws://localhost:7330', name='test')
-await client.connect()
-client.set('/hello', 'world')
+async def main():
+    client = Clasp('ws://localhost:7330', name='test')
+    await client.connect()
+    await client.set('/hello', 'world')
+    print(await client.get('/hello'))  # world
+    await client.close()
+
+asyncio.run(main())
 ```
 
 ### Rust
@@ -66,14 +78,14 @@ Client libraries need a running router to connect to. Pick one of the following 
 
 ### For Development
 
-Install the CLI and start a local router:
+Run the relay from the repository with no flags; it is a local router with no auth and no persistence:
 
 ```bash
-cargo install clasp-cli
-clasp server
+cd deploy/relay
+cargo run --release
 ```
 
-The router starts on `ws://localhost:7330` by default.
+The router starts on `ws://localhost:7330` by default. (`clasp server` from the `clasp` CLI is a debug listener, not a router; clients cannot talk to each other through it.)
 
 ### For Production
 
@@ -102,7 +114,7 @@ If you just want something running immediately:
 docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay
 ```
 
-This starts a router with default configuration on port 7330. No auth, no persistence -- suitable for local development only. See [Relay Server](../deployment/relay.md) for production configuration.
+This starts a router with default configuration on port 7330. No auth, no persistence: suitable for local development only. See [Relay Server](../deployment/relay.md) for production configuration.
 
 ## Example Projects
 
@@ -129,7 +141,7 @@ The `examples/` directory contains working code across all three SDKs. Each exam
 
 | Example | JS | Python | Rust |
 |---------|:--:|:------:|:----:|
-| P2P WebRTC | `p2p-webrtc.js` | `p2p_webrtc.py` | `p2p_webrtc.rs` |
+| P2P WebRTC | -- | -- | `p2p_webrtc.rs` |
 | Video (P2P) | `video-p2p.html` | -- | -- |
 | Video (relay) | `video-relay.html` | -- | -- |
 
@@ -150,4 +162,5 @@ All examples are in the [`examples/`](https://github.com/lumencanvas/clasp/tree/
 
 ## Next Steps
 
-- [First Connection](first-connection.md) -- send your first signal through CLASP in 5 minutes
+- [Two Browser Tabs](two-browser-tabs.md): shared cursors, the shortest start
+- [First Connection](first-connection.md): send your first signal through CLASP in 5 minutes

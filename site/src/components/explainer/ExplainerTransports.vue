@@ -8,8 +8,8 @@ useScrollAnimation(sectionRef)
 const transports = [
   { name: 'WebSocket', desc: 'Default transport. Works everywhere, through firewalls, in browsers.', status: 'Primary' },
   { name: 'WebRTC', desc: 'Peer-to-peer with ICE/NAT traversal. Auto-fallback to relay.', status: 'P2P' },
-  { name: 'QUIC', desc: 'Multiplexed streams, 0-RTT reconnect, built-in encryption.', status: 'Fast' },
-  { name: 'UDP', desc: 'Raw datagrams for lowest latency. Best for trusted local networks.', status: 'Fastest' },
+  { name: 'QUIC', desc: 'Multiplexed streams over UDP, with TLS 1.3 built in.', status: 'Encrypted' },
+  { name: 'UDP', desc: 'Plain datagrams, with no encryption or delivery guarantee. Only for trusted local networks.', status: 'Datagram' },
   { name: 'TCP', desc: 'Reliable ordered delivery. Good for control messages, state sync.', status: 'Reliable' },
   { name: 'Serial', desc: 'RS-232/USB serial for embedded devices and legacy hardware.', status: 'Embedded' },
   { name: 'BLE', desc: 'Bluetooth Low Energy for battery-powered sensors and controllers.', status: 'Wireless' }
@@ -21,7 +21,7 @@ const transports = [
     <div class="explainer-inner">
       <h2 class="fade-in">Seven Transports</h2>
       <p class="subtitle fade-in">
-        CLASP doesn't care how bytes travel. Pick the transport that fits your constraints.
+        The relay serves WebSocket and QUIC, and browsers can talk peer to peer over WebRTC. The others are for Rust and embedded apps built on clasp-transport.
       </p>
 
       <div class="transport-grid">

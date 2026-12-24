@@ -6,7 +6,7 @@ order: 3
 
 # CLASP CLI Reference
 
-Reference for the `clasp` CLI tool. Used for running a development router, launching protocol bridges, publishing/subscribing to signals, and managing keys and tokens.
+Reference for the `clasp` CLI tool. Used for launching protocol bridges, publishing and subscribing to signals, managing keys and tokens, and running debug listeners. It does not include a router: run [`clasp-relay`](relay-cli.md) for that.
 
 The CLI is built from the `clasp-cli` crate in `crates/clasp-cli/`.
 
@@ -20,7 +20,7 @@ The CLI is built from the `clasp-cli` crate in `crates/clasp-cli/`.
 
 ## clasp server
 
-Start a development CLASP server.
+Start a debug listener that prints what CLASP clients send to it. It is not a router: it does not keep state, route messages between clients or answer subscriptions, so clients and bridges cannot talk to each other through it. For a router, run [`clasp-relay`](relay-cli.md), which serves WebSocket on port 7330 by default.
 
 ```
 clasp server [OPTIONS]
@@ -32,19 +32,19 @@ clasp server [OPTIONS]
 | `-b`, `--bind` | `0.0.0.0` | Bind address |
 | `-P`, `--port` | `7331` | Port number |
 
-In QUIC mode, a self-signed certificate is automatically generated for development. In WebSocket mode, the server uses the `clasp-bridge` WebSocket bridge internally.
+In QUIC mode, a self-signed certificate is generated for development and each connection event is printed. In TCP mode, each decoded message is printed. In WebSocket mode, the listener uses the `clasp-bridge` WebSocket bridge internally and prints each event.
 
 ```bash
-# Start a QUIC dev server
+# Print what QUIC clients send on port 7331
 clasp server
 
-# Start a WebSocket dev server on port 8080
+# Print what WebSocket clients send on port 8080
 clasp server --protocol websocket --port 8080
 ```
 
 ## clasp osc
 
-Start an OSC server that bridges OSC messages to CLASP signals.
+Listen for OSC and print each message as a CLASP signal. It does not connect to a router; to bridge OSC to a router, use [`clasp bridge -b osc`](#clasp-bridge).
 
 ```
 clasp osc [OPTIONS]
@@ -61,7 +61,7 @@ clasp osc --port 9000
 
 ## clasp mqtt
 
-Connect to an MQTT broker and bridge messages to CLASP signals.
+Connect to an MQTT broker and print each message as a CLASP signal. It does not connect to a router; to bridge MQTT to a router, use [`clasp bridge -b mqtt`](#clasp-bridge).
 
 ```
 clasp mqtt [OPTIONS]
@@ -71,7 +71,7 @@ clasp mqtt [OPTIONS]
 |------|---------|-------------|
 | `-H`, `--host` | `localhost` | MQTT broker host |
 | `-p`, `--port` | `1883` | MQTT broker port |
-| `-c`, `--client-id` | auto-generated | Client ID for the MQTT connection |
+| `--client-id` | `clasp-cli-<pid>` | Client ID for the MQTT connection. `-c ID` written after `mqtt` also sets it, as in 4.5; before the subcommand `-c` is the global `--config` |
 | `-t`, `--topic` | `#` | Topics to subscribe to (supports MQTT wildcards, repeatable) |
 
 ```bash
@@ -80,7 +80,7 @@ clasp mqtt --host broker.local --topic "sensors/#" --topic "lights/#"
 
 ## clasp http
 
-Start an HTTP REST API server that bridges HTTP requests to CLASP signals.
+Start an HTTP REST API server and print each request as a CLASP signal. It does not connect to a router; to bridge HTTP to a router, use [`clasp bridge -b http`](#clasp-bridge).
 
 ```
 clasp http [OPTIONS]
@@ -88,9 +88,11 @@ clasp http [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bind` | `0.0.0.0:3000` | Bind address (host:port) |
-| `--base-path` | `/api` | Base path for API endpoints |
-| `--cors` | `true` | Enable CORS headers |
+| `-b`, `--bind` | `127.0.0.1:3000` | Bind address (host:port). Another address than loopback needs `--token` or `--allow-unauthenticated`. |
+| `--base-path` | `/api` | Base path for API endpoints (long form only) |
+| `--token` | `$CLASP_HTTP_TOKEN` | Bearer token every request but health must carry |
+| `--cors-origin` | none | Browser origin allowed to call the API; repeat for more, `*` for any |
+| `--allow-unauthenticated` | off | Listen on a non-loopback address without a token |
 
 Endpoints created:
 
@@ -100,15 +102,16 @@ Endpoints created:
 | `GET` | `{base}/*path` | Get signal value |
 | `PUT` | `{base}/*path` | Set signal value |
 | `POST` | `{base}/*path` | Publish event |
+| `DELETE` | `{base}/*path` | Remove a signal (sets it to null) |
 | `GET` | `{base}/health` | Health check |
 
 ```bash
-clasp http --bind 0.0.0.0:3000 --base-path /api
+CLASP_HTTP_TOKEN=... clasp http --bind 0.0.0.0:3000 --base-path /api
 ```
 
 ## clasp websocket
 
-Start a WebSocket server or client.
+Start a WebSocket server or client and print each message as a CLASP signal. It does not connect to a router; to bridge to a router, use [`clasp bridge -b websocket`](#clasp-bridge).
 
 ```
 clasp websocket [OPTIONS]
@@ -129,19 +132,11 @@ clasp websocket --mode client --url ws://router.local:7330
 
 ## clasp midi
 
-Start a MIDI bridge (via the generic bridge command).
-
-```
-clasp bridge --bridge-type midi [OPTIONS]
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `-o`, `--opt` | none | Configuration key=value pairs (repeatable) |
+There is no separate MIDI command; use [`clasp bridge -b midi`](#clasp-bridge).
 
 ## clasp pub
 
-Publish a value to a CLASP address.
+Send one value to a CLASP router and exit.
 
 ```
 clasp pub [OPTIONS] <ADDRESS> <VALUE>
@@ -149,18 +144,20 @@ clasp pub [OPTIONS] <ADDRESS> <VALUE>
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-s`, `--server` | `quic://localhost:7331` | CLASP server URL |
+| `-s`, `--server` | `ws://localhost:7330` (env `CLASP_ROUTER`) | Router URL |
+| `--event` | off | Publish an event instead of setting a parameter |
+| `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one |
 
-The value is parsed as JSON. If it is not valid JSON, it is treated as a string.
+`VALUE` is parsed as JSON; if it is not valid JSON it is sent as a string. Without `--event` the value is sent as a SET, so it becomes the parameter's current value.
 
 ```bash
-clasp pub /lights/main/brightness 0.75 --server quic://localhost:7331
-clasp pub /cue/fire '{"scene":"intro"}' --server ws://router:7330
+clasp pub /lights/main/brightness 0.75
+clasp pub /cue/fire '{"scene":"intro"}' --event --server ws://router:7330
 ```
 
 ## clasp sub
 
-Subscribe to a signal pattern and print received values.
+Subscribe to a pattern on a CLASP router and print each update until Ctrl-C. Without a pattern it subscribes to `/**`.
 
 ```
 clasp sub [OPTIONS] [PATTERN]
@@ -168,8 +165,10 @@ clasp sub [OPTIONS] [PATTERN]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-s`, `--server` | `quic://localhost:7331` | CLASP server URL |
-| `PATTERN` | `/**` | Address pattern to subscribe to |
+| `-s`, `--server` | `ws://localhost:7330` (env `CLASP_ROUTER`) | Router URL |
+| `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one |
+
+Each update is printed on one line as `ADDRESS VALUE`, with the value as JSON. On a relay that requires tokens, the token needs a `read` or `admin` scope covering the pattern. A `write` scope alone does not allow SUBSCRIBE.
 
 ```bash
 clasp sub '/lights/**' --server ws://router:7330
@@ -178,18 +177,48 @@ clasp sub '/sensors/temperature/*'
 
 ## clasp bridge
 
-Generic bridge launcher for protocol bridges.
+Run a protocol bridge connected to a CLASP router. What the bridge receives from its protocol is sent to the router under the protocol's namespace; SETs the router delivers under that namespace are sent out through the bridge. Every protocol also takes `-o namespace=/stage/osc` to use another prefix. The bridge is built the same way as in the Bridge app, so a protocol takes the same options in both.
 
 ```
-clasp bridge --bridge-type <TYPE> [OPTIONS]
+clasp bridge -b <PROTOCOL> [OPTIONS]
 ```
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required | Bridge type: `osc`, `midi`, `artnet`, `mqtt`, `websocket`, `http` |
-| `-o`, `--opt` | none | Configuration key=value pairs (repeatable) |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio` |
+| `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, MIDI port or serial port (table below) |
+| `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
+| `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
+| `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one. `--help` does not print the variable's value. |
+| `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. JSON arrays, objects, `true`, `false` and plain numbers (`3`, `[1,2]`) are taken as JSON; anything else is a string (`007` stays a string). |
 
-For protocol-specific options, use the dedicated subcommands (`clasp osc`, `clasp mqtt`, `clasp http`, `clasp websocket`) instead.
+| Protocol | Namespace | `--addr` (default) | Options |
+|----------|-----------|--------------------|---------|
+| `osc` | `/osc` | UDP bind address (`0.0.0.0:9000`) | none |
+| `midi` | `/midi/default` | Part of the input port's name (first input) | none |
+| `artnet` | `/artnet` | UDP bind address (`0.0.0.0:6454`) | `universe` (the port address; without `universe`, `subnet` and `net` every universe is received), `subnet` and `net` (with either, `universe` is 0 to 15 within the subnet; each 0 unless set) |
+| `sacn` | `/sacn` | Bind address (all interfaces, port 5568) | `mode` (`receiver`, `sender`, `bidirectional`; default `receiver`), `universes` (default `[1]`), `priority` (100), `source_name`, `multicast` (true), `unicast_destinations` (each `ip` or `ip:port`; the port is 5568 if left out) |
+| `dmx` | `/dmx` | Serial port (required) | `interface` (`enttec-pro`, `open-dmx`, `ftdi`, `virtual`; default `virtual`, which drives no hardware and reports no error, so set it for real output), `universe` (0), `refresh_rate` (40) |
+| `mqtt` | `/mqtt` | Broker `host:port` (`localhost:1883`) | `topics` (default `["#"]`), `username`, `password`, `tls_ca` (a CA file, with a broker address starting `mqtts://`), `client_id` (`clasp-bridge-cli-<pid>`), `qos` (0), `keep_alive` (60 seconds) |
+| `websocket` | `/ws` | Bind address, or URL in client mode (`127.0.0.1:8080`; pass `-a 0.0.0.0:8080` to accept connections from other hosts) | `mode` (`server` or `client`) |
+| `http` | `/http` | Bind address (`127.0.0.1:3000`). An address other hosts can reach needs a `token` | `token` (clients send it as a bearer token), `allow_unauthenticated` (false), `base_path` (`/api`), `cors` (true), `cors_origins` |
+| `socketio` | `/socketio` | Socket.IO server URL (required) | `sio_namespace` (`/`), `events` (`["message"]`), `auth` |
+
+```bash
+# OSC from a mixer into the router
+clasp bridge -b osc -a 0.0.0.0:8000 -r ws://router:7330
+
+# Receive sACN universes 1 and 2
+clasp bridge -b sacn -o 'universes=[1,2]'
+
+# Drive an ENTTEC DMX USB Pro from /dmx/1/{channel}
+clasp bridge -b dmx -a /dev/tty.usbserial-EN123456 -o interface=enttec-pro -o universe=1
+
+# MQTT sensors into the router
+clasp bridge -b mqtt -a broker.local:1883 -o 'topics=["sensors/#"]'
+```
+
+The router may echo a write back to the client that made it; the bridge does not send a value it just received back out through its protocol.
 
 ## clasp key
 
@@ -244,7 +273,7 @@ clasp token [OPTIONS] <SUBCOMMAND>
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--file` | `~/.config/clasp/tokens.json` | Token file path |
+| `--file` | `~/.config/clasp/tokens.json` | Token file path. The default is `clasp/tokens.json` in the platform's config directory: `~/.config` on Linux, `~/Library/Application Support` on macOS |
 
 ### clasp token create
 
@@ -306,7 +335,7 @@ clasp token prune
 
 Capability token operations (delegatable Ed25519 tokens).
 
-Requires: `--features caps`
+Requires the `caps` feature, which is on by default.
 
 ### clasp token cap create
 
@@ -319,9 +348,10 @@ clasp token cap create [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-k`, `--key` | required | Path to signing key file |
-| `-s`, `--scopes` | required | Scopes (comma-separated, e.g., `"admin:/**"`) |
+| `-s`, `--scopes` | required | Scopes (comma-separated, e.g., `"admin:/**"` or `"write[param]:/mixer/**"`) |
 | `-e`, `--expires` | `30d` | Expiration duration (e.g., `30d`, `24h`) |
-| `--audience` | none | Audience public key (hex). Omit for bearer token. |
+| `--audience` | none | Grant the token to this public key (hex). A relay refuses a granted token; the key's holder delegates tokens from it. Omit for a bearer token, which is presented to a relay and cannot be delegated. |
+| `--subject` | none | Identity the token acts for, kept by every token delegated from it. App config write rules check it, and refuse a token without one on the paths they cover. |
 
 The encoded token string (prefixed `cap_`) is printed to stdout.
 
@@ -331,7 +361,7 @@ clasp token cap create --key root.sk --scopes "admin:/**" --expires 30d
 
 ### clasp token cap delegate
 
-Delegate (attenuate) a capability token to create a child token.
+Delegate (attenuate) a granted capability token to create a child token. The parent must have been created with `--audience` set to your public key.
 
 ```
 clasp token cap delegate <PARENT_TOKEN> [OPTIONS]
@@ -339,14 +369,14 @@ clasp token cap delegate <PARENT_TOKEN> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-k`, `--key` | required | Path to child signing key file |
+| `-k`, `--key` | required | Your signing key file: the key the parent was granted to |
 | `-s`, `--scopes` | required | Child scopes (must be a subset of parent scopes) |
 | `-e`, `--expires` | `7d` | Expiration duration (clamped to parent's expiry) |
-| `--audience` | none | Audience public key (hex) |
+| `--audience` | none | Grant the child to this public key (hex) so it can delegate further. Omit for a bearer token to present to a relay. |
 
 ```bash
-clasp token cap delegate "$ROOT_TOKEN" \
-  --key child.sk \
+clasp token cap delegate "$GRANT" \
+  --key my.sk \
   --scopes "write:/lights/**" \
   --expires 7d
 ```
@@ -359,7 +389,7 @@ Inspect a capability token (decode without full verification).
 clasp token cap inspect <TOKEN>
 ```
 
-Displays version, issuer, audience, scopes, expiration, nonce, chain depth, delegation chain, and signature validity.
+Displays version, issuer, audience, subject, scopes, expiration, nonce, chain depth, delegation chain, and signature validity. Links made by clasp 4.5 or earlier are flagged: relays reject them, and the token must be re-issued.
 
 ### clasp token cap verify
 
@@ -384,11 +414,11 @@ clasp token cap verify "$TOKEN" --trust-anchor root.pub
 
 Entity token operations (device/user/service identity tokens).
 
-Requires: `--features registry`
+Requires the `registry` feature, which is on by default.
 
 ### clasp token entity keygen
 
-Generate a new entity keypair. This does not register the entity in the registry -- use the registry API to register the public key after generation.
+Generate a new entity keypair. This does not register the entity in the registry: use the registry API to register the public key after generation.
 
 ```
 clasp token entity keygen [OPTIONS]
@@ -415,6 +445,7 @@ clasp token entity mint [OPTIONS]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-k`, `--key` | required | Path to signing key file |
+| `--audience` | none | The relay the token is for (its `--token-audience`). A relay started with `--token-audience` refuses entity tokens that do not name it. |
 
 The encoded token string (prefixed `ent_`) is printed to stdout.
 
@@ -431,6 +462,81 @@ clasp token entity inspect <TOKEN>
 ```
 
 Displays entity ID, timestamp, signature length, and creation time.
+
+## clasp identity
+
+One Ed25519 key in every form CLASP and its peers use.
+
+### clasp identity generate
+
+```
+clasp identity generate [--out <FILE>]
+```
+
+Generates a key and prints its EntityId, DID, libp2p PeerID and public key. `--out` writes the signing key to a file, hex-encoded.
+
+### clasp identity show
+
+```
+clasp identity show <KEY_FILE>
+```
+
+Prints the same forms for an existing signing key file (hex, 32 bytes).
+
+### clasp identity derive-defra
+
+```
+clasp identity derive-defra --key <FILE>
+```
+
+Derives a secp256k1 key from an Ed25519 signing key file, for DefraDB ACP, and prints it as hex. Only in a CLI built with the `identity-defra` feature, which is off by default; such a build also prints the DefraDB key in `clasp identity show`.
+
+## clasp entity
+
+Reads and writes the relay's entity registry through its admin API, which the relay serves on `--admin-port` (relay built with the `registry` feature).
+
+| Flag | Env | Description |
+|------|-----|-------------|
+| `--relay` | `CLASP_RELAY_URL` | Admin API URL, for example `http://127.0.0.1:7351` |
+| `--token` | `CLASP_ADMIN_TOKEN` | A token with admin scope |
+
+```bash
+clasp entity list
+clasp entity get <ID>
+clasp entity create --name lamp --type device --key lamp.key
+```
+
+`create` registers a public key: give the entity's signing key file (`--key`, as `clasp identity generate --out` writes it) or the public key itself (`--public-key`, 64 hex characters). `--type` is `device` (the default), `user`, `service` or `router`.
+
+## clasp journal
+
+Queries the relay's journal through its admin API (`--admin-port`, relay started with `--journal` or `--journal-memory`). Takes `--relay` (`CLASP_RELAY_URL`, required) and `--token` (`CLASP_ADMIN_TOKEN`) as `clasp entity` does.
+
+| Command | Prints |
+|---------|--------|
+| `clasp journal query <PATTERN> [--from US] [--to US] [--types param,event] [--limit N]` | Entries on a pattern, oldest first; times in microseconds since the epoch; 100 by default, at most 1000 |
+| `clasp journal since <SEQ> [--limit N]` | Entries after a sequence number |
+| `clasp journal latest` | The latest sequence number |
+| `clasp journal snapshot` | The journal's most recent param snapshot |
+
+## clasp crypto
+
+Keys for E2E encryption (ECDH P-256).
+
+| Command | Does |
+|---------|------|
+| `clasp crypto ecdh-keygen [--out <FILE>]` | Generates a keypair and prints the public key; `--out` writes the private key to a file |
+| `clasp crypto fingerprint <KEY>` | The SHA-256 fingerprint of a public key, given as hex or a file path, for comparing keys out of band |
+
+## clasp lens
+
+Checks LensVM WASM modules before a relay loads them with `--lenses` (CLI built with the `lens` feature).
+
+| Command | Does |
+|---------|------|
+| `clasp lens validate <FILE>` | Loads the module, which needs the exports `alloc` and `transform` |
+| `clasp lens info <FILE>` | Its size and whether it has an `inverse` |
+| `clasp lens test <FILE> --input '<JSON>' [--params '<JSON>'] [--inverse]` | Runs the transform (or its inverse) on one value and prints the result |
 
 ## clasp info
 

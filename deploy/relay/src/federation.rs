@@ -3,23 +3,17 @@
 //! Connects to a hub router via WebSocket and bridges state between local
 //! and remote routers using namespace-scoped forwarding.
 
-use clasp_core::{codec, Message, SetMessage, SignalType};
+use clasp_core::Message;
 use clasp_federation::{FederationConfig, FederationLink, FederationManager, LinkEvent};
-use clasp_router::{session::{Session, SessionId}, RouterState, SubscriptionManager};
+use clasp_router::Deliverer;
 use clasp_transport::{Transport, WebSocketTransport};
-use dashmap::DashMap;
 use std::sync::Arc;
 
 /// Run the federation leaf, connecting to a hub and bridging state.
 ///
 /// This function connects to the hub, runs the federation protocol, and
 /// processes events in a loop. On disconnect, it reconnects if configured.
-pub async fn run_federation_leaf(
-    config: FederationConfig,
-    state: Arc<RouterState>,
-    sessions: Arc<DashMap<SessionId, Arc<Session>>>,
-    subscriptions: Arc<SubscriptionManager>,
-) {
+pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer) {
     let mut manager = FederationManager::new(config.clone());
     let event_tx = manager.event_sender();
     let mut event_rx = manager
@@ -91,32 +85,20 @@ pub async fn run_federation_leaf(
             LinkEvent::RemoteSet {
                 address,
                 value,
-                revision,
+                revision: _,
                 origin,
             } => {
-                match state.set(&address, value.clone(), &origin, revision, false, false, None) {
+                // Applied and delivered in order with every other write to
+                // the address. Each local subscriber gets what its scopes and
+                // the relay's visibility policy let it see. The revision is
+                // the hub's, not this relay's, so it is no expected revision:
+                // the hub's writes apply in the order they arrive.
+                match deliverer.write(&address, value, &origin, None) {
                     Ok(rev) => {
-                        let subscribers =
-                            subscriptions.find_subscribers(&address, Some(SignalType::Param));
-                        let set_msg = Message::Set(SetMessage {
-                            address: address.clone(),
-                            value,
-                            revision: Some(rev),
-                            lock: false,
-                            unlock: false, ttl: None,
-                        });
-                        if let Ok(bytes) = codec::encode(&set_msg) {
-                            for sub_session_id in &subscribers {
-                                if let Some(sub_session) = sessions.get(sub_session_id) {
-                                    let _ = sub_session.value().try_send(bytes.clone());
-                                }
-                            }
-                        }
                         tracing::debug!(
-                            "Federation: applied remote SET {} rev={} -> {} subscriber(s)",
+                            "Federation: applied remote SET {} rev={}",
                             address,
-                            rev,
-                            subscribers.len()
+                            rev
                         );
                     }
                     Err(e) => {
@@ -131,20 +113,11 @@ pub async fn run_federation_leaf(
             LinkEvent::RemotePublish { message, origin } => {
                 // Extract address from the publish message for subscriber lookup
                 if let Message::Publish(ref pub_msg) = message {
-                    let signal_type = pub_msg.signal.unwrap_or(SignalType::Event);
-                    let subscribers =
-                        subscriptions.find_subscribers(&pub_msg.address, Some(signal_type));
-                    if let Ok(bytes) = codec::encode(&message) {
-                        for sub_session_id in &subscribers {
-                            if let Some(sub_session) = sessions.get(sub_session_id) {
-                                let _ = sub_session.value().try_send(bytes.clone());
-                            }
-                        }
-                    }
+                    deliverer.deliver(&message);
                     tracing::debug!(
-                        "Federation: forwarded remote PUBLISH from {} to {} subscriber(s)",
-                        origin,
-                        subscribers.len()
+                        "Federation: forwarded remote PUBLISH on {} from {}",
+                        pub_msg.address,
+                        origin
                     );
                 } else {
                     tracing::debug!("Federation: received non-publish remote message from {}", origin);

@@ -21,6 +21,8 @@ use clasp_transport::{WebRtcConfig, WebRtcTransport};
 
 use crate::error::{ClientError, Result};
 
+mod send;
+
 /// Callback for P2P events
 pub type P2PEventCallback = Box<dyn Fn(P2PEvent) + Send + Sync>;
 
@@ -166,6 +168,13 @@ impl P2PManager {
         *self.event_callback.write() = Some(Box::new(callback));
     }
 
+    /// Pass an event to the callback, if one is set.
+    fn emit(&self, event: P2PEvent) {
+        if let Some(callback) = self.event_callback.read().as_ref() {
+            callback(event);
+        }
+    }
+
     /// Set the routing mode
     pub fn set_routing_mode(&self, mode: RoutingMode) {
         *self.routing_mode.write() = mode;
@@ -209,92 +218,16 @@ impl P2PManager {
             self.connections.remove(peer_session_id);
 
             // Notify via callback
-            if let Some(callback) = self.event_callback.read().as_ref() {
-                callback(P2PEvent::ConnectionFailed {
-                    peer_session_id: peer_session_id.to_string(),
-                    reason: format!("{} (using relay)", reason),
-                });
-            }
+            self.emit(P2PEvent::ConnectionFailed {
+                peer_session_id: peer_session_id.to_string(),
+                reason: format!("{} (using relay)", reason),
+            });
         }
     }
 
     /// Clear relay fallback status for a peer (P2P recovered)
     pub fn clear_relay_fallback(&self, peer_session_id: &str) {
         self.relay_fallback_peers.remove(peer_session_id);
-    }
-
-    /// Send data to a peer, automatically choosing P2P or relay
-    ///
-    /// Returns `SendResult::P2P` if sent via P2P, `SendResult::Relay` if sent via server relay,
-    /// or an error if both failed.
-    #[cfg(feature = "p2p")]
-    pub async fn send_to_peer(
-        &self,
-        peer_session_id: &str,
-        data: Bytes,
-        reliable: bool,
-    ) -> Result<SendResult> {
-        let routing_mode = self.routing_mode();
-
-        // Check routing mode and fallback status
-        let use_p2p = match routing_mode {
-            RoutingMode::ServerOnly => false,
-            RoutingMode::P2POnly => true,
-            RoutingMode::PreferP2P => {
-                // Use P2P unless peer is in fallback list
-                !self.should_use_relay(peer_session_id)
-            }
-        };
-
-        if use_p2p {
-            // Try P2P first
-            if let Some(connection) = self.connections.get(peer_session_id) {
-                if connection.state == P2PConnectionState::Connected {
-                    if let Some(ref transport) = connection.transport {
-                        match if reliable {
-                            transport.send_reliable(data.clone()).await
-                        } else {
-                            transport.send_unreliable(data.clone()).await
-                        } {
-                            Ok(()) => return Ok(SendResult::P2P),
-                            Err(e) => {
-                                // P2P send failed, fall back if allowed
-                                warn!("P2P send to {} failed: {}", peer_session_id, e);
-                                if self.config.auto_fallback && routing_mode != RoutingMode::P2POnly
-                                {
-                                    drop(connection);
-                                    self.mark_p2p_failed(peer_session_id, &e.to_string());
-                                    // Continue to relay fallback below
-                                } else {
-                                    return Err(ClientError::SendFailed(e.to_string()));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // P2P not available, check if we should fall back
-            if routing_mode == RoutingMode::P2POnly {
-                return Err(ClientError::P2PNotConnected(peer_session_id.to_string()));
-            }
-        }
-
-        // Use server relay
-        // Note: Actual relay implementation depends on how the server routes messages
-        // This sends through the normal message channel which the server will relay
-        Ok(SendResult::Relay)
-    }
-
-    #[cfg(not(feature = "p2p"))]
-    pub async fn send_to_peer(
-        &self,
-        _peer_session_id: &str,
-        _data: Bytes,
-        _reliable: bool,
-    ) -> Result<SendResult> {
-        // Without P2P feature, always use relay
-        Ok(SendResult::Relay)
     }
 
     /// Announce our P2P capability to the network
@@ -425,13 +358,11 @@ impl P2PManager {
                 data.len()
             );
             // Emit P2PEvent::Data
-            if let Some(callback) = p2p_manager_data.event_callback.read().as_ref() {
-                callback(P2PEvent::Data {
-                    peer_session_id: peer_id_data.clone(),
-                    data,
-                    reliable,
-                });
-            }
+            p2p_manager_data.emit(P2PEvent::Data {
+                peer_session_id: peer_id_data.clone(),
+                data,
+                reliable,
+            });
         });
 
         connection.transport = Some(transport);
@@ -482,12 +413,10 @@ impl P2PManager {
                 p2p_manager_timeout.connections.remove(&peer_id_timeout);
 
                 // Emit ConnectionFailed event
-                if let Some(callback) = p2p_manager_timeout.event_callback.read().as_ref() {
-                    callback(P2PEvent::ConnectionFailed {
-                        peer_session_id: peer_id_timeout.clone(),
-                        reason: format!("Connection timed out after {} seconds", timeout_secs),
-                    });
-                }
+                p2p_manager_timeout.emit(P2PEvent::ConnectionFailed {
+                    peer_session_id: peer_id_timeout.clone(),
+                    reason: format!("Connection timed out after {} seconds", timeout_secs),
+                });
             }
         });
 
@@ -517,6 +446,11 @@ impl P2PManager {
                 return Ok(());
             }
         } else {
+            return Ok(());
+        }
+
+        // Data a peer sent through the router rather than a link.
+        if self.deliver_relayed(address, payload) {
             return Ok(());
         }
 
@@ -581,12 +515,10 @@ impl P2PManager {
                 .insert(announce.session_id.clone(), announce.features.clone());
 
             // Notify via callback
-            if let Some(callback) = self.event_callback.read().as_ref() {
-                callback(P2PEvent::PeerAnnounced {
-                    session_id: announce.session_id,
-                    features: announce.features,
-                });
-            }
+            self.emit(P2PEvent::PeerAnnounced {
+                session_id: announce.session_id,
+                features: announce.features,
+            });
         }
     }
 
@@ -625,12 +557,10 @@ impl P2PManager {
             self.send_signal(peer_session_id, signal).await?;
 
             // Notify via callback
-            if let Some(callback) = self.event_callback.read().as_ref() {
-                callback(P2PEvent::Disconnected {
-                    peer_session_id: peer_session_id.to_string(),
-                    reason: Some("User requested disconnect".to_string()),
-                });
-            }
+            self.emit(P2PEvent::Disconnected {
+                peer_session_id: peer_session_id.to_string(),
+                reason: Some("User requested disconnect".to_string()),
+            });
         }
 
         Ok(())
@@ -727,13 +657,11 @@ impl P2PManager {
                 data.len()
             );
             // Emit P2PEvent::Data
-            if let Some(callback) = p2p_manager_data.event_callback.read().as_ref() {
-                callback(P2PEvent::Data {
-                    peer_session_id: peer_id_data.clone(),
-                    data,
-                    reliable,
-                });
-            }
+            p2p_manager_data.emit(P2PEvent::Data {
+                peer_session_id: peer_id_data.clone(),
+                data,
+                reliable,
+            });
         });
 
         // Create connection entry
@@ -857,14 +785,18 @@ impl P2PManager {
 
         if let Some(mut connection) = self.connections.get_mut(from) {
             if connection.correlation_id == correlation_id {
-                connection.state = P2PConnectionState::Connected;
+                // The peer saying its side is up raises the event only if
+                // our own DataChannel has not already done so.
+                let was = std::mem::replace(&mut connection.state, P2PConnectionState::Connected);
+                drop(connection);
+                if was == P2PConnectionState::Connected {
+                    return Ok(());
+                }
 
                 // Notify via callback
-                if let Some(callback) = self.event_callback.read().as_ref() {
-                    callback(P2PEvent::Connected {
-                        peer_session_id: from.to_string(),
-                    });
-                }
+                self.emit(P2PEvent::Connected {
+                    peer_session_id: from.to_string(),
+                });
             }
         }
 
@@ -887,12 +819,10 @@ impl P2PManager {
         self.connections.remove(from);
 
         // Notify via callback
-        if let Some(callback) = self.event_callback.read().as_ref() {
-            callback(P2PEvent::Disconnected {
-                peer_session_id: from.to_string(),
-                reason: reason.map(|s| s.to_string()),
-            });
-        }
+        self.emit(P2PEvent::Disconnected {
+            peer_session_id: from.to_string(),
+            reason: reason.map(|s| s.to_string()),
+        });
 
         Ok(())
     }
@@ -931,7 +861,7 @@ impl P2PManager {
         let our_session_id = self.session_id().ok_or(ClientError::NotConnected)?;
 
         if let Some(mut connection) = self.connections.get_mut(peer_session_id) {
-            connection.state = P2PConnectionState::Connected;
+            let was = std::mem::replace(&mut connection.state, P2PConnectionState::Connected);
 
             // Send connected notification to peer
             let signal = P2PSignal::Connected {
@@ -942,12 +872,15 @@ impl P2PManager {
             drop(connection); // Release the lock before async operation
             self.send_signal(peer_session_id, signal).await?;
 
-            // Notify via callback
-            if let Some(callback) = self.event_callback.read().as_ref() {
-                callback(P2PEvent::Connected {
-                    peer_session_id: peer_session_id.to_string(),
-                });
+            // The peer's notification may have arrived first and raised it.
+            if was == P2PConnectionState::Connected {
+                return Ok(());
             }
+
+            // Notify via callback
+            self.emit(P2PEvent::Connected {
+                peer_session_id: peer_session_id.to_string(),
+            });
         }
 
         Ok(())

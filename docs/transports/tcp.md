@@ -15,41 +15,33 @@ TCP transport provides reliable, ordered delivery over raw TCP sockets. It's bes
 - Environments where WebSocket overhead isn't justified
 - Intra-process or localhost connections
 
-For most other cases, WebSocket is a better choice -- it works through proxies and firewalls, which raw TCP does not.
+For most other cases, WebSocket is a better choice: it works through proxies and firewalls, which raw TCP does not.
 
 ## Important: The Relay Does Not Listen on TCP
 
-The `clasp-relay` binary only listens on WebSocket and optionally QUIC. It does **not** accept raw TCP connections.
+The `clasp-relay` binary takes CLASP over WebSocket and, with `--quic-port`, QUIC. It does **not** accept raw CLASP over TCP. The client libraries do not connect over TCP either.
 
 To accept TCP connections, embed the `clasp-router` crate in your own Rust binary:
 
 ```rust
 use clasp_router::Router;
-use clasp_transport::tcp::{TcpServer, TcpConfig};
+use clasp_transport::TcpServer;
 
-let router = Router::new();
-
-// Accept TCP connections
-let mut server = TcpServer::bind("0.0.0.0:7340").await?;
-loop {
-    let (sender, receiver, addr) = server.accept().await?;
-    router.add_client(sender, receiver, addr).await;
-}
+let router = Router::default();
+let server = TcpServer::bind("0.0.0.0:7340").await?;
+router.serve_on(server).await?;
 ```
+
+There is no TLS on this transport. Keep it on a trusted network.
 
 ## Rust Transport API
 
 ### Client
 
 ```rust
-use clasp_transport::tcp::{TcpTransport, TcpConfig};
+use clasp_transport::{TcpTransport, TransportSender};
 
-let config = TcpConfig {
-    addr: "192.168.1.100:7340".parse()?,
-    ..Default::default()
-};
-
-let (sender, receiver) = TcpTransport::connect(config).await?;
+let (sender, receiver) = TcpTransport::new().connect("192.168.1.100:7340").await?;
 
 sender.send(clasp_frame).await?;
 ```
@@ -57,7 +49,7 @@ sender.send(clasp_frame).await?;
 ### Server
 
 ```rust
-use clasp_transport::tcp::TcpServer;
+use clasp_transport::{TcpServer, TransportServer};
 
 let mut server = TcpServer::bind("0.0.0.0:7340").await?;
 let (sender, receiver, addr) = server.accept().await?;
@@ -71,7 +63,7 @@ Unlike WebSocket (which has built-in message boundaries), raw TCP is a byte stre
 [4 bytes: frame length (big-endian u32)] [frame payload]
 ```
 
-This is handled automatically by `TcpTransport` -- you send and receive complete CLASP frames without worrying about boundaries.
+This is handled automatically by `TcpTransport`: you send and receive complete CLASP frames without worrying about boundaries.
 
 ## Performance
 
@@ -97,12 +89,12 @@ TCP has slightly lower overhead than WebSocket (no WebSocket frame header), but 
 
 ## Troubleshooting
 
-**Connection refused** -- Make sure your server binary is listening on the expected port. Remember, `clasp-relay` does not accept TCP -- you need to embed `clasp-router`.
+**Connection refused**: Make sure your server binary is listening on the expected port. Remember, `clasp-relay` does not accept TCP, so you need to embed `clasp-router`.
 
-**Connection drops on WAN** -- Raw TCP connections are often blocked by firewalls and NATs. Use WebSocket for anything outside a trusted LAN.
+**Connection drops on WAN**: Raw TCP connections are often blocked by firewalls and NATs. Use WebSocket for anything outside a trusted LAN.
 
 ## See Also
 
-- [WebSocket Transport](websocket.md) -- the default, works through proxies
-- [UDP Transport](udp.md) -- unreliable but lowest latency
-- [Core Concepts: Transports](../core/transports.md) -- how transports fit into CLASP
+- [WebSocket Transport](websocket.md): the default, works through proxies
+- [UDP Transport](udp.md): unreliable but lowest latency
+- [Core Concepts: Transports](../core/transports.md): how transports fit into CLASP

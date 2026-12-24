@@ -2,6 +2,7 @@
 name = "clasp-transport"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -13,7 +14,9 @@ default = ["websocket", "tcp", "udp", "quic"]
 full = ["websocket", "tcp", "udp", "quic", "serial", "ble", "webrtc"]
 
 # WebSocket - native uses tokio-tungstenite, WASM uses web-sys
-websocket = ["tokio-tungstenite", "futures-util", "url"]
+websocket = ["tokio-tungstenite", "futures-util", "url", "socket2"]
+# The WebSocket server over TLS (wss://), with rustls on aws-lc-rs.
+websocket-tls = ["websocket", "tokio-rustls", "rustls"]
 wasm-websocket = ["wasm-bindgen", "wasm-bindgen-futures", "web-sys", "js-sys"]
 
 # Native-only transports (not available in WASM)
@@ -22,10 +25,13 @@ udp = []
 quic = ["quinn", "rustls", "rustls-native-certs"]
 serial = ["tokio-serial"]
 ble = ["btleplug", "uuid"]
-webrtc = ["webrtc-rs", "serde_json"]
+webrtc = ["webrtc-rs", "serde_json", "rustls"]
 
 # WASM build - only includes wasm-compatible transports
 wasm = ["wasm-websocket"]
+
+# Handshake metrics on the WebSocket server (the metrics crate)
+metrics = ["dep:metrics"]
 
 [dependencies]
 clasp-core = { workspace = true }
@@ -37,7 +43,6 @@ async-trait = { workspace = true }
 
 # Error handling
 thiserror = { workspace = true }
-anyhow = { workspace = true }
 
 # Logging
 tracing = { workspace = true }
@@ -46,6 +51,9 @@ tracing = { workspace = true }
 bytes = { workspace = true }
 parking_lot = { workspace = true }
 
+# Metrics (optional)
+metrics = { version = "0.24", optional = true }
+
 # WebSocket (optional)
 tokio-tungstenite = { workspace = true, optional = true }
 futures-util = { version = "0.3", optional = true }
@@ -53,8 +61,9 @@ url = { version = "2.5", optional = true }
 
 # QUIC (optional)
 quinn = { workspace = true, optional = true }
-rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["aws_lc_rs", "std"] }
 rustls-native-certs = { version = "0.8", optional = true }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 
 # Serial (optional)
 tokio-serial = { version = "5.4", optional = true }
@@ -64,7 +73,7 @@ btleplug = { version = "0.11", optional = true }
 uuid = { version = "1.0", optional = true }
 
 # WebRTC (optional)
-webrtc-rs = { package = "webrtc", version = "0.10", optional = true }
+webrtc-rs = { package = "webrtc", version = "0.14", optional = true }
 serde_json = { version = "1.0", optional = true }
 
 # TCP keepalive (optional)
@@ -87,8 +96,17 @@ web-sys = { version = "0.3", optional = true, features = [
 ] }
 
 [dev-dependencies]
+# CLASP crates by path only: cargo leaves path-only dev-dependencies out of
+# the published crate, which breaks the core/router/client cycle that would
+# otherwise stop `cargo publish --workspace`.
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-clasp-router = { workspace = true }
-clasp-client = { workspace = true }
-clasp-test-utils = { workspace = true }
+clasp-router = { path = "../clasp-router" }
+clasp-client = { path = "../clasp-client" }
+clasp-test-utils = { path = "../clasp-test-utils" }
 rcgen = "0.13"
+criterion = { workspace = true }
+
+[[bench]]
+name = "outbound_queue"
+harness = false
+

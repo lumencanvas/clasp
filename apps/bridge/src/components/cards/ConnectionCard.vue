@@ -16,9 +16,7 @@ const hasError = computed(() => props.connection.status === 'error' || !!props.c
 
 const routerInfo = computed(() => {
   const c = props.connection
-  const id = c.connectedRouterId || c.routerId
-  if (id) return routers.value.find(r => r.id === id) || null
-  return routers.value.find(r => r.status === 'running' || r.status === 'connected') || null
+  return routers.value.find(r => r.id === (c.connectedRouterId || c.routerId)) || null
 })
 
 function statusTitle(c: Connection): string {

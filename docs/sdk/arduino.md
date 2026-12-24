@@ -6,15 +6,11 @@ order: 5
 
 # Arduino SDK
 
-The CLASP Arduino library connects microcontrollers to a CLASP router over TCP. It works with any board that provides an Arduino `Client` interface -- ESP32, ESP8266, Ethernet shields, and more.
+The CLASP Arduino library connects microcontrollers to a CLASP router over TCP. It works with any board that provides an Arduino `Client` interface: ESP32, ESP8266, Ethernet shields, and more.
+
+> **The library speaks raw TCP, not WebSocket.** `clasp-relay` has no TCP listener, so a board cannot connect to it. The server that accepts it is `clasp-router` built with the `tcp` feature (see [Running a router](#running-a-router)), or your own program that embeds the [`clasp-router` crate](rust.md#which-crate-do-i-need) with its `tcp` feature.
 
 ## Installation
-
-### Arduino Library Manager
-
-Search for **Clasp** in the Arduino Library Manager and click Install.
-
-### Manual
 
 Download or clone `bindings/arduino/Clasp/` into your Arduino libraries folder:
 
@@ -22,13 +18,17 @@ Download or clone `bindings/arduino/Clasp/` into your Arduino libraries folder:
 ~/Arduino/libraries/Clasp/
 ```
 
-## Wiring
+## Running a router
 
-CLASP uses raw TCP to connect to a CLASP router. Start the router with TCP transport enabled:
+`clasp-router` is in the CLASP repository. The `tcp` feature is not on by default:
 
 ```bash
-clasp-router --transport tcp --listen 0.0.0.0:7330
+git clone https://github.com/lumencanvas/clasp.git
+cd clasp
+cargo run --release -p clasp-router-server --features tcp -- --transport tcp --listen 0.0.0.0:7330
 ```
+
+Add `--announce` to let boards find it with mDNS (see [ClaspDiscovery](#claspdiscovery-optional)). One `clasp-router` process serves one transport, so browsers cannot join the same process over WebSocket. The library sends no token: leave the router in its default open mode, on a network you trust.
 
 ```
 ┌──────────┐       TCP        ┌──────────────┐
@@ -43,11 +43,19 @@ No special wiring is needed beyond your board's network connection (WiFi or Ethe
 ## Quick Start
 
 ```cpp
-#include <WiFi.h>
+#include <WiFi.h>  // ESP8266: <ESP8266WiFi.h>
 #include <Clasp.h>
+
+const int LED_PIN = 2;
 
 WiFiClient tcp;
 ClaspClient clasp(tcp);
+
+bool connectClasp() {
+  if (!clasp.connect("192.168.1.100", 7330, "ESP32 Sensor")) return false;
+  clasp.set("/sensors/esp32/status", "online");
+  return true;
+}
 
 void onMessage(const char* address, ClaspValue value) {
   if (value.type == ClaspValue::Float) {
@@ -60,14 +68,16 @@ void setup() {
   WiFi.begin("MyNetwork", "password");
   while (WiFi.status() != WL_CONNECTED) delay(500);
 
-  if (clasp.connect("192.168.1.100", 7330, "ESP32 Sensor")) {
-    clasp.subscribe("/lights/brightness", onMessage);
-    clasp.set("/sensors/esp32/status", "online");
-  }
+  while (!connectClasp()) delay(2000);
+  clasp.subscribe("/lights/brightness", onMessage);
 }
 
 void loop() {
-  clasp.loop();
+  if (!clasp.loop()) {
+    delay(2000);
+    connectClasp();  // keeps the subscription
+    return;
+  }
 
   static unsigned long last = 0;
   if (millis() - last > 1000) {
@@ -86,13 +96,13 @@ void loop() {
 ClaspClient(Client& client);
 ```
 
-Accepts any Arduino `Client` -- `WiFiClient`, `EthernetClient`, `WiFiClientSecure`, etc.
+Accepts any Arduino `Client`: `WiFiClient`, `EthernetClient`, `WiFiClientSecure`, etc.
 
 #### Connection
 
 | Method | Description |
 |--------|-------------|
-| `bool connect(host, port, name)` | Connect to a CLASP router. Port defaults to 7330. |
+| `bool connect(host, port, name)` | Connect to a CLASP router and wait up to 5 s for its WELCOME. Port defaults to 7330. Sends existing subscriptions again. |
 | `bool connected()` | Returns true if connected. |
 | `void disconnect()` | Close the connection. |
 
@@ -114,7 +124,11 @@ bool subscribe(const char* pattern, MessageCallback callback);
 bool unsubscribe(const char* pattern);
 ```
 
-Supports `*` (single-level) and `**` (multi-level) wildcards. Max subscriptions: `CLASP_MAX_SUBSCRIPTIONS` (default 4).
+Supports `*` (single-level) and `**` (multi-level) wildcards. Max subscriptions: `CLASP_MAX_SUBSCRIPTIONS` (default 4). A pattern can be up to 63 characters. `subscribe()` returns `false` when it is not connected, when every slot is taken, or when the pattern is too long.
+
+There is no `get`. The router answers a subscription with the current values of the matching params, so subscribe to an address to read it.
+
+Subscriptions survive a lost connection: the next `connect()` sends them again. Subscribing the same pattern and callback again does nothing and returns `true`, so a sketch may also call `subscribe()` after every `connect()`. `unsubscribe()` while disconnected returns `false`, but the subscription is not sent again.
 
 #### Loop
 
@@ -128,7 +142,7 @@ Must be called in `loop()`. Reads available TCP bytes, reassembles frames, and d
 
 ```cpp
 struct ClaspValue {
-  enum Type { Null, Bool, Int, Float, String, Bytes };
+  enum Type : uint8_t { Null, Bool, Int, Float, String, Bytes };
   Type type;
   union { bool b; int32_t i; float f; };
   const char* str;  // Points into receive buffer (zero-copy)
@@ -153,15 +167,15 @@ if (discovery.find(result, 5000)) {
 }
 ```
 
-Sends mDNS queries for `_clasp._tcp.local` and returns the first result.
+Sends an mDNS query for `_clasp._tcp.local` and returns the first result. Needs a board whose core has `WiFiUdp.h` (ESP32, ESP8266, Pico W); elsewhere the class does not exist. `clasp-router --announce` can be found this way; `clasp-relay` does not announce itself.
 
 ## Configuration
 
-Define these before `#include <Clasp.h>` to override defaults:
+Define these before `#include <Clasp.h>` to override defaults, the same way in every file that includes it:
 
 | Define | Default | Description |
 |--------|---------|-------------|
-| `CLASP_MAX_PACKET_SIZE` | 256 | Max frame size in bytes |
+| `CLASP_MAX_PACKET_SIZE` | 256 | Size of the send and of the receive buffer, in bytes. At least 96 |
 | `CLASP_MAX_SUBSCRIPTIONS` | 4 | Max concurrent subscriptions |
 | `CLASP_KEEPALIVE_MS` | 15000 | Keepalive interval (0 to disable) |
 
@@ -171,17 +185,27 @@ Define these before `#include <Clasp.h>` to override defaults:
 #include <Clasp.h>
 ```
 
+Or set them as build flags, for example `build_flags = -DCLASP_MAX_PACKET_SIZE=512` in `platformio.ini`, or name the sizes in the sketch:
+
+```cpp
+ClaspClientSized<512, 8> clasp(tcp);          // packet size, subscriptions
+ClaspClientSized<512, 8, 30000> other(tcp2);  // and keepalive in ms
+```
+
+The buffers belong to the object the sketch declares, so the sizes need not match how the library was built. Up to library version 1.1.0 a define in the sketch changed the class layout in the sketch only and corrupted memory.
+
+A 4-byte length prefix counts toward the packet size. Larger messages are dropped, including the snapshot that answers a subscription: the router packs many params into one frame, so a wide pattern such as `/**` needs a larger buffer or a narrower pattern. A router with a name over 35 characters may need more than 96 bytes for its WELCOME.
+
 ## Memory Usage
 
-The library uses no heap allocation. All buffers are stack-allocated or statically sized.
+The library does not allocate on the heap. Everything is in the `ClaspClient` object. Measured with `avr-gcc` (Arduino Uno):
 
-| Component | RAM | Flash |
-|-----------|-----|-------|
-| ClaspClient | ~300 B + `CLASP_MAX_PACKET_SIZE` | ~4 KB |
-| Each subscription | ~40 B | -- |
-| ClaspDiscovery | ~200 B | ~2 KB |
+| Configuration | `sizeof(ClaspClient)` |
+|-----------|-----|
+| Defaults (256 byte packets, 4 subscriptions) | 828 bytes |
+| 128 byte packets, 2 subscriptions | 430 bytes |
 
-Typical total: **~800 bytes RAM** with default settings.
+That is two buffers of `CLASP_MAX_PACKET_SIZE`, 71 bytes for each subscription and 32 bytes for the rest; a little more on 32-bit boards. A sketch that connects, subscribes and sets takes about 4 KB of flash on an Uno, without the network library. `ClaspDiscovery::find` uses about 512 bytes of stack while it runs.
 
 ## Examples
 
@@ -195,12 +219,12 @@ Typical total: **~800 bytes RAM** with default settings.
 
 ## Limitations
 
-- **TCP only** -- no WebSocket or QUIC on Arduino (raw TCP is a valid CLASP transport)
-- **No E2E encryption** -- constrained devices lack the crypto primitives; use network-level security (TLS via `WiFiClientSecure`) or keep on a trusted LAN
-- **No auth tokens** -- CPSK tokens require Ed25519 which is too heavy for most MCUs
-- **Fixed buffers** -- messages larger than `CLASP_MAX_PACKET_SIZE` are dropped
-- **No JSON values** -- only scalar types (float, int, string, bool, null, bytes)
-- **Single connection** -- one router connection per `ClaspClient` instance
+- **TCP only**: no WebSocket or QUIC, so no connection to `clasp-relay`
+- **No E2E encryption**: constrained devices lack the crypto primitives; keep it on a trusted LAN. `clasp-router --transport tcp` does not serve TLS; `WiFiClientSecure` needs a TLS proxy in front of it
+- **No auth tokens**: HELLO is sent without a token, so a router in authenticated mode refuses the board
+- **Fixed buffers**: messages larger than `CLASP_MAX_PACKET_SIZE` are dropped
+- **No arrays or maps**: one in a SET arrives as `Null`; one in a snapshot ends it, and the params after it are missed. 64-bit integers are cut to 32 bits and doubles to floats
+- **Single connection**: one router connection per `ClaspClient` instance
 
 ## Platform Compatibility
 
@@ -209,17 +233,19 @@ The library works with any board that provides an Arduino `Client` interface (th
 | Board | Network | Notes |
 |-------|---------|-------|
 | ESP32 | WiFi, Ethernet | Most common target. `WiFiClient` or `EthernetClient`. |
-| ESP8266 | WiFi | `WiFiClient`. Limited RAM -- consider reducing `CLASP_MAX_PACKET_SIZE`. |
-| Arduino Uno + Ethernet Shield | Ethernet | 2 KB RAM -- set `CLASP_MAX_PACKET_SIZE` to 128 and `CLASP_MAX_SUBSCRIPTIONS` to 2. |
-| Arduino Mega + Ethernet Shield | Ethernet | 8 KB RAM -- default settings work. |
+| ESP8266 | WiFi | `WiFiClient` from `<ESP8266WiFi.h>`. Limited RAM: consider reducing `CLASP_MAX_PACKET_SIZE`. |
+| Arduino Uno + Ethernet Shield | Ethernet | 2 KB RAM: set `CLASP_MAX_PACKET_SIZE` to 128 and `CLASP_MAX_SUBSCRIPTIONS` to 2. |
+| Arduino Mega + Ethernet Shield | Ethernet | 8 KB RAM: default settings work. |
 | Teensy 4.x | Ethernet (built-in on 4.1) | Fast, plenty of RAM. |
 | RP2040 (Pico W) | WiFi | Via the Arduino-Pico core's `WiFiClient`. |
 | STM32 + W5500 | Ethernet | Via the STM32Ethernet library. |
 
-Any board not listed above should work as long as it has a `Client`-compatible TCP library and enough RAM for the buffers (~800 bytes with defaults).
+The examples are compiled for the ESP32, ESP8266, Pico W and Mega, and the client is tested on a desktop against a real router. It has not been run on every board in this table.
+
+Any board not listed above should work as long as it has a `Client`-compatible TCP library and enough RAM for the buffers (about 830 bytes with defaults).
 
 ## Next Steps
 
-- [JavaScript SDK](javascript.md) -- build CLASP clients in JS/TS
-- [Easy Client SDK](easy-client.md) -- high-level SDK for JS/TS
-- [Core Concepts](../concepts/architecture.md) -- CLASP architecture and signal types
+- [JavaScript SDK](javascript.md): build CLASP clients in JS/TS
+- [Easy Client SDK](easy-client.md): high-level SDK for JS/TS
+- [Core Concepts](../concepts/architecture.md): CLASP architecture and signal types

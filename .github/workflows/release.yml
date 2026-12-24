@@ -34,19 +34,20 @@ jobs:
             artifact: clasp-service.exe
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/bin/
@@ -58,8 +59,8 @@ jobs:
 
       - name: Build
         run: |
-          cargo build --release --target ${{ matrix.target }} -p clasp-service
-          cargo build --release --target ${{ matrix.target }} -p clasp-cli
+          cargo build --locked --release --target ${{ matrix.target }} -p clasp-service
+          cargo build --locked --release --target ${{ matrix.target }} -p clasp-cli
 
       - name: Package binaries
         shell: bash
@@ -76,7 +77,7 @@ jobs:
           tar -czvf clasp-${{ matrix.target }}.tar.gz *
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clasp-${{ matrix.target }}
           path: dist/clasp-${{ matrix.target }}.tar.gz
@@ -97,28 +98,49 @@ jobs:
             target: win
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Build Rust binaries
+        if: runner.os != 'macOS'
         run: |
-          cargo build --release -p clasp-service
-          cargo build --release -p clasp-router-server
+          cargo build --locked --release -p clasp-service
+          cargo build --locked --release -p clasp-router-server
+
+      # Both macOS apps (arm64 and x64) bundle target/release/*, so the
+      # binaries there are universal: built for both and merged with lipo.
+      # A plain build on the arm64 runner put arm64 binaries in the x64 app.
+      - name: Build Rust binaries (macOS universal)
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --locked --release --target "$target" -p clasp-service -p clasp-router-server
+          done
+          mkdir -p target/release
+          for bin in clasp-service clasp-router; do
+            lipo -create -output "target/release/$bin" \
+              "target/aarch64-apple-darwin/release/$bin" \
+              "target/x86_64-apple-darwin/release/$bin"
+            lipo -info "target/release/$bin"
+          done
 
       - name: Install dependencies
         working-directory: apps/bridge
-        run: npm install
+        run: npm ci
 
       - name: Build Electron app (macOS with signing & notarization)
         if: runner.os == 'macOS'
@@ -142,57 +164,116 @@ jobs:
 
       - name: Upload macOS DMG
         if: matrix.os == 'macos-latest'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clasp-bridge-macos-dmg
           path: apps/bridge/release/*.dmg
 
       - name: Upload macOS ZIP
         if: matrix.os == 'macos-latest'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clasp-bridge-macos-zip
           path: apps/bridge/release/*-mac.zip
 
       - name: Upload Linux AppImage
         if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clasp-bridge-linux-appimage
           path: apps/bridge/release/*.AppImage
 
       - name: Upload Linux deb
         if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clasp-bridge-linux-deb
           path: apps/bridge/release/*.deb
 
       - name: Upload Windows installer
         if: matrix.os == 'windows-latest'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clasp-bridge-windows-installer
           path: apps/bridge/release/*.exe
 
+  relay-image:
+    name: Relay image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Version from the tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # From this checkout, --locked (root Dockerfile). The marketplace
+      # setup and the droplet compose run this tag.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile
+          target: relay
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/clasp-relay:${{ steps.version.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/clasp-relay:latest
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      # Keyless: the signature names this workflow and tag. Check with
+      # cosign verify --certificate-identity-regexp 'github.com/lumencanvas/clasp/' --certificate-oidc-issuer https://token.actions.githubusercontent.com <image>
+      - name: Sign the image
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/clasp-relay@${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE"
+
   create-release:
     name: Create Release
-    needs: [build-rust, build-electron]
+    needs: [build-rust, build-electron, relay-image]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
 
       - name: Display artifacts
         run: ls -R artifacts
 
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      # SHA256SUMS lists every release file; its keyless signature
+      # (SHA256SUMS.sigstore.json) ties it to this workflow and tag.
+      - name: Checksums and signature
+        run: |
+          mkdir -p sums
+          find artifacts -type f \( -name '*.tar.gz' -o -name '*.dmg' -o -name '*.zip' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.exe' \) -exec cp {} sums/ \;
+          (cd sums && sha256sum * > ../SHA256SUMS)
+          cat SHA256SUMS
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+
       - name: Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           draft: false
           generate_release_notes: true
@@ -203,5 +284,7 @@ jobs:
             artifacts/**/*.AppImage
             artifacts/**/*.deb
             artifacts/**/*.exe
+            SHA256SUMS
+            SHA256SUMS.sigstore.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

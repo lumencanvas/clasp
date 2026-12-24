@@ -17,7 +17,10 @@ export interface ClaspOptions {
   name?: string
   /** Authentication token (cpsk_, cap_, or ent_ prefix) */
   token?: string
-  /** Enable E2E encryption for all set/emit operations */
+  /**
+   * Refuse to send plaintext: every send outside an encrypted room fails.
+   * It encrypts nothing by itself; join a room with `c.room()`.
+   */
   encrypted?: boolean
   /** Auto-reconnect on disconnect (default: true) */
   reconnect?: boolean
@@ -25,18 +28,26 @@ export interface ClaspOptions {
   authUrl?: string
 }
 
-/** Options for device registration. */
+/** Options for creating an account on the relay's auth server. */
 export interface RegisterOptions {
-  name: string
-  scopes?: string[]
-  username?: string
-  password?: string
+  /** 2 to 32 characters */
+  username: string
+  /** 6 characters or more */
+  password: string
+  /** A guest's `Device.id`, to keep it when the guest signs up. Needs `guestSecret`. */
+  userId?: string
+  /** The `Device.guestSecret` that came with `userId` */
+  guestSecret?: string
 }
 
 /** Options for guest access. */
 export interface GuestOptions {
-  scopes?: string[]
+  /** Display name; refused if a registered user has it */
   name?: string
+  /** A guest id issued earlier, to be the same guest again. Needs `guestSecret`. */
+  userId?: string
+  /** The `Device.guestSecret` that came with `userId` */
+  guestSecret?: string
 }
 
 /** Options for login. */
@@ -45,35 +56,12 @@ export interface LoginOptions {
   password: string
 }
 
-/** Options for provisioning a child device. */
-export interface ProvisionOptions {
-  name: string
-  scopes: string[]
-  type?: 'cpsk' | 'capability'
-  expires?: string
-  delegatable?: boolean
-}
-
-/** Credential bundle returned by provision(). */
-export interface Credentials {
-  token: string
-  url: string
-  name: string
-  scopes: string[]
-  expires?: string
-  toJSON(): string
-  toEnv(): string
-}
-
-/** Options for creating a child device. */
-export interface ChildDeviceOptions {
-  name: string
-  scopes: string[]
-}
-
 /** Options for creating/joining an encrypted room. */
 export interface RoomOptions {
-  /** Password to gate room access */
+  /**
+   * Secret every member must know to get the key. Use a long random one: the
+   * relay can try guesses against the proofs members publish.
+   */
   password?: string
   /** Auto-rotate encryption keys on this interval (e.g. '1h', '5m') */
   rotateKeys?: string
@@ -81,11 +69,11 @@ export interface RoomOptions {
   onKeyChange?: (peerId: string, oldFingerprint: string, newFingerprint: string) => boolean | Promise<boolean>
   /** Callback on key rotation events */
   onRotation?: () => void
-  /** Max age (ms) for stale announcements. Default: 300000 (5 min) */
+  /** Refuse members' announcements older than this (ms). Off by default. */
   maxAnnouncementAge?: number
 }
 
-/** Programmatic rule definition. */
+/** A rule for `buildRuleJSON()` and `c.rule()`, which build JSON for the relay's `--rules` file. */
 export interface RuleDefinition {
   /** Human-readable name (defaults to id) */
   name?: string
@@ -99,9 +87,10 @@ export interface RuleDefinition {
   below?: number
   /** Address pattern that triggers on event publish (on_event) */
   onEvent?: string
-  /** Triggers on session join events */
+  /** @deprecated The relay's rules engine has no session triggers:
+   *  buildRuleJSON throws. Trigger on an event your clients publish. */
   onSessionJoin?: string
-  /** Triggers on session leave events */
+  /** @deprecated As onSessionJoin. */
   onSessionLeave?: string
   /** Conditions that must be true for the rule to fire.
    *  Simple form: { '/path': value } checks equality.
@@ -135,29 +124,52 @@ export type RuleTransform =
   | { type: 'scale'; factor: number; offset: number }
   | { type: 'clamp'; min: number; max: number }
   | { type: 'threshold'; value: number; above?: Value; below?: Value }
-  | { type: 'invert' }
+  | { type: 'invert'; min?: number; max?: number }
+  // Deprecated: the relay's rules engine has no map, round or abs, and
+  // buildRuleJSON throws for them. Kept so code naming them still compiles.
   | { type: 'map'; table: Record<string, Value> }
   | { type: 'round'; precision?: number }
   | { type: 'abs' }
 
-/** Bridge protocol types. */
-export type BridgeProtocol = 'osc' | 'midi' | 'mqtt' | 'artnet' | 'sacn' | 'dmx'
+/** Bridge protocol types (the protocols `clasp bridge` runs). */
+export type BridgeProtocol =
+  | 'osc'
+  | 'midi'
+  | 'mqtt'
+  | 'artnet'
+  | 'sacn'
+  | 'dmx'
+  | 'websocket'
+  | 'http'
+  | 'socketio'
 
-/** Options for bridge creation. */
+/** Options for a `clasp bridge` command. */
 export interface BridgeOptions {
+  /** Port to listen on (OSC, Art-Net, WebSocket, HTTP); becomes `--addr 0.0.0.0:{port}` */
   port?: number
-  namespace?: string
+  /** The protocol side's address (`--addr`), when a port is not enough */
+  addr?: string
+  /** OSC, MIDI and Art-Net: where to send output of the same protocol (`--output`) */
+  output?: string
+  /** MQTT broker, `host:port` or `mqtt://host:port` */
   broker?: string
+  /** MQTT topic filters to subscribe to */
   topics?: string[]
-  /** Auth token for router connection */
+  /** Token for the router (passed as `CLASP_TOKEN`) */
   token?: string
-  /** Enable auto-reconnect to router */
-  reconnect?: boolean
-  /** Serial device path (for DMX) */
+  /** Serial port (DMX) */
   serial?: string
-  /** ArtNet universe number */
+  /** Universe (Art-Net, DMX; for sACN the one universe received) */
   universe?: number
-  /** ArtNet subnet number */
+  /** Other protocol options, passed as `-o key=value` */
+  extra?: Record<string, unknown>
+  /** Docker image with the `clasp` CLI, for `toDockerCompose()` (default `clasp-cli`) */
+  image?: string
+  /** @deprecated Not supported by `clasp bridge`; ignored. Bridges use their protocol's namespace. */
+  namespace?: string
+  /** @deprecated Not supported by `clasp bridge`; ignored. */
+  reconnect?: boolean
+  /** @deprecated Not supported by `clasp bridge`; ignored. */
   subnet?: number
 }
 
@@ -195,33 +207,47 @@ export interface WriteRule {
   pre_checks?: WriteCheck[]
 }
 
-/** Individual write check. */
+/** Individual write check (see the app config schema reference). */
 export interface WriteCheck {
-  type: 'state_field_equals_session' | 'state_not_null' | 'value_field_equals_session'
-    | 'segment_equals_session' | 'either_state_not_null' | 'require_value_field'
-    | 'reject_unless_path_matches'
+  type: 'state_field_equals_session' | 'state_not_null' | 'state_null'
+    | 'value_field_equals_session' | 'segment_equals_session' | 'segment_not_state_field'
+    | 'either_state_not_null' | 'require_value_field' | 'reject_unless_path_matches'
   field?: string
+  /** State address to look up; `{address}` is the address being written. */
   lookup?: string
+  /** For `either_state_not_null`. */
+  lookup_a?: string
+  lookup_b?: string
   segment?: string
   pattern?: string
+  /** For `reject_unless_path_matches` (required there). */
+  message?: string
+  /** @deprecated The relay reads `lookup_a`; it never read this. */
   path_a?: string
+  /** @deprecated The relay reads `lookup_b`; it never read this. */
   path_b?: string
   allow_if_missing?: boolean
+  /** For `value_field_equals_session`: writing null passes. */
+  allow_null?: boolean
 }
 
-/** Snapshot field redaction. */
+/** Field redaction, applied to every delivery. */
 export interface SnapshotTransform {
   path: string
-  redact_fields: string[]
+  redact_fields?: string[]
 }
 
-/** Snapshot visibility rule. */
+/** Visibility rule, applied to every delivery. Give `path` or `path_contains`. */
 export interface SnapshotVisibility {
-  path: string
+  path?: string
+  /** Matches any address containing this text; wins over `path`. */
+  path_contains?: string
   visible: boolean | 'owner' | 'require_state_not_null'
   owner_segment?: string
   public_sub?: string
   lookup?: string
+  /** The rule applies only while nothing is set at this address (needs `path`). */
+  unless_set?: string
 }
 
 /** Rate limit config. */
@@ -238,6 +264,10 @@ export interface RelayConfig {
   host?: string
   name?: string
   authPort?: number
+  /** Turn off `/auth/guest` (`--no-guest`). */
+  noGuest?: boolean
+  /** Turn off `/auth/register` (`--no-register`). */
+  noRegister?: boolean
   corsOrigin?: string | string[]
   adminTokenPath?: string
   tokenTtl?: number
@@ -249,21 +279,27 @@ export interface RelayConfig {
   verbose?: boolean
   logLevel?: 'error' | 'warn' | 'info' | 'debug' | 'trace'
   persist?: { path: string; interval?: number }
-  journal?: { path: string; batchSize?: number; flushMs?: number } | 'memory'
+  journal?: { path: string } | 'memory'
+  /** Admin API port (`--admin-port`): entity registry, journal queries, token revocation. Needs `authPort`. */
+  adminPort?: number
   cert?: string
   key?: string
+  /** Serve `wss://` with `cert` and `key` (`--ws-tls`; default true when both are set) */
+  wsTls?: boolean
   appConfig?: AppConfig | string
   rules?: Record<string, unknown> | string
   trustAnchors?: string[]
   capMaxDepth?: number
   registryDb?: string
-  mqtt?: { port: number; namespace?: string }
-  osc?: { port: number; namespace?: string }
+  /** `tls`: serve MQTT over TLS with the relay's certificate (`--mqtt-tls`). */
+  mqtt?: { port: number; namespace?: string; allowPlaintext?: boolean; tls?: boolean }
+  osc?: { port: number; namespace?: string; allowUnauthenticated?: boolean }
   quic?: { port: number; cert: string; key: string }
   federation?: { hub: string; id: string; namespaces: string[]; token?: string }
   rendezvous?: { port?: number; ttl?: number }
   drainTimeout?: number
   healthPort?: number
+  healthHost?: string
 }
 
 /** Re-export core types for convenience. */

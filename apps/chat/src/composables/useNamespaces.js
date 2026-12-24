@@ -2,7 +2,7 @@ import { ref, computed, readonly } from 'vue'
 import { useClasp } from './useClasp.js'
 import { useIdentity } from './useIdentity.js'
 import { ADDR } from '../lib/constants.js'
-import { hashPassword, generateSalt } from '../lib/crypto.js'
+import { newRoomPassword, isPasswordProtected, roomSecret } from '../lib/roomPassword.js'
 
 // Shared state
 const namespaceTree = ref(new Map()) // ns path -> { meta, rooms: Map<roomId, roomInfo>, children: Set<childNs> }
@@ -282,16 +282,15 @@ async function createNamespace(path, { description = '', isPublic = true, passwo
     createdAt: Date.now(),
   }
 
+  // The salt and a check value, never the password or its hash (see
+  // lib/roomPassword.js). The relay hides `__auth` paths from everyone,
+  // so the check has to live in the meta that joiners read.
   if (password) {
-    const salt = generateSalt()
-    const hash = await hashPassword(password, salt)
-    // Store hash/salt at a separate non-browsable path so wildcard subscriptions
-    // on ns-meta/* don't leak them to every client.
-    set(`${ADDR.NS_META}/${safePath}`, meta)
-    set(`${ADDR.NS_META}/${safePath}/__auth`, { passwordHash: hash, passwordSalt: salt })
-  } else {
-    set(`${ADDR.NS_META}/${safePath}`, meta)
+    const { passwordSalt, passwordCheck } = await newRoomPassword(password)
+    meta.passwordSalt = passwordSalt
+    meta.passwordCheck = passwordCheck
   }
+  set(`${ADDR.NS_META}/${safePath}`, meta)
 
   // Bootstrap tree node
   ensureNode(safePath)
@@ -364,19 +363,15 @@ async function unlockNamespace(ns, password) {
   const { subscribe, connected } = useClasp()
   if (!connected.value) return false
 
-  // Fetch auth data from the separate __auth path (not exposed via wildcard browse)
-  const auth = await new Promise((resolve) => {
-    const unsub = subscribe(`${ADDR.NS_META}/${safePath}/__auth`, (data) => {
+  const meta = await new Promise((resolve) => {
+    const unsub = subscribe(`${ADDR.NS_META}/${safePath}`, (data) => {
       resolve(data)
       unsub()
     })
     setTimeout(() => { unsub(); resolve(null) }, 3000)
   })
 
-  if (auth && auth.passwordHash && auth.passwordSalt) {
-    const hash = await hashPassword(password, auth.passwordSalt)
-    if (hash !== auth.passwordHash) return false
-  }
+  if (isPasswordProtected(meta) && !(await roomSecret(meta, password))) return false
 
   // Success
   unlockedNamespaces.value.add(safePath)
@@ -406,21 +401,7 @@ async function lookupNamespace(ns) {
   })
 
   if (!meta) return null
-
-  // Check if there's an __auth record (indicates password-protected)
-  const auth = await new Promise((resolve) => {
-    const unsub = subscribe(`${ADDR.NS_META}/${safePath}/__auth`, (data) => {
-      resolve(data)
-      unsub()
-    })
-    setTimeout(() => { unsub(); resolve(null) }, 2000)
-  })
-
-  // Return meta with a flag indicating password protection, but NOT the hash itself
-  if (auth && auth.passwordHash) {
-    return { ...meta, hasPassword: true }
-  }
-  return meta
+  return { ...meta, hasPassword: isPasswordProtected(meta) }
 }
 
 async function deleteNamespace(ns) {
@@ -496,14 +477,21 @@ async function changeNamespacePassword(ns, newPassword) {
   const node = namespaceTree.value.get(safePath)
   if (node?.meta?.createdBy && node.meta.createdBy !== userId.value) return
 
+  const meta = { ...(node?.meta || {}) }
+  delete meta.passwordSalt
+  delete meta.passwordCheck
   if (newPassword) {
-    const salt = generateSalt()
-    const hash = await hashPassword(newPassword, salt)
-    set(`${ADDR.NS_META}/${safePath}/__auth`, { passwordHash: hash, passwordSalt: salt })
-  } else {
-    // Remove password
-    set(`${ADDR.NS_META}/${safePath}/__auth`, null)
+    const { passwordSalt, passwordCheck } = await newRoomPassword(newPassword)
+    meta.passwordSalt = passwordSalt
+    meta.passwordCheck = passwordCheck
   }
+  set(`${ADDR.NS_META}/${safePath}`, meta)
+  if (node) {
+    node.meta = meta
+    namespaceTree.value = new Map(namespaceTree.value)
+  }
+  // Namespaces from before 5.0 kept a hash here
+  set(`${ADDR.NS_META}/${safePath}/__auth`, null)
 }
 
 function getChildNamespaces(parentPath) {

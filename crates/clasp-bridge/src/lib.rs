@@ -16,6 +16,7 @@
 //! - HTTP/REST (request-response API)
 
 pub mod error;
+pub mod factory;
 pub mod mapping;
 pub mod traits;
 pub mod transform;
@@ -46,8 +47,11 @@ pub mod socketio;
 
 #[cfg(feature = "http")]
 pub mod http;
+#[cfg(feature = "http")]
+mod http_guard;
 
 pub use error::{BridgeError, Result};
+pub use factory::{create_bridge, BridgeSpec};
 pub use mapping::{AddressMapping, ValueTransform};
 pub use traits::{Bridge, BridgeConfig, BridgeEvent};
 pub use transform::{Aggregator, AggregatorState, Condition, CurveType, Transform, TransformState};

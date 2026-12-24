@@ -4,7 +4,8 @@ const props = defineProps({
 })
 const emit = defineEmits(['update', 'remove'])
 
-const ACTIONS = ['read', 'write', 'subscribe', 'emit', 'admin', '*']
+// The relay accepts read, write and admin ('*' is an alias of admin).
+const ACTIONS = ['read', 'write', 'admin']
 
 function update(field, value) {
   emit('update', { ...props.scope, [field]: value })

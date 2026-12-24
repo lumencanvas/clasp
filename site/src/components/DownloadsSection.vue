@@ -29,8 +29,8 @@ const downloads = [
 ]
 
 const features = [
-  'Multi-protocol servers (OSC, MQTT, WebSocket, HTTP, Art-Net, DMX)',
-  'Visual signal routing with transforms',
+  'Connections for OSC, MIDI, MQTT, WebSocket, HTTP, Art-Net, sACN and DMX',
+  'Routes from one protocol to another, with transforms',
   'Learn mode for quick MIDI/OSC mapping',
   'Real-time signal monitor',
   'Automatic state persistence'
@@ -60,6 +60,7 @@ const features = [
       <div class="macos-note">
         <b>macOS users:</b> If you see "damaged and can't be opened", run this in Terminal:
         <code>xattr -cr /Applications/CLASP\ Bridge.app</code>
+        The app is not signed by Apple yet, and this command turns off the check for it. Use it only on a copy you downloaded from our GitHub releases.
       </div>
 
       <div class="download-grid">

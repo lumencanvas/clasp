@@ -275,7 +275,7 @@ async fn register_with_existing_user_id_returns_409() {
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
-/// H7: login rate limiting — too many failed attempts should return 429
+/// H7: login rate limiting: too many failed attempts should return 429
 #[tokio::test]
 async fn login_rate_limiting_blocks_after_max_attempts() {
     let app = setup_app();
@@ -342,18 +342,18 @@ async fn guest_with_invalid_user_id_format_returns_400() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Valid user_id should work
-    let (status, body) = post_json(
+    // A well-formed id passes the format check, but the relay did not issue
+    // it, so it is refused (see guest_identity_test.rs)
+    let (status, _) = post_json(
         app,
         "/auth/guest",
         json!({ "user_id": "u-12345-abcdef", "name": "legit" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["user_id"], "u-12345-abcdef");
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
-/// M6: registration rate limiting — too many registrations from same IP
+/// M6: registration rate limiting: too many registrations from same IP
 #[tokio::test]
 async fn registration_rate_limiting_blocks_after_max_attempts() {
     let app = setup_app();
@@ -495,7 +495,7 @@ fn scope_write_implies_read_on_friend_requests_at_action_level() {
         "strict read scopes should NOT cover other user's request inbox");
 }
 
-/// H2: CORS — explicit origin should be set when provided
+/// H2: CORS: explicit origin should be set when provided
 #[tokio::test]
 async fn cors_explicit_origin_is_set() {
     let config = load_chat_config();

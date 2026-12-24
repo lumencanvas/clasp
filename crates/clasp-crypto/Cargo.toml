@@ -19,10 +19,11 @@ fs-store = ["dep:tokio"]
 [dependencies]
 # Crypto primitives (RustCrypto)
 aes-gcm = "0.10"
-p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+p256 = { version = "0.14", features = ["ecdh", "ecdsa", "getrandom"] }
 hkdf = "0.12"
+hmac = "0.12"
 sha2 = "0.10"
-ecdsa = { version = "0.16", features = ["signing", "verifying"] }
+ecdsa = { version = "0.17", features = ["algorithm"] }
 
 # Serialization
 serde = { workspace = true }
@@ -40,7 +41,7 @@ clasp-client = { workspace = true, optional = true }
 clasp-core = { workspace = true, optional = true }
 
 # Optional: filesystem key store
-tokio = { workspace = true, features = ["fs"], optional = true }
+tokio = { workspace = true, features = ["fs", "io-util"], optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }

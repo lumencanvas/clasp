@@ -1,5 +1,6 @@
 import { execFileSync } from 'child_process'
 import { accessSync, constants } from 'fs'
+import { createRequire } from 'module'
 import { join } from 'path'
 
 const BINARY_NAME = 'clasp-relay'
@@ -26,7 +27,8 @@ function tryPlatformPackage(): string | null {
   if (!pkg) return null
 
   try {
-    const pkgPath = require.resolve(`${pkg}/package.json`)
+    // A plain `require` does not exist in the ES module build.
+    const pkgPath = createRequire(import.meta.url).resolve(`${pkg}/package.json`)
     const binPath = join(pkgPath, '..', 'bin', BINARY_NAME)
     if (isExecutable(binPath)) return binPath
   } catch {
@@ -86,9 +88,11 @@ export function resolveBinary(explicit?: string): string {
 
   throw new Error(
     `Could not find clasp-relay binary. Install it via one of:\n` +
-    `  - npm install @clasp-to/relay-${process.platform}-${process.arch}\n` +
-    `  - cargo install clasp-relay\n` +
-    `  - Set CLASP_RELAY_BIN environment variable\n` +
+    (PLATFORM_PACKAGES[`${process.platform}-${process.arch}`]
+      ? `  - npm install ${PLATFORM_PACKAGES[`${process.platform}-${process.arch}`]} (once it is published)\n`
+      : '') +
+    `  - Build it from source: cargo build --release in deploy/relay of github.com/lumencanvas/clasp\n` +
+    `  - Set CLASP_RELAY_BIN to the path of a binary\n` +
     `  - Add clasp-relay to your PATH`
   )
 }

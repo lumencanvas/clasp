@@ -9,10 +9,8 @@ const api = {
   startServer: (config) => ipcRenderer.invoke('start-server', config),
   stopServer: (id) => ipcRenderer.invoke('stop-server', id),
 
-  // Bridge management
-  getBridges: () => ipcRenderer.invoke('get-bridges'),
-  createBridge: (config) => ipcRenderer.invoke('create-bridge', config),
-  deleteBridge: (id) => ipcRenderer.invoke('delete-bridge', id),
+  // The setup as commands
+  exportCommands: (setup) => ipcRenderer.invoke('export-commands', setup),
 
   // Server logs and diagnostics
   getServerLogs: (id) => ipcRenderer.invoke('get-server-logs', id),
@@ -37,8 +35,7 @@ const api = {
   sendTestSignalBatch: (signals) => ipcRenderer.invoke('send-test-signal-batch', { signals }),
 
   // Signal routing
-  sendSignal: (bridgeId, address, value) =>
-    ipcRenderer.invoke('send-signal', { bridgeId, address, value }),
+  routeSignal: (signal) => ipcRenderer.invoke('route-signal', signal),
 
   // Learn mode
   startLearnMode: (target) => ipcRenderer.invoke('start-learn-mode', target),
@@ -106,6 +103,10 @@ const api = {
   onBridgeReady: (callback) => {
     ipcRenderer.on('bridge-ready', (event, ready) => callback(ready));
     return () => ipcRenderer.removeAllListeners('bridge-ready');
+  },
+  onBridgeProtocols: (callback) => {
+    ipcRenderer.on('bridge-protocols', (event, protocols) => callback(protocols));
+    return () => ipcRenderer.removeAllListeners('bridge-protocols');
   },
   onBridgeRouterStatus: (callback) => {
     ipcRenderer.on('bridge-router-status', (event, status) => callback(status));

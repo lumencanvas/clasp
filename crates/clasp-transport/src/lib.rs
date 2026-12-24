@@ -13,7 +13,10 @@
 //! - BLE (Bluetooth Low Energy, wireless controllers) - native only
 //! - WebRTC (P2P, NAT traversal, low-latency)
 
+#[cfg(feature = "rustls")]
+mod crypto;
 pub mod error;
+pub mod outbound;
 pub mod traits;
 
 // Native WebSocket (uses tokio-tungstenite)
@@ -43,10 +46,17 @@ pub mod ble;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
 
+#[cfg(feature = "rustls")]
+pub use crypto::install_crypto_provider;
 pub use error::{Result, TransportError};
+pub use outbound::{DropPolicy, OutboundQueue, PushOutcome, Queued};
 pub use traits::{Transport, TransportEvent, TransportReceiver, TransportSender, TransportServer};
 
 // Native WebSocket exports
+/// The rustls the WebSocket server's TLS is built on, for its
+/// `ServerConfig` (see [`WebSocketServer::with_tls`]).
+#[cfg(feature = "websocket-tls")]
+pub use tokio_rustls::rustls;
 #[cfg(all(feature = "websocket", not(target_arch = "wasm32")))]
 pub use websocket::{WebSocketConfig, WebSocketServer, WebSocketTransport};
 
@@ -67,7 +77,12 @@ pub use ble::{BleConfig, BleTransport};
 pub use webrtc::{WebRtcConfig, WebRtcTransport};
 
 #[cfg(all(feature = "quic", not(target_arch = "wasm32")))]
-pub use quic::{QuicConfig, QuicConnection, QuicTransport};
+pub use quic::{QuicConfig, QuicConnection, QuicReceiver, QuicSender, QuicTransport};
 
 #[cfg(all(feature = "serial", not(target_arch = "wasm32")))]
 pub use serial::{SerialConfig, SerialTransport};
+
+/// Compiles the samples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

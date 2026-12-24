@@ -4,11 +4,11 @@
  * ECDSA P-256 for signing, HKDF-SHA256 for key derivation.
  *
  * Ported from apps/chat/src/lib/crypto.js with TypeScript types.
- * Returns Uint8Array instead of base64 strings — caller decides encoding.
+ * Returns Uint8Array instead of base64 strings: the caller decides encoding.
  */
 
 // TS 5.9+ workaround: Uint8Array<ArrayBufferLike> is not directly assignable
-// to BufferSource. This is safe — Web Crypto accepts Uint8Array at runtime.
+// to BufferSource. This is safe: Web Crypto accepts Uint8Array at runtime.
 const buf = (data: Uint8Array): BufferSource => data as unknown as BufferSource
 
 // --- AES-256-GCM ---

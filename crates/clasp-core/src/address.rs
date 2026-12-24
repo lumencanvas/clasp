@@ -13,6 +13,10 @@
 
 use crate::{Error, Result};
 
+mod glob;
+pub use glob::glob_match;
+use glob::segment_matches;
+
 /// A parsed Clasp address
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Address {
@@ -27,14 +31,14 @@ impl Address {
             return Err(Error::InvalidAddress("empty address".to_string()));
         }
 
-        if !s.starts_with('/') {
+        let Some(rest) = s.strip_prefix('/') else {
             return Err(Error::InvalidAddress(format!(
                 "address must start with '/': {}",
                 s
             )));
-        }
+        };
 
-        let segments: Vec<String> = s[1..].split('/').map(|s| s.to_string()).collect();
+        let segments: Vec<String> = rest.split('/').map(|s| s.to_string()).collect();
 
         // Validate segments
         for (i, seg) in segments.iter().enumerate() {
@@ -78,9 +82,9 @@ impl Address {
         self.segments.iter().any(|s| s.contains('*'))
     }
 
-    /// Check if this address matches a pattern
+    /// Check if this address matches a pattern, as [`glob_match()`] does.
     pub fn matches(&self, pattern: &Address) -> bool {
-        match_segments(&self.segments, &pattern.segments)
+        glob_match(pattern.as_str(), self.as_str())
     }
 }
 
@@ -106,101 +110,69 @@ impl TryFrom<String> for Address {
     }
 }
 
-/// Match address segments against pattern segments
-fn match_segments(addr: &[String], pattern: &[String]) -> bool {
-    let mut ai = 0;
-    let mut pi = 0;
-
-    while pi < pattern.len() {
-        let pat = &pattern[pi];
-
-        if pat == "**" {
-            // ** matches zero or more segments
-            if pi == pattern.len() - 1 {
-                // ** at end matches everything
-                return true;
-            }
-
-            // Try to match remaining pattern after **
-            let next_pat = &pattern[pi + 1];
-            while ai < addr.len() {
-                if match_single(&addr[ai], next_pat) {
-                    // Try matching rest of pattern
-                    if match_segments(&addr[ai..], &pattern[pi + 1..]) {
-                        return true;
-                    }
-                }
-                ai += 1;
-            }
-            return false;
-        } else if ai >= addr.len() || !match_single(&addr[ai], pat) {
-            return false;
-        }
-
-        ai += 1;
-        pi += 1;
-    }
-
-    ai == addr.len()
-}
-
-/// Match a single segment against a pattern segment
-fn match_single(segment: &str, pattern: &str) -> bool {
-    if pattern == "*" {
-        true
-    } else {
-        segment == pattern
-    }
-}
-
-/// A compiled pattern for efficient matching
+/// A pattern, matched as [`glob_match()`] matches.
 #[derive(Debug, Clone)]
 pub struct Pattern {
     address: Address,
-    _regex: Option<regex_lite::Regex>,
 }
 
 impl Pattern {
-    /// Compile a pattern from an address string
+    /// Compile a pattern from an address string. Any valid address is a
+    /// valid pattern; characters that are special in a regular expression
+    /// are ordinary here.
     pub fn compile(s: &str) -> Result<Self> {
-        let address = Address::parse(s)?;
-
-        // Build regex for efficient matching (only used for complex patterns)
-        // Note: We prefer glob_match for actual matching as it handles all cases correctly
-        let regex = if address.is_pattern() {
-            // Build regex for potential use, but matches() uses glob_match directly
-            // ** matches zero or more path segments (including slashes)
-            // * matches zero or more characters within a segment
-            let regex_str = s
-                .replace("/**", "§§") // Temp placeholder for /**/
-                .replace("/**/", "§§/") // Handle mid-pattern /**/
-                .replace('*', "[^/]*") // * = zero or more non-slash chars
-                .replace("§§", "(/[^/]+)*"); // ** = zero or more /segment
-            let regex_str = format!("^{}$", regex_str);
-            Some(
-                regex_lite::Regex::new(&regex_str)
-                    .map_err(|e| Error::InvalidPattern(e.to_string()))?,
-            )
-        } else {
-            None
-        };
-
         Ok(Self {
-            address,
-            _regex: regex,
+            address: Address::parse(s)?,
         })
     }
 
-    /// Check if an address matches this pattern
-    /// Uses glob_match for consistent behavior with client-side matching
+    /// Check if an address matches this pattern, as [`glob_match()`] does.
     pub fn matches(&self, addr: &str) -> bool {
         if self.address.is_pattern() {
-            // Use glob_match for pattern matching (consistent with client)
-            glob_match::glob_match(self.address.as_str(), addr)
+            glob_match(self.address.as_str(), addr)
         } else {
             // Exact match for non-patterns
             addr == self.address.as_str()
         }
+    }
+
+    /// Whether every address that `pattern` can match is one this pattern
+    /// matches. `pattern` is a subscription pattern, or any glob that is
+    /// expanded with [`glob_match()`] (as a snapshot is); without glob
+    /// characters it is a single address and this is [`matches`].
+    ///
+    /// Matching the pattern as if it were an address is not enough: a `*`
+    /// here matches the literal segment `**` there, which stands for any
+    /// depth. The answer errs on the side of `false`: a pattern this one does
+    /// cover can be refused (one using `?`, `[...]`, `{...}`, a `**` inside
+    /// a segment, or a few unusual combinations of `**`), one it does not
+    /// cover never passes.
+    ///
+    /// [`matches`]: Self::matches
+    pub fn covers(&self, pattern: &str) -> bool {
+        // What glob_match treats specially; `\` escapes the next character.
+        const GLOB: [char; 5] = ['*', '?', '[', '{', '\\'];
+        if !pattern.contains(GLOB) {
+            return self.matches(pattern);
+        }
+        let outer = self.address.as_str();
+        if !self.address.is_pattern() {
+            // An exact address covers no glob.
+            return false;
+        }
+        if outer.contains(['?', '[', '{', '\\'])
+            || pattern.contains(['?', '[', '{', '\\'])
+            || has_partial_globstar(outer)
+            || has_partial_globstar(pattern)
+        {
+            // Not compared segment by segment: `{a,b/c}` can span segments,
+            // and so can a `**` inside a segment (`/a/x**` matches
+            // `/a/x/y/z`). Only the same glob, or everything, covers it.
+            return outer == pattern || outer == "/**";
+        }
+        let outer: Vec<&str> = outer.split('/').collect();
+        let inner: Vec<&str> = pattern.split('/').collect();
+        covers_segments(&outer, &inner)
     }
 
     /// Check if an Address matches this pattern
@@ -214,14 +186,217 @@ impl Pattern {
     }
 }
 
-// Use glob-match for simple cases
-pub fn glob_match(pattern: &str, address: &str) -> bool {
-    glob_match::glob_match(pattern, address)
+/// Whether a segment of `pattern` holds `**` with other characters, such as
+/// `x**`: glob_match lets that cross segment boundaries.
+fn has_partial_globstar(pattern: &str) -> bool {
+    pattern
+        .split('/')
+        .any(|segment| segment.contains("**") && segment != "**")
+}
+
+/// Whether the glob `outer` covers the glob `inner`, segment by segment.
+/// Both use only `*` within a segment and `**` as a whole segment.
+///
+/// A `**` matches zero or more segments in the middle of a pattern and one
+/// or more at its end (`/a/**` matches `/a/` but not `/a`), as in
+/// [`glob_match()`]. Each `**` of `outer` takes a run of `inner`'s segments
+/// that, at its shortest, is as long as the `**` needs.
+fn covers_segments(outer: &[&str], inner: &[&str]) -> bool {
+    // Fewest segments the inner segment at `j` matches.
+    let least = |j: usize| -> usize {
+        if inner[j] == "**" {
+            usize::from(j + 1 == inner.len())
+        } else {
+            1
+        }
+    };
+    // covered[i][j]: outer[i..] covers inner[j..]. Filled from the end.
+    let (n, m) = (outer.len(), inner.len());
+    let mut covered = vec![vec![false; m + 1]; n + 1];
+    covered[n][m] = true;
+    for i in (0..n).rev() {
+        for j in (0..=m).rev() {
+            covered[i][j] = if outer[i] == "**" {
+                let needs = usize::from(i + 1 == n);
+                let mut taken = 0;
+                let mut any = false;
+                for (k, &rest) in covered[i + 1].iter().enumerate().skip(j) {
+                    if taken >= needs && rest {
+                        any = true;
+                        break;
+                    }
+                    if k < m {
+                        taken += least(k);
+                    }
+                }
+                any
+            } else if j < m && inner[j] != "**" {
+                let segment_covered = if inner[j].contains('*') {
+                    // A wildcard segment: only `*` or the same glob covers it.
+                    outer[i] == "*" || outer[i] == inner[j]
+                } else {
+                    segment_matches(outer[i], inner[j])
+                };
+                segment_covered && covered[i + 1][j + 1]
+            } else {
+                false
+            };
+        }
+    }
+    covered[0][0]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn covers_a_narrower_pattern_and_refuses_a_wider_one() {
+        let covers = |outer: &str, inner: &str| Pattern::compile(outer).unwrap().covers(inner);
+        for (outer, inner) in [
+            ("/a/**", "/a/**"),
+            ("/a/**", "/a/b"),
+            ("/a/**", "/a/*"),
+            ("/a/**", "/a/*/c"),
+            ("/a/**", "/a/**/c"),
+            ("/a/**", "/a/b/**"),
+            ("/**", "/**"),
+            ("/**", "/x/{a,b}"),
+            ("/a/*", "/a/*"),
+            ("/a/*", "/a/b*"),
+            ("/a/*", "/a/b"),
+            ("/a/*/c", "/a/*/c"),
+            ("/a/**/c", "/a/**/c"),
+            ("/a/**/c", "/a/*/c"),
+            ("/a/**/c", "/a/c"),
+            ("/a/b*", "/a/b*"),
+            ("/a/b*", "/a/bc"),
+            ("/a/x**", "/a/x**"),
+            ("/**", "/a/x**"),
+        ] {
+            assert!(covers(outer, inner), "{outer} should cover {inner}");
+        }
+        for (outer, inner) in [
+            ("/a/*", "/a/**"),
+            ("/a/*", "/a/*/b"),
+            ("/a/*", "/*"),
+            ("/a/**", "/**"),
+            ("/a/**", "/*/b"),
+            ("/a/**", "/a"),
+            ("/a/b*", "/a/*"),
+            ("/a/b*", "/a/c*"),
+            ("/a/*/c", "/a/**"),
+            ("/a/*/c", "/a/**/c"),
+            ("/a/**/c", "/a/**"),
+            ("/a/**/c", "/a/*"),
+            ("/a/*/*", "/a/{b/c,d}"),
+            ("/a/*", "/a/?"),
+            ("/a/*", "/a/[bc]"),
+            ("/a/*", "/a/\\*"),
+            ("/a/b", "/a/*"),
+            ("/**/b", "/**"),
+            // A `**` inside a segment crosses segments in glob_match.
+            ("/public/*", "/public/x**"),
+            ("/a/*", "/a/**x"),
+            ("/a/*", "/a/x**y"),
+            ("/a/*", "/a/***"),
+            ("/a/*/c", "/a/b**/c"),
+            ("/a/x**", "/a/x*"),
+        ] {
+            assert!(!covers(outer, inner), "{outer} should not cover {inner}");
+        }
+    }
+
+    /// Without glob characters the inner pattern is one address, so `covers`
+    /// is `matches`.
+    #[test]
+    fn covers_an_address_as_matches_does() {
+        for (outer, address) in [
+            ("/a/**", "/a/b/c"),
+            ("/a/**", "/a"),
+            ("/a/*", "/a/b"),
+            ("/a/*", "/a/b/c"),
+            ("/a/b", "/a/b"),
+            ("/a/**/c", "/a/c"),
+        ] {
+            let pattern = Pattern::compile(outer).unwrap();
+            assert_eq!(
+                pattern.covers(address),
+                pattern.matches(address),
+                "{outer} {address}"
+            );
+        }
+    }
+
+    /// Whenever `covers` says yes, every address the inner pattern matches
+    /// is matched by the outer one. Checked over every address of up to four
+    /// segments drawn from a small set that includes the empty segment.
+    #[test]
+    fn covers_never_admits_an_address_the_outer_pattern_refuses() {
+        let parts = ["", "a", "b", "c", "bc", "x"];
+        let mut addresses = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..4 {
+            frontier = frontier
+                .iter()
+                .flat_map(|prefix| parts.iter().map(move |p| format!("{prefix}/{p}")))
+                .collect();
+            addresses.extend(frontier.iter().cloned());
+        }
+        addresses.retain(|a| !a.is_empty());
+        let patterns = [
+            "/**",
+            "/a/**",
+            "/a/*",
+            "/a/b*",
+            "/a/*/c",
+            "/a/**/c",
+            "/*",
+            "/*/b",
+            "/a/*/*",
+            "/a/**/*",
+            "/*/**",
+            "/a/b/**",
+            "/**/c",
+            "/a/*/**",
+            "/**/*",
+            "/a/**/b/*",
+            "/a/",
+            "/a/b/",
+            "/*/*",
+            "/**/**",
+            "/a/**/**",
+            "/a/*/",
+            "/a/**/",
+            "/*/**/c",
+            "/**/b/**",
+            "/a/*c",
+            "/*/*/*",
+            "/a/b**",
+            "/*/b**",
+            "/a/**c",
+            "/**b",
+            "/a/bc/*",
+            "/b*/*",
+            "/*c/**",
+        ];
+        for outer in patterns {
+            let compiled = Pattern::compile(outer).unwrap();
+            for inner in patterns {
+                if !compiled.covers(inner) {
+                    continue;
+                }
+                for address in &addresses {
+                    if glob_match(inner, address) {
+                        assert!(
+                            glob_match(outer, address),
+                            "{outer} covers {inner}, which matches {address}, but {outer} does not"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn test_parse_valid() {
@@ -235,6 +410,25 @@ mod tests {
     fn test_parse_invalid() {
         assert!(Address::parse("").is_err());
         assert!(Address::parse("no/leading/slash").is_err());
+    }
+
+    /// Pins existing behaviour: `parse` checks for the leading slash before it
+    /// slices, so it was already safe on a multibyte first character. This is
+    /// not a regression test for the `find_subscribers` panic.
+    #[test]
+    fn test_parse_multibyte_never_panics() {
+        // No leading slash: rejected, not sliced.
+        assert!(Address::parse("\u{e9}/x").is_err());
+        assert!(Address::parse("\u{1F600}").is_err());
+        assert!(Pattern::compile("\u{e9}/**").is_err());
+
+        // Multibyte segments after the slash are ordinary segments.
+        let addr = Address::parse("/\u{e9}/\u{65e5}\u{672c}").unwrap();
+        assert_eq!(addr.segments(), ["\u{e9}", "\u{65e5}\u{672c}"]);
+        let pattern = Pattern::compile("/\u{e9}/*").unwrap();
+        assert!(pattern.matches("/\u{e9}/x"));
+        assert!(!pattern.matches("\u{e9}/x"));
+        assert!(!glob_match("/**", "\u{e9}/x"));
     }
 
     #[test]

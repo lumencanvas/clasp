@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import Sidebar from './Sidebar.vue'
 import TabBar from './TabBar.vue'
 import RouterModal from '../modals/RouterModal.vue'
+import RemoteRouterModal from '../modals/RemoteRouterModal.vue'
 import ConnectionModal from '../modals/ConnectionModal.vue'
 import ExportModal from '../modals/ExportModal.vue'
 import { useMonitor } from '../../composables/useMonitor'
@@ -10,6 +11,7 @@ import { useDiagnostics } from '../../composables/useDiagnostics'
 import { useRouters } from '../../composables/useRouters'
 import { useDevices } from '../../composables/useDevices'
 import { useConfig } from '../../composables/useConfig'
+import { useElectron } from '../../composables/useElectron'
 import { useNotifications } from '../../composables/useNotifications'
 
 const { signalRate } = useMonitor()
@@ -18,9 +20,16 @@ const { routers } = useRouters()
 const { devices } = useDevices()
 const { exportToFile, importFromFile } = useConfig()
 const { notify } = useNotifications()
+const { invoke } = useElectron()
+
+const appVersion = ref('')
+onMounted(async () => {
+  appVersion.value = (await invoke<string>('getAppVersion')) ?? ''
+})
 
 const sidebarOpen = ref(false)
 const routerModalRef = ref<InstanceType<typeof RouterModal> | null>(null)
+const remoteRouterModalRef = ref<InstanceType<typeof RemoteRouterModal> | null>(null)
 const connectionModalRef = ref<InstanceType<typeof ConnectionModal> | null>(null)
 const exportModalRef = ref<InstanceType<typeof ExportModal> | null>(null)
 
@@ -33,7 +42,8 @@ function closeSidebar() {
 }
 
 function openRouterModal(router?: any) {
-  routerModalRef.value?.open(router)
+  if (router?.isRemote) remoteRouterModalRef.value?.open(router)
+  else routerModalRef.value?.open(router)
 }
 
 function openConnectionModal(connection?: any) {
@@ -88,7 +98,7 @@ async function handleImport() {
         <button class="titlebar-btn" @click="exportModalRef?.open()" title="Export CLI/Docker/Client">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
         </button>
-        <span class="titlebar-version">v4.0.3</span>
+        <span v-if="appVersion" class="titlebar-version">v{{ appVersion }}</span>
       </div>
     </header>
 
@@ -97,6 +107,7 @@ async function handleImport() {
         :open="sidebarOpen"
         @close="closeSidebar"
         @add-router="openRouterModal"
+        @add-remote="remoteRouterModalRef?.open()"
         @add-connection="openConnectionModal"
         @edit-router="openRouterModal"
         @edit-connection="openConnectionModal"
@@ -130,6 +141,7 @@ async function handleImport() {
     </footer>
 
     <RouterModal ref="routerModalRef" />
+    <RemoteRouterModal ref="remoteRouterModalRef" />
     <ConnectionModal ref="connectionModalRef" />
     <ExportModal ref="exportModalRef" />
   </div>

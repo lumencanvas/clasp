@@ -20,6 +20,22 @@ pub trait KeyStore: Send + Sync {
     async fn save_tofu_record(&self, id: &str, record: TofuRecord) -> Result<()>;
     /// Load a TOFU fingerprint record.
     async fn load_tofu_record(&self, id: &str) -> Result<Option<TofuRecord>>;
+    /// Save an identity's signing key (a JWK with the private scalar `d`).
+    /// The default keeps it with the group keys under a reserved id.
+    async fn save_identity_key(&self, identity_id: &str, data: KeyData) -> Result<()> {
+        self.save_group_key(&identity_key_id(identity_id), data)
+            .await
+    }
+    /// Load an identity's signing key.
+    async fn load_identity_key(&self, identity_id: &str) -> Result<Option<KeyData>> {
+        self.load_group_key(&identity_key_id(identity_id)).await
+    }
+}
+
+/// Reserved store id of an identity's signing key: a NUL byte cannot start
+/// a CLASP base path.
+fn identity_key_id(identity_id: &str) -> String {
+    format!("\0identity:{identity_id}")
 }
 
 /// In-memory key store for testing or ephemeral use.
@@ -129,15 +145,49 @@ impl FileSystemKeyStore {
         path: &std::path::Path,
         data: &[u8],
     ) -> std::result::Result<(), CryptoError> {
+        // Keys are for the owner only: directories 0700, files 0600 from
+        // the moment they exist.
         if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent)
+            let mut dirs = tokio::fs::DirBuilder::new();
+            dirs.recursive(true);
+            #[cfg(unix)]
+            dirs.mode(0o700);
+            dirs.create(parent)
                 .await
                 .map_err(|e| CryptoError::Storage(format!("create dir: {e}")))?;
+            // A directory an older version created keeps its mode otherwise.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                tokio::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+                    .await
+                    .map_err(|e| CryptoError::Storage(format!("chmod dir: {e}")))?;
+            }
         }
         let tmp = path.with_extension("tmp");
-        tokio::fs::write(&tmp, data)
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options
+            .open(&tmp)
             .await
             .map_err(|e| CryptoError::Storage(format!("write tmp: {e}")))?;
+        // A leftover temp file keeps its mode on open: set it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .await
+                .map_err(|e| CryptoError::Storage(format!("chmod tmp: {e}")))?;
+        }
+        tokio::io::AsyncWriteExt::write_all(&mut file, data)
+            .await
+            .map_err(|e| CryptoError::Storage(format!("write tmp: {e}")))?;
+        tokio::io::AsyncWriteExt::flush(&mut file)
+            .await
+            .map_err(|e| CryptoError::Storage(format!("write tmp: {e}")))?;
+        drop(file);
         tokio::fs::rename(&tmp, path)
             .await
             .map_err(|e| CryptoError::Storage(format!("rename: {e}")))?;

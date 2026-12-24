@@ -346,8 +346,8 @@ void test_hello_frame() {
   const uint8_t* payload = buf + CLASP_TCP_PREFIX_SIZE + CLASP_FRAME_HEADER_SIZE;
   ASSERT(payload[0] == CLASP_MSG_HELLO, "msg type is HELLO");
   ASSERT(payload[1] == CLASP_PROTOCOL_VERSION, "version is 3");
-  // Features: param(0x80) + event(0x40) + stream(0x20) = 0xE0
-  ASSERT(payload[2] == 0xE0, "features = param|event|stream");
+  // Features: param(0x80) + event(0x40) + stream(0x20) + noack(0x02) = 0xE2
+  ASSERT(payload[2] == 0xE2, "features = param|event|stream|noack");
 
   const char* name;
   uint16_t nameLen;

@@ -4,7 +4,7 @@ import { useRouters } from '../../composables/useRouters'
 defineProps<{ modelValue: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
-const { availableRouters } = useRouters()
+const { routers } = useRouters()
 </script>
 
 <template>
@@ -13,11 +13,12 @@ const { availableRouters } = useRouters()
     <select
       class="select"
       :value="modelValue"
+      required
       @change="emit('update:modelValue', ($event.target as HTMLSelectElement).value)"
     >
-      <option value="">-- No Router --</option>
+      <option value="" disabled>Choose a router</option>
       <option
-        v-for="router in availableRouters"
+        v-for="router in routers"
         :key="router.id"
         :value="router.id"
       >

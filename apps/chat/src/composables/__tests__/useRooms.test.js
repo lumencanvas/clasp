@@ -80,25 +80,33 @@ describe('useRooms', () => {
     )
   })
 
+  it('createRoom names the creator in the meta the relay checks', () => {
+    const { createRoom } = useRooms()
+    createRoom({ name: 'Test', type: 'text', isPublic: false })
+    const meta = mockSet.mock.calls.find(c => c[0].endsWith('/meta'))[1]
+    expect(meta.creatorId).toBeTruthy()
+    const registry = mockSet.mock.calls.find(c => c[0].includes('/chat/registry/'))
+    expect(registry).toBeUndefined()
+  })
+
   it('createRoom with password stores hasPassword flag', () => {
     const { createRoom } = useRooms()
     createRoom({
       name: 'Secret',
       type: 'text',
       isPublic: true,
-      passwordHash: 'hash123',
       passwordSalt: 'salt123',
+      passwordCheck: 'check123',
     })
     // Registry should have hasPassword flag
     expect(mockSet).toHaveBeenCalledWith(
       expect.stringContaining('/chat/registry/rooms/'),
       expect.objectContaining({ hasPassword: true })
     )
-    // Meta should have hash and salt
-    expect(mockSet).toHaveBeenCalledWith(
-      expect.stringContaining('/meta'),
-      expect.objectContaining({ passwordHash: 'hash123', passwordSalt: 'salt123' })
-    )
+    // Meta has the salt and the check, never the room secret
+    const meta = mockSet.mock.calls.find(c => c[0].endsWith('/meta'))[1]
+    expect(meta).toMatchObject({ passwordSalt: 'salt123', passwordCheck: 'check123' })
+    expect(meta).not.toHaveProperty('passwordHash')
   })
 
   it('joinRoom adds to joined set', () => {

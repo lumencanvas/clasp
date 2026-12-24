@@ -2,6 +2,7 @@
 name = "clasp-bridge"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -16,11 +17,11 @@ osc = ["rosc"]
 midi = ["midir"]
 artnet = ["artnet_protocol"]
 sacn = ["sacn-lib"]
-dmx = []
-mqtt = ["rumqttc"]
+dmx = ["serialport"]
+mqtt = ["rumqttc", "rustls-native-certs"]
 websocket = ["tokio-tungstenite"]
 socketio = ["rust_socketio"]
-http = ["axum", "tower", "tower-http", "reqwest"]
+http = ["axum", "tower-http", "reqwest"]
 lens = ["clasp-lens"]
 
 [dependencies]
@@ -34,7 +35,6 @@ async-trait = { workspace = true }
 
 # Error handling
 thiserror = { workspace = true }
-anyhow = { workspace = true }
 
 # Logging
 tracing = { workspace = true }
@@ -44,17 +44,22 @@ rosc = { workspace = true, optional = true }
 midir = { workspace = true, optional = true }
 artnet_protocol = { workspace = true, optional = true }
 
+# USB DMX interfaces (ENTTEC DMX USB Pro, Open DMX / FTDI)
+serialport = { version = "4.7", optional = true, default-features = false }
+
 # sACN/E1.31
 sacn-lib = { package = "sacn", version = "0.11", optional = true }
 
 # Protocols - Modern
-rumqttc = { version = "0.24", optional = true }
+rumqttc = { version = "0.25", optional = true }
+# The platform root certificates for MQTT over TLS (rustls-pki-types 1,
+# as rumqttc 0.25's rustls 0.23 uses).
+rustls-native-certs = { version = "0.7", optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 rust_socketio = { version = "0.6", optional = true, default-features = false, features = ["async"] }
 
 # HTTP Server
 axum = { version = "0.7", optional = true, features = ["json", "macros"] }
-tower = { version = "0.4", optional = true }
 tower-http = { version = "0.5", optional = true, features = ["cors", "trace"] }
 reqwest = { version = "0.12", optional = true, default-features = false, features = ["json", "rustls-tls"] }
 
@@ -74,10 +79,15 @@ evalexpr = "11.3"
 jsonpath_lib = "0.3"
 
 [dev-dependencies]
+# CLASP crates by path only: cargo leaves path-only dev-dependencies out of
+# the published crate, which breaks the core/router/client cycle that would
+# otherwise stop `cargo publish --workspace`.
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-clasp-router = { workspace = true }
-clasp-client = { workspace = true }
-clasp-test-utils = { workspace = true }
+# mqtts: a TLS MQTT broker for tests/mqtt_tls_ca_test.rs.
+clasp-router = { path = "../clasp-router", features = ["mqtt-server", "mqtts"] }
+rcgen = "0.13"
+clasp-client = { path = "../clasp-client" }
+clasp-test-utils = { path = "../clasp-test-utils" }
 rosc = { workspace = true }
 midir = { workspace = true }
 artnet_protocol = { workspace = true }

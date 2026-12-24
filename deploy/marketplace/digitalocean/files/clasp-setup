@@ -11,6 +11,20 @@ CERT_DIR="${DATA_DIR}/certs"
 COMPOSE_FILE="${CLASP_DIR}/docker-compose.yml"
 CADDY_FILE="${CLASP_DIR}/Caddyfile"
 TOKEN_FILE="${DATA_DIR}/admin.token"
+# Images, pinned. The release that ships this script publishes the relay
+# image with its version; Caddy and DefraDB are pinned by digest.
+RELAY_IMAGE="${CLASP_RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.0.0}"
+CADDY_IMAGE="caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+DEFRA_IMAGE="sourcenetwork/defradb:1.2.0@sha256:41a4a7ceeb025f346480e71f0687c3a1289031e3a8c7a97e06d8b120e03fd3f5"
+# The release tag this script comes from, for the reinstall hint.
+CLASP_REF="v5.0.0"
+# The relay image runs as this user and group (deploy/relay/Dockerfile).
+RELAY_UID=999
+RELAY_GID=999
+# Caddy's address on the compose network: the relay trusts the client
+# address in X-Forwarded-For only from it.
+NET_SUBNET="172.29.0.0/24"
+CADDY_IP="172.29.0.10"
 
 # ---------------------------------------------------------------
 # Helpers
@@ -35,17 +49,40 @@ info() {
   echo "  $1"
 }
 
+# An answer that must not be empty. With a default, Enter takes it. At the
+# end of the input it fails, which ends the script, instead of asking forever.
 ask() {
-  local prompt="$1" default="${2:-}" value
+  local prompt="$1" default="${2:-}" value=""
   if [ -n "$default" ]; then
-    read -rp "  ${prompt} [${default}]: " value
+    read -rp "  ${prompt} [${default}]: " value || [ -n "$value" ] || return 1
     echo "${value:-$default}"
   else
-    while [ -z "${value:-}" ]; do
-      read -rp "  ${prompt}: " value
+    while [ -z "$value" ]; do
+      read -rp "  ${prompt}: " value || [ -n "$value" ] || return 1
     done
     echo "$value"
   fi
+}
+
+# An answer that may be empty: Enter skips it.
+ask_optional() {
+  local prompt="$1" value=""
+  read -rp "  ${prompt}: " value || [ -n "$value" ] || return 1
+  echo "$value"
+}
+
+# A whole number of at least 1. A 0 means something else to the relay (a
+# token TTL of a year, a snapshot every 30 s), read the deprecated 4.5 way.
+ask_positive() {
+  local prompt="$1" default="$2" value
+  while true; do
+    value=$(ask "$prompt" "$default") || return 1
+    if [[ "$value" =~ ^[0-9]+$ ]] && [[ ! "$value" =~ ^0+$ ]]; then
+      echo "$value"
+      return
+    fi
+    echo "  Enter a whole number, 1 or more." >&2
+  done
 }
 
 ask_yn() {
@@ -61,8 +98,9 @@ ask_choice() {
   echo "${value:-$default}"
 }
 
+# Relay tokens are `cpsk_` and 32 hex digits; the relay ignores others.
 gen_token() {
-  openssl rand -base64 32 | tr -d '/+=' | head -c 32
+  echo "cpsk_$(openssl rand -hex 16)"
 }
 
 add_flag() {
@@ -85,7 +123,7 @@ fi
 if ! command -v docker &>/dev/null; then
   echo "Error: docker not found."
   echo "Run the bootstrap script first:"
-  echo "  curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/main/deploy/marketplace/digitalocean/bootstrap.sh | bash"
+  echo "  curl -fsSL https://raw.githubusercontent.com/lumencanvas/clasp/${CLASP_REF}/deploy/marketplace/digitalocean/bootstrap.sh | bash"
   exit 1
 fi
 
@@ -218,6 +256,7 @@ METRICS_PORT="9090"
 
 ENABLE_HEALTH=true
 HEALTH_PORT="7360"
+ADMIN_PORT="7351"
 DRAIN_TIMEOUT="30"
 
 RENDEZVOUS_PORT="7340"
@@ -297,13 +336,13 @@ if [ "$ENABLE_AUTH" = true ]; then
   info "Without auth, anyone who can reach the relay can read/write"
   info "any address. Fine for local dev, not for production."
   echo ""
-  TOKEN_TTL=$(ask "Token TTL in seconds (how long tokens last, 0 = forever)" "$TOKEN_TTL")
+  TOKEN_TTL=$(ask_positive "Token TTL in seconds (how long tokens last; every token expires)" "$TOKEN_TTL")
 else
   info "Authentication is disabled."
   echo ""
   if ask_yn "Enable authentication? (y/n)" "n"; then
     ENABLE_AUTH=true
-    TOKEN_TTL=$(ask "Token TTL in seconds (0 = forever)" "$TOKEN_TTL")
+    TOKEN_TTL=$(ask_positive "Token TTL in seconds (every token expires)" "$TOKEN_TTL")
   fi
 fi
 
@@ -330,6 +369,28 @@ if [ "$ENABLE_MQTT" = false ]; then
 fi
 if [ "$ENABLE_OSC" = false ]; then
   ask_yn "Enable OSC bridge? (y/n)" "n" && ENABLE_OSC=true
+fi
+
+if [ "$ENABLE_MQTT" = true ] && [ "$ENABLE_AUTH" = true ]; then
+  echo ""
+  info "MQTT clients send their token as the password. The relay serves MQTT"
+  info "over TLS with the certificate set up for QUIC (--mqtt-tls);"
+  info "without one, tokens cross the network in the clear."
+  if ask_yn "Serve MQTT, in the clear unless QUIC TLS is set up? (y/n)" "n"; then
+    MQTT_ALLOW_PLAINTEXT=true
+  else
+    ENABLE_MQTT=false
+  fi
+fi
+if [ "$ENABLE_OSC" = true ] && [ "$ENABLE_AUTH" = true ]; then
+  echo ""
+  info "OSC has no authentication: anyone who can reach the OSC port reads"
+  info "and writes the OSC namespace without a token."
+  if ask_yn "Serve OSC without authentication anyway? (y/n)" "n"; then
+    OSC_ALLOW_UNAUTHENTICATED=true
+  else
+    ENABLE_OSC=false
+  fi
 fi
 
 if [ "$ENABLE_MQTT" = true ]; then
@@ -365,11 +426,11 @@ echo ""
 
 if [ "$ENABLE_PERSIST" = true ]; then
   info "Snapshots: enabled (default for this profile)."
-  PERSIST_INTERVAL=$(ask "Snapshot interval in seconds" "$PERSIST_INTERVAL")
+  PERSIST_INTERVAL=$(ask_positive "Snapshot interval in seconds" "$PERSIST_INTERVAL")
 else
   if ask_yn "Enable state snapshots? (y/n)" "y"; then
     ENABLE_PERSIST=true
-    PERSIST_INTERVAL=$(ask "Snapshot interval in seconds" "30")
+    PERSIST_INTERVAL=$(ask_positive "Snapshot interval in seconds" "30")
   fi
 fi
 
@@ -394,7 +455,10 @@ if [ "$ENABLE_JOURNAL" = true ]; then
     defra)
       info ""
       info "A DefraDB container will be added to the deployment."
-      DEFRA_URL=$(ask "DefraDB endpoint (inside Docker network)" "http://defra:9181/api/v0/graphql")
+      DEFRA_URL=$(ask "DefraDB base URL (inside Docker network)" "http://defra:9181")
+      # The relay adds /api/v0/graphql itself.
+      DEFRA_URL="${DEFRA_URL%/}"
+      DEFRA_URL="${DEFRA_URL%/api/v0/graphql}"
       ;;
     sqlite|*)
       JOURNAL_BACKEND="sqlite"
@@ -430,7 +494,7 @@ if [ "$ENABLE_AUTH" = true ]; then
     echo ""
     info "Trust anchors are Ed25519 public keys that the relay trusts as"
     info "root issuers. Generate one with: clasp key generate --out root.key"
-    TRUST_ANCHOR=$(ask "Trust anchor key file path (blank to skip)" "")
+    TRUST_ANCHOR=$(ask_optional "Trust anchor key file path, inside the container (blank to skip)")
     CAP_MAX_DEPTH=$(ask "Max delegation chain depth" "$CAP_MAX_DEPTH")
   fi
 
@@ -530,8 +594,8 @@ if ask_yn "Enable federation? (y/n)" "n"; then
   echo ""
   info "Namespace: the address prefix this relay owns. Writes to addresses"
   info "under this prefix originate here and propagate to the hub."
-  FEDERATION_NAMESPACE=$(ask "Owned namespace pattern (e.g. /site-a/**)" "")
-  FEDERATION_TOKEN=$(ask "Auth token for hub (blank if open)" "")
+  FEDERATION_NAMESPACE=$(ask_optional "Owned namespace pattern (e.g. /site-a/**, blank to skip)")
+  FEDERATION_TOKEN=$(ask_optional "Auth token for hub (blank if open)")
 fi
 
 # ---------------------------------------------------------------
@@ -632,11 +696,14 @@ mkdir -p "$DATA_DIR"
 mkdir -p "$CERT_DIR"
 
 if [ "$ENABLE_AUTH" = true ]; then
-  if [ -f "$TOKEN_FILE" ]; then
+  if [ -f "$TOKEN_FILE" ] && grep -q '^cpsk_' "$TOKEN_FILE"; then
     ADMIN_TOKEN=$(cat "$TOKEN_FILE")
     echo ""
     info "Using existing admin token from ${TOKEN_FILE}"
   else
+    # Setup before 5.0 wrote tokens without the cpsk_ prefix, which the
+    # relay never accepted: replace those.
+    [ -f "$TOKEN_FILE" ] && info "Replacing ${TOKEN_FILE}: it is not a relay token"
     ADMIN_TOKEN=$(gen_token)
     echo "$ADMIN_TOKEN" > "$TOKEN_FILE"
     chmod 600 "$TOKEN_FILE"
@@ -682,6 +749,8 @@ add_flag "--name" "$RELAY_NAME"
 
 if [ "$ENABLE_HEALTH" = true ]; then
   add_flag "--health-port" "$HEALTH_PORT"
+  # Caddy probes it from its own container.
+  add_flag "--health-host" "0.0.0.0"
   add_flag "--drain-timeout" "$DRAIN_TIMEOUT"
 fi
 
@@ -690,6 +759,12 @@ if [ "$ENABLE_AUTH" = true ]; then
   add_flag "--auth-db" "$AUTH_DB"
   add_flag "--admin-token" "/data/admin.token"
   add_flag "--token-ttl" "$TOKEN_TTL"
+  # Admin API (revocation, entities, journal). The container listens on all
+  # interfaces; the port is published on the droplet's loopback only.
+  add_flag "--admin-port" "$ADMIN_PORT"
+  add_flag "--admin-host" "0.0.0.0"
+  # Behind Caddy every request comes from Caddy: count the client it names.
+  [ "$ENABLE_TLS" = true ] && add_flag "--trusted-proxy" "$CADDY_IP"
 fi
 
 [ -n "$CORS_ORIGINS" ] && add_flag "--cors-origin" "$CORS_ORIGINS"
@@ -703,11 +778,17 @@ fi
 if [ "$ENABLE_MQTT" = true ]; then
   add_flag "--mqtt-port" "$MQTT_PORT"
   add_flag "--mqtt-namespace" "$MQTT_NAMESPACE"
+  if [ "$ENABLE_QUIC" = true ]; then
+    add_bare_flag "--mqtt-tls"
+  elif [ "${MQTT_ALLOW_PLAINTEXT:-false}" = true ]; then
+    add_bare_flag "--allow-plaintext-mqtt"
+  fi
 fi
 
 if [ "$ENABLE_OSC" = true ]; then
   add_flag "--osc-port" "$OSC_PORT"
   add_flag "--osc-namespace" "$OSC_NAMESPACE"
+  [ "${OSC_ALLOW_UNAUTHENTICATED:-false}" = true ] && add_bare_flag "--allow-unauthenticated-osc"
 fi
 
 add_flag "--max-sessions" "$MAX_SESSIONS"
@@ -728,7 +809,11 @@ fi
 if [ "$ENABLE_JOURNAL" = true ]; then
   add_flag "--journal-backend" "$JOURNAL_BACKEND"
   case "$JOURNAL_BACKEND" in
-    defra) add_flag "--defra-url" "$DEFRA_URL" ;;
+    defra)
+      # --journal turns the journal on; with this backend its path is unused.
+      add_flag "--journal" "$JOURNAL_PATH"
+      add_flag "--defra-url" "$DEFRA_URL"
+      ;;
     sqlite) add_flag "--journal" "$JOURNAL_PATH" ;;
   esac
   [ "$JOURNAL_MEMORY" = true ] && add_bare_flag "--journal-memory"
@@ -742,6 +827,13 @@ fi
 [ "$ENABLE_REGISTRY" = true ] && add_flag "--registry-db" "$REGISTRY_DB"
 [ "$ENABLE_RULES" = true ] && add_flag "--rules" "$RULES_PATH"
 [ "$ENABLE_APP_CONFIG" = true ] && add_flag "--app-config" "$APP_CONFIG_PATH"
+# Guest and register give a token to anyone; their scopes come from the app
+# config, and with them on and no app config every token gets full access.
+# Without one, only the admin token and other configured tokens work.
+if [ "$ENABLE_AUTH" = true ] && [ "$ENABLE_APP_CONFIG" != true ]; then
+  add_bare_flag "--no-guest"
+  add_bare_flag "--no-register"
+fi
 [ "$ENABLE_LENSES" = true ] && add_flag "--lenses" "$LENSES_PATH"
 
 if [ "$ENABLE_FEDERATION" = true ]; then
@@ -751,7 +843,10 @@ if [ "$ENABLE_FEDERATION" = true ]; then
   [ -n "$FEDERATION_TOKEN" ] && add_flag "--federation-token" "$FEDERATION_TOKEN"
 fi
 
-[ "$ENABLE_METRICS" = true ] && add_flag "--metrics-port" "$METRICS_PORT"
+if [ "$ENABLE_METRICS" = true ]; then
+  add_flag "--metrics-port" "$METRICS_PORT"
+  add_flag "--metrics-host" "0.0.0.0"
+fi
 
 add_flag "--rendezvous-port" "$RENDEZVOUS_PORT"
 add_flag "--rendezvous-ttl" "$RENDEZVOUS_TTL"
@@ -766,7 +861,9 @@ EXTRA_PORTS=""
 [ "$ENABLE_MQTT" = true ] && EXTRA_PORTS+="      - \"${MQTT_PORT}:${MQTT_PORT}\"\n"
 [ "$ENABLE_OSC" = true ] && EXTRA_PORTS+="      - \"${OSC_PORT}:${OSC_PORT}/udp\"\n"
 [ "$ENABLE_QUIC" = true ] && EXTRA_PORTS+="      - \"${QUIC_PORT}:${QUIC_PORT}/udp\"\n"
-[ "$ENABLE_METRICS" = true ] && EXTRA_PORTS+="      - \"${METRICS_PORT}:${METRICS_PORT}\"\n"
+# Metrics and the admin API: the droplet's loopback only.
+[ "$ENABLE_METRICS" = true ] && EXTRA_PORTS+="      - \"127.0.0.1:${METRICS_PORT}:${METRICS_PORT}\"\n"
+[ "$ENABLE_AUTH" = true ] && EXTRA_PORTS+="      - \"127.0.0.1:${ADMIN_PORT}:${ADMIN_PORT}\"\n"
 
 # ---------------------------------------------------------------
 # Generate docker-compose.yml
@@ -783,7 +880,7 @@ YAML
 if [ "$ENABLE_TLS" = true ]; then
   cat >> "$COMPOSE_FILE" <<YAML
   caddy:
-    image: caddy:2-alpine
+    image: ${CADDY_IMAGE}
     ports:
       - "80:80"
       - "443:443"
@@ -792,6 +889,9 @@ if [ "$ENABLE_TLS" = true ]; then
       - ${CADDY_FILE}:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    networks:
+      default:
+        ipv4_address: ${CADDY_IP}
     depends_on:
       - relay
     restart: unless-stopped
@@ -802,7 +902,7 @@ fi
 if [ "$ENABLE_JOURNAL" = true ] && [ "$JOURNAL_BACKEND" = "defra" ]; then
   cat >> "$COMPOSE_FILE" <<YAML
   defra:
-    image: sourcenetwork/defradb:latest
+    image: ${DEFRA_IMAGE}
     command: ["start", "--no-keyring", "--url", "0.0.0.0:9181"]
     volumes:
       - defra-data:/data
@@ -813,7 +913,7 @@ fi
 
 cat >> "$COMPOSE_FILE" <<YAML
   relay:
-    image: ghcr.io/lumencanvas/clasp-relay:latest
+    image: ${RELAY_IMAGE}
 YAML
 
 if [ "$ENABLE_TLS" = true ]; then
@@ -825,7 +925,8 @@ else
   echo "    ports:" >> "$COMPOSE_FILE"
   echo "      - \"${WS_PORT}:${WS_PORT}\"" >> "$COMPOSE_FILE"
   [ "$ENABLE_AUTH" = true ] && echo "      - \"${AUTH_PORT}:${AUTH_PORT}\"" >> "$COMPOSE_FILE"
-  [ "$ENABLE_HEALTH" = true ] && echo "      - \"${HEALTH_PORT}:${HEALTH_PORT}\"" >> "$COMPOSE_FILE"
+  # Health: the droplet's loopback only, like metrics and the admin API.
+  [ "$ENABLE_HEALTH" = true ] && echo "      - \"127.0.0.1:${HEALTH_PORT}:${HEALTH_PORT}\"" >> "$COMPOSE_FILE"
   [ -n "$EXTRA_PORTS" ] && echo -e "$EXTRA_PORTS" >> "$COMPOSE_FILE"
 fi
 
@@ -852,6 +953,20 @@ cat >> "$COMPOSE_FILE" <<YAML
     volumes:
       - ${DATA_DIR}:/data
     restart: unless-stopped
+    # One file descriptor per connection: the default limit can be 1024.
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
+
+YAML
+
+cat >> "$COMPOSE_FILE" <<YAML
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${NET_SUBNET}
 
 YAML
 
@@ -892,15 +1007,6 @@ CADDY
 CADDY
   fi
 
-  if [ "$ENABLE_METRICS" = true ]; then
-    cat >> "$CADDY_FILE" <<CADDY
-	handle /metrics {
-		reverse_proxy relay:${METRICS_PORT}
-	}
-
-CADDY
-  fi
-
   if [ "$ENABLE_HEALTH" = true ]; then
     cat >> "$CADDY_FILE" <<CADDY
 	handle {
@@ -926,6 +1032,28 @@ fi
 # Start
 # ---------------------------------------------------------------
 
+# The relay runs as an unprivileged user: it must read the admin token and
+# write its databases and state here.
+chown -R "${RELAY_UID}:${RELAY_GID}" "$DATA_DIR"
+
+# Docker publishes ports past ufw. Open in ufw what is published to the
+# world, so `ufw status` tells the truth; the rest is on loopback.
+if command -v ufw >/dev/null 2>&1; then
+  PUBLIC_PORTS=()
+  if [ "$ENABLE_TLS" = true ]; then
+    PUBLIC_PORTS+=("80/tcp" "443/tcp" "443/udp")
+  else
+    PUBLIC_PORTS+=("${WS_PORT}/tcp")
+    [ "$ENABLE_AUTH" = true ] && PUBLIC_PORTS+=("${AUTH_PORT}/tcp")
+  fi
+  [ "$ENABLE_MQTT" = true ] && PUBLIC_PORTS+=("${MQTT_PORT}/tcp")
+  [ "$ENABLE_OSC" = true ] && PUBLIC_PORTS+=("${OSC_PORT}/udp")
+  [ "$ENABLE_QUIC" = true ] && PUBLIC_PORTS+=("${QUIC_PORT}/udp")
+  for p in "${PUBLIC_PORTS[@]}"; do
+    ufw allow "$p" >/dev/null
+  done
+fi
+
 info "Starting services..."
 echo ""
 
@@ -948,7 +1076,7 @@ if [ "$ENABLE_TLS" = true ]; then
 else
   echo "  WebSocket:    ws://${DOMAIN}:${WS_PORT}"
   [ "$ENABLE_AUTH" = true ] && echo "  Auth API:     http://${DOMAIN}:${AUTH_PORT}/auth/"
-  [ "$ENABLE_HEALTH" = true ] && echo "  Health:       http://${DOMAIN}:${HEALTH_PORT}/healthz"
+  [ "$ENABLE_HEALTH" = true ] && echo "  Health:       http://127.0.0.1:${HEALTH_PORT}/healthz (on the droplet only)"
 fi
 
 [ "$ENABLE_MQTT" = true ] && echo "  MQTT:         ${DOMAIN}:${MQTT_PORT}"
@@ -959,12 +1087,9 @@ fi
 [ "$ENABLE_RULES" = true ] && echo "  Rules:        ${RULES_PATH}"
 [ "$ENABLE_LENSES" = true ] && echo "  Lenses:       ${LENSES_PATH}"
 
+[ "$ENABLE_AUTH" = true ] && echo "  Admin API:    http://127.0.0.1:${ADMIN_PORT} (on the droplet only)"
 if [ "$ENABLE_METRICS" = true ]; then
-  if [ "$ENABLE_TLS" = true ]; then
-    echo "  Metrics:      https://${DOMAIN}/metrics"
-  else
-    echo "  Metrics:      http://${DOMAIN}:${METRICS_PORT}/metrics"
-  fi
+  echo "  Metrics:      http://127.0.0.1:${METRICS_PORT}/metrics (on the droplet only)"
 fi
 
 echo ""

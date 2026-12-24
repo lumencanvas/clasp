@@ -1,0 +1,86 @@
+{
+  "scenario": {
+    "name": "rooms-of-50",
+    "kind": "rooms",
+    "url": "ws://10.124.0.8:7330",
+    "token": null,
+    "tls_accept_invalid_certs": true,
+    "connections": 20000,
+    "room_size": 50,
+    "rate": 0.02,
+    "signal": "event",
+    "payload_bytes": 0,
+    "duration_secs": 259200.0,
+    "warmup_secs": 60.0,
+    "drain_secs": 2.0,
+    "connect_rate": 1000.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/soak",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 60.0,
+    "intervals_path": "/root/results/2026-12-16-c/rooms-intervals.jsonl"
+  },
+  "started_unix": 1797466618,
+  "elapsed_secs": 259283.776231677,
+  "connects": {
+    "attempted": 20000,
+    "ok": 20000,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 20000,
+      "mean": 8356.8,
+      "p50": 4151,
+      "p90": 7367,
+      "p99": 134655,
+      "p999": 180223,
+      "max": 188159
+    }
+  },
+  "traffic": {
+    "publishers": 20000,
+    "reading_subscribers": 20000,
+    "slow_subscribers": 0,
+    "sent": 103680000,
+    "expected": 5080320000,
+    "delivered": 5080320000,
+    "delivery_ratio": 1.0,
+    "sent_per_sec": 400.0,
+    "delivered_per_sec": 19600.0,
+    "latency_us": {
+      "count": 5080320000,
+      "mean": 6148.2,
+      "p50": 2547,
+      "p90": 10263,
+      "p99": 70399,
+      "p999": 249727,
+      "max": 2914303
+    },
+    "send_lag_us": {
+      "count": 103680000,
+      "mean": 1352.0,
+      "p50": 980,
+      "p90": 1886,
+      "p99": 8999,
+      "p999": 43071,
+      "max": 603647
+    },
+    "gaps": 0,
+    "reordered": 0,
+    "dropped_publishers": 0,
+    "dropped_subscribers": 0
+  },
+  "client": {
+    "user_cpu_secs": 126788.836584,
+    "sys_cpu_secs": 79121.44778,
+    "cpu_per_sec": 0.7941502833560001,
+    "max_rss_kb": 2798344
+  }
+}

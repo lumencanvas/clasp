@@ -6,13 +6,13 @@ order: 7
 
 # Clock Sync & Timing
 
-Synchronized timing is critical for live performance -- CLASP's primary use case. When multiple clients need to trigger lighting cues, play back audio, or coordinate effects at the exact same moment, they need a shared notion of "now."
+Synchronized timing is critical for live performance: CLASP's primary use case. When multiple clients need to trigger lighting cues, play back audio, or coordinate effects at the exact same moment, they need a shared notion of "now."
 
 CLASP provides three timing primitives:
 
-- **ClockSync** -- NTP-style clock synchronization between client and server
-- **SessionTime** -- elapsed time since session start
-- **JitterBuffer** -- ordered playback buffer for smoothing high-rate streams
+- **ClockSync**: NTP-style clock synchronization between client and server
+- **SessionTime**: elapsed time since session start
+- **JitterBuffer**: ordered playback buffer for smoothing high-rate streams
 
 ## ClockSync
 
@@ -33,8 +33,8 @@ Client                          Server
 
 From these four values, ClockSync computes:
 
-- **Offset**: `((t2 - t1) + (t3 - t4)) / 2` -- how far the client clock is from the server
-- **RTT**: `(t4 - t1) - (t3 - t2)` -- network round-trip time
+- **Offset**: `((t2 - t1) + (t3 - t4)) / 2`: how far the client clock is from the server
+- **RTT**: `(t4 - t1) - (t3 - t2)`: network round-trip time
 - **Jitter**: standard deviation of recent RTT samples
 
 ### API (Rust)
@@ -73,7 +73,7 @@ client.bundle([
 ], { at: client.time() + 2_000_000 });
 ```
 
-Additional sync rounds occur via SYNC messages. The client processes incoming SYNC responses to refine its offset estimate.
+The JavaScript, Python and Rust clients take their offset from the server time in WELCOME, without correcting for network delay, and send no SYNC rounds of their own; the JavaScript client applies a SYNC reply if one arrives. A router answers a SYNC (`t1`) with `t2` and `t3`, so code that needs a tighter offset can run its own rounds and feed them to `ClockSync`.
 
 ### Quality Score
 
@@ -164,7 +164,7 @@ Two clients synchronize their clocks with the server, then schedule a lighting c
 
 ```javascript
 // Client A (venue 1)
-const client = await new ClaspBuilder('ws://relay.clasp.to')
+const client = await new ClaspBuilder('wss://relay.example.com')
   .withName('Venue 1')
   .connect();
 
@@ -181,8 +181,8 @@ console.log(`Cue scheduled at server time ${cueTime}`);
 ```
 
 ```javascript
-// Client B (venue 2) -- receives the same cue time
-const client = await new ClaspBuilder('ws://relay.clasp.to')
+// Client B (venue 2): receives the same cue time
+const client = await new ClaspBuilder('wss://relay.example.com')
   .withName('Venue 2')
   .connect();
 
@@ -196,10 +196,10 @@ client.on('/show/next-cue-time', (cueTime) => {
 });
 ```
 
-Both bundles execute at the same server time, regardless of network latency differences between the two venues.
+The router applies both bundles at the same server time. Each venue then gets the result after its own network delay.
 
 ## Next Steps
 
-- [Bundles](./bundles.md) -- atomic and scheduled message groups
-- [P2P & WebRTC](./p2p.md) -- direct peer connections where timing is critical
-- [Signal Types](./signals.md) -- choosing the right signal type for your data
+- [Bundles](./bundles.md): atomic and scheduled message groups
+- [P2P & WebRTC](./p2p.md): direct peer connections where timing is critical
+- [Signal Types](./signals.md): choosing the right signal type for your data

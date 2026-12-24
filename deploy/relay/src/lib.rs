@@ -1,4 +1,4 @@
-//! CLASP Relay — embeddable multi-protocol relay server.
+//! CLASP Relay: embeddable multi-protocol relay server.
 //!
 //! # Library usage
 //!
@@ -39,13 +39,28 @@ pub mod app_config;
 pub mod auth;
 pub mod config;
 pub mod cpsk;
+pub mod crypto;
 #[cfg(feature = "federation")]
 pub mod federation;
 pub mod health;
+pub mod http_serve;
+#[cfg(feature = "metrics")]
+pub mod metrics_export;
 #[cfg(feature = "lens")]
 pub mod lens;
 #[cfg(feature = "journal")]
 pub mod journal_api;
+#[cfg(feature = "journal")]
+pub mod journal_retention;
+pub mod logging;
+#[cfg(feature = "nats")]
+pub mod nats_connect;
+#[cfg(feature = "nats")]
+pub mod param_kv;
 #[cfg(feature = "registry")]
 pub mod registry;
+#[cfg(feature = "rendezvous")]
+pub mod rendezvous;
 pub mod server;
+#[cfg(feature = "caps")]
+pub mod signed_token;

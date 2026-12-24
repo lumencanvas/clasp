@@ -33,6 +33,17 @@ function update(field: string, value: any) {
       />
     </div>
     <div class="form-group">
+      <label class="form-label">Output Address</label>
+      <input
+        class="input"
+        type="text"
+        placeholder="192.168.1.50:6454"
+        :value="modelValue.outputAddress ?? ''"
+        @input="update('outputAddress', ($event.target as HTMLInputElement).value)"
+      />
+      <div class="form-hint">IP address of the Art-Net node to light. Empty: this connection only receives.</div>
+    </div>
+    <div class="form-group">
       <label class="form-label">Subnet</label>
       <input
         class="input"
@@ -67,27 +78,6 @@ function update(field: string, value: any) {
           :value="modelValue.namespace ?? ''"
           @input="update('namespace', ($event.target as HTMLInputElement).value)"
         />
-      </div>
-      <div class="form-group">
-        <label class="form-label">
-          <input
-            type="checkbox"
-            :checked="modelValue.normalize ?? false"
-            @change="update('normalize', ($event.target as HTMLInputElement).checked)"
-          />
-          Normalize (0-255 to 0.0-1.0)
-        </label>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Mode</label>
-        <select
-          class="select"
-          :value="modelValue.artnetMode ?? 'channel'"
-          @change="update('artnetMode', ($event.target as HTMLSelectElement).value)"
-        >
-          <option value="channel">Per Channel</option>
-          <option value="universe">Full Universe</option>
-        </select>
       </div>
     </CollapsibleSection>
   </div>

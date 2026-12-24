@@ -4,6 +4,7 @@ import { useElectron } from './useElectron'
 import { loadFromStorage, saveToStorage } from './useStorage'
 import { useNotifications } from './useNotifications'
 import { useRouters } from './useRouters'
+import { chooseRouter, isUp } from '../lib/choose-router'
 
 const connections = ref<Connection[]>([])
 const editingConnection = ref<Connection | null>(null)
@@ -17,14 +18,14 @@ function saveConnections() {
   const toSave = connections.value.map(s => ({
     id: s.id, type: s.type, protocol: s.protocol, name: s.name,
     address: s.address, routerId: s.routerId,
-    bind: s.bind, port: s.port, host: s.host, topics: s.topics,
-    mode: s.mode, basePath: s.basePath, cors: s.cors,
+    bind: s.bind, port: s.port, host: s.host, outputAddress: s.outputAddress, topics: s.topics,
+    mode: s.mode, basePath: s.basePath, cors: s.cors, corsOrigins: s.corsOrigins, authToken: s.authToken,
     subnet: s.subnet, universe: s.universe, serialPort: s.serialPort,
+    dmxInterface: s.dmxInterface, refreshRate: s.refreshRate,
     token: s.token, namespace: s.namespace,
     inputPort: s.inputPort, outputPort: s.outputPort,
     clientId: s.clientId, qos: s.qos, keepAlive: s.keepAlive,
     authEnabled: s.authEnabled, username: s.username, password: s.password,
-    format: s.format, pingInterval: s.pingInterval,
     universes: s.universes, sourceName: s.sourceName, priority: s.priority,
     multicast: s.multicast, bindAddress: s.bindAddress,
     unicastDestinations: s.unicastDestinations,
@@ -32,77 +33,67 @@ function saveConnections() {
   saveToStorage('servers', toSave)
 }
 
-async function restore() {
-  const saved = loadConnections()
-  const { invoke } = useElectron()
+/** Put a connection in the list, in place of one with its id. */
+function put(connection: Connection): Connection {
+  const idx = connections.value.findIndex(s => s.id === connection.id)
+  if (idx !== -1) connections.value[idx] = connection
+  else connections.value.push(connection)
+  // The list's own copy, which the UI follows.
+  return connections.value.find(s => s.id === connection.id)!
+}
 
-  for (const config of saved) {
-    try {
-      const result = await invoke<{ id: string }>('startServer', config)
-      config.id = result?.id || config.id
-      config.status = 'connected'
-    } catch (err: any) {
-      config.status = 'error'
-      config.error = err.message
-    }
-    connections.value.push(config)
+/**
+ * Start `config` on the router it was given, and show it meanwhile: the main
+ * process may report on it before it answers. Returns what went wrong.
+ */
+async function start(config: Connection): Promise<string | null> {
+  const { invoke } = useElectron()
+  const { routers } = useRouters()
+  const live = put({ ...config, status: 'starting', error: undefined, routerConnected: undefined, routerError: undefined })
+  const choice = chooseRouter(config.routerId, routers.value)
+  try {
+    if ('error' in choice) throw new Error(choice.error)
+    live.routerId = choice.router.id
+    await invoke('startServer', { ...config, routerId: choice.router.id })
+    live.status = 'connected'
+    return null
+  } catch (err: any) {
+    live.status = 'error'
+    live.error = err.message
+    return err.message
   }
 }
 
+async function restore() {
+  for (const config of loadConnections()) await start(config)
+  saveConnections()
+}
+
+/** Add or, after edit(), replace a connection. False when it did not start. */
 async function add(config: Partial<Connection>) {
   const { notify } = useNotifications()
-  const { invoke } = useElectron()
-  const { availableRouters } = useRouters()
-  const isEditing = editingConnection.value !== null
+  const { routers } = useRouters()
 
-  // Find target router
-  let targetRouter = config.routerId
-    ? availableRouters.value.find(r => r.id === config.routerId)
-    : availableRouters.value[0]
-
-  if (!targetRouter) {
-    notify('No CLASP router available. Please add a router first.', 'error')
+  const choice = chooseRouter(config.routerId, routers.value)
+  if ('error' in choice) {
+    notify(choice.error, 'error')
     return false
   }
-
-  const connection: Connection = {
-    id: isEditing ? editingConnection.value!.id : Date.now().toString(),
-    status: 'starting',
-    routerId: targetRouter.id,
+  const error = await start({
     ...config,
-  } as Connection
-
-  try {
-    const result = await invoke<{ id: string }>('startServer', connection)
-    connection.id = result?.id || connection.id
-    connection.status = 'connected'
-
-    if (isEditing) {
-      const idx = connections.value.findIndex(s => s.id === connection.id)
-      if (idx !== -1) connections.value[idx] = connection
-      else connections.value.push(connection)
-    } else {
-      connections.value.push(connection)
-    }
-    editingConnection.value = null
-    saveConnections()
-    return true
-  } catch (err: any) {
-    connection.status = 'error'
-    connection.error = err.message
-
-    if (isEditing) {
-      const idx = connections.value.findIndex(s => s.id === connection.id)
-      if (idx !== -1) connections.value[idx] = connection
-      else connections.value.push(connection)
-    } else {
-      connections.value.push(connection)
-    }
-    editingConnection.value = null
-    saveConnections()
-    notify(`Failed to start connection: ${err.message}`, 'error')
+    id: editingConnection.value?.id ?? config.id ?? Date.now().toString(),
+    routerId: choice.router.id,
+  } as Connection)
+  editingConnection.value = null
+  saveConnections()
+  if (error) {
+    notify(`Failed to start connection: ${error}`, 'error')
     return false
   }
+  if (!isUp(choice.router)) {
+    notify(`Router "${choice.router.name}" is not available. The connection uses it as soon as it is.`, 'warning')
+  }
+  return true
 }
 
 async function remove(id: string) {
@@ -122,25 +113,12 @@ async function restart(id: string) {
   const conn = connections.value.find(s => s.id === id)
   if (!conn) return
 
-  conn.status = 'reconnecting'
-  conn.error = undefined
   notify(`Restarting ${conn.name}...`, 'info')
-
-  try {
-    await invoke('stopServer', id)
-    await new Promise(resolve => setTimeout(resolve, 500))
-    const result = await invoke<{ id: string }>('startServer', conn)
-    conn.id = result?.id || conn.id
-    conn.status = 'connected'
-    conn.error = undefined
-    saveConnections()
-    notify(`${conn.name} restarted successfully`, 'success')
-  } catch (err: any) {
-    conn.status = 'error'
-    conn.error = err.message
-    saveConnections()
-    notify(`Failed to restart ${conn.name}: ${err.message}`, 'error')
-  }
+  await invoke('stopServer', id).catch(() => {})
+  const error = await start(JSON.parse(JSON.stringify(conn)))
+  saveConnections()
+  if (error) notify(`Failed to restart ${conn.name}: ${error}`, 'error')
+  else notify(`${conn.name} restarted successfully`, 'success')
 }
 
 function edit(id: string) {

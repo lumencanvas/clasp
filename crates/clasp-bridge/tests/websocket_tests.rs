@@ -46,7 +46,7 @@ async fn test_websocket_text_to_clasp_set() {
         "value": 42,
     });
     ws_stream
-        .send(WsMessage::Text(json.to_string()))
+        .send(WsMessage::Text(json.to_string().into()))
         .await
         .expect("Failed to send WebSocket message");
 
@@ -137,7 +137,7 @@ async fn test_clasp_set_to_websocket_json() {
     while Instant::now() < deadline {
         if let Some(msg) = ws_stream.next().await {
             if let WsMessage::Text(text) = msg.expect("WebSocket receive error") {
-                received_text = Some(text);
+                received_text = Some(text.to_string());
                 break;
             }
         } else {

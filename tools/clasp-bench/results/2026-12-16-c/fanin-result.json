@@ -1,0 +1,86 @@
+{
+  "scenario": {
+    "name": "fanin-25k",
+    "kind": "fanin",
+    "url": "ws://10.124.0.8:7330",
+    "token": null,
+    "tls_accept_invalid_certs": true,
+    "connections": 500,
+    "room_size": 50,
+    "rate": 10.0,
+    "signal": "param",
+    "payload_bytes": 0,
+    "duration_secs": 259200.0,
+    "warmup_secs": 60.0,
+    "drain_secs": 2.0,
+    "connect_rate": 500.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 60.0,
+    "intervals_path": "/root/results/2026-12-16-c/fanin-intervals.jsonl"
+  },
+  "started_unix": 1797466678,
+  "elapsed_secs": 259263.058065753,
+  "connects": {
+    "attempted": 501,
+    "ok": 501,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 501,
+      "mean": 4217.0,
+      "p50": 3599,
+      "p90": 7107,
+      "p99": 10903,
+      "p999": 13743,
+      "max": 13743
+    }
+  },
+  "traffic": {
+    "publishers": 500,
+    "reading_subscribers": 1,
+    "slow_subscribers": 0,
+    "sent": 1296000000,
+    "expected": 1296000000,
+    "delivered": 1293084726,
+    "delivery_ratio": 0.9977505601851852,
+    "sent_per_sec": 5000.0,
+    "delivered_per_sec": 4988.752800925926,
+    "latency_us": {
+      "count": 1293084726,
+      "mean": 3595.9,
+      "p50": 1728,
+      "p90": 7051,
+      "p99": 35263,
+      "p999": 92159,
+      "max": 3106815
+    },
+    "send_lag_us": {
+      "count": 1296000000,
+      "mean": 1443.4,
+      "p50": 1140,
+      "p90": 2253,
+      "p99": 7095,
+      "p999": 32399,
+      "max": 465919
+    },
+    "gaps": 2916718,
+    "reordered": 0,
+    "dropped_publishers": 0,
+    "dropped_subscribers": 0
+  },
+  "client": {
+    "user_cpu_secs": 59588.089744,
+    "sys_cpu_secs": 38775.786543,
+    "cpu_per_sec": 0.37939796367770007,
+    "max_rss_kb": 84196
+  }
+}

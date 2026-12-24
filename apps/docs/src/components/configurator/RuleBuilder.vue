@@ -6,11 +6,20 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 
-let nextId = 1
+// One past the highest rule_N id present, so a rule added after loading a
+// saved link or a preset does not reuse an id.
+function nextId() {
+  let max = 0
+  for (const r of props.modelValue) {
+    const m = /^rule_(\d+)$/.exec(r.id || '')
+    if (m) max = Math.max(max, Number(m[1]))
+  }
+  return 'rule_' + (max + 1)
+}
 
 function addRule() {
   emit('update:modelValue', [...props.modelValue, {
-    id: 'rule_' + nextId++,
+    id: nextId(),
     name: '',
     trigger: { type: '' },
     conditions: [],

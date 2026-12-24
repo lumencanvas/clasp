@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, shell, protocol, net } = require('electron');
 const path = require('path');
 const { setMainWindow, claspMonitors } = require('./ipc/state');
 const { initPersistentLogging } = require('./ipc/logging');
@@ -8,10 +8,16 @@ const { registerFileHandlers } = require('./ipc/files');
 const { registerHardwareHandlers } = require('./ipc/hardware');
 const { registerDiagnosticsHandlers, startStatsBroadcast, stopStatsBroadcast } = require('./ipc/diagnostics');
 const { registerAcpHandlers } = require('./ipc/acp');
+const { guardWebContents } = require('./navigation');
+const { START_URL, BLANK_URL, registerAppScheme, serveApp } = require('./app-protocol');
+const { moveFileStorage } = require('./storage-move');
+
+// Before ready: the packaged page loads from app:// (see app-protocol.js).
+registerAppScheme(protocol);
 
 let mainWindow;
 
-function createWindow() {
+async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1152,
     height: 810,
@@ -20,6 +26,8 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
+      webviewTag: false,
       preload: path.join(__dirname, 'preload.js'),
     },
     titleBarStyle: 'hiddenInset',
@@ -39,7 +47,20 @@ function createWindow() {
     });
     mainWindow.webContents.openDevTools();
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+    // Settings saved while the page loaded from file:// (4.x). The main
+    // window exists first, so closing the helper window does not count as
+    // the last window closing.
+    try {
+      const copied = await moveFileStorage({
+        BrowserWindow,
+        userData: app.getPath('userData'),
+        blankUrl: BLANK_URL,
+      });
+      if (copied) console.log(`Moved ${copied} saved settings to the app origin`);
+    } catch (e) {
+      console.error('Could not move saved settings to the app origin:', e);
+    }
+    mainWindow.loadURL(START_URL);
   }
 
   mainWindow.once('ready-to-show', () => {
@@ -54,6 +75,11 @@ function createWindow() {
   });
 }
 
+// Every window and frame stays on the app's own page.
+app.on('web-contents-created', (_event, contents) => {
+  guardWebContents(contents, (url) => shell.openExternal(url));
+});
+
 // Register all IPC handlers
 registerFileHandlers();
 registerHardwareHandlers();
@@ -65,6 +91,7 @@ app.whenReady().then(() => {
   initPersistentLogging();
   console.log('Starting bridge service...');
   startBridgeService();
+  serveApp(protocol, net, path.join(__dirname, '../dist'));
   console.log('Creating window...');
   createWindow();
 });

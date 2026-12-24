@@ -5,10 +5,10 @@
 //! - Connection stability
 //! - Performance consistency
 //!
-//! Run with: cargo run -p clasp-test-suite --bin soak-tests -- [duration_minutes]
+//! Run with: cargo run -p clasp-e2e --bin soak-tests -- [duration_minutes]
 //!
 //! Default duration: 5 minutes
-//! Example: cargo run -p clasp-test-suite --bin soak-tests -- 60  # 1 hour
+//! Example: cargo run -p clasp-e2e --bin soak-tests -- 60  # 1 hour
 
 use clasp_client::Clasp;
 use clasp_core::SecurityMode;
@@ -133,11 +133,7 @@ impl SoakStats {
         let total_lat = self.total_latency_us.load(Ordering::Relaxed);
         let lat_samples = self.latency_samples.load(Ordering::Relaxed);
 
-        let avg_lat = if lat_samples > 0 {
-            total_lat / lat_samples
-        } else {
-            0
-        };
+        let avg_lat = total_lat.checked_div(lat_samples).unwrap_or(0);
         let rate = sent as f64 / elapsed.as_secs_f64();
         let loss_pct = if sent > 0 {
             ((sent.saturating_sub(received)) as f64 / sent as f64) * 100.0

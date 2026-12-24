@@ -18,6 +18,7 @@ function convertAction(action: RuleAction): Record<string, unknown> {
       address: action.setFrom[0],
     }
     if (action.transform) {
+      checkTransform(action.transform)
       result.transform = action.transform
     }
     return result
@@ -28,14 +29,43 @@ function convertAction(action: RuleAction): Record<string, unknown> {
   throw new Error('Rule action must have set, emit, setFrom, or delay')
 }
 
+/** The transforms the relay's rules engine has (clasp-rules). */
+const ENGINE_TRANSFORMS = ['identity', 'scale', 'clamp', 'threshold', 'invert']
+
+function checkTransform(transform: { type: string; above?: unknown; below?: unknown }): void {
+  if (!ENGINE_TRANSFORMS.includes(transform.type)) {
+    throw new Error(
+      `Transform "${transform.type}" is not one the relay's rules engine has ` +
+        `(${ENGINE_TRANSFORMS.join(', ')}): a relay given this rule would not start`
+    )
+  }
+  if (
+    transform.type === 'threshold' &&
+    ((transform.above !== undefined && transform.above !== true) ||
+      (transform.below !== undefined && transform.below !== false))
+  ) {
+    throw new Error(
+      'The threshold transform outputs true above its value and false otherwise; ' +
+        'other "above" and "below" outputs are not supported'
+    )
+  }
+}
+
 /**
  * Validate a rule definition, throwing on obvious errors.
  */
 function validateRule(id: string, def: RuleDefinition): void {
-  if (!def.when && !def.onEvent && !def.every && !def.onSessionJoin && !def.onSessionLeave) {
-    throw new Error(
-      `Rule "${id}" has no trigger. Specify one of: when, onEvent, every, onSessionJoin, onSessionLeave`
-    )
+  for (const key of ['onSessionJoin', 'onSessionLeave'] as const) {
+    if (def[key] !== undefined) {
+      throw new Error(
+        `Rule "${id}": ${key} is not a trigger the relay's rules engine has, and a relay ` +
+          'given this rule would not start. Have clients publish an event when they join ' +
+          'or leave, and trigger on it with onEvent'
+      )
+    }
+  }
+  if (!def.when && !def.onEvent && !def.every) {
+    throw new Error(`Rule "${id}" has no trigger. Specify one of: when, onEvent, every`)
   }
 
   const actions = Array.isArray(def.then) ? def.then : [def.then]
@@ -126,15 +156,15 @@ export function buildRuleJSON(
       // Support operator syntax: { '/path': { gt: 10 } }
       if (check !== null && typeof check === 'object' && !Array.isArray(check)) {
         const obj = check as Record<string, Value>
-        for (const op of ['eq', 'ne', 'gt', 'gte', 'lt', 'lte']) {
-          if (op in obj) {
-            return { address, op, value: obj[op] }
-          }
+        const ops = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'].filter((op) => op in obj)
+        // { gt: 1, lt: 5 } is two conditions, both of which must hold.
+        if (ops.length > 0) {
+          return ops.map((op) => ({ address, op, value: obj[op] }))
         }
       }
       // Default: equality check
-      return { address, op: 'eq', value: check }
-    })
+      return [{ address, op: 'eq', value: check }]
+    }).flat()
   }
 
   // Build actions

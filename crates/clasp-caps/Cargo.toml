@@ -2,6 +2,7 @@
 name = "clasp-caps"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Capability tokens for CLASP protocol (delegatable Ed25519)"

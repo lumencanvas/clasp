@@ -1,0 +1,15 @@
+# CLASP
+
+> CLASP shares live state and events between apps and devices through one relay. Clients in JavaScript, Python and Rust; bridges for OSC, MIDI, DMX, Art-Net, sACN, MQTT and HTTP.
+
+Start with the LLM reference: it holds the whole API on one page.
+
+## Docs
+
+- [LLM reference](https://raw.githubusercontent.com/lumencanvas/clasp/main/docs/reference/llm-reference.md): every client API, the relay, auth, bridges, rules, error codes, and common mistakes
+- [Wire protocol](https://raw.githubusercontent.com/lumencanvas/clasp/main/docs/reference/protocol-spec.md): frames and message layouts
+- [Relay options](https://raw.githubusercontent.com/lumencanvas/clasp/main/docs/reference/relay-cli.md): every flag of clasp-relay
+- [App config](https://raw.githubusercontent.com/lumencanvas/clasp/main/docs/reference/app-config-schema.md): scopes, write rules, visibility, rate limits
+- [Rules](https://raw.githubusercontent.com/lumencanvas/clasp/main/docs/reference/rules-schema.md): triggers, conditions, actions
+- [Limits](https://raw.githubusercontent.com/lumencanvas/clasp/main/docs/concepts/limits.md): what CLASP does not do
+- [Upgrading to 5.0](https://raw.githubusercontent.com/lumencanvas/clasp/main/docs/reference/upgrading-to-5.0.md)

@@ -1,6 +1,6 @@
 # CLASP Python Client
 
-A Python client for the CLASP protocol - Creative Low-Latency Application Streaming Protocol for creative tools communication.
+A Python client for CLASP (Creative Low-Latency Application Streaming Protocol), for creative tools communication. Python 3.8 or later.
 
 ## Installation
 
@@ -35,9 +35,23 @@ async def main():
     await sf.emit('/lumen/cue/fire', {'cue': 1})
 
     # Keep running
-    sf.run()
+    await asyncio.Event().wait()
 
 asyncio.run(main())
+```
+
+In a plain script without `asyncio`, `run()` connects and blocks instead. It starts its own event loop, so it raises `RuntimeError` inside `async` code:
+
+```python
+from clasp import Clasp
+
+sf = Clasp('ws://localhost:7330')
+
+@sf.on('/lumen/layer/*/opacity')
+def on_opacity(value, address):
+    print(f'{address} = {value}')
+
+sf.run()
 ```
 
 ## Builder Pattern
@@ -62,43 +76,49 @@ async def main():
 
 ### Clasp
 
-- `connect()` - Connect to server
-- `close()` - Close connection
-- `subscribe(pattern, callback)` - Subscribe to address pattern
-- `on(pattern)` - Decorator for subscriptions
-- `set(address, value, ttl=None)` - Set parameter value (optional TTL in microseconds)
-- `get(address)` - Get parameter value
-- `emit(address, payload)` - Emit event
-- `stream(address, value)` - Send stream sample
-- `bundle(messages, at)` - Send atomic bundle
-- `cached(address)` - Get cached value
-- `time()` - Get server time (microseconds)
+`connect`, `close`, `set`, `get`, `emit`, `stream`, `gesture`, `timeline`, `bundle` and `query_signals` are coroutines: `await` them.
+
+- `connect()`: connect to the router. A refused token raises `TokenRefusedError`
+- `close()`: close the connection
+- `subscribe(pattern, callback, **options)`: subscribe to an address pattern, with the options `max_rate` (or `maxRate`) and `epsilon`; returns an unsubscribe function
+- `on(pattern, **options)`: decorator for subscriptions
+- `subscribe_resumable(pattern, callback, after=None)`: subscribe with a replay cursor on a relay started with `--replay-pattern`; returns a `ResumableSubscription` with `cursor()` and `unsubscribe()`. Save `cursor()` and pass it as `after` to resume.
+- `set(address, value, ttl=None, absolute=False)`: set a param (optional TTL in seconds)
+- `get(address, timeout=5.0)`: get a param's value; raises `NotFoundError` at once when a 5.0 router has none
+- `emit(address, payload=None)`: emit an event
+- `stream(address, value)`: send a stream sample
+- `gesture(address, gesture_id, phase, payload=None)`: send a gesture phase (`start`, `move`, `end`, `cancel`)
+- `timeline(address, keyframes, loop=False, start_time=None, duration=None)`: send a timeline; `timeline_from(value)` reads one back
+- `bundle(messages, at=None)`: send a bundle of `{'set': [address, value]}` and `{'emit': [address, payload]}` entries, at a server time if given
+- `cached(address)`: get the cached value
+- `time()`: get the server time (microseconds)
 
 ### Properties
 
-- `connected` - Check if connected
-- `session_id` - Get session ID
+- `connected`: whether the client is connected
+- `session_id`: the session ID
+- `server`: the router's WELCOME as a `ServerInfo` (`name`, `version`, `features`), or `None` before connecting
 
 ### Callbacks
 
-- `on_connect(callback)` - Register connect callback
-- `on_disconnect(callback)` - Register disconnect callback
-- `on_error(callback)` - Register error callback
+- `on_connect(callback)`: register a connect callback
+- `on_disconnect(callback)`: register a disconnect callback; it is called with the reason (`def cb(reason)`)
+- `on_error(callback)`: register an error callback; router errors arrive as `RouterError` (`code`, `address`)
 
 ## Address Patterns
 
 CLASP supports wildcard patterns:
 
-- `*` - Match single path segment
-- `**` - Match multiple path segments
+- `*`: one path segment
+- `**`: any number of path segments (at the end of a pattern, at least one)
 
 Examples:
-- `/lumen/layer/*/opacity` - All layer opacities
-- `/lumen/**/enabled` - All enabled properties
+- `/lumen/layer/*/opacity`: all layer opacities
+- `/lumen/**/enabled`: all enabled properties
 
 ## Documentation
 
-Visit **[clasp.to](https://clasp.to)** for full documentation.
+Full documentation: [docs.clasp.to/sdk/python](https://docs.clasp.to/sdk/python).
 
 ## License
 

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, relay-scaling]
   pull_request:
     branches: [main]
 
@@ -11,6 +11,58 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install cargo-audit and cargo-deny
+        uses: taiki-e/install-action@eaa34fc5f75c79d98059fe0ff7f05daa4b8d9b3c # cargo-llvm-cov
+        with:
+          tool: cargo-audit,cargo-deny
+
+      # Fails on RustSec vulnerabilities in either lockfile; the accepted
+      # ones, each with its reason, are in .cargo/audit.toml.
+      - name: Audit the workspace
+        run: cargo audit
+
+      - name: Audit the relay
+        working-directory: deploy/relay
+        run: cargo audit
+
+      # Licenses, banned version wildcards and dependency sources
+      # (deny.toml); advisories stay with cargo audit above.
+      - name: Licenses and sources of the workspace
+        run: cargo deny check licenses bans sources
+
+      - name: Licenses and sources of the relay
+        working-directory: deploy/relay
+        run: cargo deny --config ../../deny.toml check licenses bans sources
+
+  msrv:
+    name: Minimum Rust (1.89)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
+
+      # rust-version in Cargo.toml and deploy/relay/Cargo.toml says 1.89;
+      # this keeps that true.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.89"
+
+      - name: Check the workspace
+        run: cargo check --workspace --locked
+
+      - name: Check the relay
+        working-directory: deploy/relay
+        run: cargo check --features full --locked
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -20,19 +72,20 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: clippy, rustfmt
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/bin/
@@ -49,10 +102,13 @@ jobs:
 
       - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-        continue-on-error: true  # Don't fail on clippy warnings initially
 
       - name: Build
-        run: cargo build --workspace
+        run: cargo build --locked --workspace
+
+      - name: Relay lockfile is current
+        shell: bash
+        run: cargo metadata --locked --format-version 1 --manifest-path deploy/relay/Cargo.toml > /dev/null
 
       - name: Run unit tests
         run: cargo test --workspace --lib
@@ -60,21 +116,66 @@ jobs:
       - name: Run integration tests
         run: cargo test --workspace --test '*'
 
+  # The shipped relay binary: its own workspace (deploy/relay), built with
+  # every feature the Dockerfiles use, and its suite run through the egress
+  # oracle, which fails a test when a session is sent a frame it may not see.
+  relay:
+    name: Relay
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/relay
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Cache cargo
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            deploy/relay/target/
+          key: ubuntu-cargo-relay-${{ hashFiles('deploy/relay/Cargo.lock') }}
+
+      - name: Clippy (shipped features)
+        run: cargo clippy --locked --features full,egress-oracle --all-targets -- -D warnings
+
+      - name: Build with default features
+        run: cargo build --locked
+
+      - name: Check with no default features
+        run: cargo check --locked --no-default-features
+
+      - name: Test through the egress oracle
+        run: cargo test --locked --features full,egress-oracle
+
   # Optional Feature Tests (lens, secp256k1)
   feature-tests:
     name: Feature Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/bin/
@@ -93,21 +194,51 @@ jobs:
       - name: Test clasp-identity with secp256k1 feature
         run: cargo test -p clasp-identity --features secp256k1
 
+      # The default workspace test run compiles these out. They cover the
+      # federation and OSC bus interest pairing, the journal builder order,
+      # the QUIC background tasks, the NATS bus reader, the MQTT and OSC
+      # server adapters, and MQTT, OSC and rule traffic across pods.
+      # With egress-oracle, every frame a session is sent is checked against
+      # its scopes and the visibility policy, and a violation aborts the run.
+      - name: Test clasp-router feature-gated tests
+        run: cargo test -p clasp-router --features federation,osc-server,mqtt-server,quic,journal,rules,egress-oracle --lib --test bus_interest_pairing_tests --test adapter_tests --test adapter_cluster_tests
+
+      - name: Test clasp-router integration tests through the egress oracle
+        run: cargo test -p clasp-router --features egress-oracle --test '*'
+
+      - name: Build clasp-router with each adapter alone
+        run: |
+          cargo check -p clasp-router --no-default-features --features osc-server
+          cargo check -p clasp-router --no-default-features --features mqtt-server
+
+      - name: Test clasp-bus with nats feature
+        run: cargo test -p clasp-bus --features nats --lib
+
+      # Two clients over a WebRTC link on the runner. The workspace clippy
+      # run checks the Rust examples, except the P2P one, built here.
+      - name: Test clasp-client with p2p feature
+        run: cargo test -p clasp-client --features p2p --test p2p_events_tests
+
+      - name: Build the Rust examples with p2p
+        run: cargo build -p clasp-examples --examples --features p2p
+
   # Protocol Conformance Suite
   conformance:
     name: Conformance Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/bin/
@@ -128,21 +259,24 @@ jobs:
     name: Code Coverage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: llvm-tools-preview
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
+        uses: taiki-e/install-action@eaa34fc5f75c79d98059fe0ff7f05daa4b8d9b3c # cargo-llvm-cov
+        with:
+          tool: cargo-llvm-cov
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/bin/
@@ -156,7 +290,7 @@ jobs:
         run: cargo llvm-cov --workspace --lcov --output-path lcov.info
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4
         with:
           files: lcov.info
           fail_ci_if_error: false
@@ -167,7 +301,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0  # Need full history for comparison
 
@@ -175,10 +309,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/bin/
@@ -190,7 +326,7 @@ jobs:
 
       - name: Run benchmarks
         run: |
-          cargo build --release -p clasp-e2e
+          cargo build --locked --release -p clasp-e2e
           cargo run --release -p clasp-e2e --bin latency-benchmarks 2>&1 | tee benchmark-results.txt
 
       - name: Check for regression
@@ -205,7 +341,7 @@ jobs:
           fi
 
       - name: Upload benchmark results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: benchmark-results
           path: benchmark-results.txt
@@ -215,21 +351,23 @@ jobs:
     name: Crypto Interop Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '20'
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/bin/
@@ -267,21 +405,36 @@ jobs:
     name: Desktop App Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      # The integration tests run these; they skip when one is missing.
+      - name: Build the service, router and CLI
+        run: cargo build --locked -p clasp-service -p clasp-router-server -p clasp-cli
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '22'
+
+      - name: Build the JS client (the HELLO version test reads it)
+        working-directory: bindings/js/packages/clasp-core
+        run: npm install && npm run build
 
       - name: Install dependencies
         working-directory: apps/bridge
-        run: npm install
+        run: npm ci
 
-      - name: Run unit tests
+      - name: Run unit and integration tests
         working-directory: apps/bridge
         run: npm test
-        continue-on-error: true  # Don't fail CI if desktop tests need setup
 
   build-electron:
     name: Build Electron (${{ matrix.os }})
@@ -298,22 +451,24 @@ jobs:
             target: win
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/bin/
@@ -326,11 +481,11 @@ jobs:
             ${{ runner.os }}-cargo-release-
 
       - name: Build Rust binaries
-        run: cargo build --release -p clasp-service -p clasp-router-server
+        run: cargo build --locked --release -p clasp-service -p clasp-router-server
 
       - name: Install dependencies
         working-directory: apps/bridge
-        run: npm install
+        run: npm ci
 
       - name: Build Electron app
         working-directory: apps/bridge
@@ -342,7 +497,7 @@ jobs:
         continue-on-error: ${{ matrix.os == 'macos-latest' }}  # macOS DMG is flaky in CI
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clasp-bridge-${{ matrix.target }}
           path: |

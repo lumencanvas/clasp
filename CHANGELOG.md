@@ -1,0 +1,272 @@
+# Changelog
+
+All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub Releases](https://github.com/lumencanvas/clasp/releases).
+
+## [5.0.0] - 2026-12-24
+
+Rust crates and `clasp-relay` 5.0.0, `@clasp-to/core` 4.4.0, `@clasp-to/crypto` 5.0.0, `@clasp-to/sdk` 5.0.0, `@clasp-to/relay` 0.2.0, Python 4.3.0, Arduino library 1.2.0. Minimum Rust 1.89.
+
+The wire protocol stays compatible with 4.5 in both directions, except E2E encryption (wire v2). What an existing app or deployment has to change is in [Upgrading to 5.0](docs/reference/upgrading-to-5.0.md).
+
+### Security
+
+- Chat app: logging out revokes the token on the relay (`/auth/logout`); before, it stayed valid until it expired.
+- Chat config: only a room listing's creator may change or delete it (`/chat/registry/rooms/{roomId}` and `/chat/registry/ns/...`); any user could before. App configs gain the lookup `{address}` (the address being written) and `allow_null` on `value_field_equals_session`.
+- Read scopes and the app config's visibility and redaction rules now apply to every frame a session is sent: live SET and PUBLISH, bundles, gestures, rule actions, MQTT and OSC, other pods, LOGGED, REPLAY, QUERY, federation. They applied only to snapshots and GET.
+- The snapshot after WELCOME holds only what the token may read.
+- GET needs a `read` or `admin` scope; `write` no longer allows it.
+- A SET with `unlock` from a session that does not hold the param's lock is refused with ERROR 401. Before, it skipped the lock check, so any client could overwrite a locked param.
+- A subscription or REPLAY pattern must fall inside a read scope as a pattern (`read:/a/*` no longer covers `/a/**` or `/a/x**`). Capability token delegation follows the same rule.
+- REPLAY returns only entries the pattern matches and the session may read (the SQLite and DefraDB journals over-matched).
+- ANNOUNCE needs write access to the announced address; QUERY returns only readable definitions; the signal registry's size limit is enforced.
+- Federation peers need a `federation:` scope (or admin) in authenticated mode.
+- Relay guests: the relay chooses guest ids and returns a `guest_secret`; a client can no longer take another guest's id.
+- Relay auth: `--no-guest` and `--no-register` turn off the endpoints that give anyone a token (without an app config they still grant `read:/** write:/**`, as in 4.5, now with a warning); `--trusted-proxy` for rate limits behind a proxy; Argon2 off the async runtime with fair queuing; login failures no longer lock out other users or reveal which usernames exist.
+- Relay tokens: every token expires (`--token-ttl 0` is read as a year, with a warning), signed tokens without expiry invalid, `--token-audience`, entity tokens expire (30 days by default), `POST /auth/logout` and `POST /auth/revoke`.
+- Admin APIs (`/auth/revoke`, entities, journal) only on `--admin-port` (loopback by default); health and metrics on loopback by default; HTTP listeners have timeouts.
+- A session ends with its token: it is closed at expiry (ERROR 302), and every `--token-recheck` seconds (default 15) a revoked or unknown token closes it (300) and changed scopes close it (301). 4.5 checked a token only at HELLO.
+- MQTT clients of an authenticated router are held to their token: CONNECT needs it as the password, SUBSCRIBE a read scope, PUBLISH a write scope. 4.5 served MQTT without authentication and with full access.
+- App-config write rules and lenses apply to every write: SETs in a BUNDLE, MQTT PUBLISH and OSC (only a plain SET before).
+- A federation peer's SET or PUBLISH inside a BUNDLE is held to its declared namespaces.
+- Capability tokens: every link of a delegation chain is verified (4.5 never checked link signatures); a token with an audience is a grant only its holder delegates from; root tokens can carry a subject, and write rules refuse tokens without one; write scopes can be limited to signal types; scopes a router refuses are not signed.
+- Relay usernames that differ only in ASCII case from an existing one are refused (409).
+- `POST /api/entities/{id}/token` removed (it took a private key over the network).
+- `--allow-anonymous-mqtt` and `--mqtt-anonymous-scopes`: an authenticated relay lets MQTT clients that give no password in, with read and write on the MQTT namespace or with the scopes listed. A password is still checked as a token. Rust: `MqttServerConfig.anonymous_scopes`, `Session::set_scopes_without_token`.
+- MQTT over TLS with `--mqtt-tls` (and `--cert`/`--key`); an authenticated relay warns about plaintext MQTT and about OSC unless told `--allow-plaintext-mqtt` or `--allow-unauthenticated-osc`.
+- Rendezvous is off unless `--rendezvous-port`; unregister and refresh need the registration secret; with auth, register and discover need a token.
+- Write-rule refusals no longer reveal whether hidden state exists; session ids are no longer sent to other clients.
+- E2E wire v2 (`clasp-crypto`, `@clasp-to/crypto`): signed and addressed key exchange, identity-key TOFU, replacements only from pinned members, envelopes bound to address and sender, HMAC password proofs with nothing derived from the password published.
+- Key files and token stores are written 0600.
+- HTTP bridge: loopback by default, bearer token, CORS only for listed origins.
+- Bridge app: log text rendered as text, no navigation or new windows, file access limited to picked files, Electron 43 with fuses.
+- CI and release: actions pinned to SHAs, `cargo audit` gate, signed checksums and images, demo deploy checks the SSH host key.
+- `@clasp-to/sdk` and `@clasp-to/crypto`: `encrypted: true` and `CryptoClient` sent plaintext when no encrypted session covered the address or the group key had not arrived. They now refuse to send.
+
+### Breaking
+
+- Addresses and patterns are limited to 1024 bytes, 64 segments and 8 `**` (ERROR 200). An empty segment in the middle (`/a//b`) is still taken, as in 4.5, but is deprecated: a cluster keeps it on one pod.
+- A trailing `**` matches one or more segments everywhere: `/lights/**` no longer matches `/lights`.
+- E2E wire v2 does not interoperate with v1.
+- Rust API: new enum variants (`Message::Logged`, `MessageType::Logged`, `Action::Federation`, `CapError::InvalidScope`, `ValidationResult::Unavailable`); new struct fields; `Session::send` family replaced by the router's `Deliverer`; `StateStoreConfig.max_bytes`; `TokenSigner::issue` takes a `Duration`; `health_router` replaces `start_health_server`; `GestureRegistry::process` takes the session; `Session::take_rate` replaces `check_rate_limit`; `Router::shared_state()` returns the `Arc<RouterState>` alone; `MqttServerAdapter::new` and `OscServerAdapter::new` are crate-private (serve them with `serve_all`); `RelayConfig` converts from `Cli` with `TryFrom`.
+- Capability tokens delegated with 4.5 fail verification and must be delegated again; `clasp token cap delegate --key` is the delegator's own key.
+- MQTT clients of an authenticated relay need a token with scopes.
+- The JS, Python and Rust clients stop reconnecting when the router refuses their token (ERROR 300 or 302 before WELCOME). Python raises `TokenRefusedError`; Rust fails `connect()` with `ClientError::TokenRefused`.
+- Python router errors (a refused write, a rate limit) go to `on_error` as `RouterError` instead of stdout.
+- Relay flags: see the upgrade guide (`--app-config`, `--admin-port`, health and metrics hosts, MQTT and OSC on authenticated relays, rendezvous, federation token scopes). App config rule paths with `**` before the last segment are refused.
+- `clasp-embedded`: subscribe encoders take an id, and `Message::Set` carries a `ValueRef`.
+- `clasp http --cors` removed; `clasp bridge` binds 127.0.0.1.
+- sACN channels move by one (start code handled per the standard).
+- Lock refusals are ERROR 401 (was 400).
+- `@clasp-to/sdk`: `RelayBuilder.journal()` takes only a path; the log level goes in `RUST_LOG`.
+- Chat app: room E2E on `@clasp-to/crypto` v2 with new `chat.json` scopes; room and namespace meta carry `passwordSalt` and `passwordCheck`.
+- `@clasp-to/sdk`: device calls match the relay. `Device.createChild`, `provision`, `provisionBatch`, `children` and `revoke` are gone (the relay never had them), and `RegistryClient` uses the registry's field names.
+- `@clasp-to/sdk`: `RelayBuilder.tls()` also serves `wss://`, and `toKubernetes()` passes flags.
+
+### Deprecated
+
+- 4.5 relay command lines. A 5.0 relay given one starts and behaves as 4.5 did, logging a warning for each option it reads so: an app config picked up from `/etc/clasp` or `./config` without `--app-config`; `--auth-port` without an app config (full access for guests and logins); `--token-ttl 0` (now a year); plaintext MQTT and OSC on an authenticated relay; `--persist-interval 0` (now 30 s); `--cert`/`--key` that nothing uses; `--trust-anchor` or `--registry-db` without `--auth-port`; a 4.5 flag for a feature the binary lacks; an `--admin-token` file without a `cpsk_` token; an app config rule with `**` before its last segment; two rules in a `--rules` file with the same id (the later is used). See the upgrade guide, step 3.
+- An address or pattern without its leading `/` (`room/x`, `room/**`), as 4.x apps sent. A router adds the `/` and sends that client its own spelling back, so such apps keep working, and subscriptions without the slash now work too (4.x refused them).
+- An address with an empty segment in the middle (`/a//b`). It works on one relay as in 4.5; a cluster keeps it on the pod it was written to.
+
+### Added
+
+- `clasp-relay --max-queued-bytes`: the bytes of droppable messages queued for one WebSocket client before its drop policy applies (1 MiB as before). For clients that take bursts from many publishers. Router: `MultiProtocolConfig::websocket_config`, `Router::serve_websocket_with`, `clasp_router::WebSocketConfig`.
+- `clasp-relay --max-queued-messages`: the number of droppable messages queued for one WebSocket client (256 as before). Small messages fill this before `--max-queued-bytes`, so a client that takes bursts needs both raised.
+- Resumable subscriptions and LOGGED events (`@clasp-to/core` 4.4.0, Rust, Python).
+- GET of a missing address fails at once against a 5.0 router (HELLO feature `notfound`).
+- The router's WELCOME in the clients: Rust `Clasp::server()` (`ServerInfo`), JS `client.server`, Python `client.server` (`ServerInfo`), with its name, version and features (`resume` says it has an event log). JS: a live SET's callback gets `meta` with its revision, as snapshot values did.
+- GET correlation ids (WELCOME feature `getid`): a 5.0 router returns a GET's id on its reply (SNAPSHOT, ERROR 201 or 301). `GetMessage` and `SnapshotMessage` have a `correlation_id` (Rust) or `correlationId` (JS, Python); without one the encoding is 4.5's.
+- Clusters: several relay pods on a NATS bus (`--nats-url`). CLASP, MQTT, OSC and rule writes cross pods; a pod that starts to need a subject asks the others for its values over `clasp-state.>`, answered by the pod that minted each value; pods publish liveness beats; session ids carry the pod; P2P signals cross pods with NATS alone (Redis presence optional); `--welcome-snapshot full|empty` (empty by default in a cluster); `--max-bus-subjects`; REPLAY across pods from a JetStream event log.
+- `--state-backend kv`: a cluster keeps its params in NATS JetStream key-value buckets (`--kv-replicas`), so values survive every pod restarting and a GET answers the newest value on any pod. A pod keeps in memory only the params its subscribers may need and those set or read in from the buckets in the last `--param-cache-keep` seconds; a SET with an expected revision on a param no subscriber on the pod watches is checked against the buckets.
+- `--strict-params` (with `--state-backend kv`): writes to matching addresses are decided in the param buckets with a compare-and-set, so an expected revision or a lock holds across every pod, with a renewed lease (`--strict-lock-lease`). Rust: `Router::with_strict_params`, `Router::with_strict_lock_lease`.
+- HELLO feature `noack`: a client that lists it gets no ACK for a SET or BUNDLE that succeeds (every 5.0 client lists it).
+- Subscription `max_rate` and `epsilon` are honored by the router (they were ignored); Rust `Clasp::subscribe_with`.
+- Metrics: histograms with buckets, handshakes, frames and bytes in and out, deliveries by path, coalescing, queue depths, bus, state sync and param bucket counters.
+- `clasp bridge -b PROTOCOL` runs any of the nine bridges; every bridge takes a `namespace`; Art-Net `subnet` and `net`.
+- Python `max_reconnect_attempts`.
+- Rust `Value` converts from `serde_json::Value`, `Vec<T>` and `HashMap<String, T>`.
+- `clasp-bench`, a load generator for routers and clusters.
+- `--ws-tls`: the relay serves WebSocket over TLS (`wss://`) with `--cert` and `--key` (rustls, aws-lc-rs, session tickets), reloads a renewed certificate without a restart, and still answers a plain HTTP probe. About 9 KB per idle connection, against 110 to 230 KB through Caddy. `WebSocketServer::with_tls` and `Router::serve_websocket_tls` behind the `websocket-tls` feature of `clasp-transport` and `clasp-router`.
+- `--rate-limit` and `--rate-burst` (token bucket, open mode too); `--max-params`, `--max-state-bytes`; `--journal-max-entries` with automatic compaction; `--max-sessions` on `clasp-router`.
+- `--rules` reads the documented file format.
+- `clasp pub` and `clasp sub`; `clasp token entity mint --audience`.
+- `egress-oracle` test feature that checks every frame against scopes and policy.
+- JS SDK: `discover()` against the relay's rendezvous server; `RelayBuilder` `noGuest()`, `noRegister()`, `healthHost()`, `toEnvVars()`.
+- `@clasp-to/crypto`: `onGroupKey` callback.
+- `clasp_embedded::pattern::matches`.
+- Relay app config: write check `state_null` (passes while nothing is stored at the lookup), write check `segment_not_state_field` (a path segment must not equal a field of a stored map), and `unless_set` on a visibility rule (hidden while the named state is set).
+- `@clasp-to/core`: `set()` takes `lock`, `unlock` and `revision`.
+- Docs: [Limits](docs/concepts/limits.md), [Operations](docs/deployment/operations.md), [TouchOSC to lights](docs/protocols/touchosc-to-lights.md), a [security policy](SECURITY.md), and `llms.txt` on both sites.
+
+### Fixed
+
+- SDK rule builder: `onSessionJoin`, `onSessionLeave` and the `map`, `round` and `abs` transforms throw, since a relay given them would not start; `{ gt: 1, lt: 5 }` gives both conditions (only the first was kept).
+- OSC bridge: an OSC bundle's timetag is converted from the NTP epoch, so a timed bundle runs at its time (it landed about 70 years ahead and was refused).
+- Python: an event whose value is `0`, `False` or `""` reaches subscribers as that value (it was `None`).
+- Relay: an `on_interval` rule with `seconds: 0` is skipped with a warning (its timer task panicked, as in 4.5).
+- Demos app: when the relay refuses its token (expired, revoked, or unknown after a restart), a signed-in user is asked to sign in again and a guest gets a fresh token, instead of the client retrying the same token forever, including when the page opens with an expired saved token.
+- Chat app: the room creator can promote and demote admins, rename the room, and change its visibility and password. New rooms and DMs now carry `creatorId` in their meta, which the relay's chat rules check; before, the relay refused all of these with ERROR 403. Rooms created earlier keep the old behavior. A meta write must name its writer as `creatorId` (`chat.json`), the app waits for the room meta before writing it, and turning on encryption no longer drops the room password.
+- Chat app: Kick works (the relay refused it before) by writing a kick record the member's app honors; Ban is enforced by the relay, which refuses a banned member's writes under the room and stops sending them the room. No one can kick or ban the room's creator, and a banned admin moderates no one.
+- Chat app: an invite link opened by a full page load while the app was not connected lost the invite on the way to the welcome screen; it is now kept, and the room is joined after connecting.
+- Chat app: after someone reloaded the page, their messages showed "Signature verification failed" to members who had seen them before; the app now fetches the sender's current signing key and checks again.
+- `clasp-relay --cors-origin '*'` no longer panics at startup; it allows any origin.
+- MQTT server: with a `--mqtt-namespace` other than `/mqtt`, messages to MQTT subscribers carried the namespace in their topic, so no subscriber's filter matched them. A message fanned out to many MQTT subscribers is now converted to an MQTT packet once, not once per subscriber.
+- Clusters: after a NATS outage a pod sends the latest value of each param set meanwhile and only recent events (`--nats-max-event-age`, default 5 s), and drops stream samples and gesture starts and moves, instead of its whole backlog in order up to a minute late; with 8 MiB waiting it kept the oldest and dropped the newest. Counted in `clasp_bus_stale_publishes_total`.
+- Clusters: a param scan no longer misses a bucket when its first pull finds no responder (a race in a JetStream cluster). After a reconnect, scan failures are logged one line per 10 s instead of one per subject.
+- Clusters: a pod whose NATS connection goes silent (packets dropped, not refused) notices in 10 to 15 s and reconnects; it took nearly two minutes, and until then it missed every cross-pod signal. A failed param write-back logs one warning per flush, not one per param.
+- A param write is no longer refused after the router's clock steps back (an NTP correction, a VM restore). Last write wins compared the router's own clock at each write, so after a step back of N seconds every write to an existing param was refused for N seconds. A write now wins by arrival, and the stored time never goes back. In 4.5 too.
+- A client's GET ends only with its own reply (Rust, JS, Python against a 5.0 router). The SNAPSHOT sent after WELCOME or after a SUBSCRIBE could answer it with a value older than one the client had just written, and two GETs of one address could end each other. A refused GET now fails at once instead of timing out, and a GET waiting when the connection drops is asked again after the reconnect.
+- The Rust client connects to a URL with a query and no path (`ws://host:7330?ns=a`); the handshake was refused.
+- A federation leaf applies every write the hub sends it. It checked the hub's revision against its own copy's, so only the first write to each param applied and later ones were dropped with a revision conflict.
+- A param lock ends when its session does (disconnect, timeout, eviction). Before, it lasted until the param expired, and the client's next session could not unlock it.
+- Journal recovery restores the newest value of each param (only the first write since the last snapshot came back).
+- Large snapshots are split by size (frames past the payload limit were dropped silently).
+- A subscription callback gets each value once per connection: the snapshot after WELCOME and the one each SUBSCRIBE gets no longer both call it, and after a reconnect it gets the current values once, as in 4.x. A throwing JS callback no longer stops other subscriptions.
+- `*` and `**` match the same way in the router, snapshots, scopes, journals and every client (JS, Python, Rust, Arduino, embedded, Bridge app). Other glob characters (`?`, `[...]`, `{a,b}`) are literal for live delivery; use only `*` and `**` in patterns.
+- `max_sessions` holds under concurrent connects and covers QUIC.
+- Rust `Clasp::close()` closes the connection, after writing what was queued (up to 2 s). It dropped up to the last 100 messages sent before it.
+- JS `timeline()` takes the timeline as one object as well as keyframes and options, `gesture()` takes `{ id, phase, ...payload }` as one object, and `disconnect()` is the same as `close()`.
+- `tools/clasp-test` builds again, and its pub/sub and parameter checks fail when messages are missing or wrong (they passed regardless).
+- Rust `CryptoClient` sends maps, so JS peers can decrypt them.
+- OSC adapter strips the configured namespace (it stripped a fixed `/osc`).
+- Idle sessions are pinged before being closed (ERROR 502).
+- Gestures are keyed per session; a second client with the same gesture id no longer ends the first one's.
+- `--rules` examples from the docs load; `clasp_rules::parse_rules_file` refuses repeated rule ids (the relay uses the later rule, with a warning).
+- Bridge factory option types are checked; MQTT TLS schemes work; Art-Net and DMX round floats.
+- Bridge app connection forms are used as entered; `clasp-router` flags it passed that did not exist.
+- Python `__version__` matches the package.
+- Rust P2P raises `P2PEvent::Connected` once per link (it came twice, once per side of the handshake).
+- `clasp entity` sends an admin token (`--token`, `CLASP_ADMIN_TOKEN`) and `create` sends `entity_type` and `public_key` (`--key` or `--public-key`); every entity command was refused before.
+- Timelines carry their keyframes: a Timeline PUBLISH carries them as its value, a map that subscribers read with `timelineFrom` (JS), `timeline_from` (Python) or `TimelineData::from_value` (Rust). Before, every timeline arrived empty. JS `PublishMessage`'s unsent `keyframes` and `loop` are deprecated.
+- Rust `send_p2p` without a direct link now sends through the router (it returned `SendResult::Relay` and sent nothing); the peer gets `P2PEvent::Data`.
+- Scheduled bundles apply at their timestamp; the router applied every bundle on arrival. Up to an hour ahead, 256 (about 1 MiB) waiting per session, dropped when the session ends.
+- Gesture moves reach subscribers during a drag, at most once every coalescing interval (16 ms); coalescing only sent a move once the gesture paused, so fast input showed no movement until `end`. A 0 interval turns coalescing off (it held moves until `end`).
+- Chat app: password rooms and namespaces ask for their password again on a 5.0 relay; nothing is sent in the clear in an encrypted room without a key.
+- Messages from one publisher reach every subscriber in order (with more than 10 subscribers they could arrive swapped); concurrent writes to one param reach subscribers in revision order and every subscriber ends on the value the router holds.
+- A new subscriber no longer ends on an older value than the router holds when a write races its snapshot.
+- A full outbound queue no longer drops replies (SNAPSHOT, GET results, ERROR) or events to make room for params and streams.
+- BUNDLE: a SET the store refuses gets its ERROR; rules fire for bundled SETs and PUBLISHes; a bundled PUBLISH is journaled.
+- Rules fire for MQTT and OSC writes; an MQTT QoS 1 PUBLISH the store refuses is acknowledged instead of being resent forever.
+- Client `get` (JS, Python, Rust) asks the router unless a subscription keeps the cached value current.
+- JS client: subscriptions come back after a reconnect with their `maxRate` and `epsilon`; `ClaspBuilder.connect()` closes the client it made when the connect fails.
+- Python client: after a drop it keeps trying to reconnect (it made one attempt), and subscribes again after a reconnect.
+- A token that cannot be checked right now (store unreadable) gets ERROR 503 instead of 300.
+- WASM P2P no longer traps when a peer disconnects during signalling.
+- Relay: a database or app config it cannot open is a startup error, not a panic; NATS over TLS no longer panics at startup; a shared event log's consumer starts after what is already logged.
+- Federation RequestSync answers with one snapshot holding each param once.
+- Bridges: Art-Net output under a namespace of more than one segment; Socket.IO namespaces; the Bridge app's x64 macOS build bundled arm64 binaries.
+- Release builds of `clasp-router`, `clasp` and the Bridge app's service unwind on panic instead of aborting.
+- `@clasp-to/core` on Node stopped reconnecting after one refused attempt.
+- `@clasp-to/core` from esm.sh and bundlers that use the `browser` condition was an empty module.
+- A damaged `--persist` file is kept under another name. It was overwritten by the next snapshot.
+- Bridge app: it only received. Values now go from the router out through a connection, signal routes and presets work, OSC bundles arrive, and a failed test signal shows the real error.
+- Bridge app: a connection uses the router it was given, remote ones included, instead of the first local one. Direct links, which never worked, become signal routes. The CLI export prints commands `clasp bridge` accepts, without secrets.
+- Arduino library: buffer sizes cannot disagree between files, subscriptions come back after a reconnect, an oversized frame no longer breaks the stream, and it builds for ESP8266.
+- `clasp-embedded` checks every length before it reads, and decodes snapshots.
+- `@clasp-to/relay`: port 0 picks a free port, and a relay with TLS reports a `wss://` URL.
+- Docs site, relay configurator: presets that work as they are, admin commands on `/auth/...`, bridge commands that 5.0 accepts.
+
+### Performance and limits
+
+- Subscription matching is an automaton, linear in the address (nested `**` stalled the router).
+- WebSocket and QUIC handshakes run in their own tasks with timeouts and a cap on pending handshakes.
+- Outbound queues are bounded in bytes, with a write timeout; one WebSocket message is one CLASP frame.
+- MQTT and OSC servers: connection deadlines, malformed-packet handling, session caps, OSC nesting limit.
+- The param store evicts per namespace and is bounded in bytes.
+- The journal appends from one ordered, bounded queue; SQLite journal and registry work run on the blocking pool.
+- The NATS bus never blocks publishers; bus interest changes do not wait on NATS; the relay retries NATS at startup and accepts several servers.
+- REPLAY and the admin journal API return at most 1000 entries a request.
+- Outbound coalescing finds a queued param in O(1); the state store indexes addresses in order, so a snapshot of one namespace reads only that namespace (16 ms to 11 µs at 100,000 params).
+- WebSocket connections read on the session task and frames are shared across subscribers without copies (tokio-tungstenite 0.30); an idle connection costs about half the memory it did. The relay uses mimalloc and a fat-LTO release build.
+- A further 2 KB or so off each idle connection (about 20%: 10.7 to 8.3 KB bare, 12.3 to 10.1 KB subscribed, measured locally): a 2 KiB WebSocket read buffer instead of 4 KiB, one shared router config instead of a copy per connection, and scheduled-bundle state made only for sessions that schedule.
+- MQTT connections are held to `--max-subscriptions`; state-sync answers run at most 2 at a time per pod; each NATS subscription buffers 4096 messages.
+- A slow client logs one warning per notification window instead of one per dropped message.
+- Connection logs (WebSocket accept, session created, disconnect, plain HTTP probes) are at `debug`, and the relay writes logs through a bounded queue on its own thread, dropping lines with a warning instead of blocking a worker when its output is slow. At `info`, 10,000 connections took a third of a 1 GB droplet's CPU in journald and rsyslog.
+- The relay's HTTP connections are closed at a deadline.
+- DigitalOcean marketplace image: the conntrack table is raised to 131072 entries and loaded at boot. Docker's published ports track every connection, and on a 1 GB droplet the kernel's default of 8192 entries stopped new connections at about 8000 clients, 4000 through Caddy (found by the benchmark rig, `tools/clasp-bench/rig`).
+- In a cluster with `--replay-pattern`, each pod reads from the event log only the namespaces its subscriptions can match, so with namespace affinity at the load balancer (cluster guide) a pod reads its share of the logged events. `clasp-bus` adds `JetStreamLog::live_on` and `end_live`.
+
+### Dependencies and build
+
+- Rust 1.89 minimum (rusqlite 0.44, async-nats 0.53); CI builds on 1.89.
+- RustSec fixes across both lockfiles; wasmtime 36 LTS (clasp-lens needs 36.0.25 or later, for RUSTSEC-2026-0691 and -0693); rumqttc 0.25; p256 and k256 0.14.
+- Lockfiles committed, builds `--locked`; images and actions pinned; relay images run as uid 999.
+- `cargo publish --workspace` publishes every crate in one step.
+- tokio-tungstenite 0.30; webrtc 0.14; QUIC and MQTT over TLS on aws-lc-rs, preferring post-quantum hybrid key exchange.
+- CI runs `cargo deny` (licenses, bans, sources) on both workspaces with every feature.
+- Unused dependencies removed (clasp-bridge `tower`, clasp-cli `ctrlc` and `toml`, clasp-identity `serde_json` and `unsigned-varint`, clasp-rules `tokio` and `tracing`); `clasp-wasm` pulls `serde-wasm-bindgen` only with `p2p`. `clasp-service --no-default-features` now builds without the default bridges (the workspace entry ignored its `default-features = false`).
+- Bridge app: vite 8 and vitest 5; its page loads from `app://bridge` and settings saved by 4.x are copied over on first start.
+
+## [4.5.0] - 2026-03-29
+
+- Relay: LensVM transforms (`--lenses`, `lens` feature), DefraDB journal backend (`--journal-backend defra`), journal query API under `/api/journal/*`.
+- Router: `SignalTransform` trait, applied to SETs.
+- CLI: `identity`, `entity`, `journal` and `crypto` subcommands.
+- `@clasp-to/sdk`: `RegistryClient`, `JournalClient`, `toEntityId` and `toDid`.
+- DigitalOcean Marketplace image, with the interactive `clasp-setup`.
+
+## [4.4.0] - 2026-03-28
+
+- New `clasp-lens` crate: WASM signal transforms on wasmtime, and `clasp lens validate`, `info` and `test`.
+- DefraDB access control (ACP) for configuration documents; `DefraConfigStore::new_with_acp()`.
+- `clasp-identity` `secp256k1` feature: a DefraDB identity derived from the Ed25519 identity (`clasp identity derive-defra`).
+
+## [4.3.1] - 2026-03-27
+
+- Bridge app: fixes for lost edits, broken transforms and IPC races.
+- Docs site: mobile navigation and tables; DefraDB section.
+
+## [4.3.0] - 2026-03-26
+
+- New `@clasp-to/sdk` and `@clasp-to/relay` packages.
+- Arduino library; TCP transport; a CDN browser bundle of `@clasp-to/core`.
+
+## [4.2.0] - 2026-03-08
+
+- Per-message TTL on SET.
+
+## [4.1.0] - 2026-03-05
+
+- End-to-end encryption: new `clasp-crypto` crate and `@clasp-to/crypto` package (AES-256-GCM, ECDH P-256, HKDF-SHA256, trust on first use, key rotation, replay protection), with a `CryptoClient` wrapper. The router never holds keys.
+
+## [4.0.3] - 2026-02-22
+
+- Relay: WebSocket upgrades through a proxy are accepted.
+
+## [4.0.2] - 2026-02-22
+
+- Relay: plain HTTP requests on the WebSocket port (health probes) are answered instead of refused.
+
+## [4.0.1] - 2026-02-22
+
+- 4.0.0 (published without a tag) and 4.0.1: distributed infrastructure, with journal, capability tokens, entity registry, rules engine and federation, as crates and relay features.
+- `clasp-relay` is a library as well as a binary, and takes auth scopes and write validators as arguments.
+
+## [3.5.0] - 2026-02-19
+
+- Chat app security: granular read scopes, a write validator for DMs and friend requests, and a snapshot filter that strips other users' private data.
+- `Session::has_strict_read_scope()` in `clasp-router`.
+
+## [3.4.0] - 2026-02-18
+
+- CLASP Chat reference app.
+
+## [3.3.0] - 2026-01-26
+
+- P2P: `send_p2p`, routing modes (`PreferP2P`, `P2POnly`, `ServerOnly`), data and connection failure events. 3.3.1 fixed video streaming and guarded payload sizes; 3.3.2 fixed the site.
+
+## [3.2.0] - 2026-01-26
+
+- Param and signal TTLs (`--param-ttl`, `--signal-ttl`, `--no-ttl`); ERROR 503 to a client whose buffer overflows; WAN discovery through a rendezvous server.
+
+## [3.1.0] - 2026-01-25
+
+- MQTT and OSC server adapters on the router, `serve_all()` and `MultiProtocolConfig`; per-client rate limits; relay `--mqtt-port`, `--osc-port`, `--quic-port`.
+
+## [3.0.1] - 2026-01-23
+
+- Documentation rewrite; test fixes.
+
+## [0.1.0] - 2026-01-15
+
+- First development releases (0.1.0 to 0.1.9): the binary protocol and its five signal types, router, WebSocket, QUIC, UDP and WebRTC transports, protocol bridges, Rust, JavaScript and Python clients, the `no_std` embedded client, the CLI and the desktop Bridge app.

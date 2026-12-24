@@ -2,6 +2,8 @@
 
 DefraDB-backed configuration storage for CLASP. Stores router, connection, bridge, and rule configs with P2P sync, version history, and snapshot management.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Usage
 
 ```rust
@@ -13,8 +15,8 @@ let store = DefraConfigStore::new("http://localhost:9181").await?;
 let config = RouterConfig::new("main-router", "Studio Router", "alice");
 store.save_router(&config).await?;
 
-// Snapshot the entire config for versioning
-let snapshot = store.save_snapshot(&full_snapshot).await?;
+// Save a snapshot (a ConfigSnapshot holding the configs you put in it)
+store.save_snapshot(&full_snapshot).await?;
 
 // Import/export JSON (compatible with file-based config)
 let json = store.export_json().await?;
@@ -31,11 +33,11 @@ store.import_json(&json, "alice").await?;
 
 ## P2P sync
 
-When two team members use DefraDB-backed config stores pointed at peered DefraDB nodes, config changes propagate automatically. Each config document is a CRDT -- concurrent edits merge deterministically.
+When two team members use DefraDB-backed config stores pointed at peered DefraDB nodes, config changes propagate automatically. Each config document is a CRDT: concurrent edits merge deterministically.
 
 ## Version history
 
-DefraDB stores every document mutation as a node in a Merkle DAG. Use `config_history()` to walk previous versions of any config, enabling rollback to any prior state.
+DefraDB stores every document mutation as a node in a Merkle DAG. Use `config_history()` to walk previous versions of any config: it returns each commit's CID, height, delta and links.
 
 ## License
 

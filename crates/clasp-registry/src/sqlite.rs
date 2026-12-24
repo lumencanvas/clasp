@@ -4,7 +4,7 @@
 
 use async_trait::async_trait;
 use rusqlite::{params, Connection};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::entity::{Entity, EntityId, EntityStatus, EntityType};
@@ -14,8 +14,12 @@ use crate::store::EntityStore;
 /// SQLite-backed entity store
 ///
 /// Uses a single SQLite file with WAL mode for good read concurrency.
+///
+/// Every query runs on tokio's blocking pool, so a slow disk or a long
+/// query does not hold up the async worker (the relay validates entity
+/// tokens on the HELLO path).
 pub struct SqliteEntityStore {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
 }
 
 impl SqliteEntityStore {
@@ -32,10 +36,25 @@ impl SqliteEntityStore {
         .map_err(|e| RegistryError::StorageError(format!("failed to set pragmas: {}", e)))?;
 
         let store = Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
         };
         store.create_tables()?;
         Ok(store)
+    }
+
+    /// Run `op` with the connection on the blocking pool.
+    async fn with_conn<T, F>(&self, op: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+    {
+        let conn = Arc::clone(&self.conn);
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            op(&conn)
+        })
+        .await
+        .map_err(|e| RegistryError::StorageError(format!("registry task failed: {}", e)))?
     }
 
     /// Create an in-memory SQLite store (for testing)
@@ -123,186 +142,214 @@ fn system_time_to_secs(t: SystemTime) -> u64 {
 #[async_trait]
 impl EntityStore for SqliteEntityStore {
     async fn create(&self, entity: &Entity) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        let metadata = serde_json::to_string(&entity.metadata)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-        let tags = serde_json::to_string(&entity.tags)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-        let namespaces = serde_json::to_string(&entity.namespaces)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-        let scopes = serde_json::to_string(&entity.scopes)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+        let entity = entity.clone();
+        self.with_conn(move |conn| {
+            let metadata = serde_json::to_string(&entity.metadata)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+            let tags = serde_json::to_string(&entity.tags)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+            let namespaces = serde_json::to_string(&entity.namespaces)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+            let scopes = serde_json::to_string(&entity.scopes)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
 
-        conn.execute(
-            "INSERT INTO entities (id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                entity.id.as_str(),
-                entity.entity_type.to_string(),
-                entity.name,
-                entity.public_key,
-                system_time_to_secs(entity.created_at),
-                metadata,
-                tags,
-                namespaces,
-                scopes,
-                entity.status.to_string(),
-            ],
-        )
-        .map_err(|e| match e {
-            rusqlite::Error::SqliteFailure(err, _)
-                if err.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                RegistryError::AlreadyExists(entity.id.as_str().to_string())
-            }
-            _ => RegistryError::StorageError(e.to_string()),
-        })?;
-
-        Ok(())
-    }
-
-    async fn get(&self, id: &EntityId) -> Result<Option<Entity>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn
-            .prepare("SELECT id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status FROM entities WHERE id = ?1")
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        let result = stmt
-            .query_row(params![id.as_str()], Self::row_to_entity)
-            .optional()
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        Ok(result)
-    }
-
-    async fn find_by_public_key(&self, key: &[u8]) -> Result<Option<Entity>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn
-            .prepare("SELECT id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status FROM entities WHERE public_key = ?1")
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        let result = stmt
-            .query_row(params![key], Self::row_to_entity)
-            .optional()
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        Ok(result)
-    }
-
-    async fn find_by_tag(&self, tag: &str) -> Result<Vec<Entity>> {
-        let conn = self.conn.lock().unwrap();
-        let pattern = format!("%\"{}\"%", tag);
-        let mut stmt = conn
-            .prepare("SELECT id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status FROM entities WHERE tags LIKE ?1")
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        let rows = stmt
-            .query_map(params![pattern], Self::row_to_entity)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        let mut result = Vec::new();
-        for row in rows {
-            result.push(row.map_err(|e| RegistryError::StorageError(e.to_string()))?);
-        }
-        Ok(result)
-    }
-
-    async fn find_by_namespace(&self, namespace: &str) -> Result<Vec<Entity>> {
-        let conn = self.conn.lock().unwrap();
-        let pattern = format!("%\"{}\"%", namespace);
-        let mut stmt = conn
-            .prepare("SELECT id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status FROM entities WHERE namespaces LIKE ?1")
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        let rows = stmt
-            .query_map(params![pattern], Self::row_to_entity)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        let mut result = Vec::new();
-        for row in rows {
-            result.push(row.map_err(|e| RegistryError::StorageError(e.to_string()))?);
-        }
-        Ok(result)
-    }
-
-    async fn list(&self, offset: usize, limit: usize) -> Result<Vec<Entity>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn
-            .prepare("SELECT id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status FROM entities ORDER BY created_at DESC LIMIT ?1 OFFSET ?2")
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        let rows = stmt
-            .query_map(params![limit as i64, offset as i64], Self::row_to_entity)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        let mut result = Vec::new();
-        for row in rows {
-            result.push(row.map_err(|e| RegistryError::StorageError(e.to_string()))?);
-        }
-        Ok(result)
-    }
-
-    async fn update(&self, entity: &Entity) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        let metadata = serde_json::to_string(&entity.metadata)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-        let tags = serde_json::to_string(&entity.tags)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-        let namespaces = serde_json::to_string(&entity.namespaces)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-        let scopes = serde_json::to_string(&entity.scopes)
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-
-        let rows = conn
-            .execute(
-                "UPDATE entities SET name = ?1, metadata = ?2, tags = ?3, namespaces = ?4, scopes = ?5, status = ?6 WHERE id = ?7",
+            conn.execute(
+                "INSERT INTO entities (id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
+                    entity.id.as_str(),
+                    entity.entity_type.to_string(),
                     entity.name,
+                    entity.public_key,
+                    system_time_to_secs(entity.created_at),
                     metadata,
                     tags,
                     namespaces,
                     scopes,
                     entity.status.to_string(),
-                    entity.id.as_str(),
                 ],
             )
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+            .map_err(|e| match e {
+                rusqlite::Error::SqliteFailure(err, _)
+                    if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+                {
+                    RegistryError::AlreadyExists(entity.id.as_str().to_string())
+                }
+                _ => RegistryError::StorageError(e.to_string()),
+            })?;
 
-        if rows == 0 {
-            return Err(RegistryError::NotFound(entity.id.as_str().to_string()));
-        }
-        Ok(())
+            Ok(())
+        })
+        .await
+    }
+
+    async fn get(&self, id: &EntityId) -> Result<Option<Entity>> {
+        let id = id.clone();
+        self.with_conn(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status FROM entities WHERE id = ?1")
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            let result = stmt
+                .query_row(params![id.as_str()], Self::row_to_entity)
+                .optional()
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            Ok(result)
+        })
+        .await
+    }
+
+    async fn find_by_public_key(&self, key: &[u8]) -> Result<Option<Entity>> {
+        let key = key.to_vec();
+        self.with_conn(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status FROM entities WHERE public_key = ?1")
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            let result = stmt
+                .query_row(params![key], Self::row_to_entity)
+                .optional()
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            Ok(result)
+        })
+        .await
+    }
+
+    async fn find_by_tag(&self, tag: &str) -> Result<Vec<Entity>> {
+        let tag = tag.to_string();
+        self.with_conn(move |conn| {
+            let pattern = format!("%\"{}\"%", tag);
+            let mut stmt = conn
+                .prepare("SELECT id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status FROM entities WHERE tags LIKE ?1")
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            let rows = stmt
+                .query_map(params![pattern], Self::row_to_entity)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            let mut result = Vec::new();
+            for row in rows {
+                result.push(row.map_err(|e| RegistryError::StorageError(e.to_string()))?);
+            }
+            Ok(result)
+        })
+        .await
+    }
+
+    async fn find_by_namespace(&self, namespace: &str) -> Result<Vec<Entity>> {
+        let namespace = namespace.to_string();
+        self.with_conn(move |conn| {
+            let pattern = format!("%\"{}\"%", namespace);
+            let mut stmt = conn
+                .prepare("SELECT id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status FROM entities WHERE namespaces LIKE ?1")
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            let rows = stmt
+                .query_map(params![pattern], Self::row_to_entity)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            let mut result = Vec::new();
+            for row in rows {
+                result.push(row.map_err(|e| RegistryError::StorageError(e.to_string()))?);
+            }
+            Ok(result)
+        })
+        .await
+    }
+
+    async fn list(&self, offset: usize, limit: usize) -> Result<Vec<Entity>> {
+        self.with_conn(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT id, entity_type, name, public_key, created_at, metadata, tags, namespaces, scopes, status FROM entities ORDER BY created_at DESC LIMIT ?1 OFFSET ?2")
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            let rows = stmt
+                .query_map(params![limit as i64, offset as i64], Self::row_to_entity)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            let mut result = Vec::new();
+            for row in rows {
+                result.push(row.map_err(|e| RegistryError::StorageError(e.to_string()))?);
+            }
+            Ok(result)
+        })
+        .await
+    }
+
+    async fn update(&self, entity: &Entity) -> Result<()> {
+        let entity = entity.clone();
+        self.with_conn(move |conn| {
+            let metadata = serde_json::to_string(&entity.metadata)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+            let tags = serde_json::to_string(&entity.tags)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+            let namespaces = serde_json::to_string(&entity.namespaces)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+            let scopes = serde_json::to_string(&entity.scopes)
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            let rows = conn
+                .execute(
+                    "UPDATE entities SET name = ?1, metadata = ?2, tags = ?3, namespaces = ?4, scopes = ?5, status = ?6 WHERE id = ?7",
+                    params![
+                        entity.name,
+                        metadata,
+                        tags,
+                        namespaces,
+                        scopes,
+                        entity.status.to_string(),
+                        entity.id.as_str(),
+                    ],
+                )
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+
+            if rows == 0 {
+                return Err(RegistryError::NotFound(entity.id.as_str().to_string()));
+            }
+            Ok(())
+        })
+        .await
     }
 
     async fn update_status(&self, id: &EntityId, status: EntityStatus) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        let rows = conn
-            .execute(
-                "UPDATE entities SET status = ?1 WHERE id = ?2",
-                params![status.to_string(), id.as_str()],
-            )
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+        let id = id.clone();
+        self.with_conn(move |conn| {
+            let rows = conn
+                .execute(
+                    "UPDATE entities SET status = ?1 WHERE id = ?2",
+                    params![status.to_string(), id.as_str()],
+                )
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
 
-        if rows == 0 {
-            return Err(RegistryError::NotFound(id.as_str().to_string()));
-        }
-        Ok(())
+            if rows == 0 {
+                return Err(RegistryError::NotFound(id.as_str().to_string()));
+            }
+            Ok(())
+        })
+        .await
     }
 
     async fn delete(&self, id: &EntityId) -> Result<bool> {
-        let conn = self.conn.lock().unwrap();
-        let rows = conn
-            .execute("DELETE FROM entities WHERE id = ?1", params![id.as_str()])
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-        Ok(rows > 0)
+        let id = id.clone();
+        self.with_conn(move |conn| {
+            let rows = conn
+                .execute("DELETE FROM entities WHERE id = ?1", params![id.as_str()])
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+            Ok(rows > 0)
+        })
+        .await
     }
 
     async fn count(&self) -> Result<usize> {
-        let conn = self.conn.lock().unwrap();
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM entities", [], |row| row.get(0))
-            .map_err(|e| RegistryError::StorageError(e.to_string()))?;
-        Ok(count as usize)
+        self.with_conn(move |conn| {
+            let count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM entities", [], |row| row.get(0))
+                .map_err(|e| RegistryError::StorageError(e.to_string()))?;
+            Ok(count as usize)
+        })
+        .await
     }
 }
 
@@ -322,107 +369,4 @@ impl<T> OptionalExt<T> for std::result::Result<T, rusqlite::Error> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::entity::{EntityKeypair, EntityType};
-
-    fn create_test_entity(name: &str) -> Entity {
-        let keypair = EntityKeypair::generate().unwrap();
-        let mut entity = keypair.to_entity(EntityType::Device, name.to_string());
-        entity.tags = vec!["test".to_string()];
-        entity.namespaces = vec!["/test".to_string()];
-        entity.scopes = vec!["admin:/**".to_string()];
-        entity
-    }
-
-    #[tokio::test]
-    async fn test_sqlite_create_get() {
-        let store = SqliteEntityStore::in_memory().unwrap();
-        let entity = create_test_entity("test-device");
-
-        store.create(&entity).await.unwrap();
-
-        let found = store.get(&entity.id).await.unwrap();
-        assert!(found.is_some());
-        let found = found.unwrap();
-        assert_eq!(found.name, "test-device");
-        assert_eq!(found.entity_type, EntityType::Device);
-        assert!(found.is_active());
-    }
-
-    #[tokio::test]
-    async fn test_sqlite_duplicate() {
-        let store = SqliteEntityStore::in_memory().unwrap();
-        let entity = create_test_entity("test-device");
-
-        store.create(&entity).await.unwrap();
-        assert!(store.create(&entity).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn test_sqlite_find_by_key() {
-        let store = SqliteEntityStore::in_memory().unwrap();
-        let entity = create_test_entity("test-device");
-        let key = entity.public_key.clone();
-
-        store.create(&entity).await.unwrap();
-
-        let found = store.find_by_public_key(&key).await.unwrap();
-        assert!(found.is_some());
-    }
-
-    #[tokio::test]
-    async fn test_sqlite_find_by_tag() {
-        let store = SqliteEntityStore::in_memory().unwrap();
-        let entity = create_test_entity("test-device");
-        store.create(&entity).await.unwrap();
-
-        let found = store.find_by_tag("test").await.unwrap();
-        assert_eq!(found.len(), 1);
-
-        let found = store.find_by_tag("other").await.unwrap();
-        assert!(found.is_empty());
-    }
-
-    #[tokio::test]
-    async fn test_sqlite_update_status() {
-        let store = SqliteEntityStore::in_memory().unwrap();
-        let entity = create_test_entity("test-device");
-        let id = entity.id.clone();
-
-        store.create(&entity).await.unwrap();
-        store
-            .update_status(&id, EntityStatus::Revoked)
-            .await
-            .unwrap();
-
-        let found = store.get(&id).await.unwrap().unwrap();
-        assert_eq!(found.status, EntityStatus::Revoked);
-    }
-
-    #[tokio::test]
-    async fn test_sqlite_delete() {
-        let store = SqliteEntityStore::in_memory().unwrap();
-        let entity = create_test_entity("test-device");
-        let id = entity.id.clone();
-
-        store.create(&entity).await.unwrap();
-        assert!(store.delete(&id).await.unwrap());
-        assert!(store.get(&id).await.unwrap().is_none());
-    }
-
-    #[tokio::test]
-    async fn test_sqlite_list_count() {
-        let store = SqliteEntityStore::in_memory().unwrap();
-
-        for i in 0..5 {
-            let entity = create_test_entity(&format!("device-{}", i));
-            store.create(&entity).await.unwrap();
-        }
-
-        assert_eq!(store.count().await.unwrap(), 5);
-
-        let page = store.list(0, 3).await.unwrap();
-        assert_eq!(page.len(), 3);
-    }
-}
+mod tests;

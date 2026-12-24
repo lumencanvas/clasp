@@ -1,0 +1,86 @@
+{
+  "scenario": {
+    "name": "rooms-of-50",
+    "kind": "rooms",
+    "url": "ws://10.124.0.5:7330",
+    "token": null,
+    "tls_accept_invalid_certs": true,
+    "connections": 5000,
+    "room_size": 50,
+    "rate": 0.2,
+    "signal": "event",
+    "payload_bytes": 0,
+    "duration_secs": 60.0,
+    "warmup_secs": 10.0,
+    "drain_secs": 2.0,
+    "connect_rate": 500.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-16-a/rooms/intervals.jsonl"
+  },
+  "started_unix": 1797463591,
+  "elapsed_secs": 82.075398703,
+  "connects": {
+    "attempted": 5000,
+    "ok": 5000,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 5000,
+      "mean": 3719.0,
+      "p50": 3315,
+      "p90": 6111,
+      "p99": 10711,
+      "p999": 13623,
+      "max": 15655
+    }
+  },
+  "traffic": {
+    "publishers": 5000,
+    "reading_subscribers": 5000,
+    "slow_subscribers": 0,
+    "sent": 59998,
+    "expected": 2939902,
+    "delivered": 2939902,
+    "delivery_ratio": 1.0,
+    "sent_per_sec": 999.9666666666667,
+    "delivered_per_sec": 48998.36666666667,
+    "latency_us": {
+      "count": 2939902,
+      "mean": 8125.0,
+      "p50": 5359,
+      "p90": 18143,
+      "p99": 38111,
+      "p999": 62879,
+      "max": 282367
+    },
+    "send_lag_us": {
+      "count": 59998,
+      "mean": 705.6,
+      "p50": 697,
+      "p90": 1201,
+      "p99": 1743,
+      "p999": 1989,
+      "max": 2399
+    },
+    "gaps": 0,
+    "reordered": 0,
+    "dropped_publishers": 0,
+    "dropped_subscribers": 0
+  },
+  "client": {
+    "user_cpu_secs": 48.657854,
+    "sys_cpu_secs": 32.251469,
+    "cpu_per_sec": 0.9857926282244501,
+    "max_rss_kb": 701632
+  }
+}

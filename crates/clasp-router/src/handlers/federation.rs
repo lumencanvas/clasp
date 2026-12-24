@@ -4,11 +4,11 @@
 //! exchange between federated CLASP routers. Only sessions with the `federation`
 //! feature flag may use these operations.
 
-use clasp_core::{codec, AckMessage, Action, ErrorMessage, Message, SecurityMode, SnapshotMessage};
+use clasp_core::{AckMessage, ErrorMessage, Message, SecurityMode};
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 
-use super::{send_chunked_snapshot, HandlerContext, MessageResult};
+use super::{HandlerContext, MessageResult};
 
 /// Resource limits for federation operations.
 /// See pentest FED-02: Pattern Count Exhaustion
@@ -30,12 +30,13 @@ pub(crate) async fn handle(
         );
         let error = Message::Error(ErrorMessage {
             code: 403,
-            message: "FederationSync requires federation feature".to_string(),
+            message:
+                "FederationSync requires the federation feature and, with auth, a federation scope"
+                    .to_string(),
             address: None,
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     match fed_msg.op {
@@ -78,8 +79,7 @@ async fn handle_declare_namespaces(
             address: None,
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     let router_id = fed_msg
@@ -89,7 +89,20 @@ async fn handle_declare_namespaces(
 
     if ctx.security_mode == SecurityMode::Authenticated {
         for pattern in &fed_msg.patterns {
-            if !session.has_strict_read_scope(pattern) {
+            if !session.may_federate_pattern(pattern) {
+                warn!(
+                    "Federation peer {} lacks federation scope for namespace {}",
+                    router_id, pattern
+                );
+                let error = Message::Error(ErrorMessage {
+                    code: 403,
+                    message: format!("no federation scope for namespace: {}", pattern),
+                    address: None,
+                    correlation_id: None,
+                });
+                return Some(MessageResult::Send(error));
+            }
+            if !session.may_read_pattern(pattern) {
                 warn!(
                     "Federation peer {} lacks read scope for namespace {}",
                     router_id, pattern
@@ -100,8 +113,7 @@ async fn handle_declare_namespaces(
                     address: None,
                     correlation_id: None,
                 });
-                let bytes = codec::encode(&error).ok()?;
-                return Some(MessageResult::Send(bytes));
+                return Some(MessageResult::Send(error));
             }
         }
     }
@@ -111,19 +123,22 @@ async fn handle_declare_namespaces(
         router_id, fed_msg.patterns
     );
 
-    // Clean up previous federation subscriptions if re-declaring.
+    // Federation subscriptions use ids 50000 + index. On a re-declare, ids that
+    // the new declaration reuses are replaced in place below (the trie and the
+    // bus interest both displace the prior entry under the same key), and ids
+    // past the end of the new list are removed here. Replacing in place rather
+    // than removing everything first means a namespace that is declared again
+    // unchanged keeps its bus subject subscribed throughout, with no window in
+    // which a cross-pod signal for it would be missed.
     // See pentest FED-08: Subscription Accumulation
-    let old_namespaces = session.federation_namespaces();
-    if !old_namespaces.is_empty() {
-        for i in 0..old_namespaces.len() {
-            let old_sub_id = 50000 + i as u32;
-            ctx.subscriptions.remove(&session.id, old_sub_id);
-            session.remove_subscription(old_sub_id);
-        }
+    let old_count = session.federation_namespaces().len();
+    for i in fed_msg.patterns.len()..old_count {
+        remove_federation_subscription(session, 50000 + i as u32, ctx).await;
+    }
+    if old_count > 0 {
         debug!(
-            "Federation: cleaned up {} old subscriptions for peer {}",
-            old_namespaces.len(),
-            router_id
+            "Federation: replacing {} old subscriptions for peer {}",
+            old_count, router_id
         );
     }
 
@@ -142,6 +157,18 @@ async fn handle_declare_namespaces(
             Ok(subscription) => {
                 ctx.subscriptions.add(subscription);
                 session.add_subscription(sub_id);
+                // Register cross-pod interest like a client SUBSCRIBE does, so
+                // the peer also receives signals that originate on other pods
+                // and so the release at re-declare and teardown is paired with
+                // a registration. Also releases whatever this id displaced.
+                if !ctx.bus_interest.add(&session.id, sub_id, pattern).await {
+                    warn!(
+                        "Federation: bus subject limit reached, not routing {} to peer {}",
+                        pattern, router_id
+                    );
+                    remove_federation_subscription(session, sub_id, ctx).await;
+                    continue;
+                }
                 debug!(
                     "Federation: auto-subscribed peer {} to {}",
                     router_id, pattern
@@ -152,6 +179,8 @@ async fn handle_declare_namespaces(
                     "Federation: failed to create subscription for {}: {:?}",
                     pattern, e
                 );
+                // Nothing replaces this id, so drop whatever held it before.
+                remove_federation_subscription(session, sub_id, ctx).await;
             }
         }
     }
@@ -163,8 +192,19 @@ async fn handle_declare_namespaces(
         holder: None,
         correlation_id: None,
     });
-    let bytes = codec::encode(&ack).ok()?;
-    Some(MessageResult::Send(bytes))
+    Some(MessageResult::Send(ack))
+}
+
+/// Remove one subscription of a federation peer from the trie, the session,
+/// and the cross-pod bus interest together.
+async fn remove_federation_subscription(
+    session: &Arc<crate::session::Session>,
+    sub_id: u32,
+    ctx: &HandlerContext<'_>,
+) {
+    ctx.subscriptions.remove(&session.id, sub_id);
+    session.remove_subscription(sub_id);
+    ctx.bus_interest.remove(&session.id, sub_id).await;
 }
 
 async fn handle_request_sync(
@@ -188,8 +228,7 @@ async fn handle_request_sync(
             address: None,
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     // See pentest FED-05: Unauthorized Sync Request, FED-07: Pattern Coverage Bypass
@@ -209,13 +248,10 @@ async fn handle_request_sync(
                 address: None,
                 correlation_id: None,
             });
-            let bytes = codec::encode(&error).ok()?;
-            return Some(MessageResult::Send(bytes));
+            return Some(MessageResult::Send(error));
         }
 
-        if ctx.security_mode == SecurityMode::Authenticated
-            && !session.has_strict_read_scope(pattern)
-        {
+        if ctx.security_mode == SecurityMode::Authenticated && !session.may_read_pattern(pattern) {
             warn!(
                 "Federation RequestSync: session lacks read scope for {}",
                 pattern
@@ -226,24 +262,30 @@ async fn handle_request_sync(
                 address: None,
                 correlation_id: None,
             });
-            let bytes = codec::encode(&error).ok()?;
-            return Some(MessageResult::Send(bytes));
+            return Some(MessageResult::Send(error));
         }
     }
 
-    for pattern in &fed_msg.patterns {
-        let mut snapshot = ctx.state.snapshot(pattern);
-
-        if let Some(since) = fed_msg.since_revision {
-            snapshot.params.retain(|p| p.revision > since);
+    // Each param once, however many of the patterns cover it, and each
+    // pattern looked up once.
+    let mut patterns: Vec<&String> = fed_msg.patterns.iter().collect();
+    patterns.sort_unstable();
+    patterns.dedup();
+    let mut seen = std::collections::HashSet::new();
+    let mut params = Vec::new();
+    for pattern in patterns {
+        for param in ctx.state.snapshot(pattern).params {
+            let newer = fed_msg
+                .since_revision
+                .is_none_or(|since| param.revision > since);
+            if newer && seen.insert(param.address.clone()) {
+                params.push(param);
+            }
         }
-
-        if let Some(ref filter) = ctx.snapshot_filter {
-            snapshot.params = filter.filter_snapshot(snapshot.params, session, ctx.state);
-        }
-
-        send_chunked_snapshot(ctx.sender, snapshot).await;
     }
+    ctx.deliverer
+        .send_live_snapshot(session, params, true)
+        .await;
 
     let complete = Message::FederationSync(clasp_core::FederationSyncMessage {
         op: clasp_core::FederationOp::SyncComplete,
@@ -252,8 +294,7 @@ async fn handle_request_sync(
         since_revision: None,
         origin: Some(ctx.config.name.clone()),
     });
-    let bytes = codec::encode(&complete).ok()?;
-    Some(MessageResult::Send(bytes))
+    Some(MessageResult::Send(complete))
 }
 
 async fn handle_revision_vector(
@@ -277,8 +318,7 @@ async fn handle_revision_vector(
             address: None,
             correlation_id: None,
         });
-        let bytes = codec::encode(&error).ok()?;
-        return Some(MessageResult::Send(bytes));
+        return Some(MessageResult::Send(error));
     }
 
     debug!(
@@ -302,16 +342,6 @@ async fn handle_revision_vector(
             continue;
         }
 
-        if ctx.security_mode == SecurityMode::Authenticated
-            && !session.has_scope(Action::Read, addr)
-        {
-            debug!(
-                "Federation: skipping revision for {} (insufficient scope)",
-                addr
-            );
-            continue;
-        }
-
         if let Some(local_ps) = ctx.state.get_state(addr) {
             if local_ps.revision > *peer_rev {
                 delta_params.push(clasp_core::ParamValue {
@@ -325,12 +355,11 @@ async fn handle_revision_vector(
         }
     }
 
-    if !delta_params.is_empty() {
-        let snapshot = SnapshotMessage {
-            params: delta_params,
-        };
-        send_chunked_snapshot(ctx.sender, snapshot).await;
-    }
+    // The delivery path keeps only what the peer may read and the policy
+    // shows, as for any other session.
+    ctx.deliverer
+        .send_live_snapshot(session, delta_params, false)
+        .await;
 
     Some(MessageResult::None)
 }

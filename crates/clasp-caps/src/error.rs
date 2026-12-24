@@ -36,6 +36,10 @@ pub enum CapError {
     /// Key error
     #[error("key error: {0}")]
     KeyError(String),
+
+    /// A scope with a CLASP action whose pattern a router refuses
+    #[error("invalid scope: {0}")]
+    InvalidScope(String),
 }
 
 /// Result type for capability operations

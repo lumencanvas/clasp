@@ -2,6 +2,8 @@
 
 DefraDB-backed state store for CLASP routers with write-through caching.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Architecture
 
 ```
@@ -25,7 +27,7 @@ use clasp_core::Value;
 
 let store = DefraStateStore::new("http://localhost:9181", DefraStateConfig::default()).await?;
 
-// Start background workers
+// Start the background writer (start_sync(shutdown) starts the poll for remote changes)
 let _writer = store.start_writer();
 
 // Hot path: sub-100us

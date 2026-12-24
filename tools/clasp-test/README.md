@@ -1,156 +1,51 @@
 # clasp-test
 
-CLASP Test Utility - Integration tests and stress testing for CLASP servers.
-
-## Overview
-
-`clasp-test` is a command-line tool for testing CLASP server implementations. It provides various test modes for verifying connectivity, parameter handling, pub/sub functionality, and performance characteristics.
-
-## Building
+Checks a running CLASP router or relay from the outside: it connects as
+ordinary clients, sends, reads back, and fails with a message when what
+comes back is missing or wrong. A smoke test for a deployment, not a
+conformance suite or a benchmark (for load, use [`clasp-bench`](../clasp-bench)).
 
 ```bash
-cargo build -p clasp-test --release
+cargo run -p clasp-test -- -u ws://localhost:7330 all
 ```
 
-## Usage
-
-```bash
-# Run all tests against default server
-clasp-test all
-
-# Run all tests against a specific server
-clasp-test -u ws://192.168.1.100:7330 all
-
-# Run specific test
-clasp-test connect
-clasp-test params --count 1000
-clasp-test pubsub --count 5000
-clasp-test latency --count 500
-clasp-test stress --rate 10000 --duration 30
-clasp-test multi-client --clients 50 --messages 100
-```
-
-## Commands
-
-### all
-Run all integration tests in sequence.
-
-```bash
-clasp-test all
-```
-
-### connect
-Test basic connectivity to the server.
-
-```bash
-clasp-test connect
-```
-
-Verifies:
-- WebSocket connection establishment
-- HELLO/WELCOME handshake
-- Session ID assignment
-
-### params
-Test parameter get/set operations.
-
-```bash
-clasp-test params --count 100
-```
-
-Options:
-- `--count, -c`: Number of parameters to test (default: 100)
-
-Verifies:
-- Parameter creation
-- Value persistence
-- Get operations
-
-### pubsub
-Test publish/subscribe functionality.
-
-```bash
-clasp-test pubsub --count 1000
-```
-
-Options:
-- `--count, -c`: Number of messages to publish (default: 1000)
-
-Verifies:
-- Subscription registration
-- Message delivery
-- Pattern matching
-
-### stress
-High-rate stress test.
-
-```bash
-clasp-test stress --rate 1000 --duration 10
-```
-
-Options:
-- `--rate, -r`: Target messages per second (default: 1000)
-- `--duration, -d`: Test duration in seconds (default: 10)
-
-Measures:
-- Sustained throughput
-- Message delivery under load
-
-### latency
-Round-trip latency measurement.
-
-```bash
-clasp-test latency --count 100
-```
-
-Options:
-- `--count, -c`: Number of round trips to measure (default: 100)
-
-Reports:
-- Average latency
-- Minimum latency
-- Maximum latency
-
-### multi-client
-Concurrent client test.
-
-```bash
-clasp-test multi-client --clients 10 --messages 100
-```
-
-Options:
-- `--clients, -c`: Number of concurrent clients (default: 10)
-- `--messages, -m`: Messages per client (default: 100)
-
-Verifies:
-- Concurrent connection handling
-- Cross-client isolation
-- Aggregate throughput
-
-## Global Options
-
-- `--url, -u`: Server URL (default: `ws://localhost:7330`)
-- `--verbose, -v`: Enable debug logging
-
-## Example Output
+The output has this shape (each check prints its own times):
 
 ```
 CLASP Test Utility
 
-Testing connection... ✓ PASS
-Testing 100 parameters... ✓ PASS (45.23ms)
-Testing pub/sub with 1000 messages... ✓ PASS (892 received, 234.56ms)
-Testing latency (100 round trips)... ✓ PASS (avg: 1234µs, min: 890µs, max: 2345µs)
+Running all tests...
 
-✓ All tests passed!
+Testing connection... PASS
+Testing 100 parameters... PASS (<elapsed>ms)
+Testing pub/sub with 200 messages... PASS (200 received, <elapsed>ms)
+Testing latency (100 round trips)... PASS (avg: <avg>µs, min: <min>µs, max: <max>µs)
+
+All tests passed!
 ```
 
-## Exit Codes
+It exits with status 1 at the first failure. `-v` logs the client's traffic
+at debug level. Every address it writes is under `/test/`, so on a relay
+with auth it needs a token, which it does not take yet: run it against an
+open relay or router.
 
-- `0`: All tests passed
-- `1`: One or more tests failed
-- `2`: Connection error
+## Commands
 
-## License
+| Command | Options | Checks |
+|---|---|---|
+| `all` | | `connect`, `params`, `pub-sub` (200) and `latency`, in that order |
+| `connect` | | the handshake completes and the router assigns a session id |
+| `params` | `-c` count (100) | sets `/test/param/N` to a map and reads three of them back unchanged |
+| `pub-sub` | `-c` count (200) | one client emits events to `/test/pubsub/*`, a second receives every one within 5 s |
+| `latency` | `-c` count (100) | a SET then a GET of the same address, timed together |
+| `stress` | `-r` rate (1000), `-d` seconds (10) | SETs to one address at up to the rate; reports the rate reached |
+| `multi-client` | `-c` clients (10), `-m` messages (100) | that many clients each set their own addresses at once |
 
-MIT or Apache-2.0
+## Bursts and the relay's send queue
+
+The relay queues at most 256 messages for each client by default
+(`--max-queued-messages`). Events sent faster than a client reads them
+past that are dropped, and the client is told with ERROR 503. `pub-sub`
+with a count above 256 can fail against a default relay for that reason:
+the failure message says so. Raise `--max-queued-messages` on the relay to
+test larger bursts.

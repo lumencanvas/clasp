@@ -10,7 +10,8 @@ Usage:
 import asyncio
 import os
 from datetime import datetime
-from clasp_to import Clasp
+
+from clasp import Clasp
 
 CLASP_URL = os.environ.get("CLASP_URL", "ws://localhost:7330")
 
@@ -18,13 +19,13 @@ CLASP_URL = os.environ.get("CLASP_URL", "ws://localhost:7330")
 async def main():
     print("=== CLASP Bundles & Scheduling Example (Python) ===\n")
 
-    client = Clasp(CLASP_URL)
-    await client.connect(name="Bundle Demo")
+    client = Clasp(CLASP_URL, name="Bundle Demo")
+    await client.connect()
     print("Connected to CLASP server")
 
-    # Subscribe to see all changes
-    @client.on("/**")
-    def on_change(value, address, meta):
+    # Print every change, with the local time it arrived.
+    @client.on("/show/**")
+    def on_change(value, address):
         time_str = datetime.now().strftime("%H:%M:%S.%f")[:-3]
         print(f"[{time_str}] {address} = {value}")
 
@@ -38,11 +39,11 @@ async def main():
 
     await client.bundle(
         [
-            {"type": "set", "address": "/scene/active", "value": "sunset"},
-            {"type": "set", "address": "/lights/1/brightness", "value": 0.8},
-            {"type": "set", "address": "/lights/1/color", "value": {"r": 255, "g": 180, "b": 100}},
-            {"type": "set", "address": "/lights/2/brightness", "value": 0.6},
-            {"type": "emit", "address": "/scene/activated", "payload": {"name": "sunset"}},
+            {"set": ["/show/scene/active", "sunset"]},
+            {"set": ["/show/lights/1/brightness", 0.8]},
+            {"set": ["/show/lights/1/color", {"r": 255, "g": 180, "b": 100}]},
+            {"set": ["/show/lights/2/brightness", 0.6]},
+            {"emit": ["/show/scene/activated", {"name": "sunset"}]},
         ]
     )
     print("Atomic bundle sent!")
@@ -54,14 +55,13 @@ async def main():
     # =====================
     print("\n--- 2. Scheduled Bundle ---")
 
-    server_time = client.time()
-    execute_at = server_time + 2_000_000  # 2 seconds from now
-    print(f"Scheduling bundle for 2 seconds from now...")
+    execute_at = client.time() + 2_000_000  # server time, 2 seconds from now
+    print("Scheduling bundle for 2 seconds from now...")
 
     await client.bundle(
         [
-            {"type": "set", "address": "/scheduled/counter", "value": 1},
-            {"type": "emit", "address": "/scheduled/triggered", "payload": {"scheduled": True}},
+            {"set": ["/show/scheduled/counter", 1]},
+            {"emit": ["/show/scheduled/triggered", {"scheduled": True}]},
         ],
         at=execute_at,
     )
@@ -79,15 +79,12 @@ async def main():
     step_duration = 200_000
 
     for i in range(6):
-        brightness = i / 5
-        execute_time = animation_start + (i * step_duration)
-
         await client.bundle(
             [
-                {"type": "set", "address": "/animation/brightness", "value": brightness},
-                {"type": "set", "address": "/animation/step", "value": i},
+                {"set": ["/show/animation/brightness", i / 5]},
+                {"set": ["/show/animation/step", i]},
             ],
-            at=execute_time,
+            at=animation_start + i * step_duration,
         )
 
     print("Animation scheduled! Watching...")
@@ -100,16 +97,16 @@ async def main():
 
     await client.bundle(
         [
-            {"type": "set", "address": "/cue/current", "value": "intro"},
-            {"type": "set", "address": "/cue/progress", "value": 0},
-            {"type": "emit", "address": "/cue/started", "payload": {"name": "intro"}},
+            {"set": ["/show/cue/current", "intro"]},
+            {"set": ["/show/cue/progress", 0]},
+            {"emit": ["/show/cue/started", {"name": "intro"}]},
         ]
     )
     print("Mixed bundle sent!")
 
     await asyncio.sleep(0.5)
 
-    await client.disconnect()
+    await client.close()
     print("\n=== Bundle demos complete ===")
 
 

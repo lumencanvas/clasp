@@ -247,7 +247,7 @@ async fn test_request_sync_outside_declared_namespaces() {
     // Declare only /sensors/**
     declare_and_ack(&sender, &mut receiver, vec!["/sensors/**".to_string()]).await;
 
-    // Request sync for /audio/** — NOT in declared namespaces
+    // Request sync for /audio/**: NOT in declared namespaces
     let sync = Message::FederationSync(FederationSyncMessage {
         op: FederationOp::RequestSync,
         patterns: vec!["/audio/**".to_string()],
@@ -282,7 +282,7 @@ async fn test_request_sync_within_declared_namespaces() {
 
     declare_and_ack(&sender, &mut receiver, vec!["/sensors/**".to_string()]).await;
 
-    // Request sync for /sensors/temp/** — within declared namespace
+    // Request sync for /sensors/temp/**: within declared namespace
     let sync = Message::FederationSync(FederationSyncMessage {
         op: FederationOp::RequestSync,
         patterns: vec!["/sensors/temp/**".to_string()],
@@ -360,7 +360,7 @@ async fn test_revision_vector_filters_out_of_scope_addresses() {
     });
     fed.send(codec::encode(&rev_vec).unwrap()).await.unwrap();
 
-    // Wait briefly — server should NOT send any Snapshot data
+    // Wait briefly: server should NOT send any Snapshot data
     let snapshot = timeout(Duration::from_millis(500), async {
         loop {
             if let Some(TransportEvent::Data(data)) = fed_rx.recv().await {
@@ -489,6 +489,79 @@ async fn test_federation_peer_receives_declared_namespace_data() {
         received.is_ok(),
         "federation peer should receive data for declared namespace"
     );
+
+    handle.abort();
+}
+
+// ==========================================================================
+// Test: RequestSync sends each param once, however many patterns cover it
+// ==========================================================================
+
+/// Overlapping patterns used to answer one snapshot each, so a param under
+/// all of them was sent once per pattern (up to the 1000-pattern limit).
+#[tokio::test]
+async fn test_request_sync_sends_each_param_once() {
+    let (url, handle) = setup_router().await;
+
+    let (fed, mut fed_rx) = WebSocketTransport::connect(&url).await.unwrap();
+    federation_handshake(&fed, &mut fed_rx, "Fed Peer").await;
+    declare_and_ack(&fed, &mut fed_rx, vec!["/sensors/**".to_string()]).await;
+
+    let (setter, mut setter_rx) = WebSocketTransport::connect(&url).await.unwrap();
+    normal_handshake(&setter, &mut setter_rx, "Setter").await;
+    let set = Message::Set(clasp_core::SetMessage {
+        address: "/sensors/a".to_string(),
+        value: clasp_core::Value::Float(0.5),
+        revision: None,
+        lock: false,
+        unlock: false,
+        ttl: None,
+    });
+    setter.send(codec::encode(&set).unwrap()).await.unwrap();
+    assert!(matches!(
+        recv_msg(&mut setter_rx).await,
+        Some(Message::Ack(_))
+    ));
+
+    let sync = Message::FederationSync(FederationSyncMessage {
+        op: FederationOp::RequestSync,
+        patterns: vec![
+            "/sensors/**".to_string(),
+            "/sensors/**".to_string(),
+            "/sensors/*".to_string(),
+            "/sensors/a".to_string(),
+        ],
+        revisions: HashMap::new(),
+        since_revision: None,
+        origin: None,
+    });
+    fed.send(codec::encode(&sync).unwrap()).await.unwrap();
+
+    let mut sent = 0;
+    let complete = timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(TransportEvent::Data(data)) = fed_rx.recv().await {
+                if let Ok((msg, _)) = codec::decode(&data) {
+                    match msg {
+                        Message::Snapshot(snap) => {
+                            sent += snap
+                                .params
+                                .iter()
+                                .filter(|p| p.address == "/sensors/a")
+                                .count();
+                        }
+                        Message::FederationSync(fed) if fed.op == FederationOp::SyncComplete => {
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    })
+    .await;
+    assert!(complete.is_ok(), "should receive SyncComplete");
+    assert_eq!(sent, 1, "/sensors/a must be sent once");
 
     handle.abort();
 }

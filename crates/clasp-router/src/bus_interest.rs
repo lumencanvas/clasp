@@ -1,0 +1,432 @@
+//! Cross-pod subject-interest management for the signal bus.
+//!
+//! A pod must subscribe on the bus to exactly the NATS subjects covering its
+//! local subscriptions, so it receives (and only receives) the cross-pod
+//! signals its clients want. Multiple local subscriptions can map to the same
+//! subject, so interest is reference-counted: the pod subscribes when the first
+//! local subscription needs a subject and unsubscribes when the last one goes
+//! away (on UNSUBSCRIBE or disconnect). Without the unsubscribe-on-last, a pod
+//! would leak bus subscriptions as clients churn.
+//!
+//! A count transition and the bus call it needs are made in one order. The
+//! counts change under a short lock that is never held across I/O, and each
+//! transition queues its bus call (subscribe on the first, unsubscribe on the
+//! last) while still holding it. One worker task makes the queued calls in
+//! that order. So a concurrent "last unsubscribe" and "first subscribe" of the
+//! same subject (from two sessions on different connection tasks) reach the
+//! bus in the order their counts changed, and the pod never ends unsubscribed
+//! from a subject a live subscriber wants. A slow or unreachable NATS server
+//! delays only the worker: SUBSCRIBE, UNSUBSCRIBE and disconnects on the pod
+//! never wait for it.
+//!
+//! When the bus reconnects after an outage the pod subscribes every subject
+//! it holds again (a no-op where the client kept the subscription) and asks
+//! the other pods for their values, since writes published meanwhile never
+//! reached it.
+//!
+//! Every count is owned by the registration that took it. Interest is recorded
+//! per `(session, subscription id)` together with the exact subjects it
+//! incremented, and a release looks that record up instead of recomputing
+//! subjects from a pattern string. A release for a key that never registered is
+//! a no-op. The subscription trie and the session map are shared by every
+//! path that subscribes (CLASP SUBSCRIBE, the MQTT and OSC adapters,
+//! federation), each registering under its own session and id, and every
+//! session goes through the same teardown and idle sweep. If a release were
+//! keyed only by pattern, tearing down one session would decrement a count
+//! held by another with the same pattern and could unsubscribe a subject that
+//! session still needs.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use clasp_core::address::Address;
+use tokio::sync::{mpsc, Mutex};
+use tracing::{debug, warn};
+
+use clasp_bus::{
+    publish_subject, subscribe_interest, BusResult, PodBeat, SignalBus, DEFAULT_SUBJECT_ROOT,
+    POD_BEAT_SUBJECT,
+};
+
+use crate::SessionId;
+
+mod sync;
+mod worker;
+pub(crate) use worker::spawn_resync;
+use worker::BusOp;
+
+/// Interest bookkeeping, guarded by one lock so a count transition and the
+/// queueing of its bus call happen together.
+#[derive(Default)]
+struct Interest {
+    /// Number of live registrations needing each bus subject.
+    counts: HashMap<String, usize>,
+    /// The subjects each registration incremented, by session then
+    /// subscription id. This is the only source for decrements.
+    registrations: HashMap<SessionId, HashMap<u32, Vec<String>>>,
+}
+
+/// Owns the signal bus and the per-subject interest reference counts.
+pub(crate) struct BusInterest {
+    bus: Arc<dyn SignalBus>,
+    root: String,
+    interest: parking_lot::Mutex<Interest>,
+    ops: mpsc::UnboundedSender<BusOp>,
+    /// The worker's end of `ops`, taken when the worker starts on the first
+    /// call (so a router can be built outside a runtime).
+    ops_rx: parking_lot::Mutex<Option<mpsc::UnboundedReceiver<BusOp>>>,
+    worker: OnceLock<()>,
+    /// Most distinct bus subjects this pod subscribes to (0 = unlimited).
+    max_subjects: AtomicUsize,
+    /// Whether a newly needed subject asks the other pods for the values
+    /// under it (see [`crate::state_sync`]). On unless turned off.
+    state_sync: AtomicBool,
+    /// Serializes subscribing the state request and reply subjects.
+    state_sync_setup: Mutex<()>,
+    /// Whether this pod has subscribed the state request and reply
+    /// subjects, so it can answer requests and receive replies.
+    state_sync_ready: Arc<AtomicBool>,
+    state_requests: Arc<crate::state_sync::StateRequests>,
+    /// Permits for answering other pods' state requests.
+    answer_permits: Arc<tokio::sync::Semaphore>,
+    /// Which other pods are alive, from their beats and state-sync traffic.
+    liveness: crate::state_sync::liveness::PodLiveness,
+    /// The param buckets, while the router serves with them: written back
+    /// to on [`publish`](Self::publish), read on a fetch. Each serve run
+    /// puts in a store of its own.
+    #[cfg(feature = "nats")]
+    param_store: Arc<parking_lot::RwLock<Option<Arc<crate::param_store::ParamStore>>>>,
+    /// How many times a subject came to be held, moved on under the
+    /// interest lock: see [`subjects_taken`](Self::subjects_taken).
+    #[cfg(feature = "nats")]
+    subjects_taken: std::sync::atomic::AtomicU64,
+}
+
+impl BusInterest {
+    pub(crate) fn new(bus: Arc<dyn SignalBus>) -> Self {
+        let (ops, ops_rx) = mpsc::unbounded_channel();
+        Self {
+            state_requests: crate::state_sync::StateRequests::new(
+                Arc::clone(&bus),
+                DEFAULT_SUBJECT_ROOT.to_string(),
+            ),
+            bus,
+            root: DEFAULT_SUBJECT_ROOT.to_string(),
+            interest: parking_lot::Mutex::new(Interest::default()),
+            ops,
+            ops_rx: parking_lot::Mutex::new(Some(ops_rx)),
+            worker: OnceLock::new(),
+            max_subjects: AtomicUsize::new(0),
+            state_sync: AtomicBool::new(true),
+            state_sync_setup: Mutex::new(()),
+            state_sync_ready: Arc::new(AtomicBool::new(false)),
+            answer_permits: Arc::new(tokio::sync::Semaphore::new(
+                crate::state_sync::MAX_CONCURRENT_ANSWERS,
+            )),
+            liveness: Default::default(),
+            #[cfg(feature = "nats")]
+            param_store: Default::default(),
+            #[cfg(feature = "nats")]
+            subjects_taken: Default::default(),
+        }
+    }
+
+    /// The subject root addresses map under.
+    #[cfg(feature = "nats")]
+    pub(crate) fn root(&self) -> &str {
+        &self.root
+    }
+
+    /// Cap the distinct bus subjects this pod subscribes to (0 = unlimited).
+    pub(crate) fn set_max_subjects(&self, max: usize) {
+        self.max_subjects.store(max, Ordering::Relaxed);
+    }
+
+    pub(crate) fn max_subjects(&self) -> usize {
+        self.max_subjects.load(Ordering::Relaxed)
+    }
+
+    /// Whether the bus performs cross-pod work. When false (the in-process
+    /// default), all interest and publish operations are skipped.
+    pub(crate) fn is_active(&self) -> bool {
+        !self.bus.is_local()
+    }
+
+    /// Whether the bus is connected now.
+    #[cfg(feature = "nats")]
+    pub(crate) fn connected(&self) -> bool {
+        self.bus.health().connected
+    }
+
+    /// The bus subjects this pod holds, a signal published on any other
+    /// reaching no subscriber here, and [`subjects_taken`](Self::subjects_taken)
+    /// as of then.
+    #[cfg(feature = "nats")]
+    pub(crate) fn held_subjects(&self) -> (clasp_bus::SubjectSet, u64) {
+        let (subjects, taken) = {
+            let interest = self.interest.lock();
+            let subjects: Vec<String> = interest.counts.keys().cloned().collect();
+            (subjects, self.subjects_taken())
+        };
+        let mut held = clasp_bus::SubjectSet::new();
+        for subject in &subjects {
+            held.insert(subject);
+        }
+        (held, taken)
+    }
+
+    /// How many times a subject came to be held: it moves on whenever the
+    /// held set gains a subject, and never goes back when one is released.
+    #[cfg(feature = "nats")]
+    pub(crate) fn subjects_taken(&self) -> u64 {
+        self.subjects_taken.load(Ordering::SeqCst)
+    }
+
+    /// Whether a bus subject this pod holds covers `address`, so a SET to it
+    /// on another pod reaches this one.
+    #[cfg(feature = "nats")]
+    pub(crate) fn holds(&self, address: &str) -> bool {
+        let Ok(parsed) = Address::parse(address) else {
+            return false;
+        };
+        let subject = publish_subject(&self.root, &parsed);
+        let interest = self.interest.lock();
+        interest
+            .counts
+            .keys()
+            .any(|held| clasp_bus::subject_covers(held, &subject))
+    }
+
+    /// The bus connection's health and how many bus subjects this pod
+    /// holds, or `None` for the in-process bus.
+    #[cfg(any(feature = "metrics", test))]
+    pub(crate) fn health(&self) -> Option<(clasp_bus::BusHealth, usize)> {
+        if self.bus.is_local() {
+            return None;
+        }
+        let subjects = self.interest.lock().counts.len();
+        Some((self.bus.health(), subjects))
+    }
+
+    /// Publish a locally-originated encoded signal to the bus for other pods.
+    /// The caller should gate on [`is_active`](Self::is_active) to avoid the
+    /// payload copy on the in-process default path. A refused publish is
+    /// logged by the bus.
+    pub(crate) async fn publish(&self, address: &str, encoded: Bytes) {
+        if !self.is_active() {
+            return;
+        }
+        let Ok(addr) = Address::parse(address) else {
+            return;
+        };
+        let subject = publish_subject(&self.root, &addr);
+        #[cfg(feature = "nats")]
+        if let Some(store) = self.param_store.read().as_ref() {
+            store.queue(&encoded);
+        }
+        let bytes = encoded.len();
+        let published = self.bus.publish(&subject, encoded).await;
+        crate::telemetry::bus_published(published.is_ok(), bytes);
+        if let Err(e) = published {
+            debug!("Signal bus publish to {} failed: {}", address, e);
+        }
+    }
+
+    /// Subscribe a raw bus subject, outside the interest reference counts.
+    ///
+    /// For subjects the pod itself owns and never releases, such as its
+    /// direct-delivery mailbox. Address-derived subjects must go through
+    /// [`add`](Self::add) so they are counted and released. The two cannot
+    /// collide: every address subject starts with the address root token and
+    /// a mailbox subject does not.
+    pub(crate) async fn subscribe_subject(&self, subject: &str) -> BusResult<()> {
+        self.bus.subscribe(subject).await
+    }
+
+    /// Publish an already-built payload to a raw bus subject. The counterpart
+    /// of [`subscribe_subject`](Self::subscribe_subject): the caller names the
+    /// subject, no address mapping is applied, and the error is returned so
+    /// the caller can tell its client the frame was not handed over.
+    pub(crate) async fn publish_subject(&self, subject: &str, payload: Bytes) -> BusResult<()> {
+        let bytes = payload.len();
+        let published = self.bus.publish(subject, payload).await;
+        crate::telemetry::bus_published(published.is_ok(), bytes);
+        published
+    }
+
+    /// Register cross-pod interest for the local subscription `(session,
+    /// sub_id)` with `pattern`, queueing a bus subscribe for any subject not
+    /// already covered.
+    ///
+    /// If that key already holds a registration (the session reused the
+    /// subscription id with a new pattern), the old one is released as part of
+    /// the same call, so the caller never has to pair a displaced subscription
+    /// by hand. The new subjects are taken before the old ones are released so
+    /// a subject common to both is never dropped and re-subscribed.
+    ///
+    /// Returns false, changing nothing, if the pattern needs subjects this
+    /// pod does not subscribe to yet and they would take it past its subject
+    /// limit. Always true on the in-process bus. Never waits for the bus.
+    pub(crate) async fn add(&self, session: &SessionId, sub_id: u32, pattern: &str) -> bool {
+        if !self.is_active() {
+            return true;
+        }
+        let subjects = match Address::parse(pattern) {
+            Ok(addr) => subscribe_interest(&self.root, &addr).subjects,
+            // Not a valid pattern: nothing to subscribe, but still release any
+            // registration it replaces.
+            Err(_) => Vec::new(),
+        };
+        let mut interest = self.interest.lock();
+        let max = self.max_subjects();
+        if max > 0 {
+            let mut new: Vec<&String> = subjects
+                .iter()
+                .filter(|s| !interest.counts.contains_key(*s))
+                .collect();
+            new.dedup();
+            if !new.is_empty() && interest.counts.len() + new.len() > max {
+                warn!(
+                    "Bus subject limit reached ({} of {}), refusing {}",
+                    interest.counts.len(),
+                    max,
+                    pattern
+                );
+                return false;
+            }
+        }
+        for subject in &subjects {
+            let count = interest.counts.entry(subject.clone()).or_insert(0);
+            *count += 1;
+            if *count == 1 {
+                #[cfg(feature = "nats")]
+                self.subjects_taken.fetch_add(1, Ordering::SeqCst);
+                // Until now no SET under it reached this pod, so its state
+                // holds only what its own clients wrote there.
+                self.queue(BusOp::Subscribe {
+                    subject: subject.clone(),
+                    fetch: true,
+                });
+            }
+        }
+        let displaced = if subjects.is_empty() {
+            interest
+                .registrations
+                .get_mut(session)
+                .and_then(|subs| subs.remove(&sub_id))
+        } else {
+            interest
+                .registrations
+                .entry(session.clone())
+                .or_default()
+                .insert(sub_id, subjects)
+        };
+        if let Some(old) = displaced {
+            self.release(&mut interest, old);
+        }
+        if interest
+            .registrations
+            .get(session)
+            .is_some_and(|subs| subs.is_empty())
+        {
+            interest.registrations.remove(session);
+        }
+        true
+    }
+
+    /// Drop the cross-pod interest registered for `(session, sub_id)`,
+    /// queueing a bus unsubscribe for any subject no longer needed. Does
+    /// nothing if that key never registered. Never waits for the bus.
+    pub(crate) async fn remove(&self, session: &SessionId, sub_id: u32) {
+        if !self.is_active() {
+            return;
+        }
+        let mut interest = self.interest.lock();
+        let Some(subs) = interest.registrations.get_mut(session) else {
+            return;
+        };
+        let removed = subs.remove(&sub_id);
+        if subs.is_empty() {
+            interest.registrations.remove(session);
+        }
+        if let Some(subjects) = removed {
+            self.release(&mut interest, subjects);
+        }
+    }
+
+    /// Drop every registration held by `session` (disconnect, idle timeout).
+    /// Does nothing for a session that never registered, such as an MQTT or
+    /// OSC adapter session. Never waits for the bus.
+    pub(crate) async fn remove_session(&self, session: &SessionId) {
+        if !self.is_active() {
+            return;
+        }
+        let mut interest = self.interest.lock();
+        let Some(subs) = interest.registrations.remove(session) else {
+            return;
+        };
+        for (_, subjects) in subs {
+            self.release(&mut interest, subjects);
+        }
+    }
+
+    /// Subscribe every held subject again and fetch its values from the
+    /// other pods: after the bus reconnects, writes published while it was
+    /// away never reached this pod. Subscribing again is a no-op where the
+    /// client kept the subscription, and retries one that failed.
+    pub(crate) fn resync(&self) {
+        let interest = self.interest.lock();
+        for subject in interest.counts.keys() {
+            self.queue(BusOp::Subscribe {
+                subject: subject.clone(),
+                fetch: true,
+            });
+        }
+    }
+
+    /// Number of live registrations across all sessions.
+    #[cfg(test)]
+    pub(crate) async fn registration_count(&self) -> usize {
+        let interest = self.interest.lock();
+        interest.registrations.values().map(|subs| subs.len()).sum()
+    }
+
+    /// Wait until the worker has made every bus call queued so far.
+    #[cfg(test)]
+    pub(crate) async fn settled(&self) {
+        if !self.is_active() {
+            return;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.queue(BusOp::Settled(tx));
+        let _ = rx.await;
+    }
+
+    /// Decrement the counts one registration took, queueing an unsubscribe
+    /// for subjects that reach zero. Only ever called with subjects read back
+    /// out of `registrations`, so each count is present and positive.
+    fn release(&self, interest: &mut Interest, subjects: Vec<String>) {
+        for subject in subjects {
+            let last = match interest.counts.get_mut(&subject) {
+                Some(count) => {
+                    *count = count.saturating_sub(1);
+                    *count == 0
+                }
+                None => false,
+            };
+            if last {
+                interest.counts.remove(&subject);
+                self.queue(BusOp::Unsubscribe(subject));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod health_tests;

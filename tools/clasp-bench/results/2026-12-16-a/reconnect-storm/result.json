@@ -1,0 +1,68 @@
+{
+  "scenario": {
+    "name": "reconnect-storm",
+    "kind": "reconnect_storm",
+    "url": "ws://10.124.0.5:7330",
+    "token": null,
+    "tls_accept_invalid_certs": true,
+    "connections": 10000,
+    "room_size": 50,
+    "rate": 10.0,
+    "signal": "event",
+    "payload_bytes": 0,
+    "duration_secs": 30.0,
+    "warmup_secs": 5.0,
+    "drain_secs": 2.0,
+    "connect_rate": 1000.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 30.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-16-a/reconnect-storm/intervals.jsonl"
+  },
+  "started_unix": 1797463680,
+  "elapsed_secs": 20.210696191,
+  "connects": {
+    "attempted": 10000,
+    "ok": 10000,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 10000,
+      "mean": 12316.9,
+      "p50": 5795,
+      "p90": 28767,
+      "p99": 88447,
+      "p999": 109567,
+      "max": 115391
+    }
+  },
+  "storm": {
+    "reconnected": 10000,
+    "retries": 0,
+    "failures": {},
+    "reconnect_us": {
+      "count": 10000,
+      "mean": 5332848.1,
+      "p50": 5361663,
+      "p90": 8015871,
+      "p99": 8204287,
+      "p999": 8261631,
+      "max": 8855551
+    },
+    "all_back_secs": 9.065670751
+  },
+  "client": {
+    "user_cpu_secs": 2.508668,
+    "sys_cpu_secs": 3.448597,
+    "cpu_per_sec": 0.2947580302875871,
+    "max_rss_kb": 1384788
+  }
+}

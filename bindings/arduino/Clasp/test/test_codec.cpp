@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <string>
+#include <vector>
 #include "../src/ClaspCodec.h"
 
 static int tests_run = 0;
@@ -340,9 +342,62 @@ void test_match_globstar_trailing() {
   ASSERT(ClaspCodec::matchPattern("/a/**", "/a/b/c/d/e"), "/** many levels");
 }
 
-void test_match_globstar_zero() {
-  printf("test_match_globstar_zero\n");
-  ASSERT(ClaspCodec::matchPattern("/a/**", "/a"), "/** zero additional segments");
+void test_match_globstar_trailing_needs_a_segment() {
+  printf("test_match_globstar_trailing_needs_a_segment\n");
+  ASSERT(!ClaspCodec::matchPattern("/a/**", "/a"), "trailing /** needs a segment");
+  ASSERT(!ClaspCodec::matchPattern("/a/**x", "/a/b/x"), "/**x is not a globstar");
+  ASSERT(ClaspCodec::matchPattern("/zone*x/level", "/zone1x/level"), "* backtracks");
+  ASSERT(ClaspCodec::matchPattern("/zone*/level", "/zone/level"), "* may be empty");
+  ASSERT(!ClaspCodec::matchPattern("/zone*/level", "/zon/level"), "partial needs its prefix");
+}
+
+// The rule spelled out over segment lists, as the router delivers.
+static bool reference(const std::vector<std::string>& p, size_t i,
+                      const std::vector<std::string>& a, size_t j) {
+  if (i == p.size()) return j == a.size();
+  if (p[i] == "**") {
+    if (i + 1 == p.size()) return j < a.size();
+    for (size_t k = j; k <= a.size(); k++) {
+      if (reference(p, i + 1, a, k)) return true;
+    }
+    return false;
+  }
+  return j < a.size() && (p[i] == "*" || p[i] == a[j]) && reference(p, i + 1, a, j + 1);
+}
+
+static std::vector<std::vector<std::string>> sequences(const std::vector<std::string>& alphabet) {
+  std::vector<std::vector<std::string>> all, level{{}};
+  for (int n = 0; n < 4; n++) {
+    std::vector<std::vector<std::string>> next;
+    for (const auto& prefix : level) {
+      for (const auto& segment : alphabet) {
+        next.push_back(prefix);
+        next.back().push_back(segment);
+      }
+    }
+    level = next;
+    all.insert(all.end(), level.begin(), level.end());
+  }
+  return all;
+}
+
+static std::string path(const std::vector<std::string>& segments) {
+  std::string out;
+  for (const auto& s : segments) out += "/" + s;
+  return out;
+}
+
+void test_match_follows_the_router() {
+  printf("test_match_follows_the_router\n");
+  int wrong = 0;
+  for (const auto& p : sequences({"a", "b", "*", "**"})) {
+    for (const auto& a : sequences({"a", "b", "c"})) {
+      if (ClaspCodec::matchPattern(path(p).c_str(), path(a).c_str()) != reference(p, 0, a, 0)) {
+        if (wrong++ < 5) printf("  differs: %s %s\n", path(p).c_str(), path(a).c_str());
+      }
+    }
+  }
+  ASSERT(wrong == 0, "every short pattern and address");
 }
 
 void test_match_globstar_mid() {
@@ -419,7 +474,8 @@ int main() {
   test_match_single_wildcard();
   test_match_single_wildcard_nonmatch();
   test_match_globstar_trailing();
-  test_match_globstar_zero();
+  test_match_globstar_trailing_needs_a_segment();
+  test_match_follows_the_router();
   test_match_globstar_mid();
   test_match_globstar_mid_nonmatch();
   test_match_root_globstar();

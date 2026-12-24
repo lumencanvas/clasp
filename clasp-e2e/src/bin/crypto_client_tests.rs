@@ -251,6 +251,7 @@ async fn test_encrypted_set_subscribe_through_router() -> TestResult {
     bob_session.start().await.expect("bob start");
     let bob_ann = bob_session
         .request_group_key()
+        .await
         .expect("bob request")
         .expect("bob ann");
 
@@ -274,7 +275,7 @@ async fn test_encrypted_set_subscribe_through_router() -> TestResult {
     // Alice encrypts and sends through the router
     let envelope = alice
         .session("/test/crypto")
-        .encrypt("hello from alice")
+        .encrypt("/test/crypto/msg", "hello from alice")
         .expect("encrypt");
 
     let json_val = serde_json::to_value(&envelope).unwrap();
@@ -290,7 +291,7 @@ async fn test_encrypted_set_subscribe_through_router() -> TestResult {
     // Bob decrypts
     let decrypted = bob
         .session("/test/crypto")
-        .decrypt(&envelope)
+        .decrypt("/test/crypto/msg", &envelope)
         .await
         .expect("bob decrypt");
     assert_eq!(decrypted, "hello from alice");

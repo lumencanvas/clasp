@@ -54,7 +54,7 @@ async fn test_registration_throughput() {
     let port = find_port().await;
     let addr = format!("127.0.0.1:{}", port);
 
-    let server = RendezvousServer::new(RendezvousConfig::default());
+    let server = RendezvousServer::new(bench_config());
     let addr_clone = addr.clone();
     let server_handle = tokio::spawn(async move {
         let _ = server.serve(&addr_clone).await;
@@ -120,7 +120,7 @@ async fn test_discovery_latency() {
     let port = find_port().await;
     let addr = format!("127.0.0.1:{}", port);
 
-    let server = RendezvousServer::new(RendezvousConfig::default());
+    let server = RendezvousServer::new(bench_config());
     let addr_clone = addr.clone();
     let server_handle = tokio::spawn(async move {
         let _ = server.serve(&addr_clone).await;
@@ -179,7 +179,7 @@ async fn test_concurrent_discovery_load() {
     let port = find_port().await;
     let addr = format!("127.0.0.1:{}", port);
 
-    let server = RendezvousServer::new(RendezvousConfig::default());
+    let server = RendezvousServer::new(bench_config());
     let addr_clone = addr.clone();
     let server_handle = tokio::spawn(async move {
         let _ = server.serve(&addr_clone).await;
@@ -312,6 +312,15 @@ async fn test_ttl_expiration_accuracy() {
     println!("  ✅ PASS: TTL expiration works accurately\n");
 }
 
+/// The default config without the per-source cap: every benchmark
+/// registers from one address.
+fn bench_config() -> RendezvousConfig {
+    RendezvousConfig {
+        max_devices_per_source: 0,
+        ..Default::default()
+    }
+}
+
 /// Test 5: Capacity limits behavior
 async fn test_capacity_limits() {
     println!("┌──────────────────────────────────────────────────────────────────┐");
@@ -320,7 +329,7 @@ async fn test_capacity_limits() {
 
     let config = RendezvousConfig {
         max_total_devices: 100,
-        ..Default::default()
+        ..bench_config()
     };
 
     let port = find_port().await;
@@ -336,24 +345,28 @@ async fn test_capacity_limits() {
 
     let client = RendezvousClient::new(&format!("http://{}", addr));
 
-    // Register 150 devices (exceeds limit of 100)
+    // Register 150 devices (exceeds limit of 100): the first 100 are kept,
+    // the rest refused.
+    let mut refused = 0;
     for i in 0..150 {
         let device = DeviceRegistration {
             name: format!("Device{}", i),
             ..Default::default()
         };
-        client.register(device).await.unwrap();
+        if client.register(device).await.is_err() {
+            refused += 1;
+        }
     }
 
-    // Should only have 100 devices (oldest removed)
     let devices = client.discover(None).await.unwrap();
 
     println!("  Max capacity: 100 devices");
-    println!("  Devices registered: 150");
+    println!("  Devices registered: 150, refused: {}", refused);
     println!("  Devices in registry: {}", devices.len());
-    println!("  Expected: 100 (oldest removed)");
+    println!("  Expected: 100 (the rest refused)");
 
     assert_eq!(devices.len(), 100, "Should enforce capacity limit");
+    assert_eq!(refused, 50, "Registrations past the limit are refused");
 
     server_handle.abort();
     println!("  ✅ PASS: Capacity limits enforced correctly\n");
@@ -370,6 +383,7 @@ async fn test_real_world_scale() {
         ttl: 300,                      // 5 minutes
         cleanup_interval: 60,          // Clean up every minute
         max_devices_per_source: 10000, // Allow many devices from same source
+        ..Default::default()
     };
 
     let port = find_port().await;

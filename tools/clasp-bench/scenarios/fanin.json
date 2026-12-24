@@ -1,0 +1,9 @@
+{
+  "name": "fanin-25k",
+  "kind": "fanin",
+  "connections": 1000,
+  "rate": 25,
+  "signal": "param",
+  "duration_secs": 60,
+  "warmup_secs": 10
+}

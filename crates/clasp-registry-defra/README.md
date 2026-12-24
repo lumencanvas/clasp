@@ -2,6 +2,8 @@
 
 DefraDB backend for the CLASP entity registry. Implements the `EntityStore` trait from `clasp-registry`, enabling P2P-synced device, user, and service identities.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Usage
 
 ```rust
@@ -22,7 +24,7 @@ let local = store.find_by_namespace("/venue/main").await?;
 
 ## What syncs
 
-When two CLASP routers use DefraDB-backed entity stores pointed at peered DefraDB nodes, entity registrations, status changes, and revocations propagate automatically via Merkle CRDTs.
+When two programs use DefraDB-backed entity stores pointed at peered DefraDB nodes, entity registrations, status changes, and revocations propagate automatically via Merkle CRDTs. `clasp-relay` does not use this crate: its `--registry-db` is SQLite.
 
 ## License
 

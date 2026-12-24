@@ -5,7 +5,6 @@ const route = useRoute()
 
 const tabs = [
   { name: 'flow', label: 'FLOW', path: '/flow' },
-  { name: 'links', label: 'LINKS', path: '/links' },
   { name: 'routes', label: 'ROUTES', path: '/routes' },
   { name: 'rules', label: 'RULES', path: '/rules' },
   { name: 'security', label: 'SECURITY', path: '/security' },

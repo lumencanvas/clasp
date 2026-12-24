@@ -2,6 +2,7 @@
 name = "clasp-service"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish = false
 description = "CLASP Bridge Service for Electron IPC"
@@ -11,7 +12,9 @@ name = "clasp-service"
 path = "src/main.rs"
 
 [features]
-default = ["osc", "midi", "artnet", "mqtt", "websocket", "http"]
+# Every protocol the Bridge app offers. lens (WASM transforms) stays opt-in:
+# it brings a WASM runtime.
+default = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http"]
 osc = ["clasp-bridge/osc"]
 midi = ["clasp-bridge/midi"]
 artnet = ["clasp-bridge/artnet"]
@@ -26,7 +29,7 @@ full = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio",
 
 [dependencies]
 clasp-core = { workspace = true }
-clasp-bridge = { workspace = true, default-features = false }
+clasp-bridge = { workspace = true }
 
 # Async
 tokio = { workspace = true, features = ["full", "io-std"] }

@@ -2,20 +2,22 @@
 
 Server-side reactive automation engine for CLASP routers.
 
+Which crate do you need? See the [table in the Rust SDK guide](https://docs.clasp.to/sdk/rust#which-crate-do-i-need).
+
 ## Features
 
-- **Reactive Triggers** - Fire on state change, threshold crossing, events, or intervals
-- **Conditional Execution** - Guard rules with comparisons against live state
-- **Transform Pipeline** - Scale, clamp, invert, or threshold values on the fly
-- **Loop Prevention** - Automatic origin tagging prevents rule feedback loops
-- **Cooldowns** - Per-rule minimum time between firings
-- **JSON Rules** - Define rules in JSON for runtime loading
+- **Reactive Triggers**: fire on state change, a value past a threshold, events, or intervals
+- **Conditional Execution**: guard rules with comparisons against live state
+- **Transforms**: scale, clamp, invert, or threshold the trigger's value
+- **Loop Prevention**: origin tagging keeps a rule's actions from triggering rules
+- **Cooldowns**: per-rule minimum time between firings
+- **JSON Rules**: load rules from a JSON file (`parse_rules_file`)
 
 ## Installation
 
 ```toml
 [dependencies]
-clasp-rules = "3.5"
+clasp-rules = "5.0"
 ```
 
 ## Usage
@@ -144,7 +146,39 @@ let actions = engine.evaluate_interval("heartbeat", |addr| None);
 
 ### JSON Rule Definition
 
-Rules are fully serializable for runtime configuration:
+A rules file, as `parse_rules_file` and the relay's `--rules` read it, is an
+object with a `rules` array. Triggers, actions and transforms are tagged by
+`type` in snake case, `name` defaults to the id, `enabled` to true, and
+`cooldown` is in seconds:
+
+```json
+{
+  "rules": [
+    {
+      "id": "motion-lights",
+      "trigger": { "type": "on_change", "pattern": "/sensors/*/motion" },
+      "actions": [
+        { "type": "set", "address": "/lights/hallway/brightness", "value": 1.0 }
+      ],
+      "cooldown": 5
+    }
+  ]
+}
+```
+
+```rust
+let rules = clasp_rules::parse_rules_file(&std::fs::read_to_string("rules.json")?)?;
+for rule in rules {
+    engine.add_rule(rule)?;
+}
+```
+
+In this format the scale transform's field is `factor`:
+`{ "type": "scale", "factor": 255.0, "offset": 0.0 }`. The full format is in the
+[rules schema](https://github.com/lumencanvas/clasp/blob/main/docs/reference/rules-schema.md).
+
+A bare array of rules is read too, and so is a rule in the form `Rule`
+serializes to (externally tagged, with `name` and `enabled` required):
 
 ```json
 {
@@ -172,6 +206,11 @@ Rules are fully serializable for runtime configuration:
 }
 ```
 
+Rule ids must be unique: `parse_rules_file` refuses a file that repeats one.
+`parse_rules_file_replacing` reads such a file as the 4.5 relay did, keeping the
+later rule, and returns a warning for each replacement; the relay's `--rules`
+uses it and logs each warning.
+
 ## Configuration Reference
 
 ### Rule
@@ -191,7 +230,7 @@ Rules are fully serializable for runtime configuration:
 | Variant | Fields | Description |
 |---------|--------|-------------|
 | `OnChange` | `pattern: String` | Fires when a param matching the pattern changes |
-| `OnThreshold` | `address: String`, `above: Option<f64>`, `below: Option<f64>` | Fires when a value crosses a threshold |
+| `OnThreshold` | `address: String`, `above: Option<f64>`, `below: Option<f64>` | Fires on each write of a number above `above` or below `below` to the address, not only when it crosses |
 | `OnEvent` | `pattern: String` | Fires when an event matching the pattern is published |
 | `OnInterval` | `seconds: u64` | Fires periodically |
 
@@ -208,15 +247,15 @@ Rules are fully serializable for runtime configuration:
 | Variant | Fields | Description |
 |---------|--------|-------------|
 | `Set` | `address`, `value` | Set a parameter to a fixed value |
-| `Publish` | `address`, `signal`, `value?` | Publish an event |
+| `Publish` | `address`, `signal`, `value?` | Publish a signal of type `signal` (an event in the examples) |
 | `SetFromTrigger` | `address`, `transform` | Copy trigger's value with optional transform |
-| `Delay` | `milliseconds` | Delay before the next action |
+| `Delay` | `milliseconds` | Accepted, but does nothing yet: the router skips it and runs the next action at once |
 
 ### Transform Variants
 
 | Variant | Fields | Description |
 |---------|--------|-------------|
-| `Identity` | -- | Pass through unchanged |
+| `Identity` | none | Pass through unchanged |
 | `Scale` | `scale`, `offset` | `output = input * scale + offset` |
 | `Clamp` | `min`, `max` | Clamp to range `[min, max]` |
 | `Threshold` | `value` | `true` if input > value, else `false` |

@@ -6,11 +6,11 @@ order: 4
 
 # Bundles
 
-Bundles group multiple signals into a single unit. They can be atomic (all signals delivered together) or scheduled (signals execute at a future time). Bundles are the mechanism for coordinated, transactional updates in CLASP.
+Bundles group multiple signals into a single unit. They can be atomic (all signals delivered together) or scheduled (signals execute at a future time). Use them for updates that belong together.
 
 ## Atomic Bundles
 
-An atomic bundle delivers multiple operations as one unit. If any operation fails (e.g., a lock conflict or auth rejection), none of the operations are applied. This is essential when multiple values must be consistent -- for example, setting RGB channels of a light simultaneously.
+An atomic bundle delivers multiple operations as one unit. The router checks every entry before it applies any: if one may not be written (the token's scopes, a write rule, a federation peer's namespaces), the whole bundle is refused with ERROR 403 and nothing is applied. A SET that the store refuses as it is applied (a lock held by another client, a revision mismatch) fails on its own with its usual ERROR, and the other entries still apply. This is how to change values that belong together: for example, the RGB channels of a light.
 
 **JavaScript:**
 
@@ -34,11 +34,11 @@ await client.bundle([
 ])
 ```
 
-Subscribers see all three values update at the same time. There is no intermediate state where only one or two channels have changed.
+The router applies the entries in order as it handles the bundle, so subscribers get the three values back to back.
 
 ## Mixing Signal Types
 
-Bundles can contain any combination of signal types -- SETs, events, streams, and more:
+A bundle can mix params and events. The JavaScript and Python clients take `set` and `emit` entries; streams, gestures and timelines are sent on their own.
 
 ```javascript
 client.bundle([
@@ -48,11 +48,11 @@ client.bundle([
 ]);
 ```
 
-This sets the stage brightness and color, then fires a cue trigger, all in one atomic operation.
+This sets the stage brightness and color, then fires a cue trigger, all in one message.
 
 ## Scheduled Bundles
 
-A scheduled bundle includes a timestamp that tells the router when to execute the operations. The timestamp is in microseconds of server time, obtained via clock synchronization. This allows precise coordination across multiple clients -- everyone executes the same bundle at the same moment.
+A scheduled bundle includes a timestamp that tells the router when to execute the operations. The timestamp is in microseconds of server time, obtained via clock synchronization. The router holds the bundle and applies it at that time, so one client can prepare a change for everyone.
 
 **JavaScript:**
 
@@ -76,17 +76,22 @@ await client.bundle([
 ], at=future)
 ```
 
-The `client.time()` method returns the current synchronized server time in microseconds. Adding an offset gives you a future execution time. All clients that have synchronized their clocks with the router will see the bundle execute at the same wall-clock moment.
+The `client.time()` method returns the current synchronized server time in microseconds. Adding an offset gives you a future execution time. Subscribers get the result when the router applies it, plus their own network delay.
+
+The router checks a scheduled bundle when it arrives, so one it would refuse is refused at once, and checks it again when it applies it. A timestamp that is now or past applies at once. Limits:
+
+- At most an hour ahead of the router's clock; further is refused with ERROR 101.
+- A session may have 256 bundles (about 1 MiB) waiting; past that a bundle is refused with ERROR 429.
+- Waiting bundles are dropped when their session ends (a disconnect, an expired or revoked token) or the router restarts. A client that reconnects must schedule again.
+- A scheduled bundle cannot be cancelled; send another for the same addresses to change the outcome.
 
 ## Bundle QoS
 
-Bundles use **Commit** (QoS 2, exactly-once ordered delivery) by default. This is the strongest delivery guarantee in CLASP and ensures:
+Bundles are labelled **Commit** (QoS 2), which does not make the router send one again if a client misses it (see [Limits](../concepts/limits.md#delivery)). A bundle travels in one frame, so it arrives whole or not at all, and:
 
-- The bundle arrives exactly once (no duplicates).
-- Operations within the bundle are applied in order.
-- Either all operations succeed or none are applied.
-
-This default cannot be downgraded -- bundles always use Commit QoS.
+- Its SETs are applied in order, then its PUBLISHes in order.
+- Either every entry passes the router's checks (scopes, write rules, namespaces) or none is applied.
+- A SET the store refuses as it is applied (a lock, a revision mismatch) fails alone; see [Atomic Bundles](#atomic-bundles).
 
 ## Wire Format
 
@@ -95,13 +100,13 @@ On the wire, a bundle is a single `BUNDLE` message (type code `0x30`) containing
 | Field | Type | Description |
 |-------|------|-------------|
 | `timestamp` | u64 or null | Scheduled execution time in microseconds (null for immediate) |
-| `messages` | array | Array of `Message` objects (SET, PUBLISH, etc.) |
+| `messages` | array | SET and PUBLISH messages; the router ignores any other type |
 
 The entire bundle is encoded in a single frame, ensuring atomic delivery at the transport level.
 
 ## Use Cases
 
-**Lighting scenes** -- set multiple fixture properties atomically so there are no partial states:
+**Lighting scenes**: set multiple fixture properties atomically so there are no partial states:
 
 ```javascript
 client.bundle([
@@ -113,7 +118,7 @@ client.bundle([
 ]);
 ```
 
-**Timed cues** -- synchronize cue execution across distributed systems:
+**Timed cues**: synchronize cue execution across distributed systems:
 
 ```javascript
 const cueTime = client.time() + 10_000_000; // 10 seconds from now
@@ -123,7 +128,7 @@ client.bundle([
 ], { at: cueTime });
 ```
 
-**Transactional updates** -- ensure all-or-nothing state changes when multiple params must stay consistent:
+**Related updates**: change params that belong together in one message, checked together:
 
 ```javascript
 client.bundle([
@@ -135,6 +140,6 @@ client.bundle([
 
 ## Next Steps
 
-- [Signal Types](./signals.md) -- the 5 signal types that can be included in bundles.
-- [State Management](./state.md) -- how param state is updated within atomic bundles.
-- [Addressing](./addressing.md) -- how bundle operations target specific addresses.
+- [Signal Types](./signals.md): the 5 signal types that can be included in bundles.
+- [State Management](./state.md): how param state is updated within atomic bundles.
+- [Addressing](./addressing.md): how bundle operations target specific addresses.

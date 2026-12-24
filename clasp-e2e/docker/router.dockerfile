@@ -9,7 +9,7 @@
 # Run:
 #   docker run -p 7330:7330 clasp-router
 
-FROM rust:1.75-slim as builder
+FROM rust:1.89-slim as builder
 
 WORKDIR /app
 
@@ -23,7 +23,7 @@ RUN apt-get update && apt-get install -y \
 COPY . .
 
 # Build release binary
-RUN cargo build --release -p clasp-router
+RUN cargo build --release --locked -p clasp-router-server
 
 # Runtime image
 FROM debian:bookworm-slim
@@ -42,4 +42,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD timeout 2 bash -c '</dev/tcp/localhost/7330' || exit 1
 
 # Run router
-CMD ["clasp-router", "--bind", "0.0.0.0:7330"]
+CMD ["clasp-router", "--listen", "0.0.0.0:7330"]

@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { E2ESession, type ClaspLike } from '../src/protocol'
 import { MemoryKeyStore } from '../src/storage'
+import { signedAnn } from './signed-helpers'
+
+const ADDR = '/test/room/1/msg'
 import type { E2EConfig, E2EEnvelope } from '../src/types'
 
 /** Create a mock CLASP client for testing. */
@@ -109,7 +112,7 @@ describe('E2ESession', () => {
     await session1.enableEncryption()
 
     // Encrypt a message
-    const envelope = await session1.encrypt('hello')
+    const envelope = await session1.encrypt(ADDR, 'hello')
     expect(envelope).not.toBeNull()
     session1.destroy()
 
@@ -119,14 +122,14 @@ describe('E2ESession', () => {
     expect(session2.encrypted).toBe(true)
 
     // Should decrypt with the loaded key
-    const decrypted = await session2.decrypt(envelope!)
+    const decrypted = await session2.decrypt(ADDR, envelope!)
     expect(decrypted).toBe('hello')
   })
 
   it('encrypt returns null without a group key', async () => {
     const session = new E2ESession(client, createConfig(store))
     await session.start()
-    const result = await session.encrypt('test')
+    const result = await session.encrypt(ADDR, 'test')
     expect(result).toBeNull()
   })
 
@@ -135,14 +138,14 @@ describe('E2ESession', () => {
     await session.start()
     await session.enableEncryption()
 
-    const envelope = await session.encrypt('Hello, world!')
+    const envelope = await session.encrypt(ADDR, 'Hello, world!')
     expect(envelope).not.toBeNull()
     expect(envelope!._e2e).toBe(1)
-    expect(envelope!.v).toBe(1)
+    expect(envelope!.v).toBe(2)
     expect(typeof envelope!.ct).toBe('string')
     expect(typeof envelope!.iv).toBe('string')
 
-    const decrypted = await session.decrypt(envelope!)
+    const decrypted = await session.decrypt(ADDR, envelope!)
     expect(decrypted).toBe('Hello, world!')
   })
 
@@ -151,12 +154,12 @@ describe('E2ESession', () => {
     await session.start()
     await session.enableEncryption()
 
-    const envelope = await session.encrypt('secret')
+    const envelope = await session.encrypt(ADDR, 'secret')
     expect(envelope).not.toBeNull()
 
     // Tamper with ciphertext
     const tampered: E2EEnvelope = { ...envelope!, ct: 'AAAA' + envelope!.ct.slice(4) }
-    const result = await session.decrypt(tampered)
+    const result = await session.decrypt(ADDR, tampered)
     expect(result).toBeNull()
   })
 
@@ -206,10 +209,7 @@ describe('E2ESession', () => {
     const bobPubJwk = await exportKey(bobKp.publicKey)
 
     // Deliver Bob's pubkey to Alice's subscription
-    client._deliver('/test/room/1/_e2e/pubkey/bob', {
-      publicKey: bobPubJwk,
-      timestamp: Date.now(),
-    })
+    client._deliver('/test/room/1/_e2e/pubkey/bob', await signedAnn('/test/room/1', 'bob'))
 
     // Wait for async key exchange to complete
     await new Promise((r) => setTimeout(r, 50))
@@ -231,17 +231,17 @@ describe('E2ESession', () => {
     await session.start()
     await session.enableEncryption()
 
-    const envelope1 = await session.encrypt('before rotation')
+    const envelope1 = await session.encrypt(ADDR, 'before rotation')
 
     await session.rotateKey()
     expect(session.encrypted).toBe(true)
 
     // New key should produce different ciphertext
-    const envelope2 = await session.encrypt('after rotation')
+    const envelope2 = await session.encrypt(ADDR, 'after rotation')
     expect(envelope2!.ct).not.toBe(envelope1!.ct)
 
     // Old ciphertext should not decrypt with new key
-    const result = await session.decrypt(envelope1!)
+    const result = await session.decrypt(ADDR, envelope1!)
     expect(result).toBeNull()
   })
 
@@ -251,12 +251,7 @@ describe('E2ESession', () => {
     await session.enableEncryption()
 
     // Simulate a peer publishing their key
-    const { generateECDHKeyPair, exportKey } = await import('../src/primitives')
-    const bobKp = await generateECDHKeyPair()
-    client._deliver('/test/room/1/_e2e/pubkey/bob', {
-      publicKey: await exportKey(bobKp.publicKey),
-      timestamp: Date.now(),
-    })
+    client._deliver('/test/room/1/_e2e/pubkey/bob', await signedAnn('/test/room/1', 'bob', Date.now()))
     await new Promise((r) => setTimeout(r, 50))
 
     // Remove Bob
@@ -281,24 +276,10 @@ describe('E2ESession', () => {
     )
     await session.start()
     await session.enableEncryption()
-
-    const { generateECDHKeyPair, exportKey } = await import('../src/primitives')
-
-    // First key from Bob — should be trusted (no callback)
-    const bobKp1 = await generateECDHKeyPair()
-    client._deliver('/test/room/1/_e2e/pubkey/bob', {
-      publicKey: await exportKey(bobKp1.publicKey),
-      timestamp: Date.now(),
-    })
+    client._deliver('/test/room/1/_e2e/pubkey/bob', await signedAnn('/test/room/1', 'bob', Date.now()))
     await new Promise((r) => setTimeout(r, 50))
     expect(onKeyChange).not.toHaveBeenCalled()
-
-    // Second different key from Bob — should trigger warning, accepted
-    const bobKp2 = await generateECDHKeyPair()
-    client._deliver('/test/room/1/_e2e/pubkey/bob', {
-      publicKey: await exportKey(bobKp2.publicKey),
-      timestamp: Date.now(),
-    })
+    client._deliver('/test/room/1/_e2e/pubkey/bob', await signedAnn('/test/room/1', 'bob', Date.now()))
     await new Promise((r) => setTimeout(r, 50))
     expect(onKeyChange).toHaveBeenCalledWith(
       'bob',
@@ -317,23 +298,9 @@ describe('E2ESession', () => {
     )
     await session.start()
     await session.enableEncryption()
-
-    const { generateECDHKeyPair, exportKey } = await import('../src/primitives')
-
-    // First key from Bob — trusted
-    const bobKp1 = await generateECDHKeyPair()
-    client._deliver('/test/room/1/_e2e/pubkey/bob', {
-      publicKey: await exportKey(bobKp1.publicKey),
-      timestamp: Date.now(),
-    })
+    client._deliver('/test/room/1/_e2e/pubkey/bob', await signedAnn('/test/room/1', 'bob', Date.now()))
     await new Promise((r) => setTimeout(r, 50))
-
-    // Second key from Bob — should be rejected (no callback)
-    const bobKp2 = await generateECDHKeyPair()
-    client._deliver('/test/room/1/_e2e/pubkey/bob', {
-      publicKey: await exportKey(bobKp2.publicKey),
-      timestamp: Date.now(),
-    })
+    client._deliver('/test/room/1/_e2e/pubkey/bob', await signedAnn('/test/room/1', 'bob', Date.now()))
     // The rejection happens inside the subscribe callback; since there's
     // no way to observe the rejection directly from the mock, we verify
     // that no key exchange was emitted for bob's second key
@@ -359,11 +326,11 @@ describe('E2ESession', () => {
     const session = new E2ESession(client, createConfig(store))
     await session.start()
     await session.enableEncryption()
-    const envelope = await session.encrypt('test')
+    const envelope = await session.encrypt(ADDR, 'test')
     session.destroy()
 
-    await expect(session.encrypt('test')).rejects.toThrow('destroyed')
-    await expect(session.decrypt(envelope!)).rejects.toThrow('destroyed')
+    await expect(session.encrypt(ADDR, 'test')).rejects.toThrow('destroyed')
+    await expect(session.decrypt(ADDR, envelope!)).rejects.toThrow('destroyed')
   })
 
   it('rejects key exchange with empty fromId', async () => {
@@ -405,12 +372,12 @@ describe('E2ESession', () => {
     await session.start()
     await session.enableEncryption()
 
-    const envelope = await session.encrypt('test')
+    const envelope = await session.encrypt(ADDR, 'test')
     expect(envelope).not.toBeNull()
 
     // Tamper version
-    const futureVersionEnvelope: E2EEnvelope = { ...envelope!, v: 2 }
-    const result = await session.decrypt(futureVersionEnvelope)
+    const futureVersionEnvelope: E2EEnvelope = { ...envelope!, v: 3 }
+    const result = await session.decrypt(ADDR, futureVersionEnvelope)
     expect(result).toBeNull()
   })
 

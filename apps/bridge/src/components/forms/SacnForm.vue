@@ -62,6 +62,19 @@ function textToDestinations(text: string): string[] {
       />
     </div>
 
+    <div class="form-group">
+      <label class="form-label">Mode</label>
+      <select
+        class="select"
+        :value="modelValue.mode ?? 'receiver'"
+        @change="update('mode', ($event.target as HTMLSelectElement).value)"
+      >
+        <option value="receiver">Receiver (sACN in)</option>
+        <option value="sender">Sender (sACN out)</option>
+        <option value="bidirectional">Both</option>
+      </select>
+    </div>
+
     <CollapsibleSection title="ADVANCED">
       <div class="form-group">
         <label class="form-label">Source Name</label>
@@ -123,16 +136,6 @@ function textToDestinations(text: string): string[] {
           placeholder="sacn"
           :value="modelValue.namespace ?? ''"
           @input="update('namespace', ($event.target as HTMLInputElement).value)"
-        />
-      </div>
-      <div class="form-group">
-        <label class="form-label">Sync Address</label>
-        <input
-          class="input"
-          type="text"
-          placeholder="239.255.0.1"
-          :value="modelValue.syncAddress ?? ''"
-          @input="update('syncAddress', ($event.target as HTMLInputElement).value)"
         />
       </div>
     </CollapsibleSection>

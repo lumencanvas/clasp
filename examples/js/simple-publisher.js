@@ -16,13 +16,12 @@ async function main() {
   console.log('CLASP Simple Publisher');
   console.log('======================\n');
 
-  // Create and connect client
-  const clasp = Clasp.builder(SERVER_URL)
-    .withName('example-publisher')
-    .build();
-
   try {
-    await clasp.connect();
+    // Create and connect client
+    const clasp = await Clasp.builder(SERVER_URL)
+      .withName('example-publisher')
+      .connect();
+
     console.log(`Connected to ${SERVER_URL}`);
     console.log(`Session: ${clasp.session}\n`);
 

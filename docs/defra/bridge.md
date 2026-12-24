@@ -13,18 +13,21 @@ The `clasp-defra-bridge` crate creates a bidirectional bridge between DefraDB do
 DefraDB documents map to CLASP addresses:
 
 ```
-/defra/{collection}/{docID}          -- whole document (EMIT on create)
-/defra/{collection}/{docID}/{field}  -- specific field (SET on update)
+/defra/{collection}/{docID}          whole document (EMIT on create)
+/defra/{collection}/{docID}/{field}  specific field (SET on update)
+/defra/{collection}/{docID}/deleted  EMIT of null on delete
 ```
+
+The watcher polls each collection every 500 ms by default (`with_poll_interval()`), and its first poll sends an EMIT for every document already there. The writer updates documents that exist; it does not create them.
 
 CLASP clients subscribe with wildcards:
 
 ```rust
 // All temperature changes across all sensors
-client.on("/defra/SensorData/*/temperature", |value, addr| { ... });
+client.on("/defra/SensorData/*/temperature", |value, addr| { ... }).await?;
 
 // Any change to user profiles
-client.on("/defra/User/**", |value, addr| { ... });
+client.on("/defra/User/**", |value, addr| { ... }).await?;
 ```
 
 ## Architecture
@@ -59,7 +62,7 @@ bridge.run(sender, receiver, shutdown).await?;
 
 ## Echo Prevention
 
-The bridge uses an `OriginTracker` to prevent feedback loops. When the bridge writes a change to DefraDB (from a CLASP signal), it records the address with a TTL. If the watcher detects that same change on the next poll, it suppresses the signal emission.
+The bridge has an `OriginTracker` for feedback loops. When the bridge writes a change to DefraDB (from a CLASP signal), it records the address with a TTL. The watcher does not check the tracker yet, so it sends that change back to CLASP on the next poll. The value is the one CLASP wrote, and writing it to DefraDB again leaves the document as it was, so the loop ends there.
 
 Default TTL: 5 seconds. Configurable via `with_echo_ttl()`.
 

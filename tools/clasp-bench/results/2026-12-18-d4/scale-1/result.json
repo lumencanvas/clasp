@@ -1,0 +1,93 @@
+{
+  "scenario": {
+    "name": "rooms-of-50",
+    "kind": "rooms",
+    "url": "ws://127.0.0.1:7330",
+    "urls": [
+      "ws://10.124.0.10:7330"
+    ],
+    "token": null,
+    "tls_accept_invalid_certs": false,
+    "connections": 2000,
+    "room_size": 50,
+    "rate": 0.2,
+    "signal": "param",
+    "payload_bytes": 0,
+    "duration_secs": 60.0,
+    "warmup_secs": 10.0,
+    "drain_secs": 2.0,
+    "connect_rate": 2000.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-18-d4/scale-1/intervals.jsonl"
+  },
+  "started_unix": 1797556292,
+  "elapsed_secs": 73.131273763,
+  "connects": {
+    "attempted": 2000,
+    "ok": 2000,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 2000,
+      "mean": 4570.7,
+      "p50": 3473,
+      "p90": 7563,
+      "p99": 16231,
+      "p999": 17855,
+      "max": 18863
+    }
+  },
+  "traffic": {
+    "publishers": 2000,
+    "reading_subscribers": 2000,
+    "slow_subscribers": 0,
+    "sent": 24000,
+    "expected": 1176000,
+    "delivered": 1176000,
+    "delivery_ratio": 1.0,
+    "sent_per_sec": 400.0,
+    "delivered_per_sec": 19600.0,
+    "latency_us": {
+      "count": 1176000,
+      "mean": 1230.4,
+      "p50": 1091,
+      "p90": 1902,
+      "p99": 3185,
+      "p999": 5315,
+      "max": 14319
+    },
+    "send_lag_us": {
+      "count": 24000,
+      "mean": 969.6,
+      "p50": 960,
+      "p90": 1565,
+      "p99": 1962,
+      "p999": 2085,
+      "max": 12119
+    },
+    "gaps": 0,
+    "reordered": 0,
+    "repeated": 0,
+    "repeated_cross_router": 0,
+    "repeat_age_max_us": 0,
+    "from_earlier_runs": 0,
+    "dropped_publishers": 0,
+    "dropped_subscribers": 0
+  },
+  "client": {
+    "user_cpu_secs": 30.806181,
+    "sys_cpu_secs": 21.942186,
+    "cpu_per_sec": 0.7212833072064921,
+    "max_rss_kb": 303260
+  }
+}

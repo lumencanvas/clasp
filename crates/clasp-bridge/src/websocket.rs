@@ -178,7 +178,7 @@ impl WebSocketBridge {
                         // Plain text message
                         Some(Message::Set(SetMessage {
                             address: format!("{}/text", prefix),
-                            value: Value::String(text.clone()),
+                            value: Value::String(text.to_string()),
                             revision: None,
                             lock: false,
                             unlock: false,
@@ -207,7 +207,7 @@ impl WebSocketBridge {
                             // Wrap text as a message for the namespace
                             Some(Message::Set(SetMessage {
                                 address: format!("{}/text", prefix),
-                                value: Value::String(text.clone()),
+                                value: Value::String(text.to_string()),
                                 revision: None,
                                 lock: false,
                                 unlock: false,
@@ -218,7 +218,7 @@ impl WebSocketBridge {
                         // Plain text, wrap as message
                         Some(Message::Set(SetMessage {
                             address: format!("{}/text", prefix),
-                            value: Value::String(text.clone()),
+                            value: Value::String(text.to_string()),
                             revision: None,
                             lock: false,
                             unlock: false,
@@ -236,7 +236,7 @@ impl WebSocketBridge {
                         // Return as bytes
                         Some(Message::Set(SetMessage {
                             address: format!("{}/binary", prefix),
-                            value: Value::Bytes(data.clone()),
+                            value: Value::Bytes(data.to_vec()),
                             revision: None,
                             lock: false,
                             unlock: false,
@@ -246,7 +246,7 @@ impl WebSocketBridge {
                 }
                 WsMessageFormat::Raw | WsMessageFormat::Json => Some(Message::Set(SetMessage {
                     address: format!("{}/binary", prefix),
-                    value: Value::Bytes(data.clone()),
+                    value: Value::Bytes(data.to_vec()),
                     revision: None,
                     lock: false,
                     unlock: false,
@@ -299,11 +299,11 @@ impl WebSocketBridge {
                     "address": address,
                     "value": value,
                 });
-                Some(WsMessage::Text(json.to_string()))
+                Some(WsMessage::Text(json.to_string().into()))
             }
             WsMessageFormat::MsgPack => {
                 if let Ok(encoded) = clasp_core::codec::encode(msg) {
-                    Some(WsMessage::Binary(encoded.to_vec()))
+                    Some(WsMessage::Binary(encoded))
                 } else {
                     None
                 }
@@ -311,11 +311,11 @@ impl WebSocketBridge {
             WsMessageFormat::Raw => {
                 if let Some(val) = value {
                     match val {
-                        Value::String(s) => Some(WsMessage::Text(s.clone())),
-                        Value::Bytes(b) => Some(WsMessage::Binary(b.clone())),
+                        Value::String(s) => Some(WsMessage::Text(s.clone().into())),
+                        Value::Bytes(b) => Some(WsMessage::Binary(b.clone().into())),
                         _ => {
                             let json = serde_json::to_string(val).ok()?;
-                            Some(WsMessage::Text(json))
+                            Some(WsMessage::Text(json.into()))
                         }
                     }
                 } else {
@@ -416,7 +416,7 @@ impl WebSocketBridge {
                                     warn!("Ping timeout - no pong received");
                                     break;
                                 }
-                                if let Err(e) = write.send(WsMessage::Ping(vec![])).await {
+                                if let Err(e) = write.send(WsMessage::Ping(Default::default())).await {
                                     error!("Failed to send ping: {}", e);
                                     break;
                                 }
@@ -578,7 +578,7 @@ impl WebSocketBridge {
                                                     warn!("Client {} ping timeout", client_id);
                                                     break;
                                                 }
-                                                if let Err(e) = write.send(WsMessage::Ping(vec![])).await {
+                                                if let Err(e) = write.send(WsMessage::Ping(Default::default())).await {
                                                     debug!("Failed to send ping to client {}: {}", client_id, e);
                                                     break;
                                                 }
@@ -734,17 +734,17 @@ mod tests {
         let prefix = "/ws";
 
         // JSON text message
-        let ws_msg = WsMessage::Text(r#"{"address": "/test", "value": 42}"#.to_string());
+        let ws_msg = WsMessage::Text(r#"{"address": "/test", "value": 42}"#.into());
         let clasp = WebSocketBridge::parse_message(&ws_msg, WsMessageFormat::Json, prefix);
         assert!(clasp.is_some());
 
         // Plain text
-        let ws_msg = WsMessage::Text("hello".to_string());
+        let ws_msg = WsMessage::Text("hello".into());
         let clasp = WebSocketBridge::parse_message(&ws_msg, WsMessageFormat::Json, prefix);
         assert!(clasp.is_some());
 
         // Binary
-        let ws_msg = WsMessage::Binary(vec![1, 2, 3]);
+        let ws_msg = WsMessage::Binary(vec![1, 2, 3].into());
         let clasp = WebSocketBridge::parse_message(&ws_msg, WsMessageFormat::Raw, prefix);
         assert!(clasp.is_some());
     }

@@ -7,7 +7,7 @@
 //! - Bandwidth throttling
 //! - Connection drops
 //!
-//! Run with: cargo run -p clasp-test-suite --bin network-tests
+//! Run with: cargo run -p clasp-e2e --bin network-tests
 //!
 //! For full network simulation, run with toxiproxy:
 //!   docker run -d --name toxiproxy -p 8474:8474 -p 9000-9100:9000-9100 ghcr.io/shopify/toxiproxy

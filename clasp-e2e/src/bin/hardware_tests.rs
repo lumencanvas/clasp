@@ -5,7 +5,7 @@
 //! - Art-Net fixtures or nodes
 //! - OSC-capable applications (TouchOSC, etc.)
 //!
-//! Run with: cargo run -p clasp-test-suite --bin hardware-tests
+//! Run with: cargo run -p clasp-e2e --bin hardware-tests
 //!
 //! Environment variables:
 //! - CLASP_TEST_MIDI=1          Enable MIDI hardware tests

@@ -2,6 +2,7 @@
 name = "clasp-journal-defra"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "DefraDB backend for CLASP journal - P2P state sync via Merkle CRDTs"

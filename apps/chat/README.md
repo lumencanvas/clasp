@@ -2,6 +2,8 @@
 
 Real-time chat app built on the CLASP protocol. Vue 3 SPA with text channels, video calls, friend system, and end-to-end encryption.
 
+Each room has a settings panel (gear button) for its creator and admins: invite link, name, visibility, password, channel group, promote, kick, ban. See [docs/room-admin.md](docs/room-admin.md) for screenshots and its known limits.
+
 ## Requirements
 
 - Node.js 20+
@@ -26,7 +28,7 @@ VITE_RELAY_URL=ws://localhost:7330 VITE_AUTH_API_URL=http://localhost:7350 npm r
 npm run build
 ```
 
-Output goes to `dist/`. It's a static SPA — serve it from anywhere.
+Output goes to `dist/`. It's a static SPA: serve it from anywhere.
 
 To build with custom relay URLs:
 
@@ -61,7 +63,7 @@ The chat app needs a CLASP relay server to connect to. The relay handles WebSock
 
 ### Use the public relay
 
-By default the app connects to `relay.clasp.chat`. No setup needed — just build and deploy the SPA.
+By default the app connects to `relay.clasp.chat`. No setup needed: build and deploy the SPA.
 
 ### Self-host a relay
 
@@ -82,14 +84,14 @@ cd deploy/relay
 cargo run --features full -- --auth-port 7350
 ```
 
-The relay auto-detects `config/chat.json` for chat-specific security rules (room creator checks, DM friendship validation, snapshot privacy). You can also run via Docker Compose:
+Pass `--app-config config/chat.json` for the chat-specific security rules (room creator checks, DM friendship validation, snapshot privacy); a relay started in a folder whose `config/` holds that one JSON file also finds it, with a deprecation warning. You can also run the relay via Docker Compose:
 
 ```bash
-cd deploy/relay
-docker compose up
+cd deploy/chat
+docker compose up relay
 ```
 
-This starts a relay on `ws://localhost:7330` with auth on `http://localhost:7350`. Run the chat app with:
+This starts a relay on `ws://localhost:7330` with auth on `http://localhost:7350` and `config/chat.json` as its app config. Run the chat app with:
 
 ```bash
 VITE_RELAY_URL=ws://localhost:7330 VITE_AUTH_API_URL=http://localhost:7350 npm run dev

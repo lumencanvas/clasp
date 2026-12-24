@@ -20,12 +20,19 @@ use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
 
 use crate::error::{Result, TransportError};
-use crate::traits::{TransportEvent, TransportReceiver, TransportSender};
+use crate::traits::{TransportEvent, TransportReceiver};
 
 #[cfg(feature = "quic")]
-use quinn::{ClientConfig, Connection, Endpoint, SendStream, ServerConfig, TransportConfig};
+use quinn::{ClientConfig, Connection, Endpoint, ServerConfig, TransportConfig};
 #[cfg(feature = "quic")]
 use std::net::SocketAddr;
+#[cfg(feature = "quic")]
+use std::time::Duration;
+
+#[cfg(feature = "quic")]
+mod sender;
+#[cfg(feature = "quic")]
+pub use sender::QuicSender;
 
 /// ALPN protocol identifier for CLASP over QUIC
 pub const CLASP_ALPN: &[u8] = b"clasp/2";
@@ -99,12 +106,73 @@ impl QuicConfig {
     }
 }
 
+/// Limits on what a QUIC peer can make this side hold.
+#[cfg(feature = "quic")]
+#[derive(Debug, Clone)]
+pub struct QuicLimits {
+    /// Bytes queued for a peer before droppable messages are dropped.
+    pub max_queued_bytes: usize,
+    /// Bytes queued for a peer before a reliable message closes the
+    /// connection.
+    pub max_reliable_bytes: usize,
+    /// A write that makes no progress this long closes the connection.
+    pub write_timeout: Duration,
+    /// Time a server gives a new connection to finish its handshake and
+    /// open its stream.
+    pub handshake_timeout: Duration,
+    /// Handshakes a server runs at once; past it new connections are
+    /// refused.
+    pub max_pending_handshakes: usize,
+}
+
+#[cfg(feature = "quic")]
+impl Default for QuicLimits {
+    fn default() -> Self {
+        Self {
+            max_queued_bytes: 1024 * 1024,
+            max_reliable_bytes: 8 * 1024 * 1024,
+            write_timeout: Duration::from_secs(30),
+            handshake_timeout: Duration::from_secs(10),
+            max_pending_handshakes: 1024,
+        }
+    }
+}
+
 /// QUIC transport for CLASP
 #[cfg(feature = "quic")]
 pub struct QuicTransport {
     #[allow(dead_code)]
     config: QuicConfig,
     endpoint: Endpoint,
+    limits: QuicLimits,
+}
+
+/// A connection a server has been offered, before its handshake.
+#[cfg(feature = "quic")]
+pub struct QuicIncoming {
+    incoming: quinn::Incoming,
+    limits: QuicLimits,
+}
+
+#[cfg(feature = "quic")]
+impl QuicIncoming {
+    pub fn remote_address(&self) -> SocketAddr {
+        self.incoming.remote_address()
+    }
+
+    /// Turn the connection away without a handshake.
+    pub fn refuse(self) {
+        self.incoming.refuse();
+    }
+
+    /// Run the handshake.
+    pub async fn establish(self) -> Result<QuicConnection> {
+        let connection = self
+            .incoming
+            .await
+            .map_err(|e| TransportError::ConnectionFailed(format!("Accept failed: {}", e)))?;
+        Ok(QuicConnection::new(connection, self.limits))
+    }
 }
 
 #[cfg(feature = "quic")]
@@ -126,7 +194,11 @@ impl QuicTransport {
         endpoint.set_default_client_config(client_config);
 
         info!("QUIC client endpoint created");
-        Ok(Self { config, endpoint })
+        Ok(Self {
+            config,
+            endpoint,
+            limits: QuicLimits::default(),
+        })
     }
 
     /// Create a server endpoint
@@ -148,7 +220,21 @@ impl QuicTransport {
         })?;
 
         info!("QUIC server listening on {}", bind_addr);
-        Ok(Self { config, endpoint })
+        Ok(Self {
+            config,
+            endpoint,
+            limits: QuicLimits::default(),
+        })
+    }
+
+    /// Use these limits for connections made or accepted from now on.
+    pub fn with_limits(mut self, limits: QuicLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    pub fn limits(&self) -> &QuicLimits {
+        &self.limits
     }
 
     /// Connect to a QUIC server
@@ -161,24 +247,32 @@ impl QuicTransport {
             .map_err(|e| TransportError::ConnectionFailed(format!("Connection failed: {}", e)))?;
 
         info!("QUIC connected to {} ({})", server_name, addr);
-        Ok(QuicConnection::new(connection))
+        Ok(QuicConnection::new(connection, self.limits.clone()))
     }
 
-    /// Accept incoming connections (server mode)
+    /// Accept incoming connections (server mode). The handshake runs
+    /// before this returns; a server that must not wait on one client uses
+    /// [`incoming`](Self::incoming).
     pub async fn accept(&self) -> Result<QuicConnection> {
+        let connection = self.incoming().await?.establish().await?;
+        info!(
+            "QUIC accepted connection from {}",
+            connection.remote_address()
+        );
+        Ok(connection)
+    }
+
+    /// The next connection offered to this server, before its handshake.
+    pub async fn incoming(&self) -> Result<QuicIncoming> {
         let incoming = self
             .endpoint
             .accept()
             .await
             .ok_or_else(|| TransportError::ConnectionFailed("Endpoint closed".into()))?;
-
-        let connection = incoming
-            .await
-            .map_err(|e| TransportError::ConnectionFailed(format!("Accept failed: {}", e)))?;
-
-        let remote = connection.remote_address();
-        info!("QUIC accepted connection from {}", remote);
-        Ok(QuicConnection::new(connection))
+        Ok(QuicIncoming {
+            incoming,
+            limits: self.limits.clone(),
+        })
     }
 
     /// Get the local address
@@ -193,7 +287,9 @@ impl QuicTransport {
             CertVerification::SkipVerification => {
                 // WARNING: Do not use in production - vulnerable to MITM attacks
                 warn!("QUIC using insecure certificate verification - DO NOT USE IN PRODUCTION");
-                let mut cfg = rustls::ClientConfig::builder()
+                let mut cfg = rustls::ClientConfig::builder_with_provider(provider())
+                    .with_safe_default_protocol_versions()
+                    .map_err(tls_error)?
                     .dangerous()
                     .with_custom_certificate_verifier(Arc::new(SkipServerVerification))
                     .with_no_client_auth();
@@ -227,7 +323,9 @@ impl QuicTransport {
                     ));
                 }
 
-                let mut cfg = rustls::ClientConfig::builder()
+                let mut cfg = rustls::ClientConfig::builder_with_provider(provider())
+                    .with_safe_default_protocol_versions()
+                    .map_err(tls_error)?
                     .with_root_certificates(root_store)
                     .with_no_client_auth();
                 cfg.alpn_protocols = vec![CLASP_ALPN.to_vec()];
@@ -251,7 +349,9 @@ impl QuicTransport {
                 }
 
                 info!("Using {} custom root certificates", root_store.len());
-                let mut cfg = rustls::ClientConfig::builder()
+                let mut cfg = rustls::ClientConfig::builder_with_provider(provider())
+                    .with_safe_default_protocol_versions()
+                    .map_err(tls_error)?
                     .with_root_certificates(root_store)
                     .with_no_client_auth();
                 cfg.alpn_protocols = vec![CLASP_ALPN.to_vec()];
@@ -289,7 +389,9 @@ impl QuicTransport {
         let key = rustls::pki_types::PrivateKeyDer::try_from(key_der)
             .map_err(|e| TransportError::ConnectionFailed(format!("Invalid private key: {}", e)))?;
 
-        let mut server_crypto = rustls::ServerConfig::builder()
+        let mut server_crypto = rustls::ServerConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .map_err(tls_error)?
             .with_no_client_auth()
             .with_single_cert(vec![cert], key)
             .map_err(|e| TransportError::ConnectionFailed(format!("TLS config failed: {}", e)))?;
@@ -374,12 +476,13 @@ impl rustls::client::danger::ServerCertVerifier for SkipServerVerification {
 #[cfg(feature = "quic")]
 pub struct QuicConnection {
     connection: Connection,
+    limits: QuicLimits,
 }
 
 #[cfg(feature = "quic")]
 impl QuicConnection {
-    fn new(connection: Connection) -> Self {
-        Self { connection }
+    fn new(connection: Connection, limits: QuicLimits) -> Self {
+        Self { connection, limits }
     }
 
     /// Open a bidirectional stream (reliable, ordered)
@@ -426,10 +529,7 @@ impl QuicConnection {
         });
 
         Ok((
-            QuicSender {
-                send: Arc::new(tokio::sync::Mutex::new(send)),
-                connected,
-            },
+            QuicSender::spawn(send, self.connection.clone(), connected, &self.limits),
             QuicReceiver { rx },
         ))
     }
@@ -477,10 +577,7 @@ impl QuicConnection {
         });
 
         Ok((
-            QuicSender {
-                send: Arc::new(tokio::sync::Mutex::new(send)),
-                connected,
-            },
+            QuicSender::spawn(send, self.connection.clone(), connected, &self.limits),
             QuicReceiver { rx },
         ))
     }
@@ -493,10 +590,12 @@ impl QuicConnection {
             .await
             .map_err(|e| TransportError::ConnectionFailed(format!("Open uni failed: {}", e)))?;
 
-        Ok(QuicSender {
-            send: Arc::new(tokio::sync::Mutex::new(send)),
-            connected: Arc::new(Mutex::new(true)),
-        })
+        Ok(QuicSender::spawn(
+            send,
+            self.connection.clone(),
+            Arc::new(Mutex::new(true)),
+            &self.limits,
+        ))
     }
 
     /// Accept an incoming unidirectional stream
@@ -571,63 +670,6 @@ impl QuicConnection {
     }
 }
 
-/// QUIC stream sender
-#[cfg(feature = "quic")]
-pub struct QuicSender {
-    send: Arc<tokio::sync::Mutex<SendStream>>,
-    connected: Arc<Mutex<bool>>,
-}
-
-#[cfg(feature = "quic")]
-#[async_trait]
-impl TransportSender for QuicSender {
-    async fn send(&self, data: Bytes) -> Result<()> {
-        if !self.is_connected() {
-            return Err(TransportError::NotConnected);
-        }
-
-        let mut send = self.send.lock().await;
-        send.write_all(&data)
-            .await
-            .map_err(|e| TransportError::SendFailed(format!("QUIC write failed: {}", e)))?;
-
-        debug!("QUIC sent {} bytes", data.len());
-        Ok(())
-    }
-
-    fn try_send(&self, data: Bytes) -> Result<()> {
-        if !self.is_connected() {
-            return Err(TransportError::NotConnected);
-        }
-
-        // QUIC doesn't have a channel buffer - spawn a task to send asynchronously
-        // This makes the call non-blocking from the caller's perspective
-        let send = Arc::clone(&self.send);
-        let connected = Arc::clone(&self.connected);
-        tokio::spawn(async move {
-            let mut stream = send.lock().await;
-            if let Err(e) = stream.write_all(&data).await {
-                error!("QUIC async send failed: {}", e);
-                *connected.lock() = false;
-            }
-        });
-
-        Ok(())
-    }
-
-    fn is_connected(&self) -> bool {
-        *self.connected.lock()
-    }
-
-    async fn close(&self) -> Result<()> {
-        *self.connected.lock() = false;
-        let mut send = self.send.lock().await;
-        send.finish()
-            .map_err(|e| TransportError::SendFailed(format!("Stream finish failed: {}", e)))?;
-        Ok(())
-    }
-}
-
 /// QUIC stream receiver
 #[cfg(feature = "quic")]
 pub struct QuicReceiver {
@@ -683,3 +725,13 @@ pub struct QuicSender;
 
 #[cfg(not(feature = "quic"))]
 pub struct QuicReceiver;
+
+/// The crypto provider QUIC uses: aws-lc-rs, whose default key exchange
+/// prefers the post-quantum hybrid X25519MLKEM768.
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
+fn tls_error(e: rustls::Error) -> TransportError {
+    TransportError::ConnectionFailed(format!("TLS config failed: {}", e))
+}

@@ -125,6 +125,10 @@ struct Cli {
     #[arg(short, long)]
     verbose: bool,
 
+    /// Maximum concurrent sessions
+    #[arg(long, default_value_t = 100)]
+    max_sessions: usize,
+
     /// Enable journal for crash recovery and state persistence
     #[arg(long)]
     #[cfg(feature = "journal")]
@@ -183,6 +187,7 @@ async fn main() -> Result<()> {
     let config = RouterConfig {
         name: cli.name.clone(),
         security_mode,
+        max_sessions: cli.max_sessions,
         ..Default::default()
     };
 

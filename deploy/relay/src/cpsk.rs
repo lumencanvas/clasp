@@ -37,11 +37,12 @@ pub fn write_secret_file(path: &std::path::Path, data: &[u8]) -> std::io::Result
     Ok(())
 }
 
-/// Wrapper to share a CpskValidator between the router and auth module.
-/// Both hold Arc<CpskValidator> pointing to the same instance.
-pub struct SharedValidator(pub Arc<CpskValidator>);
+/// Wrapper to share a validator (by default the CpskValidator) between the
+/// router and other parts of the relay, such as the auth module. All hold
+/// an Arc to the same instance.
+pub struct SharedValidator<V: ?Sized = CpskValidator>(pub Arc<V>);
 
-impl TokenValidator for SharedValidator {
+impl<V: TokenValidator + ?Sized + 'static> TokenValidator for SharedValidator<V> {
     fn validate(&self, token: &str) -> ValidationResult {
         self.0.validate(token)
     }
@@ -51,4 +52,30 @@ impl TokenValidator for SharedValidator {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+}
+
+/// Drop the tokens that have expired, so an auth port that issues a token
+/// per login does not grow without bound. Returns how many went.
+pub fn prune_expired(validator: &CpskValidator) -> usize {
+    validator
+        .list_tokens()
+        .into_iter()
+        .filter(|token| matches!(validator.validate(token), ValidationResult::Expired))
+        .filter(|token| validator.revoke(token))
+        .count()
+}
+
+/// Run [`prune_expired`] every `every` until the runtime stops.
+pub fn spawn_pruner(validator: Arc<CpskValidator>, every: std::time::Duration) {
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(every);
+        ticks.tick().await;
+        loop {
+            ticks.tick().await;
+            let pruned = prune_expired(&validator);
+            if pruned > 0 {
+                tracing::debug!("Pruned {} expired CPSK token(s)", pruned);
+            }
+        }
+    });
 }

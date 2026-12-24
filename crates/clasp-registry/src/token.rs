@@ -2,9 +2,10 @@
 //!
 //! Token format: "ent_<base64url(msgpack(EntityTokenPayload))>"
 //!
-//! The payload contains the entity ID, a timestamp, and an Ed25519 signature
-//! over (entity_id || timestamp), allowing the validator to verify the token
-//! without any shared secret -- only the entity's public key.
+//! The payload contains the entity ID, a timestamp, optionally the relay it
+//! is for, and an Ed25519 signature over (entity_id || timestamp [|| aud]),
+//! allowing the validator to verify the token without any shared secret --
+//! only the entity's public key.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ed25519_dalek::{Signature, Signer, Verifier};
@@ -24,13 +25,33 @@ pub struct EntityTokenPayload {
     pub entity_id: String,
     /// Creation timestamp (seconds since epoch)
     pub timestamp: u64,
-    /// Ed25519 signature over (entity_id || timestamp_bytes)
+    /// Ed25519 signature over (entity_id || timestamp_bytes [|| aud])
     #[serde(with = "serde_bytes")]
     pub signature: Vec<u8>,
+    /// The relay the token is for. A relay started with an audience accepts
+    /// only tokens that name it.
+    #[serde(default)]
+    pub aud: Option<String>,
 }
 
-/// Generate an entity authentication token
+/// The bytes an entity token's signature covers.
+fn signed_message(entity_id: &str, timestamp: u64, aud: Option<&str>) -> Vec<u8> {
+    let mut message = entity_id.as_bytes().to_vec();
+    message.extend_from_slice(&timestamp.to_be_bytes());
+    if let Some(aud) = aud {
+        message.extend_from_slice(b"\0aud\0");
+        message.extend_from_slice(aud.as_bytes());
+    }
+    message
+}
+
+/// Generate an entity authentication token that names no audience
 pub fn generate_token(keypair: &EntityKeypair) -> Result<String> {
+    generate_token_for(keypair, None)
+}
+
+/// Generate an entity authentication token for the relay `audience`
+pub fn generate_token_for(keypair: &EntityKeypair, audience: Option<&str>) -> Result<String> {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -38,9 +59,7 @@ pub fn generate_token(keypair: &EntityKeypair) -> Result<String> {
 
     let entity_id = keypair.entity_id.as_str().to_string();
 
-    // Create message to sign: entity_id || timestamp_bytes
-    let mut message = entity_id.as_bytes().to_vec();
-    message.extend_from_slice(&timestamp.to_be_bytes());
+    let message = signed_message(&entity_id, timestamp, audience);
 
     let signature = keypair
         .signing_key
@@ -51,6 +70,7 @@ pub fn generate_token(keypair: &EntityKeypair) -> Result<String> {
         entity_id,
         timestamp,
         signature: signature.to_bytes().to_vec(),
+        aud: audience.map(str::to_string),
     };
 
     let encoded = rmp_serde::to_vec(&payload)
@@ -107,9 +127,11 @@ pub fn verify_token_signature(payload: &EntityTokenPayload, public_key: &[u8]) -
 
     let signature = Signature::from_bytes(&sig_bytes);
 
-    // Reconstruct the signed message
-    let mut message = payload.entity_id.as_bytes().to_vec();
-    message.extend_from_slice(&payload.timestamp.to_be_bytes());
+    let message = signed_message(
+        &payload.entity_id,
+        payload.timestamp,
+        payload.aud.as_deref(),
+    );
 
     verifying_key
         .verify(&message, &signature)

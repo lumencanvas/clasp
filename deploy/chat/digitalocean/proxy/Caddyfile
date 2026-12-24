@@ -1,0 +1,26 @@
+# App Platform ends TLS and sends plain HTTP here. The relay is the `relay`
+# component on the app's private network.
+{
+	auto_https off
+	admin off
+}
+
+:8080 {
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# The auth API, on its own port of the relay. Do-Connecting-Ip is the
+	# client address App Platform saw; the relay counts its auth rate limits
+	# by it (--trusted-proxy in ../app.yaml).
+	handle /auth/* {
+		reverse_proxy relay:7350 {
+			header_up X-Forwarded-For {header.Do-Connecting-Ip}
+		}
+	}
+
+	# WebSocket.
+	handle {
+		reverse_proxy relay:7330
+	}
+}

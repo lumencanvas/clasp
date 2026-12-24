@@ -87,9 +87,9 @@ impl TestEnv {
 async fn test_http_put_sets_clasp_signal() {
     let env = TestEnv::start().await;
 
-    // PUT /api/http/foo/bar with JSON body should set /http/foo/bar
+    // PUT /api/foo/bar with a JSON body sets /http/foo/bar.
     let client = reqwest::Client::new();
-    let url = format!("{}/api/http/foo/bar", env.base_url);
+    let url = format!("{}/api/foo/bar", env.base_url);
     let body = serde_json::json!({ "value": 0.75 });
 
     let resp = client
@@ -104,11 +104,8 @@ async fn test_http_put_sets_clasp_signal() {
         resp.status()
     );
 
-    // Now GET the same signal and ensure we see the value.
-    // Note: current implementation stores the internal address with the HTTP namespace
-    // prefix twice ("/http/http/foo/bar"), so we query that path here to reflect
-    // actual behavior.
-    let get_url = format!("{}/api/http/http/foo/bar", env.base_url);
+    // GET of the same path returns the value.
+    let get_url = format!("{}/api/foo/bar", env.base_url);
     let get_resp = client
         .get(&get_url)
         .send()
@@ -131,6 +128,61 @@ async fn test_http_put_sets_clasp_signal() {
         .expect("Missing or non-f64 value field");
 
     assert!((val - 0.75).abs() < 1e-6, "Expected 0.75, got {}", val);
+    assert_eq!(
+        json.get("address").and_then(|v| v.as_str()),
+        Some("/http/foo/bar")
+    );
+
+    env.stop().await;
+}
+
+/// Values the router delivers are cached under their full address. GET
+/// finds them both at the path under the namespace (GET /api/foo for
+/// /http/foo) and, as before, at the path as a whole address
+/// (GET /api/http/foo, GET /api/lights/x).
+#[tokio::test]
+async fn test_http_get_reads_router_values_at_old_and_new_paths() {
+    let env = TestEnv::start().await;
+    let set = |address: &str, value: f64| {
+        clasp_core::Message::Set(clasp_core::SetMessage {
+            address: address.to_string(),
+            value: clasp_core::Value::Float(value),
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        })
+    };
+    env.bridge.send(set("/http/foo", 0.5)).await.unwrap();
+    env.bridge.send(set("/lights/x", 0.25)).await.unwrap();
+
+    let client = reqwest::Client::new();
+    for (path, address, value) in [
+        ("foo", "/http/foo", 0.5),
+        ("http/foo", "/http/foo", 0.5),
+        ("lights/x", "/lights/x", 0.25),
+    ] {
+        let resp = client
+            .get(format!("{}/api/{}", env.base_url, path))
+            .send()
+            .await
+            .expect("GET failed");
+        assert!(
+            resp.status().is_success(),
+            "GET /api/{} was {}",
+            path,
+            resp.status()
+        );
+        let json: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(json["address"], address, "GET /api/{}", path);
+        assert_eq!(json["value"], value, "GET /api/{}", path);
+    }
+    let missing = client
+        .get(format!("{}/api/nothing", env.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
 
     env.stop().await;
 }

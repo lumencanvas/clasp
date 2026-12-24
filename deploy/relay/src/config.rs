@@ -4,230 +4,37 @@
 //! - [`Cli`]: `clap`-based argument parsing for the binary entrypoint.
 //! - [`RelayConfig`]: Programmatic configuration for library consumers.
 //!
-//! The binary converts `Cli` -> `RelayConfig` via `From<Cli>`. Library users
+//! The binary converts `Cli` -> `RelayConfig` via `TryFrom<Cli>`. Library users
 //! construct `RelayConfig` directly (with [`Default`] providing sane defaults).
 
 use clasp_router::{WriteValidator, SnapshotFilter};
-use clap::Parser;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod auth_args;
+mod cli;
+mod cluster_warnings;
+mod journal_args;
+mod legacy;
+mod listener_args;
+mod nats_url;
+mod rate;
+mod state_args;
+mod state_backend;
+mod startup_checks;
+mod validate;
+pub use auth_args::AuthArgs;
+pub use cli::Cli;
+pub use journal_args::JournalRetentionArgs;
+pub use legacy::{APP_CONFIG_DIRS, NO_EXPIRY_TOKEN_TTL};
+pub use listener_args::ListenerArgs;
+pub use nats_url::{nats_url_credentials, redact_url};
+pub use rate::RateArgs;
+pub use state_args::StateLimitArgs;
+
 #[cfg(feature = "rendezvous")]
 pub use clasp_discovery::rendezvous::{RendezvousConfig, RendezvousServer};
-
-// ---------------------------------------------------------------------------
-// CLI (binary entrypoint)
-// ---------------------------------------------------------------------------
-
-#[derive(Parser)]
-#[command(name = "clasp-relay")]
-#[command(about = "CLASP Multi-Protocol Relay Server")]
-#[command(version)]
-pub struct Cli {
-    /// WebSocket listen port (default: 7330)
-    #[arg(short = 'p', long = "ws-port", alias = "port", default_value = "7330")]
-    pub ws_port: u16,
-
-    /// Listen host
-    #[arg(long, default_value = "0.0.0.0")]
-    pub host: String,
-
-    /// Server name (shown in WELCOME)
-    #[arg(short, long, default_value = "CLASP Relay")]
-    pub name: String,
-
-    /// Enable verbose logging
-    #[arg(short, long)]
-    pub verbose: bool,
-
-    /// Auth HTTP server port (enables authentication)
-    #[arg(long)]
-    pub auth_port: Option<u16>,
-
-    /// Auth database path
-    #[arg(long, default_value = "relay-auth.db")]
-    pub auth_db: String,
-
-    /// QUIC listen port (enables QUIC transport, requires --cert and --key)
-    #[arg(long)]
-    pub quic_port: Option<u16>,
-
-    /// MQTT listen port (enables MQTT server adapter)
-    #[arg(long)]
-    pub mqtt_port: Option<u16>,
-
-    /// MQTT namespace prefix (default: /mqtt)
-    #[arg(long, default_value = "/mqtt")]
-    pub mqtt_namespace: String,
-
-    /// OSC listen port (enables OSC server adapter)
-    #[arg(long)]
-    pub osc_port: Option<u16>,
-
-    /// OSC namespace prefix (default: /osc)
-    #[arg(long, default_value = "/osc")]
-    pub osc_namespace: String,
-
-    /// TLS certificate file (PEM format, for QUIC and MQTTS)
-    #[arg(long)]
-    pub cert: Option<PathBuf>,
-
-    /// TLS private key file (PEM format, for QUIC and MQTTS)
-    #[arg(long)]
-    pub key: Option<PathBuf>,
-
-    /// Maximum clients (0 = unlimited)
-    #[arg(long, default_value = "1000")]
-    pub max_sessions: usize,
-
-    /// Session timeout in seconds
-    #[arg(long, default_value = "300")]
-    pub session_timeout: u64,
-
-    /// Disable WebSocket (use other protocols only)
-    #[arg(long)]
-    pub no_websocket: bool,
-
-    /// Parameter TTL in seconds (0 = disabled, default: 3600 = 1 hour)
-    /// Parameters not updated within this time will be automatically removed.
-    #[arg(long, default_value = "3600")]
-    pub param_ttl: u64,
-
-    /// Signal TTL in seconds (0 = disabled, default: 3600 = 1 hour)
-    /// Signal definitions not accessed within this time will be automatically removed.
-    #[arg(long, default_value = "3600")]
-    pub signal_ttl: u64,
-
-    /// Disable all TTL expiration (parameters and signals persist indefinitely)
-    #[arg(long)]
-    pub no_ttl: bool,
-
-    /// Rendezvous server port for WAN discovery (default: same as ws-port, serves /api/v1/*)
-    /// Set to 0 to disable rendezvous server.
-    #[arg(long, default_value = "7340")]
-    pub rendezvous_port: u16,
-
-    /// Rendezvous TTL in seconds (how long device registrations last)
-    #[arg(long, default_value = "300")]
-    pub rendezvous_ttl: u64,
-
-    /// Path to state snapshot file (enables persistence across restarts)
-    #[arg(long)]
-    pub persist: Option<PathBuf>,
-
-    /// Snapshot interval in seconds (default: 30)
-    #[arg(long, default_value = "30")]
-    pub persist_interval: u64,
-
-    /// Allowed CORS origin(s) for the auth API (comma-separated).
-    /// If not set, CORS is permissive (development only).
-    #[arg(long)]
-    pub cors_origin: Option<String>,
-
-    // -- Journal --
-
-    /// SQLite journal path for state persistence and replay
-    #[arg(long)]
-    pub journal: Option<PathBuf>,
-
-    /// Use in-memory journal (ring buffer, no persistence)
-    #[arg(long)]
-    pub journal_memory: bool,
-
-    /// Journal backend: sqlite (default) or defra
-    #[arg(long = "journal-backend", default_value = "sqlite")]
-    pub journal_backend: String,
-
-    /// DefraDB GraphQL endpoint URL (required when --journal-backend=defra)
-    #[arg(long = "defra-url")]
-    pub defra_url: Option<String>,
-
-    // -- Capability Tokens --
-
-    /// Trust anchor public key file(s) for capability tokens (32-byte Ed25519, repeatable)
-    #[arg(long = "trust-anchor")]
-    pub trust_anchor: Vec<PathBuf>,
-
-    /// Maximum delegation chain depth for capability tokens (default: 5)
-    #[arg(long = "cap-max-depth", default_value = "5")]
-    pub cap_max_depth: usize,
-
-    // -- Entity Registry --
-
-    /// SQLite database path for the entity registry
-    #[arg(long = "registry-db")]
-    pub registry_db: Option<PathBuf>,
-
-    // -- Rules Engine --
-
-    /// JSON file containing rule definitions
-    #[arg(long)]
-    pub rules: Option<PathBuf>,
-
-    // -- LensVM Transforms --
-
-    /// JSON file defining WASM lens transform mappings.
-    /// Format: [{"address": "/sensors/*/temp", "wasm": "/path/to/lowpass.wasm", "params": {"alpha": 0.3}}]
-    #[arg(long)]
-    pub lenses: Option<PathBuf>,
-
-    // -- App Config --
-
-    /// JSON file defining scopes, write rules, and snapshot rules for the application.
-    /// If not specified, auto-detects from /etc/clasp/ or ./config/ (single JSON file).
-    #[arg(long = "app-config")]
-    pub app_config: Option<PathBuf>,
-
-    // -- Admin Bootstrap --
-
-    /// Default TTL for CPSK tokens in seconds (0 = no default expiry).
-    /// Tokens registered without an explicit expiry will expire after this duration.
-    #[arg(long = "token-ttl", default_value = "86400")]
-    pub token_ttl: u64,
-
-    /// Admin token file path. If the file exists, reads the token from it.
-    /// If not, generates a new admin token and writes it to the file.
-    /// The token is registered with admin:/** scope (no expiry).
-    #[arg(long = "admin-token")]
-    pub admin_token: Option<PathBuf>,
-
-    // -- Federation --
-
-    /// Hub WebSocket URL for federation leaf mode (e.g. ws://hub:7330)
-    #[arg(long = "federation-hub")]
-    pub federation_hub: Option<String>,
-
-    /// Local router identity for federation
-    #[arg(long = "federation-id")]
-    pub federation_id: Option<String>,
-
-    /// Namespace pattern(s) owned by this router (repeatable)
-    #[arg(long = "federation-namespace")]
-    pub federation_namespace: Vec<String>,
-
-    /// Auth token to present to the federation hub
-    #[arg(long = "federation-token")]
-    pub federation_token: Option<String>,
-
-    // -- Metrics --
-
-    /// Prometheus metrics HTTP port (enables /metrics endpoint).
-    /// Requires the `metrics` feature. Default: 9090.
-    #[arg(long = "metrics-port")]
-    pub metrics_port: Option<u16>,
-
-    // -- Health --
-
-    /// Health check HTTP port (enables /healthz and /readyz endpoints).
-    #[arg(long = "health-port")]
-    pub health_port: Option<u16>,
-
-    /// Graceful shutdown drain timeout in seconds (default: 30).
-    /// After receiving SIGTERM, the server waits this long before force-closing connections.
-    #[arg(long = "drain-timeout", default_value = "30")]
-    pub drain_timeout: u64,
-}
 
 // ---------------------------------------------------------------------------
 // RelayConfig (library API)
@@ -237,7 +44,8 @@ pub struct Cli {
 ///
 /// Construct with [`Default::default()`] for sane defaults, then override
 /// individual fields. The binary entrypoint converts from [`Cli`] via
-/// `RelayConfig::from(cli)`.
+/// `RelayConfig::try_from(cli)`, which fails if `--app-config` cannot be
+/// read or parsed.
 ///
 /// # Example
 ///
@@ -264,6 +72,10 @@ pub struct RelayConfig {
     pub quic_port: Option<u16>,
     pub cert: Option<PathBuf>,
     pub key: Option<PathBuf>,
+    /// Serve WebSocket over TLS with `cert` and `key`.
+    pub ws_tls: bool,
+    /// Serve MQTT over TLS with `cert` and `key`.
+    pub mqtt_tls: bool,
 
     // -- MQTT --
     pub mqtt_port: Option<u16>,
@@ -275,6 +87,9 @@ pub struct RelayConfig {
 
     // -- Sessions --
     pub max_sessions: usize,
+    pub max_queued_bytes: usize,
+    pub max_queued_messages: usize,
+    pub max_subscriptions: usize,
     pub session_timeout: u64,
 
     // -- TTL --
@@ -292,18 +107,71 @@ pub struct RelayConfig {
 
     // -- Auth --
     pub cors_origin: Option<String>,
+    pub auth: AuthArgs,
+    pub listen: ListenerArgs,
+    pub rate: RateArgs,
     pub token_ttl: u64,
+    /// Token recheck interval, seconds. 0 turns it off.
+    pub token_recheck: u64,
     pub admin_token: Option<PathBuf>,
 
     // -- Journal --
     pub journal: Option<PathBuf>,
     pub journal_memory: bool,
     pub journal_backend: String,
+    pub journal_retention: JournalRetentionArgs,
     pub defra_url: Option<String>,
+    /// Parameter state backend: `memory` or `defra`.
+    pub state_backend: String,
+    pub state_limits: StateLimitArgs,
+
+    // -- Cluster --
+    /// Operator-chosen pod name. `None` generates one. Either way the id in
+    /// use gets a per-start suffix; see [`boot_pod_id`].
+    pub pod_id: Option<String>,
+    /// NATS URL. `Some` enables the cross-pod signal bus.
+    pub nats_url: Option<String>,
+    pub nats_user: Option<String>,
+    pub nats_password: Option<String>,
+    pub nats_token: Option<String>,
+    pub nats_creds: Option<PathBuf>,
+    pub nats_tls_ca: Option<PathBuf>,
+    pub nats_require_tls: bool,
+    /// Seconds an event may wait while the NATS connection is down; `None`
+    /// keeps the bus's default (5).
+    pub nats_max_event_age: Option<u64>,
+    pub max_bus_subjects: usize,
+    pub no_bus_state_sync: bool,
+
+    // -- Presence --
+    /// Redis URL. `Some` enables cross-pod session presence.
+    pub redis_url: Option<String>,
+    /// Presence entry lifetime, seconds.
+    pub presence_ttl: u64,
+    /// Presence heartbeat interval, seconds.
+    pub presence_heartbeat: u64,
+
+    // -- Event replay --
+    /// Patterns whose Events are logged. Empty turns the event log off.
+    pub replay_patterns: Vec<String>,
+    /// Oldest logged event kept, seconds.
+    pub replay_max_age: u64,
+    /// Most bytes of logged events kept.
+    pub replay_max_bytes: u64,
+    /// JetStream stream name; `None` is the default.
+    pub replay_stream: Option<String>,
+    /// JetStream stream replicas; `None` is one.
+    pub replay_replicas: Option<usize>,
 
     // -- Capability Tokens --
     pub trust_anchor: Vec<PathBuf>,
     pub cap_max_depth: usize,
+
+    // -- Signed Tokens --
+    /// Key that signs tokens issued by --auth-port (None = CPSK tokens).
+    pub token_signing_key: Option<PathBuf>,
+    /// Further keys whose signed tokens are accepted.
+    pub token_verify_key: Vec<PathBuf>,
 
     // -- Entity Registry --
     pub registry_db: Option<PathBuf>,
@@ -351,28 +219,61 @@ impl Default for RelayConfig {
             quic_port: None,
             cert: None,
             key: None,
+            ws_tls: false,
+            mqtt_tls: false,
             mqtt_port: None,
             mqtt_namespace: "/mqtt".into(),
             osc_port: None,
             osc_namespace: "/osc".into(),
             max_sessions: 1000,
+            max_queued_bytes: 1024 * 1024,
+            max_queued_messages: 256,
+            max_subscriptions: 1000,
             session_timeout: 300,
             no_ttl: false,
             param_ttl: 3600,
             signal_ttl: 3600,
-            rendezvous_port: 7340,
+            rendezvous_port: 0,
             rendezvous_ttl: 300,
             persist: None,
             persist_interval: 30,
             cors_origin: None,
+            auth: AuthArgs::default(),
+            listen: ListenerArgs::default(),
+            rate: RateArgs::default(),
             token_ttl: 86400,
+            token_recheck: 15,
             admin_token: None,
             journal: None,
             journal_memory: false,
             journal_backend: "sqlite".into(),
+            journal_retention: JournalRetentionArgs::default(),
             defra_url: None,
+            state_backend: "memory".into(),
+            state_limits: StateLimitArgs::default(),
+            pod_id: None,
+            nats_url: None,
+            nats_user: None,
+            nats_password: None,
+            nats_token: None,
+            nats_creds: None,
+            max_bus_subjects: 0,
+            no_bus_state_sync: false,
+            nats_tls_ca: None,
+            nats_require_tls: false,
+            nats_max_event_age: None,
+            redis_url: None,
+            presence_ttl: 30,
+            presence_heartbeat: 15,
+            replay_patterns: Vec::new(),
+            replay_max_age: 600,
+            replay_max_bytes: 64 * 1024 * 1024,
+            replay_stream: None,
+            replay_replicas: None,
             trust_anchor: Vec::new(),
             cap_max_depth: 5,
+            token_signing_key: None,
+            token_verify_key: Vec::new(),
             registry_db: None,
             rules: None,
             lenses: None,
@@ -389,42 +290,18 @@ impl Default for RelayConfig {
     }
 }
 
-impl From<Cli> for RelayConfig {
-    fn from(cli: Cli) -> Self {
-        // Resolve app config path: explicit flag or auto-detect from well-known locations
-        let app_config_path = cli.app_config.clone().or_else(|| {
-            for dir in &["/etc/clasp", "./config"] {
-                let dir = std::path::Path::new(dir);
-                if dir.is_dir() {
-                    if let Ok(entries) = std::fs::read_dir(dir) {
-                        let jsons: Vec<_> = entries
-                            .filter_map(|e| e.ok())
-                            .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
-                            .collect();
-                        if jsons.len() == 1 {
-                            let path = jsons[0].path();
-                            tracing::info!("Auto-detected app config: {}", path.display());
-                            return Some(path);
-                        } else if jsons.len() > 1 {
-                            tracing::debug!(
-                                "Multiple JSON files in {}, skipping auto-detect (use --app-config)",
-                                dir.display()
-                            );
-                        }
-                    }
-                }
-            }
-            None
-        });
+impl TryFrom<Cli> for RelayConfig {
+    type Error = String;
 
-        let app_config = app_config_path.as_ref().map(|path| {
-            let json = std::fs::read_to_string(path)
-                .unwrap_or_else(|e| panic!("Failed to read app config {}: {}", path.display(), e));
-            serde_json::from_str::<crate::app_config::AppConfig>(&json)
-                .unwrap_or_else(|e| panic!("Failed to parse app config {}: {}", path.display(), e))
-        });
+    fn try_from(cli: Cli) -> Result<Self, String> {
+        let app_config_path = cli.app_config.clone();
 
-        Self {
+        let app_config = match app_config_path.as_ref() {
+            Some(path) => Some(read_app_config(path)?),
+            None => None,
+        };
+
+        Ok(Self {
             ws_port: cli.ws_port,
             host: cli.host,
             name: cli.name,
@@ -435,11 +312,16 @@ impl From<Cli> for RelayConfig {
             quic_port: cli.quic_port,
             cert: cli.cert,
             key: cli.key,
+            ws_tls: cli.ws_tls,
+            mqtt_tls: cli.mqtt_tls,
             mqtt_port: cli.mqtt_port,
             mqtt_namespace: cli.mqtt_namespace,
             osc_port: cli.osc_port,
             osc_namespace: cli.osc_namespace,
             max_sessions: cli.max_sessions,
+            max_queued_bytes: cli.max_queued_bytes,
+            max_queued_messages: cli.max_queued_messages,
+            max_subscriptions: cli.max_subscriptions,
             session_timeout: cli.session_timeout,
             no_ttl: cli.no_ttl,
             param_ttl: cli.param_ttl,
@@ -449,14 +331,42 @@ impl From<Cli> for RelayConfig {
             persist: cli.persist,
             persist_interval: cli.persist_interval,
             cors_origin: cli.cors_origin,
+            auth: cli.auth,
+            listen: cli.listen,
+            rate: cli.rate,
             token_ttl: cli.token_ttl,
+            token_recheck: cli.token_recheck,
             admin_token: cli.admin_token,
             journal: cli.journal,
             journal_memory: cli.journal_memory,
             journal_backend: cli.journal_backend,
+            journal_retention: cli.journal_retention,
             defra_url: cli.defra_url,
+            state_backend: cli.state_backend,
+            state_limits: cli.state_limits,
+            pod_id: cli.pod_id,
+            nats_url: cli.nats_url,
+            nats_user: cli.nats_user,
+            nats_password: cli.nats_password,
+            nats_token: cli.nats_token,
+            nats_creds: cli.nats_creds,
+            nats_tls_ca: cli.nats_tls_ca,
+            max_bus_subjects: cli.max_bus_subjects,
+            no_bus_state_sync: cli.no_bus_state_sync,
+            nats_require_tls: cli.nats_require_tls,
+            nats_max_event_age: cli.nats_max_event_age,
+            redis_url: cli.redis_url,
+            presence_ttl: cli.presence_ttl,
+            presence_heartbeat: cli.presence_heartbeat,
+            replay_patterns: cli.replay_pattern,
+            replay_max_age: cli.replay_max_age,
+            replay_max_bytes: cli.replay_max_bytes,
+            replay_stream: cli.replay_stream,
+            replay_replicas: cli.replay_replicas,
             trust_anchor: cli.trust_anchor,
             cap_max_depth: cli.cap_max_depth,
+            token_signing_key: cli.token_signing_key,
+            token_verify_key: cli.token_verify_key,
             registry_db: cli.registry_db,
             rules: cli.rules,
             lenses: cli.lenses,
@@ -471,243 +381,58 @@ impl From<Cli> for RelayConfig {
             // library consumers provide their own or leave as None.
             write_validator: None,
             snapshot_filter: None,
-        }
+        })
+    }
+}
+
+/// Parse a size: a number of bytes, or a number with a K, M or G suffix
+/// (powers of 1024, case and a trailing B ignored).
+pub fn parse_size(s: &str) -> Result<u64, String> {
+    let t = s.trim().to_ascii_uppercase();
+    let t = t.strip_suffix('B').unwrap_or(&t);
+    let (digits, unit) = match t.chars().last() {
+        Some('K') => (&t[..t.len() - 1], 1u64 << 10),
+        Some('M') => (&t[..t.len() - 1], 1 << 20),
+        Some('G') => (&t[..t.len() - 1], 1 << 30),
+        _ => (t, 1),
+    };
+    digits
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .ok_or_else(|| format!("'{}' is not a size (examples: 1048576, 512K, 64M, 1G)", s))
+}
+
+/// Read and parse the app config at `path`.
+fn read_app_config(path: &std::path::Path) -> Result<crate::app_config::AppConfig, String> {
+    let json = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read app config {}: {}", path.display(), e))?;
+    serde_json::from_str::<crate::app_config::AppConfig>(&json)
+        .map_err(|e| format!("Failed to parse app config {}: {}", path.display(), e))
+}
+
+/// Build the pod id for this process start.
+///
+/// `base` is the operator's stable name for the pod (`--pod-id`), if any. The
+/// result always ends in a fresh random component, so two starts never share
+/// an id even when `base` is the same Kubernetes pod or StatefulSet name.
+/// Peers key bus loop prevention, duplicate suppression and presence fencing
+/// on the pod id, so a restarted process must not look like its predecessor.
+///
+/// Call this once per process and give the same string to the router and to
+/// the signal bus.
+pub fn boot_pod_id(base: Option<&str>) -> String {
+    let random = uuid::Uuid::new_v4().simple().to_string();
+    match base.map(str::trim).filter(|b| !b.is_empty()) {
+        Some(base) => format!("{}-{}", base, &random[..8]),
+        None => format!("relay-{}", &random[..16]),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod tests;
 
-    #[test]
-    fn config_defaults_journal_backend_sqlite() {
-        let config = RelayConfig::default();
-        assert_eq!(config.journal_backend, "sqlite");
-    }
-
-    #[test]
-    fn config_defaults_defra_url_none() {
-        let config = RelayConfig::default();
-        assert!(config.defra_url.is_none());
-    }
-
-    #[test]
-    fn config_defaults_lenses_none() {
-        let config = RelayConfig::default();
-        assert!(config.lenses.is_none());
-    }
-
-    #[test]
-    fn config_defaults_app_config_none() {
-        let config = RelayConfig::default();
-        assert!(config.app_config.is_none());
-    }
-
-    #[test]
-    fn config_defaults_network() {
-        let config = RelayConfig::default();
-        assert_eq!(config.ws_port, 7330);
-        assert_eq!(config.host, "0.0.0.0");
-        assert_eq!(config.name, "CLASP Relay");
-        assert!(!config.no_websocket);
-        assert!(config.auth_port.is_none());
-        assert!(config.health_port.is_none());
-    }
-
-    #[test]
-    fn config_defaults_sessions() {
-        let config = RelayConfig::default();
-        assert_eq!(config.max_sessions, 1000);
-        assert_eq!(config.session_timeout, 300);
-    }
-
-    #[test]
-    fn config_defaults_ttl() {
-        let config = RelayConfig::default();
-        assert!(!config.no_ttl);
-        assert_eq!(config.param_ttl, 3600);
-        assert_eq!(config.signal_ttl, 3600);
-    }
-
-    #[test]
-    fn config_defaults_persistence() {
-        let config = RelayConfig::default();
-        assert!(config.persist.is_none());
-        assert_eq!(config.persist_interval, 30);
-        assert!(!config.journal_memory);
-        assert!(config.journal.is_none());
-    }
-
-    #[test]
-    fn config_defaults_federation() {
-        let config = RelayConfig::default();
-        assert!(config.federation_hub.is_none());
-        assert!(config.federation_id.is_none());
-        assert!(config.federation_namespace.is_empty());
-        assert!(config.federation_token.is_none());
-    }
-
-    #[test]
-    fn config_defaults_caps() {
-        let config = RelayConfig::default();
-        assert!(config.trust_anchor.is_empty());
-        assert_eq!(config.cap_max_depth, 5);
-    }
-
-    #[test]
-    fn config_defaults_rendezvous() {
-        let config = RelayConfig::default();
-        assert_eq!(config.rendezvous_port, 7340);
-        assert_eq!(config.rendezvous_ttl, 300);
-    }
-
-    #[test]
-    fn config_defaults_drain_timeout() {
-        let config = RelayConfig::default();
-        assert_eq!(config.drain_timeout, Duration::from_secs(30));
-    }
-
-    #[test]
-    fn config_defaults_mqtt_osc_namespaces() {
-        let config = RelayConfig::default();
-        assert_eq!(config.mqtt_namespace, "/mqtt");
-        assert_eq!(config.osc_namespace, "/osc");
-        assert!(config.mqtt_port.is_none());
-        assert!(config.osc_port.is_none());
-    }
-
-    #[test]
-    fn config_defaults_no_validators() {
-        let config = RelayConfig::default();
-        assert!(config.write_validator.is_none());
-        assert!(config.snapshot_filter.is_none());
-    }
-
-    #[test]
-    fn config_override_fields() {
-        let config = RelayConfig {
-            ws_port: 9000,
-            auth_port: Some(9001),
-            journal_backend: "defra".into(),
-            defra_url: Some("http://localhost:9181".into()),
-            no_ttl: true,
-            drain_timeout: Duration::from_secs(60),
-            ..Default::default()
-        };
-        assert_eq!(config.ws_port, 9000);
-        assert_eq!(config.auth_port, Some(9001));
-        assert_eq!(config.journal_backend, "defra");
-        assert_eq!(config.defra_url.as_deref(), Some("http://localhost:9181"));
-        assert!(config.no_ttl);
-        assert_eq!(config.drain_timeout, Duration::from_secs(60));
-        // Other fields retain defaults
-        assert_eq!(config.host, "0.0.0.0");
-        assert_eq!(config.max_sessions, 1000);
-    }
-
-    #[test]
-    fn cli_parses_defaults() {
-        let cli = Cli::parse_from(["clasp-relay"]);
-        assert_eq!(cli.ws_port, 7330);
-        assert_eq!(cli.host, "0.0.0.0");
-        assert_eq!(cli.journal_backend, "sqlite");
-        assert!(cli.defra_url.is_none());
-        assert!(cli.lenses.is_none());
-        assert!(!cli.verbose);
-        assert!(!cli.no_websocket);
-        assert!(!cli.no_ttl);
-    }
-
-    #[test]
-    fn cli_parses_custom_ports() {
-        let cli = Cli::parse_from([
-            "clasp-relay",
-            "--ws-port", "9000",
-            "--auth-port", "9001",
-            "--mqtt-port", "1883",
-            "--osc-port", "9000",
-        ]);
-        assert_eq!(cli.ws_port, 9000);
-        assert_eq!(cli.auth_port, Some(9001));
-        assert_eq!(cli.mqtt_port, Some(1883));
-        assert_eq!(cli.osc_port, Some(9000));
-    }
-
-    #[test]
-    fn cli_parses_journal_backend_defra() {
-        let cli = Cli::parse_from([
-            "clasp-relay",
-            "--journal-backend", "defra",
-            "--defra-url", "http://defra:9181",
-        ]);
-        assert_eq!(cli.journal_backend, "defra");
-        assert_eq!(cli.defra_url.as_deref(), Some("http://defra:9181"));
-    }
-
-    #[test]
-    fn cli_parses_lenses_path() {
-        let cli = Cli::parse_from([
-            "clasp-relay",
-            "--lenses", "/etc/clasp/lenses.json",
-        ]);
-        assert_eq!(cli.lenses, Some(PathBuf::from("/etc/clasp/lenses.json")));
-    }
-
-    #[test]
-    fn cli_parses_federation_flags() {
-        let cli = Cli::parse_from([
-            "clasp-relay",
-            "--federation-hub", "ws://hub:7330",
-            "--federation-id", "leaf-1",
-            "--federation-namespace", "/audio/**",
-            "--federation-namespace", "/video/**",
-            "--federation-token", "secret",
-        ]);
-        assert_eq!(cli.federation_hub.as_deref(), Some("ws://hub:7330"));
-        assert_eq!(cli.federation_id.as_deref(), Some("leaf-1"));
-        assert_eq!(cli.federation_namespace, vec!["/audio/**", "/video/**"]);
-        assert_eq!(cli.federation_token.as_deref(), Some("secret"));
-    }
-
-    #[test]
-    fn cli_parses_boolean_flags() {
-        let cli = Cli::parse_from([
-            "clasp-relay",
-            "--verbose",
-            "--no-websocket",
-            "--no-ttl",
-            "--journal-memory",
-        ]);
-        assert!(cli.verbose);
-        assert!(cli.no_websocket);
-        assert!(cli.no_ttl);
-        assert!(cli.journal_memory);
-    }
-
-    #[test]
-    fn cli_to_relay_config_preserves_fields() {
-        let cli = Cli::parse_from([
-            "clasp-relay",
-            "--ws-port", "8000",
-            "--name", "Test Relay",
-            "--no-ttl",
-            "--journal-backend", "defra",
-            "--defra-url", "http://localhost:9181",
-            "--drain-timeout", "60",
-        ]);
-        let config = RelayConfig::from(cli);
-        assert_eq!(config.ws_port, 8000);
-        assert_eq!(config.name, "Test Relay");
-        assert!(config.no_ttl);
-        assert_eq!(config.journal_backend, "defra");
-        assert_eq!(config.defra_url.as_deref(), Some("http://localhost:9181"));
-        assert_eq!(config.drain_timeout, Duration::from_secs(60));
-    }
-
-    #[test]
-    fn cli_port_alias_works() {
-        // --port is an alias for --ws-port
-        let cli = Cli::parse_from(["clasp-relay", "--port", "9999"]);
-        assert_eq!(cli.ws_port, 9999);
-    }
-}
+#[cfg(test)]
+#[path = "config/nats_args_tests.rs"]
+mod nats_args_tests;

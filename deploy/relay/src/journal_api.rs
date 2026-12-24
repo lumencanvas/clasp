@@ -35,6 +35,14 @@ pub struct JournalQueryParams {
     pub types: Option<String>,
 }
 
+/// Most entries one request returns. No `limit`, or a larger one, means this
+/// many; page on with `from` or `seq`.
+pub const MAX_ENTRIES: u32 = 1000;
+
+fn capped(limit: Option<u32>) -> Option<u32> {
+    Some(limit.map_or(MAX_ENTRIES, |limit| limit.min(MAX_ENTRIES)))
+}
+
 /// Query parameters for the `/api/journal/since` endpoint.
 #[derive(Deserialize)]
 pub struct SinceParams {
@@ -73,7 +81,7 @@ fn validate_admin(headers: &HeaderMap, validator: &CpskValidator) -> Result<(), 
 
     match validator.validate(token) {
         ValidationResult::Valid(info) => {
-            if info.has_scope(Action::Admin, "/**") {
+            if info.has_scope_for_pattern(Action::Admin, "/**") {
                 Ok(())
             } else {
                 Err(err(StatusCode::FORBIDDEN, "admin scope required"))
@@ -114,7 +122,7 @@ async fn query_journal(
 
     let entries = state
         .journal
-        .query(pattern, params.from, params.to, params.limit, &types)
+        .query(pattern, params.from, params.to, capped(params.limit), &types)
         .await
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, format!("journal query failed: {}", e)))?;
 
@@ -130,7 +138,7 @@ async fn since_journal(
 
     let entries = state
         .journal
-        .since(params.seq, params.limit)
+        .since(params.seq, capped(params.limit))
         .await
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, format!("journal since failed: {}", e)))?;
 
@@ -175,4 +183,41 @@ pub fn journal_router(state: Arc<JournalApiState>) -> Router {
         .route("/api/journal/latest", get(latest_seq))
         .route("/api/journal/snapshot", get(load_snapshot))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clasp_core::security::{parse_scopes, TokenInfo};
+
+    /// Headers carrying a new token with `scopes`, registered on `validator`.
+    fn headers_for(validator: &CpskValidator, scopes: &str) -> HeaderMap {
+        let token = CpskValidator::generate_token();
+        validator.register(
+            token.clone(),
+            TokenInfo::new(token.clone(), parse_scopes(scopes).unwrap()),
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        headers
+    }
+
+    /// Only an admin scope over every address opens the journal API. A scope
+    /// one level deep (`admin:/*`) does not, though `/*` matches the text
+    /// `/**` as if it were an address.
+    #[test]
+    fn only_an_admin_scope_over_every_address_passes() {
+        let validator = CpskValidator::new();
+        let refusal = |scopes: &str| {
+            validate_admin(&headers_for(&validator, scopes), &validator)
+                .err()
+                .map(|(status, _)| status)
+        };
+        assert_eq!(refusal("admin:/**"), None);
+        assert_eq!(refusal("admin:/*"), Some(StatusCode::FORBIDDEN));
+        assert_eq!(refusal("read:/**"), Some(StatusCode::FORBIDDEN));
+    }
 }

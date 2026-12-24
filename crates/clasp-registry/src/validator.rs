@@ -16,20 +16,37 @@ pub struct EntityValidator {
     store: Arc<dyn EntityStore>,
     /// Maximum token age in seconds (0 = no limit)
     max_token_age: u64,
+    /// When set, tokens must name this audience
+    audience: Option<String>,
 }
 
+/// Default maximum age of an entity token: 30 days.
+pub const DEFAULT_MAX_TOKEN_AGE: u64 = 30 * 24 * 3600;
+
+/// How far in the future a token's timestamp may be, for clock skew.
+const MAX_CLOCK_SKEW: u64 = 300;
+
 impl EntityValidator {
-    /// Create a new entity validator
+    /// Create a new entity validator. Tokens older than
+    /// [`DEFAULT_MAX_TOKEN_AGE`] are expired.
     pub fn new(store: Arc<dyn EntityStore>) -> Self {
         Self {
             store,
-            max_token_age: 0,
+            max_token_age: DEFAULT_MAX_TOKEN_AGE,
+            audience: None,
         }
     }
 
-    /// Set maximum token age (tokens older than this are rejected)
+    /// Set maximum token age (tokens older than this are rejected; 0 = no
+    /// limit)
     pub fn with_max_token_age(mut self, seconds: u64) -> Self {
         self.max_token_age = seconds;
+        self
+    }
+
+    /// Accept only tokens that name `audience` (None: any token)
+    pub fn with_audience(mut self, audience: Option<String>) -> Self {
+        self.audience = audience;
         self
     }
 }
@@ -47,15 +64,20 @@ impl TokenValidator for EntityValidator {
             Err(e) => return ValidationResult::Invalid(format!("malformed entity token: {}", e)),
         };
 
-        // Check token age if configured
-        if self.max_token_age > 0 {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-
-            if now.saturating_sub(payload.timestamp) > self.max_token_age {
-                return ValidationResult::Expired;
+        // A timestamp in the future would never grow old
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if payload.timestamp > now.saturating_add(MAX_CLOCK_SKEW) {
+            return ValidationResult::Invalid("entity token is dated in the future".into());
+        }
+        if self.max_token_age > 0 && now.saturating_sub(payload.timestamp) > self.max_token_age {
+            return ValidationResult::Expired;
+        }
+        if let Some(audience) = &self.audience {
+            if payload.aud.as_ref() != Some(audience) {
+                return ValidationResult::Invalid("entity token is for another audience".into());
             }
         }
 
@@ -78,7 +100,7 @@ impl TokenValidator for EntityValidator {
             Ok(None) => {
                 return ValidationResult::Invalid(format!("entity not found: {}", entity_id_str))
             }
-            Err(e) => return ValidationResult::Invalid(format!("store error: {}", e)),
+            Err(e) => return ValidationResult::Unavailable(format!("store error: {}", e)),
         };
 
         // Check entity status
@@ -206,7 +228,10 @@ mod tests {
             use base64::Engine;
             use ed25519_dalek::Signer;
 
-            let timestamp = 0u64;
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
             let entity_id = keypair.entity_id.as_str().to_string();
             let mut message = entity_id.as_bytes().to_vec();
             message.extend_from_slice(&timestamp.to_be_bytes());
@@ -217,6 +242,7 @@ mod tests {
                 entity_id,
                 timestamp,
                 signature: signature.to_bytes().to_vec(),
+                aud: None,
             };
 
             let encoded = rmp_serde::to_vec(&payload).unwrap();
@@ -342,6 +368,7 @@ mod tests {
                 entity_id,
                 timestamp: old_timestamp,
                 signature: signature.to_bytes().to_vec(),
+                aud: None,
             };
 
             let encoded = rmp_serde::to_vec(&payload).unwrap();

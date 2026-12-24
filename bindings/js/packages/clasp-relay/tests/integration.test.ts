@@ -1,10 +1,15 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, afterAll } from 'vitest'
 import { createRelay, RelayServer, resolveBinary } from '../src/index'
 import { request } from 'http'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import WebSocket from 'ws'
 
-const OPTS = { readyTimeout: 15_000 }
+// The relay keeps its auth database in its working directory, so each run
+// gets its own and leaves nothing in the package.
+const WORK_DIR = mkdtempSync(join(tmpdir(), 'clasp-relay-test-'))
+const OPTS = { readyTimeout: 15_000, cwd: WORK_DIR }
 
 /** Resolve the relay binary from the repo build output or PATH. */
 const RELAY_BIN = (() => {
@@ -29,6 +34,8 @@ afterEach(async () => {
   await Promise.all(servers.map(s => s.stopped ? Promise.resolve() : s.stop(3000)))
   servers.length = 0
 })
+
+afterAll(() => rmSync(WORK_DIR, { recursive: true, force: true }))
 
 // --- Helpers ---
 
@@ -94,6 +101,12 @@ let uid = 0
 function uniqueName(prefix: string): string {
   return `${prefix}_${Date.now()}_${uid++}`
 }
+
+/**
+ * Guest and registration tokens take their scopes from an app config's
+ * scope templates; the relay refuses an auth port without one.
+ */
+const AUTH_APP = { scopes: ['read:/**', 'write:/user/{userId}/**'] }
 
 function startRelay(config: Parameters<typeof createRelay>[0]) {
   return createRelay(config, { binary: RELAY_BIN!, ...OPTS })
@@ -269,7 +282,7 @@ describeIntegration('relay: health check endpoint', () => {
 describeIntegration('relay: auth API', () => {
   it('registers a user and returns a token', async () => {
     const [wsPort, authPort] = allocPorts(2)
-    const server = await startRelay({ port: wsPort, authPort, drainTimeout: 1 })
+    const server = await startRelay({ port: wsPort, authPort, appConfig: AUTH_APP, drainTimeout: 1 })
     servers.push(server)
 
     const username = uniqueName('reg')
@@ -290,7 +303,7 @@ describeIntegration('relay: auth API', () => {
 
   it('logs in after registration', async () => {
     const [wsPort, authPort] = allocPorts(2)
-    const server = await startRelay({ port: wsPort, authPort, drainTimeout: 1 })
+    const server = await startRelay({ port: wsPort, authPort, appConfig: AUTH_APP, drainTimeout: 1 })
     servers.push(server)
 
     const username = uniqueName('login')
@@ -312,7 +325,7 @@ describeIntegration('relay: auth API', () => {
 
   it('issues guest tokens', async () => {
     const [wsPort, authPort] = allocPorts(2)
-    const server = await startRelay({ port: wsPort, authPort, drainTimeout: 1 })
+    const server = await startRelay({ port: wsPort, authPort, appConfig: AUTH_APP, drainTimeout: 1 })
     servers.push(server)
 
     const res = await httpPost(`http://localhost:${authPort}/auth/guest`, {
@@ -329,7 +342,7 @@ describeIntegration('relay: auth API', () => {
 
   it('rejects login with wrong password', async () => {
     const [wsPort, authPort] = allocPorts(2)
-    const server = await startRelay({ port: wsPort, authPort, drainTimeout: 1 })
+    const server = await startRelay({ port: wsPort, authPort, appConfig: AUTH_APP, drainTimeout: 1 })
     servers.push(server)
 
     const username = uniqueName('wrongpw')

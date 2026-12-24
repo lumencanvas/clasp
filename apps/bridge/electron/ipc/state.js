@@ -12,10 +12,12 @@ const MAX_LOG_LINES = 500;
 
 let bridgeService = null;
 let bridgeReady = false;
+// Protocols the running bridge service was built with, from its ready
+// message. null until it is ready, or for a service too old to say.
+let bridgeProtocols = null;
 
 const state = {
   devices: [],
-  bridges: [],
 };
 
 function getMainWindow() {
@@ -42,6 +44,14 @@ function setBridgeReady(ready) {
   bridgeReady = ready;
 }
 
+function getBridgeProtocols() {
+  return bridgeProtocols;
+}
+
+function setBridgeProtocols(protocols) {
+  bridgeProtocols = Array.isArray(protocols) ? protocols : null;
+}
+
 module.exports = {
   runningServers,
   claspMonitors,
@@ -55,4 +65,6 @@ module.exports = {
   setBridgeService,
   isBridgeReady,
   setBridgeReady,
+  getBridgeProtocols,
+  setBridgeProtocols,
 };

@@ -1,18 +1,15 @@
-// E2E Encrypted Client Example
-//
-// Demonstrates using clasp-crypto for end-to-end encryption.
-// The router never holds keys or decrypts data.
-//
-// Usage:
-//   cargo run --example encrypted-client
-//
-// Requires: clasp-crypto with "client" and "fs-store" features
+//! E2E Encrypted Client Example
+//!
+//! Demonstrates an end-to-end encryption session from clasp-crypto: keys,
+//! rotation, and encrypting a value. The router never holds keys or
+//! decrypts data. This example runs on its own; `clasp_crypto::client`
+//! (feature `client`) wraps a session around a connected client.
+//!
+//! Usage:
+//!   cargo run -p clasp-examples --example encrypted-client
 
 use std::sync::Arc;
 use std::time::Duration;
-
-// This example shows the API but won't compile as a standalone file
-// without the proper Cargo.toml setup. See the README for full instructions.
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -52,11 +49,11 @@ async fn main() -> anyhow::Result<()> {
     println!("  - Announcement max age: 5 minutes");
 
     // Encrypt a value
-    let envelope = session.encrypt(r#"{"fader": 0.75}"#)?;
+    let envelope = session.encrypt("/myapp/signals/fader", r#"{"fader": 0.75}"#)?;
     println!("\nEncrypted envelope: {:?}", envelope);
 
     // Decrypt it back
-    let decrypted = session.decrypt(&envelope).await?;
+    let decrypted = session.decrypt("/myapp/signals/fader", &envelope).await?;
     println!("Decrypted: {}", decrypted);
 
     // Clean up

@@ -37,7 +37,7 @@ onMounted(async () => {
         :value="modelValue.inputPort ?? ''"
         @change="update('inputPort', ($event.target as HTMLSelectElement).value)"
       >
-        <option value="">-- Select Input --</option>
+        <option value="">First input found</option>
         <option v-for="port in midiInputs" :key="port.id" :value="port.id">
           {{ port.name }}
         </option>
@@ -50,7 +50,7 @@ onMounted(async () => {
         :value="modelValue.outputPort ?? ''"
         @change="update('outputPort', ($event.target as HTMLSelectElement).value)"
       >
-        <option value="">-- Select Output --</option>
+        <option value="">None (receive only)</option>
         <option v-for="port in midiOutputs" :key="port.id" :value="port.id">
           {{ port.name }}
         </option>
@@ -66,16 +66,6 @@ onMounted(async () => {
           placeholder="midi"
           :value="modelValue.namespace ?? ''"
           @input="update('namespace', ($event.target as HTMLInputElement).value)"
-        />
-      </div>
-      <div class="form-group">
-        <label class="form-label">Device Name</label>
-        <input
-          class="input"
-          type="text"
-          placeholder="Auto-detect"
-          :value="modelValue.deviceName ?? ''"
-          @input="update('deviceName', ($event.target as HTMLInputElement).value)"
         />
       </div>
     </CollapsibleSection>

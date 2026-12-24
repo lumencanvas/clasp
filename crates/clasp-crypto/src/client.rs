@@ -12,6 +12,14 @@ mod inner {
     use crate::storage::KeyStore;
     use crate::types::E2EEnvelope;
 
+    /// An E2E message as the value it is sent as: a map, as the JS client
+    /// sends and expects. It was a JSON string, which JS did not decrypt.
+    pub(crate) fn to_wire<T: serde::Serialize>(message: &T) -> Result<clasp_core::Value> {
+        serde_json::to_value(message)
+            .and_then(serde_json::from_value)
+            .map_err(|e| CryptoError::Serialization(e.to_string()))
+    }
+
     /// Configuration for CryptoClient.
     pub struct CryptoClientConfig {
         pub identity_id: String,
@@ -72,11 +80,9 @@ mod inner {
                 .sessions
                 .get(session_path)
                 .ok_or(CryptoError::NoGroupKey)?;
-            let envelope = session.encrypt(value)?;
-            let json = serde_json::to_value(&envelope)
-                .map_err(|e| CryptoError::Serialization(e.to_string()))?;
+            let envelope = session.encrypt(address, value)?;
             self.inner
-                .set(address, clasp_core::Value::from(json.to_string()))
+                .set(address, to_wire(&envelope)?)
                 .await
                 .map_err(|e| CryptoError::Other(e.to_string()))
         }
@@ -94,11 +100,9 @@ mod inner {
                 .sessions
                 .get(session_path)
                 .ok_or(CryptoError::NoGroupKey)?;
-            let envelope = session.encrypt(value)?;
-            let json = serde_json::to_value(&envelope)
-                .map_err(|e| CryptoError::Serialization(e.to_string()))?;
+            let envelope = session.encrypt(address, value)?;
             self.inner
-                .emit(address, clasp_core::Value::from(json.to_string()))
+                .emit(address, to_wire(&envelope)?)
                 .await
                 .map_err(|e| CryptoError::Other(e.to_string()))
         }
@@ -123,22 +127,18 @@ mod inner {
             };
             if let Some((messages, announcement)) = session.maybe_rotate().await? {
                 // Publish the new announcement
-                let ann_json = serde_json::to_value(&announcement)
-                    .map_err(|e| CryptoError::Serialization(e.to_string()))?;
                 let pubkey_path =
                     format!("{}/_e2e/pubkey/{}", session_path, self.config.identity_id);
                 self.inner
-                    .set(&pubkey_path, clasp_core::Value::from(ann_json.to_string()))
+                    .set(&pubkey_path, to_wire(&announcement)?)
                     .await
                     .map_err(|e| CryptoError::Other(e.to_string()))?;
 
                 // Distribute key exchange messages to peers
                 for (peer_id, keyex) in messages {
-                    let keyex_json = serde_json::to_value(&keyex)
-                        .map_err(|e| CryptoError::Serialization(e.to_string()))?;
                     let keyex_path = format!("{}/_e2e/keyex/{}", session_path, peer_id);
                     self.inner
-                        .emit(&keyex_path, clasp_core::Value::from(keyex_json.to_string()))
+                        .emit(&keyex_path, to_wire(&keyex)?)
                         .await
                         .map_err(|e| CryptoError::Other(e.to_string()))?;
                 }
@@ -153,13 +153,14 @@ mod inner {
                 && value.get("iv").and_then(|v| v.as_str()).is_some()
         }
 
-        /// Try to parse and decrypt an envelope.
+        /// Try to parse and decrypt an envelope received at `address`.
         pub async fn try_decrypt(
             session: &mut E2ESession,
+            address: &str,
             value: &serde_json::Value,
         ) -> Option<String> {
             let envelope: E2EEnvelope = serde_json::from_value(value.clone()).ok()?;
-            session.decrypt(&envelope).await.ok()
+            session.decrypt(address, &envelope).await.ok()
         }
 
         /// Find the session whose base_path is a prefix of the given address.
@@ -207,3 +208,7 @@ mod inner {
 
 #[cfg(feature = "client")]
 pub use inner::*;
+
+#[cfg(all(test, feature = "client"))]
+#[path = "client_tests.rs"]
+mod tests;

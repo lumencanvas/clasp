@@ -94,9 +94,10 @@ pub mod client;
 pub mod error;
 #[cfg(feature = "p2p")]
 pub mod p2p;
+mod same_value;
 
 pub use builder::ClaspBuilder;
-pub use client::Clasp;
+pub use client::{Clasp, ServerInfo, SubscribeLimits};
 pub use error::{ClientError, Result};
 #[cfg(feature = "p2p")]
 pub use p2p::{P2PEvent, P2PManager, SendResult};
@@ -108,7 +109,7 @@ pub use clasp_core::RoutingMode;
 /// Prelude for convenient imports
 pub mod prelude {
     pub use crate::builder::ClaspBuilder;
-    pub use crate::client::Clasp;
+    pub use crate::client::{Clasp, ServerInfo, SubscribeLimits};
     pub use crate::error::{ClientError, Result};
     #[cfg(feature = "p2p")]
     pub use crate::p2p::{P2PEvent, P2PManager, SendResult};
@@ -121,3 +122,9 @@ pub mod prelude {
 
 // Re-export types for convenience
 pub use clasp_core::{EasingType, GesturePhase, TimelineData, TimelineKeyframe};
+
+/// Compiles the samples in the README, except the `ignore`d ones that need
+/// features.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

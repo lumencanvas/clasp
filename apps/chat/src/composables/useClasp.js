@@ -19,6 +19,13 @@ async function connect(displayName) {
   connecting.value = true
   error.value = null
 
+  // A client left from an earlier connection may still be retrying, with a
+  // token the relay no longer knows; it must not outlive this one.
+  if (client.value) {
+    client.value.close()
+    client.value = null
+  }
+
   try {
     localStorage.setItem('clasp-chat-url', url.value)
 
@@ -38,17 +45,22 @@ async function connect(displayName) {
     connected.value = true
     sessionId.value = c.session
 
+    // Only the current client speaks for the connection. onReconnect is
+    // an attempt; onConnect is a WELCOME, first or after a reconnect.
+    const current = () => client.value === c
+
     c.onDisconnect(() => {
-      connected.value = false
+      if (current()) connected.value = false
     })
 
-    c.onReconnect(() => {
+    c.onConnect(() => {
+      if (!current()) return
       connected.value = true
       error.value = null
     })
 
     c.onError((err) => {
-      error.value = err.message
+      if (current()) error.value = err.message
     })
   } catch (e) {
     error.value = e.message

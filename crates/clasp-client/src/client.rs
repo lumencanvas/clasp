@@ -1,20 +1,27 @@
 //! Main Clasp client implementation
 
 use bytes::Bytes;
+use clasp_core::error::ErrorCode;
 use clasp_core::{
-    codec, time::ClockSync, BundleMessage, ErrorMessage, GesturePhase, GetMessage, HelloMessage,
-    Message, PublishMessage, SetMessage, SignalDefinition, SignalType, SubscribeMessage,
-    SubscribeOptions, TimelineData, UnsubscribeMessage, Value, PROTOCOL_VERSION,
+    codec, time::ClockSync, BundleMessage, ErrorMessage, GesturePhase, HelloMessage, Message,
+    PublishMessage, SetMessage, SignalDefinition, SignalType, SubscribeMessage, TimelineData,
+    UnsubscribeMessage, Value, PROTOCOL_VERSION,
 };
 use clasp_transport::{
     Transport, TransportEvent, TransportReceiver, TransportSender, WebSocketTransport,
 };
 use dashmap::DashMap;
 use parking_lot::RwLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{mpsc, Notify};
+
+/// The HELLO feature that asks the router for ERROR 201 on a GET miss.
+const NOT_FOUND_FEATURE: &str = "notfound";
+/// The HELLO feature that asks the router for no ACK to a SET or BUNDLE
+/// that succeeds; this client never reads them.
+const NO_ACK_FEATURE: &str = "noack";
 use tracing::{debug, error, info, warn};
 
 use crate::builder::ClaspBuilder;
@@ -24,8 +31,106 @@ use crate::p2p;
 #[cfg(feature = "p2p")]
 use clasp_core::{P2PConfig, P2P_SIGNAL_PREFIX};
 
+mod fresh;
+mod gets;
+use gets::PendingGets;
+#[cfg(feature = "p2p")]
+mod p2p_methods;
+mod reconnect;
+mod send_task;
+mod spelling;
+use send_task::answer_ping;
+mod subscribe;
+mod welcome;
+pub use subscribe::SubscribeLimits;
+pub use welcome::ServerInfo;
+
 /// Subscription callback type
 pub type SubscriptionCallback = Box<dyn Fn(Value, &str) + Send + Sync>;
+
+/// The cursor value for a resumable subscription whose log position is not
+/// known yet. Sent as the resume option, it asks the router to start from
+/// the present.
+const CURSOR_UNKNOWN: u64 = u64::MAX;
+
+/// A registered subscription.
+struct ClientSubscription {
+    pattern: String,
+    callback: SubscriptionCallback,
+    /// For a resumable subscription, the highest log sequence it has been
+    /// given, or `CURSOR_UNKNOWN`. `None` for a plain subscription.
+    cursor: Option<AtomicU64>,
+    /// `Subscriptions::arrivals` when the subscription was made: it has been
+    /// given every param that arrived after. `u64::MAX` until it is set.
+    since: AtomicU64,
+    /// What it asked the router to thin, sent again on resubscribe.
+    limits: subscribe::SubscribeLimits,
+}
+
+impl ClientSubscription {
+    fn resume_option(&self) -> Option<u64> {
+        self.cursor.as_ref().map(|c| c.load(Ordering::SeqCst))
+    }
+
+    /// Advance the cursor to `seq` if it is new. Returns whether it was.
+    fn advance(cursor: &AtomicU64, seq: u64) -> bool {
+        // A compare-exchange loop: `fetch_update` is deprecated on newer
+        // Rust and its replacement is newer than the MSRV.
+        let mut current = cursor.load(Ordering::SeqCst);
+        loop {
+            if !(current == CURSOR_UNKNOWN || seq > current) {
+                return false;
+            }
+            match cursor.compare_exchange_weak(current, seq, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return true,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+/// The client's subscriptions.
+#[derive(Default)]
+struct Subscriptions {
+    map: DashMap<u32, ClientSubscription>,
+    /// The highest LOGGED sequence given to plain subscriptions. A plain
+    /// subscription has no cursor of its own; this keeps a catch-up replay
+    /// for a resumable subscription from handing it events again.
+    logged_high: AtomicU64,
+    /// How many param values have been cached, counting each new one.
+    arrivals: AtomicU64,
+    /// For each cached param, its revision and its place in `arrivals`.
+    param_arrivals: DashMap<String, (Option<u64>, u64)>,
+}
+
+impl Subscriptions {
+    /// Add a subscription. It is put in the map before its `since` is read,
+    /// so a value that arrives meanwhile reaches it at worst twice, never
+    /// not at all.
+    fn insert(&self, id: u32, subscription: ClientSubscription) {
+        self.map.insert(id, subscription);
+        if let Some(sub) = self.map.get(&id) {
+            sub.since
+                .store(self.arrivals.load(Ordering::SeqCst), Ordering::SeqCst);
+        }
+    }
+
+    /// Treat every cached value as new again, so the first snapshot that
+    /// holds it gives it to every matching subscription once more. Called
+    /// for each WELCOME: values held before a reconnect go to the callbacks
+    /// again, as in 4.5, since an app may have cleared what it showed when
+    /// the connection dropped.
+    fn forget_arrivals(&self) {
+        self.param_arrivals.clear();
+    }
+
+    /// Record that the value of `address` cached now is new.
+    fn arrived(&self, address: &str, revision: Option<u64>) {
+        let order = self.arrivals.fetch_add(1, Ordering::SeqCst) + 1;
+        self.param_arrivals
+            .insert(address.to_string(), (revision, order));
+    }
+}
 
 /// A Clasp client
 pub struct Clasp {
@@ -39,26 +144,37 @@ pub struct Clasp {
     /// Session ID (set after connect)
     session_id: RwLock<Option<String>>,
 
+    /// The router's WELCOME, from the last connection
+    server: RwLock<Option<ServerInfo>>,
+
     /// Connection state
     connected: Arc<RwLock<bool>>,
 
     /// Sender for outgoing messages
     sender: RwLock<Option<mpsc::Sender<Bytes>>>,
 
+    /// The connection's transport, so `close` can close it once the send
+    /// task has written what is queued (see `send_task`).
+    transport: RwLock<Option<Arc<dyn TransportSender>>>,
+
+    /// The task writing `sender`'s queue to `transport`.
+    send_task: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>>,
+
     /// Local param cache
     params: Arc<DashMap<String, Value>>,
 
     /// Subscriptions
-    subscriptions: Arc<DashMap<u32, (String, SubscriptionCallback)>>,
+    subscriptions: Arc<Subscriptions>,
 
-    /// Subscription ID counter
-    next_sub_id: AtomicU32,
+    /// Ids for subscriptions and GETs, from one counter so that an ERROR's
+    /// correlation id names one request.
+    next_id: AtomicU32,
 
     /// Clock synchronization
     clock: RwLock<ClockSync>,
 
-    /// Pending get requests
-    pending_gets: Arc<DashMap<String, oneshot::Sender<Value>>>,
+    /// GETs waiting for their reply
+    pending_gets: Arc<PendingGets>,
 
     /// Announced signals (from server)
     signals: Arc<DashMap<String, SignalDefinition>>,
@@ -105,13 +221,16 @@ impl Clasp {
             reconnect,
             reconnect_interval_ms,
             session_id: RwLock::new(None),
+            server: RwLock::new(None),
             connected: Arc::new(RwLock::new(false)),
             sender: RwLock::new(None),
+            transport: RwLock::new(None),
+            send_task: parking_lot::Mutex::new(None),
             params: Arc::new(DashMap::new()),
-            subscriptions: Arc::new(DashMap::new()),
-            next_sub_id: AtomicU32::new(1),
+            subscriptions: Arc::new(Subscriptions::default()),
+            next_id: AtomicU32::new(1),
             clock: RwLock::new(ClockSync::new()),
-            pending_gets: Arc::new(DashMap::new()),
+            pending_gets: Arc::new(PendingGets::default()),
             signals: Arc::new(DashMap::new()),
             last_error: Arc::new(RwLock::new(None)),
             reconnect_attempts: Arc::new(AtomicU32::new(0)),
@@ -153,28 +272,19 @@ impl Clasp {
         let (sender, mut receiver) = <WebSocketTransport as Transport>::connect(&self.url).await?;
 
         // Create send channel
-        let (tx, mut rx) = mpsc::channel::<Bytes>(100);
+        let (tx, rx) = mpsc::channel::<Bytes>(100);
         *self.sender.write() = Some(tx);
-
-        let connected = self.connected.clone();
 
         // Spawn sender task
         let sender = Arc::new(sender);
-        let sender_clone = sender.clone();
-        tokio::spawn(async move {
-            while let Some(data) = rx.recv().await {
-                if let Err(e) = sender_clone.send(data).await {
-                    error!("Send error: {}", e);
-                    break;
-                }
-            }
-        });
+        *self.transport.write() = Some(sender.clone());
+        *self.send_task.lock() = Some(send_task::spawn(sender, rx));
 
         // Send HELLO
         let hello = Message::Hello(HelloMessage {
             version: PROTOCOL_VERSION,
             name: self.name.clone(),
-            features: self.features.clone(),
+            features: self.hello_features(),
             capabilities: None,
             token: self.token.clone(),
         });
@@ -185,18 +295,9 @@ impl Clasp {
         loop {
             match receiver.recv().await {
                 Some(TransportEvent::Data(data)) => {
-                    match codec::decode(&data) {
+                    match codec::decode_without_limits(&data) {
                         Ok((Message::Welcome(welcome), _)) => {
-                            *self.session_id.write() = Some(welcome.session.clone());
-                            *connected.write() = true;
-
-                            // Sync clock
-                            self.clock.write().process_sync(
-                                clasp_core::time::now(),
-                                welcome.time,
-                                welcome.time,
-                                clasp_core::time::now(),
-                            );
+                            self.welcomed(&welcome);
 
                             // Initialize P2P manager if configured
                             #[cfg(feature = "p2p")]
@@ -210,15 +311,16 @@ impl Clasp {
                                     p2p_manager.set_session_id(session_id.clone());
 
                                     // Spawn task to forward P2P signals through client
-                                    let sender = self.sender.read().clone();
-                                    let p2p_manager_for_task = Arc::clone(&p2p_manager);
+                                    // Weak, so it does not keep the queue open past `close`.
+                                    let sender = self.sender.read().as_ref().map(|s| s.downgrade());
                                     if let Some(sender_tx) = sender {
                                         tokio::spawn(async move {
                                             while let Some(msg) = signal_rx.recv().await {
-                                                if let Some(encoded) = codec::encode(&msg).ok() {
-                                                    if let Err(e) =
-                                                        sender_tx.send(encoded.into()).await
-                                                    {
+                                                let Some(sender_tx) = sender_tx.upgrade() else {
+                                                    break;
+                                                };
+                                                if let Ok(encoded) = codec::encode(&msg) {
+                                                    if let Err(e) = sender_tx.send(encoded).await {
                                                         tracing::warn!(
                                                             "Failed to send P2P signal: {}",
                                                             e
@@ -245,6 +347,9 @@ impl Clasp {
                             break;
                         }
                         Ok((msg, _)) => {
+                            if let Some(refused) = self.refusal(&msg) {
+                                return Err(refused);
+                            }
                             debug!("Received during handshake: {:?}", msg);
                         }
                         Err(e) => {
@@ -283,19 +388,15 @@ impl Clasp {
         let reconnect_notify = Arc::clone(&self.reconnect_notify);
         let intentionally_closed = Arc::clone(&self.intentionally_closed);
         let reconnect_enabled = self.reconnect;
-        #[cfg(feature = "p2p")]
-        let p2p_manager = self.p2p_manager.clone();
+        // Weak, so it does not keep the queue open past `close`.
+        let outbound = self.sender.read().as_ref().map(|s| s.downgrade());
 
         tokio::spawn(async move {
             while let Some(event) = receiver.recv().await {
                 match event {
                     TransportEvent::Data(data) => {
-                        if let Ok((msg, _)) = codec::decode(&data) {
-                            #[cfg(feature = "p2p")]
-                            {
-                                // Forward P2P signals to P2P manager (handled in subscription callback)
-                                // P2P announce is also handled in subscription
-                            }
+                        if let Ok((msg, _)) = codec::decode_without_limits(&data) {
+                            answer_ping(&msg, outbound.as_ref().and_then(|w| w.upgrade()).as_ref());
                             handle_message(
                                 &msg,
                                 &params,
@@ -323,222 +424,6 @@ impl Clasp {
                 }
             }
         });
-
-        Ok(())
-    }
-
-    /// Start the reconnect loop (call after initial connect)
-    pub fn start_reconnect_loop(self: &Arc<Self>) {
-        if !self.reconnect {
-            return;
-        }
-
-        let client = Arc::clone(self);
-        tokio::spawn(async move {
-            loop {
-                // Wait for disconnect notification
-                client.reconnect_notify.notified().await;
-
-                if client.intentionally_closed.load(Ordering::SeqCst) {
-                    break;
-                }
-
-                // Attempt reconnection with exponential backoff
-                loop {
-                    let attempts = client.reconnect_attempts.fetch_add(1, Ordering::SeqCst);
-
-                    if client.max_reconnect_attempts > 0
-                        && attempts >= client.max_reconnect_attempts
-                    {
-                        error!(
-                            "Max reconnect attempts ({}) reached",
-                            client.max_reconnect_attempts
-                        );
-                        break;
-                    }
-
-                    // Exponential backoff: base * 1.5^attempts, max 30 seconds
-                    let base_ms = client.reconnect_interval_ms;
-                    let delay_ms =
-                        (base_ms as f64 * 1.5_f64.powi(attempts as i32)).min(30000.0) as u64;
-
-                    info!("Reconnect attempt {} in {}ms", attempts + 1, delay_ms);
-                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-
-                    if client.intentionally_closed.load(Ordering::SeqCst) {
-                        break;
-                    }
-
-                    // Clone the Arc and get a mutable reference for reconnection
-                    // We need to use unsafe or restructure - let's use a different approach
-                    match client.try_reconnect().await {
-                        Ok(()) => {
-                            info!("Reconnected successfully");
-                            client.reconnect_attempts.store(0, Ordering::SeqCst);
-
-                            // Resubscribe to all patterns
-                            if let Err(e) = client.resubscribe_all().await {
-                                warn!("Failed to resubscribe: {}", e);
-                            }
-                            break;
-                        }
-                        Err(e) => {
-                            warn!("Reconnect failed: {}", e);
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    /// Internal reconnect attempt
-    async fn try_reconnect(&self) -> Result<()> {
-        info!("Attempting to reconnect to {}", self.url);
-
-        // Connect WebSocket
-        let (sender, mut receiver) = <WebSocketTransport as Transport>::connect(&self.url).await?;
-
-        // Create send channel
-        let (tx, mut rx) = mpsc::channel::<Bytes>(100);
-        *self.sender.write() = Some(tx);
-
-        // Spawn sender task
-        let sender = Arc::new(sender);
-        let sender_clone = sender.clone();
-        tokio::spawn(async move {
-            while let Some(data) = rx.recv().await {
-                if let Err(e) = sender_clone.send(data).await {
-                    error!("Send error: {}", e);
-                    break;
-                }
-            }
-        });
-
-        // Send HELLO
-        let hello = Message::Hello(HelloMessage {
-            version: PROTOCOL_VERSION,
-            name: self.name.clone(),
-            features: self.features.clone(),
-            capabilities: None,
-            token: self.token.clone(),
-        });
-
-        self.send_message(&hello).await?;
-
-        // Wait for WELCOME with timeout
-        let welcome_timeout = Duration::from_secs(10);
-        let deadline = tokio::time::Instant::now() + welcome_timeout;
-
-        loop {
-            match tokio::time::timeout_at(deadline, receiver.recv()).await {
-                Ok(Some(TransportEvent::Data(data))) => match codec::decode(&data) {
-                    Ok((Message::Welcome(welcome), _)) => {
-                        *self.session_id.write() = Some(welcome.session.clone());
-                        *self.connected.write() = true;
-
-                        self.clock.write().process_sync(
-                            clasp_core::time::now(),
-                            welcome.time,
-                            welcome.time,
-                            clasp_core::time::now(),
-                        );
-
-                        info!("Reconnected, session: {}", welcome.session);
-                        break;
-                    }
-                    Ok((msg, _)) => {
-                        debug!("Received during reconnect handshake: {:?}", msg);
-                    }
-                    Err(e) => {
-                        warn!("Decode error during reconnect: {}", e);
-                    }
-                },
-                Ok(Some(TransportEvent::Error(e))) => {
-                    return Err(ClientError::ConnectionFailed(e));
-                }
-                Ok(Some(TransportEvent::Disconnected { reason })) => {
-                    return Err(ClientError::ConnectionFailed(
-                        reason.unwrap_or_else(|| "Disconnected".to_string()),
-                    ));
-                }
-                Ok(None) => {
-                    return Err(ClientError::ConnectionFailed(
-                        "Connection closed".to_string(),
-                    ));
-                }
-                Err(_) => {
-                    return Err(ClientError::Timeout);
-                }
-                _ => {}
-            }
-        }
-
-        // Spawn new receiver task
-        let params = Arc::clone(&self.params);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let pending_gets = Arc::clone(&self.pending_gets);
-        let signals = Arc::clone(&self.signals);
-        let last_error = Arc::clone(&self.last_error);
-        let connected_clone = Arc::clone(&self.connected);
-        let reconnect_notify = Arc::clone(&self.reconnect_notify);
-        let intentionally_closed = Arc::clone(&self.intentionally_closed);
-        let reconnect_enabled = self.reconnect;
-
-        tokio::spawn(async move {
-            while let Some(event) = receiver.recv().await {
-                match event {
-                    TransportEvent::Data(data) => {
-                        if let Ok((msg, _)) = codec::decode(&data) {
-                            handle_message(
-                                &msg,
-                                &params,
-                                &subscriptions,
-                                &pending_gets,
-                                &signals,
-                                &last_error,
-                            );
-                        }
-                    }
-                    TransportEvent::Disconnected { reason } => {
-                        info!("Disconnected: {:?}", reason);
-                        *connected_clone.write() = false;
-
-                        if reconnect_enabled && !intentionally_closed.load(Ordering::SeqCst) {
-                            reconnect_notify.notify_one();
-                        }
-                        break;
-                    }
-                    TransportEvent::Error(e) => {
-                        error!("Error: {}", e);
-                    }
-                    _ => {}
-                }
-            }
-        });
-
-        Ok(())
-    }
-
-    /// Resubscribe to all existing subscriptions after reconnect
-    async fn resubscribe_all(&self) -> Result<()> {
-        // Collect subscription info first to avoid lifetime issues with DashMap
-        let subs: Vec<(u32, String)> = self
-            .subscriptions
-            .iter()
-            .map(|entry| (*entry.key(), entry.value().0.clone()))
-            .collect();
-
-        for (id, pattern) in subs {
-            let msg = Message::Subscribe(SubscribeMessage {
-                id,
-                pattern: pattern.clone(),
-                types: vec![],
-                options: Some(SubscribeOptions::default()),
-            });
-
-            self.send_message(&msg).await?;
-            debug!("Resubscribed to {} (id: {})", pattern, id);
-        }
 
         Ok(())
     }
@@ -582,23 +467,36 @@ impl Clasp {
         }
     }
 
-    /// Subscribe to an address pattern
-    pub async fn subscribe<F>(&self, pattern: &str, callback: F) -> Result<u32>
-    where
-        F: Fn(Value, &str) + Send + Sync + 'static,
-    {
-        let id = self.next_sub_id.fetch_add(1, Ordering::SeqCst);
+    /// A new id for a subscription or a GET.
+    fn next_request_id(&self) -> u32 {
+        self.next_id.fetch_add(1, Ordering::SeqCst)
+    }
 
-        // Store callback
-        self.subscriptions
-            .insert(id, (pattern.to_string(), Box::new(callback)));
+    async fn add_subscription(
+        &self,
+        pattern: &str,
+        cursor: Option<AtomicU64>,
+        limits: SubscribeLimits,
+        callback: SubscriptionCallback,
+    ) -> Result<u32> {
+        let id = self.next_request_id();
+        let resume = cursor.as_ref().map(|c| c.load(Ordering::SeqCst));
+        self.subscriptions.insert(
+            id,
+            ClientSubscription {
+                pattern: pattern.to_string(),
+                callback,
+                cursor,
+                since: AtomicU64::new(u64::MAX),
+                limits,
+            },
+        );
 
-        // Send subscribe message
         let msg = Message::Subscribe(SubscribeMessage {
             id,
             pattern: pattern.to_string(),
             types: vec![],
-            options: Some(SubscribeOptions::default()),
+            options: Some(limits.options(resume)),
         });
 
         self.send_message(&msg).await?;
@@ -607,17 +505,9 @@ impl Clasp {
         Ok(id)
     }
 
-    /// Shorthand for subscribe
-    pub async fn on<F>(&self, pattern: &str, callback: F) -> Result<u32>
-    where
-        F: Fn(Value, &str) + Send + Sync + 'static,
-    {
-        self.subscribe(pattern, callback).await
-    }
-
     /// Unsubscribe
     pub async fn unsubscribe(&self, id: u32) -> Result<()> {
-        self.subscriptions.remove(&id);
+        self.subscriptions.map.remove(&id);
 
         let msg = Message::Unsubscribe(UnsubscribeMessage { id });
         self.send_message(&msg).await?;
@@ -686,37 +576,19 @@ impl Clasp {
         self.send_message(&msg).await
     }
 
-    /// Get current value (cached or request)
-    pub async fn get(&self, address: &str) -> Result<Value> {
-        // Check cache first
-        if let Some(value) = self.params.get(address) {
-            return Ok(value.clone());
-        }
-
-        // Request from server
-        let (tx, rx) = oneshot::channel();
-        let address_key = address.to_string();
-        self.pending_gets.insert(address_key.clone(), tx);
-
-        let msg = Message::Get(GetMessage {
-            address: address.to_string(),
-        });
-        self.send_message(&msg).await?;
-
-        // Wait for response (with timeout)
-        match tokio::time::timeout(std::time::Duration::from_secs(5), rx).await {
-            Ok(Ok(value)) => Ok(value),
-            Ok(Err(_)) => {
-                // Cancelled - remove from pending
-                self.pending_gets.remove(&address_key);
-                Err(ClientError::Other("Get cancelled".to_string()))
-            }
-            Err(_) => {
-                // Timeout - remove from pending to prevent memory leak
-                self.pending_gets.remove(&address_key);
-                Err(ClientError::Timeout)
+    /// The features this client's HELLO lists: the configured ones plus
+    /// `notfound`, which asks the router to answer a GET for an address with
+    /// no value instead of leaving it to time out, and `noack`, which spares
+    /// the router an ACK per SET that nothing here reads. A router that does
+    /// not know a feature ignores it.
+    fn hello_features(&self) -> Vec<String> {
+        let mut features = self.features.clone();
+        for wanted in [NOT_FOUND_FEATURE, NO_ACK_FEATURE] {
+            if !features.iter().any(|f| f == wanted) {
+                features.push(wanted.to_string());
             }
         }
+        features
     }
 
     /// Emit an event
@@ -855,7 +727,7 @@ impl Clasp {
         self.send_message(&msg).await
     }
 
-    /// Get cached param value
+    /// The last value received for `address`; current only while a subscription matches it
     pub fn cached(&self, address: &str) -> Option<Value> {
         self.params.get(address).map(|v| v.clone())
     }
@@ -865,7 +737,14 @@ impl Clasp {
     pub async fn close(&self) {
         self.intentionally_closed.store(true, Ordering::SeqCst);
         *self.connected.write() = false;
+        // Closes the queue: the send task writes what it holds, then ends.
         *self.sender.write() = None;
+        let task = self.send_task.lock().take();
+        send_task::flush(task).await;
+        let transport = self.transport.write().take();
+        if let Some(transport) = transport {
+            let _ = transport.close().await;
+        }
     }
 
     /// Get all announced signals
@@ -877,7 +756,7 @@ impl Clasp {
     pub fn query_signals(&self, pattern: &str) -> Vec<SignalDefinition> {
         self.signals
             .iter()
-            .filter(|e| clasp_core::address::glob_match(pattern, e.key()))
+            .filter(|e| spelling::matches(pattern, e.key()))
             .map(|e| e.value().clone())
             .collect()
     }
@@ -891,120 +770,23 @@ impl Clasp {
     pub fn clear_error(&self) {
         *self.last_error.write() = None;
     }
+}
 
-    /// Set up P2P subscriptions (internal, called after P2P manager is created)
-    #[cfg(feature = "p2p")]
-    async fn setup_p2p_subscriptions(&self, session_id: &str) -> Result<()> {
-        if let Some(ref p2p_manager) = self.p2p_manager {
-            let signal_address = format!("{}{}", P2P_SIGNAL_PREFIX, session_id);
-            let p2p_manager_signal = Arc::clone(p2p_manager);
-
-            // Subscribe to P2P signals
-            let _ = self
-                .subscribe(&signal_address, move |value, address| {
-                    let p2p = Arc::clone(&p2p_manager_signal);
-                    let address = address.to_string(); // Clone the address string
-                    tokio::spawn(async move {
-                        if let Err(e) = p2p.handle_signal(&address, &value).await {
-                            tracing::debug!("P2P signal handling error: {}", e);
-                        }
-                    });
-                })
-                .await?;
-
-            // Subscribe to P2P announce
-            let p2p_manager_announce = Arc::clone(p2p_manager);
-            let _ = self
-                .subscribe(clasp_core::P2P_ANNOUNCE, move |value, _| {
-                    p2p_manager_announce.handle_announce(&value);
-                })
-                .await?;
-        }
-        Ok(())
-    }
-
-    /// Connect to a peer via P2P (requires p2p feature)
-    #[cfg(feature = "p2p")]
-    pub async fn connect_to_peer(&self, peer_session_id: &str) -> Result<()> {
-        if let Some(ref p2p_manager) = self.p2p_manager {
-            p2p_manager.connect_to_peer(peer_session_id).await
-        } else {
-            Err(ClientError::Other(
-                "P2P not configured. Use builder.p2p_config() to enable.".to_string(),
-            ))
-        }
-    }
-
-    /// Set P2P event callback (requires p2p feature)
-    #[cfg(feature = "p2p")]
-    pub fn on_p2p_event<F>(&self, callback: F)
-    where
-        F: Fn(p2p::P2PEvent) + Send + Sync + 'static,
-    {
-        if let Some(ref p2p_manager) = self.p2p_manager {
-            p2p_manager.on_event(callback);
-        }
-    }
-
-    /// Check if peer is connected via P2P (requires p2p feature)
-    #[cfg(feature = "p2p")]
-    pub fn is_peer_connected(&self, peer_session_id: &str) -> bool {
-        self.p2p_manager
-            .as_ref()
-            .map(|p2p| p2p.is_peer_connected(peer_session_id))
-            .unwrap_or(false)
-    }
-
-    /// Send data to a peer via P2P (requires p2p feature)
-    ///
-    /// Returns `SendResult::P2P` if sent via direct P2P, `SendResult::Relay` if sent via server.
-    /// Behavior depends on the current routing mode and connection state.
-    #[cfg(feature = "p2p")]
-    pub async fn send_p2p(
-        &self,
-        peer_session_id: &str,
-        data: bytes::Bytes,
-        reliable: bool,
-    ) -> Result<p2p::SendResult> {
-        if let Some(ref p2p_manager) = self.p2p_manager {
-            p2p_manager
-                .send_to_peer(peer_session_id, data, reliable)
-                .await
-        } else {
-            Err(ClientError::Other(
-                "P2P not configured. Use builder.p2p_config() to enable.".to_string(),
-            ))
-        }
-    }
-
-    /// Set P2P routing mode (requires p2p feature)
-    ///
-    /// - `RoutingMode::PreferP2P` (default): Try P2P first, fall back to relay
-    /// - `RoutingMode::P2POnly`: Only use P2P, fail if unavailable
-    /// - `RoutingMode::ServerOnly`: Never use P2P, always relay
-    #[cfg(feature = "p2p")]
-    pub fn set_p2p_routing_mode(&self, mode: clasp_core::p2p::RoutingMode) {
-        if let Some(ref p2p_manager) = self.p2p_manager {
-            p2p_manager.set_routing_mode(mode);
-        }
-    }
-
-    /// Get current P2P routing mode (requires p2p feature)
-    #[cfg(feature = "p2p")]
-    pub fn p2p_routing_mode(&self) -> clasp_core::p2p::RoutingMode {
-        self.p2p_manager
-            .as_ref()
-            .map(|p2p| p2p.routing_mode())
-            .unwrap_or_default()
-    }
+/// The value a PUBLISH carries to subscription callbacks.
+fn publish_value(pub_msg: &PublishMessage) -> Value {
+    pub_msg
+        .value
+        .clone()
+        .or_else(|| pub_msg.payload.clone())
+        .unwrap_or(Value::Null)
 }
 
 /// Handle incoming message
 fn handle_message(
     msg: &Message,
     params: &Arc<DashMap<String, Value>>,
-    subscriptions: &Arc<DashMap<u32, (String, SubscriptionCallback)>>,
-    pending_gets: &Arc<DashMap<String, oneshot::Sender<Value>>>,
+    subscriptions: &Arc<Subscriptions>,
+    pending_gets: &PendingGets,
     signals: &Arc<DashMap<String, SignalDefinition>>,
     last_error: &Arc<RwLock<Option<ErrorMessage>>>,
 ) {
@@ -1012,33 +794,51 @@ fn handle_message(
         Message::Set(set) => {
             // Update cache
             params.insert(set.address.clone(), set.value.clone());
+            subscriptions.arrived(&set.address, set.revision);
 
             // Notify subscribers
-            for entry in subscriptions.iter() {
-                let (pattern, callback) = entry.value();
-                if clasp_core::address::glob_match(pattern, &set.address) {
-                    callback(set.value.clone(), &set.address);
+            for entry in subscriptions.map.iter() {
+                let sub = entry.value();
+                if spelling::matches(&sub.pattern, &set.address) {
+                    (sub.callback)(set.value.clone(), &set.address);
                 }
             }
         }
 
         Message::Snapshot(snapshot) => {
             for param in &snapshot.params {
+                // A snapshot repeats what the client may already hold: the
+                // one after WELCOME and the one each SUBSCRIBE gets both hold
+                // values older subscriptions were given. Those go only to
+                // subscriptions made since the value arrived.
+                let held = subscriptions
+                    .param_arrivals
+                    .get(&param.address)
+                    .map(|entry| *entry);
+                let arrived_at = held
+                    .filter(|(revision, _)| *revision == Some(param.revision))
+                    .filter(|_| {
+                        params.get(&param.address).is_some_and(|value| {
+                            crate::same_value::same_value(&value, &param.value)
+                        })
+                    })
+                    .map(|(_, order)| order);
+                // After the notifications below, every subscription has it.
                 params.insert(param.address.clone(), param.value.clone());
-
-                // Complete pending gets
-                if let Some((_, tx)) = pending_gets.remove(&param.address) {
-                    let _ = tx.send(param.value.clone());
-                }
+                subscriptions.arrived(&param.address, Some(param.revision));
 
                 // Notify subscribers
-                for entry in subscriptions.iter() {
-                    let (pattern, callback) = entry.value();
-                    if clasp_core::address::glob_match(pattern, &param.address) {
-                        callback(param.value.clone(), &param.address);
+                for entry in subscriptions.map.iter() {
+                    let sub = entry.value();
+                    if arrived_at.is_some_and(|order| sub.since.load(Ordering::SeqCst) < order) {
+                        continue;
+                    }
+                    if spelling::matches(&sub.pattern, &param.address) {
+                        (sub.callback)(param.value.clone(), &param.address);
                     }
                 }
             }
+            pending_gets.snapshot(snapshot);
         }
 
         Message::Publish(pub_msg) => {
@@ -1054,21 +854,47 @@ fn handle_message(
             }
 
             // Notify subscribers
-            let value = pub_msg
-                .value
-                .clone()
-                .or_else(|| pub_msg.payload.clone())
-                .unwrap_or(Value::Null);
-
-            for entry in subscriptions.iter() {
-                let (pattern, callback) = entry.value();
-                if clasp_core::address::glob_match(pattern, &pub_msg.address) {
-                    callback(value.clone(), &pub_msg.address);
+            let value = publish_value(pub_msg);
+            for entry in subscriptions.map.iter() {
+                let sub = entry.value();
+                if spelling::matches(&sub.pattern, &pub_msg.address) {
+                    (sub.callback)(value.clone(), &pub_msg.address);
                 }
             }
         }
 
+        Message::Logged(logged) => {
+            let pub_msg = &logged.publish;
+            let value = publish_value(pub_msg);
+            let new_to_plain = logged.seq > subscriptions.logged_high.load(Ordering::SeqCst);
+            for entry in subscriptions.map.iter() {
+                let sub = entry.value();
+                if !spelling::matches(&sub.pattern, &pub_msg.address) {
+                    continue;
+                }
+                let deliver = match &sub.cursor {
+                    Some(cursor) => ClientSubscription::advance(cursor, logged.seq),
+                    None => new_to_plain,
+                };
+                if deliver {
+                    (sub.callback)(value.clone(), &pub_msg.address);
+                }
+            }
+            subscriptions
+                .logged_high
+                .fetch_max(logged.seq, Ordering::SeqCst);
+        }
+
+        // A router that knows the `notfound` feature answers a GET for an
+        // address with no value with ERROR 201. It is the reply to that GET,
+        // not a failure, so it ends only that GET and is not logged.
+        Message::Error(error) if error.code == ErrorCode::AddressNotFound as u16 => {
+            pending_gets.error(error);
+        }
+
         Message::Error(error) => {
+            // A refused GET fails at once, on a router that echoes GET ids.
+            pending_gets.error(error);
             // Log the error and store it for retrieval
             warn!(
                 "Server error {}: {} (address: {:?})",
@@ -1078,7 +904,17 @@ fn handle_message(
         }
 
         Message::Ack(ack) => {
-            // Log acknowledgment (could be extended to track pending requests)
+            // The ACK that ends a resumable subscription's catch-up carries
+            // the log position it has reached.
+            if let (Some(id), Some(position)) = (ack.correlation_id, ack.revision) {
+                if let Some(sub) = subscriptions.map.get(&id) {
+                    if let Some(cursor) = &sub.cursor {
+                        if ack.address.as_deref() == Some(sub.pattern.as_str()) {
+                            ClientSubscription::advance(cursor, position);
+                        }
+                    }
+                }
+            }
             debug!(
                 "Received ACK for {:?} (revision: {:?})",
                 ack.address, ack.revision
@@ -1140,11 +976,10 @@ fn handle_message(
             }
         }
 
-        // Ping/Pong for keep-alive
+        // Ping/Pong for keep-alive. The receiver task answers a PING with
+        // `answer_ping` before it gets here.
         Message::Ping => {
             debug!("Received PING from server");
-            // Note: Pong response should be sent, but we don't have sender access here.
-            // A more complete implementation would use a channel to request pong be sent.
         }
 
         Message::Pong => {
@@ -1152,3 +987,6 @@ fn handle_message(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -255,6 +255,11 @@ async fn test_osc_high_frequency() {
         let packet = rosc::OscPacket::Message(msg);
         let encoded = rosc::encoder::encode(&packet).unwrap();
         let _ = sender.send_to(&encoded, recv_addr);
+        // A short pause every 50 packets: unpaced, Linux's default UDP
+        // receive buffer overflows on CI and drops a third of them.
+        if i % 50 == 49 {
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     // Wait for messages to arrive

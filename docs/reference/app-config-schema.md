@@ -6,7 +6,7 @@ order: 5
 
 # App Config Schema
 
-Complete reference for the app config JSON file loaded via `--app-config`. The app config provides a declarative way to define scopes, write validation rules, snapshot transforms, snapshot visibility, and rate limits -- without writing Rust code or compiling plugins.
+Complete reference for the app config JSON file loaded via `--app-config`. The app config provides a declarative way to define scopes, write validation rules, snapshot transforms, snapshot visibility, and rate limits, without writing Rust code or compiling plugins.
 
 The protocol layer (`clasp-core`, `clasp-router`) stays application-agnostic. This config drives a generic rule engine in the relay that replaces hardcoded validators.
 
@@ -37,12 +37,15 @@ Array of scope template strings. Each scope defines what actions a session is al
 | `read` | Subscribe to and receive values at matching addresses |
 | `write` | Set/publish values at matching addresses |
 | `admin` | Full access (read + write + administrative operations) |
+| `federation` | Act as a federation peer for the namespaces the pattern covers. It grants no read or write of its own |
+
+A write scope can be limited to signal types, listed in brackets and separated by `|`: `write[param]:/mixer/**` allows only SET, `write[event|stream]:/input/**` only PUBLISH of events and streams. The types are `param`, `event`, `stream`, `gesture` and `timeline`.
 
 **Placeholders:**
 
 | Placeholder | Expansion |
 |-------------|-----------|
-| `{userId}` | Replaced with the authenticated user's ID at session creation |
+| `{userId}` | Replaced with the user's ID when the auth endpoints issue the token (register, login, guest) |
 
 **Examples:**
 
@@ -58,14 +61,16 @@ Array of scope template strings. Each scope defines what actions a session is al
 ```
 
 With these scopes, a user `alice` would receive:
-- `read:/app/**` -- can read everything under `/app/`
-- `write:/app/user/alice/**` -- can write to her own user subtree
-- `write:/app/room/*/messages` -- can write messages in any room
-- `admin:/app/admin/**` -- admin access under `/app/admin/`
+- `read:/app/**`: can read everything under `/app/`
+- `write:/app/user/alice/**`: can write to their own user subtree
+- `write:/app/room/*/messages`: can write messages in any room
+- `admin:/app/admin/**`: admin access under `/app/admin/`
 
 ## write_rules
 
 Array of write validation rule objects. Rules are evaluated in order against the write address; the first matching rule determines validation. If no rule matches, the write is allowed (pass-through).
+
+Rules cover SET, PUBLISH, the SETs and PUBLISHes inside a BUNDLE, MQTT PUBLISH and OSC messages. On an authenticated relay, a session whose token names no subject is refused on any path a rule matches, since the checks have no identity to compare. Without authentication, rules are skipped.
 
 ### WriteRule Object
 
@@ -81,15 +86,17 @@ Array of write validation rule objects. Rules are evaluated in order against the
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `path` | string | yes | -- | Path pattern with `{named}` captures (e.g., `/app/room/{roomId}/meta`) |
-| `checks` | array | yes | -- | Array of check objects to evaluate |
+| `path` | string | yes | none | Path pattern with `{named}` captures (e.g., `/app/room/{roomId}/meta`) |
+| `checks` | array | yes | none | Array of check objects to evaluate |
 | `pre_checks` | array | no | `[]` | Checks that always run, even for null writes when `allow_null_write` is true. Always uses `mode: "all"`. |
 | `allow_null_write` | bool | no | `false` | If true, null (delete) writes skip `checks` but `pre_checks` still run |
 | `mode` | string | no | `"all"` | How checks combine: `"all"` (every check must pass) or `"any"` (at least one must pass) |
 
 ## Check Types
 
-Each check is a JSON object with a `type` field that determines the check kind. Below is the complete reference for all 7 check types.
+Each check is a JSON object with a `type` field that determines the check kind. Below is the complete reference for all 9 check types.
+
+A write refused by a check that looks at state (`state_field_equals_session`, `state_not_null`, `state_null`, `segment_not_state_field`, `either_state_not_null`) gets the error `Not allowed by the app's write rules`, the same whether the looked-up state exists or not and without the looked-up address, so a refused write does not reveal state the writer cannot read. The relay logs the detail at debug level. Checks on the written value or path report what failed.
 
 ### state_field_equals_session
 
@@ -106,8 +113,8 @@ Look up a value in state by address, extract a named field from the map, and com
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `lookup` | string | yes | -- | State address to look up. Supports `{captures}` from the rule path and `{session}` for the current user ID. |
-| `field` | string | yes | -- | Field name to extract from the map value at `lookup` |
+| `lookup` | string | yes | none | State address to look up. Supports `{captures}` from the rule path and `{session}` for the current user ID. The whole lookup `{address}` means the address being written (for a rule whose path ends in `**`). This applies to every check that takes a `lookup`. |
+| `field` | string | yes | none | Field name to extract from the map value at `lookup` |
 | `allow_if_missing` | bool | no | `false` | If true, the check passes when the state at `lookup` does not exist (useful for initial creation) |
 
 **Behavior:** Looks up `lookup` in router state. If found, extracts `field` from the map value. Passes if `field == session_subject`. Fails if the field does not match or is missing. If `allow_if_missing` is true and the state entry does not exist, the check passes (allowing initial creation).
@@ -129,6 +136,44 @@ Look up a value in state and require that it exists and is not null.
 
 **Behavior:** Passes if the state at `lookup` exists and is not null. Fails otherwise.
 
+### state_null
+
+Look up a value in state and require that it is missing or null.
+
+```json
+{
+  "type": "state_null",
+  "lookup": "/app/room/{roomId}/bans/{session}"
+}
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `lookup` | string | yes | State address to check. Supports `{captures}` and `{session}`. |
+
+**Behavior:** Passes if nothing, or null, is stored at `lookup`. Fails otherwise, with the same `Not allowed by the app's write rules` error as the other state checks.
+
+### segment_not_state_field
+
+Require that a path segment does not equal a field of a stored map.
+
+```json
+{
+  "type": "segment_not_state_field",
+  "segment": "targetId",
+  "lookup": "/app/room/{roomId}/meta",
+  "field": "creatorId"
+}
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `segment` | string | yes | Capture name from the rule path |
+| `lookup` | string | yes | State address of a map. Supports `{captures}` and `{session}`. |
+| `field` | string | yes | Field of that map to compare with the segment |
+
+**Behavior:** Fails if the map at `lookup` has `field` equal to the segment (for example, banning the room's creator), with the same `Not allowed by the app's write rules` error as the other state checks. Passes when the state or field is missing.
+
 ### value_field_equals_session
 
 Extract a named field from the value being written and compare it to the session's authenticated subject.
@@ -143,8 +188,9 @@ Extract a named field from the value being written and compare it to the session
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `field` | string | yes | Field name to extract from the written value (must be a map) |
+| `allow_null` | bool | no | If true, writing null (a delete) passes. Default `false` |
 
-**Behavior:** Extracts `field` from the written value. Passes if it equals the session subject. Fails if the field is missing or does not match. The written value must be a map.
+**Behavior:** Extracts `field` from the written value. Passes if it equals the session subject. Fails if the field is missing or does not match. The written value must be a map, or null with `allow_null`.
 
 ### segment_equals_session
 
@@ -222,7 +268,7 @@ Reject writes to addresses matching the rule path unless they also match a more 
 
 ## snapshot_transforms
 
-Array of transform rules applied to snapshot values before delivery. All matching transforms are applied (not first-match). Used for field redaction.
+Array of transform rules applied to param values before a session is sent them: in snapshots, GET replies and live deliveries alike. All matching transforms are applied (not first-match). Used for field redaction.
 
 ```json
 {
@@ -242,13 +288,13 @@ Array of transform rules applied to snapshot values before delivery. All matchin
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `path` | string | yes | Path pattern to match against parameter addresses |
-| `redact_fields` | array | yes | Field names to remove from map values before delivery |
+| `redact_fields` | array | no (default `[]`) | Field names to remove from map values before delivery |
 
-**Behavior:** For each parameter in the snapshot, if the address matches `path`, the listed fields are removed from the value (if it is a map). Multiple transforms can match the same parameter.
+**Behavior:** For each parameter sent, if the address matches `path`, the listed fields are removed from the value (if it is a map). Multiple transforms can match the same parameter.
 
 ## snapshot_visibility
 
-Array of visibility rules controlling which parameters are included in snapshots. Rules are evaluated in order; the first matching rule wins. If no rule matches, the parameter is visible (default: visible).
+Array of visibility rules controlling which parameters a session is sent, in snapshots, GET replies and live deliveries alike. Rules are evaluated in order; the first matching rule wins. If no rule matches, the parameter is visible (default: visible).
 
 Three visibility modes exist:
 
@@ -310,8 +356,9 @@ Only show the parameter if a related state entry exists and is not null (e.g., p
 | `owner_segment` | string | for owner | Path capture name that must equal the session subject |
 | `lookup` | string | for require_state_not_null | State address template to check |
 | `public_sub` | string | no | For owner mode: sub-path visible to non-owners |
+| `unless_set` | string | no | Hidden while this state address holds a value (not null), whatever `visible` says; supports `{captures}` and `{session}`; needs `path`. Example: `/app/room/{roomId}/bans/{session}` |
 
-If neither `path_contains` nor `path` is set, the rule matches all addresses (catch-all).
+If neither `path_contains` nor `path` is set, the rule matches all addresses (catch-all). If both are set, only `path_contains` decides whether the rule matches. The `owner` and `unless_set` forms take their captures from `path`, so give them a `path`; an `unless_set` rule without one is refused at startup. A `visible` string other than `"owner"` or `"require_state_not_null"` hides the parameter and logs a warning.
 
 ## rate_limits
 
@@ -330,12 +377,12 @@ Rate limit configuration for the auth subsystem.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `login_max_attempts` | integer | `5` | Maximum login attempts per window |
+| `login_max_attempts` | integer | `5` | Failed logins from one client address per window; after that many, the address gets 429 until the window ends. Once one username has that many failures in the window, its logins wait 250 ms before the password is checked, doubling with each further failure up to 8 s; the user is not locked out |
 | `login_window_secs` | integer | `60` | Login rate limit window in seconds |
-| `register_max_attempts` | integer | `10` | Maximum registration attempts per window |
+| `register_max_attempts` | integer | `10` | Registrations and guest tokens per client address per window (429 past it) |
 | `register_window_secs` | integer | `60` | Registration rate limit window in seconds |
 
-All fields are optional. Missing fields use the shown defaults.
+All fields are optional. Missing fields use the shown defaults. Behind a reverse proxy, start the relay with `--trusted-proxy` so the client address comes from `X-Forwarded-For` instead of being the proxy's.
 
 ## Path Matching
 
@@ -345,8 +392,10 @@ Path patterns used in `write_rules`, `snapshot_transforms`, and `snapshot_visibi
 |---------|-------------|
 | `{name}` | Named capture: matches a single path segment and captures its value |
 | `*` | Wildcard: matches any single path segment (no capture) |
-| `**` | Multi-wildcard: matches all remaining segments (must be last) |
+| `**` | Multi-wildcard: matches all remaining segments, none included. Put it last. A rule for `/app/room/{roomId}/**` also covers `/app/room/r1`, unlike a subscription to the same pattern |
 | `/literal` | Exact segment match |
+
+A `**` before the last segment ends the pattern: what follows it is ignored, so `/app/**/admin` applies its rule to everything under `/app`, as in 4.5. The relay starts with such a rule and logs a warning naming it; this is deprecated.
 
 **Reserved captures:**
 
@@ -433,17 +482,14 @@ Path patterns used in `write_rules`, `snapshot_transforms`, and `snapshot_visibi
 }
 ```
 
-## Auto-Detection
+## Loading
 
-If `--app-config` is not specified, the relay auto-detects the config file by searching:
+Pass the app config with `--app-config`. Without it the relay uses the one `*.json` file in `/etc/clasp/`, or else `./config/`, if that folder holds exactly one, as 4.5 did, and logs a warning: finding it is deprecated. A file that does not parse stops the relay at startup.
 
-1. `/etc/clasp/` -- if the directory contains exactly one `.json` file, it is used
-2. `./config/` -- if the directory contains exactly one `.json` file, it is used
-
-If a directory contains multiple `.json` files, auto-detection is skipped and `--app-config` must be specified explicitly.
+The `scopes` are what the auth endpoints (`--auth-port`) grant. With an app config that has no `scopes`, their tokens grant nothing. With `--auth-port` and no app config at all, guest, registered and login tokens grant `read:/**` and `write:/**`, as in 4.5, with a deprecation warning, unless `--no-guest` and `--no-register` are both given.
 
 ## Next Steps
 
-- [Relay CLI Reference](relay-cli.md) -- `--app-config` flag and related options
-- [Wire Protocol](protocol-spec.md) -- how Set/Publish messages trigger write validation
-- [Security Model](../concepts/security-model.md) -- how scopes and write rules fit into the security architecture
+- [Relay CLI Reference](relay-cli.md): `--app-config` flag and related options
+- [Wire Protocol](protocol-spec.md): how Set/Publish messages trigger write validation
+- [Security Model](../concepts/security-model.md): how scopes and write rules fit into the security architecture

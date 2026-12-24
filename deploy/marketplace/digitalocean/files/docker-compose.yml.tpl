@@ -4,7 +4,7 @@
 
 services:
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     ports:
       - "80:80"
       - "443:443"
@@ -18,7 +18,7 @@ services:
     restart: unless-stopped
 
   relay:
-    image: ghcr.io/lumencanvas/clasp-relay:latest
+    image: ghcr.io/lumencanvas/clasp-relay:5.0.0
     ports:
       {{MQTT_PORT}}
       {{OSC_PORT}}
@@ -30,6 +30,8 @@ services:
       - "7330"
       - "--health-port"
       - "7360"
+      - "--health-host"
+      - "0.0.0.0"
       - "--host"
       - "0.0.0.0"
       - "--name"
@@ -44,6 +46,13 @@ services:
     volumes:
       - /var/lib/clasp:/data
     restart: unless-stopped
+    # Raise the file-descriptor limit so the relay is not capped near 1000
+    # connections by the default soft limit. See deploy/relay/README.md
+    # (Scaling and production tuning).
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
 
   {{METRICS_SERVICE}}
 

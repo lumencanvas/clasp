@@ -1,0 +1,79 @@
+//! What the auth server will start with. Its guest and register endpoints
+//! hand a token to anyone, and their scopes come from the scope templates
+//! of an app config. Without one they grant full access, as in 4.5, with a
+//! warning (`legacy_startup_test.rs`), unless both are turned off.
+
+mod common;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use clasp_core::security::{CpskValidator, TokenValidator, ValidationResult};
+use common::{free_port, RelayProcess};
+use std::sync::Arc;
+use std::time::Duration;
+use tower::ServiceExt;
+
+use clasp_relay::auth::{auth_router, AuthState};
+
+#[test]
+fn auth_without_guest_and_register_starts_without_an_app_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth_db = dir.path().join("auth.db");
+    let auth_port = free_port();
+    let relay = RelayProcess::start(&[
+        "--auth-port",
+        &auth_port.to_string(),
+        "--auth-db",
+        auth_db.to_str().unwrap(),
+        "--no-guest",
+        "--no-register",
+    ]);
+    let status = |path: &str| {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", auth_port))
+            .unwrap_or_else(|e| panic!("auth port: {e}\n{}", relay.log()));
+        let body = r#"{"username":"someone","password":"password1"}"#;
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        use std::io::{Read, Write};
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response.split(' ').nth(1).unwrap_or("").to_string()
+    };
+    // The auth port may take a moment after the WebSocket port.
+    let mut tries = 0;
+    while std::net::TcpStream::connect(("127.0.0.1", auth_port)).is_err() && tries < 200 {
+        std::thread::sleep(Duration::from_millis(25));
+        tries += 1;
+    }
+    assert_eq!(status("/auth/guest"), "404");
+    assert_eq!(status("/auth/register"), "404");
+    assert_eq!(status("/auth/login"), "401");
+}
+
+#[tokio::test]
+async fn tokens_without_scope_templates_grant_nothing() {
+    let validator = Arc::new(CpskValidator::new());
+    let state =
+        AuthState::new(":memory:", Arc::clone(&validator), None, Default::default()).unwrap();
+    let app = auth_router(Arc::new(state), None);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/auth/guest")
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    let response = app.oneshot(req).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    match validator.validate(body["token"].as_str().unwrap()) {
+        ValidationResult::Valid(info) => assert!(info.scopes.is_empty(), "{:?}", info.scopes),
+        _ => panic!("token not valid"),
+    }
+}

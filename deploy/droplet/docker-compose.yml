@@ -1,6 +1,6 @@
 services:
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     ports:
       - "80:80"
       - "443:443"
@@ -11,17 +11,23 @@ services:
       - caddy-config:/config
     environment:
       RELAY_DOMAIN: ${RELAY_DOMAIN}
+    networks:
+      default:
+        # Fixed, so the relay can trust X-Forwarded-For from Caddy only.
+        ipv4_address: 172.29.0.10
     depends_on:
       - relay
     restart: unless-stopped
 
   relay:
-    image: ghcr.io/lumencanvas/clasp-relay:latest
+    # Set by the deploy workflow to the digest it built; the default is the
+    # release this file ships with.
+    image: ${RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.0.0}
     ports:
-      # MQTT: exposed directly (Caddy doesn't proxy raw TCP)
+      # MQTT: exposed directly (Caddy doesn't proxy raw TCP). Clients send
+      # their token as the password, in the clear: see --allow-plaintext-mqtt
+      # below. OSC is not served: it has no authentication.
       - "1883:1883"
-      # OSC: exposed directly (UDP, no proxy possible)
-      - "8000:8000/udp"
     environment:
       RUST_LOG: info
     command:
@@ -31,12 +37,16 @@ services:
       - "7350"
       - "--auth-db"
       - "/data/chat-auth.db"
+      - "--trusted-proxy"
+      - "172.29.0.10"
       - "--health-port"
       - "7360"
+      # Caddy probes /healthz from its own container.
+      - "--health-host"
+      - "0.0.0.0"
       - "--mqtt-port"
       - "1883"
-      - "--osc-port"
-      - "8000"
+      - "--allow-plaintext-mqtt"
       - "--persist"
       - "/data/state.json"
       - "--app-config"
@@ -51,6 +61,17 @@ services:
     volumes:
       - ${DATA_DIR:-/mnt/clasp_data}/relay:/data
     restart: unless-stopped
+    # One file descriptor per connection: the default limit can be 1024.
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
 
 volumes:
   caddy-data:

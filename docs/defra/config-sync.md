@@ -6,7 +6,7 @@ order: 4
 
 # Configuration Sync
 
-The `clasp-config-defra` crate stores CLASP configurations in DefraDB, enabling P2P sync between team members, version history with rollback, and snapshot management.
+The `clasp-config-defra` crate stores CLASP configurations in DefraDB, enabling P2P sync between team members, version history, and snapshot management.
 
 ## Config Types
 
@@ -32,11 +32,12 @@ store.save_router(&config).await?;
 // List configs by owner
 let my_routers = store.list_routers_by_owner("alice").await?;
 
-// Take a snapshot of the entire config
-let snapshot = ConfigSnapshot { ... };
+// Save a snapshot (it holds the configs you put in it)
+let mut snapshot = ConfigSnapshot::new("snapshot-id", "Before the show", "alice");
+snapshot.routers = store.list_routers().await?;
 store.save_snapshot(&snapshot).await?;
 
-// Roll back: load a previous snapshot
+// Read a snapshot back (to roll back, save its configs again)
 let old = store.get_snapshot("snapshot-id").await?;
 
 // JSON import/export (compatible with file-based config)
@@ -52,7 +53,7 @@ When two team members use `DefraConfigStore` pointed at peered DefraDB nodes, co
 2. DefraDB replicates the document to Bob's node via Merkle CRDTs
 3. Bob's `DefraConfigStore` sees the new config on its next query
 
-Concurrent edits merge deterministically: DefraDB's LWW-Register picks the latest write by timestamp.
+Concurrent edits merge deterministically: DefraDB's LWW register keeps the same one of the writes on every node.
 
 ## Version History
 
@@ -60,18 +61,16 @@ DefraDB stores every document mutation as a node in a Merkle DAG. Use `config_hi
 
 ```rust
 let history = store.config_history("main-router", "ClaspRouterConfig").await?;
-// Returns a Vec of commit objects with previous state
+// Returns each commit's cid, height, delta and links, newest first
 ```
-
-This enables rollback to any prior configuration state.
 
 ## Bridge App Integration
 
-The CLASP Bridge desktop app exposes DefraDB config sync through its settings panel:
+The CLASP Bridge desktop app has a DEFRA tab:
 
 1. Enable DefraDB in the DEFRA tab
 2. Enter the DefraDB URL (e.g., `http://localhost:9181`)
-3. Health indicator shows connection status
-4. Export/Import buttons sync configs with DefraDB
+3. Health indicator shows connection status (`GET /health-check`)
+4. Export and Import buttons, which do not move the app's configuration yet: Export reads the config collections from DefraDB and discards them, and Import sends nothing to write
 
-The Electron IPC handlers (`defra-config-export`, `defra-config-import`, `defra-health-check`) are available to the renderer via `window.clasp.defraConfigExport()`, etc.
+The Electron IPC handlers (`defra-config-export`, `defra-config-import`, `defra-health-check`) are available to the renderer as `window.clasp.defraConfigExport(url)`, `defraConfigImport(url, config)` and `defraHealthCheck(url)`. `defraConfigImport` writes only the `routers` of the config it is given.

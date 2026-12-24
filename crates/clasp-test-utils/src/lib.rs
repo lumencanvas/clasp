@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
+mod proxy;
+pub use proxy::Proxy;
+
 /// Default test timeout
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -111,6 +114,7 @@ impl TestRouter {
             gesture_coalescing: true,
             gesture_coalesce_interval_ms: 16,
             max_messages_per_second: 0, // Disable rate limiting for tests
+            rate_limit_burst: 0,
             rate_limiting_enabled: false,
             state_config: clasp_router::RouterStateConfig::unlimited(), // No TTL in tests
         })
@@ -119,12 +123,32 @@ impl TestRouter {
 
     /// Start a test router with custom configuration
     pub async fn start_with_config(config: RouterConfig) -> Self {
+        Self::start_with_router(Router::new(config)).await
+    }
+
+    /// Start a test router serving a pre-built router.
+    ///
+    /// Unlike [`start_with_config`](Self::start_with_config), which constructs
+    /// the router internally, this serves a router the caller has already
+    /// configured with builder methods that the config alone cannot express,
+    /// such as `Router::with_signal_bus` for a cross-pod signal bus. The
+    /// router is served on a freshly allocated loopback port.
+    pub async fn start_with_router(router: Router) -> Self {
+        Self::start_with_shared_router(Arc::new(router)).await
+    }
+
+    /// Start a test router serving a router the caller keeps a handle to.
+    ///
+    /// The test can then read the router's own counters and gauges (session
+    /// count, pod id, delivery counters) while clients talk to it. Because
+    /// the caller's `Arc` keeps the router alive, [`stop`](Self::stop) only
+    /// ends the accept loop here; call `Router::stop` on the handle as well
+    /// to close its connections.
+    pub async fn start_with_shared_router(router: Arc<Router>) -> Self {
         let port = find_available_port().await;
         let addr = format!("127.0.0.1:{}", port);
         let ready = Arc::new(AtomicBool::new(false));
         let ready_clone = ready.clone();
-
-        let router = Router::new(config);
 
         let handle = tokio::spawn(async move {
             ready_clone.store(true, Ordering::SeqCst);

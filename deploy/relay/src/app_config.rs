@@ -8,9 +8,14 @@
 //! provides a generic rule engine that replaces hardcoded chat validators.
 
 use clasp_core::Value;
-use clasp_router::{RouterState, Session, SnapshotFilter, WriteValidator};
+use clasp_router::{RouterState, Session, WriteValidator};
 use serde::Deserialize;
 use std::collections::HashMap;
+
+mod snapshot_filter;
+mod validate;
+
+pub use snapshot_filter::RuleSnapshotFilter;
 
 // ---------------------------------------------------------------------------
 // Config types
@@ -80,6 +85,7 @@ fn default_check_mode() -> CheckMode {
 #[serde(tag = "type")]
 pub enum WriteCheck {
     /// Look up `lookup` in state, extract `field` from the Map, compare to session subject.
+    /// A `lookup` of `{address}` is the address being written.
     #[serde(rename = "state_field_equals_session")]
     StateFieldEqualsSession {
         lookup: String,
@@ -92,13 +98,33 @@ pub enum WriteCheck {
     #[serde(rename = "state_not_null")]
     StateNotNull { lookup: String },
 
+    /// Look up `lookup` in state, pass if it is missing or null (for
+    /// example: no ban recorded for the writer).
+    #[serde(rename = "state_null")]
+    StateNull { lookup: String },
+
     /// Extract `field` from the written value, compare to session subject.
+    /// With `allow_null`, writing null (a delete) passes too.
     #[serde(rename = "value_field_equals_session")]
-    ValueFieldEqualsSession { field: String },
+    ValueFieldEqualsSession {
+        field: String,
+        #[serde(default)]
+        allow_null: bool,
+    },
 
     /// A named segment from the path pattern must equal the session subject.
     #[serde(rename = "segment_equals_session")]
     SegmentEqualsSession { segment: String },
+
+    /// A named segment must NOT equal `field` of the Map at `lookup` (for
+    /// example: no one may ban the room's creator). Passes when the state
+    /// or the field is missing.
+    #[serde(rename = "segment_not_state_field")]
+    SegmentNotStateField {
+        segment: String,
+        lookup: String,
+        field: String,
+    },
 
     /// Pass if either `lookup_a` or `lookup_b` exists and is not null in state.
     #[serde(rename = "either_state_not_null")]
@@ -150,6 +176,12 @@ pub struct VisibilityRule {
     /// For `"owner"` mode: sub-path that is publicly visible even for non-owners.
     #[serde(default)]
     pub public_sub: Option<String>,
+
+    /// Hidden, whatever `visible` says, while this state is set (not null),
+    /// for example a ban recorded for the session. Takes the rule's path
+    /// captures and `{session}`; needs `path`.
+    #[serde(default)]
+    pub unless_set: Option<String>,
 }
 
 /// How visibility is determined.
@@ -201,9 +233,10 @@ impl Default for RateLimitConfig {
 ///
 /// - `{name}` captures a single segment
 /// - `*` matches any single segment (no capture)
-/// - `**` matches everything remaining (must be last; if mid-pattern, remaining
-///   segments are silently ignored)
-/// - `{session}` is reserved — it's substituted before matching
+/// - `**` matches everything remaining, none included. A `**` in the
+///   middle is read as the end of the pattern, as in 4.5;
+///   [`AppConfig::warnings`] warns about it
+/// - `{session}` is reserved: it's substituted before matching
 pub fn match_address<'a>(pattern: &'a str, address: &'a str) -> Option<HashMap<&'a str, &'a str>> {
     let pat_segments: Vec<&str> = pattern.split('/').collect();
     let addr_segments: Vec<&str> = address.split('/').collect();
@@ -216,7 +249,7 @@ pub fn match_address<'a>(pattern: &'a str, address: &'a str) -> Option<HashMap<&
         let ps = pat_segments[pi];
 
         if ps == "**" {
-            // ** matches everything remaining — collect the rest
+            // ** matches everything remaining: collect the rest
             // Join remaining address segments
             // We need to return the rest as a single capture if needed
             return Some(captures);
@@ -264,6 +297,21 @@ fn substitute(template: &str, captures: &HashMap<&str, &str>, session_id: &str) 
     result
 }
 
+/// The state address a check looks up: the address being written for the
+/// lookup `{address}`, else the template with its captures filled in.
+fn lookup_at(
+    template: &str,
+    captures: &HashMap<&str, &str>,
+    session_id: &str,
+    address: &str,
+) -> String {
+    if template == "{address}" {
+        address.to_string()
+    } else {
+        substitute(template, captures, session_id)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Rule-based write validator
 // ---------------------------------------------------------------------------
@@ -279,6 +327,18 @@ impl RuleWriteValidator {
     }
 }
 
+/// The error of a write refused because of state the writer may not see.
+/// It is the same whether that state exists or not, and names no address,
+/// so a refused write tells nothing about hidden state.
+pub const RULE_DENIED: &str = "Not allowed by the app's write rules";
+
+/// Refuse on state: log the detail for the operator, tell the client only
+/// [`RULE_DENIED`].
+fn state_denied(detail: std::fmt::Arguments) -> Result<(), String> {
+    tracing::debug!("write rule refused: {}", detail);
+    Err(RULE_DENIED.to_string())
+}
+
 impl WriteValidator for RuleWriteValidator {
     fn validate_write(
         &self,
@@ -289,7 +349,22 @@ impl WriteValidator for RuleWriteValidator {
     ) -> Result<(), String> {
         let session_id = match session.subject.as_deref() {
             Some(id) => id,
-            None => return Ok(()), // unauthenticated: let scope check handle it
+            // Open relay: nobody has an identity, so there is nothing to check.
+            None if !session.authenticated => return Ok(()),
+            // Authenticated by a token that names nobody (for example a
+            // capability token issued without a subject). Rules decide by
+            // identity, so a path a rule covers is refused.
+            None => {
+                return if self
+                    .rules
+                    .iter()
+                    .any(|rule| match_address(&rule.path, address).is_some())
+                {
+                    Err("Writing here needs a token that names its holder".to_string())
+                } else {
+                    Ok(())
+                };
+            }
         };
 
         for rule in &self.rules {
@@ -383,7 +458,7 @@ fn evaluate_single_check(
             field,
             allow_if_missing,
         } => {
-            let addr = substitute(lookup, captures, session_id);
+            let addr = lookup_at(lookup, captures, session_id, address);
             match state.get(&addr) {
                 Some(val) => {
                     let field_val = match &val {
@@ -393,8 +468,8 @@ fn evaluate_single_check(
                     if field_val == Some(session_id) {
                         Ok(())
                     } else {
-                        Err(format!(
-                            "Field '{}' at '{}' does not match session identity",
+                        state_denied(format_args!(
+                            "field '{}' at '{}' does not match session identity",
                             field, addr
                         ))
                     }
@@ -403,23 +478,34 @@ fn evaluate_single_check(
                     if *allow_if_missing {
                         Ok(()) // initial creation
                     } else {
-                        Err(format!("State not found at '{}'", addr))
+                        state_denied(format_args!("state not found at '{}'", addr))
                     }
                 }
             }
         }
 
         WriteCheck::StateNotNull { lookup } => {
-            let addr = substitute(lookup, captures, session_id);
+            let addr = lookup_at(lookup, captures, session_id, address);
             match state.get(&addr) {
                 Some(Value::Null) | None => {
-                    Err(format!("State is null or missing at '{}'", addr))
+                    state_denied(format_args!("state is null or missing at '{}'", addr))
                 }
                 Some(_) => Ok(()),
             }
         }
 
-        WriteCheck::ValueFieldEqualsSession { field } => {
+        WriteCheck::StateNull { lookup } => {
+            let addr = lookup_at(lookup, captures, session_id, address);
+            match state.get(&addr) {
+                Some(Value::Null) | None => Ok(()),
+                Some(_) => state_denied(format_args!("state is set at '{}'", addr)),
+            }
+        }
+
+        WriteCheck::ValueFieldEqualsSession { field, allow_null } => {
+            if *allow_null && matches!(value, Value::Null) {
+                return Ok(());
+            }
             let field_val = match value {
                 Value::Map(map) => map.get(field.as_str()).and_then(|v| v.as_str()),
                 _ => None,
@@ -445,16 +531,39 @@ fn evaluate_single_check(
             }
         }
 
+        WriteCheck::SegmentNotStateField {
+            segment,
+            lookup,
+            field,
+        } => {
+            let Some(val) = captures.get(segment.as_str()) else {
+                return Err(format!("Path segment '{}' not found in pattern", segment));
+            };
+            let addr = lookup_at(lookup, captures, session_id, address);
+            let stored = match state.get(&addr) {
+                Some(Value::Map(map)) => map.get(field.as_str()).and_then(|v| v.as_str().map(String::from)),
+                _ => None,
+            };
+            if stored.as_deref() == Some(*val) {
+                state_denied(format_args!(
+                    "path segment '{}' equals field '{}' at '{}'",
+                    segment, field, addr
+                ))
+            } else {
+                Ok(())
+            }
+        }
+
         WriteCheck::EitherStateNotNull { lookup_a, lookup_b } => {
-            let addr_a = substitute(lookup_a, captures, session_id);
-            let addr_b = substitute(lookup_b, captures, session_id);
+            let addr_a = lookup_at(lookup_a, captures, session_id, address);
+            let addr_b = lookup_at(lookup_b, captures, session_id, address);
             let a_ok = matches!(state.get(&addr_a), Some(v) if !matches!(v, Value::Null));
             let b_ok = matches!(state.get(&addr_b), Some(v) if !matches!(v, Value::Null));
             if a_ok || b_ok {
                 Ok(())
             } else {
-                Err(format!(
-                    "Neither '{}' nor '{}' exists in state",
+                state_denied(format_args!(
+                    "neither '{}' nor '{}' exists in state",
                     addr_a, addr_b
                 ))
             }
@@ -478,154 +587,6 @@ fn evaluate_single_check(
                 Err(message.clone())
             }
         }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Rule-based snapshot filter
-// ---------------------------------------------------------------------------
-
-/// Generic rule-based snapshot filter. Implements `SnapshotFilter`.
-pub struct RuleSnapshotFilter {
-    transforms: Vec<SnapshotTransform>,
-    visibility: Vec<VisibilityRule>,
-}
-
-impl RuleSnapshotFilter {
-    pub fn new(transforms: Vec<SnapshotTransform>, visibility: Vec<VisibilityRule>) -> Self {
-        Self {
-            transforms,
-            visibility,
-        }
-    }
-
-    /// Apply matching transforms (redact fields) to a ParamValue.
-    fn apply_transforms(&self, mut pv: clasp_core::ParamValue) -> clasp_core::ParamValue {
-        for transform in &self.transforms {
-            if match_address(&transform.path, &pv.address).is_some() {
-                if let Value::Map(ref mut map) = pv.value {
-                    for field in &transform.redact_fields {
-                        map.remove(field.as_str());
-                    }
-                }
-            }
-        }
-        pv
-    }
-
-    /// Check if a path is visible to the session (first-match rule wins).
-    fn is_visible(&self, address: &str, session_id: &str, state: &RouterState) -> bool {
-        for rule in &self.visibility {
-            // Check if this rule matches the address
-            if let Some(ref contains) = rule.path_contains {
-                if !address.contains(contains.as_str()) {
-                    continue;
-                }
-            } else if let Some(ref pattern) = rule.path {
-                if match_address(pattern, address).is_none() {
-                    continue;
-                }
-            }
-            // else: no path/path_contains = catch-all, matches everything
-
-            // This rule matched — evaluate visibility
-            return match &rule.visible {
-                VisibilityMode::Bool(b) => *b,
-                VisibilityMode::Dynamic(mode) => match mode.as_str() {
-                    "owner" => {
-                        // Extract the owner segment from the address
-                        if let Some(ref segment_name) = rule.owner_segment {
-                            if let Some(ref pattern) = rule.path {
-                                if let Some(captures) = match_address(pattern, address) {
-                                    let owner = captures.get(segment_name.as_str()).copied().unwrap_or("");
-                                    if owner == session_id {
-                                        return true;
-                                    }
-                                    // Check if sub-path is public
-                                    if let Some(ref public_sub) = rule.public_sub {
-                                        // Use pattern structure to find the sub-path after
-                                        // the owner segment (avoids fragile string searching)
-                                        let pat_segments: Vec<&str> = pattern.split('/').collect();
-                                        let addr_segments: Vec<&str> = address.split('/').collect();
-                                        if let Some(owner_idx) = pat_segments.iter().position(|s| {
-                                            s.starts_with('{')
-                                                && s.ends_with('}')
-                                                && &s[1..s.len() - 1] == segment_name.as_str()
-                                        }) {
-                                            if owner_idx + 1 < addr_segments.len() {
-                                                let sub_path =
-                                                    addr_segments[owner_idx + 1..].join("/");
-                                                if sub_path == *public_sub
-                                                    || sub_path
-                                                        .starts_with(&format!("{}/", public_sub))
-                                                {
-                                                    return true;
-                                                }
-                                            }
-                                        }
-                                    }
-                                    false
-                                } else {
-                                    false
-                                }
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        }
-                    }
-                    "require_state_not_null" => {
-                        if let Some(ref lookup) = rule.lookup {
-                            if let Some(ref pattern) = rule.path {
-                                if let Some(captures) = match_address(pattern, address) {
-                                    let addr = substitute(lookup, &captures, session_id);
-                                    matches!(state.get(&addr), Some(v) if !matches!(v, Value::Null))
-                                } else {
-                                    false
-                                }
-                            } else {
-                                // No path pattern, just substitute session
-                                let addr = substitute(lookup, &HashMap::new(), session_id);
-                                matches!(state.get(&addr), Some(v) if !matches!(v, Value::Null))
-                            }
-                        } else {
-                            false
-                        }
-                    }
-                    _ => {
-                        tracing::warn!("Unknown visibility mode: '{}', defaulting to hidden", mode);
-                        false
-                    }
-                },
-            };
-        }
-
-        // No rule matched = visible
-        true
-    }
-}
-
-impl SnapshotFilter for RuleSnapshotFilter {
-    fn filter_snapshot(
-        &self,
-        params: Vec<clasp_core::ParamValue>,
-        session: &Session,
-        state: &RouterState,
-    ) -> Vec<clasp_core::ParamValue> {
-        let session_id = session.subject.as_deref().unwrap_or("");
-
-        params
-            .into_iter()
-            .filter_map(|pv| {
-                // Check visibility first (first-match)
-                if !self.is_visible(&pv.address, session_id, state) {
-                    return None;
-                }
-                // Apply transforms (all matching)
-                Some(self.apply_transforms(pv))
-            })
-            .collect()
     }
 }
 

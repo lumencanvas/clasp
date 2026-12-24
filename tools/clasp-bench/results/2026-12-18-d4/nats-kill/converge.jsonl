@@ -1,0 +1,5 @@
+{"address":"/bench/conv/nats-kill","value":31316,"matched":true,"waited_ms":5,"attempts":1}
+{"address":"/bench/conv/nats-kill","value":31316,"matched":true,"waited_ms":17,"attempts":1}
+{"address":"/bench/conv/nats-kill","value":31316,"matched":true,"waited_ms":15,"attempts":1}
+{"address":"/bench/conv/nats-kill","value":31316,"matched":true,"waited_ms":3,"attempts":1}
+{"address":"/bench/conv/nats-kill","value":31316,"matched":true,"waited_ms":24,"attempts":1}

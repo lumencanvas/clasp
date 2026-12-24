@@ -68,20 +68,15 @@ describe('buildRuleJSON', () => {
       expect(rule.trigger).toEqual({ type: 'on_interval', seconds: 30 })
     })
 
-    it('on_session_join trigger', () => {
-      const rule = buildRuleJSON('welcome', {
+    it('session triggers throw: the relay has none and would not start', () => {
+      expect(() => buildRuleJSON('welcome', {
         onSessionJoin: '/room/**',
         then: { emit: ['/room/welcome', { msg: 'Hello' }] },
-      })
-      expect(rule.trigger).toEqual({ type: 'on_session_join', pattern: '/room/**' })
-    })
-
-    it('on_session_leave trigger', () => {
-      const rule = buildRuleJSON('goodbye', {
+      })).toThrow('onSessionJoin is not a trigger')
+      expect(() => buildRuleJSON('goodbye', {
         onSessionLeave: '/room/**',
         then: { emit: ['/room/goodbye', { msg: 'Bye' }] },
-      })
-      expect(rule.trigger).toEqual({ type: 'on_session_leave', pattern: '/room/**' })
+      })).toThrow('onSessionLeave is not a trigger')
     })
 
     it('throws when no trigger specified', () => {
@@ -123,6 +118,18 @@ describe('buildRuleJSON', () => {
       expect(conds).toContainEqual({ address: '/d', op: 'lte', value: 0 })
       expect(conds).toContainEqual({ address: '/e', op: 'ne', value: 'off' })
       expect(conds).toContainEqual({ address: '/f', op: 'eq', value: 42 })
+    })
+
+    it('several operators on one address become one condition each', () => {
+      const rule = buildRuleJSON('range', {
+        when: '/x',
+        if: { '/level': { gt: 1, lt: 5 } },
+        then: { set: ['/y', 1] },
+      })
+      expect(rule.conditions).toEqual([
+        { address: '/level', op: 'gt', value: 1 },
+        { address: '/level', op: 'lt', value: 5 },
+      ])
     })
 
     it('mixed equality and operator conditions', () => {
@@ -232,9 +239,6 @@ describe('buildRuleJSON', () => {
         { type: 'clamp' as const, min: 0, max: 100 },
         { type: 'threshold' as const, value: 50, above: true, below: false },
         { type: 'invert' as const },
-        { type: 'map' as const, table: { on: 1, off: 0 } },
-        { type: 'round' as const, precision: 2 },
-        { type: 'abs' as const },
       ]
       for (const transform of transforms) {
         const rule = buildRuleJSON(`t-${transform.type}`, {
@@ -243,6 +247,20 @@ describe('buildRuleJSON', () => {
         })
         const actions = rule.actions as any[]
         expect(actions[0].transform.type).toBe(transform.type)
+      }
+    })
+
+    it('transforms the relay lacks throw', () => {
+      for (const transform of [
+        { type: 'map' as const, table: { on: 1, off: 0 } },
+        { type: 'round' as const, precision: 2 },
+        { type: 'abs' as const },
+        { type: 'threshold' as const, value: 1, above: 'hot' },
+      ]) {
+        expect(() => buildRuleJSON('t', {
+          when: '/x',
+          then: { setFrom: ['/y'], transform },
+        })).toThrow()
       }
     })
 

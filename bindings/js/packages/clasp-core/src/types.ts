@@ -116,6 +116,13 @@ export interface SubscribeOptions {
   epsilon?: number;
   history?: number;
   window?: number;
+  /**
+   * Ask for the logged events after this log sequence before live ones
+   * (event replay). `0` replays everything the router still holds, and
+   * `RESUME_FROM_PRESENT` starts from now. Deliveries then arrive as LOGGED
+   * messages. Routers without an event log ignore it.
+   */
+  resume?: number | bigint;
 }
 
 /** UNSUBSCRIBE message */
@@ -140,13 +147,19 @@ export interface SetMessage {
 export interface GetMessage {
   type: 'GET';
   address: string;
+  /** Echoed on the reply; send one only to a router whose WELCOME lists `getid`. */
+  correlationId?: number;
 }
 
 /** Timeline keyframe */
 export interface TimelineKeyframe {
+  /** Microseconds from the start of the timeline. */
   time: number;
   value: Value;
-  easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'step';
+  /** Easing to the next keyframe; linear when absent. */
+  easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'step' | 'cubic-bezier';
+  /** Control points [x1, y1, x2, y2] for 'cubic-bezier'. */
+  bezier?: [number, number, number, number];
 }
 
 /** PUBLISH message */
@@ -161,16 +174,28 @@ export interface PublishMessage {
   id?: number;
   phase?: 'start' | 'move' | 'end' | 'cancel';
   timestamp?: number;
-  /** Timeline keyframes (for signal='timeline') */
+  /** @deprecated Never sent. A timeline travels as `value`; see `timelineValue`. */
   keyframes?: TimelineKeyframe[];
-  /** Whether the timeline should loop (for signal='timeline') */
+  /** @deprecated Never sent. A timeline travels as `value`; see `timelineValue`. */
   loop?: boolean;
+}
+
+/**
+ * LOGGED message: an event on a logged address, sent to a subscription that
+ * asked for `resume`, with its position in the router's event log.
+ */
+export interface LoggedMessage {
+  type: 'LOGGED';
+  seq: number;
+  publish: PublishMessage;
 }
 
 /** SNAPSHOT message */
 export interface SnapshotMessage {
   type: 'SNAPSHOT';
   params: ParamValue[];
+  /** The id of the GET this answers, if the GET carried one. */
+  correlationId?: number;
 }
 
 /** Parameter value in snapshot */
@@ -259,6 +284,7 @@ export type Message =
   | SetMessage
   | GetMessage
   | PublishMessage
+  | LoggedMessage
   | SnapshotMessage
   | BundleMessage
   | AckMessage
@@ -280,8 +306,18 @@ export interface ConnectOptions {
   connectionTimeout?: number;
 }
 
-/** Subscription callback */
+/**
+ * Subscription callback. `meta` is given for a param: from a snapshot, or a
+ * live SET that carries its revision (routers 5.0 and later).
+ */
 export type SubscriptionCallback = (value: Value, address: string, meta?: ParamValue) => void;
+
+/** What the router said about itself in its WELCOME. */
+export interface ServerInfo {
+  name: string;
+  version: number;
+  features: string[];
+}
 
 /** Unsubscribe function */
 export type Unsubscribe = () => void;

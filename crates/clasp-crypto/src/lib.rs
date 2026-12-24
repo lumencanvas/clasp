@@ -4,7 +4,7 @@
 //!
 //! ## Layers
 //!
-//! - **Primitives** (`primitives`): Pure crypto operations — AES-256-GCM,
+//! - **Primitives** (`primitives`): Pure crypto operations: AES-256-GCM,
 //!   ECDH P-256, HKDF-SHA256, ECDSA P-256. No CLASP dependency.
 //! - **Protocol** (`protocol`): E2ESession state machine for key exchange
 //!   over CLASP paths.
@@ -15,8 +15,10 @@
 pub mod error;
 pub mod primitives;
 pub mod protocol;
+mod signed;
 pub mod storage;
 pub mod types;
+pub mod wire;
 
 #[cfg(feature = "client")]
 pub mod client;
@@ -33,5 +35,6 @@ pub use protocol::{E2ESession, E2ESessionConfig};
 pub use storage::FileSystemKeyStore;
 pub use storage::{KeyStore, MemoryKeyStore};
 pub use types::{
-    E2EEnvelope, ECDHKeyPair, KeyData, KeyExchangeMessage, SigningKeyPair, TofuRecord,
+    E2EEnvelope, ECDHKeyPair, KeyData, KeyExchangeMessage, PublicKeyAnnouncement, SigningKeyPair,
+    TofuRecord,
 };

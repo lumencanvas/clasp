@@ -51,8 +51,9 @@ pub fn json_to_value(json: &str) -> Value {
 /// syntax with `%` for any sequence.
 ///
 /// This is a simplification: both `*` and `**` map to `%` since DefraDB
-/// does not support path-segment-aware matching. Queries may return
-/// slightly broader results than a strict CLASP pattern would.
+/// does not support path-segment-aware matching, so `/a/*/b` selects
+/// `/a/x/y/b`. The rows must be filtered with the pattern itself; see
+/// [`like_is_exact`].
 pub fn clasp_pattern_to_like(pattern: &str) -> String {
     let mut result = String::with_capacity(pattern.len());
     let mut chars = pattern.chars().peekable();
@@ -73,6 +74,18 @@ pub fn clasp_pattern_to_like(pattern: &str) -> String {
     }
 
     result
+}
+
+/// Whether [`clasp_pattern_to_like`] selects exactly the addresses `pattern`
+/// matches: an address, or a literal prefix followed by `/**`. Then a query
+/// limit can be left to DefraDB; otherwise it selects more, and the limit
+/// applies after the rows are filtered.
+pub fn like_is_exact(pattern: &str) -> bool {
+    const GLOB: [char; 5] = ['*', '?', '[', '{', '\\'];
+    match pattern.strip_suffix("/**") {
+        Some(prefix) => !prefix.contains(GLOB),
+        None => !pattern.contains(GLOB),
+    }
 }
 
 // -- Internal helpers -------------------------------------------------------
@@ -313,5 +326,17 @@ mod tests {
     #[test]
     fn convert_pattern_empty() {
         assert_eq!(clasp_pattern_to_like(""), "");
+    }
+
+    #[test]
+    fn like_is_exact_only_for_an_address_or_a_literal_prefix() {
+        for pattern in ["/a/b", "/a/**", "/**", "/a_b/**"] {
+            assert!(like_is_exact(pattern), "{pattern}");
+        }
+        for pattern in [
+            "/a/*", "/a/*/b", "/a/**/b", "/*/**", "/a/x**", "/a?/**", "/a/{b,c}",
+        ] {
+            assert!(!like_is_exact(pattern), "{pattern}");
+        }
     }
 }

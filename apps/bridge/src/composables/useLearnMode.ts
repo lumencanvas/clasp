@@ -24,6 +24,7 @@ function handleSignal(signal: Signal): boolean {
 }
 
 function detectProtocol(signal: Signal): string {
+  if (signal.protocol && signal.protocol !== ('unknown' as any)) return signal.protocol
   if (signal.address?.startsWith('/mqtt/')) return 'mqtt'
   if (signal.address?.startsWith('/osc/')) return 'osc'
   if (signal.address?.startsWith('/')) return 'clasp'

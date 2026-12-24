@@ -1,10 +1,11 @@
 //! Router state management
 
-use clasp_core::state::{ParamState, StateStore, StateStoreConfig, UpdateError};
+use clasp_core::state::{ClusterRevisions, ParamState, StateStoreConfig, UpdateError};
 use clasp_core::{ParamValue, SetMessage, SignalDefinition, SnapshotMessage, Value};
 use dashmap::DashMap;
-use parking_lot::RwLock;
 use std::time::{Duration, Instant};
+
+use crate::state_backend::{InMemoryStateBackend, ParamBackend, StateBackend};
 
 #[cfg(feature = "journal")]
 use clasp_core::SignalType;
@@ -14,6 +15,14 @@ use clasp_journal::{Journal, JournalEntry};
 use std::sync::Arc;
 
 use crate::SessionId;
+
+#[cfg(feature = "journal")]
+mod journal;
+#[cfg(feature = "journal")]
+mod journal_queue;
+mod write_order;
+#[cfg(feature = "journal")]
+pub use journal_queue::JOURNAL_QUEUE_BYTES;
 
 /// Signal entry with registration time for cleanup
 #[derive(Debug, Clone)]
@@ -63,17 +72,25 @@ type ListenerFn = Box<dyn Fn(&str, &Value) + Send + Sync>;
 
 /// Global router state
 pub struct RouterState {
-    /// Parameter state store
-    params: RwLock<StateStore>,
+    /// Parameter state store, accessed through the `StateBackend` trait. The
+    /// default in-memory backend is sharded by address to avoid a global write
+    /// lock; an optional durable backend is selected via the dispatch enum.
+    params: ParamBackend,
     /// Change listeners (for reactive updates)
     listeners: DashMap<String, Vec<ListenerFn>>,
     /// Signal registry (announced signals from clients) with timestamps
     signals: DashMap<String, SignalEntry>,
     /// Configuration
     config: RouterStateConfig,
+    /// Pod id the parameter store mints cluster revisions under, once cluster
+    /// revision mode is on. `None` is the single-node default. Read only when
+    /// the mode is switched on or inspected, never on the SET path.
+    cluster_origin: parking_lot::RwLock<Option<String>>,
+    /// Serializes applying and delivering writes to one address.
+    write_order: write_order::WriteOrder,
     /// Optional journal for state persistence and replay
     #[cfg(feature = "journal")]
-    journal: Option<Arc<dyn Journal>>,
+    journal: Option<journal_queue::JournalHandle>,
 }
 
 impl RouterState {
@@ -84,29 +101,95 @@ impl RouterState {
     /// Create with specific configuration
     pub fn with_config(config: RouterStateConfig) -> Self {
         Self {
-            params: RwLock::new(StateStore::with_config(config.param_config.clone())),
+            params: ParamBackend::InMemory(InMemoryStateBackend::new(config.param_config.clone())),
             listeners: DashMap::new(),
             signals: DashMap::new(),
             config,
+            cluster_origin: parking_lot::RwLock::new(None),
+            write_order: write_order::WriteOrder::new(),
             #[cfg(feature = "journal")]
             journal: None,
         }
     }
 
+    /// Build router state over a pre-constructed parameter backend, such as the
+    /// DefraDB-backed durable store. Used by `Router::with_defra_state`.
+    #[cfg(feature = "defra-state")]
+    pub(crate) fn with_backend(params: ParamBackend, config: RouterStateConfig) -> Self {
+        Self {
+            params,
+            listeners: DashMap::new(),
+            signals: DashMap::new(),
+            config,
+            cluster_origin: parking_lot::RwLock::new(None),
+            write_order: write_order::WriteOrder::new(),
+            #[cfg(feature = "journal")]
+            journal: None,
+        }
+    }
+
+    /// Switch cluster revision mode on for this pod.
+    ///
+    /// From here on a local Param write mints a hybrid revision,
+    /// `max(current_revision + 1, wall clock in microseconds)`, and is stamped
+    /// with `pod_id` as its origin, so pods that share state over a signal bus
+    /// can order each other's writes (see
+    /// [`ClusterRevisions`] and
+    /// [`apply_remote`](Self::apply_remote)). Off by default: a single node
+    /// keeps the plain 1, 2, 3 sequence.
+    ///
+    /// The router calls this itself when it is served with a cross-pod signal
+    /// bus, passing its own pod id, so there is normally no reason to call it.
+    /// `pod_id` must be the id the bus delivers this pod's writes under.
+    pub fn enable_cluster_revisions(&self, pod_id: &str) {
+        self.set_cluster_revisions(ClusterRevisions::new(pod_id));
+    }
+
+    /// Switch cluster revision mode on with an explicit
+    /// [`ClusterRevisions`], which may carry an injected clock. For tests that
+    /// need deterministic revisions or simulated clock skew. When the router is
+    /// later served with a signal bus it keeps this mode as long as the origin
+    /// equals the router's pod id.
+    pub fn set_cluster_revisions(&self, cluster: ClusterRevisions) {
+        let mut origin = self.cluster_origin.write();
+        *origin = Some(cluster.origin().to_string());
+        self.params.set_cluster_revisions(cluster);
+    }
+
+    /// The pod id cluster revisions are minted under, or `None` when the state
+    /// is in the single-node default mode.
+    pub fn cluster_origin(&self) -> Option<String> {
+        self.cluster_origin.read().clone()
+    }
+
     /// Set the journal for state persistence and replay
     #[cfg(feature = "journal")]
     pub fn set_journal(&mut self, journal: Arc<dyn Journal>) {
-        self.journal = Some(journal);
+        self.journal = Some(journal_queue::JournalHandle::new(journal));
     }
 
     /// Get a reference to the journal (if configured)
     #[cfg(feature = "journal")]
     pub fn journal(&self) -> Option<&Arc<dyn Journal>> {
-        self.journal.as_ref()
+        self.journal.as_ref().map(|handle| &handle.journal)
     }
 
-    /// Register signals from an ANNOUNCE message
-    pub fn register_signals(&self, signals: Vec<SignalDefinition>) {
+    /// Register signals from an ANNOUNCE message, all or none. Returns
+    /// false, registering nothing, when the addresses not yet registered
+    /// among them would take the registry past `max_signals`. Replacing a
+    /// definition already held is always accepted.
+    #[must_use = "a false return means nothing was registered"]
+    pub fn register_signals(&self, signals: Vec<SignalDefinition>) -> bool {
+        if let Some(max) = self.config.max_signals {
+            let new: std::collections::HashSet<&str> = signals
+                .iter()
+                .map(|signal| signal.address.as_str())
+                .filter(|address| !self.signals.contains_key(*address))
+                .collect();
+            if self.signals.len() + new.len() > max {
+                return false;
+            }
+        }
         let now = Instant::now();
         for signal in signals {
             let address = signal.address.clone();
@@ -119,6 +202,7 @@ impl RouterState {
                 },
             );
         }
+        true
     }
 
     /// Query signals matching a pattern
@@ -156,14 +240,20 @@ impl RouterState {
     /// Remove stale params using the configured TTL
     /// Returns the number of params removed
     pub fn cleanup_stale_params(&self, ttl: Duration) -> usize {
-        self.params.write().cleanup_stale(ttl)
+        self.params.cleanup_stale(ttl)
+    }
+
+    /// Release the lock `holder` holds on `address`, leaving the param as
+    /// it is. Returns whether it held one.
+    pub fn release_lock(&self, address: &str, holder: &str) -> bool {
+        self.params.release_lock(address, holder)
     }
 
     /// Run all cleanup operations using configured TTLs
     /// Returns (params_removed, signals_removed)
     pub fn cleanup_stale(&self) -> (usize, usize) {
         let params_removed = if let Some(ttl) = self.config.param_config.param_ttl {
-            self.params.write().cleanup_stale(ttl)
+            self.params.cleanup_stale(ttl)
         } else {
             0
         };
@@ -179,12 +269,12 @@ impl RouterState {
 
     /// Get a parameter value
     pub fn get(&self, address: &str) -> Option<Value> {
-        self.params.read().get_value(address).cloned()
+        self.params.get(address)
     }
 
     /// Get full parameter state
     pub fn get_state(&self, address: &str) -> Option<ParamState> {
-        self.params.read().get(address).cloned()
+        self.params.get_state(address)
     }
 
     /// Set a parameter value
@@ -199,19 +289,33 @@ impl RouterState {
         unlock: bool,
         ttl: Option<clasp_core::Ttl>,
     ) -> Result<u64, UpdateError> {
-        let result =
-            self.params
-                .write()
-                .set(address, value.clone(), writer, revision, lock, unlock, ttl)?;
-
-        // Notify listeners
-        if let Some(listeners) = self.listeners.get(address) {
-            for listener in listeners.iter() {
-                listener(address, &value);
+        // The store consumes the value. Listeners need it afterwards by
+        // reference, so only retain a clone when something is actually
+        // listening on this address; otherwise move the value straight in and
+        // skip the clone. The listener probe costs the same lookup either way.
+        let result = if self.listeners.contains_key(address) {
+            let result =
+                self.params
+                    .set(address, value.clone(), writer, revision, lock, unlock, ttl)?;
+            if let Some(listeners) = self.listeners.get(address) {
+                for listener in listeners.iter() {
+                    listener(address, &value);
+                }
             }
-        }
+            result
+        } else {
+            self.params
+                .set(address, value, writer, revision, lock, unlock, ttl)?
+        };
 
         Ok(result)
+    }
+
+    /// Hold `address`'s place in the write order: apply a write and fan
+    /// it out before dropping the guard, so subscribers get the writes to
+    /// one address in revision order. Never hold two at once.
+    pub(crate) fn write_order(&self, address: &str) -> parking_lot::MutexGuard<'_, ()> {
+        self.write_order.hold(address)
     }
 
     /// Apply a SET message
@@ -226,7 +330,7 @@ impl RouterState {
             msg.ttl,
         )?;
 
-        // Fire-and-forget journal append
+        // Queue the journal append
         #[cfg(feature = "journal")]
         if let Some(ref journal) = self.journal {
             let entry = JournalEntry::from_set(
@@ -236,16 +340,81 @@ impl RouterState {
                 writer.clone(),
                 clasp_core::time::now(),
             );
-            let journal = Arc::clone(journal);
-            tokio::spawn(async move {
-                let _ = journal.append(entry).await;
-            });
+            journal.push(entry);
         }
 
         Ok(result)
     }
 
-    /// Record a PUBLISH event in the journal (fire-and-forget)
+    /// Apply a Param write that arrived from another pod over the signal bus.
+    ///
+    /// `revision` is the revision the publishing pod minted and `origin` is
+    /// that pod's id (the bus delivers it with the signal). The write applies
+    /// if and only if `(revision, origin)` is strictly greater than the pair
+    /// this pod holds for the address: a higher revision wins, and at an equal
+    /// revision the higher origin (string order) wins. Equal revision and equal
+    /// origin is a duplicate and is not applied. Optimistic-lock and lock
+    /// checks are bypassed, since the origin already resolved them. Returns
+    /// whether state changed.
+    ///
+    /// Guaranteed: once every pod has received a write, all of them hold the
+    /// write with the highest `(revision, origin)` for that address, whatever
+    /// the delivery order and however often a write is redelivered.
+    ///
+    /// Not guaranteed:
+    /// - a pod with no subscriber interest in the address is not sent the
+    ///   write, so it holds no copy or a stale copy;
+    /// - locks are not coordinated across pods;
+    /// - revisions follow each pod's wall clock, so with clock skew larger
+    ///   than the gap between two writes the pod with the faster clock wins.
+    ///
+    /// The remote apply is deliberately not journaled: the origin pod journaled
+    /// the authoritative write, exactly as inbound bus Events are not
+    /// re-journaled on the receiving pod.
+    pub fn apply_remote(
+        &self,
+        address: &str,
+        value: Value,
+        revision: u64,
+        origin: Option<&str>,
+        writer: &str,
+        ttl: Option<clasp_core::Ttl>,
+    ) -> bool {
+        self.params
+            .apply_remote(address, value, revision, origin, writer, ttl)
+    }
+
+    /// Apply a write the param buckets decided for `writer` (a strict
+    /// write, see [`crate::param_store`]): `set` carries the revision it
+    /// got there, minted on this pod, `origin`. It is journaled like a SET
+    /// and applied like a write from another pod, so a newer value this pod
+    /// already holds stands. Returns whether state changed.
+    #[cfg(feature = "nats")]
+    pub(crate) fn apply_decided(&self, set: &SetMessage, writer: &SessionId, origin: &str) -> bool {
+        let Some(revision) = set.revision else {
+            return false;
+        };
+        #[cfg(feature = "journal")]
+        if let Some(ref journal) = self.journal {
+            journal.push(JournalEntry::from_set(
+                set.address.clone(),
+                set.value.clone(),
+                revision,
+                writer.clone(),
+                clasp_core::time::now(),
+            ));
+        }
+        self.apply_remote(
+            &set.address,
+            set.value.clone(),
+            revision,
+            Some(origin),
+            writer,
+            set.ttl,
+        )
+    }
+
+    /// Queue a PUBLISH event for the journal
     #[cfg(feature = "journal")]
     pub fn journal_publish(
         &self,
@@ -262,21 +431,20 @@ impl RouterState {
                 author.to_string(),
                 clasp_core::time::now(),
             );
-            let journal = Arc::clone(journal);
-            tokio::spawn(async move {
-                let _ = journal.append(entry).await;
-            });
+            journal.push(entry);
         }
+    }
+
+    /// Drop from this pod's memory the params `eviction` lets go (see
+    /// [`crate::param_store`]). Returns how many were dropped.
+    #[cfg(feature = "nats")]
+    pub(crate) fn evict_params(&self, eviction: &crate::state_backend::Eviction) -> usize {
+        self.params.evict(eviction)
     }
 
     /// Get all parameters matching a pattern
     pub fn get_matching(&self, pattern: &str) -> Vec<(String, ParamState)> {
-        self.params
-            .read()
-            .get_matching(pattern)
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v.clone()))
-            .collect()
+        self.params.get_matching(pattern)
     }
 
     /// Create a snapshot of all params matching a pattern
@@ -293,7 +461,10 @@ impl RouterState {
             })
             .collect();
 
-        SnapshotMessage { params }
+        SnapshotMessage {
+            params,
+            correlation_id: None,
+        }
     }
 
     /// Create a full snapshot
@@ -301,105 +472,19 @@ impl RouterState {
         self.snapshot("**")
     }
 
-    /// Recover state from journal snapshot and replay entries.
-    ///
-    /// Loads the most recent snapshot, then replays any entries appended after
-    /// the snapshot was taken. This enables crash recovery.
-    #[cfg(feature = "journal")]
-    pub async fn recover_from_journal(&self) -> std::result::Result<usize, String> {
-        let journal = self
-            .journal
-            .as_ref()
-            .ok_or_else(|| "No journal configured".to_string())?;
-
-        let mut recovered = 0;
-
-        // Load snapshot if available
-        if let Ok(Some(snapshots)) = journal.load_snapshot().await {
-            for snap in &snapshots {
-                let _ = self.set(
-                    &snap.address,
-                    snap.value.clone(),
-                    &snap.writer,
-                    Some(snap.revision),
-                    false,
-                    false,
-                    None,
-                );
-                recovered += 1;
-            }
-            tracing::info!("Recovered {} params from journal snapshot", recovered);
-        }
-
-        // Replay entries since the snapshot
-        // For simplicity, replay all SET entries (they're idempotent with LWW)
-        if let Ok(entries) = journal.since(0, None).await {
-            for entry in &entries {
-                if entry.msg_type == 0x21 {
-                    // SET
-                    if let Some(revision) = entry.revision {
-                        let _ = self.set(
-                            &entry.address,
-                            entry.value.clone(),
-                            &entry.author,
-                            Some(revision),
-                            false,
-                            false,
-                            None,
-                        );
-                        recovered += 1;
-                    }
-                }
-            }
-            tracing::info!(
-                "Replayed {} journal entries ({} were SET operations)",
-                entries.len(),
-                entries.iter().filter(|e| e.msg_type == 0x21).count()
-            );
-        }
-
-        Ok(recovered)
-    }
-
-    /// Save current state as a journal snapshot.
-    #[cfg(feature = "journal")]
-    pub async fn save_snapshot(&self) -> std::result::Result<u64, String> {
-        let journal = self
-            .journal
-            .as_ref()
-            .ok_or_else(|| "No journal configured".to_string())?;
-
-        let all_params = self.get_matching("**");
-        let snapshots: Vec<clasp_journal::ParamSnapshot> = all_params
-            .into_iter()
-            .map(|(address, state)| clasp_journal::ParamSnapshot {
-                address,
-                value: state.value,
-                revision: state.revision,
-                writer: state.writer,
-                timestamp: state.timestamp,
-            })
-            .collect();
-
-        journal
-            .snapshot(&snapshots)
-            .await
-            .map_err(|e| e.to_string())
-    }
-
     /// Number of parameters
     pub fn len(&self) -> usize {
-        self.params.read().len()
+        self.params.len()
     }
 
     /// Check if empty
     pub fn is_empty(&self) -> bool {
-        self.params.read().is_empty()
+        self.params.is_empty()
     }
 
     /// Clear all state
     pub fn clear(&self) {
-        self.params.write().clear();
+        self.params.clear()
     }
 }
 
@@ -410,178 +495,4 @@ impl Default for RouterState {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_basic_state() {
-        let state = RouterState::new();
-
-        state
-            .set(
-                "/test/value",
-                Value::Float(0.5),
-                &"session1".to_string(),
-                None,
-                false,
-                false,
-                None,
-            )
-            .unwrap();
-
-        let value = state.get("/test/value").unwrap();
-        assert_eq!(value, Value::Float(0.5));
-    }
-
-    #[test]
-    fn test_snapshot() {
-        let state = RouterState::new();
-
-        state
-            .set(
-                "/test/a",
-                Value::Float(1.0),
-                &"s1".to_string(),
-                None,
-                false,
-                false,
-                None,
-            )
-            .unwrap();
-        state
-            .set(
-                "/test/b",
-                Value::Float(2.0),
-                &"s1".to_string(),
-                None,
-                false,
-                false,
-                None,
-            )
-            .unwrap();
-        state
-            .set(
-                "/other/c",
-                Value::Float(3.0),
-                &"s1".to_string(),
-                None,
-                false,
-                false,
-                None,
-            )
-            .unwrap();
-
-        let snapshot = state.snapshot("/test/**");
-        assert_eq!(snapshot.params.len(), 2);
-    }
-
-    #[test]
-    fn test_register_signals() {
-        use clasp_core::SignalType;
-
-        let state = RouterState::new();
-
-        let signals = vec![
-            SignalDefinition {
-                address: "/test/signal1".to_string(),
-                signal_type: SignalType::Param,
-                datatype: Some("float".to_string()),
-                access: None,
-                meta: None,
-            },
-            SignalDefinition {
-                address: "/test/signal2".to_string(),
-                signal_type: SignalType::Event,
-                datatype: Some("bool".to_string()),
-                access: None,
-                meta: None,
-            },
-        ];
-
-        state.register_signals(signals);
-        assert_eq!(state.signal_count(), 2);
-
-        let queried = state.query_signals("/test/**");
-        assert_eq!(queried.len(), 2);
-    }
-
-    #[test]
-    fn test_cleanup_stale_signals() {
-        use clasp_core::SignalType;
-
-        let config = RouterStateConfig {
-            param_config: StateStoreConfig::unlimited(),
-            signal_ttl: Some(Duration::from_millis(10)),
-            max_signals: None,
-        };
-        let state = RouterState::with_config(config);
-
-        let signals = vec![SignalDefinition {
-            address: "/test/signal".to_string(),
-            signal_type: SignalType::Param,
-            datatype: Some("float".to_string()),
-            access: None,
-            meta: None,
-        }];
-
-        state.register_signals(signals);
-        assert_eq!(state.signal_count(), 1);
-
-        // Immediate cleanup should remove nothing
-        let removed = state.cleanup_stale_signals(Duration::from_millis(10));
-        assert_eq!(removed, 0);
-
-        // Wait and cleanup
-        std::thread::sleep(Duration::from_millis(15));
-        let removed = state.cleanup_stale_signals(Duration::from_millis(10));
-        assert_eq!(removed, 1);
-        assert_eq!(state.signal_count(), 0);
-    }
-
-    #[test]
-    fn test_cleanup_stale_all() {
-        use clasp_core::SignalType;
-
-        let config = RouterStateConfig {
-            param_config: StateStoreConfig::with_limits(1000, 1), // 1 second TTL
-            signal_ttl: Some(Duration::from_millis(10)),
-            max_signals: None,
-        };
-        let state = RouterState::with_config(config);
-
-        // Add a param and signal
-        state
-            .set(
-                "/test/param",
-                Value::Float(1.0),
-                &"s1".to_string(),
-                None,
-                false,
-                false,
-                None,
-            )
-            .unwrap();
-
-        let signals = vec![SignalDefinition {
-            address: "/test/signal".to_string(),
-            signal_type: SignalType::Param,
-            datatype: Some("float".to_string()),
-            access: None,
-            meta: None,
-        }];
-        state.register_signals(signals);
-
-        assert_eq!(state.len(), 1);
-        assert_eq!(state.signal_count(), 1);
-
-        // Wait for signal TTL to expire
-        std::thread::sleep(Duration::from_millis(15));
-        let (params_removed, signals_removed) = state.cleanup_stale();
-
-        // Signal should be removed, param should still be there (1 second TTL)
-        assert_eq!(signals_removed, 1);
-        assert_eq!(params_removed, 0);
-        assert_eq!(state.signal_count(), 0);
-        assert_eq!(state.len(), 1);
-    }
-}
+mod tests;

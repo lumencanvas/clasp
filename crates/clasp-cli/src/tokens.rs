@@ -99,7 +99,7 @@ impl TokenRecord {
         }
 
         if let Some(expires_at) = self.expires_at {
-            info = info.with_expires_at(UNIX_EPOCH + Duration::from_secs(expires_at));
+            info = info.with_expires_at(clasp_core::security::from_unix_timestamp(expires_at));
         }
 
         Ok(info)
@@ -148,21 +148,9 @@ impl TokenStore {
         let content =
             serde_json::to_string_pretty(self).context("Failed to serialize token store")?;
 
-        std::fs::write(path, &content)
+        // Tokens are secrets: the file is 0600 from the moment it exists.
+        crate::write_secret_file(path, content.as_bytes())
             .with_context(|| format!("Failed to write token file: {}", path.display()))?;
-
-        // Set restrictive permissions on Unix (tokens are sensitive)
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let permissions = std::fs::Permissions::from_mode(0o600);
-            std::fs::set_permissions(path, permissions).with_context(|| {
-                format!(
-                    "Failed to set permissions on token file: {}",
-                    path.display()
-                )
-            })?;
-        }
 
         Ok(())
     }
@@ -263,9 +251,9 @@ pub fn create_token(
 
 /// Format a Unix timestamp as a human-readable string
 pub fn format_timestamp(ts: u64) -> String {
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::SystemTime;
 
-    let time = UNIX_EPOCH + Duration::from_secs(ts);
+    let time = clasp_core::security::from_unix_timestamp(ts);
     let now = SystemTime::now();
 
     match time.duration_since(now) {
@@ -291,6 +279,23 @@ pub fn default_token_file() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("."))
         .join("clasp")
         .join("tokens.json")
+}
+
+/// The comma-separated scopes of a capability token, each one a router
+/// accepts or a custom action ([`clasp_caps::check_scope`]).
+pub fn checked_cap_scopes(scopes: &str) -> Result<Vec<String>> {
+    let list: Vec<String> = scopes
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if list.is_empty() {
+        anyhow::bail!("no scopes given");
+    }
+    for scope in &list {
+        clasp_caps::check_scope(scope)?;
+    }
+    Ok(list)
 }
 
 #[cfg(test)]

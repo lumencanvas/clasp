@@ -1,0 +1,6 @@
+clasp-relay 5.0.0, relay-scaling at 8499533557347906bd5ef1a9a8350513ac098651, --features full
+mosquitto 2.0.18 (Ubuntu 24.04 package)
+emqx/emqx:5.8.6            image a1e3d10fa1dc
+emqx/nanomq:latest         image ed5a9bb892f5 (pulled 2026-12-18)
+centrifugo/centrifugo:v6   image dd6be8f36884, Centrifugo v6.10.6
+clasp-compare (load) built from the same commit on cb-load

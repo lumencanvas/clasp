@@ -303,7 +303,11 @@ fn test_v3_encoding_starts_with_message_type() {
     assert_eq!(encoded[4], 0x01, "HELLO payload should start with 0x01");
 }
 
+/// A wall-clock check, so it fails on a busy machine (as on a loaded CI
+/// runner) whatever the code does. Run it on an idle one:
+/// `cargo test -p clasp-core --test codec_tests -- --ignored benchmark`.
 #[test]
+#[ignore = "timing benchmark; flaky under load"]
 fn test_v3_benchmark_set_encoding() {
     // Verify encoding is reasonably fast (note: debug builds are slower)
     use std::time::Instant;

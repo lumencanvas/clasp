@@ -1,0 +1,86 @@
+{
+  "scenario": {
+    "name": "fanin-25k",
+    "kind": "fanin",
+    "url": "wss://bench.test:443",
+    "token": null,
+    "tls_accept_invalid_certs": true,
+    "connections": 1000,
+    "room_size": 50,
+    "rate": 12.5,
+    "signal": "param",
+    "payload_bytes": 0,
+    "duration_secs": 60.0,
+    "warmup_secs": 10.0,
+    "drain_secs": 2.0,
+    "connect_rate": 500.0,
+    "subscribe": true,
+    "slow_fraction": 0.0,
+    "local_addrs": [],
+    "address_prefix": "/bench",
+    "relay_pid": null,
+    "connect_timeout_secs": 10.0,
+    "storm_spread_secs": 0.0,
+    "reconnect_retries": 5,
+    "acks": false,
+    "rejoin": false,
+    "report_every_secs": 1.0,
+    "intervals_path": "/root/results/2026-12-16-a/caddy-fanin-12k/intervals.jsonl"
+  },
+  "started_unix": 1797465006,
+  "elapsed_secs": 74.440042447,
+  "connects": {
+    "attempted": 1001,
+    "ok": 1001,
+    "failed": 0,
+    "failures": {},
+    "latency_us": {
+      "count": 1001,
+      "mean": 584787.4,
+      "p50": 616959,
+      "p90": 1018879,
+      "p99": 1143807,
+      "p999": 1154047,
+      "max": 1211391
+    }
+  },
+  "traffic": {
+    "publishers": 1000,
+    "reading_subscribers": 1,
+    "slow_subscribers": 0,
+    "sent": 750003,
+    "expected": 750003,
+    "delivered": 451372,
+    "delivery_ratio": 0.6018269260256293,
+    "sent_per_sec": 12500.05,
+    "delivered_per_sec": 7522.866666666667,
+    "latency_us": {
+      "count": 451372,
+      "mean": 111543.9,
+      "p50": 60127,
+      "p90": 282111,
+      "p99": 584703,
+      "p999": 807935,
+      "max": 1076223
+    },
+    "send_lag_us": {
+      "count": 750003,
+      "mean": 1115.1,
+      "p50": 1110,
+      "p90": 1706,
+      "p99": 2081,
+      "p999": 2271,
+      "max": 2575
+    },
+    "gaps": 351112,
+    "reordered": 0,
+    "dropped_publishers": 0,
+    "dropped_subscribers": 0
+  },
+  "client": {
+    "user_cpu_secs": 30.161567,
+    "sys_cpu_secs": 16.159064,
+    "cpu_per_sec": 0.622254226050173,
+    "max_rss_kb": 198512
+  }
+}

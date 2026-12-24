@@ -6,48 +6,50 @@ All diagrams use [Mermaid](https://mermaid.js.org/) syntax.
 
 ```mermaid
 flowchart TD
-    A[User opens app] --> B{Has token in localStorage?}
-    B -->|Yes| C[Navigate to /chat]
-    B -->|No| D[Navigate to /auth]
+    A[User opens /] --> E0{User choice}
+    E0 -->|Name + relay URL, Connect| H[POST /auth/guest]
+    E0 -->|Sign up or sign in| D[Navigate to /auth]
+    A2[User opens /chat without a token] --> D
 
     D --> E{User choice}
     E -->|Register| F[POST /auth/register]
     E -->|Login| G[POST /auth/login]
-    E -->|Guest| H[POST /auth/guest]
 
     F -->|Rate limit check| F1{IP blocked?}
     F1 -->|Yes| F2[429 Too Many Requests]
-    F1 -->|No| F3{Username taken?}
+    F1 -->|No| F3{Username taken, in any case?}
     F3 -->|Yes| F4[409 Conflict]
     F3 -->|No| F5[Argon2 hash password]
     F5 --> F6[Insert into SQLite]
     F6 --> F7[Generate CPSK token with scopes]
     F7 --> I
 
-    G -->|Rate limit check| G1{IP or username blocked?}
+    G -->|Rate limit check| G1{IP blocked?}
     G1 -->|Yes| G2[429 Too Many Requests]
-    G1 -->|No| G3[Lookup user in SQLite]
-    G3 -->|Not found| G4[401 Unauthorized]
+    G1 -->|No| G1b[Wait if the username has 5+ recent failures]
+    G1b --> G3[Lookup user in SQLite]
+    G3 -->|Not found| G5
     G3 -->|Found| G5[Argon2 verify password]
-    G5 -->|Wrong| G6[401 + record failed attempt]
-    G5 -->|Correct| G7[Clear rate limit + generate token]
+    G5 -->|Wrong or no user| G6[401 + record failed attempt]
+    G5 -->|Correct| G7[Clear username counter + generate token]
     G7 --> I
 
     H -->|Rate limit check| H1{IP blocked?}
     H1 -->|Yes| H2[429 Too Many Requests]
-    H1 -->|No| H3{user_id provided?}
-    H3 -->|Yes| H4{Valid format? Not taken?}
-    H4 -->|Invalid| H5[400/409 Error]
-    H4 -->|Valid| H6[Generate token with scopes]
-    H3 -->|No| H6
+    H1 -->|No| H3{user_id + guest_secret provided?}
+    H3 -->|Yes| H4{Valid format, a guest id, secret matches?}
+    H4 -->|No| H5[400/409 Error, app asks again without the id]
+    H4 -->|Yes| H6[Generate token with scopes]
+    H3 -->|No| H7[New guest id + guest_secret]
+    H7 --> H6
     H6 --> I
 
-    I[Store token + userId in localStorage] --> C
-    C --> J[useClasp.connect with token]
+    I[Store token + userId in localStorage] --> J[useClasp.connect with token]
     J --> K[WebSocket HELLO + token]
     K --> L[Relay validates token]
     L --> M[WELCOME + SNAPSHOT]
-    M --> N[App ready]
+    M --> C[Navigate to /chat]
+    C --> N[App ready]
 ```
 
 ## Room Lifecycle
@@ -66,26 +68,26 @@ stateDiagram-v2
 
     Active --> Encrypted: enableEncryption(roomId)
     note right of Encrypted
-        1. Generate AES-256-GCM key
-        2. Persist to IndexedDB
-        3. Publish ECDH pubkey
+        1. Session makes a new group key
+        2. Key kept in the key store (IndexedDB)
+        3. Publish signed announcement
     end note
 
     Active --> Active: Members join/leave
     Encrypted --> Encrypted: Members join/leave
 
-    Encrypted --> KeyRotation: Admin bans user
+    Encrypted --> KeyRotation: Creator or admin bans user
     note right of KeyRotation
-        1. Remove banned peer's cached key
-        2. Generate new AES room key
-        3. Distribute to remaining peers
+        1. Forget the banned member's announcement
+        2. Session makes a new group key
+        3. Seal it for each remaining member
     end note
     KeyRotation --> Encrypted: New key active
 
     Active --> Deleted: Creator deletes room
     Encrypted --> Deleted: Creator deletes room
     note right of Deleted
-        1. Set registry entry to null
+        1. Set registry entries to null (public and namespace)
         2. Remove from local state
         3. Leave room
     end note
@@ -95,38 +97,40 @@ stateDiagram-v2
 
 ## E2E Key Exchange Sequence
 
+`@clasp-to/crypto` wire v2. Every announcement and key exchange message is signed by the sender's identity key and carries the room, the sender, the recipient and the time.
+
 ```mermaid
 sequenceDiagram
     participant A as Alice (key holder)
     participant R as CLASP Relay
     participant B as Bob (new member)
 
-    Note over A: Has room key + ECDH key pair
+    Note over A: Has room key + identity key
     Note over B: Joins encrypted room, no key
 
-    B->>R: subscribe(/room/R1/crypto/keyex/bob)
-    B->>R: set(/room/R1/crypto/pubkey/bob, {publicKey})
+    B->>R: subscribe(/room/R1/_e2e/keyex/bob)
+    B->>R: set(/room/R1/_e2e/pubkey/bob, signed announcement)
 
-    R->>A: UPDATE: /room/R1/crypto/pubkey/bob
+    R->>A: SET: /room/R1/_e2e/pubkey/bob
 
-    Note over A: Derive shared secret
-    A->>A: ECDH(alice.private, bob.public)
-    A->>A: HKDF-SHA256(shared, info="clasp-chat-keyex-v1")
-    A->>A: AES-GCM encrypt room key with shared secret
+    A->>A: Check signature, time, password proof
+    A->>A: Pin Bob's identity key (TOFU)
+    A->>A: ECDH + HKDF, seal room key for Bob
 
-    A->>R: emit(/room/R1/crypto/keyex/bob, {encryptedKey, iv, senderPublicKey})
+    A->>R: emit(/room/R1/_e2e/keyex/bob, signed key exchange)
 
-    R->>B: EVENT: /room/R1/crypto/keyex/bob
+    R->>B: PUBLISH: /room/R1/_e2e/keyex/bob
 
-    Note over B: Derive same shared secret
-    B->>B: ECDH(bob.private, alice.public)
-    B->>B: HKDF-SHA256(shared, info="clasp-chat-keyex-v1")
-    B->>B: AES-GCM decrypt room key
+    B->>B: Check signature, recipient, time, proof
+    B->>B: Pin Alice's identity key, open room key
+    B->>B: onGroupKey: stop waiting
 
     Note over B: Can now encrypt/decrypt messages
 ```
 
 ## Password-Gated Key Exchange
+
+The room secret is PBKDF2(password, salt). Room meta has the salt and `passwordCheck` (a hash of the secret); the secret is never sent.
 
 ```mermaid
 sequenceDiagram
@@ -134,22 +138,17 @@ sequenceDiagram
     participant R as CLASP Relay
     participant H as Key Holder
 
-    J->>J: PBKDF2(password, room salt) -> hash
-    J->>R: set(/room/R1/crypto/proof/joiner, {hash, timestamp})
-    J->>R: set(/room/R1/crypto/pubkey/joiner, {publicKey})
+    J->>J: secret = PBKDF2(password, meta.passwordSalt)
+    J->>J: Check hash(secret) == meta.passwordCheck
+    J->>R: set(/room/R1/_e2e/pubkey/joiner, announcement + HMAC(secret) proof)
 
-    R->>H: UPDATE: /room/R1/crypto/pubkey/joiner
+    R->>H: SET: /room/R1/_e2e/pubkey/joiner
 
-    Note over H: Password room detected
-    H->>R: subscribe(/room/R1/crypto/proof/joiner)
-    R->>H: UPDATE: proof data
-
-    alt proof.hash === expectedHash
-        H->>H: Derive shared secret + encrypt room key
-        H->>R: emit(/room/R1/crypto/keyex/joiner, {encryptedKey, ...})
-        R->>J: EVENT: encrypted room key
-        J->>J: Decrypt room key
-    else proof.hash !== expectedHash OR timeout (2s)
+    alt proof checks with H's secret
+        H->>R: emit(/room/R1/_e2e/keyex/joiner, sealed key + proof)
+        R->>J: PUBLISH: sealed room key
+        J->>J: Check proof, open room key
+    else no proof or wrong secret
         Note over H: Skip key exchange
         Note over J: Remains without key
     end
@@ -190,39 +189,39 @@ stateDiagram-v2
 | `PRESENCE_STALE` | 25,000 ms | Time before a participant is considered stale |
 | `TYPING_TIMEOUT` | 2,000 ms | Idle time before typing indicator clears |
 | `TYPING_EXPIRE` | 3,000 ms | Remote typing indicator auto-expiry |
-| `DISCONNECT_GRACE` | 5,000 ms | Grace period before marking disconnected |
+| `DISCONNECT_GRACE` | 5,000 ms | Grace period before a disconnected video peer connection is closed |
 
 ## Message Flow (Encrypted Room)
 
 ```mermaid
 flowchart TD
-    A[User types message] --> B{Rate limit check}
+    A[User types message] --> F{Waiting for key?}
+    F -->|Yes| G[Show key-wait warning]
+    F -->|No| B{Rate limit check}
     B -->|Blocked| C[Show throttle warning]
     B -->|OK| D{Starts with /?}
-    D -->|Yes| E[Route to plugin system]
-    D -->|No| F{Waiting for key?}
-    F -->|Yes| G[Show key-wait warning]
-    F -->|No| H[Build message payload]
+    D -->|Yes, a known command| E[Route to plugin system]
+    D -->|No, or unknown command| H[Build and sign message payload]
 
     H --> I{Room encrypted?}
     I -->|No| J[Emit plaintext payload]
-    I -->|Yes| K[AES-GCM encrypt text]
-    K --> L{Has image?}
-    L -->|Yes| M[AES-GCM encrypt image separately]
-    L -->|No| N[Emit encrypted payload]
-    M --> N
+    I -->|Yes| K[Encrypt whole message into one envelope]
+    K --> L{Have a key?}
+    L -->|No| Y[Show no-key warning, send nothing]
+    L -->|Yes| N[Emit envelope]
 
-    H --> O[Add optimistic local message]
-    H --> P[Persist to IndexedDB]
+    J --> O[Add optimistic local message]
+    N --> O
+    O --> P[Persist to IndexedDB]
 
     J --> Q[CLASP emit to /room/rid/messages]
     N --> Q
 
     Q --> R[Relay fans out to subscribers]
     R --> S[Other clients receive]
-    S --> T{encrypted: true?}
+    S --> T{E2E envelope?}
     T -->|No| U[Display plaintext]
-    T -->|Yes| V[AES-GCM decrypt]
+    T -->|Yes| V[Decrypt, bound to address and sender]
     V --> W{Decrypt success?}
     W -->|Yes| U
     W -->|No| X[Show key-unavailable placeholder]
@@ -238,10 +237,9 @@ stateDiagram-v2
     Connecting --> Connected: WELCOME received
     Connecting --> Disconnected: Connection error
 
-    Connected --> Disconnected: onDisconnect
-    Connected --> Reconnecting: Connection lost (auto-reconnect enabled)
-    Reconnecting --> Connected: onReconnect
-    Reconnecting --> Disconnected: Max retries exceeded
+    Connected --> Reconnecting: Connection lost (onDisconnect, auto-reconnect enabled)
+    Reconnecting --> Connected: WELCOME again (onConnect)
+    Reconnecting --> Disconnected: 10 attempts failed, or relay refused the token (ERROR 300 or 302)
 
     Connected --> Disconnected: useClasp.disconnect()
 ```
@@ -252,7 +250,8 @@ stateDiagram-v2
 flowchart TD
     A[joinChat called] --> B[Load cached messages from IndexedDB]
     B --> C[Subscribe to /room/rid/messages]
-    C --> D[Subscribe to /room/rid/presence/*]
+    C --> C2[Watch /room/rid/kicks/uid]
+    C2 --> D[Subscribe to /room/rid/presence/*]
     D --> E[Subscribe to /room/rid/typing/*]
     E --> F[Load room key from IndexedDB]
 
@@ -264,7 +263,7 @@ flowchart TD
     J -->|Yes| K[Subscribe key exchange]
     J -->|No| L[Set waitingForKey = true]
     L --> M[Subscribe key exchange]
-    M --> N[Request room key - publish ECDH pubkey]
+    M --> N[Request room key - publish signed announcement]
     N --> O[Start retry interval every 5s]
 
     K --> I
@@ -288,17 +287,17 @@ sequenceDiagram
     Note over A,B: Prerequisite: A and B are friends
 
     A->>A: createDM(B.id, B.name)
-    Note over A: roomId = dm-{sort(A.id, B.id)}
+    Note over A: roomId = dm-{first 8 of each id, sorted}
 
-    A->>R: set(/chat/room/{roomId}/meta, {type:DM, dmUsers})
-    A->>R: set(/chat/user/{B.id}/dms/{roomId}, {fromId, fromName, timestamp})
+    A->>R: set(/chat/room/{roomId}/meta, {type:DM, creatorId, dmUsers})
+    A->>R: set(/chat/user/{B.id}/dms/{roomId}, {fromId, fromName, roomId, timestamp})
 
-    R->>B: UPDATE: /chat/user/{B.id}/dms/{roomId}
+    R->>B: SET: /chat/user/{B.id}/dms/{roomId}
 
     Note over B: handleIncomingDM()
     B->>B: Add room to local state + joinedRoomIds
-    B->>R: get(/chat/room/{roomId}/meta)
-    R->>B: Room metadata (dmUsers map)
+    B->>R: subscribe(/chat/room/{roomId}/meta)
+    R->>B: SNAPSHOT: room metadata (dmUsers map)
 
     Note over A,B: Both can now exchange messages at /chat/room/{roomId}/messages
 ```
@@ -356,10 +355,12 @@ Namespace metadata is stored at `/chat/registry/ns-meta/{path}`:
 }
 ```
 
-Password protection is stored separately at `/chat/registry/ns-meta/{path}/__auth`:
+A password-protected namespace adds two fields to the same meta (see `lib/roomPassword.js`):
 ```json
 {
-  "passwordHash": "<PBKDF2 hash>",
-  "passwordSalt": "<random salt>"
+  "passwordSalt": "<random salt>",
+  "passwordCheck": "<SHA-256 of PBKDF2(password, salt)>"
 }
 ```
+
+The namespace password is a client-side gate: it decides whether the app lists the namespace's rooms, and the relay does not enforce it. Namespaces from before 5.0 kept a hash at `.../__auth`, which the relay hides from every client, so they open without a password until their creator sets one again.
