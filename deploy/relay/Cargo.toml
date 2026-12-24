@@ -13,6 +13,13 @@ edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 description = "CLASP multi-protocol relay server"
+repository = "https://github.com/lumencanvas/clasp"
+homepage = "https://clasp.to"
+readme = "README.md"
+keywords = ["clasp", "relay", "websocket", "mqtt", "osc"]
+categories = ["network-programming", "multimedia"]
+# Deployment files stay in the repository; the crate is the relay itself.
+exclude = ["Dockerfile", "digitalocean/", ".cargo/", ".gitignore"]
 
 [lib]
 name = "clasp_relay"

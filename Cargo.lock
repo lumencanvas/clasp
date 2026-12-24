@@ -848,7 +848,6 @@ dependencies = [
 name = "clasp-bridge"
 version = "5.0.0"
 dependencies = [
- "anyhow",
  "artnet_protocol 0.2.0",
  "async-trait",
  "axum",
@@ -1059,7 +1058,6 @@ dependencies = [
 name = "clasp-discovery"
 version = "5.0.0"
 dependencies = [
- "anyhow",
  "async-trait",
  "axum",
  "clasp-core",
@@ -1399,7 +1397,6 @@ dependencies = [
 name = "clasp-transport"
 version = "5.0.0"
 dependencies = [
- "anyhow",
  "async-trait",
  "btleplug",
  "bytes",
