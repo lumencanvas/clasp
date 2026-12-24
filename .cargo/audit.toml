@@ -1,6 +1,6 @@
 # cargo audit settings for the workspace. Every ignored advisory says why
 # it does not reach a shipped build; remove the entry when the dependency
-# moves past it (.internal/PLAN-2026-12-11.md, X).
+# moves past it.
 [advisories]
 ignore = [
     # curve25519-dalek 4 (via ed25519-dalek): the bug is in the AVX-512

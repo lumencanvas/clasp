@@ -77,5 +77,6 @@ ENV/
 *.pdb
 apps/docs/.vite/
 
-# Benchmark rig state: droplet expiry records, guard, NATS test password
-.internal/rig/
+# Maintainer notes and benchmark rig state (droplet records, NATS test
+# password): kept on the maintainer's machine, not in the repository
+.internal/
