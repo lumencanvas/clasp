@@ -38,7 +38,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/lumencanvas/clasp",
+    "url": "git+https://github.com/lumencanvas/clasp.git",
     "directory": "bindings/js/packages/clasp-relay"
   },
   "keywords": [
