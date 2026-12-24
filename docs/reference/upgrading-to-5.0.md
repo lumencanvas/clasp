@@ -20,7 +20,7 @@ What changes for an app, device or deployment that already uses CLASP 4.x or 3.x
 | A `clasp-relay` or `clasp-router` deployment | **Must check** flags, ports, Docker volume ownership. Follow [Upgrade a relay, step by step](#upgrade-a-relay-step-by-step); details in [Relay](#relay-operators) and [Deployment](#deployment). |
 | A DigitalOcean Marketplace relay made with 4.5 | **Should check.** It runs `:latest`, so a pull after the release runs 5.0. That starts with its 4.5 flags, reads them as 4.5 did and logs a warning for each. Pin the image first so you can roll back: see [step 1](#upgrade-a-relay-step-by-step). |
 | Protocol bridges (HTTP, WebSocket, sACN, MQTT, DMX) | **Must check** the HTTP bridge and sACN. See [Bridges](#bridges). |
-| MQTT clients of an authenticated relay | **Must** give each one a token with scopes. See [Tokens and scopes](#tokens-and-scopes). |
+| MQTT clients of an authenticated relay | **Must** give each one a token with scopes, or let clients without a password in with `--mqtt-anonymous-scopes`. See [Tokens and scopes](#tokens-and-scopes). |
 | A cluster (NATS bus, several pods) | New in 5.0, nothing to upgrade. See [Clusters](#clusters) for how it differs from a single relay. |
 | Arduino or `no_std` devices | Usually none. Check [`**` matching](#a-trailing--no-longer-matches-the-parent). |
 
@@ -66,7 +66,7 @@ A 5.0 relay given a 4.5 command line starts and behaves as 4.5 did. Each option 
 |---|---|---|
 | No `--app-config` | Uses the one `*.json` file in `/etc/clasp` (the Docker image holds `chat.json` there) or else `./config`, if the folder holds exactly one. | `--app-config <file>`. |
 | `--auth-port` and no app config at all | Gives every guest, registered user and login `read:/**` and `write:/**`: anyone who reaches the auth port can read and write everything. | `--app-config` with `scopes`, or `--no-guest --no-register`. |
-| `--mqtt-port` with `--auth-port`, without TLS | Serves MQTT in the clear. **Not as 4.5:** MQTT clients now need a token as the password (4.5 let them in without one, with full access). | `--mqtt-tls` with `--cert` and `--key`, or `--allow-plaintext-mqtt` to accept it. |
+| `--mqtt-port` with `--auth-port`, without TLS | Serves MQTT in the clear. **Not as 4.5:** MQTT clients now need a token as the password (4.5 let them in without one, with full access). | `--mqtt-tls` with `--cert` and `--key`, or `--allow-plaintext-mqtt` to accept it. For devices without a token, `--mqtt-anonymous-scopes` with the topics they use (or `--allow-anonymous-mqtt` for the whole MQTT namespace). |
 | `--osc-port` with `--auth-port` | Serves OSC without tokens. | Drop OSC, or `--allow-unauthenticated-osc` to accept it. |
 | `--token-ttl 0` with `--auth-port` | Tokens last a year (4.5: forever). | A lifetime in seconds. |
 | `--persist-interval 0` | Writes a snapshot every 30 s (4.5 wrote none until shutdown). | At least 1. |
@@ -267,7 +267,7 @@ Apply when the router runs with authentication.
 **Must check:**
 
 - **A session ends with its token.** 4.5 checked a token only at HELLO, so a session stayed open after its token expired or was revoked. A 5.0 router closes a session with ERROR 302 when its token expires, and every `--token-recheck` seconds (default 15) checks each session's token again: a revoked or unknown token closes the session with ERROR 300 (after two checks in a row), and a token whose scopes changed closes it with ERROR 301 so the client reconnects with the new scopes. MQTT connections end the same way. With the relay's default `--token-ttl` of 24 hours, a page or device connected longer than its token is disconnected; the 5.0 JS and Python clients then try once, are refused, report `CLASP error 302` to their error callback and stop. Get a new token (log in again, or use a longer-lived token for devices) and connect again.
-- **MQTT clients need a token.** A 4.5 relay served MQTT without authentication even with `--auth-port`, and any MQTT client could read and write every topic. On a 5.0 relay that requires tokens, an MQTT client sends its token as the CONNECT password; SUBSCRIBE needs a read scope (failure return code otherwise) and PUBLISH a write scope (dropped otherwise, still acknowledged at QoS 1). See also [MQTT on an authenticated relay without TLS](#relay-operators).
+- **MQTT clients need a token.** A 4.5 relay served MQTT without authentication even with `--auth-port`, and any MQTT client could read and write every topic. On a 5.0 relay that requires tokens, an MQTT client sends its token as the CONNECT password; SUBSCRIBE needs a read scope (failure return code otherwise) and PUBLISH a write scope (dropped otherwise, still acknowledged at QoS 1). Devices that cannot be given a token can be let in without a password: `--mqtt-anonymous-scopes "read:/mqtt/sensors/**,write:/mqtt/sensors/**"` holds them to those scopes, and `--allow-anonymous-mqtt` alone gives them the MQTT namespace, as 4.5 did. See also [MQTT on an authenticated relay without TLS](#relay-operators).
 - **GET needs a `read` or `admin` scope.** A `write` scope no longer allows GET, and a write-only token no longer receives values at connect.
 - **A subscription must fit inside a read scope.** A `read:/public/*` token can no longer SUBSCRIBE to `/public/**`; it gets ERROR 301 (MQTT: failed SUBACK). Tokens whose scopes covered their subscriptions see no change.
 - **The snapshot at connect** holds only what the token may read (it held everything before).
@@ -304,7 +304,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags starts; 
 |---|---|
 | Entity registry, journal API, `/auth/revoke` on the auth port | Only on the new `--admin-port`, bound to `--admin-host` (default 127.0.0.1). `/api/trust-anchors` stays public. |
 | Health and metrics on `--host` (0.0.0.0) | On `--health-host` and `--metrics-host`, default 127.0.0.1. A probe from another container or Kubernetes needs `--health-host 0.0.0.0`. |
-| MQTT clients of an authenticated relay got in without a token, with full access | Need a token as the MQTT password, and are held to its scopes. |
+| MQTT clients of an authenticated relay got in without a token, with full access | Need a token as the MQTT password, and are held to its scopes, unless the relay is given `--allow-anonymous-mqtt` or `--mqtt-anonymous-scopes`. |
 | Rendezvous on by default on 7340 | Off unless `--rendezvous-port`. Unregister and refresh need the `secret` returned at registration; with auth, register and discover need a token. |
 | Federation leaf token with read scopes | Also needs `federation:<pattern>` scopes for its namespaces (or admin). |
 | `POST /api/entities/{id}/token` | Removed. Mint offline with `clasp token entity mint --key`. |
@@ -322,7 +322,7 @@ Flags and defaults of `clasp-relay` 5.0. A relay started with 4.x flags starts; 
 
 **Guests:** the relay now chooses every guest id and returns a `guest_secret`. A returning guest sends both. A client that made up its own id gets a new one once. The SDK's `guest()` never sent an id and needs no change.
 
-**New and optional:** `POST /auth/logout`, `POST /auth/revoke` (admin port), `--no-guest`, `--no-register`, `--token-audience`, `--entity-token-max-age`, `--mqtt-tls` (MQTT over TLS with `--cert` and `--key`).
+**New and optional:** `POST /auth/logout`, `POST /auth/revoke` (admin port), `--no-guest`, `--no-register`, `--token-audience`, `--entity-token-max-age`, `--mqtt-tls` (MQTT over TLS with `--cert` and `--key`), `--allow-anonymous-mqtt` and `--mqtt-anonymous-scopes` (MQTT clients without a password).
 
 **Logs:** a slow client no longer writes one warning per dropped message. It gets one warning per notification window (`Session ... is not keeping up: N messages dropped in the last 10 seconds`), and the single drops are at debug. If you alerted on the old `Dropping ... message` warning, alert on the `clasp_signal_drops_total` metric instead. A write to a client that has already disconnected is logged at debug, not error.
 

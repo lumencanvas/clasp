@@ -13,7 +13,7 @@
 //! | Username/Password | Token auth |
 
 use bytes::{Bytes, BytesMut};
-use clasp_core::{SetMessage, SignalType, TokenInfo};
+use clasp_core::{SetMessage, SignalType};
 use dashmap::DashMap;
 use mqttbytes::v4::{
     ConnAck, ConnectReturnCode, Packet, PingResp, Publish, SubAck, SubscribeReasonCode,
@@ -28,6 +28,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 mod config;
 mod conn;
+mod login;
 pub use config::{MqttServerConfig, TlsConfig};
 mod session;
 use session::MqttSession;
@@ -54,7 +55,7 @@ use crate::session::{Session, SessionId};
 use crate::state::RouterState;
 use crate::subscription::{Subscription, SubscriptionManager};
 
-use clasp_core::security::{TokenValidator, ValidationResult};
+use clasp_core::security::TokenValidator;
 
 /// MQTT Server Adapter
 ///
@@ -392,54 +393,15 @@ async fn handle_mqtt_connection(
     let client_id = connect.client_id.clone();
     debug!("MQTT CONNECT from {} (client_id: {})", peer_addr, client_id);
 
-    // Validate credentials if required. A valid token's scopes and expiry
-    // are kept on the session, so MQTT traffic is held to the same scopes as
-    // a CLASP client presenting that token.
-    let mut auth: Option<(String, TokenInfo)> = None;
-    if config.require_auth {
-        use ConnectReturnCode::{BadUserNamePassword, NotAuthorized, ServiceUnavailable};
-        let Some(login) = &connect.login else {
-            return refuse_connect(&mut stream, BadUserNamePassword, "Authentication required")
-                .await;
-        };
-
-        // Validate password as CLASP token
-        let token = &login.password;
-        let Some(ref validator) = validator else {
-            warn!("MQTT require_auth enabled but no validator configured - rejecting connection");
-            return refuse_connect(
-                &mut stream,
-                ServiceUnavailable,
-                "No token validator configured",
-            )
-            .await;
-        };
-        let (code, reason) = match validator.validate(token) {
-            ValidationResult::Valid(token_info) => {
-                debug!("MQTT client {} authenticated successfully", client_id);
-                auth = Some((token.clone(), token_info));
-                (None, String::new())
-            }
-            ValidationResult::Invalid(reason) => (
-                Some(BadUserNamePassword),
-                format!("Invalid token: {reason}"),
-            ),
-            ValidationResult::NotMyToken => (
-                Some(BadUserNamePassword),
-                "Unrecognized token format".to_string(),
-            ),
-            ValidationResult::Expired => (Some(NotAuthorized), "Token expired".to_string()),
-            // Not the token's fault: a code clients retry.
-            ValidationResult::Unavailable(reason) => (
-                Some(ServiceUnavailable),
-                format!("Token could not be checked: {reason}"),
-            ),
-        };
-        if let Some(code) = code {
+    // A valid token's scopes and expiry are kept on the session, so MQTT
+    // traffic is held to the same scopes as a CLASP client with that token.
+    let admitted = match login::admit(&config, validator.as_ref(), connect.login.as_ref()) {
+        Ok(admitted) => admitted,
+        Err((code, reason)) => {
             warn!("MQTT auth failed for {}: {}", client_id, reason);
             return refuse_connect(&mut stream, code, &reason).await;
         }
-    }
+    };
 
     // Create CLASP session (using a transport sender that writes to our channel)
     let mqtt_sender = MqttTransportSender::new(tx.clone(), Arc::from(config.namespace.as_str()));
@@ -448,9 +410,15 @@ async fn handle_mqtt_connection(
         format!("mqtt:{}", client_id),
         vec!["mqtt".to_string()],
     );
-    if let Some((token, info)) = auth {
-        clasp_session.set_authenticated(token, info.subject, info.scopes);
-        clasp_session.set_token_expiry(info.expires_at);
+    match admitted {
+        login::Admitted::Token(token, info) => {
+            clasp_session.set_authenticated(token, info.subject, info.scopes);
+            clasp_session.set_token_expiry(info.expires_at);
+        }
+        login::Admitted::Anonymous(scopes) => {
+            clasp_session.set_scopes_without_token(login::ANONYMOUS_SUBJECT.into(), scopes)
+        }
+        login::Admitted::Open => {}
     }
     let clasp_session = Arc::new(clasp_session);
     deliverer.attach(&clasp_session);

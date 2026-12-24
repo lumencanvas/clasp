@@ -13,6 +13,12 @@ pub struct MqttServerConfig {
     /// Require username/password authentication
     #[serde(default)]
     pub require_auth: bool,
+    /// Scopes for a client that connects without a password while
+    /// `require_auth` is on, such as `read:/mqtt/**,write:/mqtt/**`. None
+    /// (the default) refuses such a client. A client that gives a password
+    /// is still held to its token.
+    #[serde(default)]
+    pub anonymous_scopes: Option<Vec<String>>,
     /// TLS configuration (for MQTTS on port 8883)
     #[serde(default)]
     pub tls: Option<TlsConfig>,
@@ -38,6 +44,7 @@ impl Default for MqttServerConfig {
             bind_addr: "0.0.0.0:1883".to_string(),
             namespace: "/mqtt".to_string(),
             require_auth: false,
+            anonymous_scopes: None,
             tls: None,
             max_clients: 0,
             session_timeout_secs: 300,

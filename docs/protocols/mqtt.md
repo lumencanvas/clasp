@@ -31,6 +31,15 @@ clasp-relay --auth-port 7350 --app-config app.json \
   --mqtt-port 8883 --mqtt-tls --cert cert.pem --key key.pem
 ```
 
+Devices that cannot hold a token (4.5 let every MQTT client in) can be let in without a password. `--allow-anonymous-mqtt` gives them read and write on the MQTT namespace; `--mqtt-anonymous-scopes` gives them only the scopes you list, and implies the first. A client that gives a password is still checked as a token, and an empty password counts as none:
+
+```bash
+clasp-relay --auth-port 7350 --app-config app.json --mqtt-port 1883 \
+  --mqtt-anonymous-scopes "read:/mqtt/sensors/**,write:/mqtt/sensors/**"
+```
+
+The relay logs the scopes it lets anonymous clients in with at startup.
+
 ## Address Mapping
 
 MQTT topic separators (`/`) map directly to CLASP path separators. The namespace prefix (default `/mqtt`) is prepended:

@@ -48,6 +48,8 @@ clasp-relay [OPTIONS]
 | `--ws-tls` | off | Serve WebSocket over TLS (`wss://`) on `--ws-port` with `--cert` and `--key`, without a reverse proxy. TLS 1.2 and 1.3 (rustls, aws-lc-rs), session tickets on. A plain HTTP request to the port (a load balancer's probe) is still answered with 200. The relay checks the files once a minute and serves a renewed certificate to new connections without a restart; a renewal that does not load (a key that does not match) is logged and the old certificate kept. |
 | `--allow-plaintext-mqtt` | off | Let an authenticated relay serve MQTT without TLS. Clients send their token as the password, so it crosses the network in the clear. |
 | `--allow-unauthenticated-osc` | off | Let an authenticated relay serve OSC, which has no authentication. |
+| `--allow-anonymous-mqtt` | off | On an authenticated relay, let MQTT clients that give no password connect, with `read:` and `write:` on the MQTT namespace (as 4.5 let every MQTT client in). A password is still checked as a token. Needs `--mqtt-port`. |
+| `--mqtt-anonymous-scopes` | none | The scopes of MQTT clients that give no password, comma separated (`read:/mqtt/sensors/**,write:/mqtt/sensors/**`). Implies `--allow-anonymous-mqtt`. A scope that does not parse stops the relay. |
 
 ## TTL
 

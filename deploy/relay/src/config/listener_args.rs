@@ -40,6 +40,19 @@ pub struct ListenerArgs {
     /// OSC namespace without a token.
     #[arg(long)]
     pub allow_unauthenticated_osc: bool,
+
+    /// On an authenticated relay, let MQTT clients that give no password
+    /// connect, with read and write on the MQTT namespace (--mqtt-namespace),
+    /// as 4.5 let every MQTT client in. A client that gives a password is
+    /// still held to its token. Narrow it with --mqtt-anonymous-scopes.
+    #[arg(long)]
+    pub allow_anonymous_mqtt: bool,
+
+    /// The scopes of MQTT clients that give no password, comma separated,
+    /// such as read:/mqtt/sensors/**,write:/mqtt/sensors/**. Implies
+    /// --allow-anonymous-mqtt.
+    #[arg(long, value_name = "SCOPES")]
+    pub mqtt_anonymous_scopes: Option<String>,
 }
 
 impl Default for ListenerArgs {
@@ -51,11 +64,25 @@ impl Default for ListenerArgs {
             metrics_host: LOCALHOST,
             allow_plaintext_mqtt: false,
             allow_unauthenticated_osc: false,
+            allow_anonymous_mqtt: false,
+            mqtt_anonymous_scopes: None,
         }
     }
 }
 
 impl ListenerArgs {
+    /// The scopes of MQTT clients that give no password, if they are let
+    /// in: --mqtt-anonymous-scopes, or with --allow-anonymous-mqtt alone
+    /// read and write on `namespace`.
+    pub fn anonymous_mqtt_scopes(&self, namespace: &str) -> Option<Vec<String>> {
+        if let Some(scopes) = &self.mqtt_anonymous_scopes {
+            return Some(scopes.split(',').map(|s| s.trim().to_string()).collect());
+        }
+        let namespace = namespace.trim_end_matches('/');
+        self.allow_anonymous_mqtt
+            .then(|| vec![format!("read:{namespace}/**"), format!("write:{namespace}/**")])
+    }
+
     /// Refuse listeners that cannot work. MQTT without TLS and OSC on an
     /// authenticated relay are served as in 4.5, with a warning (see
     /// `legacy.rs`).

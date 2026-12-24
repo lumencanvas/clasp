@@ -31,6 +31,7 @@ The wire protocol stays compatible with 4.5 in both directions, except E2E encry
 - Capability tokens: every link of a delegation chain is verified (4.5 never checked link signatures); a token with an audience is a grant only its holder delegates from; root tokens can carry a subject, and write rules refuse tokens without one; write scopes can be limited to signal types; scopes a router refuses are not signed.
 - Relay usernames that differ only in ASCII case from an existing one are refused (409).
 - `POST /api/entities/{id}/token` removed (it took a private key over the network).
+- `--allow-anonymous-mqtt` and `--mqtt-anonymous-scopes`: an authenticated relay lets MQTT clients that give no password in, with read and write on the MQTT namespace or with the scopes listed. A password is still checked as a token. Rust: `MqttServerConfig.anonymous_scopes`, `Session::set_scopes_without_token`.
 - MQTT over TLS with `--mqtt-tls` (and `--cert`/`--key`); an authenticated relay warns about plaintext MQTT and about OSC unless told `--allow-plaintext-mqtt` or `--allow-unauthenticated-osc`.
 - Rendezvous is off unless `--rendezvous-port`; unregister and refresh need the registration secret; with auth, register and discover need a token.
 - Write-rule refusals no longer reveal whether hidden state exists; session ids are no longer sent to other clients.

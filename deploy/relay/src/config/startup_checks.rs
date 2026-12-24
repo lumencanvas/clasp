@@ -15,6 +15,14 @@ impl RelayConfig {
         if self.mqtt_tls && self.mqtt_port.is_none() {
             return Err("--mqtt-tls needs --mqtt-port".into());
         }
+        let anonymous = self.listen.anonymous_mqtt_scopes(&self.mqtt_namespace);
+        if anonymous.is_some() && self.mqtt_port.is_none() {
+            return Err("--allow-anonymous-mqtt and --mqtt-anonymous-scopes need --mqtt-port".into());
+        }
+        for scope in anonymous.iter().flatten() {
+            clasp_core::security::Scope::parse(scope)
+                .map_err(|e| format!("--mqtt-anonymous-scopes: {scope}: {e}"))?;
+        }
         Ok(())
     }
 }

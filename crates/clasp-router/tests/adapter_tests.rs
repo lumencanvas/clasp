@@ -48,6 +48,7 @@ mod mqtt_adapter_tests {
             bind_addr: "127.0.0.1:11883".to_string(),
             namespace: "/custom".to_string(),
             require_auth: true,
+            anonymous_scopes: None,
             tls: None,
             max_clients: 100,
             session_timeout_secs: 60,

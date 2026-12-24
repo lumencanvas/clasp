@@ -101,11 +101,20 @@ pub(super) fn multi_protocol_config(
             config.mqtt_namespace
         );
         protocols.push("MQTT");
+        let anonymous_scopes = config.listen.anonymous_mqtt_scopes(&config.mqtt_namespace);
+        if let (Some(scopes), Some(_)) = (&anonymous_scopes, config.auth_port) {
+            tracing::warn!(
+                "MQTT clients without a password are let in with {}",
+                scopes.join(",")
+            );
+        }
 
         Some(clasp_router::MqttServerConfig {
             bind_addr: addr,
             namespace: config.mqtt_namespace.clone(),
+            // The router turns this on when it is authenticated.
             require_auth: false,
+            anonymous_scopes,
             tls: config
                 .cert
                 .as_ref()

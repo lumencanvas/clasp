@@ -110,7 +110,8 @@ impl RelayConfig {
                 "MQTT on an authenticated relay without TLS: an MQTT client gives its token \
                  as the password, in the clear. Give --mqtt-tls with --cert and --key, or \
                  --allow-plaintext-mqtt to accept it. MQTT clients need a token now (4.5 let \
-                 them in without one, with full access)"
+                 them in without one, with full access; --allow-anonymous-mqtt lets them in \
+                 again)"
                     .into(),
             );
         }

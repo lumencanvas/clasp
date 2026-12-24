@@ -132,6 +132,8 @@ Protocols:
       --mqtt-tls               Serve MQTT over TLS (MQTTS) with --cert and --key
       --allow-plaintext-mqtt   Serve MQTT without TLS on an authenticated relay, without a warning
       --allow-unauthenticated-osc  Serve OSC on an authenticated relay, without a warning
+      --allow-anonymous-mqtt   Let MQTT clients without a password in, with read and write on the MQTT namespace
+      --mqtt-anonymous-scopes <SCOPES>  Scopes for MQTT clients without a password (implies the above)
 
 TTL:
       --param-ttl <SEC>        Parameter TTL [default: 3600]
@@ -586,7 +588,9 @@ when its scopes changed (ERROR 301), and at the second pass in a row that finds
 it revoked or unknown (ERROR 300).
 
 When authentication is on, MQTT clients on `--mqtt-port` must send a token as
-the MQTT password and are held to its scopes. With `--mqtt-tls` (and `--cert`
+the MQTT password and are held to its scopes. To let devices without a token
+in, give `--allow-anonymous-mqtt` (read and write on the MQTT namespace) or
+`--mqtt-anonymous-scopes` with the scopes they may have. With `--mqtt-tls` (and `--cert`
 and `--key`) the MQTT port speaks only TLS (MQTTS). Without it MQTT is
 plaintext, and an authenticated relay logs a warning unless given
 `--allow-plaintext-mqtt`, since the tokens cross the network in the clear. The

@@ -1,5 +1,5 @@
 use super::*;
-use clasp_core::Value;
+use clasp_core::{TokenInfo, Value};
 
 /// A running adapter that requires a token, and the state it writes to.
 struct AuthHarness {
@@ -645,3 +645,5 @@ async fn a_publish_the_store_refuses_is_acknowledged() {
     publish(&mut stream, &mut read, "held").await;
     assert_eq!(h.state.get("/mqtt/held"), Some(Value::Int(1)));
 }
+
+mod anonymous;

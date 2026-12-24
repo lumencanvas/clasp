@@ -275,6 +275,19 @@ impl Session {
         }
     }
 
+    /// Hold a session that gave no token to `scopes`, as a server that
+    /// lets clients in without one is told to (MQTT's anonymous scopes).
+    /// With no token there is nothing to recheck or expire.
+    pub fn set_scopes_without_token(&mut self, subject: String, scopes: Vec<Scope>) {
+        self.authenticated = true;
+        self.subject = Some(subject);
+        self.scopes = scopes;
+        #[cfg(feature = "federation")]
+        {
+            self.federation_peer = false;
+        }
+    }
+
     /// Check if this session has permission for the given action on the given address
     pub fn has_scope(&self, action: Action, address: &str) -> bool {
         // Unauthenticated sessions in open mode have no scope restrictions

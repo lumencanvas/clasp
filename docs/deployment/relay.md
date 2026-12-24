@@ -68,7 +68,7 @@ clasp-relay \
   --osc-port 8000 --osc-namespace /stage
 ```
 
-When the relay requires tokens (`--auth-port`), MQTT clients must send a token as the MQTT password and are held to its scopes and to the app config's write rules; anonymous MQTT clients are refused. With `--mqtt-tls` (and `--cert` and `--key`), MQTT is served over TLS only; without it, an authenticated relay logs a warning unless also given `--allow-plaintext-mqtt`, because the tokens cross the network in the clear. OSC has no authentication: anyone who can reach the OSC port can read and write the OSC namespace, so an authenticated relay logs a warning unless also given `--allow-unauthenticated-osc`.
+When the relay requires tokens (`--auth-port`), MQTT clients must send a token as the MQTT password and are held to its scopes and to the app config's write rules; MQTT clients without a password are refused unless the relay is given `--allow-anonymous-mqtt` (read and write on the MQTT namespace) or `--mqtt-anonymous-scopes` (the scopes you list). A client that gives a password is still held to its token. With `--mqtt-tls` (and `--cert` and `--key`), MQTT is served over TLS only; without it, an authenticated relay logs a warning unless also given `--allow-plaintext-mqtt`, because the tokens cross the network in the clear. OSC has no authentication: anyone who can reach the OSC port can read and write the OSC namespace, so an authenticated relay logs a warning unless also given `--allow-unauthenticated-osc`.
 
 QUIC requires TLS certificates via `--cert` and `--key`. For how each transport works and when to use it, see [Transports](../core/transports.md).
 
