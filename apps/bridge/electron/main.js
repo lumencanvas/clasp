@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, protocol, net } = require('electron');
+const { app, BrowserWindow, shell, protocol, net, nativeTheme } = require('electron');
 const path = require('path');
 const { setMainWindow, claspMonitors } = require('./ipc/state');
 const { initPersistentLogging } = require('./ipc/logging');
@@ -29,9 +29,13 @@ async function createWindow() {
       sandbox: true,
       webviewTag: false,
       preload: path.join(__dirname, 'preload.js'),
+      // Cables run in the page: shaping, rate caps and the test signals
+      // keep time while the window is hidden behind a show's other apps.
+      backgroundThrottling: false,
     },
     titleBarStyle: 'hiddenInset',
-    backgroundColor: '#f5f5f4',
+    // The PEGBOARD paper of the skin the page will pick.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#191b1d' : '#f4ecdc',
     show: false,
   });
 
