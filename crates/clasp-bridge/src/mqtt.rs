@@ -356,15 +356,16 @@ impl Bridge for MqttBridge {
                             .await;
                     }
                     Err(e) => {
-                        error!("MQTT error: {:?}", e);
+                        // Logged and reported once per outage; the retries
+                        // every 5 seconds after it are quiet.
                         if !down {
                             down = true;
+                            error!("MQTT error: {:?}", e);
                             let _ = tx
-                                .send(BridgeEvent::Error(format!(
-                                    "Cannot reach the MQTT broker at {}: {}",
-                                    broker, e
-                                )))
+                                .send(BridgeEvent::Error(broker_problem(&broker, &e)))
                                 .await;
+                        } else {
+                            debug!("MQTT still down: {:?}", e);
                         }
                         tokio::time::sleep(Duration::from_secs(5)).await;
                     }
@@ -425,6 +426,20 @@ impl Bridge for MqttBridge {
 
     fn namespace(&self) -> &str {
         &self.mqtt_config.namespace
+    }
+}
+
+/// Why the broker cannot be used, in words for the person who set it up.
+fn broker_problem(broker: &str, error: &rumqttc::ConnectionError) -> String {
+    use rumqttc::{ConnectReturnCode, ConnectionError};
+    match error {
+        ConnectionError::ConnectionRefused(
+            ConnectReturnCode::BadUserNamePassword | ConnectReturnCode::NotAuthorized,
+        ) => format!("The MQTT broker at {broker} refused the user name or password"),
+        ConnectionError::ConnectionRefused(code) => {
+            format!("The MQTT broker at {broker} refused the connection: {code:?}")
+        }
+        _ => format!("Cannot reach the MQTT broker at {broker}: {error}"),
     }
 }
 
