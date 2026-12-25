@@ -154,6 +154,9 @@ pub struct Cli {
     #[command(flatten)]
     pub rate: RateArgs,
 
+    #[command(flatten)]
+    pub console: ConsoleArgs,
+
     // -- Journal --
     /// SQLite journal path for state persistence and replay
     #[arg(long)]

@@ -30,7 +30,7 @@ name = "clasp-relay"
 path = "src/main.rs"
 
 [features]
-default = ["websocket", "rendezvous"]
+default = ["websocket", "rendezvous", "console"]
 # WebSocket (default, works everywhere)
 websocket = ["clasp-router/websocket", "clasp-router/websocket-tls", "rustls-pemfile"]
 # QUIC (high-performance, requires UDP and TLS certificates)
@@ -41,7 +41,7 @@ quic = ["clasp-router/quic", "rustls-pemfile"]
 # `presence-redis`). They cost build time and a few MB of binary, but stay
 # dormant until selected at runtime with --nats-url, --state-backend and
 # --redis-url, so one artifact serves both a single node and a cluster.
-full = ["websocket", "quic", "mqtt-server", "osc-server", "rendezvous", "journal", "caps", "registry", "rules", "federation", "metrics", "lens", "defra", "nats", "defra-state", "presence-redis"]
+full = ["console", "websocket", "quic", "mqtt-server", "osc-server", "rendezvous", "journal", "caps", "registry", "rules", "federation", "metrics", "lens", "defra", "nats", "defra-state", "presence-redis"]
 # MQTT server adapter (accept MQTT clients)
 mqtt-server = ["clasp-router/mqtt-server", "clasp-router/mqtts"]
 # OSC server adapter (accept OSC clients)
@@ -72,6 +72,8 @@ defra-state = ["clasp-router/defra-state"]
 # messages, such as P2P signals, then reach a session on another pod. Needs
 # the NATS bus, so it pulls in `nats`.
 presence-redis = ["nats", "dep:clasp-presence", "clasp-presence/redis"]
+# The CLASP Console web UI, turned on at run time with --console
+console = ["dep:clasp-console"]
 # Test runs only: the router checks every frame a session is sent against
 # its scopes and the visibility policy, and aborts on a violation.
 egress-oracle = ["clasp-router/egress-oracle"]
@@ -81,6 +83,7 @@ mimalloc = { version = "0.1", default-features = false }
 # Published crates from crates.io
 clasp-core = "5.0"
 clasp-router = { version = "5.0", default-features = false }
+clasp-console = { version = "5.0", optional = true }
 clasp-discovery = { version = "5.0", features = ["rendezvous"], optional = true }
 clasp-journal = { version = "5.0", features = ["sqlite"], optional = true }
 clasp-caps = { version = "5.0", optional = true }
@@ -168,6 +171,8 @@ codegen-units = 1
 [patch.crates-io]
 clasp-core = { path = "../../crates/clasp-core" }
 clasp-router = { path = "../../crates/clasp-router" }
+clasp-console = { path = "../../crates/clasp-console" }
+clasp-console-assets = { path = "../../crates/clasp-console-assets" }
 clasp-discovery = { path = "../../crates/clasp-discovery" }
 clasp-journal = { path = "../../crates/clasp-journal" }
 clasp-caps = { path = "../../crates/clasp-caps" }

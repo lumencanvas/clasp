@@ -91,6 +91,12 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
     let (multi_config, protocols) = protocols::multi_protocol_config(&config)?;
     protocols::log_banner(&config, &router, &protocols);
     persist::log_config(&config);
+    #[cfg(feature = "console")]
+    crate::console::start(&config, &router, &protocols)?;
+    #[cfg(not(feature = "console"))]
+    if config.console.console {
+        anyhow::bail!("this relay was built without the console; rebuild with the `console` feature");
+    }
     tracing::info!("Router initialized, accepting connections...");
 
     #[cfg(feature = "rendezvous")]

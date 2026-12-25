@@ -59,6 +59,11 @@ async fn main() -> Result<()> {
     clasp_relay::logging::report_dropped(dropped_lines);
     tracing::debug!("Log filter: {}", filter_text);
 
+    #[cfg(feature = "console")]
+    if clasp_relay::console::reset_password(&cli.console)? {
+        return Ok(());
+    }
+
     // Convert CLI args to RelayConfig (loads --app-config if specified)
     let config = RelayConfig::try_from(cli).map_err(anyhow::Error::msg)?;
 
