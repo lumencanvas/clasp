@@ -5,6 +5,7 @@ import { loadFromStorage, saveToStorage } from './useStorage'
 import { isUp } from '../lib/choose-router'
 import { useNotifications } from './useNotifications'
 import { useRules } from './useRules'
+import { useAppConfig } from './useAppConfig'
 import { toRulesFile } from '../lib/rules-file'
 
 const routers = ref<Router[]>([])
@@ -51,6 +52,7 @@ function startable(r: Router): Router {
   delete copy.rulesContent
   delete copy.appConfigContent
   if (!r.isRemote && r.useRules) copy.rulesContent = JSON.stringify(toRulesFile(useRules().rules.value as any), null, 2)
+  if (!r.isRemote && r.useAppConfig) copy.appConfigContent = useAppConfig().fileContent()
   return copy
 }
 

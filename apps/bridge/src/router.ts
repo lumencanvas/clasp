@@ -10,7 +10,7 @@ const routes = [
       { path: '', redirect: '/pro/routes' },
       { path: 'routes', component: () => import('./components/panels/SignalRoutesPanel.vue') },
       { path: 'rules', component: () => import('./components/panels/RulesPanel.vue') },
-      { path: 'access', component: () => import('./components/panels/SecurityPanel.vue') },
+      { path: 'access', component: () => import('./components/panels/AccessPanel.vue') },
       { path: 'send', component: () => import('./components/panels/TestPanel.vue') },
       { path: 'monitor', component: () => import('./components/panels/MonitorPanel.vue') },
       { path: 'logs', component: () => import('./components/panels/LogsPanel.vue') },

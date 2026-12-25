@@ -265,62 +265,6 @@ export interface Rule {
   cooldown?: number
 }
 
-// App config / security
-export interface Scope {
-  id: string
-  name: string
-  action: string
-  pattern: string
-}
-
-export type CheckType = 'require_auth' | 'require_scope' | 'require_state_not_null' | 'rate_limit' | 'max_size' | 'schema_validate' | 'owner_only'
-
-export interface WriteCheck {
-  type: CheckType
-  scope?: string
-  limit?: number
-  window?: number
-  maxBytes?: number
-  schema?: string
-}
-
-export interface WriteRule {
-  id: string
-  path: string
-  preChecks: WriteCheck[]
-  checks: WriteCheck[]
-}
-
-export type VisibilityMode = true | false | 'owner' | 'require_state_not_null'
-
-export interface VisibilityRule {
-  id: string
-  type: 'path' | 'contains' | 'catchall'
-  pattern: string
-  visible: VisibilityMode
-}
-
-export interface SnapshotTransform {
-  id: string
-  path: string
-  redactFields: string[]
-}
-
-export interface RateLimits {
-  loginMaxAttempts: number
-  loginWindow: number
-  registerMaxAttempts: number
-  registerWindow: number
-}
-
-export interface AppConfig {
-  scopes: Scope[]
-  writeRules: WriteRule[]
-  visibility: VisibilityRule[]
-  snapshotTransforms: SnapshotTransform[]
-  rateLimits: RateLimits
-}
-
 export interface SignalRoute {
   id: string
   enabled: boolean
