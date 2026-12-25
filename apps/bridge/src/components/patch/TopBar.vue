@@ -117,4 +117,8 @@ const onBoard = () => route.path === '/'
 .rate b { font: 600 17px/1 var(--font-display); }
 .rate small { font: 600 10px/1.3 var(--font-body); color: var(--pencil); }
 .pb-seg { margin: 0 var(--sp2); }
+.tag, .who small { white-space: nowrap; }
+@media (max-width: 1000px) {
+  .tag { display: none; }
+}
 </style>

@@ -59,4 +59,10 @@ nav { display: flex; flex-direction: column; gap: 2px; padding: var(--sp3); bord
 .item:hover { background: var(--leaf); }
 .item.router-link-active { background: var(--verdigris-wash); color: var(--verdigris); }
 .page { min-width: 0; overflow: auto; }
+/* In a short window the menu scrolls rather than squeezing its items. */
+.back, .item { flex: none; }
+@media (max-width: 1000px) {
+  .frame { grid-template-columns: 180px 1fr; }
+  .item small { display: none; }
+}
 </style>

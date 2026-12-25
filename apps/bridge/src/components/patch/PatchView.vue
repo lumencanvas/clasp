@@ -306,7 +306,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', key))
       />
     </main>
 
-    <footer class="bottom">
+    <footer class="bottom" :class="{ pro: mode === 'pro' }">
       <button class="pb-btn small" :class="{ on: monitorOpen }" @click="monitorOpen = !monitorOpen">
         <PIcon name="pulse" :size="15" /> Monitor
       </button>
@@ -399,11 +399,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', key))
 .legend li { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .legend span { width: 9px; height: 9px; border-radius: 50%; }
 .legend b { color: var(--ink); font-weight: 700; }
-.count { padding-left: var(--sp3); border-left: 1.5px solid var(--rule); color: var(--pencil); font: 500 12px/1 var(--font-code); }
+.count { padding-left: var(--sp3); border-left: 1.5px solid var(--rule); color: var(--pencil); font: 500 12px/1 var(--font-code); white-space: nowrap; }
 .monitor { height: 38vh; border-top: 1.5px solid var(--rule); flex: none; }
 
 @media (max-width: 1180px) {
   .legend li { font-size: 0; gap: 0; }
   .legend b { font-size: 12px; margin-left: 4px; }
+}
+/* The Pro tools need the room; the jacks keep their colours. */
+@media (max-width: 1060px) {
+  .bottom.pro .legend { display: none; }
 }
 </style>

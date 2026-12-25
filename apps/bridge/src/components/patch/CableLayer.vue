@@ -50,16 +50,20 @@ function portAt(side: Side, key: string, box: DOMRect): { x: number; y: number; 
   const rail = el.closest<HTMLElement>('.rail-scroll')
   if (rail) {
     const v = rail.getBoundingClientRect()
-    if (y < v.top) { y = v.top; hidden = true }
-    if (y > v.bottom) { y = v.bottom; hidden = true }
+    if (y < v.top + 4) { y = v.top + 4; hidden = true }
+    if (y > v.bottom - 4) { y = v.bottom - 4; hidden = true }
   }
   return { x: r.left + r.width / 2 - box.left, y: y - box.top, hidden }
 }
 
-function pathBetween(a: { x: number; y: number }, b: { x: number; y: number }): string {
+/**
+ * A cable's curve. One whose end is scrolled out of view does not sag: it
+ * would hang past the rail's edge, over the Add buttons and the footer.
+ */
+function pathBetween(a: { x: number; y: number }, b: { x: number; y: number }, hang = true): string {
   const dx = Math.max(40, Math.abs(b.x - a.x) * 0.45)
   const dist = Math.hypot(b.x - a.x, b.y - a.y)
-  const sag = Math.min(70, dist * 0.12)
+  const sag = hang ? Math.min(70, dist * 0.12) : 0
   return `M${a.x.toFixed(1)},${a.y.toFixed(1)} C${(a.x + dx).toFixed(1)},${(a.y + sag).toFixed(1)} ${(b.x - dx).toFixed(1)},${(b.y + sag).toFixed(1)} ${b.x.toFixed(1)},${b.y.toFixed(1)}`
 }
 
@@ -80,7 +84,7 @@ function draw() {
       if (p.dot) p.dot.style.display = 'none'
       continue
     }
-    const d = pathBetween(a, b)
+    const d = pathBetween(a, b, !a.hidden && !b.hidden)
     p.line.style.display = ''
     p.line.setAttribute('d', d)
     p.line.classList.toggle('far', a.hidden || b.hidden)
