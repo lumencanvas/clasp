@@ -20,6 +20,7 @@ const SECTION_CONFIG = [
       { path: 'getting-started', title: 'Installation' },
       { path: 'getting-started/two-browser-tabs', title: 'Two Browser Tabs' },
       { path: 'getting-started/first-connection', title: 'First Connection' },
+      { path: 'getting-started/bridge-app', title: 'The Bridge App' },
     ]
   },
   {

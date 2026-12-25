@@ -12,6 +12,7 @@ const PAGE_ORDER = [
   'getting-started',
   'getting-started/two-browser-tabs',
   'getting-started/first-connection',
+  'getting-started/bridge-app',
 ]
 
 const SECTION_ORDER = [

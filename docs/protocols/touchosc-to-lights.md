@@ -135,15 +135,15 @@ Add one rule per fader to the `rules` list, each with its own `id`, `pattern` an
 
 ## The same in the Bridge app
 
-The app has its own router, and **signal routes** do the job of the rule:
+The [Bridge app](../getting-started/bridge-app.md) does this on a patchbay, with no rules file:
 
-1. Add a router, then an **OSC** connection on port 9000.
-2. Add an **Art-Net** connection. Put the node's address, such as `192.168.1.50:6454`, in **Output Address**. Left empty, the connection only receives.
-3. Add a signal route from OSC `/osc/1/fader1` to Art-Net universe 0, channel 1, with a **Scale** transform from 0-1 to 0-255.
+1. **Add input**, **App or tablet**. It listens for OSC on port 9000; point TouchOSC at this computer on that port.
+2. Press **Listen** on it and move faders 1 to 4. Keep what it hears.
+3. **Add output**, **Lights on the network**. Put the node's address, such as `192.168.1.50:6454`, in **Output Address**; left as it is, it broadcasts to the whole network.
+4. **Add a target** on the lights: channel 1, **How many** 4.
+5. Click each fader's port, then a channel's port. Each cable maps 0 to 1 onto 0 to 255 by itself; click one to add a feel or smoothing.
 
-The **Lighting Console** preset sets this up for faders 1 to 4. It listens for OSC on port 8000 and sends Art-Net to `127.0.0.1` (this computer): edit the Art-Net connection and put your node's address in Output Address. Routes run only while the app is open.
-
-To use a router on another machine, such as a relay in the venue, press **+ REMOTE** and enter its address and, if it asks for one, its token. Each connection uses the router you choose in its form and no other: while that router is unavailable the connection shows an error and waits for it.
+The **Four faders on a tablet to four dimmers** recipe in the add picker sets up the same patch. Cables run only while the app is open. To use a router elsewhere, such as a relay in the venue, click the Studio chip and choose **Join one elsewhere**.
 
 ## Next Steps
 
