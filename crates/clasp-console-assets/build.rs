@@ -10,6 +10,12 @@ fn main() {
     let mut files = Vec::new();
     collect(&root, &root, &mut files);
     files.sort();
+    // Without the page every console answers 404: better no build at all.
+    assert!(
+        files.iter().any(|(relative, _)| relative == "index.html"),
+        "{} has no index.html: build apps/console (npm run build) first",
+        root.display()
+    );
     let mut table = String::from("pub(crate) static FILES: &[(&str, &[u8], &str)] = &[\n");
     for (relative, absolute) in &files {
         println!("cargo:rerun-if-changed={}", absolute.display());
@@ -41,7 +47,8 @@ fn collect(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) {
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            if !relative.starts_with('.') {
+            // No hidden files at any depth, such as .DS_Store.
+            if !relative.split('/').any(|part| part.starts_with('.')) {
                 files.push((relative, path));
             }
         }
