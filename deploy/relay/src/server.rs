@@ -98,6 +98,15 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
         anyhow::bail!("this relay was built without the console; rebuild with the `console` feature");
     }
     tracing::info!("Router initialized, accepting connections...");
+    #[cfg(feature = "announce")]
+    let _announcer = match config.listen.announce {
+        true => Some(crate::announce::start(&config.name, config.ws_port)?),
+        false => None,
+    };
+    #[cfg(not(feature = "announce"))]
+    if config.listen.announce {
+        anyhow::bail!("this relay was built without mDNS announcement; rebuild with the `announce` feature");
+    }
 
     #[cfg(feature = "rendezvous")]
     crate::rendezvous::start(

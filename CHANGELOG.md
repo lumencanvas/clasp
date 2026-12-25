@@ -6,6 +6,7 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 
 ### Added
 
+- Relay: `--announce` puts the relay on the local network over mDNS, as the router does, so the CLASP Bridge and other desktop apps find it. It needs the new `announce` feature, which is off by default.
 - `clasp-core`: `Address` implements `FromStr`, so `"/a/b".parse::<Address>()` works. The `TryFrom` impls stay.
 - CLASP Console: a web UI served by the relay or router with `--console`. It lists clients with their scopes and subscriptions and can disconnect them, shows and sets the values held, taps live signals, and shows the listeners, features and settings in effect. There is no default password: the first admin is made through a one-time setup link or a password file. People have viewer, operator or admin roles, and every change goes to a hash-chained audit log. It listens on 127.0.0.1:7380 by default. See [Console](docs/deployment/console.md).
 - New crates `clasp-console` and `clasp-console-assets`; the relay's `console` feature is on by default.

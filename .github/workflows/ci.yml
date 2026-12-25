@@ -161,7 +161,7 @@ jobs:
           key: ubuntu-cargo-relay-${{ hashFiles('deploy/relay/Cargo.lock') }}
 
       - name: Clippy (shipped features)
-        run: cargo clippy --locked --features full,egress-oracle --all-targets -- -D warnings
+        run: cargo clippy --locked --features full,egress-oracle,announce --all-targets -- -D warnings
 
       - name: Build with default features
         run: cargo build --locked

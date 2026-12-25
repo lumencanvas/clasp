@@ -48,6 +48,7 @@ Both start a relay with WebSocket on port 7330, no auth and no persistence. The 
 | `--session-timeout` | `300`         | Idle timeout in seconds (0 disables). An idle session is sent a PING and closed with ERROR 502 if nothing comes back by the next sweep. |
 | `--verbose`         |               | Enable verbose logging                     |
 | `--no-websocket`    |               | Disable the WebSocket listener             |
+| `--announce`        |               | Announce the relay on the local network over mDNS, so desktop apps such as the CLASP Bridge find it. Needs a relay built with the `announce` feature (off by default). |
 
 ## Multi-Protocol
 

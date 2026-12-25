@@ -35,6 +35,8 @@
 //! }
 //! ```
 
+#[cfg(feature = "announce")]
+pub mod announce;
 pub mod app_config;
 pub mod auth;
 pub mod config;

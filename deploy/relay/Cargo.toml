@@ -48,6 +48,8 @@ mqtt-server = ["clasp-router/mqtt-server", "clasp-router/mqtts"]
 osc-server = ["clasp-router/osc-server"]
 # Rendezvous server for WAN discovery (enabled by default)
 rendezvous = ["clasp-discovery"]
+# mDNS announcement on the local network (--announce), for desktop builds
+announce = ["clasp-discovery"]
 # Journal for state persistence and replay
 journal = ["clasp-router/journal", "clasp-journal"]
 # Capability tokens (delegatable Ed25519 tokens)
