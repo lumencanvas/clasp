@@ -61,6 +61,8 @@ describe('relayArgs', () => {
     const defra = relayArgs({ journalEnabled: true, journalBackend: 'defra', defraUrl: 'http://localhost:9181' }, DIR).args
     expect(flag(defra, '--journal-backend')).toBe('defra')
     expect(flag(defra, '--defra-url')).toBe('http://localhost:9181')
+    // Without --journal the relay never turns the journal on.
+    expect(defra).toContain('--journal')
     expect(flag(relayArgs({ persistEnabled: true }, DIR).args, '--persist')).toBe(`${DIR}/state.json`)
     const ttl = relayArgs({ paramTtl: 60 }, DIR).args
     expect(flag(ttl, '--param-ttl')).toBe('60')

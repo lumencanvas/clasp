@@ -124,7 +124,8 @@ function relayArgs(config, dir) {
   if (config.journalEnabled) {
     if (config.journalBackend === 'defra') {
       if (!isSet(config.defraUrl)) throw new Error('A DefraDB journal needs the address of a DefraDB node.');
-      args.push('--journal-backend', 'defra', '--defra-url', String(config.defraUrl));
+      // --journal turns the journal on; the defra backend does not use the path.
+      args.push('--journal', path.join(dir, 'journal.db'), '--journal-backend', 'defra', '--defra-url', String(config.defraUrl));
     } else if (config.journalMemory) {
       args.push('--journal-memory');
     } else {
