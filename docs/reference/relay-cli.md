@@ -262,6 +262,7 @@ Requires: `--features console` (in the default features and `full`). See [Consol
 | `--console-insecure` | off | Allow a console bind beyond loopback over plain HTTP |
 | `--console-allowed-host` | none | Another host name the console answers to, such as a TLS proxy's (repeatable) |
 | `--console-secure-cookies` | off | Mark the console's cookie Secure, behind a TLS proxy |
+| `--console-trust-proxy` | off | Behind a reverse proxy on this machine: take the client's address from the last `X-Forwarded-For` entry of requests from loopback, for sign-in limits and the audit log |
 | `--console-reset-password` | none | Set the named person's console password from a line on stdin, then exit |
 
 ## Shutdown
