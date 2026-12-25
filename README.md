@@ -133,7 +133,7 @@ Bridges share addresses, they do not guess what should control what. To make a f
 | [MQTT](docs/protocols/mqtt.md) | Yes | Yes | 3.1.1, TLS. The relay can also serve MQTT clients itself |
 | [HTTP](docs/protocols/http.md), [WebSocket](docs/protocols/websocket.md) | Yes | Yes | JSON |
 
-There is also a [desktop app](https://github.com/lumencanvas/clasp/releases/latest) for macOS, Windows and Linux that sets up bridges and shows traffic. The downloads are not code signed yet, so your system will warn you.
+There is also a [desktop app](https://github.com/lumencanvas/clasp/releases/latest), CLASP Bridge, for macOS, Windows and Linux: a patchbay where you plug in what sends and what receives and draw cables between them, with a relay running on the same computer. See the [Bridge guide](docs/getting-started/bridge-app.md). The macOS app is signed and notarized; the Windows and Linux downloads are not signed yet, so Windows will warn you.
 
 ## Run it for real
 
@@ -142,6 +142,7 @@ There is also a [desktop app](https://github.com/lumencanvas/clasp/releases/late
 - **[Auth](docs/auth/README.md)**: user and guest tokens with read and write scopes, signed capability tokens you can hand out offline, and [end-to-end encryption](docs/auth/e2e-encryption.md).
 - **[Keep state](docs/server/persistence.md)** across restarts with a snapshot file or a journal.
 - **[Cluster](docs/deployment/cluster.md)** several relays over NATS, or [federate](docs/server/federation.md) separate sites.
+- **[Console](docs/deployment/console.md)**: a web admin for a relay or router, with clients, values, a live tap and an audit log, behind accounts you set up.
 - **[DefraDB](DEFRA.md)** as a peer-to-peer database behind the relay.
 
 ## Performance
