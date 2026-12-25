@@ -67,7 +67,7 @@ Click the Studio chip at the top to change it.
 A Studio on this computer runs on the CLASP relay the app bundles, so the sections below the code have the relay's options, each in plain words:
 
 - **Rules and access:** run the rules of the Rules page and the access settings of the Access page. With access on, apps sign in on the port shown (the Studio's port plus 20), and you choose whether people can sign up or join as guests. Running access needs a code.
-- **MQTT and OSC gear:** let MQTT clients (such as ESP32 boards) and OSC apps join the Studio directly, on their own ports and under an address prefix. Neither has passwords here: anyone who can reach those ports can send.
+- **MQTT and OSC gear:** let MQTT clients (such as ESP32 boards) and OSC apps join the Studio directly, on their own ports and under an address prefix. Neither has passwords here: anyone who can reach those ports can send. They listen where the Studio does, so boards on the network reach them only with **Let other computers join** on; the section then shows the server and port to set on the board, and where a topic such as `home/temp` arrives (`/mqtt/home/temp`).
 - **Memory:** whether values stay until changed or are forgotten after a while, whether they survive a restart, and a journal of every change, on this computer or in DefraDB.
 - **Limits:** messages a second per app (none by default, as a lighting universe sends more than a public relay allows) and apps at once.
 - **Network:** QUIC, with a certificate and key, and the web pages allowed to sign in.
