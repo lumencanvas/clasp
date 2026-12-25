@@ -30,7 +30,7 @@ password is reset on the server with `--console-reset-password <name>`.
 
 ## Security
 
-- Listens on `127.0.0.1:7340` unless told otherwise; a public address over
+- Listens on `127.0.0.1:7380` unless told otherwise; a public address over
   plain HTTP needs `--console-insecure`. Reach it through an SSH tunnel or
   a TLS proxy.
 - Passwords: at least 15 characters, stored as Argon2id. Failed sign-ins

@@ -56,7 +56,7 @@ impl Rig {
         let mut request = Request::builder()
             .method(method)
             .uri(path)
-            .header(header::HOST, "127.0.0.1:7340")
+            .header(header::HOST, "127.0.0.1:7380")
             .header("x-clasp-console", "1");
         if let Some(cookie) = cookie {
             request = request.header(header::COOKIE, cookie);
@@ -185,7 +185,7 @@ async fn changes_must_come_from_the_console_itself() {
     let without_header = Request::builder()
         .method("POST")
         .uri("/api/params")
-        .header(header::HOST, "127.0.0.1:7340")
+        .header(header::HOST, "127.0.0.1:7380")
         .header(header::COOKIE, &cookie)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.clone()))
@@ -195,7 +195,7 @@ async fn changes_must_come_from_the_console_itself() {
     let other_site = Request::builder()
         .method("POST")
         .uri("/api/params")
-        .header(header::HOST, "127.0.0.1:7340")
+        .header(header::HOST, "127.0.0.1:7380")
         .header(header::ORIGIN, "http://evil.example")
         .header("x-clasp-console", "1")
         .header(header::COOKIE, &cookie)
@@ -207,8 +207,8 @@ async fn changes_must_come_from_the_console_itself() {
     let same_site = Request::builder()
         .method("POST")
         .uri("/api/params")
-        .header(header::HOST, "127.0.0.1:7340")
-        .header(header::ORIGIN, "http://127.0.0.1:7340")
+        .header(header::HOST, "127.0.0.1:7380")
+        .header(header::ORIGIN, "http://127.0.0.1:7380")
         .header("x-clasp-console", "1")
         .header(header::COOKIE, &cookie)
         .header(header::CONTENT_TYPE, "application/json")

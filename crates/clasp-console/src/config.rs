@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 /// The console's default address: this machine only.
-pub const DEFAULT_BIND: &str = "127.0.0.1:7340";
+pub const DEFAULT_BIND: &str = "127.0.0.1:7380";
 
 /// How the console runs.
 #[derive(Clone, Debug)]
@@ -90,7 +90,7 @@ mod tests {
     fn refuses_a_public_bind_without_insecure() {
         let mut config = ConsoleConfig::new("/tmp/x");
         assert!(config.check().is_ok());
-        config.bind = "0.0.0.0:7340".parse().unwrap();
+        config.bind = "0.0.0.0:7380".parse().unwrap();
         assert!(config.check().is_err());
         config.insecure = true;
         assert!(config.check().is_ok());
@@ -100,17 +100,17 @@ mod tests {
     fn answers_loopback_names_and_allowed_hosts_only() {
         let mut config = ConsoleConfig::new("/tmp/x");
         for host in [
-            "localhost:7340",
-            "127.0.0.1:7340",
-            "[::1]:7340",
+            "localhost:7380",
+            "127.0.0.1:7380",
+            "[::1]:7380",
             "localhost",
         ] {
             assert!(config.host_allowed(host), "{host}");
         }
-        assert!(!config.host_allowed("evil.example:7340"));
+        assert!(!config.host_allowed("evil.example:7380"));
         config.allowed_hosts.push("console.stage.lan".into());
         assert!(config.host_allowed("console.stage.lan"));
-        config.bind = "10.0.0.5:7340".parse().unwrap();
-        assert!(config.host_allowed("10.0.0.5:7340"));
+        config.bind = "10.0.0.5:7380".parse().unwrap();
+        assert!(config.host_allowed("10.0.0.5:7380"));
     }
 }
