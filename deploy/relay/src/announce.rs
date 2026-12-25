@@ -1,6 +1,6 @@
 //! `--announce`: tell the local network the relay is here over mDNS, as
-//! the bundled router does, so the CLASP Bridge and other desktop apps list
-//! it without anyone typing an address.
+//! `clasp-router --announce` does, so apps that browse for `_clasp._tcp`
+//! (such as those using `clasp-discovery`) find it without an address.
 
 use anyhow::Result;
 use clasp_discovery::mdns::ServiceAdvertiser;

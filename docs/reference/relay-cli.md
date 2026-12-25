@@ -88,7 +88,7 @@ clasp-relay [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--announce` | off | Announce the relay over mDNS as `_clasp._tcp.local`, under `--name` and the WebSocket port, so the CLASP Bridge and other apps on the network find it without an address. Needs the `announce` feature (off by default, and not in `full`); without it the relay stops at startup. |
+| `--announce` | off | Announce the relay over mDNS as `_clasp._tcp.local`, under `--name` and the WebSocket port, so apps that browse for it (such as those using `clasp-discovery`) find it without an address. Needs the `announce` feature (off by default, and not in `full`); without it the relay stops at startup. |
 
 ## Rendezvous
 
