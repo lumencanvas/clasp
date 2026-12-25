@@ -29,7 +29,7 @@ const emit = defineEmits<{
   editJack: [device: Device, jack: Jack]
 }>()
 
-const { liveOf, tick, learning } = usePatch()
+const { liveOf, tick, learning, outputs, inputs } = usePatch()
 const { mode } = useUi()
 
 const icon = computed(() => {
@@ -42,7 +42,13 @@ const kind = computed(() => {
   const d = props.device
   if (d.protocol === 'test') return 'built in'
   if (d.protocol === 'clasp') return 'anything on the Studio'
-  return KIND_NAMES[d.protocol] ?? d.protocol
+  const name = KIND_NAMES[d.protocol] ?? d.protocol
+  // A device on both rails shows twice: say so, so it is not taken for a copy.
+  const other = props.side === 'in' ? outputs.value : inputs.value
+  if (d.connection && other.some((o) => o.id === d.id)) {
+    return `${name}, also ${props.side === 'in' ? 'an output' : 'an input'}`
+  }
+  return name
 })
 
 const status = computed(() => {
