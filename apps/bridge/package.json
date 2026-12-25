@@ -1,6 +1,6 @@
 {
   "name": "clasp-bridge",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "description": "CLASP Bridge - Universal Creative Protocol Bridge",
   "homepage": "https://clasp.to",
   "main": "electron/main.js",

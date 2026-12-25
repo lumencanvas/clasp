@@ -155,7 +155,7 @@ A multi-site federation deployment:
 ```yaml
 services:
   hub:
-    image: ghcr.io/lumencanvas/clasp-relay:5.0.0
+    image: ghcr.io/lumencanvas/clasp-relay:5.1.0
     ports:
       - "7330:7330"
       - "7350:7350"
@@ -164,7 +164,7 @@ services:
       - ./root.pub:/etc/clasp/root.pub:ro
 
   leaf-a:
-    image: ghcr.io/lumencanvas/clasp-relay:5.0.0
+    image: ghcr.io/lumencanvas/clasp-relay:5.1.0
     ports:
       - "7331:7330"
     command: >
@@ -176,7 +176,7 @@ services:
       - hub
 
   leaf-b:
-    image: ghcr.io/lumencanvas/clasp-relay:5.0.0
+    image: ghcr.io/lumencanvas/clasp-relay:5.1.0
     ports:
       - "7332:7330"
     command: >

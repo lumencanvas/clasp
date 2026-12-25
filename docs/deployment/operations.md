@@ -165,7 +165,7 @@ Lines worth an alert or a search:
    cosign verify \
      --certificate-identity-regexp 'github.com/lumencanvas/clasp/' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-     ghcr.io/lumencanvas/clasp-relay:5.0.0
+     ghcr.io/lumencanvas/clasp-relay:5.1.0
    ```
 
 6. `docker compose up -d`. Clients are disconnected and reconnect by themselves. Users with a `cpsk_` token log in again.

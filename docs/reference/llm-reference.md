@@ -12,7 +12,7 @@ The whole CLASP API on one page, for a coding assistant or anyone who wants it d
 
 CLASP (Creative Low-Latency Application Streaming Protocol) shares live state and events between clients through a central **router**. `clasp-relay` is the router to run. Clients connect over WebSocket; the router stores params, matches subscriptions, checks tokens, and can run rules, keep a journal, and join other relays.
 
-- **Versions**: Rust crates and relay 5.0.0, `@clasp-to/core` 4.4.0, `@clasp-to/sdk` and `@clasp-to/crypto` 5.0.0, Python `clasp-to` 4.3.0. Wire protocol version 1
+- **Versions**: Rust crates and relay 5.1.0, `@clasp-to/core` 4.4.0, `@clasp-to/sdk` and `@clasp-to/crypto` 5.0.0, Python `clasp-to` 4.3.0. Wire protocol version 1
 - **Ports**: 7330 WebSocket (default on; `wss://` with `--ws-tls`). Off until a flag names a port: auth HTTP (`--auth-port`, 7350 by convention), admin API (`--admin-port`), QUIC, MQTT (over TLS with `--mqtt-tls`), OSC, health, metrics, rendezvous (7340 by convention). UDP 7331 is LAN discovery
 - **Units**: time is microseconds since the Unix epoch on the router's clock. TTL is seconds
 - **Runtimes**: JavaScript in browsers and Node.js 22+ (older Node needs `globalThis.WebSocket` from the `ws` package), Python 3.8+, Rust 1.89+

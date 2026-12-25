@@ -904,7 +904,7 @@ checksum = "c3e64b0cc0439b12df2fa678eae89a1c56a529fd067a9115f7827f1fffd22b32"
 
 [[package]]
 name = "clasp-bench"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-bridge"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "artnet_protocol 0.2.0",
  "async-trait",
@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-bus"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-caps"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "base64 0.22.1",
  "clasp-core",
@@ -989,7 +989,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-cli"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-client"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1042,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-config-defra"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-console"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "argon2",
  "axum 0.8.9",
@@ -1078,11 +1078,11 @@ dependencies = [
 
 [[package]]
 name = "clasp-console-assets"
-version = "5.0.0"
+version = "5.1.0"
 
 [[package]]
 name = "clasp-core"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "bytes",
  "clasp-client",
@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-crypto"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -1127,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-defra-bridge"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-defra-transport"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-discovery"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "axum 0.7.9",
@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-e2e"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "artnet_protocol 0.4.4",
@@ -1226,14 +1226,14 @@ dependencies = [
 
 [[package]]
 name = "clasp-embedded"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "clasp-core",
 ]
 
 [[package]]
 name = "clasp-examples"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1247,7 +1247,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-federation"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1262,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-identity"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "bs58",
  "ed25519-dalek",
@@ -1277,7 +1277,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-journal"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-journal-defra"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -1310,7 +1310,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-lens"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1322,7 +1322,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-presence"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "redis",
@@ -1332,7 +1332,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-registry"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1350,7 +1350,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-registry-defra"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-journal-defra",
@@ -1364,7 +1364,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-router"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1402,7 +1402,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-router-server"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1424,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-rules"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "clasp-core",
  "serde",
@@ -1434,7 +1434,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-service"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -1453,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-state-defra"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -1469,7 +1469,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-test"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1484,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-test-utils"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "clasp-client",
  "clasp-core",
@@ -1497,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-transport"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "btleplug",
@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-wasm"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "clasp-core",
  "console_error_panic_hook",

@@ -72,7 +72,7 @@ Override defaults:
 
 ```bash
 packer build \
-  -var "relay_version=5.0.0" \
+  -var "relay_version=5.1.0" \
   -var "region=fra1" \
   template.pkr.hcl
 ```
@@ -135,7 +135,7 @@ With TLS, ports 7330 (WebSocket) and 7350 (auth) stay inside Docker and Caddy pr
 
 ## Updating the relay
 
-The compose file names one release (`clasp-relay:5.0.0`), so `docker compose pull` fetches the same version again. To move to another release, back up `/var/lib/clasp`, then do one of these:
+The compose file names one release (`clasp-relay:5.1.0`), so `docker compose pull` fetches the same version again. To move to another release, back up `/var/lib/clasp`, then do one of these:
 
 - Change the tag on the `image:` line of the relay in `/opt/clasp/docker-compose.yml` and apply it:
 

@@ -154,8 +154,8 @@ npm run dev
 Releases are automated via GitHub Actions when a tag is pushed:
 
 ```bash
-git tag v5.0.0
-git push origin v5.0.0
+git tag v5.1.0
+git push origin v5.1.0
 ```
 
 This builds the Rust binaries and the desktop app for each platform, pushes the relay image, and publishes a GitHub release with signed checksums. Packages for crates.io, npm and PyPI are published by hand; see [PUBLISHING.md](PUBLISHING.md).

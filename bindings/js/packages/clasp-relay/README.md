@@ -13,7 +13,7 @@ The package starts the `clasp-relay` program, which it finds in one of these:
 - A platform package (`@clasp-to/relay-darwin-arm64`, `-darwin-x64`, `-linux-x64`, `-linux-arm64`). These are not published yet: until they are, use one of the other ways.
 - A binary you built: `cargo build --release` in [`deploy/relay`](https://github.com/lumencanvas/clasp/tree/main/deploy/relay). Put it on your PATH or set `CLASP_RELAY_BIN` to its path. That build has WebSocket and rendezvous only; add `--features full` for MQTT, OSC, QUIC, the journal, rules and the rest.
 
-You can also run the relay with Docker, without this package: `docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay:5.0.0`.
+You can also run the relay with Docker, without this package: `docker run -p 7330:7330 ghcr.io/lumencanvas/clasp-relay:5.1.0`.
 
 Needs Node.js 22 or later.
 

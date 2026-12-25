@@ -22,7 +22,7 @@ services:
   relay:
     # Set by the deploy workflow to the digest it built; the default is the
     # release this file ships with.
-    image: ${RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.0.0}
+    image: ${RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.1.0}
     ports:
       # MQTT: exposed directly (Caddy doesn't proxy raw TCP). Clients send
       # their token as the password, in the clear: see --allow-plaintext-mqtt

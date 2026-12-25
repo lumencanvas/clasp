@@ -499,7 +499,7 @@ checksum = "3a822ea5bc7590f9d40f1ba12c0dc3c2760f3482c6984db1573ad11031420831"
 
 [[package]]
 name = "clasp-bus"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-caps"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "base64",
  "clasp-core",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-client"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-console"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "argon2",
  "axum 0.8.8",
@@ -565,11 +565,11 @@ dependencies = [
 
 [[package]]
 name = "clasp-console-assets"
-version = "5.0.0"
+version = "5.1.0"
 
 [[package]]
 name = "clasp-core"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "bytes",
  "glob-match",
@@ -582,7 +582,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-discovery"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "axum 0.7.9",
@@ -608,7 +608,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-federation"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-journal"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -637,7 +637,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-journal-defra"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-lens"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -663,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-presence"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "redis",
@@ -673,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-registry"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-relay"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -741,7 +741,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-router"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-rules"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "clasp-core",
  "serde",
@@ -781,7 +781,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-state-defra"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-transport"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "bytes",

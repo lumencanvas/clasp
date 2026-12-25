@@ -8,7 +8,7 @@
 
 [package]
 name = "clasp-relay"
-version = "5.0.0"
+version = "5.1.0"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -83,20 +83,20 @@ egress-oracle = ["clasp-router/egress-oracle"]
 [dependencies]
 mimalloc = { version = "0.1", default-features = false }
 # Published crates from crates.io
-clasp-core = "5.0"
-clasp-router = { version = "5.0", default-features = false }
-clasp-console = { version = "5.0", optional = true }
-clasp-discovery = { version = "5.0", features = ["rendezvous"], optional = true }
-clasp-journal = { version = "5.0", features = ["sqlite"], optional = true }
-clasp-caps = { version = "5.0", optional = true }
-clasp-registry = { version = "5.0", features = ["sqlite"], optional = true }
-clasp-rules = { version = "5.0", optional = true }
-clasp-federation = { version = "5.0", optional = true }
-clasp-transport = { version = "5.0", features = ["websocket"], optional = true }
-clasp-lens = { version = "5.0", optional = true }
-clasp-journal-defra = { version = "5.0", optional = true }
-clasp-bus = { version = "5.0", optional = true }
-clasp-presence = { version = "5.0", optional = true }
+clasp-core = "5.1"
+clasp-router = { version = "5.1", default-features = false }
+clasp-console = { version = "5.1", optional = true }
+clasp-discovery = { version = "5.1", features = ["rendezvous"], optional = true }
+clasp-journal = { version = "5.1", features = ["sqlite"], optional = true }
+clasp-caps = { version = "5.1", optional = true }
+clasp-registry = { version = "5.1", features = ["sqlite"], optional = true }
+clasp-rules = { version = "5.1", optional = true }
+clasp-federation = { version = "5.1", optional = true }
+clasp-transport = { version = "5.1", features = ["websocket"], optional = true }
+clasp-lens = { version = "5.1", optional = true }
+clasp-journal-defra = { version = "5.1", optional = true }
+clasp-bus = { version = "5.1", optional = true }
+clasp-presence = { version = "5.1", optional = true }
 
 # Runtime
 tokio = { version = "1", features = ["full"] }
@@ -155,7 +155,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 tempfile = "3"
 # Drives the relay binary end to end in tests/shutdown_test.rs and
 # tests/cluster_nats_test.rs
-clasp-client = "5.0"
+clasp-client = "5.1"
 # Self-signed certificates for tests/listener_policy_test.rs
 rcgen = "0.13"
 # Records into the Prometheus recorder in src/metrics_export.rs tests

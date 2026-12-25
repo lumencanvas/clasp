@@ -4,6 +4,8 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-25
+
 ### Added
 
 - Relay: `--announce` puts the relay on the local network over mDNS as `_clasp._tcp`, as the router does, so apps that browse for it find it. It needs the new `announce` feature, which is off by default.
