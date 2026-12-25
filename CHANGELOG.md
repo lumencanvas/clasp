@@ -17,12 +17,14 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 - Bridge app: the DefraDB page keeps snapshots of the setup (the patch without secrets, the rules, the access settings) in a DefraDB node, lists the ones on it, peers' included, and opens them, and can keep the Studio's journal there. Its Export and Import buttons moved nothing before.
 - Bridge app: the command line export prints the relay command the Studio runs, with a line for each file it reads, and the docker file mounts them.
 - Bridge app: a device that is not working says why and what to try; setup sheets show the address other gear should send to; a device shows on the side it was added to; the app keeps running in the tray or menu bar with the window closed, and can open at login.
+- Bridge app: the Routes, Send, Monitor and Logs pages and the route and export sheets take the patchbay's look. Send puts a value on the Studio or straight out of a device and says how each device is doing; Logs shows each Studio line with its level and the Studio's name, without colour codes.
 
 ### Fixed
 
 - `clasp-bridge`: OSC numbers go out as 32-bit `i` and `f`, which every OSC app reads; only an integer too large for 32 bits goes out as `h`. Resolume ignored the 64-bit `d` floats sent before.
 - `clasp-bridge`: an MQTT bridge that cannot reach its broker says so, once, and the Bridge app shows it, rather than showing the device as working.
 - Bridge app: editing a running router restarts it with the new settings (it kept the old ones). Expression transforms run (the page's content policy blocked them; expressions now go through a small arithmetic parser). An Art-Net output on port 0 sends from a free port, so a desk input can keep 6454 on the same computer. Values keep flowing while the window is hidden.
+- Bridge app: the Studio's code and an HTTP device's token are masked on screen. A Studio restart or window reload no longer stacks up cable error toasts; a problem shows when it lasts 3 seconds. The Monitor's level bars match their values.
 - Release workflow: the macOS ZIPs of the Bridge app are attached to releases. 5.0.0 shipped without them; its DMGs are complete.
 
 ## [5.0.0] - 2026-12-24
