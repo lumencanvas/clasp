@@ -1,3 +1,4 @@
+import type { Shape } from './shape'
 // Protocol types
 export type Protocol = 'osc' | 'midi' | 'artnet' | 'sacn' | 'dmx' | 'mqtt' | 'websocket' | 'socketio' | 'http'
 export type RouterProtocol = 'clasp'
@@ -278,6 +279,10 @@ export interface SignalRoute {
   source: SignalEndpoint
   target: SignalEndpoint
   transform: TransformConfig
+  /** A patchbay cable shapes its value with this in place of `transform`. */
+  shape?: Shape
+  /** A patchbay cable: the jacks it runs between ([device id, jack id]). */
+  jacks?: { in: [string, string]; out: [string, string] }
 }
 
 export interface Signal {
@@ -439,7 +444,7 @@ export interface ClaspAPI {
   setFirstRunComplete: () => Promise<void>
   showSaveDialog: (options: any) => Promise<{ canceled: boolean; filePath?: string }>
   showOpenDialog: (options: any) => Promise<{ canceled: boolean; filePaths?: string[] }>
-  writeFile: (path: string, content: string) => Promise<void>
+  writeFile: (path: string, content: string) => Promise<{ success: boolean; error?: string }>
   readFile: (path: string) => Promise<{ success: boolean; content?: string; error?: string }>
   // DefraDB
   defraHealthCheck?: (url: string) => Promise<{ healthy: boolean; url: string; error?: string }>

@@ -3,6 +3,8 @@
 // protocol's connection.
 import type { AnyProtocol, Connection, Signal, SignalEndpoint, SignalRoute } from './types'
 import { applyTransform } from './transforms'
+import { shapeValue } from './shape'
+import { evaluate } from './expression'
 import { matchPattern } from './pattern-cache'
 import {
   dmxPlace, isUnder, midiPlace, namespaceOf, underNamespace, type MidiKind,
@@ -172,9 +174,11 @@ export function targetValue(route: SignalRoute, signal: Signal, address: string)
   const { source, target, transform } = route
   const raw = atJsonPath(signal.value, source.jsonPath)
   // Text, lists and notes pass through a direct route as they are.
-  let value = transform.type === 'direct' && typeof raw !== 'number'
-    ? raw ?? null
-    : applyTransform(toNumber(raw), transform)
+  let value = route.shape
+    ? shapeValue(route.shape, toNumber(raw), route.id, Date.now(), evaluate)
+    : transform.type === 'direct' && typeof raw !== 'number'
+      ? raw ?? null
+      : applyTransform(toNumber(raw), transform)
   if (typeof value === 'number' && !Number.isFinite(value)) return undefined
 
   if (dmxLike(target.protocol)) {
