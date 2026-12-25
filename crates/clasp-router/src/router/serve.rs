@@ -414,7 +414,11 @@ impl Router {
 
         self.ensure_background_tasks();
 
-        // Wait for any server to complete (usually due to error or shutdown)
+        // Wait for any server to complete (usually due to error or shutdown).
+        // One that fails leaves the others running; the first failure is
+        // returned once all have ended, so a process whose only listener
+        // could not bind exits with an error rather than as if stopped.
+        let mut first_error: Option<RouterError> = None;
         loop {
             if handles.is_empty() {
                 break;
@@ -430,16 +434,22 @@ impl Router {
                 }
                 Ok(Err(e)) => {
                     error!("Protocol server error: {}", e);
-                    // Continue running other servers
+                    first_error.get_or_insert(e);
                 }
                 Err(e) => {
                     error!("Protocol server task panicked: {}", e);
-                    // Continue running other servers
+                    first_error.get_or_insert(RouterError::Protocol(format!(
+                        "protocol server task failed: {}",
+                        e
+                    )));
                 }
             }
         }
 
-        Ok(())
+        match first_error {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     /// Handle a new connection
