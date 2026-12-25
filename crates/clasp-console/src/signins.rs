@@ -58,6 +58,14 @@ impl Signins {
         Some(signin.user.clone())
     }
 
+    /// The person `token` signs in, if the sign-in is still live, without
+    /// counting as activity.
+    pub fn holder(&self, token: &str) -> Option<String> {
+        let map = self.by_digest.lock().unwrap();
+        let signin = map.get(&secret::digest(token))?;
+        live(signin, Instant::now()).then(|| signin.user.clone())
+    }
+
     /// End the sign-in `token` holds.
     pub fn end(&self, token: &str) {
         self.by_digest

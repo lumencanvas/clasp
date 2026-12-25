@@ -48,6 +48,26 @@ pub(crate) fn append_private(path: &Path, line: &str) -> std::io::Result<()> {
     file.sync_data()
 }
 
+/// Hold `dir` for this process: a lock on `console.lock` in it, released
+/// when the returned file is dropped or the process ends. `Ok(None)` when
+/// another process holds it.
+pub(crate) fn hold(dir: &Path) -> Result<Option<std::fs::File>, String> {
+    let path = dir.join("console.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("could not open {}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(format!("could not lock {}: {e}", path.display()))
+        }
+    }
+}
+
 /// Seconds since the Unix epoch.
 pub(crate) fn now() -> u64 {
     std::time::SystemTime::now()

@@ -55,6 +55,7 @@ impl From<AccountError> for ApiError {
             AccountError::Denied => StatusCode::UNAUTHORIZED,
             AccountError::Wait(_) => StatusCode::TOO_MANY_REQUESTS,
             AccountError::Locked => StatusCode::LOCKED,
+            AccountError::Busy => StatusCode::SERVICE_UNAVAILABLE,
             AccountError::Forbidden(_) => StatusCode::FORBIDDEN,
             AccountError::Internal(reason) => {
                 tracing::error!("Console: {reason}");

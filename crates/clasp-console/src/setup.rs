@@ -59,6 +59,19 @@ impl Setup {
         matches!(&*self.kept.lock().unwrap(), Some((_, until)) if Instant::now() < *until)
     }
 
+    /// Use `token`: true when it was the pending one and in time, and then
+    /// it stops working and its file is removed, in one step, so it works
+    /// for one request even when two arrive together.
+    pub fn take(&self, token: &str) -> bool {
+        let mut kept = self.kept.lock().unwrap();
+        let good = matches!(&*kept, Some((digest, until)) if Instant::now() < *until && secret::matches(token, digest));
+        if good {
+            *kept = None;
+            let _ = std::fs::remove_file(&self.path);
+        }
+        good
+    }
+
     /// The token was used: it stops working and its file is removed.
     pub fn finish(&self) {
         *self.kept.lock().unwrap() = None;
@@ -91,7 +104,9 @@ mod tests {
         let newer = setup.mint().unwrap();
         assert!(!setup.check(&token), "a new token replaces the old one");
         assert!(setup.check(&newer));
-        setup.finish();
+        assert!(!setup.take("wrong"));
+        assert!(setup.take(&newer));
+        assert!(!setup.take(&newer), "a token works once");
         assert!(!setup.check(&newer));
         assert!(!setup.path().exists());
         std::fs::remove_dir_all(dir).unwrap();

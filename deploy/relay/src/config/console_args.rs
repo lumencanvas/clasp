@@ -47,6 +47,12 @@ pub struct ConsoleArgs {
     #[arg(long)]
     pub console_secure_cookies: bool,
 
+    /// A reverse proxy on this machine fronts the console: take the client
+    /// address from the last X-Forwarded-For entry of requests from
+    /// loopback, for sign-in limits and the audit log
+    #[arg(long)]
+    pub console_trust_proxy: bool,
+
     /// Set a console password from a line on stdin, then exit. Creates the
     /// person as admin if needed
     #[arg(long, value_name = "NAME")]
@@ -64,6 +70,7 @@ impl Default for ConsoleArgs {
             console_insecure: false,
             console_allowed_hosts: Vec::new(),
             console_secure_cookies: false,
+            console_trust_proxy: false,
             console_reset_password: None,
         }
     }

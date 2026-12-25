@@ -69,8 +69,12 @@ pub(crate) struct State {
     pub(crate) host: RwLock<HostInfo>,
     pub(crate) accounts: Accounts,
     pub(crate) history: http::History,
-    pub(crate) taps: std::sync::atomic::AtomicUsize,
+    /// Taps open, by the person who opened them.
+    pub(crate) taps: std::sync::Mutex<std::collections::HashMap<String, usize>>,
     setup_token: RwLock<Option<String>>,
+    /// Held while the console runs, so a password reset from the command
+    /// line cannot be overwritten by it (see `files::hold`).
+    _held: std::fs::File,
 }
 
 impl Console {
@@ -79,6 +83,14 @@ impl Console {
     /// [`routes`](Self::routes) in a server of your own.
     pub fn new(config: ConsoleConfig, router: RouterAdmin, host: HostInfo) -> Result<Self, String> {
         config.check()?;
+        files::private_dir(&config.data_dir)
+            .map_err(|e| format!("could not open {}: {e}", config.data_dir.display()))?;
+        let held = files::hold(&config.data_dir)?.ok_or_else(|| {
+            format!(
+                "another console is using {}: give each relay or router its own data directory",
+                config.data_dir.display()
+            )
+        })?;
         let accounts = Accounts::open(&config.data_dir)?;
         let password = match &config.admin_password_file {
             Some(path) if !accounts.users.has_ready_admin() => Some(
@@ -99,17 +111,19 @@ impl Console {
                 history: http::History::default(),
                 taps: Default::default(),
                 setup_token: RwLock::new(token),
+                _held: held,
             }),
         })
     }
 
     /// The one-time link that makes the first admin, while no admin exists.
-    /// Give it only to the person who should become admin.
+    /// Give it only to the person who should become admin. Returned once:
+    /// the console keeps only the token's hash after this.
     pub fn setup_link(&self) -> Option<String> {
+        let token = self.state.setup_token.write().unwrap().take()?;
         if !self.state.accounts.setup_pending() {
             return None;
         }
-        let token = self.state.setup_token.read().unwrap().clone()?;
         Some(format!("http://{}/setup#{token}", self.state.config.bind))
     }
 

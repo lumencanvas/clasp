@@ -118,10 +118,13 @@ fn changing_your_password_ends_your_other_sign_ins() {
     let dir = dir("change");
     let (accounts, first) = ready(&dir);
     let second = accounts.sign_in("admin", GOOD, ip()).unwrap();
-    assert_eq!(
+    // A wrong current password is a form to fix (400), not a sign-in that
+    // ended (401), so the page does not sign the person out.
+    assert!(matches!(
         accounts.change_password("admin", OTHER, "brand new long phrase", &first),
-        Err(AccountError::Denied)
-    );
+        Err(AccountError::Invalid(_))
+    ));
+    assert!(accounts.current(&first).is_some());
     accounts
         .change_password("admin", GOOD, OTHER, &first)
         .unwrap();
@@ -220,4 +223,55 @@ fn reset_password_recovers_a_lost_admin() {
     assert!(accounts.sign_in("admin", OTHER, ip()).is_ok());
     assert!(reset_password(&dir.0, "admin", "short").is_err());
     assert!(accounts.audit().verify().is_ok());
+}
+
+#[test]
+fn a_locked_account_is_refused_before_its_password_is_checked() {
+    let dir = dir("locked");
+    let (accounts, _) = ready(&dir);
+    accounts
+        .users
+        .update(|list| {
+            list[0].locked = true;
+            Ok(())
+        })
+        .unwrap();
+    let from: IpAddr = "10.2.2.2".parse().unwrap();
+    for _ in 0..crate::throttle::FAILURES_ALLOWED {
+        assert_eq!(
+            accounts.sign_in("admin", GOOD, from),
+            Err(AccountError::Locked)
+        );
+    }
+    // Attempts at a locked account count like any other.
+    assert!(matches!(
+        accounts.sign_in("admin", GOOD, from),
+        Err(AccountError::Wait(_))
+    ));
+}
+
+#[test]
+fn a_reset_is_refused_while_a_console_holds_the_directory() {
+    let dir = dir("reset-held");
+    let (accounts, _) = ready(&dir);
+    let held = crate::files::hold(&dir.0).unwrap().expect("free");
+    assert!(reset_password(&dir.0, "admin", OTHER)
+        .unwrap_err()
+        .contains("running"));
+    drop(held);
+    drop(accounts);
+    reset_password(&dir.0, "admin", OTHER).unwrap();
+}
+
+#[test]
+fn a_setup_token_makes_one_admin_even_when_sent_twice() {
+    let dir = dir("setup-twice");
+    let accounts = Accounts::open(&dir.0).unwrap();
+    let token = accounts.bootstrap("admin", None).unwrap().unwrap();
+    assert!(accounts.complete_setup(&token, "ana", GOOD, ip()).is_ok());
+    assert_eq!(
+        accounts.complete_setup(&token, "ben", OTHER, ip()),
+        Err(AccountError::Denied)
+    );
+    assert!(accounts.users.get("ben").is_none());
 }

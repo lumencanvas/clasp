@@ -2,7 +2,6 @@
 //! 100 ms, at most [`BATCH_MAX`] each; the rest of a busy interval is
 //! counted, not sent, so a page never falls behind a busy router.
 
-use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
@@ -18,6 +17,11 @@ use super::{ApiError, Shared};
 
 /// Taps open at once across every person.
 const TAPS_MAX: usize = 8;
+/// Taps one person may have open at once.
+const TAPS_EACH: usize = 2;
+/// How long a batch may take to send before the page counts as gone: one
+/// that stops reading must not hold its tap, or its sign-in, open.
+const SEND_LIMIT: Duration = Duration::from_secs(10);
 const BATCH_EVERY: Duration = Duration::from_millis(100);
 const BATCH_MAX: usize = 400;
 const PATTERNS_MAX: usize = 8;
@@ -76,12 +80,8 @@ pub(crate) async fn upgrade(
             signal_type(name).ok_or_else(|| ApiError::bad(format!("No signal type {name}.")))?,
         );
     }
-    let slot = Slot::take(&state).ok_or_else(|| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("{TAPS_MAX} taps are open already. Close one first."),
-        )
-    })?;
+    let slot = Slot::take(&state, &caller.user.name)
+        .map_err(|why| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, why))?;
     let opened = state
         .router
         .tap(TapOptions {
@@ -99,23 +99,39 @@ pub(crate) async fn upgrade(
     }))
 }
 
-/// One of the [`TAPS_MAX`] tap slots, given back when dropped, whether
-/// the WebSocket ran or the upgrade never finished.
-struct Slot(Shared);
+/// One of the [`TAPS_MAX`] tap slots, at most [`TAPS_EACH`] a person,
+/// given back when dropped, whether the WebSocket ran or the upgrade never
+/// finished.
+struct Slot(Shared, String);
 
 impl Slot {
-    fn take(state: &Shared) -> Option<Self> {
-        if state.taps.fetch_add(1, Ordering::SeqCst) >= TAPS_MAX {
-            state.taps.fetch_sub(1, Ordering::SeqCst);
-            return None;
+    fn take(state: &Shared, person: &str) -> Result<Self, String> {
+        let mut taps = state.taps.lock().unwrap();
+        if taps.values().sum::<usize>() >= TAPS_MAX {
+            return Err(format!(
+                "{TAPS_MAX} taps are open already. Close one first."
+            ));
         }
-        Some(Self(state.clone()))
+        let mine = taps.entry(person.to_string()).or_default();
+        if *mine >= TAPS_EACH {
+            return Err(format!(
+                "You have {TAPS_EACH} taps open already. Close one first."
+            ));
+        }
+        *mine += 1;
+        Ok(Self(state.clone(), person.to_string()))
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.0.taps.fetch_sub(1, Ordering::SeqCst);
+        let mut taps = self.0.taps.lock().unwrap();
+        if let Some(mine) = taps.get_mut(&self.1) {
+            *mine -= 1;
+            if *mine == 0 {
+                taps.remove(&self.1);
+            }
+        }
     }
 }
 
@@ -206,8 +222,10 @@ async fn run(mut socket: WebSocket, mut tap: Tap, state: &Shared, token: &str) {
             },
             _ = tick.tick() => {
                 ticks += 1;
-                if ticks % 50 == 0 && state.accounts.current(token).is_none() {
-                    let _ = socket.send(WsMessage::Close(None)).await;
+                // Checked without counting as activity: an open tap does not
+                // keep a sign-in from ending when its page goes idle.
+                if ticks % 50 == 0 && state.accounts.still_signed_in(token).is_none() {
+                    let _ = tokio::time::timeout(SEND_LIMIT, socket.send(WsMessage::Close(None))).await;
                     break;
                 }
                 if pending.is_empty() && skipped == 0 {
@@ -215,8 +233,9 @@ async fn run(mut socket: WebSocket, mut tap: Tap, state: &Shared, token: &str) {
                 }
                 let batch = Batch { items: &pending, skipped, dropped: tap.dropped() };
                 let text = serde_json::to_string(&batch).unwrap_or_default();
-                if socket.send(WsMessage::Text(text.into())).await.is_err() {
-                    break;
+                match tokio::time::timeout(SEND_LIMIT, socket.send(WsMessage::Text(text.into()))).await {
+                    Ok(Ok(())) => {}
+                    _ => break,
                 }
                 pending.clear();
                 skipped = 0;

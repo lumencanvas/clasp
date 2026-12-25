@@ -42,6 +42,16 @@ pub struct ConsoleArgs {
     #[arg(long = "console-allowed-host")]
     pub console_allowed_hosts: Vec<String>,
 
+    /// The console is behind a TLS proxy: mark its cookie Secure
+    #[arg(long)]
+    pub console_secure_cookies: bool,
+
+    /// A reverse proxy on this machine fronts the console: take the client
+    /// address from the last X-Forwarded-For entry of requests from
+    /// loopback, for sign-in limits and the audit log
+    #[arg(long)]
+    pub console_trust_proxy: bool,
+
     /// Set a console password from a line on stdin, then exit. Creates the
     /// person as admin if needed
     #[arg(long, value_name = "NAME")]
@@ -248,7 +258,8 @@ pub fn start(args: &ConsoleArgs, router: &Router, facts: &HostFacts) -> Result<(
         admin_name: args.console_admin_name.clone(),
         insecure: args.console_insecure,
         allowed_hosts: args.console_allowed_hosts.clone(),
-        secure_cookies: false,
+        secure_cookies: args.console_secure_cookies,
+        trust_proxy: args.console_trust_proxy,
     };
     let console = Console::new(config, router.admin(), host_info(facts))
         .map_err(|e| anyhow::anyhow!(e))

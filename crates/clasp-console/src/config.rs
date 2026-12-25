@@ -29,6 +29,12 @@ pub struct ConsoleConfig {
     pub allowed_hosts: Vec<String>,
     /// The cookie is marked Secure. Set when a TLS proxy fronts the console.
     pub secure_cookies: bool,
+    /// A reverse proxy on this machine fronts the console. A request that
+    /// arrives from loopback then counts as coming from the last address
+    /// in its `X-Forwarded-For` header, the one the proxy saw, so sign-in
+    /// limits and the audit log tell people apart. Leave it off otherwise:
+    /// a client could then pick its own address.
+    pub trust_proxy: bool,
 }
 
 impl ConsoleConfig {
@@ -42,6 +48,7 @@ impl ConsoleConfig {
             insecure: false,
             allowed_hosts: Vec::new(),
             secure_cookies: false,
+            trust_proxy: false,
         }
     }
 

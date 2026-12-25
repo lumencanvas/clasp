@@ -12,9 +12,9 @@ use crate::files;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
-    /// Sees every page and number. Changes nothing and taps nothing.
+    /// Sees every page and number, and taps signals. Changes nothing.
     Viewer,
-    /// Also taps signals, sets values and disconnects clients.
+    /// Also sets values and disconnects clients.
     Operator,
     /// Also manages people and reads the audit log.
     Admin,

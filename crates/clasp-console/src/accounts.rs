@@ -25,6 +25,8 @@ pub enum AccountError {
     Wait(Duration),
     /// The account is locked.
     Locked,
+    /// Too many passwords are being checked at once: try again shortly.
+    Busy,
     /// The person may not do this.
     Forbidden(String),
     /// Something failed on the server.
@@ -43,6 +45,9 @@ impl std::fmt::Display for AccountError {
                 "Too many failed sign-ins from here. Try again in {} minutes.",
                 wait.as_secs().div_ceil(60)
             ),
+            Self::Busy => {
+                f.write_str("The console is busy checking passwords. Try again in a moment.")
+            }
             Self::Locked => f.write_str(
                 "This account is locked after too many failed sign-ins. An admin can unlock it, \
                  or set a new password on the server with --console-reset-password.",
@@ -125,18 +130,23 @@ impl Accounts {
         password: &str,
         ip: IpAddr,
     ) -> Result<String, AccountError> {
-        if let Some(wait) = self.throttle.wait(ip) {
-            return Err(AccountError::Wait(wait));
-        }
+        self.throttle.attempt(ip).map_err(AccountError::Wait)?;
         if !self.setup.check(token) {
-            self.throttle.failed(ip);
             return Err(AccountError::Denied);
         }
+        // The right token with a name or password to fix is not a guess.
         if let Some(problem) = name_problem(name) {
+            self.throttle.refund(ip);
             return Err(AccountError::Invalid(problem.to_string()));
         }
         if let Some(problem) = password::problem(password, name) {
+            self.throttle.refund(ip);
             return Err(AccountError::Invalid(problem));
+        }
+        // Taken in one step, so two people sending the form at once do not
+        // both become admin.
+        if !self.setup.take(token) {
+            return Err(AccountError::Denied);
         }
         let hash = password::hash(password).map_err(internal)?;
         self.users
@@ -146,8 +156,7 @@ impl Accounts {
                 Ok(())
             })
             .map_err(internal)?;
-        self.setup.finish();
-        self.throttle.succeeded(ip);
+        self.throttle.refund(ip);
         self.audit
             .record(name, "setup", name, None, Some(ip.to_string()));
         Ok(self.signins.start(name))
@@ -156,21 +165,28 @@ impl Accounts {
     /// Check a name and password. Returns the sign-in token. Slow on
     /// purpose (Argon2id): call it off the async threads.
     pub fn sign_in(&self, name: &str, password: &str, ip: IpAddr) -> Result<String, AccountError> {
-        if let Some(wait) = self.throttle.wait(ip) {
-            return Err(AccountError::Wait(wait));
-        }
-        let user = self.users.get(name);
-        let stored = user.as_ref().and_then(|u| u.hash.clone());
-        let good = password::verify(password, stored.as_deref().unwrap_or(password::decoy()));
-        let Some(user) = user.filter(|_| stored.is_some()) else {
-            self.throttle.failed(ip);
-            return Err(AccountError::Denied);
-        };
-        if user.locked {
+        // Counted before any work, so a burst from one address gets no more
+        // guesses than a slow one.
+        self.throttle.attempt(ip).map_err(AccountError::Wait)?;
+        let user = self.users.get(name).filter(|u| u.hash.is_some());
+        // A locked account is refused before its password is checked: no
+        // hashing for it, and the attempt still counts.
+        if user.as_ref().is_some_and(|u| u.locked) {
             return Err(AccountError::Locked);
         }
+        let stored = user.as_ref().and_then(|u| u.hash.clone());
+        let good = match password::verify(password, stored.as_deref().unwrap_or(password::decoy()))
+        {
+            Ok(good) => good,
+            Err(password::Busy) => {
+                self.throttle.refund(ip);
+                return Err(AccountError::Busy);
+            }
+        };
+        let Some(_) = user else {
+            return Err(AccountError::Denied);
+        };
         if !good {
-            self.throttle.failed(ip);
             let _ = self.users.update(|list| {
                 if let Some(u) = list.iter_mut().find(|u| u.name == name) {
                     u.failed += 1;
@@ -197,7 +213,7 @@ impl Accounts {
             }
             Ok(())
         });
-        self.throttle.succeeded(ip);
+        self.throttle.refund(ip);
         self.audit
             .record(name, "sign-in", name, None, Some(ip.to_string()));
         Ok(self.signins.start(name))
@@ -207,6 +223,14 @@ impl Accounts {
     /// exist and are not locked.
     pub fn current(&self, token: &str) -> Option<User> {
         let name = self.signins.user(token)?;
+        let user = self.users.get(&name)?;
+        (!user.locked && user.hash.is_some()).then_some(user)
+    }
+
+    /// Like [`current`](Self::current), without counting as activity: for
+    /// checks a page makes on its own, such as an open tap.
+    pub fn still_signed_in(&self, token: &str) -> Option<User> {
+        let name = self.signins.holder(token)?;
         let user = self.users.get(&name)?;
         (!user.locked && user.hash.is_some()).then_some(user)
     }
@@ -224,8 +248,16 @@ impl Accounts {
         keep: &str,
     ) -> Result<(), AccountError> {
         let user = self.users.get(name).ok_or(AccountError::Denied)?;
-        if !password::verify(current, user.hash.as_deref().unwrap_or(password::decoy())) {
-            return Err(AccountError::Denied);
+        // A wrong current password is a mistake on a form, not a sign-in
+        // that ended: the page must not sign the person out for it.
+        match password::verify(current, user.hash.as_deref().unwrap_or(password::decoy())) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(AccountError::Invalid(
+                    "That is not your current password.".into(),
+                ))
+            }
+            Err(password::Busy) => return Err(AccountError::Busy),
         }
         if current == new {
             return Err(AccountError::Invalid(
@@ -445,6 +477,16 @@ fn new_user(name: &str, role: Role, hash: Option<String>) -> User {
 /// pending setup. For a forgotten password: whoever can run this already
 /// controls the data directory.
 pub fn reset_password(dir: &Path, name: &str, new: &str) -> Result<(), String> {
+    // A running console keeps the people in memory and would write its own
+    // list over this change at its next sign-in.
+    files::private_dir(dir).map_err(|e| format!("could not open {}: {e}", dir.display()))?;
+    let Some(_held) = files::hold(dir)? else {
+        return Err(
+            "The console is running on this data directory. Stop the relay or router first, \
+                    or have another admin set the password on the People page."
+                .to_string(),
+        );
+    };
     let accounts = Accounts::open(dir)?;
     if let Some(problem) = name_problem(name) {
         return Err(problem.to_string());

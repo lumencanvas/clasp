@@ -123,13 +123,31 @@ pub(crate) fn token_of(state: &Shared, headers: &HeaderMap) -> Option<String> {
         .map(|(_, value)| value.to_string())
 }
 
-/// The address the request came from.
-pub(crate) fn client_ip(parts: &Parts) -> IpAddr {
-    parts
+/// The address the request came from: the peer, or with
+/// [`trust_proxy`](crate::config::ConsoleConfig::trust_proxy) and a
+/// loopback peer, the last address the proxy put in `X-Forwarded-For`.
+pub(crate) fn client_ip(parts: &Parts, state: &Shared) -> IpAddr {
+    let peer = parts
         .extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip())
-        .unwrap_or(IpAddr::from([127, 0, 0, 1]))
+        .unwrap_or(IpAddr::from([127, 0, 0, 1]));
+    if !(state.config.trust_proxy && peer.is_loopback()) {
+        return peer;
+    }
+    forwarded_for(&parts.headers).unwrap_or(peer)
+}
+
+/// The last address in the `X-Forwarded-For` headers: the one the proxy
+/// itself added. Earlier ones come from the client and prove nothing.
+fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
+    let last = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .last()?;
+    last.trim().parse().ok()
 }
 
 /// A signed-in person who has no new password to choose. Most handlers
@@ -188,7 +206,7 @@ impl FromRequestParts<Shared> for SignedIn {
         Ok(Self(Caller {
             user,
             token,
-            ip: client_ip(parts),
+            ip: client_ip(parts, state),
         }))
     }
 }
@@ -199,7 +217,10 @@ pub(crate) struct ClientIp(pub IpAddr);
 impl FromRequestParts<Shared> for ClientIp {
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _: &Shared) -> Result<Self, Self::Rejection> {
-        Ok(Self(client_ip(parts)))
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &Shared,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(client_ip(parts, state)))
     }
 }

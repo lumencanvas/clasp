@@ -42,6 +42,7 @@ pub fn start(config: &RelayConfig, router: &Router, protocols: &[&str]) -> Resul
         insecure: args.console_insecure,
         allowed_hosts: args.console_allowed_hosts.clone(),
         secure_cookies: args.console_secure_cookies,
+        trust_proxy: args.console_trust_proxy,
     };
     let console = Console::new(
         console_config,

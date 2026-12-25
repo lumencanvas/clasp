@@ -6,6 +6,7 @@
 
 use argon2::password_hash::{rand_core::OsRng, PasswordHash, SaltString};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 /// Shortest password accepted: NIST SP 800-63B for a password that is the
 /// only factor.
@@ -54,8 +55,66 @@ pub fn problem(password: &str, user: &str) -> Option<String> {
     None
 }
 
-/// The stored form of `password`.
+/// Most Argon2 runs at once, across the console. Each run takes 19 MiB
+/// and tens of milliseconds, so a burst of sign-ins must not take the
+/// memory or the blocking threads of the program the console runs in.
+const AT_ONCE: usize = 2;
+/// Most sign-ins waiting for a turn. Past this a sign-in is refused as
+/// busy, before any work is done.
+const QUEUE: usize = 16;
+
+/// The console is checking as many passwords as it will at once.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Busy;
+
+#[derive(Default)]
+struct Gate {
+    counts: Mutex<(usize, usize)>,
+    turn: Condvar,
+}
+
+struct Permit(&'static Gate);
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.counts.lock().unwrap().0 -= 1;
+        self.0.turn.notify_one();
+    }
+}
+
+impl Gate {
+    /// Wait for a turn. With `bounded`, `None` when the queue is full.
+    fn enter(&'static self, bounded: bool) -> Option<Permit> {
+        let mut counts = self.counts.lock().unwrap();
+        if counts.0 >= AT_ONCE {
+            if bounded && counts.1 >= QUEUE {
+                return None;
+            }
+            counts.1 += 1;
+            while counts.0 >= AT_ONCE {
+                counts = self.turn.wait(counts).unwrap();
+            }
+            counts.1 -= 1;
+        }
+        counts.0 += 1;
+        Some(Permit(self))
+    }
+}
+
+/// Wait for a turn to run Argon2. With `bounded`, `None` when the queue
+/// is full.
+fn permit(bounded: bool) -> Option<Permit> {
+    static GATE: OnceLock<Gate> = OnceLock::new();
+    GATE.get_or_init(Gate::default).enter(bounded)
+}
+
+/// The stored form of `password`. Waits its turn: see [`AT_ONCE`].
 pub fn hash(password: &str) -> Result<String, String> {
+    let _turn = permit(false);
+    hash_now(password)
+}
+
+fn hash_now(password: &str) -> Result<String, String> {
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
@@ -63,11 +122,17 @@ pub fn hash(password: &str) -> Result<String, String> {
         .map_err(|e| format!("could not hash the password: {e}"))
 }
 
-/// Whether `password` matches `stored`.
-pub fn verify(password: &str, stored: &str) -> bool {
+/// Whether `password` matches `stored`, or [`Busy`] when too many
+/// checks are already waiting.
+pub fn verify(password: &str, stored: &str) -> Result<bool, Busy> {
     if password.len() > MAX_LEN * 4 {
-        return false;
+        return Ok(false);
     }
+    let _turn = permit(true).ok_or(Busy)?;
+    Ok(verify_now(password, stored))
+}
+
+fn verify_now(password: &str, stored: &str) -> bool {
     match PasswordHash::new(stored) {
         Ok(parsed) => Argon2::default()
             .verify_password(password.as_bytes(), &parsed)
@@ -94,7 +159,7 @@ pub fn needs_rehash(stored: &str) -> bool {
 /// for an unknown name takes as long as one for a known name.
 pub fn decoy() -> &'static str {
     static DECOY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    DECOY.get_or_init(|| hash("decoy password that matches nothing").unwrap_or_default())
+    DECOY.get_or_init(|| hash_now("decoy password that matches nothing").unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -105,11 +170,11 @@ mod tests {
     fn hashes_verify_and_use_current_parameters() {
         let stored = hash("correct horse battery staple").unwrap();
         assert!(stored.starts_with("$argon2id$"));
-        assert!(verify("correct horse battery staple", &stored));
-        assert!(!verify("correct horse battery stapler", &stored));
+        assert_eq!(verify("correct horse battery staple", &stored), Ok(true));
+        assert_eq!(verify("correct horse battery stapler", &stored), Ok(false));
         assert!(!needs_rehash(&stored));
         assert!(needs_rehash("not a hash"));
-        assert!(!verify("anything", "not a hash"));
+        assert_eq!(verify("anything", "not a hash"), Ok(false));
     }
 
     #[test]
@@ -124,8 +189,38 @@ mod tests {
             .hash_password(b"correct horse battery staple", &salt)
             .unwrap()
             .to_string();
-        assert!(verify("correct horse battery staple", &stored));
+        assert_eq!(verify("correct horse battery staple", &stored), Ok(true));
         assert!(needs_rehash(&stored));
+    }
+
+    #[test]
+    fn a_burst_runs_a_few_at_a_time_and_refuses_past_the_queue() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        // A gate of its own, so tests checking passwords meanwhile are not
+        // turned away by this burst.
+        let gate: &'static Gate = Box::leak(Box::default());
+        let (running, most, busy) = (
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+        );
+        std::thread::scope(|scope| {
+            for _ in 0..(AT_ONCE + QUEUE + 8) {
+                scope.spawn(|| match gate.enter(true) {
+                    Some(_turn) => {
+                        most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(40));
+                        running.fetch_sub(1, SeqCst);
+                    }
+                    None => {
+                        busy.fetch_add(1, SeqCst);
+                    }
+                });
+            }
+        });
+        assert!(most.into_inner() <= AT_ONCE);
+        assert!(busy.into_inner() > 0, "past the queue, a check is refused");
+        assert_eq!(*gate.counts.lock().unwrap(), (0, 0));
     }
 
     #[test]
