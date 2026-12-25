@@ -21,8 +21,11 @@ async fn serve_all_errors_when_its_port_is_taken() {
         .await
         .expect("serve_all should end when its only listener fails");
     let err = result.expect_err("a listener that cannot bind is an error");
+    // "Address already in use" on Unix, "Only one usage of each socket
+    // address" (os error 10048) on Windows.
+    let text = err.to_string().to_lowercase();
     assert!(
-        err.to_string().to_lowercase().contains("in use"),
+        text.contains("in use") || text.contains("only one usage") || text.contains("10048"),
         "unexpected error: {err}"
     );
     drop(held);
