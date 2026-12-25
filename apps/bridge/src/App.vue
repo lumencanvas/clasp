@@ -18,7 +18,7 @@ import { useNotifications } from './composables/useNotifications'
 
 const { on } = useElectron()
 const { restore: restoreRouters, handleStatusUpdate: handleRouterStatus } = useRouters()
-const { restore: restoreConnections, handleStatusUpdate: handleConnStatus, handleRouterStatus: handleBridgeRouterStatus } = useConnections()
+const { restore: restoreConnections, handleStatusUpdate: handleConnStatus, handleRouterStatus: handleBridgeRouterStatus, handleBridgeEvent } = useConnections()
 const { load: loadRoutes, processSignal, onOutputs } = useRoutes()
 const { addSignal, startRateCounter, stopRateCounter } = useMonitor()
 const { load: loadDevices, upsert: upsertDevice } = useDevices()
@@ -71,6 +71,7 @@ onMounted(async () => {
   cleanups.push(on('bridgeProtocols', (protocols) => {
     setBridgeProtocols(protocols)
   }))
+  cleanups.push(on('bridgeEvent', handleBridgeEvent))
   cleanups.push(on('bridgeRouterStatus', (status) => {
     handleBridgeRouterStatus(status)
   }))

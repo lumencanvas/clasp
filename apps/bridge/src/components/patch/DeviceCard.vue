@@ -6,6 +6,7 @@ import { useUi } from '../../composables/useUi'
 import { categoryOf } from '../../lib/catalog'
 import { KIND_NAMES, endpointLabel, jackKey, type Jack, type Side } from '../../lib/patch-model'
 import { readout } from '../../lib/readout'
+import { problemOf } from '../../lib/device-help'
 import { sigColor } from '../../lib/signal-types'
 import PIcon from './PIcon.vue'
 
@@ -49,9 +50,21 @@ const status = computed(() => {
   if (!c) return { cls: 'live', text: 'Ready' }
   if (c.status === 'error') return { cls: 'bad', text: c.error || 'Not working' }
   if (c.routerConnected === false && c.routerError) return { cls: 'bad', text: `No Studio: ${c.routerError}` }
-  if (c.status === 'starting' || c.status === 'reconnecting') return { cls: 'busy', text: 'Starting' }
+  if (c.status === 'reconnecting') return { cls: 'busy', text: c.error ? `Reconnecting: ${c.error}` : 'Reconnecting' }
+  if (c.status === 'starting') return { cls: 'busy', text: 'Starting' }
   if (c.status === 'connected' || c.status === 'running') return { cls: 'live', text: 'Working' }
   return { cls: '', text: 'Stopped' }
+})
+
+// A device that is not working says why on its face, not in a tooltip.
+const problem = computed(() => {
+  const c = props.device.connection
+  if (!c) return null
+  if (c.status === 'error') return problemOf(props.device.protocol, c.error || '')
+  if (c.routerConnected === false && c.routerError) {
+    return { title: 'Not on the Studio', hint: `It cannot reach the Studio: ${c.routerError}` }
+  }
+  return null
 })
 
 const isLearning = computed(() => learning.value?.device === props.device.id)
@@ -93,6 +106,12 @@ function portState(jack: Jack) {
       <span class="pb-dot" :class="status.cls" :title="status.text" role="img" :aria-label="status.text" />
     </header>
 
+    <div v-if="problem" class="problem" role="alert">
+      <b>{{ problem.title }}</b>
+      <span>{{ problem.hint }}</span>
+      <button class="pb-btn small" @click="emit('edit', device)">Settings</button>
+    </div>
+
     <ul class="jacks">
       <li
         v-for="jack in device.jacks"
@@ -114,7 +133,7 @@ function portState(jack: Jack) {
           :aria-label="(side === 'in' ? 'Cable from ' : 'Cable to ') + jack.name"
           @pointerdown.stop.prevent="emit('port', device.id, jack.id, 'down')"
           @pointerup.stop="emit('port', device.id, jack.id, 'up')"
-          @keydown.enter.prevent="emit('port', device.id, jack.id, 'down'); emit('port', device.id, jack.id, 'up')"
+          @click="$event.detail === 0 && (emit('port', device.id, jack.id, 'down'), emit('port', device.id, jack.id, 'up'))"
         />
       </li>
     </ul>
@@ -233,4 +252,7 @@ header {
 .more { padding: 4px var(--sp2) var(--sp2); border-top: 1.5px solid var(--seam); }
 .more .pb-btn { width: 100%; justify-content: flex-start; color: var(--graphite); }
 .more .pb-btn.on { color: var(--verdigris); }
+.problem { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 0 var(--sp3) var(--sp3); padding: var(--sp2) var(--sp3); border-radius: var(--r-ctl); background: var(--ember-wash); border: 1.5px solid var(--ember-rule); color: var(--ink); font: 500 13px/1.4 var(--font-body); }
+.problem b { color: var(--ember); font-weight: 800; }
+.problem .pb-btn { margin-top: 4px; }
 </style>
