@@ -7,7 +7,6 @@ const { stopAllServers } = require('./ipc/server-manager');
 const { registerFileHandlers } = require('./ipc/files');
 const { registerHardwareHandlers } = require('./ipc/hardware');
 const { registerDiagnosticsHandlers, startStatsBroadcast, stopStatsBroadcast } = require('./ipc/diagnostics');
-const { registerAcpHandlers } = require('./ipc/acp');
 const { registerDefraHandlers } = require('./ipc/defra');
 const { guardWebContents } = require('./navigation');
 const { START_URL, BLANK_URL, registerAppScheme, serveApp } = require('./app-protocol');
@@ -122,7 +121,6 @@ app.on('web-contents-created', (_event, contents) => {
 registerFileHandlers();
 registerHardwareHandlers();
 registerDiagnosticsHandlers();
-registerAcpHandlers();
 registerDefraHandlers(ipcMain);
 
 app.whenReady().then(() => {

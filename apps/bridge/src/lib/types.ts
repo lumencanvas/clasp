@@ -457,9 +457,6 @@ export interface ClaspAPI {
   defraSavePatch: (url: string, snapshot: DefraSnapshot) => Promise<{ success: boolean; docId?: string | null; error?: string }>
   defraListPatches: (url: string) => Promise<{ success: boolean; patches?: DefraSnapshotInfo[]; error?: string }>
   defraGetPatch: (url: string, patchId: string) => Promise<{ success: boolean; patch?: DefraSnapshot & DefraSnapshotInfo; error?: string }>
-  // ACP (access control, optional)
-  acpAddRelationship?: (collection: string, docId: string, relation: string, actor: string, identity: string) => Promise<{ success: boolean }>
-  acpDeleteRelationship?: (collection: string, docId: string, relation: string, actor: string, identity: string) => Promise<{ success: boolean }>
   // Events (return cleanup functions)
   onDeviceFound: (callback: (device: Device) => void) => () => void
   onDeviceUpdated: (callback: (device: Device) => void) => () => void

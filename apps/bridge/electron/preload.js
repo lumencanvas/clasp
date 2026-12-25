@@ -61,12 +61,6 @@ const api = {
   defraListPatches: (url) => ipcRenderer.invoke('defra-list-patches', url),
   defraGetPatch: (url, patchId) => ipcRenderer.invoke('defra-get-patch', url, patchId),
 
-  // ACP (access control) -- active only when DefraDB is connected
-  acpAddRelationship: (collection, docId, relation, actor, identity) =>
-    ipcRenderer.invoke('acp-add-relationship', { collection, docId, relation, actor, identity }),
-  acpDeleteRelationship: (collection, docId, relation, actor, identity) =>
-    ipcRenderer.invoke('acp-delete-relationship', { collection, docId, relation, actor, identity }),
-
   // Events
   onDeviceFound: (callback) => {
     ipcRenderer.on('device-found', (event, device) => callback(device));
