@@ -11,6 +11,7 @@ const {
 const { startRemoteRouter, stopRemoteRouter } = require('./remote-router');
 const { routerToken } = require('./router-lookup');
 const { waitForPort, portTaken } = require('./wait-for-port');
+const { leftovers, stopLeftoversOnce } = require('./leftovers');
 const { listenAddress } = require('./router-args');
 const { studioCommand } = require('./studio-engine');
 const { parseLogLine } = require('./log-line');
@@ -41,9 +42,13 @@ async function startClaspServer(config) {
   // Where this app reaches it: 0.0.0.0 is not an address to dial.
   const dialHost = host === '0.0.0.0' ? '127.0.0.1' : host;
 
+  // A Studio a crash left running holds the port: stop it first, and give
+  // it time to let go (it drains its sessions).
+  const stoppedLeftovers = await stopLeftoversOnce();
+
   // Something else on the port would answer the wait below as if it were
   // the Studio, and the Studio could not listen there.
-  if (await portTaken(dialHost, parseInt(port))) {
+  if (await portTaken(dialHost, parseInt(port), { settleMs: stoppedLeftovers ? 5000 : 1500 })) {
     throw new Error(`Port ${port} is taken by another program. Pick another port in the Studio settings, or quit that program.`);
   }
 
@@ -56,6 +61,8 @@ async function startClaspServer(config) {
         stdio: ['pipe', 'pipe', 'pipe'],
         ...(cwd ? { cwd } : {}),
       });
+      // Kept in the profile until it exits (leftovers.js).
+      leftovers().remember(proc.pid);
 
       const serverState = {
         process: proc,
@@ -115,6 +122,7 @@ async function startClaspServer(config) {
       });
 
       proc.on('close', (code) => {
+        leftovers().forget(proc.pid);
         addLog(`Process exited with code ${code}`, code === 0 ? 'info' : 'error');
         serverState.status = code === 0 ? 'stopped' : 'error';
         getMainWindow()?.webContents.send('server-status', {

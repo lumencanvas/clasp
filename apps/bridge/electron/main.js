@@ -162,6 +162,10 @@ app.on('will-quit', () => {
   stopBridgeService();
 });
 
+// A kill (or Ctrl+C in a terminal) quits the way the menu does, so the
+// Studio and the bridge service stop with the app.
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => app.quit());
+
 app.on('before-quit', async (event) => {
   quitting = true;
   event.preventDefault();
