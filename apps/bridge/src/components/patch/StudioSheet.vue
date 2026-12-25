@@ -1,13 +1,18 @@
 <script setup lang="ts">
 // The Studio: run it here, or join one somewhere else. Only what the
 // bundled router supports is offered, so a save never fails on a flag.
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { CODE_PREFIX, asStudioCode, studioCode } from '../../lib/studio-code'
 import type { Router } from '../../lib/types'
 import { useRouters } from '../../composables/useRouters'
 import { useStudio } from '../../composables/useStudio'
 import { useNotifications } from '../../composables/useNotifications'
 import Sheet from './Sheet.vue'
+import StudioMore from './StudioMore.vue'
+import { useNetwork } from '../../composables/useNetwork'
+import { useRules } from '../../composables/useRules'
+import { useAppConfig } from '../../composables/useAppConfig'
+import { useElectron } from '../../composables/useElectron'
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -35,6 +40,34 @@ const url = ref(current.value?.isRemote ? current.value.address : 'wss://relay.c
 const joinCode = ref(current.value?.isRemote ? current.value.token ?? '' : '')
 const busy = ref(false)
 
+// The further settings (StudioMore), kept apart until saved.
+const MORE_KEYS: (keyof Router)[] = [
+  'useRules', 'useAppConfig', 'allowSignups', 'allowGuests', 'authPort',
+  'mqttBridgeEnabled', 'mqttBridgePort', 'mqttBridgeNamespace', 'oscBridgeEnabled', 'oscBridgePort', 'oscBridgeNamespace',
+  'noTtl', 'paramTtl', 'signalTtl', 'persistEnabled', 'journalEnabled', 'journalBackend', 'defraUrl',
+  'rateLimit', 'maxSessions', 'quicEnabled', 'quicPort', 'certPath', 'keyPath', 'corsOrigin',
+  'consoleEnabled', 'consolePort', 'federationEnabled', 'federationHub', 'federationId', 'federationToken',
+  'healthEnabled', 'healthPort', 'metricsEnabled', 'metricsPort',
+]
+const more = ref<Partial<Router>>(
+  Object.fromEntries(MORE_KEYS.filter((k) => current.value && !current.value.isRemote && current.value[k] !== undefined).map((k) => [k, current.value![k]]))
+)
+const engine = ref<'relay' | 'router'>('relay')
+const consoleSetup = ref<string | null>(null)
+const { lan } = useNetwork()
+const { enabledCount } = useRules()
+const { hasRules } = useAppConfig()
+const joinAt = computed(() => (open.value ? lan.value.map((h) => `ws://${h}:${port.value}`) : []))
+
+onMounted(async () => {
+  const { invoke } = useElectron()
+  const info = await invoke<{ engine: 'relay' | 'router'; consoleSetup: string | null }>('getStudioEngine', current.value?.id).catch(() => null)
+  if (info) {
+    engine.value = info.engine
+    consoleSetup.value = info.consoleSetup
+  }
+})
+
 function randomCode() {
   code.value = studioCode()
 }
@@ -49,6 +82,12 @@ async function save() {
       busy.value = false
       return
     }
+    if (more.value.useAppConfig && !useCode.value) {
+      // Apps sign in, so the guard is on for the Bridge's devices too.
+      useCode.value = true
+      if (!code.value) randomCode()
+      notify('Running access settings needs a code, so the Studio now asks for one.', 'info')
+    }
     const config: Partial<Router> = {
       name: name.value.trim() || 'My Studio',
       address: `${open.value ? '0.0.0.0' : 'localhost'}:${port.value}`,
@@ -56,6 +95,7 @@ async function save() {
       authEnabled: useCode.value,
       token: useCode.value ? asStudioCode(code.value) : undefined,
       isRemote: false,
+      ...more.value,
     }
     if (old && !old.isRemote) {
       edit(old.id)
@@ -159,6 +199,16 @@ async function copyUrl() {
           <input v-model="code" class="pb-input" type="text" spellcheck="false" autocomplete="off" aria-label="Code" />
           <button type="button" class="pb-btn small" @click="randomCode">New code</button>
         </div>
+        <p v-if="joinAt.length" class="pb-hint">Other computers join at <code v-for="u in joinAt" :key="u">{{ u }}</code></p>
+        <StudioMore
+          v-model="more"
+          :engine="engine"
+          :rules="enabledCount"
+          :access="hasRules()"
+          :console-setup="consoleSetup"
+          :port="port"
+          @close="emit('close')"
+        />
       </template>
 
       <template v-else>
@@ -198,5 +248,6 @@ async function copyUrl() {
 .opt small, .pb-label small { color: var(--pencil); font: 500 12px/1.3 var(--font-body); }
 .code { display: flex; gap: var(--sp2); margin-top: var(--sp2); }
 .others { margin-top: var(--sp4); color: var(--graphite); font: 500 13px/1.4 var(--font-body); }
+.pb-hint code { margin-left: 6px; font: 600 12px/1.4 var(--font-code); color: var(--ink); user-select: all; }
 .link { border: 0; background: none; color: var(--verdigris); font: 700 13px/1 var(--font-body); cursor: pointer; text-decoration: underline; }
 </style>
