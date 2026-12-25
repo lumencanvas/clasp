@@ -7,7 +7,7 @@ import { useNotifications } from './useNotifications'
 import { useRules } from './useRules'
 import { useAppConfig } from './useAppConfig'
 import { toRulesFile } from '../lib/rules-file'
-import { plainError } from '../lib/plain-error'
+import { joinProblem, plainError } from '../lib/plain-error'
 
 const routers = ref<Router[]>([])
 const editingRouter = ref<Router | null>(null)
@@ -99,7 +99,7 @@ async function add(config: Partial<Router>) {
     return true
   } catch (err: any) {
     router.status = 'error'
-    router.error = plainError(err.message)
+    router.error = router.isRemote ? joinProblem(plainError(err.message), !!router.token) : plainError(err.message)
 
     if (isEditing) {
       const idx = routers.value.findIndex(r => r.id === router.id)

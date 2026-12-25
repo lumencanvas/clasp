@@ -30,7 +30,14 @@ function split(address?: string) {
 }
 
 const here = split(current.value && !current.value.isRemote ? current.value.address : undefined)
-const name = ref(current.value?.name ?? 'My Studio')
+// A name for each tab: the Studio here keeps its own, and one joined is
+// called what it is called there, or by its address.
+const hereName = ref(current.value && !current.value.isRemote ? current.value.name : 'My Studio')
+const joinName = ref(current.value?.isRemote ? current.value.name : '')
+const name = computed({
+  get: () => (where.value === 'here' ? hereName.value : joinName.value),
+  set: (v: string) => { if (where.value === 'here') hereName.value = v; else joinName.value = v },
+})
 const port = ref(here.port)
 const open = ref(here.host === '0.0.0.0')
 const announce = ref(!!current.value?.announce)
@@ -137,6 +144,9 @@ async function save() {
       error: undefined,
     })
     if (ok && !existing) await moveTo(id)
+    // A join that failed leaves nothing behind: the Studio stays as it was,
+    // and the sheet stays open to fix the address or the code.
+    if (!ok && !existing) await remove(id)
   }
   busy.value = false
   if (ok) {
@@ -176,7 +186,7 @@ async function copyUrl() {
 
     <form id="studio-form" class="form" @submit.prevent="save">
       <label class="pb-label" for="studio-name">Name</label>
-      <input id="studio-name" v-model="name" class="pb-input prose" />
+      <input id="studio-name" v-model="name" class="pb-input prose" :placeholder="where === 'join' ? (url.replace(/^wss?:\/\//, '') || 'The name it goes by') : 'My Studio'" />
 
       <template v-if="where === 'here'">
         <div class="row">
@@ -226,7 +236,7 @@ async function copyUrl() {
       <template v-else>
         <label class="pb-label" for="studio-url">Address</label>
         <input id="studio-url" v-model="url" class="pb-input" placeholder="wss://relay.clasp.to" spellcheck="false" />
-        <p class="pb-hint">The public relay is open to everyone: pick address names nobody else would.</p>
+        <p v-if="/relay\.clasp\.to/i.test(url)" class="pb-hint">The public relay is open to everyone: pick address names nobody else would.</p>
         <label class="pb-label" for="studio-code">Code <small>only if it asks for one</small></label>
         <input id="studio-code" v-model="joinCode" class="pb-input" type="password" autocomplete="off" />
       </template>
