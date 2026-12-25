@@ -13,6 +13,7 @@ const { routerToken } = require('./router-lookup');
 const { waitForPort } = require('./wait-for-port');
 const { listenAddress } = require('./router-args');
 const { studioCommand } = require('./studio-engine');
+const { parseLogLine } = require('./log-line');
 const { assertProtocolBuilt } = require('./protocols');
 const { bridgeSpec } = require('./bridge-spec');
 
@@ -64,19 +65,19 @@ async function startClaspServer(config) {
 
       const mainWindow = getMainWindow();
 
-      const addLog = (message, type = 'info') => {
+      const addLog = (raw, type = 'info') => {
+        // Colour codes out, the level read from the line (log-line.js).
+        const { level, message } = parseLogLine(raw, type === 'error' ? 'error' : 'info');
+        if (!message) return;
         // The console prints a one-time link to make its first admin.
         const setup = /https?:\/\/\S+\/setup#\S+/.exec(message);
-        if (setup) serverState.consoleSetup = setup[0].replace(/\x1b\[[0-9;]*m/g, '');
-        serverState.logs.push({ timestamp: Date.now(), message, type });
+        if (setup) serverState.consoleSetup = setup[0];
+        const log = { timestamp: Date.now(), message, type, level };
+        serverState.logs.push(log);
         if (serverState.logs.length > MAX_LOG_LINES) {
           serverState.logs.shift();
         }
-        const mw = getMainWindow();
-        mw?.webContents.send('server-log', {
-          serverId: config.id,
-          log: { timestamp: Date.now(), message, type },
-        });
+        getMainWindow()?.webContents.send('server-log', { serverId: config.id, log });
       };
 
       proc.stdout.on('data', (data) => {

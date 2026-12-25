@@ -1,5 +1,6 @@
 import { ref, readonly, computed } from 'vue'
-import type { LogEntry } from '../lib/types'
+import type { LogEntry, Router } from '../lib/types'
+import { useRouters } from './useRouters'
 
 const systemLogs = ref<LogEntry[]>([])
 const serverLogs = ref(new Map<string, LogEntry[]>())
@@ -28,8 +29,11 @@ function clear() {
 
 const allLogs = computed(() => {
   let logs: (LogEntry & { source?: string })[] = [...systemLogs.value]
+  // A Studio's lines carry its name, not its id.
+  const names = new Map((useRouters().routers.value as Router[]).map((r) => [r.id, r.name]))
   serverLogs.value.forEach((entries, serverId) => {
-    entries.forEach(log => logs.push({ ...log, source: serverId }))
+    const source = names.get(serverId) ?? serverId
+    entries.forEach(log => logs.push({ ...log, level: log.level || 'info', source }))
   })
   logs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
   return logs
