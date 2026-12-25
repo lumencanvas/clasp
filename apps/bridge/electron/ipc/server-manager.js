@@ -12,6 +12,7 @@ const { startRemoteRouter, stopRemoteRouter } = require('./remote-router');
 const { routerToken } = require('./router-lookup');
 const { waitForPort, portTaken } = require('./wait-for-port');
 const { leftovers, stopLeftoversOnce } = require('./leftovers');
+const { takenDoor } = require('./door-ports');
 const { listenAddress } = require('./router-args');
 const { studioCommand } = require('./studio-engine');
 const { parseLogLine } = require('./log-line');
@@ -67,6 +68,10 @@ async function startClaspServerNow(config) {
 
   // The relay, or the router when the relay is not there (studio-engine.js).
   const { engine, command, args, authPort, cwd, tokenFilePath, notes = [] } = studioCommand(config);
+  const door = engine === 'relay' ? await takenDoor(args) : null;
+  if (door) {
+    throw new Error(`Port ${door.port} for the Studio's ${door.name} is taken by another program. Pick another port for it in the Studio settings, or quit that program.`);
+  }
 
   return new Promise((resolve, reject) => {
     try {

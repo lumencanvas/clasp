@@ -44,4 +44,4 @@ async function portTaken(host, port, { settleMs = 1500 } = {}) {
   }
 }
 
-module.exports = { waitForPort, portTaken };
+module.exports = { waitForPort, portTaken, answers };
