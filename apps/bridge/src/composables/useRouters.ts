@@ -4,6 +4,8 @@ import { useElectron } from './useElectron'
 import { loadFromStorage, saveToStorage } from './useStorage'
 import { isUp } from '../lib/choose-router'
 import { useNotifications } from './useNotifications'
+import { useRules } from './useRules'
+import { toRulesFile } from '../lib/rules-file'
 
 const routers = ref<Router[]>([])
 const editingRouter = ref<Router | null>(null)
@@ -16,7 +18,8 @@ function loadRouters(): Router[] {
 
 function saveRouters() {
   const toSave = routers.value.map(r => {
-    const { status, error, ...rest } = r
+    // Rules and access are attached when the Studio starts, never stored here.
+    const { status, error, rulesContent, appConfigContent, ...rest } = r
     return rest
   })
   saveToStorage('routers', toSave)
@@ -28,7 +31,7 @@ async function restore() {
 
   for (const config of saved) {
     try {
-      const result = await invoke<{ id: string }>('startServer', config)
+      const result = await invoke<{ id: string }>('startServer', startable(config))
       config.id = result?.id || config.id
       config.status = 'connected'
     } catch (err: any) {
@@ -37,6 +40,18 @@ async function restore() {
     }
     routers.value.push(config)
   }
+}
+
+/**
+ * What starts a router: a plain copy (IPC cannot clone Vue proxies), with
+ * the rules and access settings it runs, as of now.
+ */
+function startable(r: Router): Router {
+  const copy = JSON.parse(JSON.stringify(r)) as Router
+  delete copy.rulesContent
+  delete copy.appConfigContent
+  if (!r.isRemote && r.useRules) copy.rulesContent = JSON.stringify(toRulesFile(useRules().rules.value as any), null, 2)
+  return copy
 }
 
 async function add(config: Partial<Router>) {
@@ -65,7 +80,7 @@ async function add(config: Partial<Router>) {
       await invoke('stopServer', router.id).catch(() => {})
       await new Promise((resolve) => setTimeout(resolve, 400))
     }
-    const result = await invoke<{ id: string }>('startServer', router)
+    const result = await invoke<{ id: string }>('startServer', startable(router))
     router.id = result?.id || router.id
     router.status = 'connected'
 
@@ -121,7 +136,7 @@ async function restart(id: string) {
   try {
     await invoke('stopServer', id)
     await new Promise(resolve => setTimeout(resolve, 500))
-    const result = await invoke<{ id: string }>('startServer', router)
+    const result = await invoke<{ id: string }>('startServer', startable(router))
     router.id = result?.id || router.id
     router.status = 'connected'
     saveRouters()

@@ -15,7 +15,7 @@ const exportRef = ref<InstanceType<typeof ExportModal> | null>(null)
 
 const PAGES = [
   { path: '/pro/routes', icon: 'route', label: 'Routes', hint: 'signal routes beyond the cables' },
-  { path: '/pro/rules', icon: 'bolt', label: 'Rules', hint: 'when this, do that, on the router' },
+  { path: '/pro/rules', icon: 'bolt', label: 'Rules', hint: 'when this, do that, on the Studio' },
   { path: '/pro/access', icon: 'shield', label: 'Access', hint: 'who may read and write what' },
   { path: '/pro/send', icon: 'export', label: 'Send', hint: 'send a test signal, check health' },
   { path: '/pro/monitor', icon: 'pulse', label: 'Monitor', hint: 'every message, in order' },

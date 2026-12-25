@@ -14,5 +14,6 @@ import './styles/pegboard.css'
 import './styles/variables.css'
 import './styles/base.css'
 import './styles/components.css'
+import './styles/pro-pages.css'
 
 createApp(App).use(router).mount('#app')

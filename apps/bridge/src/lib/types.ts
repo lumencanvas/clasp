@@ -219,6 +219,10 @@ export interface RuleTrigger {
   address?: string
   threshold?: number
   direction?: 'rising' | 'falling' | 'both'
+  /** Fires while the value is above this (the relay's own form). */
+  above?: number
+  /** Fires while the value is below this. */
+  below?: number
   event?: string
   seconds?: number
 }
@@ -229,11 +233,25 @@ export interface RuleCondition {
   value: number | string
 }
 
+/** How "set from trigger" shapes the value, as the relay's transforms. */
+export interface RuleShape {
+  type: 'scale' | 'clamp' | 'invert' | 'threshold'
+  factor?: number
+  offset?: number
+  min?: number
+  max?: number
+  value?: number
+  above?: number | string
+  below?: number | string
+}
+
 export interface RuleAction {
   type: RuleActionType
   address: string
   value?: number | string
   transform?: string
+  /** For set_from_trigger: the value is passed on as is without one. */
+  shape?: RuleShape
   delayMs?: number
 }
 

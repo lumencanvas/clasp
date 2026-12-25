@@ -1,0 +1,27 @@
+/* The Pro pages, in PEGBOARD: a page head, panels of settings, rows. */
+.pp { max-width: 980px; margin: 0 auto; padding: var(--sp5) var(--sp5) var(--sp7); color: var(--ink); }
+.pp-head { display: flex; align-items: flex-start; gap: var(--sp4); margin-bottom: var(--sp5); }
+.pp-head > div { flex: 1; min-width: 0; }
+.pp-head h1 { margin: 0; font: 600 28px/1.15 var(--font-display); color: var(--ink); }
+.pp-head p { margin: 6px 0 0; max-width: 62ch; font: 500 14px/1.5 var(--font-body); color: var(--graphite); }
+.pp-head .actions { display: flex; flex-wrap: wrap; gap: var(--sp2); justify-content: flex-end; }
+.pp-note { display: flex; align-items: center; gap: var(--sp3); margin-bottom: var(--sp4); padding: var(--sp3) var(--sp4); border-radius: var(--r-card); border: 1.5px solid var(--verdigris-rule); background: var(--verdigris-wash); font: 600 13px/1.45 var(--font-body); }
+.pp-note.warn { border-color: var(--ember-rule); background: var(--ember-wash); color: var(--ember); }
+.pp-note > span { flex: 1; }
+.pp-panel { margin-bottom: var(--sp4); padding: var(--sp4) var(--sp5) var(--sp5); border: 1.5px solid var(--rule); border-radius: var(--r-card); background: var(--leaf); box-shadow: var(--block); }
+.pp-panel > header { display: flex; align-items: baseline; gap: var(--sp3); margin-bottom: var(--sp3); }
+.pp-panel > header h2 { margin: 0; flex: 1; font: 600 18px/1.3 var(--font-display); }
+.pp-panel > header small { font: 500 12px/1.4 var(--font-body); color: var(--pencil); }
+.pp-panel > p { margin: 0 0 var(--sp3); font: 500 13px/1.5 var(--font-body); color: var(--graphite); max-width: 70ch; }
+.pp-empty { padding: var(--sp3); border: 1.5px dashed var(--rule); border-radius: var(--r-ctl); color: var(--pencil); font: 500 13px/1.4 var(--font-body); text-align: center; }
+.pp-row { display: flex; align-items: center; gap: var(--sp2); padding: var(--sp2) 0; border-top: 1.5px solid var(--seam); }
+.pp-row:first-of-type { border-top: 0; }
+.pp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp3); }
+.pp-field { display: flex; flex-direction: column; gap: var(--sp1); min-width: 0; }
+.pp-field > span { font: 700 12px/1.3 var(--font-body); color: var(--graphite); }
+.pp-check { display: flex; align-items: center; gap: var(--sp2); font: 600 13px/1.3 var(--font-body); color: var(--ink); }
+.pp-check input { accent-color: var(--verdigris); width: 16px; height: 16px; }
+.pp-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: 1.5px solid var(--rule); border-radius: 999px; background: var(--paper); font: 500 12px/1.2 var(--font-code); }
+.pp-chips { display: flex; flex-wrap: wrap; gap: var(--sp2); margin-bottom: var(--sp3); }
+.pp-sub { margin-top: var(--sp3); padding: var(--sp3); border-radius: var(--r-ctl); background: var(--paper); border: 1.5px solid var(--seam); }
+.pp-sub h3 { margin: 0 0 var(--sp2); font: 800 12px/1.2 var(--font-body); color: var(--graphite); }

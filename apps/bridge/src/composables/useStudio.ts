@@ -59,6 +59,18 @@ async function ensureStudio(): Promise<boolean> {
   return true
 }
 
+/**
+ * Change settings of the Studio run here and restart it with them. False
+ * when there is none here (a joined Studio is configured where it runs).
+ */
+async function reconfigure(patch: Partial<Router>): Promise<boolean> {
+  const r = studio.value
+  if (!r || r.isRemote) return false
+  const { edit, add } = useRouters()
+  edit(r.id)
+  return add({ ...JSON.parse(JSON.stringify(r)), ...patch, id: r.id, error: undefined })
+}
+
 export function useStudio() {
-  return { studio, studioState, studioUrl, ensureStudio, moveTo }
+  return { studio, studioState, studioUrl, ensureStudio, moveTo, reconfigure }
 }
