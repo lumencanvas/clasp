@@ -15,5 +15,6 @@ import './styles/variables.css'
 import './styles/base.css'
 import './styles/components.css'
 import './styles/pro-pages.css'
+import './styles/pro-dialogs.css'
 
 createApp(App).use(router).mount('#app')

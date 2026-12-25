@@ -1,0 +1,37 @@
+/* The two dialogs older than PEGBOARD (a route, the export), in its look:
+   paper sheet, plain-case titles, rounded controls. The export's own parts
+   are styled in ExportModal.vue. */
+.pb-dialog::backdrop { background: var(--scrim); }
+.pb-dialog .modal-content { background: var(--paper); border: 1.5px solid var(--rule); border-radius: 16px; box-shadow: var(--block-hi); overflow: auto; }
+.pb-dialog .modal-header { padding: var(--sp5) var(--sp5) var(--sp4); background: var(--paper-worn); color: var(--ink); border-bottom: 1.5px solid var(--rule); }
+.pb-dialog .modal-title { font: 600 24px/1.1 var(--font-display); letter-spacing: 0; }
+.pb-dialog .modal-close { width: 36px; height: 36px; border: 1.5px solid var(--rule); border-radius: var(--r-ctl); background: var(--leaf); color: var(--ink); font-size: 20px; box-shadow: var(--block-lo); }
+.pb-dialog .modal-close:hover { color: var(--ink); background: var(--leaf-shade); }
+.pb-dialog .modal-actions { padding: var(--sp4) var(--sp5); background: var(--paper-worn); border-top: 1.5px solid var(--rule); }
+.pb-dialog .modal-content form { padding: 0; }
+
+.pb-dialog .btn { height: 34px; padding: 0 var(--sp4); border: 1.5px solid var(--rule); border-radius: var(--r-ctl); background: var(--leaf); color: var(--ink); font: 700 13px/1 var(--font-body); letter-spacing: 0; text-transform: none; box-shadow: var(--block-lo); }
+.pb-dialog .btn:hover { transform: none; background: var(--leaf-shade); box-shadow: var(--block-lo); }
+.pb-dialog .btn:active { transform: translateY(2px); box-shadow: none; }
+.pb-dialog .btn-primary { background: var(--verdigris); border-color: var(--verdigris); color: #fff; }
+.pb-dialog .btn-primary:hover { background: var(--verdigris); filter: brightness(1.06); }
+.pb-dialog .btn-sm { height: 28px; padding: 0 var(--sp3); font-size: 12px; }
+.pb-dialog .btn.active { background: var(--verdigris-wash); border-color: var(--verdigris); color: var(--verdigris-deep); }
+
+.pb-dialog .input, .pb-dialog .select { height: 34px; padding: 0 var(--sp3); border: 1.5px solid var(--rule); border-radius: var(--r-ctl); background-color: var(--leaf); color: var(--ink); font: 500 13px/1 var(--font-code); }
+.pb-dialog textarea.input { height: auto; padding: var(--sp2) var(--sp3); line-height: 1.5; }
+.pb-dialog .input:focus, .pb-dialog .select:focus { outline: none; border-color: var(--verdigris); box-shadow: 0 0 0 3px var(--verdigris-wash); }
+.pb-dialog .form-label { font: 700 13px/1.3 var(--font-body); color: var(--ink); letter-spacing: 0; text-transform: none; }
+
+/* The route sheet's three columns. */
+.pb-dialog .mapping-editor-v2 { padding: var(--sp5); gap: var(--sp4); }
+.pb-dialog .mapping-panel { border: 1.5px solid var(--rule); border-radius: var(--r-card); background: var(--leaf); box-shadow: var(--block-lo); overflow: hidden; }
+.pb-dialog .mapping-panel-header { padding: var(--sp3) var(--sp4); background: transparent; border-bottom: 1.5px solid var(--seam); font: 600 18px/1.2 var(--font-display); letter-spacing: 0; text-transform: none; color: var(--ink); }
+.pb-dialog .mapping-panel-body { padding: var(--sp4); background: transparent; }
+.pb-dialog .transform-preview { border: 1.5px dashed var(--rule); border-radius: var(--r-ctl); background: var(--paper-worn); }
+
+/* Fields fill their column and may shrink in it. */
+.pb-dialog .input, .pb-dialog .select { width: 100%; min-width: 0; box-sizing: border-box; }
+.pb-dialog .form-row > *, .pb-dialog .mapping-editor-v2 > * { min-width: 0; }
+.pb-dialog .mapping-editor-v2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr); }
+.pb-dialog.modal-lg .modal-content { width: min(1040px, calc(100vw - 48px)); min-width: 0; }

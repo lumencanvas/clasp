@@ -9,10 +9,10 @@ const copied = ref(false)
 const { cliOutput, dockerOutput, clientJsExample, clientRustExample, refresh } = useConfigExport()
 
 const tabs = [
-  { id: 'cli' as const, label: 'CLI' },
-  { id: 'docker' as const, label: 'DOCKER' },
-  { id: 'js' as const, label: 'JS CLIENT' },
-  { id: 'rust' as const, label: 'RUST CLIENT' },
+  { id: 'cli' as const, label: 'Command line' },
+  { id: 'docker' as const, label: 'Docker' },
+  { id: 'js' as const, label: 'JS client' },
+  { id: 'rust' as const, label: 'Rust client' },
 ]
 
 function currentOutput(): string {
@@ -45,10 +45,10 @@ defineExpose({ open, close })
 </script>
 
 <template>
-  <dialog ref="dialogRef" class="modal" @click.self="close">
+  <dialog ref="dialogRef" class="modal pb-dialog" @click.self="close">
     <div class="modal-content modal-content--wide">
       <div class="modal-header">
-        <span class="modal-title">EXPORT CONFIG</span>
+        <span class="modal-title">Run it from a command line</span>
         <button class="modal-close" @click="close">&times;</button>
       </div>
 
@@ -64,86 +64,28 @@ defineExpose({ open, close })
         </button>
       </div>
 
-      <div class="export-hint">Generated from your current router and connection configuration. <a href="https://docs.clasp.to/relay/cli" target="_blank" class="docs-link">CLI Reference</a></div>
+      <div class="export-hint">The same Studio and devices as this app runs, with placeholders where a code or password goes. <a href="https://docs.clasp.to/deployment/relay" target="_blank" class="docs-link">Command reference</a></div>
       <div class="export-output">
         <pre class="code-block">{{ currentOutput() }}</pre>
       </div>
 
       <div class="modal-actions">
-        <button class="btn btn-secondary" @click="copyToClipboard" title="Copy to clipboard">{{ copied ? 'COPIED' : 'COPY' }}</button>
-        <button class="btn btn-primary" title="Close export dialog" @click="close">DONE</button>
+        <button class="btn btn-secondary" @click="copyToClipboard" title="Copy to clipboard">{{ copied ? 'Copied' : 'Copy' }}</button>
+        <button class="btn btn-primary" title="Close export dialog" @click="close">Done</button>
       </div>
     </div>
   </dialog>
 </template>
 
 <style scoped>
-.modal-content--wide {
-  max-width: 640px;
-}
-
-.export-tabs {
-  display: flex;
-  gap: 0;
-  border-bottom: var(--border-width) solid var(--color-border-dark);
-  margin-bottom: var(--space-md);
-}
-
-.export-tab {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  padding: var(--space-xs) var(--space-md);
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-}
-
-.export-tab:hover {
-  color: var(--color-text);
-}
-
-.export-tab.active {
-  color: var(--color-accent);
-  border-bottom-color: var(--color-accent);
-}
-
-.export-output {
-  max-height: 50vh;
-  overflow-y: auto;
-  margin-bottom: var(--space-md);
-}
-
-.code-block {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  background: var(--stone-200);
-  border: 1px solid var(--stone-300);
-  padding: var(--space-md);
-  white-space: pre-wrap;
-  word-break: break-all;
-  margin: 0;
-}
-
-.export-hint {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--color-text-muted);
-  margin-bottom: var(--space-sm);
-  line-height: 1.4;
-}
-
-.docs-link {
-  color: var(--color-accent);
-  text-decoration: none;
-  font-weight: 600;
-}
-
-.docs-link:hover {
-  text-decoration: underline;
-}
+.modal-content--wide { width: min(760px, calc(100vw - 48px)); }
+.export-tabs { display: flex; gap: var(--sp2); padding: var(--sp4) var(--sp5) 0; }
+.export-tab { height: 32px; padding: 0 var(--sp3); border: 1.5px solid var(--rule); border-radius: var(--r-ctl); background: var(--leaf); color: var(--graphite); font: 700 13px/1 var(--font-body); cursor: pointer; }
+.export-tab:hover { background: var(--leaf-shade); color: var(--ink); }
+.export-tab.active { background: var(--verdigris-wash); border-color: var(--verdigris); color: var(--verdigris-deep); }
+.export-hint { padding: var(--sp3) var(--sp5) 0; font: 500 13px/1.45 var(--font-body); color: var(--graphite); }
+.docs-link { color: var(--verdigris); font-weight: 700; text-decoration: none; }
+.docs-link:hover { text-decoration: underline; }
+.export-output { max-height: 50vh; overflow-y: auto; padding: var(--sp3) var(--sp5) var(--sp5); }
+.code-block { margin: 0; padding: var(--sp4); border-radius: var(--r-card); background: var(--code-bed); color: var(--code-ink); font: 500 12.5px/1.55 var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

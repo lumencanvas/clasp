@@ -333,10 +333,10 @@ defineExpose({ open, close })
 </script>
 
 <template>
-  <dialog ref="dialogRef" class="modal modal-lg" @click.self="close">
+  <dialog ref="dialogRef" class="modal modal-lg pb-dialog" @click.self="close">
     <div class="modal-content">
       <div class="modal-header">
-        <span class="modal-title">{{ isEdit ? 'EDIT SIGNAL ROUTE' : 'NEW SIGNAL ROUTE' }}</span>
+        <span class="modal-title">{{ isEdit ? 'Change this route' : 'New route' }}</span>
         <button class="modal-close" @click="close">&times;</button>
       </div>
       <form @submit.prevent="save">
@@ -344,14 +344,14 @@ defineExpose({ open, close })
           <!-- Source Panel -->
           <div class="mapping-panel">
             <div class="mapping-panel-header">
-              <span>SOURCE</span>
+              <span>From</span>
               <button
                 type="button"
                 class="btn btn-secondary btn-sm"
                 :class="{ active: learn.active.value }"
                 @click="startLearn"
               >
-                {{ learn.active.value ? 'LISTENING...' : 'LEARN' }}
+                {{ learn.active.value ? 'Listening' : 'Learn' }}
               </button>
             </div>
             <div class="mapping-panel-body">
@@ -400,8 +400,8 @@ defineExpose({ open, close })
                 </div>
               </template>
               <div class="form-group">
-                <label class="form-label">JSON Path</label>
-                <input v-model="srcJsonPath" class="input" placeholder="$.value (optional)" />
+                <label class="form-label">JSON path, optional</label>
+                <input v-model="srcJsonPath" class="input" placeholder="$.value" />
               </div>
             </div>
           </div>
@@ -409,7 +409,7 @@ defineExpose({ open, close })
           <!-- Transform Panel -->
           <div class="mapping-panel">
             <div class="mapping-panel-header">
-              <span>TRANSFORM</span>
+              <span>Shape</span>
             </div>
             <div class="mapping-panel-body">
               <div class="form-group">
@@ -547,7 +547,7 @@ defineExpose({ open, close })
               </template>
 
               <div class="transform-preview">
-                <span class="form-label">Preview:</span>
+                <span class="form-label">What comes out</span>
                 <code>{{ transformPreview }}</code>
               </div>
             </div>
@@ -556,7 +556,7 @@ defineExpose({ open, close })
           <!-- Target Panel -->
           <div class="mapping-panel">
             <div class="mapping-panel-header">
-              <span>TARGET</span>
+              <span>To</span>
             </div>
             <div class="mapping-panel-body">
               <div class="form-group">
@@ -604,16 +604,16 @@ defineExpose({ open, close })
                 </div>
               </template>
               <div class="form-group">
-                <label class="form-label">JSON Template</label>
-                <input v-model="tgtJsonTemplate" class="input" placeholder='{"value": $} (optional)' />
+                <label class="form-label">JSON template, optional</label>
+                <input v-model="tgtJsonTemplate" class="input" placeholder='{"value": $}' />
               </div>
             </div>
           </div>
         </div>
 
         <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" @click="close">CANCEL</button>
-          <button type="submit" class="btn btn-primary">{{ isEdit ? 'SAVE' : 'CREATE' }}</button>
+          <button type="button" class="btn btn-secondary" @click="close">Cancel</button>
+          <button type="submit" class="btn btn-primary">{{ isEdit ? 'Save' : 'Add route' }}</button>
         </div>
       </form>
     </div>

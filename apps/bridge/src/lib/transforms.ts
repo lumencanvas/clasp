@@ -98,27 +98,29 @@ export function previewTransform(config: TransformConfig, testValue = 0.5): { ou
   }
 }
 
-export function formatTransformBadge(config: TransformConfig): string {
+/** What a route does to a value, in a few plain words. */
+export function formatTransformBadge(config: TransformConfig | undefined): string {
+  if (!config) return 'as is'
   switch (config.type) {
-    case 'direct': return '->'
-    case 'scale': return `${config.scaleInMin ?? 0}-${config.scaleInMax ?? 1} -> ${config.scaleOutMin ?? 0}-${config.scaleOutMax ?? 127}`
-    case 'invert': return 'INV'
-    case 'toggle': return 'TOG'
-    case 'threshold': return `>=${config.threshold ?? 0.5}`
-    case 'clamp': return `[${config.clampMin ?? 0}..${config.clampMax ?? 1}]`
-    case 'round': return 'ROUND'
-    case 'gate': return 'GATE'
-    case 'trigger': return 'TRIG'
-    case 'deadzone': return `DZ[${config.deadzoneMin ?? 0.4}-${config.deadzoneMax ?? 0.6}]`
-    case 'smooth': return `EMA(${config.smoothFactor ?? 0.3})`
-    case 'quantize': return `Q${config.quantizeSteps ?? 8}`
-    case 'curve': return config.curveType ?? 'linear'
-    case 'modulo': return `%${config.moduloDivisor ?? 1}`
-    case 'negate': return 'NEG'
-    case 'power': return `x^${config.powerExponent ?? 2}`
-    case 'expression': return 'f(x)'
-    case 'javascript': return 'JS'
-    case 'wasm': return config.wasmModuleName || 'WASM'
-    default: return '->'
+    case 'direct': return 'as is'
+    case 'scale': return `${config.scaleInMin ?? 0} to ${config.scaleInMax ?? 1} becomes ${config.scaleOutMin ?? 0} to ${config.scaleOutMax ?? 127}`
+    case 'invert': return 'flipped'
+    case 'toggle': return 'toggles'
+    case 'threshold': return `on at ${config.threshold ?? 0.5}`
+    case 'clamp': return `kept in ${config.clampMin ?? 0} to ${config.clampMax ?? 1}`
+    case 'round': return 'rounded'
+    case 'gate': return 'gated'
+    case 'trigger': return 'a trigger'
+    case 'deadzone': return `still between ${config.deadzoneMin ?? 0.4} and ${config.deadzoneMax ?? 0.6}`
+    case 'smooth': return `smoothed ${config.smoothFactor ?? 0.3}`
+    case 'quantize': return `in ${config.quantizeSteps ?? 8} steps`
+    case 'curve': return `${config.curveType ?? 'linear'} curve`
+    case 'modulo': return `wraps at ${config.moduloDivisor ?? 1}`
+    case 'negate': return 'negated'
+    case 'power': return `to the power ${config.powerExponent ?? 2}`
+    case 'expression': return 'a formula'
+    case 'javascript': return 'a script'
+    case 'wasm': return config.wasmModuleName || 'a WASM module'
+    default: return 'as is'
   }
 }
