@@ -1,3 +1,4 @@
+import { evaluate } from './expression'
 import type { TransformConfig } from './types'
 
 export function applyTransform(value: number, config: TransformConfig): number {
@@ -31,12 +32,9 @@ export function applyTransform(value: number, config: TransformConfig): number {
         return value
       }
     case 'javascript':
-      try {
-        const fn = new Function('input', `${config.javascriptCode}\nreturn transform(input);`)
-        return fn(value) as number
-      } catch {
-        return value
-      }
+      // Code from older saves cannot run: the page may not compile code.
+      // An expression does the same job (lib/expression.ts).
+      return value
     case 'deadzone': {
       const min = config.deadzoneMin ?? 0.4
       const max = config.deadzoneMax ?? 0.6
@@ -86,27 +84,9 @@ function applyCurve(t: number, type: string): number {
   }
 }
 
+/** An expression on `value`; see lib/expression.ts for what it may use. */
 export function evaluateExpression(expr: string, value: number): number {
-  const safeExpr = expr
-    .replace(/\bvalue\b/g, String(value))
-    .replace(/\bsin\b/g, 'Math.sin')
-    .replace(/\bcos\b/g, 'Math.cos')
-    .replace(/\btan\b/g, 'Math.tan')
-    .replace(/\babs\b/g, 'Math.abs')
-    .replace(/\bmin\b/g, 'Math.min')
-    .replace(/\bmax\b/g, 'Math.max')
-    .replace(/\bpow\b/g, 'Math.pow')
-    .replace(/\bsqrt\b/g, 'Math.sqrt')
-    .replace(/\bfloor\b/g, 'Math.floor')
-    .replace(/\bceil\b/g, 'Math.ceil')
-    .replace(/\bround\b/g, 'Math.round')
-    .replace(/\bPI\b/g, 'Math.PI')
-
-  if (!/^[0-9a-zA-Z+\-*/%().\s,]+$/.test(safeExpr)) {
-    throw new Error('Invalid expression')
-  }
-
-  return Function(`"use strict"; return (${safeExpr})`)() as number
+  return evaluate(expr, value)
 }
 
 export function previewTransform(config: TransformConfig, testValue = 0.5): { output: number; error?: string } {
