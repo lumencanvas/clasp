@@ -15,6 +15,13 @@ const { createTray } = require('./tray');
 const { createAppSettings } = require('./app-settings');
 const { getBridgeService } = require('./ipc/state');
 
+// One Bridge per profile. A second would take this one's Studio for one a
+// crash left and stop it, and fight it for the Studio's port: it shows
+// this window instead, and exits before starting anything.
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.exit(0);
+app.on('second-instance', () => showWindow());
+
 // Before ready: the packaged page loads from app:// (see app-protocol.js).
 registerAppScheme(protocol);
 
@@ -124,6 +131,7 @@ registerDiagnosticsHandlers();
 registerDefraHandlers(ipcMain);
 
 app.whenReady().then(() => {
+  if (!primary) return;
   console.log('App ready, initializing...');
   initPersistentLogging();
   console.log('Starting bridge service...');
