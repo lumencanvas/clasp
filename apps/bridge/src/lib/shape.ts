@@ -85,7 +85,15 @@ export function curveAt(shape: Shape, t: number, evaluate?: (text: string, v: nu
   p = feelCurve(shape.feel, p)
   if (shape.asSwitch) p = p >= shape.threshold ? 1 : 0
   let out = shape.outMin + p * (shape.outMax - shape.outMin)
-  if (shape.expression && evaluate) out = evaluate(shape.expression, out)
+  if (shape.expression && evaluate) {
+    // One that does not compile sends nothing on this cable (NaN is
+    // dropped downstream) and does not stop the others.
+    try {
+      out = evaluate(shape.expression, out)
+    } catch {
+      return NaN
+    }
+  }
   if (shape.limit) {
     const lo = Math.min(shape.floor, shape.ceiling)
     const hi = Math.max(shape.floor, shape.ceiling)
@@ -110,6 +118,9 @@ export function shapeValue(
   evaluate?: (text: string, v: number) => number
 ): number {
   const out = curveAt(shape, partOf(shape, value), evaluate)
+  // Nothing to send, and nothing to smooth toward: a NaN kept here would
+  // stick to every value after it.
+  if (!Number.isFinite(out)) return out
   if (!(shape.smooth > 0) || shape.asSwitch) {
     smoothed.delete(key)
     return out

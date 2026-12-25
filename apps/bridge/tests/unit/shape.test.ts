@@ -51,4 +51,14 @@ describe('shaping', () => {
     expect(shapeValue(s, 1, 'k', half * 20)).toBeGreaterThan(99.8)
     expect(settled(s, 1, 'k')).toBe(true)
   })
+
+  it('sends nothing for a bad expression or value, and keeps smoothing sound', () => {
+    const s = { ...defaultShape({ min: 0, max: 1 }, { min: 0, max: 100 }), smooth: 0.5 }
+    forgetSmoothing('n')
+    expect(shapeValue(s, 0, 'n', 0)).toBe(0)
+    expect(shapeValue({ ...s, expression: 'v +' }, 1, 'n', 10, evaluate)).toBeNaN()
+    expect(shapeValue({ ...s, expression: 'v / 0 * 0' }, 1, 'n', 20, evaluate)).toBeNaN()
+    // The NaNs were not kept: the next value smooths from 0 as before.
+    expect(Number.isFinite(shapeValue(s, 1, 'n', 30))).toBe(true)
+  })
 })
