@@ -8,6 +8,8 @@ import type { Side } from './patch-model'
 export interface ReachLine {
   label: string
   value: string
+  /** Holds a token: shown masked, copied whole. */
+  secret?: boolean
 }
 
 export interface Reach {
@@ -111,7 +113,7 @@ export function reachOf(protocol: string, side: Side, c: Record<string, any>, la
         say: 'Send a PUT with a JSON body such as {"value": 0.5} to set a value; a POST is a one-off event. Any name after the path becomes a control.',
         lines: [
           ...at.map((h) => ({ label: 'URL', value: `http://${hp(h, c.port ?? 3000)}${base}/your-name` })),
-          ...(token ? [{ label: 'Header', value: `Authorization: Bearer ${token}` }] : []),
+          ...(token ? [{ label: 'Header', value: `Authorization: Bearer ${token}`, secret: true }] : []),
         ],
         warn: localOnly(c.host) ? ONLY_HERE : !token ? 'Other computers can reach it, so it needs a token: it will not start without one.' : undefined,
       }

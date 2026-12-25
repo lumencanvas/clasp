@@ -18,6 +18,11 @@ async function copy(v: string) {
   await navigator.clipboard.writeText(v).catch(() => {})
   notify(`Copied ${v}`, 'success')
 }
+
+// A token stays off the screen (a shared screen, a projector); Copy still gives it whole.
+function masked(v: string): string {
+  return v.replace(/\S+$/, '\u2022'.repeat(8))
+}
 </script>
 
 <template>
@@ -28,7 +33,7 @@ async function copy(v: string) {
       <template v-for="l in reach.lines" :key="l.label + l.value">
         <dt>{{ l.label }}</dt>
         <dd>
-          <code>{{ l.value }}</code>
+          <code>{{ l.secret ? masked(l.value) : l.value }}</code>
           <button type="button" class="pb-btn small quiet" :aria-label="`Copy ${l.label}`" @click="copy(l.value)">Copy</button>
         </dd>
       </template>

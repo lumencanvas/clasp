@@ -36,6 +36,14 @@ const open = ref(here.host === '0.0.0.0')
 const announce = ref(!!current.value?.announce)
 const useCode = ref(!!current.value?.token && !current.value?.isRemote)
 const code = ref(current.value && !current.value.isRemote ? current.value.token ?? '' : '')
+// Masked until asked: the code is a password, and screens get shared.
+const showCode = ref(false)
+const copied = ref(false)
+async function copyCode() {
+  await navigator.clipboard.writeText(asStudioCode(code.value)).catch(() => {})
+  copied.value = true
+  setTimeout(() => { copied.value = false }, 1500)
+}
 const url = ref(current.value?.isRemote ? current.value.address : 'wss://relay.clasp.to')
 const joinCode = ref(current.value?.isRemote ? current.value.token ?? '' : '')
 const busy = ref(false)
@@ -196,7 +204,9 @@ async function copyUrl() {
           <button type="button" class="pb-switch" role="switch" :aria-checked="useCode" aria-label="Ask for a code" @click="useCode = !useCode; if (useCode && !code) randomCode()" />
         </div>
         <div v-if="useCode" class="code">
-          <input v-model="code" class="pb-input" type="text" spellcheck="false" autocomplete="off" aria-label="Code" />
+          <input v-model="code" class="pb-input" :type="showCode ? 'text' : 'password'" spellcheck="false" autocomplete="off" aria-label="Code" />
+          <button type="button" class="pb-btn small quiet" :aria-pressed="showCode" @click="showCode = !showCode">{{ showCode ? 'Hide' : 'Show' }}</button>
+          <button type="button" class="pb-btn small quiet" @click="copyCode">{{ copied ? 'Copied' : 'Copy' }}</button>
           <button type="button" class="pb-btn small" @click="randomCode">New code</button>
         </div>
         <p v-if="joinAt.length" class="pb-hint">Other computers join at <code v-for="u in joinAt" :key="u">{{ u }}</code></p>

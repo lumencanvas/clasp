@@ -22,7 +22,7 @@ describe('reachOf', () => {
     const r = reachOf('http', 'in', { host: '0.0.0.0', port: 3000, basePath: '/api/', authToken: 'abc' }, LAN)!
     expect(r.lines).toEqual([
       { label: 'URL', value: 'http://192.168.1.20:3000/api/your-name' },
-      { label: 'Header', value: 'Authorization: Bearer abc' },
+      { label: 'Header', value: 'Authorization: Bearer abc', secret: true },
     ])
     expect(r.warn).toBeUndefined()
   })
