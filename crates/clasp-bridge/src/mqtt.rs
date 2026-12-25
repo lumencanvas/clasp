@@ -302,14 +302,18 @@ impl Bridge for MqttBridge {
         let (tx, rx) = mpsc::channel(100);
         let running = self.running.clone();
         let namespace = self.mqtt_config.namespace.clone();
-
-        info!(
-            "MQTT bridge connecting to {}:{}",
+        let broker = format!(
+            "{}:{}",
             self.mqtt_config.broker_host, self.mqtt_config.broker_port
         );
 
+        info!("MQTT bridge connecting to {}", broker);
+
         // Spawn event loop
         tokio::spawn(async move {
+            // An outage is reported once, not on every retry; a ConnAck
+            // ends it.
+            let mut down = false;
             loop {
                 if !*running.lock() {
                     break;
@@ -340,6 +344,7 @@ impl Bridge for MqttBridge {
                     }
                     Ok(Event::Incoming(Packet::ConnAck(_))) => {
                         info!("MQTT connected to broker");
+                        down = false;
                         let _ = tx.send(BridgeEvent::Connected).await;
                     }
                     Ok(Event::Incoming(Packet::Disconnect)) => {
@@ -352,6 +357,15 @@ impl Bridge for MqttBridge {
                     }
                     Err(e) => {
                         error!("MQTT error: {:?}", e);
+                        if !down {
+                            down = true;
+                            let _ = tx
+                                .send(BridgeEvent::Error(format!(
+                                    "Cannot reach the MQTT broker at {}: {}",
+                                    broker, e
+                                )))
+                                .await;
+                        }
                         tokio::time::sleep(Duration::from_secs(5)).await;
                     }
                     _ => {}
