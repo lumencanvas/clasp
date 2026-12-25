@@ -29,11 +29,12 @@ const downloads = [
 ]
 
 const features = [
-  'Connections for OSC, MIDI, MQTT, WebSocket, HTTP, Art-Net, sACN and DMX',
-  'Routes from one protocol to another, with transforms',
-  'Learn mode for quick MIDI/OSC mapping',
-  'Real-time signal monitor',
-  'Automatic state persistence'
+  'A patchbay: what sends on the left, what receives on the right, a cable between',
+  'MIDI, OSC, Art-Net, sACN, DMX, MQTT, WebSocket and HTTP devices',
+  'Range, curve, smoothing, flip and limits on each cable, with live values',
+  'Listen mode: move a control and it shows up as a jack',
+  'A Studio on this computer, with rules, access and memory, or one joined elsewhere',
+  'Simple and Pro modes: Monitor, Send, Routes, Rules, Access, DefraDB and Logs'
 ]
 </script>
 
@@ -42,8 +43,8 @@ const features = [
     <div class="explainer-inner">
       <h2>Desktop App</h2>
       <p class="section-desc">
-        The CLASP Bridge desktop app provides a visual interface for protocol bridging,
-        signal mapping, and monitoring.
+        CLASP Bridge is a patchbay for the gear on a show, a studio or a building:
+        plug in what sends and what receives, and draw cables between them.
       </p>
 
       <ScreenshotCarousel />
@@ -58,9 +59,8 @@ const features = [
       </div>
 
       <div class="macos-note">
-        <b>macOS users:</b> If you see "damaged and can't be opened", run this in Terminal:
-        <code>xattr -cr /Applications/CLASP\ Bridge.app</code>
-        The app is not signed by Apple yet, and this command turns off the check for it. Use it only on a copy you downloaded from our GitHub releases.
+        <b>macOS:</b> the app is signed and notarized by Apple, so it opens like any other.
+        Download it only from our GitHub releases.
       </div>
 
       <div class="download-grid">
@@ -147,8 +147,8 @@ h2 {
   max-width: 600px;
   margin: 0 auto 1.5rem;
   padding: 0.75rem 1rem;
-  background: rgba(230, 57, 70, 0.08);
-  border: 1px solid rgba(230, 57, 70, 0.25);
+  background: rgba(26, 26, 26, 0.04);
+  border: 1px solid rgba(26, 26, 26, 0.15);
   font-size: 0.85rem;
   text-align: center;
 }
