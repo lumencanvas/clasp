@@ -222,18 +222,24 @@ function startBridgeService() {
   }
 }
 
+/** Ask the service to stop; killed after a second. Resolves once it is gone. */
 function stopBridgeService() {
   const bridgeService = getBridgeService();
-  if (bridgeService) {
-    sendToBridge({ type: 'shutdown' });
-    setTimeout(() => {
-      const bs = getBridgeService();
-      if (bs) {
-        bs.kill();
-        setBridgeService(null);
-      }
+  if (!bridgeService) return Promise.resolve();
+  sendToBridge({ type: 'shutdown' });
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      if (getBridgeService() === bridgeService) setBridgeService(null);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      try { bridgeService.kill(); } catch (e) { /* gone */ }
+      done();
     }, 1000);
-  }
+    if (bridgeService.exitCode !== null) done();
+    else bridgeService.once('exit', done);
+  });
 }
 
 function setLearnMode(active, target = null) {

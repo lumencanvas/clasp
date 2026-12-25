@@ -149,29 +149,32 @@ app.on('window-all-closed', () => {
 
 app.on('activate', showWindow);
 
-app.on('will-quit', () => {
-  stopStatsBroadcast();
-
-  for (const [id, ws] of claspMonitors) {
-    try { ws.close(); } catch (e) { /* ignore */ }
-  }
-  claspMonitors.clear();
-
-  stopBridgeService();
-});
 
 // A kill (or Ctrl+C in a terminal) quits the way the menu does, so the
 // Studio and the bridge service stop with the app.
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => app.quit());
 
+// Everything stops here: app.exit below skips will-quit. Once only, as
+// app.exit is reached while a second quit waits.
+let stopping = null;
 app.on('before-quit', async (event) => {
   quitting = true;
   event.preventDefault();
-  try {
-    await Promise.race([
-      stopAllServers(),
-      new Promise(resolve => setTimeout(resolve, 2000)),
-    ]);
-  } catch (e) { /* ignore cleanup errors */ }
-  app.exit(0);
+  if (stopping) return;
+  stopping = (async () => {
+    stopStatsBroadcast();
+    for (const [, ws] of claspMonitors) {
+      try { ws.close(); } catch (e) { /* ignore */ }
+    }
+    claspMonitors.clear();
+    try {
+      // A Studio has 5 seconds to write its state (server-manager.js).
+      await Promise.race([
+        stopAllServers(),
+        new Promise(resolve => setTimeout(resolve, 6000)),
+      ]);
+    } catch (e) { /* ignore cleanup errors */ }
+    await stopBridgeService();
+    app.exit(0);
+  })();
 });

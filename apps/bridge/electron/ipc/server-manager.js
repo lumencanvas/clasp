@@ -32,7 +32,20 @@ function createServerStats() {
   };
 }
 
-async function startClaspServer(config) {
+// Starts under way, by id: a second start of the same Studio while one is
+// on its way (a double click, a restart during a start) waits for it
+// instead of starting a second relay that would be left untracked.
+const starting = new Map();
+
+function startClaspServer(config) {
+  const pending = starting.get(config.id);
+  if (pending) return pending;
+  const start = startClaspServerNow(config).finally(() => starting.delete(config.id));
+  starting.set(config.id, start);
+  return start;
+}
+
+async function startClaspServerNow(config) {
   const existing = runningServers.get(config.id);
   if (existing && existing.status !== 'stopped') {
     return existing.status === 'running';
@@ -62,7 +75,7 @@ async function startClaspServer(config) {
         ...(cwd ? { cwd } : {}),
       });
       // Kept in the profile until it exits (leftovers.js).
-      leftovers().remember(proc.pid);
+      leftovers().remember(proc.pid, command);
 
       const serverState = {
         process: proc,
@@ -127,6 +140,9 @@ async function startClaspServer(config) {
         leftovers().forget(proc.pid);
         addLog(`Process exited with code ${code}`, code === 0 ? 'info' : 'error');
         serverState.status = code === 0 ? 'stopped' : 'error';
+        // A restart may have started the next one under this id already:
+        // that one's status and devices are not this one's to end.
+        if (runningServers.get(config.id) !== serverState) return;
         getMainWindow()?.webContents.send('server-status', {
           id: config.id,
           status: serverState.status,
@@ -156,10 +172,25 @@ async function startClaspServer(config) {
       // The first start of a new binary can take seconds (the system checks
       // it), and a bridge that finds no router does not try again.
       const exited = () => proc.exitCode !== null || proc.signalCode !== null;
-      waitForPort(dialHost, parseInt(port), { stopped: exited }).then(async () => {
+      const closed = new Promise((resolve) => proc.once('close', resolve));
+      // Why it stopped: the last error or warning it printed, not the
+      // exit line the app adds.
+      const reason = () => {
+        const said = serverState.logs.filter((l) => !l.message.startsWith('Process exited'));
+        const last = said.filter((l) => l.level === 'error' || l.level === 'warning').pop() ?? said.filter((l) => l.type === 'stderr').pop();
+        return last ? last.message : `exit code ${proc.exitCode}`;
+      };
+      waitForPort(dialHost, parseInt(port), { stopped: exited, timeoutMs: 20000 }).then(async (open) => {
         if (exited()) {
-          const last = serverState.logs.filter((l) => l.type !== 'info').pop();
-          reject(new Error(`The router stopped while starting: ${last ? last.message : `exit code ${proc.exitCode}`}`));
+          // Its last lines may still be on their way.
+          await Promise.race([closed, new Promise((r) => setTimeout(r, 500))]);
+          reject(new Error(`The Studio stopped while starting: ${reason()}`));
+          return;
+        }
+        if (!open) {
+          // Running, but not where the app and its devices look for it.
+          proc.kill('SIGTERM');
+          reject(new Error(`The Studio did not answer on port ${port} within 20 seconds${serverState.logs.length ? `: ${reason()}` : ''}`));
           return;
         }
         if (serverState.status === 'starting') {
@@ -235,6 +266,21 @@ async function startServer(config) {
   return { id: serverId, status: result.status || 'running' };
 }
 
+/** How long a Studio has to stop before it is killed. */
+const STOP_GRACE_MS = 5000;
+
+/** Resolves true when `proc` has exited, false after `ms` if it has not. */
+function exited(proc, ms) {
+  if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    proc.once('exit', () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+}
+
 async function stopServer(id) {
   const server = runningServers.get(id);
   if (!server) return false;
@@ -252,8 +298,10 @@ async function stopServer(id) {
 
   if (server.process) {
     server.process.kill('SIGTERM');
-    await new Promise(resolve => setTimeout(resolve, 500));
-    if (server.process && server.process.exitCode === null) {
+    // The relay closes its sessions and writes its state file before it
+    // exits (a Studio drains for at most 3 seconds, relay-args.js): killed
+    // sooner, the last changes are lost.
+    if (!(await exited(server.process, STOP_GRACE_MS))) {
       server.process.kill('SIGKILL');
     }
     if (server.tokenFilePath) {
