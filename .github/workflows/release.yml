@@ -174,7 +174,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clasp-bridge-macos-zip
-          path: apps/bridge/release/*-mac.zip
+          path: apps/bridge/release/*.zip
 
       - name: Upload Linux AppImage
         if: matrix.os == 'ubuntu-latest'
@@ -252,10 +252,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # Only the release files: docker/build-push-action also uploads a
+      # build record artifact that download-artifact cannot extract.
       - name: Download all artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
+          pattern: clasp-*
 
       - name: Display artifacts
         run: ls -R artifacts
