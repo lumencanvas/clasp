@@ -1,28 +1,28 @@
 // Save and open patch files (lib/patch-file.ts) through the app's dialogs.
 
 import type { Connection, SignalRoute } from '../lib/types'
-import { missingSecrets, parsePatchFile, toPatchFile } from '../lib/patch-file'
+import { missingSecrets, parsePatchFile, toPatchFile, type PatchFile } from '../lib/patch-file'
 import { usePatch } from './usePatch'
 import { useConnections } from './useConnections'
 import { useRoutes } from './useRoutes'
 import { useStudio } from './useStudio'
 import { useNotifications } from './useNotifications'
 
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
 const FILTERS = [
   { name: 'Patch files', extensions: ['json'] },
   { name: 'All files', extensions: ['*'] },
 ]
 
-async function saveFile() {
-  const api = window.clasp
-  const { notify } = useNotifications()
-  if (!api) return
+/** The patch on the board now, as a patch file: no secrets, no live values. */
+async function currentPatch(): Promise<PatchFile> {
   const { state } = usePatch()
   const { connections } = useConnections()
   const { routes } = useRoutes()
-  const version = await api.getAppVersion().catch(() => '')
-  const file = toPatchFile({
-    app: `CLASP Bridge ${version}`.trim(),
+  const version = await window.clasp?.getAppVersion().catch(() => '')
+  return toPatchFile({
+    app: `CLASP Bridge ${version ?? ''}`.trim(),
     connections: connections.value as Connection[],
     extras: state.value.extras,
     names: state.value.names,
@@ -30,10 +30,47 @@ async function saveFile() {
     sides: state.value.sides,
     routes: routes.value as SignalRoute[],
   })
+}
+
+/**
+ * Put a patch on the board. Devices in it start on this Studio; ones
+ * already here with the same id are replaced, others stay. Says which
+ * passwords and codes to enter again.
+ */
+async function applyPatch(file: PatchFile, from = 'the patch') {
+  const { notify } = useNotifications()
+  const { replaceBoard } = usePatch()
+  const { connections, add, edit } = useConnections()
+  const { studio } = useStudio()
+  let started = 0
+  const secrets: string[] = []
+  for (const d of file.devices) {
+    const here = (connections.value as Connection[]).find((c) => c.id === d.id)
+    if (here) edit(here.id)
+    const ok = await add({ ...d, routerId: studio.value?.id })
+    if (ok) started++
+    secrets.push(...missingSecrets(d).map((s) => `${d.name}: ${s}`))
+  }
+  replaceBoard(
+    { jacks: file.jacks, extras: file.extras, names: file.names, sides: file.sides ?? {} },
+    [...file.cables, ...file.routes]
+  )
+  notify(
+    `Opened ${from}: ${started} of ${count(file.devices.length, 'device')} started, ${count(file.cables.length, 'cable')}.` +
+      (secrets.length ? ` Enter again: ${secrets.join(', ')}.` : ''),
+    started === file.devices.length ? 'success' : 'warning'
+  )
+}
+
+async function saveFile() {
+  const api = window.clasp
+  const { notify } = useNotifications()
+  if (!api) return
+  const file = await currentPatch()
   const result = await api.showSaveDialog({ title: 'Save the patch', defaultPath: 'my-patch.json', filters: FILTERS })
   if (result.canceled || !result.filePath) return
   const written = await api.writeFile(result.filePath, JSON.stringify(file, null, 2))
-  if (written.success) notify(`Saved the patch: ${file.devices.length} devices, ${file.cables.length} cables`, 'success')
+  if (written.success) notify(`Saved the patch: ${count(file.devices.length, 'device')}, ${count(file.cables.length, 'cable')}`, 'success')
   else notify(`The patch was not saved: ${written.error}`, 'error')
 }
 
@@ -53,32 +90,9 @@ async function openFile() {
     notify(file.error, 'error')
     return
   }
-  const { replaceBoard } = usePatch()
-  const { connections, add, edit } = useConnections()
-  const { studio } = useStudio()
-
-  // Devices in the file start on this Studio; ones already here with the
-  // same id are replaced. Devices not in the file stay.
-  let started = 0
-  const secrets: string[] = []
-  for (const d of file.devices) {
-    const here = (connections.value as Connection[]).find((c) => c.id === d.id)
-    if (here) edit(here.id)
-    const ok = await add({ ...d, routerId: studio.value?.id })
-    if (ok) started++
-    secrets.push(...missingSecrets(d).map((s) => `${d.name}: ${s}`))
-  }
-  replaceBoard(
-    { jacks: file.jacks, extras: file.extras, names: file.names, sides: file.sides ?? {} },
-    [...file.cables, ...file.routes]
-  )
-  notify(
-    `Opened the patch: ${started} of ${file.devices.length} devices started, ${file.cables.length} cables.` +
-      (secrets.length ? ` Enter again: ${secrets.join(', ')}.` : ''),
-    started === file.devices.length ? 'success' : 'warning'
-  )
+  await applyPatch(file)
 }
 
 export function usePatchFile() {
-  return { saveFile, openFile }
+  return { saveFile, openFile, currentPatch, applyPatch, count }
 }

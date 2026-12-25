@@ -100,6 +100,23 @@ export interface Router {
   consolePort?: number
 }
 
+/** A snapshot of the setup kept in DefraDB (electron/ipc/defra.js). */
+export interface DefraSnapshot {
+  patchId: string
+  name: string
+  note: string
+  /** The patch file, as JSON: no passwords or codes. */
+  patch: string
+  /** The rules, as the Rules page keeps them, as JSON. */
+  rules: string
+  /** The access settings, as the relay's app config, as JSON. */
+  access: string
+  owner: string
+  createdAt: number
+}
+
+export type DefraSnapshotInfo = Pick<DefraSnapshot, 'patchId' | 'name' | 'note' | 'owner' | 'createdAt'> & { _docID: string }
+
 /** Settings of the app itself, kept by the main process. */
 export interface AppSettings {
   /** Closing the window hides it; devices and cables keep running. */
@@ -442,9 +459,10 @@ export interface ClaspAPI {
   writeFile: (path: string, content: string) => Promise<{ success: boolean; error?: string }>
   readFile: (path: string) => Promise<{ success: boolean; content?: string; error?: string }>
   // DefraDB
-  defraHealthCheck?: (url: string) => Promise<{ healthy: boolean; url: string; error?: string }>
-  defraConfigExport?: (url: string) => Promise<any>
-  defraConfigImport?: (url: string, config: any) => Promise<{ success: boolean }>
+  defraStatus: (url: string) => Promise<{ success: boolean; ok?: boolean; error?: string }>
+  defraSavePatch: (url: string, snapshot: DefraSnapshot) => Promise<{ success: boolean; docId?: string | null; error?: string }>
+  defraListPatches: (url: string) => Promise<{ success: boolean; patches?: DefraSnapshotInfo[]; error?: string }>
+  defraGetPatch: (url: string, patchId: string) => Promise<{ success: boolean; patch?: DefraSnapshot & DefraSnapshotInfo; error?: string }>
   // ACP (access control, optional)
   acpAddRelationship?: (collection: string, docId: string, relation: string, actor: string, identity: string) => Promise<{ success: boolean }>
   acpDeleteRelationship?: (collection: string, docId: string, relation: string, actor: string, identity: string) => Promise<{ success: boolean }>

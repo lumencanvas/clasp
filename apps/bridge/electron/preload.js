@@ -55,10 +55,11 @@ const api = {
   writeFile: (path, content) => ipcRenderer.invoke('write-file', { path, content }),
   readFile: (path) => ipcRenderer.invoke('read-file', path),
 
-  // DefraDB sync
-  defraHealthCheck: (url) => ipcRenderer.invoke('defra-health-check', url),
-  defraConfigExport: (url) => ipcRenderer.invoke('defra-config-export', url),
-  defraConfigImport: (url, config) => ipcRenderer.invoke('defra-config-import', { defraUrl: url, config }),
+  // DefraDB: a node's status and snapshots of the setup kept in it
+  defraStatus: (url) => ipcRenderer.invoke('defra-status', url),
+  defraSavePatch: (url, snapshot) => ipcRenderer.invoke('defra-save-patch', url, snapshot),
+  defraListPatches: (url) => ipcRenderer.invoke('defra-list-patches', url),
+  defraGetPatch: (url, patchId) => ipcRenderer.invoke('defra-get-patch', url, patchId),
 
   // ACP (access control) -- active only when DefraDB is connected
   acpAddRelationship: (collection, docId, relation, actor, identity) =>

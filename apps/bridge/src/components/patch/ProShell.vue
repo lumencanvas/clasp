@@ -20,7 +20,7 @@ const PAGES = [
   { path: '/pro/send', icon: 'export', label: 'Send', hint: 'send a test signal, check health' },
   { path: '/pro/monitor', icon: 'pulse', label: 'Monitor', hint: 'every message, in order' },
   { path: '/pro/logs', icon: 'list', label: 'Logs', hint: 'what the engine said' },
-  { path: '/pro/data', icon: 'db', label: 'DefraDB', hint: 'sync settings to a database' },
+  { path: '/pro/data', icon: 'db', label: 'DefraDB', hint: 'snapshots for a team, the journal' },
 ]
 </script>
 

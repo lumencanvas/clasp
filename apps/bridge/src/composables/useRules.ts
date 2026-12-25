@@ -135,6 +135,12 @@ async function openRulesFile(): Promise<void> {
   }
 }
 
+/** Put `list` in place of every rule, as a snapshot does. */
+function replaceAll(list: Rule[]) {
+  rules.value = JSON.parse(JSON.stringify(list))
+  saveRules()
+}
+
 const enabledCount = computed(() => rules.value.filter(r => r.enabled).length)
 
 export function useRules() {
@@ -152,6 +158,7 @@ export function useRules() {
     createEmptyAction,
     exportRulesFile,
     openRulesFile,
+    replaceAll,
     saveRules,
   }
 }
