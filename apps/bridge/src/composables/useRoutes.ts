@@ -60,16 +60,27 @@ const shown = new Map<string, string>()
 // fails every cable at once, and they all say the same thing.
 const lastToast = new Map<string, number>()
 
+// A problem shows only when it lasts: devices restarting (the Studio, a
+// window reload) fail cables for a moment, then send again.
+const GRACE_MS = 3000
+const grace = new Map<string, ReturnType<typeof setTimeout>>()
+
 function showProblem(route: SignalRoute, message: string) {
   if (shown.get(route.id) === message) return
   shown.set(route.id, message)
-  const now = Date.now()
-  if (now - (lastToast.get(message) ?? 0) < 10_000) return
-  lastToast.set(message, now)
-  const what = route.jacks
-    ? 'A cable could not send'
-    : `A route from ${route.source.protocol} to ${route.target.protocol} could not send`
-  useNotifications().notify(`${what}: ${message}`, 'error')
+  clearTimeout(grace.get(route.id))
+  grace.set(route.id, setTimeout(() => {
+    grace.delete(route.id)
+    // Sent since, or failing some other way now: nothing to say.
+    if (shown.get(route.id) !== message) return
+    const now = Date.now()
+    if (now - (lastToast.get(message) ?? 0) < 10_000) return
+    lastToast.set(message, now)
+    const what = route.jacks
+      ? 'A cable could not send'
+      : `A route from ${route.source.protocol} to ${route.target.protocol} could not send`
+    useNotifications().notify(`${what}: ${message}`, 'error')
+  }, GRACE_MS))
 }
 
 type Output = { route: SignalRoute; protocol: AnyProtocol; address: string; value: any }
