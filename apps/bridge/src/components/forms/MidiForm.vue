@@ -10,26 +10,32 @@ const emit = defineEmits<{ 'update:modelValue': [value: Connection] }>()
 const { listMidiPorts } = useDevices()
 const midiInputs = ref<Array<{ id: string; name: string }>>([])
 const midiOutputs = ref<Array<{ id: string; name: string }>>([])
+const looked = ref(false)
 
 function update(field: string, value: any) {
   emit('update:modelValue', { ...props.modelValue, [field]: value })
 }
 
-onMounted(async () => {
+async function look() {
   try {
     const ports = await listMidiPorts()
-    if (ports) {
-      midiInputs.value = ports.inputs
-      midiOutputs.value = ports.outputs
-    }
+    midiInputs.value = ports?.inputs ?? []
+    midiOutputs.value = ports?.outputs ?? []
   } catch {
     // MIDI ports unavailable
   }
-})
+  looked.value = true
+}
+
+onMounted(look)
 </script>
 
 <template>
   <div class="protocol-form">
+    <div v-if="looked && !midiInputs.length && !midiOutputs.length" class="form-hint none">
+      No MIDI device found. Plug it in, then
+      <button type="button" class="pb-btn small" @click="look">Look again</button>
+    </div>
     <div class="form-group">
       <label class="form-label">Input port</label>
       <select
@@ -71,3 +77,10 @@ onMounted(async () => {
     </CollapsibleSection>
   </div>
 </template>
+
+<style scoped>
+.none {
+  display: flex; align-items: center; gap: var(--sp2, 8px); flex-wrap: wrap;
+  margin-bottom: var(--sp3, 12px);
+}
+</style>

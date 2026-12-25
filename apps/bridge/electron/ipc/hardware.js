@@ -217,13 +217,7 @@ function registerHardwareHandlers() {
               }
             }
           }
-        } catch (e) {
-          const commonPorts = ['IAC Driver Bus 1', 'Network Session 1'];
-          for (const name of commonPorts) {
-            ports.inputs.push({ id: name, name, manufacturer: 'System' });
-            ports.outputs.push({ id: name, name, manufacturer: 'System' });
-          }
-        }
+        } catch (e) { /* MIDI not available */ }
       } else if (process.platform === 'linux') {
         try {
           const output = execSync('aconnect -l 2>/dev/null || echo ""', {
@@ -240,21 +234,14 @@ function registerHardwareHandlers() {
             }
           }
         } catch (e) { /* MIDI not available */ }
-      } else if (process.platform === 'win32') {
-        ports.inputs.push({ id: 'default', name: 'Default MIDI Input', manufacturer: 'System' });
-        ports.outputs.push({ id: 'default', name: 'Default MIDI Output', manufacturer: 'System' });
       }
     } catch (e) {
       console.error('Failed to enumerate MIDI ports:', e);
     }
 
-    if (!ports.inputs.find(p => p.id === 'default')) {
-      ports.inputs.unshift({ id: 'default', name: 'System Default', manufacturer: 'System' });
-    }
-    if (!ports.outputs.find(p => p.id === 'default')) {
-      ports.outputs.unshift({ id: 'default', name: 'System Default', manufacturer: 'System' });
-    }
-
+    // No made-up entries: the bridge opens the port whose name contains the
+    // one chosen, and none is called "default". Empty means none was found;
+    // "First input found" in the form still takes whatever is plugged in.
     return ports;
   });
 
