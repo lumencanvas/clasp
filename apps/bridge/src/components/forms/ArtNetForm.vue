@@ -28,9 +28,11 @@ function update(field: string, value: any) {
         class="input"
         type="number"
         placeholder="6454"
+        min="0"
         :value="modelValue.port ?? 6454"
         @input="update('port', Number(($event.target as HTMLInputElement).value))"
       />
+      <span class="form-hint">0 picks any free port: right for lights you only send to.</span>
     </div>
     <div class="form-group">
       <label class="form-label">Output Address</label>

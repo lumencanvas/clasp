@@ -85,7 +85,10 @@ function sacnBridgeSpec(config) {
  */
 function artnetAddr(config) {
   if (config.bind) return config.bind;
-  return hostPort(config.host || '0.0.0.0', config.port || 6454);
+  // Port 0 asks the system for a free port: an output that only sends,
+  // so it does not take 6454 from a desk input on the same computer.
+  const port = config.port === 0 || config.port === '0' ? 0 : config.port || 6454;
+  return hostPort(config.host || '0.0.0.0', port);
 }
 
 /**
