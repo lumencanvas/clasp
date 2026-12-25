@@ -5,6 +5,7 @@
 
 import type { Connection, SignalRoute } from './types'
 import type { DeviceJacks, Side } from './patch-model'
+import { readDevice, readJacks, readRoute } from './patch-check'
 
 export const PATCH_VERSION = 1
 
@@ -21,6 +22,8 @@ export interface PatchFile {
   jacks: Record<string, DeviceJacks>
   /** The rails each device was put on (absent in older files). */
   sides?: Record<string, Side[]>
+  /** Devices left out on reading: not ones a person can add here. */
+  refused?: number
   cables: SignalRoute[]
   routes: SignalRoute[]
 }
@@ -73,20 +76,32 @@ export function parsePatchFile(text: string): PatchFile | { error: string } {
     return { error: `This patch file is from a newer Bridge (format ${data.patch}). Update the Bridge to open it.` }
   }
   const list = (v: unknown) => (Array.isArray(v) ? v : [])
-  const devices = list(data.devices).filter((d: any) => d && typeof d.id === 'string' && typeof (d.protocol || d.type) === 'string')
-  const routeOk = (r: any) => r && typeof r.id === 'string' && r.source && r.target && r.transform
+  const kept = <T>(v: unknown, read: (x: unknown) => T | null) =>
+    list(v).map(read).filter((x): x is T => x !== null)
+  const devices = kept(data.devices, readDevice)
+  const refused = list(data.devices).length - devices.length
   return {
     patch: data.patch,
     app: String(data.app ?? ''),
     saved: String(data.saved ?? ''),
     devices,
+    refused,
     extras: list(data.extras).filter((e: any) => e && typeof e.id === 'string' && (e.side === 'in' || e.side === 'out')),
-    names: data.names && typeof data.names === 'object' ? data.names : {},
-    jacks: data.jacks && typeof data.jacks === 'object' ? data.jacks : {},
+    names: readNames(data.names),
+    jacks: readJacks(data.jacks),
     sides: readSides(data.sides),
-    cables: list(data.cables).filter(routeOk),
-    routes: list(data.routes).filter(routeOk),
+    cables: kept(data.cables, readRoute),
+    routes: kept(data.routes, readRoute),
   }
+}
+
+function readNames(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!v || typeof v !== 'object') return out
+  for (const [id, name] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof name === 'string' && id !== '__proto__') out[id] = name
+  }
+  return out
 }
 
 function readSides(v: unknown): Record<string, Side[]> {

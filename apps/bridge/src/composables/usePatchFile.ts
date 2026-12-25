@@ -55,10 +55,12 @@ async function applyPatch(file: PatchFile, from = 'the patch') {
     { jacks: file.jacks, extras: file.extras, names: file.names, sides: file.sides ?? {} },
     [...file.cables, ...file.routes]
   )
+  const refused = file.refused ?? 0
   notify(
     `Opened ${from}: ${started} of ${count(file.devices.length, 'device')} started, ${count(file.cables.length, 'cable')}.` +
+      (refused ? ` ${count(refused, 'device')} left out: a file can add devices, not routers or relays.` : '') +
       (secrets.length ? ` Enter again: ${secrets.join(', ')}.` : ''),
-    started === file.devices.length ? 'success' : 'warning'
+    started === file.devices.length && !refused ? 'success' : 'warning'
   )
 }
 

@@ -1,9 +1,10 @@
 // DefraDB: the node this Bridge uses, and snapshots of the setup kept in
 // it (electron/ipc/defra.js). Peered nodes share their snapshots.
 import { ref } from 'vue'
-import type { DefraSnapshotInfo, Rule } from '../lib/types'
+import type { DefraSnapshotInfo } from '../lib/types'
 import { parsePatchFile } from '../lib/patch-file'
 import { parseAccess } from '../lib/access-config'
+import { readRules } from '../lib/rules-file'
 import { loadFromStorage, saveToStorage } from './useStorage'
 import { usePatchFile } from './usePatchFile'
 import { useRules } from './useRules'
@@ -94,7 +95,7 @@ async function open(patchId: string, take: { rules: boolean; access: boolean }) 
   // Both are read before either is taken, so a snapshot whose access
   // settings cannot be read does not leave its rules half applied.
   try {
-    const rules = take.rules ? (JSON.parse(r.patch.rules || '[]') as Rule[]) : null
+    const rules = take.rules ? readRules(JSON.parse(r.patch.rules || '[]')).rules : null
     const access = take.access ? parseAccess(JSON.parse(r.patch.access || '{}')).access : null
     if (rules) useRules().replaceAll(rules)
     if (access) useAppConfig().access.value = access

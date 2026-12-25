@@ -162,3 +162,21 @@ export function fromRulesFile(data: any): { rules: Rule[]; dropped: number } {
   }
   return { rules, dropped }
 }
+
+/**
+ * Rules as a snapshot keeps them (the Rules page's own form), each read
+ * through the relay's file form so only rules the relay will run are kept.
+ */
+export function readRules(data: unknown): { rules: Rule[]; dropped: number } {
+  const list: any[] = Array.isArray(data) ? data : []
+  const rules: Rule[] = []
+  for (const r of list) {
+    try {
+      const [read] = fromRulesFile(toRulesFile([{ ...r, enabled: true }])).rules
+      if (read) rules.push({ ...read, enabled: r.enabled !== false })
+    } catch {
+      // Not a rule this page can read; counted below.
+    }
+  }
+  return { rules, dropped: list.length - rules.length }
+}

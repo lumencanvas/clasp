@@ -8,6 +8,7 @@ import {
   type DeviceJacks, type Jack, type Side,
 } from '../lib/patch-model'
 import { matchesSource } from '../lib/route-engine'
+import { readJacks } from '../lib/patch-check'
 import { guessType, nativeRange } from '../lib/signal-types'
 import { forgetSmoothing } from '../lib/shape'
 import { STARTER_OUT } from '../lib/recipes'
@@ -42,7 +43,8 @@ function save() {
 
 function load() {
   const saved = loadFromStorage<Partial<Stored>>('patch', {})
-  state.value = { jacks: saved.jacks ?? {}, extras: saved.extras ?? [], names: saved.names ?? {}, sides: saved.sides ?? {} }
+  // Read like a file: one bad jack must not stop routing at every launch.
+  state.value = { jacks: readJacks(saved.jacks), extras: saved.extras ?? [], names: saved.names ?? {}, sides: saved.sides ?? {} }
 }
 
 // ---------- devices ----------
