@@ -684,7 +684,7 @@ Enable: `clasp-relay --rules ./rules.json`
 
 **Action types**: `set` (fixed value), `publish` (emit event), `set_from_trigger` (copy with transform), `delay` (pause ms).
 
-**Transforms**: `identity`, `scale` (factor + offset), `clamp` (min/max), `threshold` (above/below output), `invert` (1.0 - input).
+**Transforms**: `identity`, `scale` (factor + offset), `clamp` (min/max), `threshold` (`true` above its `value`, else `false`; other outputs are refused), `invert` (1.0 - input).
 
 ### Persistence
 

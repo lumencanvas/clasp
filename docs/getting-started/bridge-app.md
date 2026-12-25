@@ -81,7 +81,7 @@ A build without the relay (a source checkout that has not built `deploy/relay`) 
 
 ## Saving and opening patches
 
-The folder and disk buttons open and save a **patch file**: one readable JSON file with the devices, their jacks, the cables and their shaping. Passwords and codes are never written to it; the app asks for them again when you open the file. Live values and status are not stored either.
+The folder and disk buttons open and save a **patch file**: one readable JSON file with the devices, their jacks, the cables and their shaping. Passwords and codes are never written to it; the app asks for them again when you open the file. Live values and status are not stored either. Opening a file adds devices only, with the settings a device has: a file cannot start a router or change the Studio, so a patch from someone else is safe to open.
 
 ## Pro pages
 
