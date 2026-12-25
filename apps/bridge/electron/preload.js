@@ -72,9 +72,10 @@ const api = {
     ipcRenderer.on('device-found', (event, device) => callback(device));
     return () => ipcRenderer.removeAllListeners('device-found');
   },
-  onSignal: (callback) => {
-    ipcRenderer.on('signal', (event, signal) => callback(signal));
-    return () => ipcRenderer.removeAllListeners('signal');
+  // Signals come in batches, one a frame (signal-batch.js).
+  onSignals: (callback) => {
+    ipcRenderer.on('signals', (event, batch) => callback(batch));
+    return () => ipcRenderer.removeAllListeners('signals');
   },
   onScanStarted: (callback) => {
     ipcRenderer.on('scan-started', () => callback());

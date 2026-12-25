@@ -20,7 +20,7 @@ const { on } = useElectron()
 const { restore: restoreRouters, handleStatusUpdate: handleRouterStatus } = useRouters()
 const { restore: restoreConnections, handleStatusUpdate: handleConnStatus, handleRouterStatus: handleBridgeRouterStatus, handleBridgeEvent } = useConnections()
 const { load: loadRoutes, processSignal, onOutputs } = useRoutes()
-const { addSignal, startRateCounter, stopRateCounter } = useMonitor()
+const { addSignal, countSignals, startRateCounter, stopRateCounter } = useMonitor()
 const { load: loadDevices, upsert: upsertDevice } = useDevices()
 const { load: loadTokens } = useTokens()
 const { addServerLog } = useLogs()
@@ -47,9 +47,13 @@ onMounted(async () => {
     patch.onSignal(signal)
     processSignal(signal)
   }
-  cleanups.push(on('signal', (signal) => {
-    if (handleLearnSignal(signal)) return
-    handle(signal)
+  cleanups.push(on('signals', (batch: { signals: any[]; count: number }) => {
+    // Values replaced within the batch still count toward the rate.
+    countSignals(batch.count - batch.signals.length)
+    for (const signal of batch.signals) {
+      if (handleLearnSignal(signal)) continue
+      handle(signal)
+    }
   }))
   cleanups.push(onOutputs((outputs) => patch.onOutputs(outputs)))
   patch.runGenerator(handle)

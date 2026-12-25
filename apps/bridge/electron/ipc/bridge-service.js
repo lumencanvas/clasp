@@ -8,6 +8,7 @@ const { persistLog } = require('./logging');
 const { getBinaryPath } = require('./paths');
 const { createReplyTracker } = require('./replies');
 const { createRequestTracker } = require('./requests');
+const { sendSignal } = require('./signal-batch');
 
 const createReplies = createReplyTracker();
 const signalReplies = createRequestTracker();
@@ -99,17 +100,16 @@ function handleBridgeMessage(message) {
         }
       }
 
-      if (mainWindow) {
-        mainWindow.webContents.send('signal', {
-          bridgeId: message.bridge_id,
-          address: message.address,
-          value: message.value,
-          protocol: serverMeta?.protocol || message.protocol || 'unknown',
-          serverName: serverMeta?.serverName || null,
-          serverPort: serverMeta?.port || null,
-          serverAddress: serverMeta?.address || null,
-        });
-      }
+      // In batches (signal-batch.js); an event or stream is kept whole.
+      sendSignal(getMainWindow, {
+        bridgeId: message.bridge_id,
+        address: message.address,
+        value: message.value,
+        protocol: serverMeta?.protocol || message.protocol || 'unknown',
+        serverName: serverMeta?.serverName || null,
+        serverPort: serverMeta?.port || null,
+        serverAddress: serverMeta?.address || null,
+      }, !!message.signal_type);
       break;
     }
 

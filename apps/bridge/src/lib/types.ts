@@ -331,12 +331,6 @@ export interface Token {
   created: string
 }
 
-export interface SignalHistory {
-  values: number[]
-  updateCount: number
-  lastUpdate: number
-}
-
 export interface ServerStats {
   id: string
   messagesIn?: number
@@ -470,7 +464,8 @@ export interface ClaspAPI {
   onDeviceFound: (callback: (device: Device) => void) => () => void
   onDeviceUpdated: (callback: (device: Device) => void) => () => void
   onDeviceLost: (callback: (deviceId: string) => void) => () => void
-  onSignal: (callback: (signal: Signal) => void) => () => void
+  /** Signals in batches: within one, a value is only its newest; `count` is all that came. */
+  onSignals: (callback: (batch: { signals: Signal[]; count: number }) => void) => () => void
   onScanStarted: (callback: () => void) => () => void
   onScanComplete: (callback: () => void) => () => void
   onServerStatus: (callback: (status: { id: string; status: string; error?: string }) => void) => () => void

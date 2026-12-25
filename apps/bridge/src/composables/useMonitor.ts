@@ -1,5 +1,5 @@
 import { ref, readonly, computed } from 'vue'
-import type { AnyProtocol, Signal, SignalHistory } from '../lib/types'
+import type { AnyProtocol, Signal } from '../lib/types'
 
 const signals = ref<Signal[]>([])
 const paused = ref(false)
@@ -7,9 +7,13 @@ const maxSignals = ref(200)
 const monitorFilter = ref('')
 const protocolFilter = ref('all')
 const signalRate = ref(0)
-const signalHistory = ref(new Map<string, SignalHistory>())
 
 let signalCount = 0
+// New signals wait here, newest last, and join the list a few times a
+// second: thousands a second, each put on a reactive list, froze the window.
+let fresh: Signal[] = []
+let freshTimer: ReturnType<typeof setTimeout> | null = null
+const SHOW_EVERY_MS = 100
 let rateInterval: ReturnType<typeof setInterval> | null = null
 
 function startRateCounter() {
@@ -31,33 +35,26 @@ function addSignal(signal: Signal) {
   if (paused.value) return
 
   signalCount++
-  const enriched: Signal = {
+  fresh.push({
     ...signal,
     timestamp: Date.now(),
     protocol: signal.protocol || detectProtocol(signal),
-  }
+  })
+  if (fresh.length >= maxSignals.value * 2) fresh = fresh.slice(-maxSignals.value)
+  if (!freshTimer) freshTimer = setTimeout(showFresh, SHOW_EVERY_MS)
+}
 
-  signals.value.unshift(enriched)
-  if (signals.value.length > maxSignals.value) {
-    signals.value = signals.value.slice(0, maxSignals.value)
-  }
+/** Signals that came but were not shown one by one (see signal-batch.js). */
+function countSignals(n: number) {
+  if (n > 0 && !paused.value) signalCount += n
+}
 
-  // Track history for sparklines
-  const address = signal.address || signal.bridgeId || 'unknown'
-  const value = typeof signal.value === 'number' ? signal.value :
-    signal.velocity !== undefined ? signal.velocity / 127 : 0
-
-  if (!signalHistory.value.has(address)) {
-    signalHistory.value.set(address, { values: [], updateCount: 0, lastUpdate: Date.now() })
-  }
-  const history = signalHistory.value.get(address)!
-  history.values.push(value)
-  history.updateCount++
-  history.lastUpdate = Date.now()
-  if (history.values.length > 50) history.values.shift()
-
-  // Periodic cleanup
-  if (history.updateCount % 100 === 0) cleanupHistory()
+function showFresh() {
+  freshTimer = null
+  if (!fresh.length) return
+  const newest = fresh.reverse()
+  fresh = []
+  signals.value = newest.concat(signals.value).slice(0, maxSignals.value)
 }
 
 function detectProtocol(signal: Signal): AnyProtocol {
@@ -70,25 +67,12 @@ function detectProtocol(signal: Signal): AnyProtocol {
   return 'clasp'
 }
 
-function cleanupHistory() {
-  const staleThreshold = 5 * 60 * 1000
-  const now = Date.now()
-  for (const [addr, h] of signalHistory.value) {
-    if (now - h.lastUpdate > staleThreshold) signalHistory.value.delete(addr)
-  }
-  if (signalHistory.value.size > 500) {
-    const entries = [...signalHistory.value.entries()].sort((a, b) => a[1].lastUpdate - b[1].lastUpdate)
-    for (const [addr] of entries.slice(0, entries.length - 500)) {
-      signalHistory.value.delete(addr)
-    }
-  }
-}
-
 function togglePause() {
   paused.value = !paused.value
 }
 
 function clear() {
+  fresh = []
   signals.value = []
 }
 
@@ -129,10 +113,10 @@ export function useMonitor() {
     monitorFilter: readonly(monitorFilter),
     protocolFilter: readonly(protocolFilter),
     signalRate: readonly(signalRate),
-    signalHistory: readonly(signalHistory),
     startRateCounter,
     stopRateCounter,
     addSignal,
+    countSignals,
     togglePause,
     clear,
     setMaxSignals,
