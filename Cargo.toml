@@ -27,6 +27,8 @@ members = [
     "crates/clasp-bus",
     "crates/clasp-presence",
     "crates/clasp-lens",
+    "crates/clasp-console",
+    "crates/clasp-console-assets",
     "tools/clasp-service",
     "tools/clasp-test",
     "tools/clasp-router",
@@ -108,6 +110,8 @@ clasp-discovery = { version = "5.0", path = "crates/clasp-discovery" }
 # bridges it asks for; members that want the defaults say so.
 clasp-bridge = { version = "5.0", path = "crates/clasp-bridge", default-features = false }
 clasp-router = { version = "5.0", path = "crates/clasp-router" }
+clasp-console = { version = "5.0", path = "crates/clasp-console" }
+clasp-console-assets = { version = "5.0", path = "crates/clasp-console-assets" }
 clasp-client = { version = "5.0", path = "crates/clasp-client" }
 clasp-embedded = { version = "5.0", path = "crates/clasp-embedded" }
 clasp-test-utils = { version = "5.0", path = "crates/clasp-test-utils" }

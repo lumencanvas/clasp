@@ -1,0 +1,150 @@
+//! # CLASP Console
+//!
+//! A web console for a running CLASP router: who is connected and what
+//! they may do, what the address space holds, the signals crossing it live,
+//! and the program's settings, plus the people who may use the console and
+//! a record of what they changed.
+//!
+//! It is off unless the program hosting the router turns it on. A relay
+//! does so with `--console`; an application embedding a router builds a
+//! [`Console`] from [`Router::admin`](clasp_router::Router::admin):
+//!
+//! ```no_run
+//! # async fn run(router: clasp_router::Router) -> Result<(), String> {
+//! let config = clasp_console::ConsoleConfig::new("/var/lib/clasp/console");
+//! let console = clasp_console::Console::new(config, router.admin(), Default::default())?;
+//! if let Some(link) = console.setup_link() {
+//!     println!("Finish setting up the console at {link}");
+//! }
+//! console.serve().await.map_err(|e| e.to_string())
+//! # }
+//! ```
+//!
+//! ## Security
+//!
+//! - It listens on loopback unless told otherwise, and refuses a public
+//!   address over plain HTTP without `insecure`.
+//! - There is no default password. The first admin is made through a
+//!   one-time setup link printed at start (see [`setup`]), or from a
+//!   password file.
+//! - Passwords are stored as Argon2id. Failed sign-ins slow down the
+//!   address they come from and lock an account after many in a row.
+//! - Sign-ins are random tokens in an HttpOnly, SameSite=Strict cookie,
+//!   kept only as hashes, ending after 30 idle minutes or 12 hours.
+//! - Every change is checked against the caller's role and the request's
+//!   origin, and written to a hash-chained audit log.
+//! - Requests naming a host the console does not answer to are refused.
+
+pub mod accounts;
+pub mod audit;
+pub mod config;
+mod files;
+pub mod host;
+mod http;
+pub mod password;
+mod secret;
+pub mod setup;
+mod signins;
+mod throttle;
+pub mod users;
+
+use std::sync::{Arc, RwLock};
+
+use clasp_router::RouterAdmin;
+
+pub use accounts::{reset_password, AccountError, Accounts, PersonChange};
+pub use config::{ConsoleConfig, DEFAULT_BIND};
+pub use host::{Feature, HostInfo, Listener, Note, Setting};
+pub use users::Role;
+
+/// A console for one router. Cheap to clone.
+#[derive(Clone)]
+pub struct Console {
+    state: Arc<State>,
+}
+
+pub(crate) struct State {
+    pub(crate) config: ConsoleConfig,
+    pub(crate) router: RouterAdmin,
+    pub(crate) host: RwLock<HostInfo>,
+    pub(crate) accounts: Accounts,
+    pub(crate) history: http::History,
+    pub(crate) taps: std::sync::atomic::AtomicUsize,
+    setup_token: RwLock<Option<String>>,
+}
+
+impl Console {
+    /// Open the console's data directory and make sure someone can become
+    /// admin. Does not listen yet: see [`serve`](Self::serve), or mount
+    /// [`routes`](Self::routes) in a server of your own.
+    pub fn new(config: ConsoleConfig, router: RouterAdmin, host: HostInfo) -> Result<Self, String> {
+        config.check()?;
+        let accounts = Accounts::open(&config.data_dir)?;
+        let password = match &config.admin_password_file {
+            Some(path) if !accounts.users.has_ready_admin() => Some(
+                std::fs::read_to_string(path)
+                    .map_err(|e| format!("could not read {}: {e}", path.display()))?
+                    .trim_end_matches(['\r', '\n'])
+                    .to_string(),
+            ),
+            _ => None,
+        };
+        let token = accounts.bootstrap(&config.admin_name, password.as_deref())?;
+        Ok(Self {
+            state: Arc::new(State {
+                config,
+                router,
+                host: RwLock::new(host),
+                accounts,
+                history: http::History::default(),
+                taps: Default::default(),
+                setup_token: RwLock::new(token),
+            }),
+        })
+    }
+
+    /// The one-time link that makes the first admin, while no admin exists.
+    /// Give it only to the person who should become admin.
+    pub fn setup_link(&self) -> Option<String> {
+        if !self.state.accounts.setup_pending() {
+            return None;
+        }
+        let token = self.state.setup_token.read().unwrap().clone()?;
+        Some(format!("http://{}/setup#{token}", self.state.config.bind))
+    }
+
+    /// Where the setup token is also written, owner-only.
+    pub fn setup_token_path(&self) -> std::path::PathBuf {
+        self.state.accounts.setup.path().to_path_buf()
+    }
+
+    /// Replace what the console shows about its host program.
+    pub fn set_host(&self, host: HostInfo) {
+        *self.state.host.write().unwrap() = host;
+    }
+
+    /// The console's pages and API, to mount at `/` in a server of your
+    /// own. The caller must pass the peer address as
+    /// `ConnectInfo<SocketAddr>`, as [`serve`](Self::serve) does.
+    pub fn routes(&self) -> axum::Router {
+        http::routes(Arc::clone(&self.state))
+    }
+
+    /// Listen on the configured address until the process ends.
+    pub async fn serve(self) -> std::io::Result<()> {
+        let listener = tokio::net::TcpListener::bind(self.state.config.bind).await?;
+        tracing::info!("CLASP Console on http://{}", listener.local_addr()?);
+        self.serve_on(listener).await
+    }
+
+    /// Serve on a listener already bound.
+    pub async fn serve_on(self, listener: tokio::net::TcpListener) -> std::io::Result<()> {
+        http::spawn_sampler(Arc::clone(&self.state));
+        let app = self.routes();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+    }
+}
