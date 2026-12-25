@@ -261,6 +261,10 @@ fn admin_error(error: AdminError) -> ApiError {
         ),
         AdminError::Unavailable(reason) => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, reason),
         AdminError::Limit(reason) => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, reason),
+        AdminError::TooLarge(_) => ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "That value is too large to send to apps: keep it under 64 KB once encoded.",
+        ),
     }
 }
 

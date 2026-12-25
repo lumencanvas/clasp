@@ -157,6 +157,18 @@ async fn set_is_stored_and_delivered_like_a_clients() {
 }
 
 #[tokio::test]
+async fn a_value_too_large_for_a_frame_is_refused_not_stored() {
+    let router = router();
+    let admin = router.admin();
+    let huge = Value::Array((0..40_000).map(Value::Int).collect());
+    assert!(matches!(
+        admin.set("/pub/huge", huge, "ops").await,
+        Err(AdminError::TooLarge(_))
+    ));
+    assert_eq!(admin.params("/pub/**", 10).unwrap().1, 0);
+}
+
+#[tokio::test]
 async fn params_are_sorted_limited_and_counted() {
     let router = router();
     let admin = router.admin();

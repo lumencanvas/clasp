@@ -111,6 +111,8 @@ pub enum AdminError {
     Unavailable(String),
     /// The router cannot take another subscription pattern now.
     Limit(String),
+    /// The value does not fit in a frame, so it could not be delivered.
+    TooLarge(String),
 }
 
 impl std::fmt::Display for AdminError {
@@ -120,6 +122,7 @@ impl std::fmt::Display for AdminError {
             Self::Refused(error) => write!(f, "refused: {error}"),
             Self::Unavailable(reason) => write!(f, "unavailable: {reason}"),
             Self::Limit(reason) => write!(f, "{reason}"),
+            Self::TooLarge(reason) => write!(f, "too large to send: {reason}"),
         }
     }
 }
@@ -268,6 +271,11 @@ impl RouterAdmin {
             ttl: None,
         };
         let set = write_path::transformed(self.transforms.as_ref(), &set).into_owned();
+        // A client's SET arrives in a frame, so it always fits in one; a
+        // console's value does not, and one too large would be stored but
+        // never reach a subscriber or another pod.
+        clasp_core::codec::encode(&clasp_core::Message::Set(set.clone()))
+            .map_err(|e| AdminError::TooLarge(e.to_string()))?;
         let writer: SessionId = format!("console:{actor}");
         let bus = Some(self.bus.as_ref());
         match write_path::write_param(&set, &writer, None, bus, &self.deliverer).await {
