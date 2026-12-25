@@ -43,11 +43,12 @@ const onBoard = () => route.path === '/'
       <span class="tag">patch anything to anything</span>
     </button>
 
-    <button class="studio pb-card" title="Studio settings" @click="emit('studio')">
+    <button class="studio pb-card" :title="studio?.error ? `Studio settings. ${studio.error}` : 'Studio settings'" @click="emit('studio')">
       <span class="pb-dot" :class="studioState.cls" />
       <span class="who">
         <b>{{ studio?.name ?? 'No Studio yet' }}</b>
-        <small>{{ studio ? `Studio, ${studioState.text.toLowerCase()}` : 'set one up' }}</small>
+        <!-- The reason a Studio stopped is in the banner under the bar. -->
+        <small>{{ studio ? `Studio, ${studio.error ? 'not running' : studioState.text.toLowerCase()}` : 'set one up' }}</small>
       </span>
     </button>
 

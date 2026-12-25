@@ -7,6 +7,7 @@ import { useNotifications } from './useNotifications'
 import { useRules } from './useRules'
 import { useAppConfig } from './useAppConfig'
 import { toRulesFile } from '../lib/rules-file'
+import { plainError } from '../lib/plain-error'
 
 const routers = ref<Router[]>([])
 const editingRouter = ref<Router | null>(null)
@@ -37,7 +38,7 @@ async function restore() {
       config.status = 'connected'
     } catch (err: any) {
       config.status = 'error'
-      config.error = err.message
+      config.error = plainError(err.message)
     }
     routers.value.push(config)
   }
@@ -98,7 +99,7 @@ async function add(config: Partial<Router>) {
     return true
   } catch (err: any) {
     router.status = 'error'
-    router.error = err.message
+    router.error = plainError(err.message)
 
     if (isEditing) {
       const idx = routers.value.findIndex(r => r.id === router.id)
@@ -109,7 +110,7 @@ async function add(config: Partial<Router>) {
     }
     editingRouter.value = null
     saveRouters()
-    notify(`${router.isRemote ? 'No connection to' : 'Failed to start'} router "${router.name}": ${err.message}`, 'error')
+    notify(`${router.isRemote ? 'Could not join' : 'Could not start'} ${router.name}: ${router.error}`, 'error')
     return false
   }
 }
@@ -145,9 +146,9 @@ async function restart(id: string) {
     notify(`${router.name} restarted`, 'success')
   } catch (err: any) {
     router.status = 'error'
-    router.error = err.message
+    router.error = plainError(err.message)
     saveRouters()
-    notify(`Failed to restart: ${err.message}`, 'error')
+    notify(`Could not restart ${router.name}: ${router.error}`, 'error')
   }
 }
 

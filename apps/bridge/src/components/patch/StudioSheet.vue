@@ -163,9 +163,10 @@ async function copyUrl() {
       <span class="pb-dot" :class="studioState.cls" />
       <div>
         <b>{{ current.name }}</b>
-        <span>{{ studioState.text }}{{ current.error ? '' : ` at ${studioUrl}` }}</span>
+        <span v-if="current.error" class="why">{{ current.error }}</span>
+        <span v-else>{{ studioState.text }} at {{ studioUrl }}</span>
       </div>
-      <button class="pb-btn small" :disabled="!studioUrl" @click="copyUrl">Copy address</button>
+      <button v-if="!current.error" class="pb-btn small" :disabled="!studioUrl" @click="copyUrl">Copy address</button>
     </div>
 
     <div class="pb-seg where" role="tablist">
@@ -249,6 +250,7 @@ async function copyUrl() {
 .now > div { flex: 1; display: flex; flex-direction: column; }
 .now b { font: 600 15px/1.2 var(--font-display); }
 .now span { color: var(--graphite); font: 500 13px/1.3 var(--font-code); }
+.now span.why { color: var(--ember); font: 500 14px/1.4 var(--font-body); }
 .where { width: 100%; margin-bottom: var(--sp4); }
 .where button { flex: 1; }
 .form { display: flex; flex-direction: column; gap: var(--sp2); }

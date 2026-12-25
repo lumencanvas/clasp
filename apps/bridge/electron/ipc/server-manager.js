@@ -10,7 +10,7 @@ const {
 } = require('./router-connection');
 const { startRemoteRouter, stopRemoteRouter } = require('./remote-router');
 const { routerToken } = require('./router-lookup');
-const { waitForPort } = require('./wait-for-port');
+const { waitForPort, portTaken } = require('./wait-for-port');
 const { listenAddress } = require('./router-args');
 const { studioCommand } = require('./studio-engine');
 const { parseLogLine } = require('./log-line');
@@ -40,6 +40,12 @@ async function startClaspServer(config) {
   const { host, port } = listenAddress(config.address);
   // Where this app reaches it: 0.0.0.0 is not an address to dial.
   const dialHost = host === '0.0.0.0' ? '127.0.0.1' : host;
+
+  // Something else on the port would answer the wait below as if it were
+  // the Studio, and the Studio could not listen there.
+  if (await portTaken(dialHost, parseInt(port))) {
+    throw new Error(`Port ${port} is taken by another program. Pick another port in the Studio settings, or quit that program.`);
+  }
 
   // The relay, or the router when the relay is not there (studio-engine.js).
   const { engine, command, args, authPort, cwd, tokenFilePath } = studioCommand(config);
