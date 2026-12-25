@@ -35,10 +35,19 @@ function codeOf(config) {
  * Studio's own (auth database, console data, state), made by the caller.
  * Throws when an option cannot work, naming it.
  */
+/**
+ * A flag and text someone typed. Text that starts with "-" goes in the
+ * flag's own argument, or the relay would read it as a flag of its own.
+ */
+function text(flag, value) {
+  const v = String(value);
+  return v.startsWith('-') ? [`${flag}=${v}`] : [flag, v];
+}
+
 function relayArgs(config, dir) {
   const { host, port } = listenAddress(config.address);
   const files = [];
-  const args = ['--host', host, '--ws-port', String(port), '--name', config.name || 'CLASP Bridge Studio'];
+  const args = ['--host', host, '--ws-port', String(port), ...text('--name', config.name || 'CLASP Bridge Studio')];
   const file = (name, content, mode = 0o600) => {
     const p = path.join(dir, name);
     files.push({ path: p, content, mode });
@@ -80,7 +89,7 @@ function relayArgs(config, dir) {
     if (!(access && config.allowSignups)) args.push('--no-register');
     if (!(access && config.allowGuests)) args.push('--no-guest');
     if (isSet(config.tokenTtl)) args.push('--token-ttl', String(config.tokenTtl));
-    if (isSet(config.corsOrigin)) args.push('--cors-origin', String(config.corsOrigin));
+    if (isSet(config.corsOrigin)) args.push(...text('--cors-origin', config.corsOrigin));
   }
   if (access) args.push('--app-config', file('app-config.json', config.appConfigContent));
 
@@ -88,13 +97,13 @@ function relayArgs(config, dir) {
   if (config.useRules && isSet(config.rulesContent)) {
     args.push('--rules', file('rules.json', config.rulesContent));
   } else if (isSet(config.rulesPath)) {
-    args.push('--rules', String(config.rulesPath));
+    args.push(...text('--rules', config.rulesPath));
   }
 
   // Doors for gear that speaks MQTT or OSC itself.
   if (config.mqttBridgeEnabled) {
     args.push('--mqtt-port', String(num(config.mqttBridgePort) ?? 1883));
-    if (isSet(config.mqttBridgeNamespace)) args.push('--mqtt-namespace', String(config.mqttBridgeNamespace));
+    if (isSet(config.mqttBridgeNamespace)) args.push(...text('--mqtt-namespace', config.mqttBridgeNamespace));
     if (token) {
       // Sensors on the local network seldom have TLS or a password.
       args.push('--allow-plaintext-mqtt');
@@ -103,7 +112,7 @@ function relayArgs(config, dir) {
   }
   if (config.oscBridgeEnabled) {
     args.push('--osc-port', String(num(config.oscBridgePort) ?? 8000));
-    if (isSet(config.oscBridgeNamespace)) args.push('--osc-namespace', String(config.oscBridgeNamespace));
+    if (isSet(config.oscBridgeNamespace)) args.push(...text('--osc-namespace', config.oscBridgeNamespace));
     // OSC has no passwords; the sheet says so.
     if (token) args.push('--allow-unauthenticated-osc');
   }
@@ -113,32 +122,32 @@ function relayArgs(config, dir) {
     if (!isSet(config.certPath) || !isSet(config.keyPath)) {
       throw new Error('QUIC needs a certificate and its key: pick both, or turn QUIC off.');
     }
-    args.push('--quic-port', String(num(config.quicPort) ?? 7331), '--cert', String(config.certPath), '--key', String(config.keyPath));
+    args.push('--quic-port', String(num(config.quicPort) ?? 7331), ...text('--cert', config.certPath), ...text('--key', config.keyPath));
   }
 
   // Memory: a snapshot file, a journal (SQLite or DefraDB).
   if (config.persistEnabled) {
-    args.push('--persist', isSet(config.persistPath) ? String(config.persistPath) : path.join(dir, 'state.json'));
+    args.push(...text('--persist', isSet(config.persistPath) ? config.persistPath : path.join(dir, 'state.json')));
     if (isSet(config.persistInterval)) args.push('--persist-interval', String(config.persistInterval));
   }
   if (config.journalEnabled) {
     if (config.journalBackend === 'defra') {
       if (!isSet(config.defraUrl)) throw new Error('A DefraDB journal needs the address of a DefraDB node.');
       // --journal turns the journal on; the defra backend does not use the path.
-      args.push('--journal', path.join(dir, 'journal.db'), '--journal-backend', 'defra', '--defra-url', String(config.defraUrl));
+      args.push('--journal', path.join(dir, 'journal.db'), '--journal-backend', 'defra', ...text('--defra-url', config.defraUrl));
     } else if (config.journalMemory) {
       args.push('--journal-memory');
     } else {
-      args.push('--journal', isSet(config.journalPath) ? String(config.journalPath) : path.join(dir, 'journal.db'));
+      args.push(...text('--journal', isSet(config.journalPath) ? config.journalPath : path.join(dir, 'journal.db')));
     }
   }
 
   // Joining a hub elsewhere.
   if (config.federationEnabled) {
     if (!isSet(config.federationHub)) throw new Error('Federation needs the address of the hub to join.');
-    args.push('--federation-hub', String(config.federationHub));
-    if (isSet(config.federationId)) args.push('--federation-id', String(config.federationId));
-    if (isSet(config.federationToken)) args.push('--federation-token', String(config.federationToken));
+    args.push(...text('--federation-hub', config.federationHub));
+    if (isSet(config.federationId)) args.push(...text('--federation-id', config.federationId));
+    if (isSet(config.federationToken)) args.push(...text('--federation-token', config.federationToken));
   }
 
   // Operations.

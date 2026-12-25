@@ -77,6 +77,7 @@ function routerCommand(r, dir) {
     rulesContent: r.useRules ? '{}' : undefined,
     appConfigContent: r.useAppConfig ? '{}' : undefined,
     federationHub: r.federationHub && withoutSecrets(r.federationHub),
+    defraUrl: r.defraUrl && withoutSecrets(r.defraUrl),
     federationToken: r.federationToken ? TOKEN : undefined,
   };
   const { args, files, authPort } = studioArgs(safe, dir);

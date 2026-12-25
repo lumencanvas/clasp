@@ -75,6 +75,13 @@ describe('relayArgs', () => {
     expect(() => relayArgs({ federationEnabled: true }, DIR)).toThrow(/hub/)
   })
 
+  it('keeps typed text that starts with a dash in its flag', () => {
+    const { args } = relayArgs({ name: '--persist', federationEnabled: true, federationHub: '-x' }, DIR)
+    expect(args).toContain('--name=--persist')
+    expect(args).toContain('--federation-hub=-x')
+    expect(flag(relayArgs({ name: 'Plain' }, DIR).args, '--name')).toBe('Plain')
+  })
+
   it('starts a 4.5 Studio that ran a rendezvous server, and says it does not', () => {
     const { args, notes } = relayArgs({ rendezvousPort: 7340 }, DIR)
     expect(args).not.toContain('--rendezvous-port')

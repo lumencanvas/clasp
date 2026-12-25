@@ -48,7 +48,8 @@ function studioCommand(config) {
   }
   let tokenFilePath = null;
   if (config.authEnabled && config.tokenFileContent) {
-    tokenFilePath = path.join(app.getPath('userData'), 'tokens', `tokens-${config.id}.txt`);
+    // The id comes from the page: only letters, digits, - and _ name a file.
+    tokenFilePath = path.join(app.getPath('userData'), 'tokens', `tokens-${String(config.id).replace(/[^A-Za-z0-9_-]/g, '_')}.txt`);
   }
   const args = routerArgs(config, tokenFilePath);
   if (tokenFilePath) {
