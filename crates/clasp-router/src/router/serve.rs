@@ -97,7 +97,8 @@ impl Router {
             debug!("New connection from {}", addr);
             #[cfg(feature = "metrics")]
             metrics::gauge!("clasp_sessions_active").increment(1.0);
-            self.handle_connection(Arc::new(sender), receiver, addr, slot);
+            let transport = crate::session::Peer::transport_of::<S>();
+            self.handle_connection(Arc::new(sender), receiver, addr, transport, slot);
         }
 
         Ok(())
@@ -447,8 +448,14 @@ impl Router {
         sender: Arc<dyn TransportSender>,
         receiver: impl TransportReceiver + 'static,
         addr: SocketAddr,
+        transport: &'static str,
         slot: connection_slots::ConnectionSlot,
     ) {
+        let outbox = crate::delivery::Outbox::new(sender);
+        outbox.set_peer(crate::session::Peer {
+            transport,
+            addr: Some(addr),
+        });
         let conn = connection::Connection {
             sessions: Arc::clone(&self.sessions),
             subscriptions: Arc::clone(&self.subscriptions),
@@ -462,7 +469,7 @@ impl Router {
             gesture_registry: self.gesture_registry.clone(),
             write_validator: self.write_validator.clone(),
             deliverer: self.deliverer(),
-            outbox: crate::delivery::Outbox::new(sender),
+            outbox,
             transforms: self.transforms.clone(),
             bus_interest: Arc::clone(&self.bus_interest),
             presence: Arc::clone(&self.presence),

@@ -645,6 +645,8 @@ pub(crate) async fn sleep_until_token_expiry(expires_at: Option<SystemTime>) {
 }
 
 mod locks;
+mod peer;
+pub use peer::Peer;
 
 #[cfg(test)]
 mod tests {

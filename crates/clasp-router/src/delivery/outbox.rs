@@ -20,6 +20,8 @@ pub(crate) struct Outbox {
     transport: Arc<dyn TransportSender>,
     /// Set once the client sends an address without its leading `/`.
     slashless: OnceLock<Box<Slashless>>,
+    /// Where the connection came from, set when it is accepted.
+    peer: OnceLock<crate::session::Peer>,
     #[cfg(any(test, feature = "egress-oracle"))]
     oracle: OnceLock<audit::Binding>,
 }
@@ -29,6 +31,7 @@ impl Outbox {
         Self {
             transport,
             slashless: OnceLock::new(),
+            peer: OnceLock::new(),
             #[cfg(any(test, feature = "egress-oracle"))]
             oracle: OnceLock::new(),
         }
@@ -66,6 +69,16 @@ impl Outbox {
     /// opens. Only the delivery module creates sessions on a connection.
     pub(in crate::delivery) fn transport(&self) -> Arc<dyn TransportSender> {
         Arc::clone(&self.transport)
+    }
+
+    /// Where the connection came from, if recorded.
+    pub(crate) fn peer(&self) -> Option<crate::session::Peer> {
+        self.peer.get().copied()
+    }
+
+    /// Record where the connection came from. The first call wins.
+    pub(crate) fn set_peer(&self, peer: crate::session::Peer) {
+        let _ = self.peer.set(peer);
     }
 
     pub(crate) fn is_connected(&self) -> bool {

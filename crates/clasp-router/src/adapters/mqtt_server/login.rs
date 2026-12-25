@@ -5,7 +5,11 @@ use super::MqttServerConfig;
 use clasp_core::security::{Scope, TokenValidator, ValidationResult};
 use clasp_core::TokenInfo;
 use mqttbytes::v4::{ConnectReturnCode, Login};
+use std::net::SocketAddr;
 use std::sync::Arc;
+
+use crate::session::{Peer, Session};
+use clasp_transport::TransportSender;
 
 /// The subject an anonymous MQTT session carries.
 pub(super) const ANONYMOUS_SUBJECT: &str = "mqtt:anonymous";
@@ -18,6 +22,39 @@ pub(super) enum Admitted {
     Token(String, TokenInfo),
     /// No password, with the server's anonymous scopes.
     Anonymous(Vec<Scope>),
+}
+
+impl Admitted {
+    /// The CLASP session for a client admitted this way, holding the
+    /// token's scopes and expiry, so MQTT traffic is held to the same
+    /// scopes as a CLASP client with that token.
+    pub(super) fn into_session(
+        self,
+        sender: Arc<dyn TransportSender>,
+        client_id: &str,
+        peer: SocketAddr,
+    ) -> Session {
+        let mut session = Session::new(
+            sender,
+            format!("mqtt:{client_id}"),
+            vec!["mqtt".to_string()],
+        );
+        match self {
+            Admitted::Token(token, info) => {
+                session.set_authenticated(token, info.subject, info.scopes);
+                session.set_token_expiry(info.expires_at);
+            }
+            Admitted::Anonymous(scopes) => {
+                session.set_scopes_without_token(ANONYMOUS_SUBJECT.into(), scopes)
+            }
+            Admitted::Open => {}
+        }
+        session.set_peer(Peer {
+            transport: "mqtt",
+            addr: Some(peer),
+        });
+        session
+    }
 }
 
 /// Check a CONNECT's login. A refusal carries the CONNACK code and why.

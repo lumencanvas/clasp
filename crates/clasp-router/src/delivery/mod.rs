@@ -109,7 +109,11 @@ impl Deliverer {
     /// Open a session on a connection's outbox. Only the delivery module
     /// hands out the transport.
     pub(crate) fn session_on(outbox: &Outbox, name: String, features: Vec<String>) -> Session {
-        Session::new(outbox.transport(), name, features)
+        let session = Session::new(outbox.transport(), name, features);
+        if let Some(peer) = outbox.peer() {
+            session.set_peer(peer);
+        }
+        session
     }
 
     /// Take a session the router or an adapter opened into delivery. In
