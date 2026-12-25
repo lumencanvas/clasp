@@ -59,6 +59,12 @@ async function add(config: Partial<Router>) {
   } as Router
 
   try {
+    // A running local router is left as it is by startServer: stop it, so
+    // the edit takes effect. Its connections reconnect when it is back.
+    if (isEditing && !router.isRemote) {
+      await invoke('stopServer', router.id).catch(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    }
     const result = await invoke<{ id: string }>('startServer', router)
     router.id = result?.id || router.id
     router.status = 'connected'
