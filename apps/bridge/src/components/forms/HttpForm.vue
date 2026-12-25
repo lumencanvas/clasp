@@ -13,7 +13,7 @@ function update(field: string, value: any) {
 <template>
   <div class="protocol-form">
     <div class="form-group">
-      <label class="form-label">Host</label>
+      <label class="form-label">Listen on</label>
       <input
         class="input"
         type="text"
@@ -33,7 +33,7 @@ function update(field: string, value: any) {
       />
     </div>
     <div class="form-group">
-      <label class="form-label">Base Path</label>
+      <label class="form-label">URL path</label>
       <input
         class="input"
         type="text"
@@ -43,9 +43,9 @@ function update(field: string, value: any) {
       />
     </div>
 
-    <CollapsibleSection title="ADVANCED">
+    <CollapsibleSection title="More settings">
       <div class="form-group">
-        <label class="form-label">Namespace</label>
+        <label class="form-label">Address prefix</label>
         <input
           class="input"
           type="text"
@@ -65,7 +65,7 @@ function update(field: string, value: any) {
         </label>
       </div>
       <div class="form-group">
-        <label class="form-label">Allowed Origins</label>
+        <label class="form-label">Web pages allowed to call it</label>
         <input
           class="input"
           type="text"
@@ -76,11 +76,11 @@ function update(field: string, value: any) {
         <div class="form-hint">Browser pages from these origins may call the API. Empty: none. * for any.</div>
       </div>
       <div class="form-group">
-        <label class="form-label">Auth Token</label>
+        <label class="form-label">Token</label>
         <input
           class="input"
           type="password"
-          placeholder="Required unless the host is 127.0.0.1"
+          placeholder="Needed when other computers can reach it"
           :value="modelValue.authToken ?? ''"
           @input="update('authToken', ($event.target as HTMLInputElement).value)"
         />

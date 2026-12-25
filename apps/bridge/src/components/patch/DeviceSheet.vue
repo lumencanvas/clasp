@@ -21,6 +21,7 @@ import ArtNetForm from '../forms/ArtNetForm.vue'
 import SacnForm from '../forms/SacnForm.vue'
 import DmxForm from '../forms/DmxForm.vue'
 import Sheet from './Sheet.vue'
+import ReachBox from './ReachBox.vue'
 
 const FORMS: Record<Protocol, Component> = {
   osc: markRaw(OscForm),
@@ -66,6 +67,20 @@ const placeholder = computed(() => {
   if (props.category?.id === 'sensor') return 'Greenhouse sensors'
   return props.category?.title ?? 'Name'
 })
+
+/** Listen on every network, for the reach box's "Let other computers in". */
+function openUp() {
+  const key = protocol.value === 'osc' ? 'bind' : 'host'
+  const next: Record<string, any> = { ...config.value, [key]: '0.0.0.0' }
+  // The HTTP server refuses the network without a token.
+  if (protocol.value === 'http' && !next.authToken) next.authToken = randomToken()
+  config.value = next
+}
+
+function randomToken() {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
+  return Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => abc[b % abc.length]).join('')
+}
 
 async function save() {
   if (!studio.value) {
@@ -128,9 +143,11 @@ async function removeDevice() {
       <label class="pb-label" for="device-name">Name</label>
       <input id="device-name" v-model="name" class="pb-input prose" :placeholder="placeholder" autocomplete="off" />
       <p v-if="connection?.error" class="problem">{{ connection.error }}</p>
+      <ReachBox :protocol="protocol" :side="side" :config="config" @open-up="openUp" />
       <div class="protocol" :class="{ simple: mode === 'simple' }">
         <component :is="FORMS[protocol]" v-model="config" />
       </div>
+
     </form>
     <template #footer>
       <template v-if="editing">
@@ -153,4 +170,19 @@ async function removeDevice() {
 .protocol { margin-top: var(--sp4); }
 .problem { margin-top: var(--sp2); padding: var(--sp2) var(--sp3); border-radius: var(--r-ctl); background: var(--ember-wash); color: var(--ember); font: 600 13px/1.4 var(--font-body); }
 .grow { flex: 1; }
+
+/* The protocol forms, in PEGBOARD. They are shared with older pages, so
+   they are restyled here rather than at their source. */
+.protocol :deep(.form-group) { margin-bottom: var(--sp4); }
+.protocol :deep(.form-label) { display: flex; align-items: center; gap: var(--sp2); margin-bottom: var(--sp1); font: 700 13px/1.3 var(--font-body); color: var(--ink); letter-spacing: 0; text-transform: none; }
+.protocol :deep(.form-hint) { margin-top: var(--sp1); font: 500 12px/1.4 var(--font-body); color: var(--pencil); }
+.protocol :deep(.input), .protocol :deep(select), .protocol :deep(textarea) {
+  width: 100%; min-height: 34px; padding: 0 var(--sp3); border: 1.5px solid var(--rule); border-radius: var(--r-ctl);
+  background: var(--leaf); color: var(--ink); font: 500 13px/1.4 var(--font-code); box-shadow: none;
+}
+.protocol :deep(textarea) { padding: var(--sp2) var(--sp3); resize: vertical; }
+.protocol :deep(.input:focus), .protocol :deep(select:focus), .protocol :deep(textarea:focus) { outline: none; border-color: var(--verdigris); box-shadow: 0 0 0 3px var(--verdigris-wash); }
+.protocol :deep(.collapsible-header) { border-top: 1.5px solid var(--seam); padding: var(--sp3) 0 var(--sp2); font: 700 13px/1 var(--font-body); letter-spacing: 0; color: var(--graphite); }
+.protocol :deep(.collapsible-header:hover) { color: var(--ink); }
+.protocol :deep(input[type='checkbox']) { accent-color: var(--verdigris); width: 16px; height: 16px; }
 </style>

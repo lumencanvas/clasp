@@ -13,7 +13,7 @@ function update(field: string, value: any) {
 <template>
   <div class="protocol-form">
     <div class="form-group">
-      <label class="form-label">Host</label>
+      <label class="form-label">Listen on</label>
       <input
         class="input"
         type="text"
@@ -35,7 +35,7 @@ function update(field: string, value: any) {
       <span class="form-hint">0 picks any free port: right for lights you only send to.</span>
     </div>
     <div class="form-group">
-      <label class="form-label">Output Address</label>
+      <label class="form-label">Send to</label>
       <input
         class="input"
         type="text"
@@ -43,7 +43,7 @@ function update(field: string, value: any) {
         :value="modelValue.outputAddress ?? ''"
         @input="update('outputAddress', ($event.target as HTMLInputElement).value)"
       />
-      <div class="form-hint">IP address of the Art-Net node to light. Empty: this connection only receives.</div>
+      <div class="form-hint">The Art-Net node to light, or 255.255.255.255:6454 for every node on the network. Leave it empty to only receive.</div>
     </div>
     <div class="form-group">
       <label class="form-label">Subnet</label>
@@ -70,9 +70,9 @@ function update(field: string, value: any) {
       />
     </div>
 
-    <CollapsibleSection title="ADVANCED">
+    <CollapsibleSection title="More settings">
       <div class="form-group">
-        <label class="form-label">Namespace</label>
+        <label class="form-label">Address prefix</label>
         <input
           class="input"
           type="text"

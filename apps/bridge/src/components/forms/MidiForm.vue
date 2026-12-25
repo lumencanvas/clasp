@@ -31,7 +31,7 @@ onMounted(async () => {
 <template>
   <div class="protocol-form">
     <div class="form-group">
-      <label class="form-label">Input Port</label>
+      <label class="form-label">Input port</label>
       <select
         class="select"
         :value="modelValue.inputPort ?? ''"
@@ -44,7 +44,7 @@ onMounted(async () => {
       </select>
     </div>
     <div class="form-group">
-      <label class="form-label">Output Port</label>
+      <label class="form-label">Output port</label>
       <select
         class="select"
         :value="modelValue.outputPort ?? ''"
@@ -57,9 +57,9 @@ onMounted(async () => {
       </select>
     </div>
 
-    <CollapsibleSection title="ADVANCED">
+    <CollapsibleSection title="More settings">
       <div class="form-group">
-        <label class="form-label">Namespace</label>
+        <label class="form-label">Address prefix</label>
         <input
           class="input"
           type="text"

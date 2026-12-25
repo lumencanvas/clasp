@@ -13,7 +13,7 @@ function update(field: string, value: any) {
 <template>
   <div class="protocol-form">
     <div class="form-group">
-      <label class="form-label">Host</label>
+      <label class="form-label">Server</label>
       <input
         class="input"
         type="text"
@@ -33,7 +33,7 @@ function update(field: string, value: any) {
       />
     </div>
     <div class="form-group">
-      <label class="form-label">Namespace</label>
+      <label class="form-label">Address prefix</label>
       <input
         class="input"
         type="text"
@@ -43,9 +43,9 @@ function update(field: string, value: any) {
       />
     </div>
 
-    <CollapsibleSection title="ADVANCED">
+    <CollapsibleSection title="More settings">
       <div class="form-group">
-        <label class="form-label">Auth Token</label>
+        <label class="form-label">Token</label>
         <input
           class="input"
           type="password"

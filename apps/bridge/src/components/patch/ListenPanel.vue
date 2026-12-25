@@ -9,6 +9,7 @@ import { readout } from '../../lib/readout'
 import { endpointOn } from '../../lib/patch-model'
 import { guessType, nativeRange, sigColor } from '../../lib/signal-types'
 import PIcon from './PIcon.vue'
+import ReachBox from './ReachBox.vue'
 
 const props = defineProps<{ device: Device }>()
 const emit = defineEmits<{ done: [] }>()
@@ -106,7 +107,10 @@ function done() {
         <button class="pb-btn small" @click="keep(h)">Keep</button>
       </li>
     </ul>
-    <p v-else class="waiting"><span class="pb-dot busy" /> Nothing yet. Check the device is set to send here.</p>
+    <template v-else>
+      <p class="waiting"><span class="pb-dot busy" /> Nothing yet.</p>
+      <ReachBox v-if="device.connection" :protocol="device.protocol" side="in" :config="device.connection" />
+    </template>
     <div v-if="mode === 'pro'" class="typed">
       <input v-model="typed" class="pb-input" placeholder="or type an address: /1/fader1" spellcheck="false" @keydown.enter="addTyped" />
       <button class="pb-btn small" :disabled="!typed.trim()" @click="addTyped">Add</button>
