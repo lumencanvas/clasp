@@ -162,7 +162,10 @@ impl ServiceAdvertiser {
             port,
             properties,
         )
-        .map_err(|e| DiscoveryError::Mdns(e.to_string()))?;
+        .map_err(|e| DiscoveryError::Mdns(e.to_string()))?
+        // With no address given, the daemon fills in this machine's own;
+        // without this it announces nothing and answers no query.
+        .enable_addr_auto();
 
         self.fullname = Some(service_info.get_fullname().to_string());
 
