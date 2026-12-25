@@ -207,6 +207,9 @@ async function startServer(config) {
   const serverType = config.type || config.protocol || 'clasp';
   const serverId = config.id || Date.now().toString();
   config.id = serverId;
+  // A router saved without a type is still one: devices look routers up by
+  // type (router-lookup.js).
+  config.type = serverType;
 
   assertProtocolBuilt(serverType, getBridgeProtocols());
 
