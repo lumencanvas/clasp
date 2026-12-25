@@ -61,7 +61,7 @@ A hit cable lands as the top of the target's range, and a release (a note off, a
 
 Click the Studio chip at the top to change it.
 
-- **Run it on this computer:** name and port. **Let other computers join** listens on every network interface; leave it off and only apps on this computer can reach it. **Ask for a code** makes every app send a code to join; the app makes a strong one, and its own devices use it.
+- **Run it on this computer:** name and port. **Let other computers join** listens on every network interface; leave it off and only apps on this computer can reach it. **Ask for a code** makes every app send a code to join; the app makes a strong one, and its own devices use it. The code stays masked on screen: **Show** and **Copy** sit next to it.
 - **Join one elsewhere:** the address of a router or relay (`ws://` or `wss://`) and its code, if it asks for one. Every device moves to it.
 
 A Studio on this computer runs on the CLASP relay the app bundles, so the sections below the code have the relay's options, each in plain words:
@@ -83,7 +83,7 @@ The folder and disk buttons open and save a **patch file**: one readable JSON fi
 
 ## Pro pages
 
-**Pro** at the top shows each address on the jacks and adds a bar of tools: **Routes** (pattern routes for what one cable cannot say, such as every address under a path), **Rules**, **Access**, **Send** (send a test signal), **Monitor** (every message in order), **Logs** and **Export** (this setup as command lines: the relay command the Studio runs and a `clasp bridge` command for each device, with codes and passwords left out).
+**Pro** at the top shows each address on the jacks and adds a bar of tools: **Routes** (pattern routes for what one cable cannot say, such as every address under a path), **Rules**, **Access**, **Send** (put a value on the Studio, or send one straight out of a device, and see how each device is doing), **Monitor** (every message in order), **Logs** and **Export** (this setup as command lines: the relay command the Studio runs and a `clasp bridge` command for each device, with codes and passwords left out).
 
 **Rules** run on the Studio with no app open: when an address changes, goes over or under a level, an event fires, or every few seconds; only if other values say so; then set a value, pass the value on (scaled, kept in a range, flipped or as one of two values), send an event or wait. Each rule reads as a sentence. The page saves and opens the relay's [rules file](../reference/rules-schema.md), so rules written here run on any relay given `--rules`, and rules written for a relay open here.
 
