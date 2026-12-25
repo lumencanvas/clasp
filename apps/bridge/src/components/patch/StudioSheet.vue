@@ -2,7 +2,7 @@
 // The Studio: run it here, or join one somewhere else. Only what the
 // bundled router supports is offered, so a save never fails on a flag.
 import { computed, onMounted, ref } from 'vue'
-import { CODE_PREFIX, asStudioCode, studioCode } from '../../lib/studio-code'
+import { CODE_PREFIX, asStudioCode, savedCode, studioCode } from '../../lib/studio-code'
 import type { Router } from '../../lib/types'
 import { useRouters } from '../../composables/useRouters'
 import { useStudio } from '../../composables/useStudio'
@@ -41,8 +41,10 @@ const name = computed({
 const port = ref(here.port)
 const open = ref(here.host === '0.0.0.0')
 const announce = ref(!!current.value?.announce)
-const useCode = ref(!!current.value?.token && !current.value?.isRemote)
-const code = ref(current.value && !current.value.isRemote ? current.value.token ?? '' : '')
+// A Studio from before 5.1 kept its code in a token file.
+const hereCode = current.value && !current.value.isRemote ? savedCode(current.value) : ''
+const useCode = ref(!!hereCode && current.value?.authEnabled !== false)
+const code = ref(hereCode)
 // Masked until asked: the code is a password, and screens get shared.
 const showCode = ref(false)
 const copied = ref(false)
@@ -156,6 +158,9 @@ async function save() {
 }
 
 async function stopOthers() {
+  // Their devices move to this Studio first, so none is left on a router
+  // that is gone.
+  if (current.value) await moveTo(current.value.id)
   for (const r of (routers.value as Router[]).filter((r) => r.id !== current.value?.id)) await remove(r.id)
 }
 

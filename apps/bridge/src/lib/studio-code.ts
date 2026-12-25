@@ -18,3 +18,17 @@ export function asStudioCode(code: string): string {
   const c = code.trim()
   return c.startsWith(CODE_PREFIX) ? c : CODE_PREFIX + c
 }
+
+/**
+ * The code a Studio asks for: its own, or, for a router saved before 5.1,
+ * the first token of the token file it kept.
+ */
+export function savedCode(r: { authEnabled?: boolean; token?: string; tokenFileContent?: string } | undefined): string {
+  if (!r || r.authEnabled === false) return r?.token ?? ''
+  if (r.token) return r.token
+  const line = String(r.tokenFileContent ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l && !l.startsWith('#'))
+  return line ? line.split(/\s+/)[0]! : ''
+}
