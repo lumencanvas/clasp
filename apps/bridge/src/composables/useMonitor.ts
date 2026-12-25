@@ -1,5 +1,5 @@
 import { ref, readonly, computed } from 'vue'
-import type { Signal, SignalHistory } from '../lib/types'
+import type { AnyProtocol, Signal, SignalHistory } from '../lib/types'
 
 const signals = ref<Signal[]>([])
 const paused = ref(false)
@@ -60,7 +60,7 @@ function addSignal(signal: Signal) {
   if (history.updateCount % 100 === 0) cleanupHistory()
 }
 
-function detectProtocol(signal: Signal): string {
+function detectProtocol(signal: Signal): AnyProtocol {
   if (signal.address?.startsWith('/mqtt/')) return 'mqtt'
   if (signal.address?.startsWith('/osc/')) return 'osc'
   if (signal.address?.startsWith('/')) return 'clasp'

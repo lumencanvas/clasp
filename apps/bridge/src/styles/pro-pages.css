@@ -45,7 +45,9 @@
 .pp-bed .signal-direction, .pp-bed .log-timestamp { color: rgba(233, 226, 211, .45); }
 .pp-bed .signal-protocol-badge { background: transparent; border: 1px solid rgba(127, 216, 201, .35); color: #7fd8c9; border-radius: 4px; }
 .pp-bed .signal-bar { background: rgba(233, 226, 211, .12); border-radius: 2px; }
-.pp-bed .signal-bar-fill { background: var(--pigment-teal); border-radius: 2px; }
+/* No transition: rows are reused as new ones arrive, so a sliding bar
+   would show the row above. */
+.pp-bed .signal-bar-fill { background: var(--pigment-teal); border-radius: 2px; transition: none; }
 .pp-bed .log-level-info { color: #7fd8c9; }
 .pp-bed .log-level-warning { color: #f2c36b; }
 .pp-bed .log-level-error { color: #ff9a7a; }

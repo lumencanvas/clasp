@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import type { Signal } from '../../lib/types'
+import { readout } from '../../lib/readout'
 
 const props = defineProps<{ signal: Signal }>()
 
-function protocolClass(protocol: string): string {
+function protocolClass(protocol?: string): string {
   return `protocol-${protocol || 'unknown'}`
 }
 
+// The patchbay's readout, so a value reads the same in both; text keeps more.
 function formatValue(val: any): string {
-  if (val === undefined || val === null) return '—'
-  if (typeof val === 'number') return val.toFixed(2)
-  if (typeof val === 'string') return val.length > 20 ? val.slice(0, 20) + '...' : val
-  return String(val)
+  if (typeof val === 'string') return val.length > 24 ? val.slice(0, 24) + '...' : val
+  return readout(val)
 }
 
 function barWidth(val: any): string {
@@ -27,7 +27,7 @@ function barWidth(val: any): string {
     <span class="signal-protocol-badge" :class="protocolClass(signal.protocol)">
       {{ (signal.protocol || '?').toUpperCase() }}
     </span>
-    <span class="signal-address">{{ signal.path || signal.address || '—' }}</span>
+    <span class="signal-address">{{ signal.address || signal.topic || '?' }}</span>
     <span class="signal-value">{{ formatValue(signal.value) }}</span>
     <div class="signal-bar">
       <div class="signal-bar-fill" :style="{ width: barWidth(signal.value) }"></div>

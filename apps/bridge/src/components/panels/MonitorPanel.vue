@@ -15,7 +15,7 @@ const filteredSignals = computed(() => {
   }
   if (filterText.value) {
     const q = filterText.value.toLowerCase()
-    list = list.filter(s => (s.path || s.address || '').toLowerCase().includes(q))
+    list = list.filter(s => (s.address || s.topic || '').toLowerCase().includes(q))
   }
   return list
 })
