@@ -2,18 +2,27 @@
 // run by the Studio when it is told to. Saved as they change.
 import { ref, watch } from 'vue'
 import {
-  emptyAccess, hasAccessRules, migrateAccess, parseAccess, toAppConfigFile, type AccessConfig,
+  accessProblems, emptyAccess, hasAccessRules, migrateAccess, parseAccess, toAppConfigFile, type AccessConfig,
 } from '../lib/access-config'
 import { loadFromStorage, saveToStorage } from './useStorage'
 import { useElectron } from './useElectron'
 import { useNotifications } from './useNotifications'
+
+/** Checks from a Bridge before 5.1 that the relay has no match for, until seen. */
+const leftOut = ref(loadFromStorage<number>('accessLeftOut', 0))
+watch(leftOut, (n) => saveToStorage('accessLeftOut', n))
 
 function load(): AccessConfig {
   const saved = loadFromStorage<AccessConfig | null>('access', null)
   if (saved) return parseAccess(saved).access
   // Before 5.1 the Access page kept a shape of its own under `appConfig`.
   const old = loadFromStorage<unknown>('appConfig', null)
-  return old ? migrateAccess(old).access : emptyAccess()
+  if (!old) return emptyAccess()
+  const { access: moved, dropped } = migrateAccess(old)
+  // Saved now, so the move happens once and the note stays until seen.
+  saveToStorage('access', moved)
+  leftOut.value = dropped
+  return moved
 }
 
 const access = ref<AccessConfig>(load())
@@ -35,7 +44,9 @@ async function saveFile(): Promise<void> {
   if (result?.canceled || !result?.filePath) return
   try {
     await invoke('writeFile', result.filePath, fileContent())
-    notify(`Saved ${result.filePath}: give it to a relay with --app-config`, 'success')
+    const problems = accessProblems(access.value)
+    if (problems.length) notify(`Saved ${result.filePath}, but a relay would refuse it: ${problems[0]}`, 'warning')
+    else notify(`Saved ${result.filePath}: give it to a relay with --app-config`, 'success')
   } catch (e: any) {
     notify(`Could not save: ${e.message}`, 'error')
   }
@@ -70,5 +81,5 @@ function clear() {
 }
 
 export function useAppConfig() {
-  return { access, fileContent, saveFile, openFile, clear, hasRules: () => hasAccessRules(access.value) }
+  return { access, leftOut, fileContent, saveFile, openFile, clear, hasRules: () => hasAccessRules(access.value) }
 }

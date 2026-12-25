@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { emptyAccess, hasAccessRules, migrateAccess, parseAccess, toAppConfigFile } from '../../src/lib/access-config'
+import { accessProblems, emptyAccess, hasAccessRules, migrateAccess, parseAccess, toAppConfigFile } from '../../src/lib/access-config'
 
 const strip = (x: any): any => JSON.parse(JSON.stringify(x, (k, v) => (k === 'id' ? undefined : v)))
 
@@ -22,7 +22,7 @@ describe('access config', () => {
 
   it('moves settings saved by older Bridges into the relay shape', () => {
     const { access, dropped } = migrateAccess({
-      scopes: [{ id: '1', name: 'Own', action: 'write', pattern: '/users/{userId}/**' }],
+      scopes: [{ id: '1', name: 'Own', action: 'write', pattern: '/users/{user_id}/**' }],
       writeRules: [{ id: '2', path: '/rooms/{room}', preChecks: [{ type: 'require_auth' }], checks: [{ type: 'require_state_not_null', scope: '/rooms/{room}/meta' }] }],
       visibility: [{ id: '3', type: 'contains', pattern: '/private', visible: false }],
       snapshotTransforms: [{ id: '4', path: '/users/**', redactFields: ['email'] }],
@@ -36,6 +36,22 @@ describe('access config', () => {
       snapshot_visibility: [{ path_contains: '/private', visible: false }],
       rate_limits: { login_max_attempts: 3, login_window_secs: 120, register_max_attempts: 2, register_window_secs: 600 },
     })
+  })
+
+  it('names what the relay would refuse', () => {
+    const a = emptyAccess()
+    expect(accessProblems(a)).toEqual([])
+    a.write_rules.push({ id: 'w', path: '/room/{id}', mode: 'all', allow_null_write: false, pre_checks: [], checks: [{ type: 'state_field_equals_session', field: 'owner' }] })
+    a.snapshot_visibility.push({ id: 'v', path: '', visible: true }, { id: 'o', path_contains: '/x', visible: 'owner', owner_segment: 'userId' })
+    a.rate_limits.login_max_attempts = 2.5
+    ;(a.rate_limits as any).login_window_secs = ''
+    const problems = accessProblems(a)
+    expect(problems).toHaveLength(5)
+    expect(problems[0]).toContain('address to look at')
+    expect(problems[1]).toContain('Visibility rule 1')
+    expect(problems[2]).toContain('owner')
+    expect(problems[3]).toContain('Sign-in tries')
+    expect(problems[4]).toContain('Sign-in seconds')
   })
 
   it('knows when there is nothing to enforce', () => {

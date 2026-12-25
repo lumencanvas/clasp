@@ -34,7 +34,7 @@ function drop(list: 'checks' | 'pre_checks', i: number) {
 
     <h3>Checks</h3>
     <CheckRow v-for="(c, i) in rule.checks" :key="i" v-model="rule.checks[i]" @remove="drop('checks', i)" />
-    <p v-if="!rule.checks.length" class="pp-empty">No checks: every write here is refused. Add one.</p>
+    <p v-if="!rule.checks.length" class="pp-empty">No checks: anyone whose scopes allow it may write here (a sign-in that names no user is refused). Add one to hold writes.</p>
     <button type="button" class="pb-btn small" @click="add('checks')">Add a check</button>
 
     <template v-if="rule.allow_null_write || rule.pre_checks.length">

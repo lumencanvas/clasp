@@ -4,7 +4,10 @@
 
 import { computed, ref } from 'vue'
 import type { Connection, Router } from '../lib/types'
+import { accessProblems } from '../lib/access-config'
 import { useRouters } from './useRouters'
+import { useAppConfig } from './useAppConfig'
+import { useNotifications } from './useNotifications'
 import { useConnections } from './useConnections'
 import { loadFromStorage, saveToStorage } from './useStorage'
 
@@ -66,6 +69,15 @@ async function ensureStudio(): Promise<boolean> {
 async function reconfigure(patch: Partial<Router>): Promise<boolean> {
   const r = studio.value
   if (!r || r.isRemote) return false
+  // The relay refuses to start on access settings it cannot read: say what
+  // to fix here instead of stopping the Studio.
+  if (patch.useAppConfig ?? r.useAppConfig) {
+    const problems = accessProblems(useAppConfig().access.value)
+    if (problems.length) {
+      useNotifications().notify(`Fix the Access page first: ${problems[0]}`, 'error')
+      return false
+    }
+  }
   const { edit, add } = useRouters()
   edit(r.id)
   return add({ ...JSON.parse(JSON.stringify(r)), ...patch, id: r.id, error: undefined })

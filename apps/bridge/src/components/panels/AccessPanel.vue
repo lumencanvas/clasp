@@ -2,7 +2,7 @@
 // Access: who may read and write what, as the relay's app config. The
 // Studio runs it when told to; it also saves as a file for any relay.
 import { computed, ref } from 'vue'
-import { newId } from '../../lib/access-config'
+import { accessProblems, newId } from '../../lib/access-config'
 import { studioCode } from '../../lib/studio-code'
 import { useAppConfig } from '../../composables/useAppConfig'
 import { useStudio } from '../../composables/useStudio'
@@ -10,11 +10,13 @@ import { useNotifications } from '../../composables/useNotifications'
 import WriteRuleCard from '../access/WriteRuleCard.vue'
 import VisibilityRow from '../access/VisibilityRow.vue'
 
-const { access, saveFile, openFile, hasRules } = useAppConfig()
+const { access, leftOut, saveFile, openFile, hasRules } = useAppConfig()
 const { studio, reconfigure } = useStudio()
 const { notify } = useNotifications()
 
 const running = computed(() => !!studio.value?.useAppConfig && !studio.value?.isRemote)
+// What the relay would refuse: the Studio is not restarted on these.
+const problems = computed(() => accessProblems(access.value))
 const busy = ref(false)
 
 async function run(on: boolean) {
@@ -74,17 +76,28 @@ function addRedaction() {
       </div>
     </header>
 
+    <div v-if="leftOut" class="pp-note warn">
+      <span>
+        {{ leftOut }} check{{ leftOut === 1 ? '' : 's' }} from this Bridge before 5.1 had no match in the relay and
+        {{ leftOut === 1 ? 'was' : 'were' }} left out. Look over the write rules below.
+      </span>
+      <button class="pb-btn small quiet" @click="leftOut = 0">Done</button>
+    </div>
+    <div v-if="problems.length" class="pp-note warn problems">
+      <span>The relay would refuse these settings. Fix them before the Studio runs them:</span>
+      <ul><li v-for="p in problems" :key="p">{{ p }}</li></ul>
+    </div>
     <div v-if="studio?.isRemote" class="pp-note">
       <span>The Studio is a joined one: its access settings are set where it runs. Save these as a file for it.</span>
     </div>
     <div v-else-if="running" class="pp-note">
       <span>The Studio runs these. Changes take effect when it restarts.</span>
-      <button class="pb-btn small" :disabled="busy" @click="apply">Restart it with them</button>
+      <button class="pb-btn small" :disabled="busy || problems.length > 0" @click="apply">Restart it with them</button>
       <button class="pb-btn small quiet" :disabled="busy" @click="run(false)">Stop using them</button>
     </div>
     <div v-else class="pp-note warn">
       <span>The Studio does not run these. {{ hasRules() ? '' : 'Add some first.' }}</span>
-      <button class="pb-btn small primary" :disabled="busy || !hasRules()" @click="run(true)">Run them on the Studio</button>
+      <button class="pb-btn small primary" :disabled="busy || !hasRules() || problems.length > 0" @click="run(true)">Run them on the Studio</button>
     </div>
 
     <section class="pp-panel">
@@ -175,6 +188,8 @@ code { font: 500 12px/1 var(--font-code); background: var(--paper); padding: 2px
 .x:hover { background: var(--ember-wash); color: var(--ember); }
 .x:focus-visible { outline: 2px solid var(--verdigris); }
 .add { display: flex; gap: var(--sp2); }
+.problems { flex-direction: column; align-items: flex-start; }
+.problems ul { margin: var(--sp1) 0 0; padding-left: var(--sp5); font: 500 13px/1.5 var(--font-body); }
 .examples { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp1); margin-top: var(--sp2); font: 600 12px/1 var(--font-body); color: var(--pencil); }
 .examples .pb-btn { font-family: var(--font-code); }
 .add-btn { margin-top: var(--sp3); }

@@ -165,7 +165,10 @@ export function parseAccess(data: any): { access: AccessConfig; dropped: number 
       })),
     snapshot_visibility: list(data?.snapshot_visibility).map((v) => {
       const out: VisibilityRule = { id: newId(), visible: visible(v?.visible) }
-      for (const k of ['path', 'path_contains', 'owner_segment', 'lookup', 'public_sub', 'unless_set'] as const) {
+      // An empty pattern stays one, to be filled in: dropped, the rule
+      // would cover everything.
+      for (const k of ['path', 'path_contains'] as const) if (typeof v?.[k] === 'string') out[k] = v[k]
+      for (const k of ['owner_segment', 'lookup', 'public_sub', 'unless_set'] as const) {
         if (str(v?.[k])) out[k] = v[k]
       }
       return out
@@ -197,7 +200,10 @@ export function migrateAccess(old: any): { access: AccessConfig; dropped: number
   const relayCheck = (c: any) => (OLD_CHECKS[c?.type] ? { type: OLD_CHECKS[c.type], lookup: c.scope ?? c.lookup } : c)
   const rl = old.rateLimits ?? {}
   return parseAccess({
-    scopes: list(old.scopes).map((s) => (s?.action && s?.pattern ? `${s.action}:${s.pattern}` : s)),
+    // 4.5's templates named the user {user_id}; the relay fills in {userId}.
+    scopes: list(old.scopes)
+      .map((s) => (s?.action && s?.pattern ? `${s.action}:${s.pattern}` : s))
+      .map((s) => (typeof s === 'string' ? s.replace(/\{user_id\}/g, '{userId}') : s)),
     write_rules: list(old.writeRules).map((r) => ({
       path: r?.path,
       pre_checks: list(r?.preChecks).map(relayCheck),
@@ -239,4 +245,51 @@ export function toAppConfigFile(a: AccessConfig): Record<string, unknown> {
 /** Whether there is anything for the Studio to enforce. */
 export function hasAccessRules(a: AccessConfig): boolean {
   return a.scopes.length + a.write_rules.length + a.snapshot_visibility.length + a.snapshot_transforms.length > 0
+}
+
+const FLAG_FIELDS: (keyof Check)[] = ['allow_if_missing', 'allow_null']
+
+/**
+ * What in `a` the relay would refuse at start, or read otherwise than the
+ * page shows it, in words. Empty when the Studio can run it.
+ */
+export function accessProblems(a: AccessConfig): string[] {
+  const out: string[] = []
+  const blank = (v: unknown) => typeof v !== 'string' || v.trim() === ''
+  a.write_rules.forEach((r, i) => {
+    const rule = `Write rule ${i + 1}${blank(r.path) ? '' : ` (${r.path})`}`
+    if (blank(r.path)) out.push(`${rule} needs the addresses it covers.`)
+    for (const c of [...r.pre_checks, ...r.checks]) {
+      const kind = CHECKS.find((k) => k.type === c.type)
+      const missing = (kind?.fields ?? []).filter((f) => !FLAG_FIELDS.includes(f) && blank(c[f]))
+      if (missing.length) {
+        out.push(`${rule}: "${kind?.say ?? c.type}" needs ${missing.map((f) => FIELD_LABELS[f]?.split(',')[0]?.toLowerCase() ?? f).join(' and ')}.`)
+      }
+    }
+  })
+  a.snapshot_visibility.forEach((v, i) => {
+    const rule = `Visibility rule ${i + 1}`
+    if ((v.path !== undefined && blank(v.path)) || (v.path_contains !== undefined && blank(v.path_contains))) {
+      out.push(`${rule} needs its addresses, or choose "everything".`)
+    }
+    if (v.unless_set && blank(v.path)) out.push(`${rule}: "unless set" needs addresses like a pattern to take its names from.`)
+    if (v.visible === 'owner' && (blank(v.path) || blank(v.owner_segment))) {
+      out.push(`${rule}: shown to its owner needs addresses like a pattern and the part of it that names the owner.`)
+    }
+    if (v.visible === 'require_state_not_null' && blank(v.lookup)) out.push(`${rule} needs the address to look at.`)
+  })
+  a.snapshot_transforms.forEach((t, i) => {
+    if (blank(t.path)) out.push(`Hidden fields ${i + 1} needs the addresses it covers.`)
+  })
+  const limits: [keyof SignInLimits, string][] = [
+    ['login_max_attempts', 'Sign-in tries'],
+    ['login_window_secs', 'Sign-in seconds'],
+    ['register_max_attempts', 'Sign-ups'],
+    ['register_window_secs', 'Sign-up seconds'],
+  ]
+  for (const [k, say] of limits) {
+    const n = a.rate_limits[k] as unknown
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) out.push(`${say} must be a whole number of at least 1.`)
+  }
+  return out
 }
