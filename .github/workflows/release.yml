@@ -119,6 +119,7 @@ jobs:
         run: |
           cargo build --locked --release -p clasp-service
           cargo build --locked --release -p clasp-router-server
+          cargo build --locked --release --manifest-path deploy/relay/Cargo.toml --no-default-features --features "websocket,console,quic,mqtt-server,osc-server,journal,rules,caps,defra,metrics,federation,announce"
 
       # Both macOS apps (arm64 and x64) bundle target/release/*, so the
       # binaries there are universal: built for both and merged with lipo.
@@ -129,14 +130,19 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo build --locked --release --target "$target" -p clasp-service -p clasp-router-server
+            cargo build --locked --release --target "$target" --manifest-path deploy/relay/Cargo.toml --no-default-features --features "websocket,console,quic,mqtt-server,osc-server,journal,rules,caps,defra,metrics,federation,announce"
           done
-          mkdir -p target/release
+          mkdir -p target/release deploy/relay/target/release
           for bin in clasp-service clasp-router; do
             lipo -create -output "target/release/$bin" \
               "target/aarch64-apple-darwin/release/$bin" \
               "target/x86_64-apple-darwin/release/$bin"
             lipo -info "target/release/$bin"
           done
+          lipo -create -output deploy/relay/target/release/clasp-relay \
+            deploy/relay/target/aarch64-apple-darwin/release/clasp-relay \
+            deploy/relay/target/x86_64-apple-darwin/release/clasp-relay
+          lipo -info deploy/relay/target/release/clasp-relay
 
       - name: Install dependencies
         working-directory: apps/bridge

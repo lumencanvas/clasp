@@ -3,6 +3,7 @@
 // show, so there is no falling back.
 
 const { runningServers } = require('./state');
+const { codeOf } = require('./relay-args');
 
 /** The WebSocket URL of a router. 0.0.0.0 is not an address to dial. */
 function routerUrl(address) {
@@ -13,11 +14,10 @@ function routerUrl(address) {
 
 /** The token to connect with: the router's own, or the first it accepts. */
 function routerToken(config) {
-  if (config.token) return config.token;
-  if (config.isRemote || !config.authEnabled) return undefined;
-  const line = String(config.tokenFileContent || '').split('\n')
-    .map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
-  return line ? line.split(/\s+/)[0] : undefined;
+  // A Studio elsewhere takes its code as given; one run here, as a CPSK
+  // token (see relay-args.js).
+  if (config.isRemote) return config.token || undefined;
+  return codeOf(config);
 }
 
 /** `{ router: { id, url, token } }`, or `{ error }` saying why there is none. */

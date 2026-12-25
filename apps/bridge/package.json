@@ -95,6 +95,10 @@
         {
           "from": "../../target/release/clasp-router",
           "to": "bin/clasp-router"
+        },
+        {
+          "from": "../../deploy/relay/target/release/clasp-relay",
+          "to": "bin/clasp-relay"
         }
       ]
     },
@@ -112,6 +116,10 @@
         {
           "from": "../../target/release/clasp-router.exe",
           "to": "bin/clasp-router.exe"
+        },
+        {
+          "from": "../../deploy/relay/target/release/clasp-relay.exe",
+          "to": "bin/clasp-relay.exe"
         }
       ]
     },
@@ -135,6 +143,10 @@
         {
           "from": "../../target/release/clasp-router",
           "to": "bin/clasp-router"
+        },
+        {
+          "from": "../../deploy/relay/target/release/clasp-relay",
+          "to": "bin/clasp-relay"
         }
       ]
     },

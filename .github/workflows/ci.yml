@@ -489,12 +489,17 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
+            deploy/relay/target/
           key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-release-
 
       - name: Build Rust binaries
         run: cargo build --locked --release -p clasp-service -p clasp-router-server
+
+      # The Studio engine: the relay, with what a desktop Studio offers.
+      - name: Build the relay for the Bridge
+        run: cargo build --locked --release --manifest-path deploy/relay/Cargo.toml --no-default-features --features "websocket,console,quic,mqtt-server,osc-server,journal,rules,caps,defra,metrics,federation,announce"
 
       - name: Install dependencies
         working-directory: apps/bridge

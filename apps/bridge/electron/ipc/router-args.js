@@ -33,6 +33,13 @@ const UNSUPPORTED = [
   ['rulesPath', 'rules'],
 ];
 
+/** A Studio code as CPSK tokens are written; undefined for none. */
+function studioToken(token) {
+  const t = String(token || '').trim();
+  if (!t) return undefined;
+  return t.startsWith('cpsk_') ? t : `cpsk_${t}`;
+}
+
 function isSet(v) {
   return v !== undefined && v !== null && v !== false && v !== '';
 }
@@ -66,9 +73,10 @@ function routerArgs(config, tokenFilePath) {
   if (config.authEnabled && config.tokenFileContent && tokenFilePath) {
     args.push('--auth-mode', 'authenticated', '--token-file', tokenFilePath);
   } else if (config.token) {
-    args.push('--auth-mode', 'authenticated', '--token', config.token);
+    // The router takes only CPSK tokens; the app's devices send the same.
+    args.push('--auth-mode', 'authenticated', '--token', studioToken(config.token));
   }
   return args;
 }
 
-module.exports = { routerArgs, listenAddress, UNSUPPORTED };
+module.exports = { routerArgs, listenAddress, studioToken, UNSUPPORTED };

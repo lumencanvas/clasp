@@ -69,6 +69,18 @@ function registerFileHandlers() {
     }
   });
 
+  // What a Studio runs on, and its auth port when it asks for a code.
+  ipcMain.handle('studio-engine', (event, id) => {
+    const { runningServers } = require('./state');
+    const { studioEngine } = require('./studio-engine');
+    const server = id ? runningServers.get(id) : null;
+    return {
+      engine: server?.engine ?? studioEngine(),
+      authPort: server?.authPort ?? null,
+      consoleSetup: server?.consoleSetup ?? null,
+    };
+  });
+
   ipcMain.handle('get-server-logs', async (event, id) => {
     const { runningServers } = require('./state');
     const server = runningServers.get(id);

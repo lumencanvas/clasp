@@ -1,6 +1,4 @@
 const { spawn } = require('child_process');
-const { app } = require('electron');
-const path = require('path');
 const fs = require('fs');
 const {
   runningServers, claspMonitors, bridgeRouterConnections,
@@ -12,9 +10,9 @@ const {
 } = require('./router-connection');
 const { startRemoteRouter, stopRemoteRouter } = require('./remote-router');
 const { routerToken } = require('./router-lookup');
-const { getBinaryPath } = require('./paths');
 const { waitForPort } = require('./wait-for-port');
-const { routerArgs, listenAddress } = require('./router-args');
+const { listenAddress } = require('./router-args');
+const { studioCommand } = require('./studio-engine');
 const { assertProtocolBuilt } = require('./protocols');
 const { bridgeSpec } = require('./bridge-spec');
 
@@ -38,31 +36,25 @@ async function startClaspServer(config) {
     return existing.status === 'running';
   }
 
-  const routerPath = getBinaryPath('clasp-router');
   const { host, port } = listenAddress(config.address);
   // Where this app reaches it: 0.0.0.0 is not an address to dial.
   const dialHost = host === '0.0.0.0' ? '127.0.0.1' : host;
 
-  // Auth: the token file is written only when the options are all supported.
-  let tokenFilePath = null;
-  if (config.authEnabled && config.tokenFileContent) {
-    tokenFilePath = path.join(app.getPath('userData'), 'tokens', `tokens-${config.id}.txt`);
-  }
-  const args = routerArgs(config, tokenFilePath);
-  if (tokenFilePath) {
-    fs.mkdirSync(path.dirname(tokenFilePath), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(tokenFilePath, config.tokenFileContent, { encoding: 'utf8', mode: 0o600 });
-  }
+  // The relay, or the router when the relay is not there (studio-engine.js).
+  const { engine, command, args, authPort, cwd, tokenFilePath } = studioCommand(config);
 
   return new Promise((resolve, reject) => {
     try {
-      const proc = spawn(routerPath, args, {
+      const proc = spawn(command, args, {
         stdio: ['pipe', 'pipe', 'pipe'],
+        ...(cwd ? { cwd } : {}),
       });
 
       const serverState = {
         process: proc,
         config,
+        engine,
+        authPort,
         status: 'starting',
         logs: [],
         port: parseInt(port),
@@ -73,6 +65,9 @@ async function startClaspServer(config) {
       const mainWindow = getMainWindow();
 
       const addLog = (message, type = 'info') => {
+        // The console prints a one-time link to make its first admin.
+        const setup = /https?:\/\/\S+\/setup#\S+/.exec(message);
+        if (setup) serverState.consoleSetup = setup[0].replace(/\x1b\[[0-9;]*m/g, '');
         serverState.logs.push({ timestamp: Date.now(), message, type });
         if (serverState.logs.length > MAX_LOG_LINES) {
           serverState.logs.shift();

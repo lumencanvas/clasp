@@ -75,6 +75,29 @@ export interface Router {
 
   // Rules
   rulesPath?: string
+  /** Run the rules written on the Rules page; rulesContent is filled at start. */
+  useRules?: boolean
+  rulesContent?: string
+
+  // Access (the relay's app config), from the Access page
+  useAppConfig?: boolean
+  appConfigContent?: string
+  allowSignups?: boolean
+  allowGuests?: boolean
+
+  // Limits: operations a second per client, 0 for none
+  rateLimit?: number
+
+  // Memory
+  journalBackend?: 'sqlite' | 'defra'
+  defraUrl?: string
+
+  // Doors
+  mqttAnonymous?: boolean
+
+  // The CLASP Console, on 127.0.0.1
+  consoleEnabled?: boolean
+  consolePort?: number
 }
 
 /** Settings of the app itself, kept by the main process. */
@@ -435,6 +458,7 @@ export interface ClaspAPI {
   listMidiPorts: () => Promise<{ inputs: Array<{ id: string; name: string }>; outputs: Array<{ id: string; name: string }> }>
   listNetworkInterfaces: () => Promise<Array<{ address: string; label: string }>>
   getAppSettings: () => Promise<AppSettings>
+  getStudioEngine: (id?: string) => Promise<{ engine: 'relay' | 'router'; authPort: number | null; consoleSetup: string | null }>
   setAppSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>
   testSerialPort: (portPath: string) => Promise<{ success: boolean; error?: string }>
   testPortAvailable: (host: string, port: number) => Promise<{ success: boolean; error?: string }>
