@@ -58,12 +58,11 @@ function shape(t: RuleShape): Record<string, unknown> {
       if (t.max !== undefined) out.max = num(t.max, 1)
       return out
     }
-    case 'threshold': {
-      const out: Record<string, unknown> = { type: 'threshold', value: num(t.value) }
-      if (t.above !== undefined && t.above !== '') out.above = typedValue(t.above)
-      if (t.below !== undefined && t.below !== '') out.below = typedValue(t.below)
-      return out
-    }
+    // The relay's threshold gives true over the value and false under it,
+    // and refuses a file that asks for anything else; older rules that
+    // chose their own outputs are written with these.
+    case 'threshold':
+      return { type: 'threshold', value: num(t.value) }
   }
 }
 

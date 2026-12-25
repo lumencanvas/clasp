@@ -67,6 +67,7 @@ describe('fromRulesFile', () => {
     const t = (shape: any) => (toRulesFile([{ ...base, id: 'r', trigger: { type: 'on_change', address: '/a' }, actions: [{ type: 'set_from_trigger', address: '/b', shape }] }] as any).rules[0].actions as any)[0].transform
     expect(t({ type: 'clamp', min: 0.1, max: 0.9 })).toEqual({ type: 'clamp', min: 0.1, max: 0.9 })
     expect(t({ type: 'invert' })).toEqual({ type: 'invert' })
-    expect(t({ type: 'threshold', value: 0.5, above: 'on', below: '0' })).toEqual({ type: 'threshold', value: 0.5, above: 'on', below: 0 })
+    // The relay gives true over and false under, and refuses other outputs.
+    expect(t({ type: 'threshold', value: 0.5, above: 'on', below: '0' })).toEqual({ type: 'threshold', value: 0.5 })
   })
 })

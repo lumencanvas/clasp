@@ -162,8 +162,7 @@ function save() {
           </template>
           <template v-if="a.shape?.type === 'threshold'">
             <label>at <input v-model.number="a.shape.value" class="pb-input" type="number" step="any" placeholder="0.5" /></label>
-            <label>over it <input v-model="a.shape.above" class="pb-input" placeholder="1" /></label>
-            <label>under it <input v-model="a.shape.below" class="pb-input" placeholder="0" /></label>
+            <span class="gives">true over it, false under it</span>
           </template>
         </div>
       </div>
@@ -193,6 +192,7 @@ h3 small { font: 500 12px/1 var(--font-body); color: var(--pencil); margin-left:
 .line > .pb-select { flex: 0 0 auto; width: auto; min-width: 170px; }
 .act { display: flex; flex-direction: column; gap: var(--sp2); }
 .shape { margin-left: var(--sp5); font: 600 13px/1 var(--font-body); color: var(--graphite); }
+.shape .gives { font: 500 13px/1 var(--font-body); color: var(--pencil); }
 .shape label, .ms { display: inline-flex; align-items: center; gap: var(--sp2); font: 600 13px/1 var(--font-body); color: var(--graphite); }
 .shape .pb-input, .ms .pb-input { flex: 0 0 96px; width: 96px; }
 .pb-btn.small { align-self: flex-start; }
