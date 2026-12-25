@@ -110,7 +110,7 @@ onMounted(() => {
 
     <section class="pp-panel" :class="{ dim: state !== 'ok' || studio?.isRemote }">
       <header><h2>The Studio's journal</h2><small>every change, kept in the node</small></header>
-      <p>The journal lets apps catch up on what they missed, and keeps a record of the show.</p>
+      <p>The journal lets apps catch up on what they missed, and keeps a record of the show. Every value change is written to the node: with fast streams, such as a lighting desk, it falls behind and the Studio skips entries rather than slow down.</p>
       <div class="row">
         <span class="now">{{ journalHere ? 'Kept in this node.' : studio?.journalEnabled ? 'Kept elsewhere.' : 'Off.' }}</span>
         <button v-if="!journalHere" class="pb-btn small" :disabled="busy || state !== 'ok' || studio?.isRemote" @click="journal(true)">Keep it here</button>

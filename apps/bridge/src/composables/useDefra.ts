@@ -91,9 +91,13 @@ async function open(patchId: string, take: { rules: boolean; access: boolean }) 
     notify(file.error, 'error')
     return
   }
+  // Both are read before either is taken, so a snapshot whose access
+  // settings cannot be read does not leave its rules half applied.
   try {
-    if (take.rules) useRules().replaceAll(JSON.parse(r.patch.rules || '[]') as Rule[])
-    if (take.access) useAppConfig().access.value = parseAccess(JSON.parse(r.patch.access || '{}')).access
+    const rules = take.rules ? (JSON.parse(r.patch.rules || '[]') as Rule[]) : null
+    const access = take.access ? parseAccess(JSON.parse(r.patch.access || '{}')).access : null
+    if (rules) useRules().replaceAll(rules)
+    if (access) useAppConfig().access.value = access
   } catch {
     notify('Its rules or access settings could not be read; the patch opens without them.', 'warning')
   }
