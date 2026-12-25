@@ -29,6 +29,7 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 - Bridge app: a Studio whose port another program holds says the port is taken, rather than showing as running. In a narrow window, cables to rows scrolled out of view stay inside the rails and the bars keep to one line.
 - Bridge app: a lighting desk sending whole universes no longer freezes the window (it fell to 11 frames a second and stayed busy after the desk stopped): signals reach the window in batches, with every event and every on or off kept. A router saved without a type takes its devices again. The MIDI sheet no longer offers a System Default port the bridge could not open.
 - Bridge app: the Studio's MQTT and OSC doors say what to set on a board or tablet, and that only this computer can reach them until other computers may join. A device on both rails says so.
+- Bridge app: a Studio left running by a crash or a force quit is stopped at the next launch (it held the port, and the new Studio could not start); a kill or Ctrl+C quits the way the menu does. Joining a Studio elsewhere says when it asks for a code, did not take it, or does not answer, and a failed join leaves no extra router behind. The PLC card says what works today: a gateway that speaks plain MQTT.
 - Release workflow: the macOS ZIPs of the Bridge app are attached to releases. 5.0.0 shipped without them; its DMGs are complete.
 
 ## [5.0.0] - 2026-12-24
