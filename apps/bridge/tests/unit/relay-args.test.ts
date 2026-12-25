@@ -75,6 +75,13 @@ describe('relayArgs', () => {
     expect(() => relayArgs({ federationEnabled: true }, DIR)).toThrow(/hub/)
   })
 
+  it('starts a 4.5 Studio that ran a rendezvous server, and says it does not', () => {
+    const { args, notes } = relayArgs({ rendezvousPort: 7340 }, DIR)
+    expect(args).not.toContain('--rendezvous-port')
+    expect(notes[0]).toMatch(/rendezvous/)
+    expect(relayArgs({}, DIR).notes).toEqual([])
+  })
+
   it('serves the console on this computer only', () => {
     const { args } = relayArgs({ consoleEnabled: true }, DIR)
     expect(flag(args, '--console-bind')).toBe('127.0.0.1:7380')

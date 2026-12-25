@@ -35,7 +35,7 @@ function studioCommand(config) {
   const relay = relayPath();
   if (relay) {
     const dir = path.join(app.getPath('userData'), 'studio', String(config.id).replace(/[^A-Za-z0-9_-]/g, '_'));
-    const { args, files, authPort } = relayArgs(config, dir);
+    const { args, files, authPort, notes } = relayArgs(config, dir);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     // A code, rules or access file from an earlier start that this one does
     // not use goes: an old code has no business staying on disk.
@@ -46,7 +46,7 @@ function studioCommand(config) {
     for (const f of files) fs.writeFileSync(f.path, f.content, { encoding: 'utf8', mode: f.mode });
     // Run in the Studio's folder: the relay still picks up a
     // ./config/chat.json in its working folder, as 4.5 did.
-    return { engine: 'relay', command: relay, args, authPort, cwd: dir, tokenFilePath: null };
+    return { engine: 'relay', command: relay, args, authPort, cwd: dir, tokenFilePath: null, notes };
   }
   let tokenFilePath = null;
   if (config.authEnabled && config.tokenFileContent) {

@@ -148,11 +148,14 @@ function relayArgs(config, dir) {
   if (config.healthEnabled) args.push('--health-port', String(num(config.healthPort) ?? 8080));
   if (config.metricsEnabled) args.push('--metrics-port', String(num(config.metricsPort) ?? 9090));
   if (isSet(config.drainTimeout)) args.push('--drain-timeout', String(config.drainTimeout));
+  // A 4.5 router could run a rendezvous server; this Studio has none. It
+  // starts without it rather than not at all.
+  const notes = [];
   if (isSet(config.rendezvousPort)) {
-    throw new Error('This Studio has no rendezvous server; run a relay for one.');
+    notes.push('This Studio has no rendezvous server; the rendezvous port saved before 5.1 is not used. Run clasp-relay with --rendezvous-port for one.');
   }
 
-  return { args, files, authPort };
+  return { args, files, authPort, notes };
 }
 
 module.exports = { relayArgs, studioToken, codeOf };

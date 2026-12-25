@@ -53,7 +53,7 @@ async function startClaspServer(config) {
   }
 
   // The relay, or the router when the relay is not there (studio-engine.js).
-  const { engine, command, args, authPort, cwd, tokenFilePath } = studioCommand(config);
+  const { engine, command, args, authPort, cwd, tokenFilePath, notes = [] } = studioCommand(config);
 
   return new Promise((resolve, reject) => {
     try {
@@ -92,6 +92,8 @@ async function startClaspServer(config) {
         }
         getMainWindow()?.webContents.send('server-log', { serverId: config.id, log });
       };
+      // In the tracing form, so it shows as a warning without a prefix.
+      for (const note of notes) addLog(`${new Date().toISOString()} WARN ${note}`, 'stderr');
 
       proc.stdout.on('data', (data) => {
         const lines = data.toString().trim().split('\n');
