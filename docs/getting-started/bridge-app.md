@@ -29,6 +29,8 @@ Press **Add input** or **Add output** and pick what it is: an instrument or cont
 
 Each device gets its own namespace, such as `/osc/phone-touchosc`, so a cable reaches that device and no other of the same kind.
 
+PLCs and other industrial gear (Modbus, OPC UA) are not in the list yet. Until they are, a gateway that publishes plain MQTT values, such as Node-RED, Kepware or Ignition, comes in as a sensor, and one that takes MQTT values can be written to as a smart device.
+
 ## Jacks
 
 A jack is one control or one target: a fader, a pad, a DMX channel, a MIDI CC, a topic.
@@ -62,7 +64,7 @@ A hit cable lands as the top of the target's range, and a release (a note off, a
 Click the Studio chip at the top to change it.
 
 - **Run it on this computer:** name and port. **Let other computers join** listens on every network interface; leave it off and only apps on this computer can reach it. **Ask for a code** makes every app send a code to join; the app makes a strong one, and its own devices use it. The code stays masked on screen: **Show** and **Copy** sit next to it.
-- **Join one elsewhere:** the address of a router or relay (`ws://` or `wss://`) and its code, if it asks for one. Every device moves to it.
+- **Join one elsewhere:** the address of a router or relay (`ws://` or `wss://`) and its code, if it asks for one. Every device moves to it. If the join fails, the sheet says whether it wants a code, did not take the one given, or does not answer, and the Studio stays where it was.
 
 A Studio on this computer runs on the CLASP relay the app bundles, so the sections below the code have the relay's options, each in plain words:
 
