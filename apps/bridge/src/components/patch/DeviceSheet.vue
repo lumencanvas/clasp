@@ -4,7 +4,7 @@ import { computed, markRaw, ref, type Component } from 'vue'
 import type { Connection, Protocol } from '../../lib/types'
 import type { Category } from '../../lib/catalog'
 import { categoryOf } from '../../lib/catalog'
-import { KIND_NAMES, namespaceFor, type Side } from '../../lib/patch-model'
+import { KIND_NAMES, namespaceFor, receives, sends, type Side } from '../../lib/patch-model'
 import { namespaceOf } from '../../lib/signal-address'
 import { useConnections } from '../../composables/useConnections'
 import { usePatch } from '../../composables/usePatch'
@@ -39,7 +39,7 @@ const props = defineProps<{ side: Side; category?: Category; connection?: Connec
 const emit = defineEmits<{ done: [id: string | null]; close: [] }>()
 
 const { connections, add, edit, remove, restart } = useConnections()
-const { forgetDevice, cables } = usePatch()
+const { forgetDevice, cables, placeNew, placeOn, isOn } = usePatch()
 const { studio } = useStudio()
 const { notify } = useNotifications()
 const { mode } = useUi()
@@ -54,6 +54,14 @@ const name = ref(props.connection?.name ?? '')
 const config = ref<Record<string, any>>(props.connection ? { ...props.connection } : { ...(props.category?.preset ?? {}) })
 const busy = ref(false)
 const confirmRemove = ref(false)
+
+// A device that also works the other way can show on that rail too.
+const other = computed<Side>(() => (props.side === 'in' ? 'out' : 'in'))
+const canOther = computed(() => {
+  const c = { ...config.value, protocol: protocol.value } as Connection
+  return other.value === 'in' ? sends(c) : receives(c)
+})
+const onOther = ref(props.connection ? isOn(props.connection.id, other.value) : false)
 
 const cableCount = computed(() =>
   props.connection ? cables.value.filter((c) => c.jacks.in[0] === props.connection!.id || c.jacks.out[0] === props.connection!.id).length : 0
@@ -109,11 +117,15 @@ async function save() {
     ok = await add({ ...next, id: props.connection!.id })
   } else {
     const id = Date.now().toString()
+    placeNew(id, props.side)
     ok = await add({ ...next, id })
     if (ok) notify(`Added ${finalName}`, 'success')
     busy.value = false
     emit('done', ok ? id : null)
     return
+  }
+  if (canOther.value && onOther.value !== isOn(props.connection!.id, other.value)) {
+    placeOn(props.connection!.id, other.value, onOther.value)
   }
   busy.value = false
   if (ok) notify(`Saved ${finalName}`, 'success')
@@ -147,7 +159,13 @@ async function removeDevice() {
       <div class="protocol" :class="{ simple: mode === 'simple' }">
         <component :is="FORMS[protocol]" v-model="config" />
       </div>
-
+      <div v-if="editing && canOther" class="opt">
+        <div>
+          <b>Show it under {{ other === 'out' ? 'Outputs' : 'Inputs' }} too</b>
+          <small>{{ other === 'out' ? 'It can also receive: cables can run to it.' : 'It also sends: cables can run from it.' }}</small>
+        </div>
+        <button type="button" class="pb-switch" role="switch" :aria-checked="onOther" :aria-label="`Show it under ${other === 'out' ? 'Outputs' : 'Inputs'} too`" @click="onOther = !onOther" />
+      </div>
     </form>
     <template #footer>
       <template v-if="editing">
@@ -170,6 +188,10 @@ async function removeDevice() {
 .protocol { margin-top: var(--sp4); }
 .problem { margin-top: var(--sp2); padding: var(--sp2) var(--sp3); border-radius: var(--r-ctl); background: var(--ember-wash); color: var(--ember); font: 600 13px/1.4 var(--font-body); }
 .grow { flex: 1; }
+.opt { display: flex; align-items: center; gap: var(--sp3); margin-top: var(--sp2); padding: var(--sp3) 0; border-top: 1.5px solid var(--seam); }
+.opt > div { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.opt b { font: 700 14px/1.3 var(--font-body); color: var(--ink); }
+.opt small { font: 500 12px/1.4 var(--font-body); color: var(--pencil); }
 
 /* The protocol forms, in PEGBOARD. They are shared with older pages, so
    they are restyled here rather than at their source. */

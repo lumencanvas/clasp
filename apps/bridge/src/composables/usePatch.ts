@@ -25,9 +25,16 @@ interface Stored {
   extras: { id: string; side: Side }[]
   /** Names the user gave the extras. */
   names: Record<string, string>
+  /**
+   * The rails a connection was put on. A device that both sends and
+   * receives shows only where it was added, until it is put on the other
+   * side too. Connections with no entry (older boards) show everywhere
+   * they can.
+   */
+  sides?: Record<string, Side[]>
 }
 
-const state = ref<Stored>({ jacks: {}, extras: [], names: {} })
+const state = ref<Stored>({ jacks: {}, extras: [], names: {}, sides: {} })
 
 function save() {
   saveToStorage('patch', state.value)
@@ -35,7 +42,7 @@ function save() {
 
 function load() {
   const saved = loadFromStorage<Partial<Stored>>('patch', {})
-  state.value = { jacks: saved.jacks ?? {}, extras: saved.extras ?? [], names: saved.names ?? {} }
+  state.value = { jacks: saved.jacks ?? {}, extras: saved.extras ?? [], names: saved.names ?? {}, sides: saved.sides ?? {} }
 }
 
 // ---------- devices ----------
@@ -64,6 +71,7 @@ function devicesOn(side: Side): Device[] {
   for (const c of connections.value as Connection[]) {
     if (side === 'in' ? !sends(c) : !receives(c)) continue
     const j = jacksOf(c.id)
+    if (!shownOn(c.id, side, j)) continue
     list.push({
       id: c.id,
       name: c.name,
@@ -82,6 +90,35 @@ function devicesOn(side: Side): Device[] {
     })
   }
   return list
+}
+
+function shownOn(id: string, side: Side, j: DeviceJacks): boolean {
+  const placed = state.value.sides?.[id]
+  if (!placed || placed.includes(side)) return true
+  // Jacks already on this side keep it there.
+  return (side === 'in' ? j.inputs : j.outputs).length > 0
+}
+
+/** A new connection shows only on the rail it was added to. */
+function placeNew(id: string, side: Side) {
+  state.value.sides = { ...(state.value.sides ?? {}), [id]: [side] }
+  save()
+}
+
+/** Put a connection on a rail too, or take it off one. */
+function placeOn(id: string, side: Side, on: boolean) {
+  const sides = { ...(state.value.sides ?? {}) }
+  const now = new Set<Side>(sides[id] ?? ['in', 'out'])
+  if (on) now.add(side)
+  else now.delete(side)
+  sides[id] = [...now]
+  state.value.sides = sides
+  save()
+}
+
+/** Whether a connection shows on a rail. */
+function isOn(id: string, side: Side): boolean {
+  return shownOn(id, side, jacksOf(id))
 }
 
 const inputs = computed(() => devicesOn('in'))
@@ -151,6 +188,7 @@ function removeJack(device: string, side: Side, id: string) {
 function forgetDevice(device: string) {
   record()
   delete state.value.jacks[device]
+  if (state.value.sides) delete state.value.sides[device]
   state.value.extras = state.value.extras.filter((e) => e.id !== device)
   dropCables((r) => r.jacks.in[0] === device || r.jacks.out[0] === device)
   save()
@@ -489,6 +527,9 @@ function starterBoard() {
 export function usePatch() {
   return {
     state,
+    placeNew,
+    placeOn,
+    isOn,
     load,
     inputs,
     outputs,

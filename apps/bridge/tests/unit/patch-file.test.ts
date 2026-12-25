@@ -54,3 +54,21 @@ describe('patch file', () => {
     expect(back.extras).toHaveLength(0)
   })
 })
+
+describe('device rails in patch files', () => {
+  it('keeps the rails of devices in the file and drops the rest', () => {
+    const file = toPatchFile({
+      app: 'x', connections: [mqtt], extras: [], names: {}, jacks: {},
+      sides: { m1: ['in'], gone: ['out'] }, routes: [],
+    })
+    expect(file.sides).toEqual({ m1: ['in'] })
+    const back = parsePatchFile(JSON.stringify(file)) as any
+    expect(back.sides).toEqual({ m1: ['in'] })
+  })
+
+  it('reads older files with no rails, and ignores bad entries', () => {
+    const base = { patch: PATCH_VERSION, devices: [], extras: [], names: {}, jacks: {}, cables: [], routes: [] }
+    expect((parsePatchFile(JSON.stringify(base)) as any).sides).toEqual({})
+    expect((parsePatchFile(JSON.stringify({ ...base, sides: { a: ['in', 'up'], b: 'out' } })) as any).sides).toEqual({ a: ['in'] })
+  })
+})

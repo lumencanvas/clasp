@@ -27,6 +27,7 @@ async function saveFile() {
     extras: state.value.extras,
     names: state.value.names,
     jacks: state.value.jacks,
+    sides: state.value.sides,
     routes: routes.value as SignalRoute[],
   })
   const result = await api.showSaveDialog({ title: 'Save the patch', defaultPath: 'my-patch.json', filters: FILTERS })
@@ -68,7 +69,7 @@ async function openFile() {
     secrets.push(...missingSecrets(d).map((s) => `${d.name}: ${s}`))
   }
   replaceBoard(
-    { jacks: file.jacks, extras: file.extras, names: file.names },
+    { jacks: file.jacks, extras: file.extras, names: file.names, sides: file.sides ?? {} },
     [...file.cables, ...file.routes]
   )
   notify(
