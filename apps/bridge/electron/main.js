@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, protocol, net, nativeTheme } = require('electron');
+const { app, BrowserWindow, shell, protocol, net, nativeTheme, ipcMain, Notification } = require('electron');
 const path = require('path');
 const { setMainWindow, claspMonitors } = require('./ipc/state');
 const { initPersistentLogging } = require('./ipc/logging');
@@ -11,11 +11,31 @@ const { registerAcpHandlers } = require('./ipc/acp');
 const { guardWebContents } = require('./navigation');
 const { START_URL, BLANK_URL, registerAppScheme, serveApp } = require('./app-protocol');
 const { moveFileStorage } = require('./storage-move');
+const { createTray } = require('./tray');
+const { createAppSettings } = require('./app-settings');
+const { getBridgeService } = require('./ipc/state');
 
 // Before ready: the packaged page loads from app:// (see app-protocol.js).
 registerAppScheme(protocol);
 
 let mainWindow;
+let settings;
+// Set once the user quits; until then closing the window only hides it
+// (when the app keeps running), so cables and devices carry on.
+let quitting = false;
+let toldAboutTray = false;
+
+/** Bring the window back, making it again if it was closed. */
+function showWindow() {
+  if (!getBridgeService()) startBridgeService();
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  } else {
+    createWindow();
+  }
+}
 
 async function createWindow() {
   mainWindow = new BrowserWindow({
@@ -72,6 +92,19 @@ async function createWindow() {
     startStatsBroadcast();
   });
 
+  mainWindow.on('close', (event) => {
+    if (quitting || !settings?.get().keepRunning) return;
+    event.preventDefault();
+    mainWindow.hide();
+    if (process.platform !== 'darwin' && !toldAboutTray && Notification.isSupported()) {
+      toldAboutTray = true;
+      new Notification({
+        title: 'CLASP Bridge is still running',
+        body: 'Cables and devices keep going. Quit from its icon in the tray.',
+      }).show();
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
     setMainWindow(null);
@@ -96,23 +129,25 @@ app.whenReady().then(() => {
   console.log('Starting bridge service...');
   startBridgeService();
   serveApp(protocol, net, path.join(__dirname, '../dist'));
+  settings = createAppSettings(app);
+  ipcMain.handle('app-settings-get', () => settings.get());
+  ipcMain.handle('app-settings-set', (_event, patch) => settings.set(patch && typeof patch === 'object' ? patch : {}));
+  try {
+    createTray({ show: showWindow, settings });
+  } catch (e) {
+    console.error('No tray icon:', e);
+  }
   console.log('Creating window...');
   createWindow();
 });
 
-app.on('window-all-closed', async () => {
-  await stopAllServers();
-  stopBridgeService();
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+// Reached only when the app does not keep running: then closing the window
+// quits, on every platform, so nothing runs unseen.
+app.on('window-all-closed', () => {
+  app.quit();
 });
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow();
-  }
-});
+app.on('activate', showWindow);
 
 app.on('will-quit', () => {
   stopStatsBroadcast();
@@ -126,6 +161,7 @@ app.on('will-quit', () => {
 });
 
 app.on('before-quit', async (event) => {
+  quitting = true;
   event.preventDefault();
   try {
     await Promise.race([

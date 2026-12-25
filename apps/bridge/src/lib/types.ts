@@ -77,6 +77,13 @@ export interface Router {
   rulesPath?: string
 }
 
+/** Settings of the app itself, kept by the main process. */
+export interface AppSettings {
+  /** Closing the window hides it; devices and cables keep running. */
+  keepRunning: boolean
+  openAtLogin: boolean
+}
+
 export interface Connection {
   id: string
   type: Protocol
@@ -427,6 +434,8 @@ export interface ClaspAPI {
   listSerialPorts: () => Promise<Array<{ path: string; name: string }>>
   listMidiPorts: () => Promise<{ inputs: Array<{ id: string; name: string }>; outputs: Array<{ id: string; name: string }> }>
   listNetworkInterfaces: () => Promise<Array<{ address: string; label: string }>>
+  getAppSettings: () => Promise<AppSettings>
+  setAppSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>
   testSerialPort: (portPath: string) => Promise<{ success: boolean; error?: string }>
   testPortAvailable: (host: string, port: number) => Promise<{ success: boolean; error?: string }>
   getServerStats: (id: string) => Promise<ServerStats>

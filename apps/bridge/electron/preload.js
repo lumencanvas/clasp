@@ -43,6 +43,8 @@ const api = {
 
   // Configuration
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
+  getAppSettings: () => ipcRenderer.invoke('app-settings-get'),
+  setAppSettings: (patch) => ipcRenderer.invoke('app-settings-set', patch),
   isFirstRun: () => ipcRenderer.invoke('is-first-run'),
   setFirstRunComplete: () => ipcRenderer.invoke('set-first-run-complete'),
 
