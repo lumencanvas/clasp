@@ -1,0 +1,255 @@
+//! The operator handle: what it lists, and that its actions go the way a
+//! client's would.
+
+use super::*;
+use crate::router::egress_harness::{oracle_router, OraclePeer, Violations, GRANTS};
+use crate::RouterConfig;
+use clasp_core::{Message, SetMessage, SubscribeMessage};
+
+const ALICE: usize = 0;
+const BOB: usize = 1;
+
+fn router() -> Router {
+    oracle_router(RouterConfig::default())
+}
+
+async fn peer(router: &Router, who: usize) -> OraclePeer {
+    let violations: Violations = Default::default();
+    OraclePeer::connect(router, GRANTS[who].token, vec![], &violations).await
+}
+
+fn subscribe(id: u32, pattern: &str) -> Message {
+    Message::Subscribe(SubscribeMessage {
+        id,
+        pattern: pattern.to_string(),
+        types: vec![],
+        options: None,
+    })
+}
+
+fn set(address: &str, value: i64) -> Message {
+    Message::Set(SetMessage {
+        address: address.to_string(),
+        value: Value::Int(value),
+        revision: None,
+        lock: false,
+        unlock: false,
+        ttl: None,
+    })
+}
+
+/// Wait until `peer` has been sent a message `pick` accepts.
+async fn sent<T>(peer: &OraclePeer, pick: impl Fn(&Message) -> Option<T>) -> T {
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(2) {
+        if let Some(found) = peer.sent.lock().iter().find_map(&pick) {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("never sent: {:?}", peer.sent.lock());
+}
+
+/// Wait until `check` holds.
+async fn eventually(check: impl Fn() -> bool) {
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(2) {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("condition never held");
+}
+
+#[tokio::test]
+async fn lists_sessions_with_subject_scopes_and_peer_but_no_token() {
+    let router = router();
+    let alice = peer(&router, ALICE).await;
+    let admin = router.admin();
+
+    let sessions = admin.sessions();
+    assert_eq!(sessions.len(), 1);
+    let info = &sessions[0];
+    assert_eq!(info.id, alice.session_id);
+    assert_eq!(info.subject.as_deref(), Some("alice"));
+    assert!(info.authenticated);
+    assert!(info.scopes.iter().any(|s| s == "read:/**"));
+    let peer = info.peer.expect("the accept path records the peer");
+    assert_eq!(peer.transport, "internal");
+    assert_eq!(peer.addr, Some("127.0.0.1:1".parse().unwrap()));
+    assert!(!info.internal);
+    let debug = format!("{info:?}");
+    assert!(
+        !debug.contains(GRANTS[ALICE].token),
+        "the token never leaves"
+    );
+
+    assert_eq!(admin.stats().sessions, 1);
+    assert!(admin.session(&alice.session_id).is_some());
+    assert!(admin.session("nobody").is_none());
+}
+
+#[tokio::test]
+async fn lists_a_sessions_subscriptions() {
+    let router = router();
+    let bob = peer(&router, BOB).await;
+    bob.send(subscribe(7, "/pub/**")).await;
+    let admin = router.admin();
+    eventually(|| !admin.subscriptions_of(&bob.session_id).is_empty()).await;
+
+    let subscriptions = admin.subscriptions_of(&bob.session_id);
+    assert_eq!(subscriptions.len(), 1);
+    assert_eq!(subscriptions[0].id, 7);
+    assert_eq!(subscriptions[0].pattern, "/pub/**");
+    assert_eq!(admin.session(&bob.session_id).unwrap().subscriptions, 1);
+}
+
+#[tokio::test]
+async fn disconnect_tells_the_client_why_and_releases_the_session() {
+    let router = router();
+    let bob = peer(&router, BOB).await;
+    bob.send(subscribe(1, "/pub/**")).await;
+    let admin = router.admin();
+    eventually(|| admin.stats().subscriptions == 1).await;
+
+    assert!(
+        admin
+            .disconnect(&bob.session_id, "Disconnected by an operator")
+            .await
+    );
+    let message = sent(&bob, |m| match m {
+        Message::Error(e) if e.code == DISCONNECT_CODE => Some(e.message.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(message, "Disconnected by an operator");
+    assert!(admin.session(&bob.session_id).is_none());
+    assert_eq!(admin.stats().subscriptions, 0);
+    assert!(!admin.disconnect(&bob.session_id, "again").await);
+}
+
+#[tokio::test]
+async fn set_is_stored_and_delivered_like_a_clients() {
+    let router = router();
+    let bob = peer(&router, BOB).await;
+    bob.send(subscribe(1, "/pub/**")).await;
+    let admin = router.admin();
+    eventually(|| admin.stats().subscriptions == 1).await;
+
+    let revision = admin
+        .set("/pub/level", Value::Float(0.5), "ops")
+        .await
+        .unwrap();
+    assert!(revision > 0);
+    let delivered = sent(&bob, |m| match m {
+        Message::Set(s) if s.address == "/pub/level" => Some((s.value.clone(), s.revision)),
+        _ => None,
+    })
+    .await;
+    assert_eq!(delivered, (Value::Float(0.5), Some(revision)));
+
+    let (params, total) = admin.params("/pub/**", 10).unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(params[0].address, "/pub/level");
+    assert_eq!(params[0].writer, "console:ops");
+    assert_eq!(params[0].revision, revision);
+}
+
+#[tokio::test]
+async fn params_are_sorted_limited_and_counted() {
+    let router = router();
+    let admin = router.admin();
+    for address in ["/b/2", "/a/1", "/b/1"] {
+        admin.set(address, Value::Int(1), "ops").await.unwrap();
+    }
+    let (params, total) = admin.params("/**", 2).unwrap();
+    assert_eq!(total, 3);
+    let addresses: Vec<&str> = params.iter().map(|p| p.address.as_str()).collect();
+    assert_eq!(addresses, ["/a/1", "/b/1"]);
+}
+
+#[tokio::test]
+async fn invalid_addresses_are_refused() {
+    let admin = router().admin();
+    assert!(matches!(
+        admin.set("", Value::Int(1), "ops").await,
+        Err(AdminError::InvalidAddress(_))
+    ));
+    assert!(matches!(
+        admin.params("", 10),
+        Err(AdminError::InvalidAddress(_))
+    ));
+}
+
+fn read(pattern: &str) -> clasp_core::Scope {
+    clasp_core::Scope::parse(&format!("read:{pattern}")).unwrap()
+}
+
+fn tap_options(pattern: &str, scope: &str) -> TapOptions {
+    TapOptions {
+        patterns: vec![pattern.to_string()],
+        types: vec![],
+        actor: "ops".to_string(),
+        scopes: vec![read(scope)],
+        buffer: 64,
+    }
+}
+
+async fn next_set(tap: &mut Tap) -> SetMessage {
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(2), tap.recv())
+            .await
+            .expect("tap saw nothing")
+            .expect("tap closed");
+        if let Message::Set(set) = message {
+            return set;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_tap_sees_client_writes_and_ends_with_its_session() {
+    let router = router();
+    let alice = peer(&router, ALICE).await;
+    let admin = router.admin();
+    let mut tap = admin.tap(tap_options("/pub/**", "/**")).await.unwrap();
+    let tap_id = tap.session_id().to_string();
+    let info = admin.session(&tap_id).unwrap();
+    assert!(info.internal);
+    assert_eq!(info.subject.as_deref(), Some("console:ops"));
+
+    alice.send(set("/pub/fader", 3)).await;
+    let seen = next_set(&mut tap).await;
+    assert_eq!(seen.address, "/pub/fader");
+    assert_eq!(seen.value, Value::Int(3));
+
+    drop(tap);
+    eventually(|| admin.session(&tap_id).is_none()).await;
+    assert_eq!(admin.stats().subscriptions, 0);
+}
+
+#[tokio::test]
+async fn a_tap_sees_only_what_its_scopes_allow() {
+    let router = router();
+    let alice = peer(&router, ALICE).await;
+    let admin = router.admin();
+    let mut tap = admin.tap(tap_options("/**", "/pub/**")).await.unwrap();
+
+    alice.send(set("/secret/key", 1)).await;
+    alice.send(set("/pub/open", 2)).await;
+    let seen = next_set(&mut tap).await;
+    assert_eq!(
+        seen.address, "/pub/open",
+        "the /secret write never reaches the tap"
+    );
+}
+
+#[tokio::test]
+async fn a_tap_with_a_bad_pattern_is_refused_and_leaves_nothing() {
+    let router = router();
+    let admin = router.admin();
+    let result = admin.tap(tap_options("", "/**")).await;
+    assert!(matches!(result, Err(AdminError::InvalidAddress(_))));
+    eventually(|| admin.stats().sessions == 0).await;
+}
