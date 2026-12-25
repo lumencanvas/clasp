@@ -199,8 +199,19 @@ function registerHardwareHandlers() {
   });
 
   ipcMain.handle('list-midi-ports', async () => {
-    const ports = { inputs: [], outputs: [] };
+    // The service lists ports with the MIDI library its bridges open them
+    // with, on every platform, so the names are the ones a bridge finds.
+    try {
+      const { listMidiPortsFromService } = require('./bridge-service');
+      const found = await listMidiPortsFromService();
+      const named = (names) => (Array.isArray(names) ? names : []).map((name) => ({ id: name, name, manufacturer: '' }));
+      return { inputs: named(found?.inputs), outputs: named(found?.outputs) };
+    } catch (e) {
+      console.warn('MIDI ports from the bridge service:', e.message);
+    }
 
+    // Without the service: what the system reports, which may leave ports out.
+    const ports = { inputs: [], outputs: [] };
     try {
       if (process.platform === 'darwin') {
         try {

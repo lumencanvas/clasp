@@ -46,6 +46,14 @@ function sendSignalToBridge(bridgeId, address, value) {
   });
 }
 
+/** The MIDI ports as the service's MIDI bridge sees them: names, in and out. */
+function listMidiPortsFromService() {
+  return signalReplies.request((requestId) => {
+    if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
+    sendToBridge({ type: 'list_midi_ports', request_id: requestId });
+  });
+}
+
 function handleBridgeMessage(message) {
   if (signalReplies.handle(message)) return;
   const mainWindow = getMainWindow();
@@ -259,6 +267,7 @@ module.exports = {
   sendToBridge,
   createBridgeOnService,
   sendSignalToBridge,
+  listMidiPortsFromService,
   handleBridgeMessage,
   startBridgeService,
   stopBridgeService,

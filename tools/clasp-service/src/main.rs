@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, RwLock};
 use tracing::{debug, error, info};
 use uuid::Uuid;
 
+mod midi_ports;
 mod output;
 mod release;
 mod signals;
@@ -51,6 +52,11 @@ enum Request {
         #[serde(default)]
         request_id: Option<String>,
     },
+    #[serde(rename = "list_midi_ports")]
+    ListMidiPorts {
+        #[serde(default)]
+        request_id: Option<String>,
+    },
     #[serde(rename = "ping")]
     Ping,
     #[serde(rename = "shutdown")]
@@ -64,7 +70,8 @@ enum Response {
     #[serde(rename = "ok")]
     Ok {
         data: serde_json::Value,
-        /// The `request_id` of the send_signal this answers, if it had one.
+        /// The `request_id` of the request this answers (send_signal,
+        /// list_midi_ports), if it had one.
         #[serde(skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
     },
@@ -697,6 +704,13 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
                 bridge_id: None,
                 request_id,
             },
+        },
+        Request::ListMidiPorts { request_id } => Response::Ok {
+            // midir asks the system, which can take a moment: off the runtime.
+            data: tokio::task::spawn_blocking(midi_ports::list)
+                .await
+                .unwrap_or_else(|_| serde_json::json!({ "inputs": [], "outputs": [] })),
+            request_id,
         },
         Request::Ping => Response::ok(serde_json::json!({"pong": true})),
         Request::Shutdown => Response::ok(serde_json::json!({"shutdown": true})),
