@@ -64,13 +64,30 @@ Click the Studio chip at the top to change it.
 - **Run it on this computer:** name and port. **Let other computers join** listens on every network interface; leave it off and only apps on this computer can reach it. **Ask for a code** makes every app send a code to join; the app makes a strong one, and its own devices use it.
 - **Join one elsewhere:** the address of a router or relay (`ws://` or `wss://`) and its code, if it asks for one. Every device moves to it.
 
+A Studio on this computer runs on the CLASP relay the app bundles, so the sections below the code have the relay's options, each in plain words:
+
+- **Rules and access:** run the rules of the Rules page and the access settings of the Access page. With access on, apps sign in on the port shown (the Studio's port plus 20), and you choose whether people can sign up or join as guests. Running access needs a code.
+- **MQTT and OSC gear:** let MQTT clients (such as ESP32 boards) and OSC apps join the Studio directly, on their own ports and under an address prefix. Neither has passwords here: anyone who can reach those ports can send.
+- **Memory:** whether values stay until changed or are forgotten after a while, whether they survive a restart, and a journal of every change, on this computer or in DefraDB.
+- **Limits:** messages a second per app (none by default, as a lighting universe sends more than a public relay allows) and apps at once.
+- **Network:** QUIC, with a certificate and key, and the web pages allowed to sign in.
+- **Console:** the [CLASP Console](../deployment/console.md) on `http://127.0.0.1:7380`, with the one-time link that makes its first admin.
+- **Join a hub:** share state with a Studio or relay elsewhere.
+- **Health and metrics:** `/healthz` and Prometheus `/metrics` for monitoring tools.
+
+A build without the relay (a source checkout that has not built `deploy/relay`) runs the Studio on the bundled router, with the options above the code only.
+
 ## Saving and opening patches
 
 The folder and disk buttons open and save a **patch file**: one readable JSON file with the devices, their jacks, the cables and their shaping. Passwords and codes are never written to it; the app asks for them again when you open the file. Live values and status are not stored either.
 
 ## Pro pages
 
-**Pro** at the top shows each address on the jacks and adds a bar of tools: **Routes** (pattern routes for what one cable cannot say, such as every address under a path), **Rules**, **Access** (tokens and scopes), **Send** (send a test signal), **Monitor** (every message in order), **Logs** and **Export** (this setup as command lines).
+**Pro** at the top shows each address on the jacks and adds a bar of tools: **Routes** (pattern routes for what one cable cannot say, such as every address under a path), **Rules**, **Access**, **Send** (send a test signal), **Monitor** (every message in order), **Logs** and **Export** (this setup as command lines: the relay command the Studio runs and a `clasp bridge` command for each device, with codes and passwords left out).
+
+**Rules** run on the Studio with no app open: when an address changes, goes over or under a level, an event fires, or every few seconds; only if other values say so; then set a value, pass the value on (scaled, kept in a range, flipped or as one of two values), send an event or wait. Each rule reads as a sentence. The page saves and opens the relay's [rules file](../reference/rules-schema.md), so rules written here run on any relay given `--rules`, and rules written for a relay open here.
+
+**Access** is for apps people sign in to: the scopes every signed-in app gets (`write:/chat/user/{userId}/**` lets each person write only their own part), checks on writes, what each app sees when it joins, fields to hide, and limits on sign-in tries. It is the relay's app config: the page saves it for any relay given `--app-config`, and opens one written for a relay, such as the chat app's.
 
 ## Lights on the same computer as a desk
 
