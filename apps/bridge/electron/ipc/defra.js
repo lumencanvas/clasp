@@ -59,7 +59,14 @@ const TIMEOUT_MS = 8000;
 /** `fetchImpl` is the global fetch, or a stand-in in tests. */
 function client(url, fetchImpl = fetch) {
   const base = baseUrl(url);
-  const send = (path, init) => fetchImpl(`${base}${path}`, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const send = async (path, init) => {
+    try {
+      return await fetchImpl(`${base}${path}`, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    } catch (e) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new Error(`No answer from ${base} in ${TIMEOUT_MS / 1000} seconds`);
+      throw new Error(`Nothing answers at ${base}: check the address, and that the node is running`);
+    }
+  };
   async function graphql(query) {
     const resp = await send('/api/v0/graphql', {
       method: 'POST',
@@ -85,7 +92,9 @@ function client(url, fetchImpl = fetch) {
   return {
     async status() {
       try {
-        await graphql('{ __typename }');
+        // DefraDB 1.2 answers `{ __typename }` with "collection not found",
+        // even with collections; the schema's query type is always there.
+        await graphql('{ __schema { queryType { name } } }');
         return { ok: true };
       } catch (e) {
         return { ok: false, error: e.message };

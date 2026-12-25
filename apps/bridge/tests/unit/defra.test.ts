@@ -20,10 +20,18 @@ function node(answers: { collections?: [number, string]; data?: any; errors?: st
 
 describe('DefraDB snapshots', () => {
   it('checks a node the way clasp-config-defra does', async () => {
-    const n = node({ data: { __typename: 'Query' } })
+    const n = node({ data: { __schema: { queryType: { name: 'Query' } } } })
     expect(await client('http://localhost:9181/', n.fetchImpl).status()).toEqual({ ok: true })
     expect(n.calls[0]).toMatchObject({ url: 'http://localhost:9181/api/v0/graphql', type: 'application/json' })
-    expect(JSON.parse(n.calls[0].body)).toEqual({ query: '{ __typename }' })
+    expect(JSON.parse(n.calls[0].body)).toEqual({ query: '{ __schema { queryType { name } } }' })
+  })
+
+  it('says in words when nothing answers', async () => {
+    const refused = async () => { throw new TypeError('fetch failed') }
+    expect(await client('http://localhost:9199', refused as any).status()).toEqual({
+      ok: false,
+      error: 'Nothing answers at http://localhost:9199: check the address, and that the node is running',
+    })
   })
 
   it('makes the collection, taking one that is there already, then saves', async () => {
