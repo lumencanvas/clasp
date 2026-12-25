@@ -196,6 +196,7 @@ Everything written since that backup is lost: accounts, params and journal entri
 ## Next Steps
 
 - [Production Checklist](production-checklist.md): what to set before going live
+- [Console](console.md): a web UI for clients, values, live signals and settings
 - [Metrics](../reference/metrics.md): every metric
 - [Persistence](../server/persistence.md): what snapshots and the journal hold
 - [Capacity and Sizing](capacity.md): when to get a bigger server

@@ -7,6 +7,9 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 ### Added
 
 - `clasp-core`: `Address` implements `FromStr`, so `"/a/b".parse::<Address>()` works. The `TryFrom` impls stay.
+- CLASP Console: a web UI served by the relay or router with `--console`. It lists clients with their scopes and subscriptions and can disconnect them, shows and sets the values held, taps live signals, and shows the listeners, features and settings in effect. There is no default password: the first admin is made through a one-time setup link or a password file. People have viewer, operator or admin roles, and every change goes to a hash-chained audit log. It listens on 127.0.0.1:7380 by default. See [Console](docs/deployment/console.md).
+- New crates `clasp-console` and `clasp-console-assets`; the relay's `console` feature is on by default.
+- `clasp-router`: `Router::admin()` returns a `RouterAdmin` for consoles and tools: list sessions and subscriptions, page through params, set a value, close a session with a reason (error 503), and open a tap. `Session::peer()` gives a session's transport and remote address.
 
 ### Fixed
 
