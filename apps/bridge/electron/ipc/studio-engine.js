@@ -5,19 +5,17 @@
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
-const { getBinaryPath } = require('./paths');
+const { getBinaryPath, EXE } = require('./paths');
 const { relayArgs } = require('./relay-args');
 const { routerArgs } = require('./router-args');
 
-const EXE = process.platform === 'win32' ? '.exe' : '';
-
 function relayPath() {
   const bundled = getBinaryPath('clasp-relay');
-  if (fs.existsSync(bundled) || fs.existsSync(bundled + EXE)) return bundled;
+  if (fs.existsSync(bundled)) return bundled;
   if (!app.isPackaged) {
     // The relay is its own Cargo workspace, with its own target folder.
-    const dev = path.join(__dirname, '..', '..', '..', '..', 'deploy', 'relay', 'target', 'release', 'clasp-relay');
-    if (fs.existsSync(dev) || fs.existsSync(dev + EXE)) return dev;
+    const dev = path.join(__dirname, '..', '..', '..', '..', 'deploy', 'relay', 'target', 'release', 'clasp-relay' + EXE);
+    if (fs.existsSync(dev)) return dev;
   }
   return null;
 }
