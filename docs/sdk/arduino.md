@@ -167,7 +167,7 @@ if (discovery.find(result, 5000)) {
 }
 ```
 
-Sends an mDNS query for `_clasp._tcp.local` and returns the first result. Needs a board whose core has `WiFiUdp.h` (ESP32, ESP8266, Pico W); elsewhere the class does not exist. `clasp-router --announce` can be found this way; `clasp-relay` does not announce itself.
+Sends an mDNS query for `_clasp._tcp.local` and returns the first result. Needs a board whose core has `WiFiUdp.h` (ESP32, ESP8266, Pico W); elsewhere the class does not exist. `clasp-router --announce` can be found this way, and so can `clasp-relay --announce` on a relay built with the `announce` feature.
 
 ## Configuration
 

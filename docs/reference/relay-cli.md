@@ -84,6 +84,12 @@ clasp-relay [OPTIONS]
 | `--persist` | none | Path to state snapshot file (enables persistence across restarts). A file that does not parse is renamed to `<file>.corrupt-<seconds>` and the relay starts empty; one that cannot be read stops the relay |
 | `--persist-interval` | `30` | Snapshot interval in seconds. With `--persist`, `0` is read as 30, with a warning. |
 
+## Local network
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--announce` | off | Announce the relay over mDNS as `_clasp._tcp.local`, under `--name` and the WebSocket port, so the CLASP Bridge and other apps on the network find it without an address. Needs the `announce` feature (off by default, and not in `full`); without it the relay stops at startup. |
+
 ## Rendezvous
 
 | Flag | Default | Description |
@@ -279,7 +285,7 @@ Requires: `--features console` (in the default features and `full`). See [Consol
 
 ## Feature Flags
 
-Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`. The default features are `websocket`, `rendezvous` and `console`. These flags are ignored, with a warning that names the feature, when the binary was built without it, as 4.5 ignored them: `--quic-port`, `--mqtt-port`, `--osc-port`, `--rendezvous-port`, `--journal` and `--journal-memory`, `--trust-anchor`, `--registry-db`, `--rules`, `--lenses`, `--federation-hub` and `--metrics-port`. `--nats-url`, `--redis-url`, `--token-signing-key`, `--state-backend defra` and `--journal-backend defra` without their feature stop the relay at startup.
+Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`. The default features are `websocket`, `rendezvous` and `console`. These flags are ignored, with a warning that names the feature, when the binary was built without it, as 4.5 ignored them: `--quic-port`, `--mqtt-port`, `--osc-port`, `--rendezvous-port`, `--journal` and `--journal-memory`, `--trust-anchor`, `--registry-db`, `--rules`, `--lenses`, `--federation-hub` and `--metrics-port`. `--nats-url`, `--redis-url`, `--token-signing-key`, `--state-backend defra`, `--journal-backend defra`, `--console` and `--announce` without their feature stop the relay at startup.
 
 | Feature | Description |
 |---------|-------------|
@@ -299,6 +305,7 @@ Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`
 | `console` | The CLASP Console web UI (`--console`) |
 | `presence-redis` | Redis session presence (`--redis-url`): 404 for P2P signals to sessions on a crashed pod; includes `nats` |
 | `full` | All of the above |
+| `announce` | mDNS announcement on the local network (`--announce`), for desktop builds such as the one the CLASP Bridge bundles; not in `full` |
 
 Building the relay needs Rust 1.89 or later.
 

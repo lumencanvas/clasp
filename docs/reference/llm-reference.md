@@ -712,7 +712,7 @@ State synchronization, conflict resolution, and link management between routers.
 
 ### Discovery
 
-- **mDNS**: `_clasp._tcp.local.` service; `clasp-router --announce` or Rust `ServiceAdvertiser` announces, Rust `Discovery` browses. `clasp-relay` does not announce.
+- **mDNS**: `_clasp._tcp.local.` service; `clasp-router --announce`, `clasp-relay --announce` (with the `announce` feature) or Rust `ServiceAdvertiser` announces, Rust `Discovery` browses.
 - **UDP Broadcast**: port 7331, Rust `BroadcastResponder` and `Discovery` only
 - **Rendezvous**: HTTP registry hosted by `clasp-relay --rendezvous-port 7340`; devices register through `POST /api/v1/register`
 
