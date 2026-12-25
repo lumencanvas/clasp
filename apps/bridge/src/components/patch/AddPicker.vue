@@ -42,6 +42,7 @@ function why(c: Category): string | null {
         <span class="text">
           <b>{{ c.title }}</b>
           <span>{{ c.blurb }}</span>
+          <small v-if="c.later" class="later">{{ c.later }}</small>
           <code>{{ why(c) ? (c.later ? 'planned' : 'not in this build') : c.tech }}</code>
         </span>
       </button>
@@ -87,6 +88,7 @@ function why(c: Category): string | null {
 .text { display: flex; flex-direction: column; gap: 3px; }
 .text b { font: 700 15px/1.2 var(--font-body); }
 .text span { color: var(--graphite); font: 500 13px/1.35 var(--font-body); }
+.text .later { color: var(--ink); font: 600 12px/1.35 var(--font-body); }
 .text code { color: var(--pencil); font: 500 11px/1.3 var(--font-code); margin-top: 2px; }
 .or { display: flex; align-items: center; gap: var(--sp3); margin: var(--sp5) 0 var(--sp3); color: var(--pencil); font: 600 13px/1 var(--font-body); }
 .or::before, .or::after { content: ''; flex: 1; height: 1.5px; background: var(--rule); }

@@ -70,7 +70,7 @@ export const CATEGORIES: Category[] = [
   {
     id: 'industrial-in', side: 'in', icon: 'factory', tech: 'Modbus, OPC UA, Sparkplug B',
     title: 'PLC or industrial gear', blurb: 'Read tags from PLCs and SCADA systems.',
-    later: 'Planned: an industrial driver engine is next on the roadmap.',
+    later: 'Next on the roadmap. Today, a gateway that publishes plain MQTT values (Node-RED, Kepware, Ignition) comes in as a Sensor or smart device.',
   },
 
   {
@@ -115,7 +115,7 @@ export const CATEGORIES: Category[] = [
   {
     id: 'industrial-out', side: 'out', icon: 'factory', tech: 'Modbus, OPC UA',
     title: 'PLC or industrial gear', blurb: 'Write setpoints and coils.',
-    later: 'Planned: an industrial driver engine is next on the roadmap.',
+    later: 'Next on the roadmap. Today, a gateway that takes plain MQTT values can write them: send to it as a Smart device or broker.',
   },
 ]
 
