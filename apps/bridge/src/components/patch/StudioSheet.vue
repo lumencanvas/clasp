@@ -218,6 +218,7 @@ async function copyUrl() {
           :access="hasRules()"
           :console-setup="consoleSetup"
           :port="port"
+          :open="open"
           @close="emit('close')"
         />
       </template>

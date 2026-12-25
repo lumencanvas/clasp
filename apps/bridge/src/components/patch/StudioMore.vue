@@ -6,9 +6,10 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Router } from '../../lib/types'
 import { useElectron } from '../../composables/useElectron'
+import { useNetwork } from '../../composables/useNetwork'
 
 const more = defineModel<Partial<Router>>({ required: true })
-const props = defineProps<{ engine: 'relay' | 'router'; rules: number; access: boolean; consoleSetup: string | null; port: number }>()
+const props = defineProps<{ engine: 'relay' | 'router'; rules: number; access: boolean; consoleSetup: string | null; port: number; open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const router = useRouter()
 
@@ -43,6 +44,11 @@ function go(path: string) {
 }
 
 const consoleUrl = computed(() => `http://127.0.0.1:${more.value.consolePort ?? 7380}`)
+
+// What to set on a board or tablet: the doors listen where the Studio does.
+const { lan } = useNetwork()
+const here = computed(() => lan.value[0] ?? "this computer's address")
+const prefix = (p: string | undefined, fallback: string) => (p || fallback).replace(/\/+$/, '')
 </script>
 
 <template>
@@ -77,11 +83,22 @@ const consoleUrl = computed(() => `http://127.0.0.1:${more.value.consolePort ?? 
         <label class="pp-field"><span>Port</span><input v-model.number="more.mqttBridgePort" class="pb-input" type="number" placeholder="1883" /></label>
         <label class="pp-field"><span>Address prefix</span><input v-model="more.mqttBridgeNamespace" class="pb-input" placeholder="/mqtt" /></label>
       </div>
+      <p v-if="more.mqttBridgeEnabled && open" class="pb-hint">
+        On the board: server <code>{{ here }}</code>, port <code>{{ more.mqttBridgePort || 1883 }}</code>.
+        A message on <code>home/temp</code> arrives as <code>{{ prefix(more.mqttBridgeNamespace, '/mqtt') }}/home/temp</code>.
+      </p>
       <label class="line"><input v-model="more.oscBridgeEnabled" type="checkbox" :disabled="off" /><span>Take OSC from apps and tablets</span></label>
       <div v-if="more.oscBridgeEnabled" class="grid">
         <label class="pp-field"><span>Port</span><input v-model.number="more.oscBridgePort" class="pb-input" type="number" placeholder="8000" /></label>
         <label class="pp-field"><span>Address prefix</span><input v-model="more.oscBridgeNamespace" class="pb-input" placeholder="/osc" /></label>
       </div>
+      <p v-if="more.oscBridgeEnabled && open" class="pb-hint">
+        In the app: host <code>{{ here }}</code>, port <code>{{ more.oscBridgePort || 8000 }}</code>.
+        <code>/1/fader1</code> arrives as <code>{{ prefix(more.oscBridgeNamespace, '/osc') }}/1/fader1</code>.
+      </p>
+      <p v-if="(more.oscBridgeEnabled || more.mqttBridgeEnabled) && !open" class="pb-hint shut">
+        Only this computer can reach these until <b>Let other computers join</b> is on, above.
+      </p>
       <p v-if="more.oscBridgeEnabled || more.mqttBridgeEnabled" class="pb-hint">OSC has no passwords, and MQTT gear is let in without one: anyone who can reach these ports can send.</p>
     </details>
 
@@ -177,6 +194,7 @@ const consoleUrl = computed(() => `http://127.0.0.1:${more.value.consolePort ?? 
 <style scoped>
 .more { margin-top: var(--sp4); border-top: 1.5px solid var(--seam); }
 .warnline { margin: var(--sp3) 0 0; color: var(--ember); }
+.shut { color: var(--ember); }
 details { border-bottom: 1.5px solid var(--seam); padding: var(--sp2) 0; }
 summary { display: flex; align-items: baseline; gap: var(--sp3); padding: var(--sp2) 0; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }

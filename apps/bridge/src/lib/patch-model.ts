@@ -125,7 +125,7 @@ export const KIND_NAMES: Record<string, string> = {
   artnet: 'Art-Net',
   sacn: 'sACN',
   dmx: 'DMX interface',
-  mqtt: 'MQTT broker',
+  mqtt: 'MQTT',
   websocket: 'WebSocket',
   socketio: 'Socket.IO',
   http: 'HTTP',

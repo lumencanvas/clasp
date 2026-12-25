@@ -61,7 +61,7 @@ export const CATEGORIES: Category[] = [
   },
   {
     id: 'studio-in', side: 'in', icon: 'studio', tech: 'CLASP',
-    title: 'Something on the Studio', blurb: 'Apps and boards already connected to this Bridge with a CLASP library.',
+    title: 'Something on the Studio', blurb: 'Apps with a CLASP library, and MQTT or OSC gear the Studio lets in directly.',
   },
   {
     id: 'test', side: 'in', icon: 'wave', tech: 'built in',
