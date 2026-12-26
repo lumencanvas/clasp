@@ -1,21 +1,39 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import ValueDetail from '../components/ValueDetail.vue'
 import { api, type Param } from '../lib/api'
 import { ago, count, value } from '../lib/format'
-import { app, can } from '../lib/session'
+import { allows, app } from '../lib/session'
 
 const LIMIT = 2000
-const prefix = ref('')
+const route = useRoute()
+// Opened on one address (from search): show its parent, select it.
+const opened = typeof route.query.at === 'string' ? route.query.at : ''
+const prefix = ref(opened ? opened.slice(0, opened.lastIndexOf('/')) : '')
 const filter = ref('')
 const params = shallowRef<Param[]>([])
 const total = ref(0)
 const error = ref('')
 const loading = ref(false)
 
-const address = ref('')
-const draft = ref('')
-const saveError = ref('')
-const saved = ref('')
+const address = ref(opened)
+const view = ref<'values' | 'patterns'>('values')
+const fresh = ref('')
+const picked = computed(() => params.value.find((p) => p.address === address.value) ?? null)
+
+const patterns = shallowRef<{ pattern: string; holders: number }[]>([])
+const patternTotal = ref(0)
+async function loadPatterns() {
+  try {
+    const body = await api.get<{ patterns: { pattern: string; holders: number }[]; total: number }>('/patterns')
+    patterns.value = body.patterns
+    patternTotal.value = body.total
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+}
+watch(view, (v) => v === 'patterns' && loadPatterns())
 
 async function load() {
   loading.value = true
@@ -38,7 +56,9 @@ watch(prefix, load, { immediate: true })
 let timer: number | undefined
 onMounted(() => {
   timer = window.setInterval(() => {
-    if (document.visibilityState === 'visible' && !loading.value) void load()
+    if (document.visibilityState !== 'visible' || loading.value) return
+    if (view.value === 'patterns') void loadPatterns()
+    else void load()
   }, 3000)
 })
 onUnmounted(() => window.clearInterval(timer))
@@ -66,27 +86,23 @@ const rows = computed(() => {
 
 function pick(p: Param) {
   address.value = p.address
-  draft.value = JSON.stringify(p.value)
-  saved.value = ''
-  saveError.value = ''
 }
 
-async function save() {
-  saveError.value = ''
-  saved.value = ''
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(draft.value)
-  } catch {
-    parsed = draft.value
-  }
-  try {
-    const result = await api.post<{ revision: number }>('/params', { address: address.value.trim(), value: parsed })
-    saved.value = `Set. Revision ${result.revision}; every subscriber received it.`
-    await load()
-  } catch (e) {
-    saveError.value = (e as Error).message
-  }
+function openFresh() {
+  const a = fresh.value.trim()
+  if (!a) return
+  address.value = a.startsWith('/') ? a : `/${a}`
+  fresh.value = ''
+}
+
+function exportJson() {
+  const body = { exported_at: new Date().toISOString(), pattern: prefix.value ? `${prefix.value}/**` : '/**', total: total.value, params: params.value }
+  const blob = new Blob([JSON.stringify(body, null, 2) + '\n'], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `values${prefix.value.replace(/\//g, '-') || '-all'}.json`
+  a.click()
+  URL.revokeObjectURL(a.href)
 }
 </script>
 
@@ -97,11 +113,36 @@ async function save() {
         <h1 class="h" style="font-size: 34px">Address space</h1>
         <span>Every value the server holds, by address: what a client joining now would receive. Refreshes every few seconds.</span>
       </div>
-      <button class="btn" :disabled="loading" @click="load">{{ loading ? 'Loading...' : 'Refresh' }}</button>
+      <div class="row" style="gap: 8px">
+        <div class="seg" role="group" aria-label="What to show">
+          <button class="btn" type="button" :aria-pressed="view === 'values'" @click="view = 'values'">Values</button>
+          <button class="btn" type="button" :aria-pressed="view === 'patterns'" @click="view = 'patterns'">Subscriptions</button>
+        </div>
+        <button v-if="view === 'values' && allows('export') && params.length" class="btn" type="button" @click="exportJson">Download JSON</button>
+      </div>
     </div>
 
     <p v-if="error" class="banner bad" role="alert">{{ error }}</p>
 
+    <section v-if="view === 'patterns'" class="card stack">
+      <span class="lbl">What clients listen to</span>
+      <span class="dim" style="font-size: 13px">Every subscription pattern held now, most held first. {{ count(patternTotal) }} different patterns.</span>
+      <table class="t">
+        <thead><tr><th scope="col">Pattern</th><th scope="col">Held by</th></tr></thead>
+        <tbody>
+          <tr v-for="p in patterns" :key="p.pattern"><td class="m" style="font-size: 12px">{{ p.pattern }}</td><td class="m">{{ count(p.holders) }}</td></tr>
+        </tbody>
+      </table>
+      <div v-if="!patterns.length" class="empty">No client is subscribed to anything.</div>
+    </section>
+
+    <div v-if="view === 'values' && !loading && total === 0 && !prefix" class="card stack">
+      <span class="lbl">No values yet</span>
+      <span>A value appears here the first time a client sets it. Clients that join later receive every value held here.</span>
+      <div class="row" style="gap: 8px"><RouterLink class="btn p" to="/connect">Connect something</RouterLink></div>
+    </div>
+
+    <template v-if="view === 'values'">
     <nav class="row m" aria-label="Where you are" style="gap: 4px; font-size: 13px">
       <button class="btn sm" @click="prefix = ''">/</button>
       <template v-for="c in crumbs" :key="c.path">
@@ -133,7 +174,7 @@ async function save() {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="p in rows" :key="p.address" class="pick" tabindex="0" @click="pick(p)" @keydown.enter="pick(p)">
+              <tr v-for="p in rows" :key="p.address" class="pick" :aria-selected="address === p.address" tabindex="0" @click="pick(p)" @keydown.enter="pick(p)">
                 <td class="m" style="font-size: 12px">{{ p.address }}<span v-if="p.lock_holder" class="pill warn" style="margin-left: 6px">locked</span></td>
                 <td class="m" style="font-size: 12px; max-width: 340px; overflow: hidden; text-overflow: ellipsis">{{ value(p.value) }}</td>
                 <td class="m dim" style="font-size: 12px">{{ p.written_at ? ago(p.written_at) : '' }}</td>
@@ -146,21 +187,19 @@ async function save() {
         </div>
       </div>
 
-      <form v-if="can('operator')" class="card stack" style="flex: 1 1 280px; gap: 12px" @submit.prevent="save">
-        <span class="lbl">Set a value</span>
-        <label class="field">
-          <span class="lbl">Address</span>
-          <input v-model="address" class="in" placeholder="/stage/dimmer" required spellcheck="false" />
-        </label>
-        <label class="field">
-          <span class="lbl">Value, as JSON</span>
-          <textarea v-model="draft" class="in" placeholder="0.5" required spellcheck="false" />
-        </label>
-        <span class="dim" style="font-size: 13px">Goes to every subscriber, like any client's write, and is recorded in the audit log under your name.</span>
-        <p v-if="saveError" class="error" role="alert" style="margin: 0">{{ saveError }}</p>
-        <p v-if="saved" role="status" style="margin: 0; color: var(--ok); font-weight: 600">{{ saved }}</p>
-        <button class="btn p" type="submit">Set</button>
-      </form>
+      <div class="stack" style="flex: 1 1 320px; min-width: 280px; gap: 12px">
+        <ValueDetail v-if="address" :address="address" :param="picked" @close="address = ''" @changed="load" />
+        <form v-else-if="allows('write')" class="card stack" style="gap: 10px" @submit.prevent="openFresh">
+          <span class="lbl">Set a new value</span>
+          <label class="field">
+            <span class="lbl">Address</span>
+            <input v-model="fresh" class="in" placeholder="/stage/dimmer" required spellcheck="false" />
+          </label>
+          <button class="btn" type="submit">Open</button>
+          <span class="dim" style="font-size: 12px">Or pick a value in the list to see who listens to it and who may change it.</span>
+        </form>
+      </div>
     </div>
+    </template>
   </div>
 </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api, type HostInfo } from '../lib/api'
 import { usePoll } from '../lib/poll'
 import { app } from '../lib/session'
@@ -7,6 +8,13 @@ import { app } from '../lib/session'
 const { data, error } = usePoll(() => api.get<HostInfo>('/host'), 15000)
 const onlyChanged = ref(false)
 const copied = ref(false)
+// Opened on one setting (from search): bring it into view and mark it.
+const focus = typeof useRoute().query.flag === 'string' ? (useRoute().query.flag as string) : ''
+watch(data, async (d) => {
+  if (!focus || !d) return
+  await nextTick()
+  document.getElementById(`setting-${focus}`)?.scrollIntoView({ block: 'center' })
+}, { once: true })
 
 const sections = computed(() => {
   const groups = new Map<string, HostInfo['settings']>()
@@ -82,7 +90,7 @@ async function copy() {
         </div>
         <div v-for="[section, items] in sections" :key="section" class="stack" style="gap: 0">
           <span class="lbl" style="padding: 8px 0; border-bottom: 1.5px solid var(--line)">{{ section }}</span>
-          <div v-for="s in items" :key="s.flag" class="row" style="justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--hair); gap: 16px">
+          <div v-for="s in items" :id="`setting-${s.flag}`" :key="s.flag" class="row" :class="{ focus: s.flag === focus }" style="justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--hair); gap: 16px">
             <div class="stack" style="gap: 0; flex: 1 1 260px">
               <span>{{ s.label }}</span>
               <span v-if="app.advanced" class="m dim" style="font-size: 11px">{{ s.flag }}</span>
@@ -104,3 +112,7 @@ async function copy() {
     </template>
   </div>
 </template>
+
+<style scoped>
+.focus { background: var(--tealbg); outline: 1.5px solid var(--teal); }
+</style>

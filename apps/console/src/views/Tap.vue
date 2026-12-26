@@ -1,15 +1,34 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import CheckAs from '../components/CheckAs.vue'
 import Icon from '../components/Icon.vue'
+import SendSignal from '../components/SendSignal.vue'
+import { api, type Session } from '../lib/api'
 import { clock, count, value } from '../lib/format'
+import { allows } from '../lib/session'
 
-interface Item { k: 'set' | 'publish'; a: string; s?: string; v?: unknown; r?: number; t: number }
+interface Item { k: 'set' | 'publish'; a: string; s?: string; v?: unknown; r?: number; w?: string; t: number }
 interface Batch { items: Item[]; skipped: number; dropped: number }
 
 const KEEP = 500
 const TYPES = ['param', 'event', 'stream', 'gesture', 'timeline'] as const
 
+const route = useRoute()
 const patterns = ref('/**')
+// Only what one client wrote: from the Clients page, or picked here.
+const writer = ref(typeof route.query.writer === 'string' ? route.query.writer : '')
+const names = ref(new Map<string, string>())
+onMounted(async () => {
+  try {
+    const list = await api.get<Session[]>('/sessions')
+    names.value = new Map(list.map((x) => [x.id, x.subject ?? x.name]))
+  } catch {
+    // Names are a courtesy; ids still show.
+  }
+  if (writer.value) start()
+})
+const who = (w?: string) => (w ? (names.value.get(w) ?? w) : '')
 const types = ref<string[]>([])
 const view = ref<'feed' | 'latest'>('feed')
 const paused = ref(false)
@@ -69,7 +88,21 @@ function stop() {
 
 onUnmounted(stop)
 
-const latestRows = computed(() => [...latest.value.values()].sort((a, b) => a.a.localeCompare(b.a)))
+const latestRows = computed(() => [...latest.value.values()].filter(mine).sort((a, b) => a.a.localeCompare(b.a)))
+function mine(item: Item) {
+  return !writer.value || item.w === writer.value
+}
+const shown = computed(() => feed.value.filter(mine))
+
+function saveCapture() {
+  const lines = [...feed.value].reverse().map((i) => JSON.stringify({ at: new Date(i.t).toISOString(), kind: kind(i), address: i.a, value: i.v ?? null, revision: i.r ?? null, writer: i.w ?? null }))
+  const blob = new Blob([lines.join('\n') + '\n'], { type: 'application/x-ndjson' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `tap-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.jsonl`
+  a.click()
+  URL.revokeObjectURL(a.href)
+}
 const kind = (item: Item) => item.s ?? (item.k === 'set' ? 'param' : 'event')
 </script>
 
@@ -107,8 +140,14 @@ const kind = (item: Item) => item.s ?? (item.k === 'set' ? 'param' : 'event')
         </div>
         <span class="spacer" style="flex: 1" />
         <span class="pill" :class="status === 'live' ? 'ok' : 'teal'">{{ status === 'live' ? `Live . ${count(rate)} a second` : status === 'opening' ? 'Opening' : 'Not running' }}</span>
-        <span v-if="skipped" class="pill warn">{{ count(skipped) }} skipped</span>
-        <span v-if="dropped" class="pill warn">{{ count(dropped) }} dropped</span>
+        <span v-if="skipped" class="pill warn" title="Signals the page did not receive because more than 4,000 a second crossed these patterns. Narrow the patterns to see them all.">{{ count(skipped) }} skipped</span>
+        <span v-if="dropped" class="pill warn" title="Signals the router did not hand to the tap because it fell behind. Real clients are not affected.">{{ count(dropped) }} dropped</span>
+        <button v-if="allows('export') && feed.length" type="button" class="btn" @click="saveCapture">Save capture</button>
+      </div>
+      <div v-if="writer" class="row" style="gap: 8px">
+        <span class="pill teal">Only from {{ who(writer) }}</span>
+        <button type="button" class="btn sm" @click="writer = ''">Show everyone</button>
+        <span class="dim" style="font-size: 12px">Values only: events do not record who sent them.</span>
       </div>
     </form>
 
@@ -116,13 +155,17 @@ const kind = (item: Item) => item.s ?? (item.k === 'set' ? 'param' : 'event')
 
     <div class="card scroll" style="padding: 0; max-height: 62vh">
       <table v-if="view === 'feed'" class="t" style="min-width: 640px">
-        <thead><tr><th scope="col">Time</th><th scope="col">Type</th><th scope="col">Address</th><th scope="col">Value</th></tr></thead>
+        <thead><tr><th scope="col">Time</th><th scope="col">Type</th><th scope="col">Address</th><th scope="col">Value</th><th scope="col">By</th></tr></thead>
         <tbody>
-          <tr v-for="(item, i) in feed" :key="`${item.t}-${i}`">
+          <tr v-for="(item, i) in shown" :key="`${item.t}-${i}`">
             <td class="m dim" style="font-size: 12px">{{ clock(item.t) }}</td>
             <td><span class="pill" :class="kind(item)">{{ kind(item) }}</span></td>
             <td class="m" style="font-size: 12px">{{ item.a }}</td>
             <td class="m" style="font-size: 12px">{{ item.v === undefined ? '' : value(item.v, 120) }}</td>
+            <td class="m dim" style="font-size: 12px">
+              <button v-if="item.w && !item.w.includes(':')" type="button" class="link" :title="`Only show what ${who(item.w)} wrote`" @click="writer = item.w">{{ who(item.w) }}</button>
+              <span v-else>{{ item.w ?? '' }}</span>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -138,7 +181,17 @@ const kind = (item: Item) => item.s ?? (item.k === 'set' ? 'param' : 'event')
           </tr>
         </tbody>
       </table>
-      <div v-if="!feed.length" class="empty">{{ status === 'live' ? 'Listening. Nothing has crossed these patterns yet.' : 'Start the tap to watch signals.' }}</div>
+      <div v-if="!shown.length" class="empty">{{ status === 'live' ? (writer && feed.length ? 'Nothing from this client yet.' : 'Listening. Nothing has crossed these patterns yet.') : 'Start the tap to watch signals.' }}</div>
+    </div>
+
+    <div class="cols">
+      <SendSignal v-if="allows('write')" />
+      <CheckAs />
     </div>
   </div>
 </template>
+
+<style scoped>
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; }
+.link { background: none; border: 0; padding: 0; font: inherit; color: var(--teal); text-decoration: underline; cursor: pointer; }
+</style>

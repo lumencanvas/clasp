@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import { app, refresh } from './lib/session'
+import { app, loadHost, refresh } from './lib/session'
 
 const routes: RouteRecordRaw[] = [
   { path: '/setup', component: () => import('./views/Setup.vue'), meta: { bare: true } },
@@ -9,6 +9,9 @@ const routes: RouteRecordRaw[] = [
   { path: '/clients', component: () => import('./views/Clients.vue'), meta: { title: 'Clients' } },
   { path: '/addresses', component: () => import('./views/Addresses.vue'), meta: { title: 'Address space' } },
   { path: '/tap', component: () => import('./views/Tap.vue'), meta: { title: 'Signal tap' } },
+  { path: '/connect', component: () => import('./views/Connect.vue'), meta: { title: 'Connect something' } },
+  { path: '/access', component: () => import('./views/Access.vue'), meta: { title: 'Access' } },
+  { path: '/automations', component: () => import('./views/Automations.vue'), meta: { title: 'Automations' } },
   { path: '/settings', component: () => import('./views/Settings.vue'), meta: { title: 'Settings' } },
   { path: '/people', component: () => import('./views/People.vue'), meta: { title: 'People and audit', role: 'admin' } },
   { path: '/:rest(.*)*', redirect: '/' },
@@ -24,6 +27,7 @@ router.beforeEach(async (to) => {
   if (state.me.must_change) return to.path === '/password' ? true : '/password'
   if (to.path === '/setup' || to.path === '/login') return '/'
   if (to.meta.role === 'admin' && state.me.role !== 'admin') return '/'
+  if (!app.host) await loadHost()
   return true
 })
 

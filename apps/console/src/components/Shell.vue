@@ -2,32 +2,23 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../lib/api'
-import { app, can, refresh } from '../lib/session'
+import { groups, off, shown } from '../lib/nav'
+import { app, refresh } from '../lib/session'
 import Icon from './Icon.vue'
+import Logo from './Logo.vue'
+import Palette from './Palette.vue'
 
 const route = useRoute()
 const router = useRouter()
 
-const groups = computed(() => [
-  {
-    label: 'Watch',
-    items: [
-      { to: '/', label: 'Overview', icon: 'overview' },
-      { to: '/clients', label: 'Clients', icon: 'clients' },
-      { to: '/addresses', label: 'Address space', icon: 'tree' },
-      { to: '/tap', label: 'Signal tap', icon: 'tap' },
-    ],
-  },
-  {
-    label: 'Configure',
-    items: [{ to: '/settings', label: 'Settings', icon: 'settings' }],
-  },
-  ...(can('admin')
-    ? [{ label: 'Team', items: [{ to: '/people', label: 'People and audit', icon: 'people' }] }]
-    : []),
-])
+const visible = computed(() =>
+  groups
+    .map((g) => ({ ...g, pages: g.pages.filter(shown) }))
+    .filter((g) => g.pages.length),
+)
 
 const me = computed(() => app.state?.me)
+const open = computed(() => !app.host?.capabilities?.includes('auth') && app.host?.product === 'clasp-relay')
 
 async function signOut() {
   await api.post('/logout').catch(() => undefined)
@@ -40,27 +31,25 @@ async function signOut() {
   <div class="shell">
     <nav aria-label="Console sections" class="side">
       <div class="brand">
-        <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
-          <rect width="32" height="32" fill="var(--ink)" />
-          <rect x="6" y="6" width="20" height="20" fill="none" stroke="var(--teal)" stroke-width="3" />
-          <rect x="13" y="13" width="6" height="6" fill="var(--teal)" />
-        </svg>
+        <Logo :size="34" />
         <div class="stack" style="gap: 0">
           <span class="h" style="font-size: 20px">CLASP</span>
           <span class="lbl" style="font-size: 10px">Console {{ app.state?.version }}</span>
         </div>
       </div>
-      <div v-for="g in groups" :key="g.label" class="group">
+      <div v-for="g in visible" :key="g.label" class="group">
         <span class="lbl" style="padding: 0 12px 4px; font-size: 10px">{{ g.label }}</span>
         <RouterLink
-          v-for="it in g.items"
+          v-for="it in g.pages"
           :key="it.to"
           :to="it.to"
           class="nav"
+          :class="{ off: off(it) }"
           :aria-current="route.path === it.to ? 'page' : undefined"
         >
           <Icon :name="it.icon" />
           <span>{{ it.label }}</span>
+          <span v-if="off(it)" class="lbl offtag">off</span>
         </RouterLink>
       </div>
       <div class="me">
@@ -78,7 +67,9 @@ async function signOut() {
     </nav>
     <div class="body">
       <header class="top">
-        <span class="pill teal"><span class="dot" />{{ app.state?.product || 'CLASP' }} {{ app.state?.version }}</span>
+        <span class="pill teal" :title="app.host?.product"><span class="dot" />{{ app.state?.product || 'CLASP' }} {{ app.state?.version }}</span>
+        <span v-if="open" class="pill warn" title="Anyone who can reach this relay may read and write everything">Open: no sign-in</span>
+        <Palette />
         <span class="spacer" />
         <div role="group" aria-label="Detail level" class="seg">
           <button class="btn" :aria-pressed="!app.advanced" @click="app.advanced = false">Simple</button>
@@ -110,6 +101,8 @@ async function signOut() {
 }
 .nav:hover { background: var(--warm); color: var(--ink); }
 .nav[aria-current='page'] { background: var(--ink); color: var(--paper); box-shadow: 3px 3px 0 var(--teal); }
+.nav.off { color: var(--dim); }
+.offtag { margin-left: auto; font-size: 9px; }
 .me { margin-top: auto; padding: 18px 6px 0; display: flex; flex-direction: column; gap: 8px; }
 .who { border: 1.5px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 2px; background: var(--paper); }
 .body { flex: 1; min-width: 0; display: flex; flex-direction: column; }

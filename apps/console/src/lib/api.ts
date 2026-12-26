@@ -43,6 +43,8 @@ export interface ConsoleState {
   setup: boolean
   setup_name: string | null
   me: Me | null
+  /** What the person signed in may do (see crates/clasp-console/src/actions.rs). */
+  actions: string[]
   product: string
   version: string
   password_min: number
@@ -51,7 +53,23 @@ export interface ConsoleState {
 
 export interface Note { level: 'warn' | 'info'; title: string; detail: string }
 
-export interface Sample { at: number; sessions: number; subscriptions: number; params: number }
+export interface Sample {
+  at: number
+  span: number
+  sessions: number
+  subscriptions: number
+  params: number
+  frames_in: number
+  frames_out: number
+  dropped: number
+  queue_max: number
+  cpu: number
+  rss: number
+}
+
+export type Window = '1h' | '24h' | '7d'
+
+export interface Change { at: number; actor: string; action: string; target: string; detail?: string }
 
 export interface Overview {
   name: string
@@ -64,6 +82,10 @@ export interface Overview {
   signals: number
   clustered: boolean
   history: Sample[]
+  since: number
+  latest: Sample | null
+  transports: Record<string, number>
+  slowest: { id: string; name: string; queued: number; dropped: number } | null
   product: string
   version: string
   notes: Note[]
@@ -84,6 +106,10 @@ export interface Session {
   dropped: number
   token_expires_at: number | null
   internal: boolean
+  frames_in: number
+  frames_out: number
+  queued: number | null
+  queued_bytes: number | null
 }
 
 export interface SessionDetail extends Session {
@@ -109,7 +135,11 @@ export interface HostInfo {
   settings: { section: string; label: string; flag: string; value: string; changed: boolean }[]
   command_line: string | null
   notes: Note[]
+  /** Keys of what this host has turned on, such as `auth` or `journal`. */
+  capabilities: string[]
 }
+export interface Reach { host_name: string | null; addresses: string[] }
+export interface HostBody extends HostInfo { reach: Reach }
 
 export interface Person {
   name: string
