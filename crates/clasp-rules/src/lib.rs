@@ -50,9 +50,11 @@
 pub mod engine;
 pub mod error;
 pub mod file;
+pub mod render;
 pub mod rule;
 
 pub use engine::{PendingAction, RulesEngine};
 pub use error::{Result, RulesError};
 pub use file::{parse_rules_file, parse_rules_file_replacing};
+pub use render::{render_rule, render_rules_file};
 pub use rule::{CompareOp, Condition, Rule, RuleAction, Transform, Trigger};

@@ -27,6 +27,8 @@ pub struct RulesEngine {
     rules: HashMap<String, Rule>,
     /// Last fire time for cooldown tracking
     last_fired: HashMap<String, Instant>,
+    /// Firings per rule since it was added or last replaced.
+    fired: HashMap<String, u64>,
     /// Currently evaluating rules (for loop detection)
     evaluating: Vec<String>,
 }
@@ -37,6 +39,7 @@ impl RulesEngine {
         Self {
             rules: HashMap::new(),
             last_fired: HashMap::new(),
+            fired: HashMap::new(),
             evaluating: Vec::new(),
         }
     }
@@ -51,12 +54,17 @@ impl RulesEngine {
                 "rule must have at least one action".into(),
             ));
         }
+        // A replaced rule starts counting again.
+        self.fired.remove(&rule.id);
+        self.last_fired.remove(&rule.id);
         self.rules.insert(rule.id.clone(), rule);
         Ok(())
     }
 
     /// Remove a rule by ID
     pub fn remove_rule(&mut self, id: &str) -> Result<()> {
+        self.fired.remove(id);
+        self.last_fired.remove(id);
         self.rules
             .remove(id)
             .map(|_| ())
@@ -71,6 +79,15 @@ impl RulesEngine {
     /// Get all rules
     pub fn rules(&self) -> impl Iterator<Item = &Rule> {
         self.rules.values()
+    }
+
+    /// How many times the rule `id` has fired, and when it last did,
+    /// since it was added or last replaced.
+    pub fn firings(&self, id: &str) -> (u64, Option<Instant>) {
+        (
+            self.fired.get(id).copied().unwrap_or(0),
+            self.last_fired.get(id).copied(),
+        )
     }
 
     /// Number of rules
@@ -208,6 +225,7 @@ impl RulesEngine {
 
             // Update last fired time
             self.last_fired.insert(rule_id.clone(), now);
+            *self.fired.entry(rule_id.clone()).or_default() += 1;
 
             // Clear evaluating
             self.evaluating.retain(|id| id != &rule_id);
@@ -281,6 +299,7 @@ impl RulesEngine {
             .collect();
 
         self.last_fired.insert(rule_id.to_string(), now);
+        *self.fired.entry(rule_id.to_string()).or_default() += 1;
         actions
     }
 
