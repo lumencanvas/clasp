@@ -1,0 +1,110 @@
+//! What each role may do in the console, in one table. Handlers check an
+//! action here, and the page is told the actions of the person signed in so
+//! it can offer only those. Hiding a button is a courtesy; this table is the
+//! rule.
+
+use crate::users::Role;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// See every page and number.
+    View,
+    /// Watch signals as they cross the router.
+    Tap,
+    /// Set or delete a value as the console.
+    Write,
+    /// Close a client's connection. It may come straight back.
+    Disconnect,
+    /// End a token, so its sessions close and it cannot come back.
+    Revoke,
+    /// Make a token for a client or a device.
+    Mint,
+    /// Turn rules on and off, add, change and remove them.
+    EditRules,
+    /// Download the address space or the client list.
+    Export,
+    /// See what people changed through the console, without where they
+    /// signed in from.
+    SeeChanges,
+    /// Add and change people, read the audit log.
+    ManagePeople,
+}
+
+impl Action {
+    pub const ALL: [Action; 10] = [
+        Action::View,
+        Action::Tap,
+        Action::Write,
+        Action::Disconnect,
+        Action::Revoke,
+        Action::Mint,
+        Action::EditRules,
+        Action::Export,
+        Action::SeeChanges,
+        Action::ManagePeople,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Action::View => "view",
+            Action::Tap => "tap",
+            Action::Write => "write",
+            Action::Disconnect => "disconnect",
+            Action::Revoke => "revoke",
+            Action::Mint => "mint",
+            Action::EditRules => "edit_rules",
+            Action::Export => "export",
+            Action::SeeChanges => "see_changes",
+            Action::ManagePeople => "manage_people",
+        }
+    }
+
+    /// The least role that may take this action.
+    pub fn least_role(self) -> Role {
+        match self {
+            Action::View | Action::Tap => Role::Viewer,
+            Action::Write
+            | Action::Disconnect
+            | Action::Revoke
+            | Action::Mint
+            | Action::EditRules
+            | Action::Export
+            | Action::SeeChanges => Role::Operator,
+            Action::ManagePeople => Role::Admin,
+        }
+    }
+}
+
+/// Every action `role` may take, as the page names them.
+pub fn allowed(role: Role) -> Vec<&'static str> {
+    Action::ALL
+        .into_iter()
+        .filter(|a| role >= a.least_role())
+        .map(Action::as_str)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_viewer_watches_and_changes_nothing() {
+        assert_eq!(allowed(Role::Viewer), ["view", "tap"]);
+    }
+
+    #[test]
+    fn only_an_admin_manages_people() {
+        assert!(!allowed(Role::Operator).contains(&"manage_people"));
+        assert!(allowed(Role::Admin).contains(&"manage_people"));
+    }
+
+    #[test]
+    fn each_higher_role_keeps_what_the_lower_one_had() {
+        let viewer = allowed(Role::Viewer);
+        let operator = allowed(Role::Operator);
+        let admin = allowed(Role::Admin);
+        assert!(viewer.iter().all(|a| operator.contains(a)));
+        assert!(operator.iter().all(|a| admin.contains(a)));
+    }
+}

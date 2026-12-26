@@ -19,6 +19,14 @@ pub struct HostInfo {
     /// Things an operator should look at, such as an open port without
     /// sign-in.
     pub notes: Vec<Note>,
+    /// What this host has turned on, by key, so the console shows the pages
+    /// that apply and says how to turn on the rest. Keys the console knows:
+    /// `auth` (token sign-in), `signing_key`, `caps`, `registry`,
+    /// `app_config`, `rules`, `lenses`, `journal`, `persist`, `replay` (the
+    /// event log), `federation`, `cluster` (a shared signal bus), `tls`,
+    /// `metrics`, `mqtt`, `osc`, `quic`, `websocket`, `rendezvous`,
+    /// `announce`. A key that is absent is off.
+    pub capabilities: Vec<String>,
 }
 
 /// One way in.
@@ -76,4 +84,17 @@ impl Note {
             detail: detail.into(),
         }
     }
+}
+
+/// A LensVM transform the host loaded: the first lens whose pattern
+/// matches a write transforms it.
+#[derive(Clone, Debug, Serialize)]
+pub struct Lens {
+    /// The addresses it applies to.
+    pub pattern: String,
+    /// The WebAssembly module, as the lenses file names it.
+    pub module: String,
+    /// The names of the settings it was given. Their values may be secret
+    /// and are not shown.
+    pub settings: Vec<String>,
 }

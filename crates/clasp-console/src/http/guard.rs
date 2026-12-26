@@ -159,6 +159,11 @@ pub(crate) struct Caller {
 }
 
 impl Caller {
+    /// Refuse unless the caller's role allows `action`.
+    pub(crate) fn may(&self, action: crate::actions::Action) -> Result<(), ApiError> {
+        self.require(action.least_role())
+    }
+
     /// Refuse unless the caller holds at least `role`.
     pub(crate) fn require(&self, role: Role) -> Result<(), ApiError> {
         if self.user.role >= role {

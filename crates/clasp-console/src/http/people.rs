@@ -6,8 +6,9 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use super::guard::Caller;
-use super::{ApiError, ApiResult, Shared};
+use super::{blocking, ApiError, ApiResult, Shared};
 use crate::accounts::PersonChange;
+use crate::actions::Action;
 use crate::audit::AuditEntry;
 use crate::users::Role;
 
@@ -24,7 +25,7 @@ pub(crate) struct Person {
 }
 
 pub(crate) async fn list(State(state): State<Shared>, caller: Caller) -> ApiResult<Vec<Person>> {
-    caller.require(Role::Admin)?;
+    caller.may(Action::ManagePeople)?;
     Ok(Json(
         state
             .accounts
@@ -48,17 +49,6 @@ fn role(text: &str) -> Result<Role, ApiError> {
     Role::parse(text).ok_or_else(|| ApiError::bad("The role is viewer, operator or admin."))
 }
 
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work).await.map_err(|_| {
-        ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Something failed on the server.",
-        )
-    })
-}
-
 #[derive(Deserialize)]
 pub(crate) struct AddBody {
     name: String,
@@ -71,7 +61,7 @@ pub(crate) async fn add(
     caller: Caller,
     Json(body): Json<AddBody>,
 ) -> Result<StatusCode, ApiError> {
-    caller.require(Role::Admin)?;
+    caller.may(Action::ManagePeople)?;
     let role = role(&body.role)?;
     blocking(move || {
         state
@@ -96,7 +86,7 @@ pub(crate) async fn change(
     Path(name): Path<String>,
     Json(body): Json<ChangeBody>,
 ) -> Result<StatusCode, ApiError> {
-    caller.require(Role::Admin)?;
+    caller.may(Action::ManagePeople)?;
     let change = PersonChange {
         role: body.role.as_deref().map(role).transpose()?,
         rename: body.rename.map(|n| n.trim().to_string()),
@@ -112,7 +102,7 @@ pub(crate) async fn remove(
     caller: Caller,
     Path(name): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    caller.require(Role::Admin)?;
+    caller.may(Action::ManagePeople)?;
     state.accounts.remove(&caller.user.name, &name)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -141,7 +131,7 @@ pub(crate) async fn audit(
     caller: Caller,
     Query(query): Query<AuditQuery>,
 ) -> ApiResult<AuditBody> {
-    caller.require(Role::Admin)?;
+    caller.may(Action::ManagePeople)?;
     let limit = query.limit.clamp(1, 1000);
     let body = blocking(move || {
         let audit = state.accounts.audit();

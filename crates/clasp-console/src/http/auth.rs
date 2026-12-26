@@ -7,7 +7,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use super::guard::{cookie, token_of, ClientIp, SignedIn};
-use super::{ApiError, Shared};
+use super::{blocking, ApiError, Shared};
 use crate::password::{MAX_LEN, MIN_LEN};
 
 #[derive(Serialize)]
@@ -24,6 +24,8 @@ pub(crate) struct StateBody {
     /// The pending admin's suggested name.
     setup_name: Option<String>,
     me: Option<Me>,
+    /// What the person signed in may do, as `crate::actions` names it.
+    actions: Vec<&'static str>,
     product: String,
     version: String,
     password_min: usize,
@@ -44,10 +46,16 @@ pub(crate) async fn state(
         });
     let setup = state.accounts.setup_pending();
     let host = state.host.read().unwrap();
+    let actions = me
+        .as_ref()
+        .and_then(|m| crate::users::Role::parse(m.role))
+        .map(crate::actions::allowed)
+        .unwrap_or_default();
     Json(StateBody {
         setup,
         setup_name: setup.then(|| state.config.admin_name.clone()),
         me,
+        actions,
         product: host.product.clone(),
         version: host.version.clone(),
         password_min: MIN_LEN,
@@ -68,19 +76,6 @@ fn signed_in(state: &Shared, token: &str) -> Response {
         [(header::SET_COOKIE, cookie(state, Some(token)))],
     )
         .into_response()
-}
-
-/// Hashing takes a fraction of a second of CPU: keep it off the async
-/// threads.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work).await.map_err(|_| {
-        ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Something failed on the server.",
-        )
-    })
 }
 
 pub(crate) async fn setup(

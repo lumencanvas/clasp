@@ -146,6 +146,9 @@ struct Item {
     v: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     r: Option<u64>,
+    /// Who wrote it: for a param whose revision is still the stored one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    w: Option<String>,
     /// Milliseconds since the Unix epoch, when the console saw it.
     t: u64,
 }
@@ -175,6 +178,7 @@ fn items(message: Message, out: &mut Vec<Item>) {
             s: Some("param".into()),
             v: Some(set.value),
             r: set.revision,
+            w: None,
             t,
         }),
         Message::Publish(publish) => out.push(Item {
@@ -185,6 +189,7 @@ fn items(message: Message, out: &mut Vec<Item>) {
                 .samples
                 .map(|s| Value::Array(s.into_iter().map(Value::Float).collect()))),
             r: None,
+            w: None,
             t,
         }),
         Message::Bundle(bundle) => {
@@ -230,6 +235,11 @@ async fn run(mut socket: WebSocket, mut tap: Tap, state: &Shared, token: &str) {
                 }
                 if pending.is_empty() && skipped == 0 {
                     continue;
+                }
+                for item in pending.iter_mut().filter(|i| i.k == "set") {
+                    if let Some(r) = item.r {
+                        item.w = state.router.writer_of(&item.a, r);
+                    }
                 }
                 let batch = Batch { items: &pending, skipped, dropped: tap.dropped() };
                 let text = serde_json::to_string(&batch).unwrap_or_default();

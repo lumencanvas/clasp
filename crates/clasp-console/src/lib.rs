@@ -36,12 +36,17 @@
 //! - Requests naming a host the console does not answer to are refused.
 
 pub mod accounts;
+pub mod actions;
 pub mod audit;
 pub mod config;
 mod files;
+mod history;
 pub mod host;
 mod http;
+pub mod keys;
 pub mod password;
+mod process;
+pub mod reach;
 mod secret;
 pub mod setup;
 mod signins;
@@ -53,8 +58,10 @@ use std::sync::{Arc, RwLock};
 use clasp_router::RouterAdmin;
 
 pub use accounts::{reset_password, AccountError, Accounts, PersonChange};
+pub use actions::Action;
 pub use config::{ConsoleConfig, DEFAULT_BIND};
-pub use host::{Feature, HostInfo, Listener, Note, Setting};
+pub use host::{Feature, HostInfo, Lens, Listener, Note, Setting};
+pub use keys::Keys;
 pub use users::Role;
 
 /// A console for one router. Cheap to clone.
@@ -68,9 +75,16 @@ pub(crate) struct State {
     pub(crate) router: RouterAdmin,
     pub(crate) host: RwLock<HostInfo>,
     pub(crate) accounts: Accounts,
-    pub(crate) history: http::History,
+    pub(crate) history: history::History,
     /// Taps open, by the person who opened them.
     pub(crate) taps: std::sync::Mutex<std::collections::HashMap<String, usize>>,
+    /// The keys the console makes, when the host checks them (see
+    /// [`Console::use_keys`]).
+    pub(crate) keys: RwLock<Option<Arc<Keys>>>,
+    /// Where rule changes are written, when the host has a rules file.
+    pub(crate) rules_file: RwLock<Option<std::path::PathBuf>>,
+    /// The LensVM transforms the host loaded, in the order they apply.
+    pub(crate) lenses: RwLock<Vec<Lens>>,
     setup_token: RwLock<Option<String>>,
     /// Held while the console runs, so a password reset from the command
     /// line cannot be overwritten by it (see `files::hold`).
@@ -108,8 +122,11 @@ impl Console {
                 router,
                 host: RwLock::new(host),
                 accounts,
-                history: http::History::default(),
+                history: history::History::default(),
                 taps: Default::default(),
+                keys: RwLock::new(None),
+                rules_file: RwLock::new(None),
+                lenses: RwLock::new(Vec::new()),
                 setup_token: RwLock::new(token),
                 _held: held,
             }),
@@ -130,6 +147,26 @@ impl Console {
     /// Where the setup token is also written, owner-only.
     pub fn setup_token_path(&self) -> std::path::PathBuf {
         self.state.accounts.setup.path().to_path_buf()
+    }
+
+    /// Let people make and revoke keys for clients. Pass the same store
+    /// the router's validator chain checks, opened on this console's data
+    /// directory with [`Keys::open`]; without it the Access page says keys
+    /// are not available.
+    pub fn use_keys(&self, keys: Arc<Keys>) {
+        *self.state.keys.write().unwrap() = Some(keys);
+    }
+
+    /// Write rule changes made in the console to `path`, the rules file
+    /// the host loaded at start, so they outlast a restart. Without it
+    /// changes are live only until the host restarts, and the page says so.
+    pub fn use_rules_file(&self, path: impl Into<std::path::PathBuf>) {
+        *self.state.rules_file.write().unwrap() = Some(path.into());
+    }
+
+    /// Show the LensVM transforms the host loaded, in the order they apply.
+    pub fn use_lenses(&self, lenses: Vec<Lens>) {
+        *self.state.lenses.write().unwrap() = lenses;
     }
 
     /// Replace what the console shows about its host program.
@@ -153,7 +190,7 @@ impl Console {
 
     /// Serve on a listener already bound.
     pub async fn serve_on(self, listener: tokio::net::TcpListener) -> std::io::Result<()> {
-        http::spawn_sampler(Arc::clone(&self.state));
+        history::spawn(Arc::downgrade(&self.state));
         let app = self.routes();
         axum::serve(
             listener,
