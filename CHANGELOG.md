@@ -4,6 +4,21 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 
 ## [Unreleased]
 
+### Added
+
+- CLASP Console: pages are grouped by what people come to do, with search across them, the real logo, and only the pages that the person's role and the host's features allow. A new relay shows a day zero page: where clients reach it, whether sign-in and storage are on, and what to do next. Connect something gives code for JavaScript, Python, Rust and the CLI with this relay's address filled in.
+- CLASP Console: the Overview charts messages in and out over the last hour, day or week (sampled every 5 seconds, kept at three resolutions), says what needs attention (a nearly full relay, a client falling behind, drops, CPU), how clients connect, how much room is left, and the recent changes people made.
+- CLASP Console: Clients shows each client's message rates and queue, sorts by busiest or fullest queue, exports CSV, and links to a tap of what one client writes. Address space shows a value's history while open, who listens to it, who may change it (scopes and rules), and the writer of the current value; a value is cleared by setting null, as the protocol has no delete.
+- CLASP Console: the tap names who wrote each value and saves a capture as JSON Lines. Operators can set a value (optionally only at a revision) or publish an event, with the same thing shown as code. Check as asks whether a connected client may read, set or publish an address, which scope decides, and, given a value, whether the app's write rules let it through.
+- CLASP Console: Access makes keys for clients (`ckey_` tokens with scopes and an expiry, shown once and stored only as a hash), lists them, and revokes one, which also disconnects the clients holding it. The relay checks these keys beside its other tokens when sign-in is on. Only console admins may make a key with an admin scope.
+- CLASP Console: Automations lists the relay's rules in plain words with how often each fired, turns them on and off, and adds, edits and removes them with a form or as JSON. Changes are live at once and written to the `--rules` file. A patch (this control drives that address, shaped like this) can learn its addresses by moving the control. The lenses the relay loaded are listed with their patterns.
+- `clasp-rules`: `render_rules_file` and `render_rule` write rules in the documented file format, so a program that edits rules keeps the file readable. `RulesEngine::firings` says how often a rule fired and when it last did.
+- `clasp-router`: `RouterAdmin` gains per-client message counters and queue depth, who listens to and may write an address, subscription patterns, the writer of a value, a conditional set, publish, check as (with the write rules), disconnecting the holders of a token, and live rule editing.
+
+### Changed
+
+- Relay: interval rules run from the rules engine as it is now, checked every second, so an interval rule added, changed, turned off or removed while the relay runs takes effect without a restart. A rule that falls behind carries on from now instead of firing a burst.
+
 ## [5.1.0] - 2026-12-25
 
 ### Added

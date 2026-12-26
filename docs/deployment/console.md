@@ -8,11 +8,16 @@ order: 10
 
 The CLASP Console is a web page served by the relay or router itself. It shows:
 
-- every connected client, with what it speaks, its scopes, what it subscribes to and whether it keeps up;
-- the address space: every value held, by address, with a form to set one;
-- a live signal tap;
+- an overview: messages in and out over the last hour, day or week, what needs attention, how clients connect and how much room is left;
+- every connected client, with what it speaks, its scopes, its message rates and queue, what it subscribes to and whether it keeps up;
+- the address space: every value held, by address, who listens to it and who may change it, with a form to set one;
+- a live signal tap that names who wrote each value, a form to set a value or publish an event, and Check as, which asks whether a client may read or write an address;
+- keys for clients, made and revoked in the console (see [Keys for Clients](#keys-for-clients));
+- the rules the relay runs, which can be changed live (see [Automations](#automations));
 - the server's listeners, the features built in and turned on, and every setting in effect, with secrets hidden;
 - the people allowed into the console, and an audit log of what they changed.
+
+A page that needs a feature the server has off says how to turn it on.
 
 The console is off unless you turn it on. It needs nothing else: the page is built into the binary.
 
@@ -81,10 +86,22 @@ Admins add people from **People and audit**. A new person gets a first password 
 | Role | May |
 |------|-----|
 | viewer | See every page and use the signal tap |
-| operator | Also set values and disconnect clients |
-| admin | Also add, change and remove people, and read the audit log |
+| operator | Also set values, publish events, disconnect clients, make and revoke client keys, change rules, export lists, and see recent changes |
+| admin | Also add, change and remove people, read the audit log, and make keys with an admin scope |
 
 The console always keeps at least one admin who can sign in.
+
+## Keys for Clients
+
+With sign-in on (`--auth-port`), **Access** makes keys for clients: a label, one or more scopes such as `write:/lights/**`, and an expiry. The key is shown once; the console keeps only its hash, in `keys.json` in its data folder. The relay accepts these keys beside its other tokens, so a client connects with one at once. Revoking a key also disconnects every client holding it. A key no longer in use can then be forgotten.
+
+## Automations
+
+With a rules file (`--rules rules.json`; a file holding `{"rules": []}` is enough), **Automations** lists each rule in plain words with how often it fired and when it last did. Operators turn rules on and off, add, edit and remove them, with a form or as JSON. A change is live at once and written back to the rules file in the [documented format](../reference/rules-schema.md), so it outlasts a restart. Interval rules follow the change within a second.
+
+A patch is the simple rule: one control drives another address, as it is, from one range to another, as on or off, or upside down. **Learn** fills in an address by watching for the first one that moves twice, ignoring the ones already moving.
+
+The page also lists the lenses loaded with `--lenses`, in the order they apply, with the names of their settings but not their values.
 
 ## Forgotten Password
 
@@ -105,6 +122,8 @@ Stop the relay first: while it runs, the command refuses, since the running cons
 - Every change made through the console (values set, clients disconnected, people changed, sign-ins) is written to `audit.log` in its data folder. Each entry holds the hash of the one before it, and **People and audit** says whether the chain is intact.
 - A value set from the console reaches subscribers like any client's write, with the writer `console:<name>`. A disconnected client receives error 503 with the reason given, and may reconnect unless its token is revoked.
 - The signal tap sees everything on the server, regardless of client scopes. Give the console only to people who may see all traffic. Eight taps can be open at once, two per person; a page that stops reading is cut off after 10 seconds, and an open tap does not keep an idle sign-in alive.
+- Client keys are stored as SHA-256 hashes; the key itself is shown once, when it is made. Making, revoking and forgetting a key are audited.
+- A rule change rewrites the rules file in one step, keeping its permissions. Rules are checked as the rules file is: an action names one address, never a pattern.
 - The data folder is locked while the console runs, so two consoles cannot share one.
 
 ## Flags
@@ -133,3 +152,5 @@ tokio::spawn(console.serve());
 ```
 
 `Router::admin()` returns the operator handle the console uses. Other tools can use it directly: it lists sessions and their subscriptions, pages through the address space, sets values, disconnects sessions and opens taps.
+
+`Console::use_keys` makes client keys work (put the same `Keys` in the router's token validator chain), `Console::use_rules_file` names the file rule changes are written to, and `Console::use_lenses` lists the lenses. The Automations page needs the crate's `rules` feature.
