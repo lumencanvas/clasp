@@ -432,6 +432,9 @@ impl OscServerAdapter {
             debug!("OSC message from {} refused: {}", osc_session.peer_addr, e);
             return;
         }
+        if let Some(session) = self.sessions.get(&osc_session.clasp_session_id) {
+            session.outbox.received();
+        }
         if self.over_rate_limit(osc_session) {
             return;
         }

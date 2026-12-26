@@ -26,6 +26,7 @@ mod reply;
 mod rules;
 mod settle;
 mod slashless;
+mod traffic;
 mod welcome;
 mod write;
 pub use welcome::WelcomeSnapshot;

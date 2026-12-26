@@ -136,8 +136,11 @@ pub use event_log::{EventLog, ReplayConfig};
 pub use gesture::{GestureRegistry, GestureResult};
 pub use p2p::{analyze_address, P2PAddressType, P2PCapabilities};
 pub use rate_limit::{RateAdmit, RateLimit};
+#[cfg(feature = "rules")]
+pub use router::admin::RuleInfo;
 pub use router::admin::{
-    AdminError, ParamInfo, RouterAdmin, RouterStats, SessionInfo, SubscriptionInfo, Tap, TapOptions,
+    AdminError, CheckAction, CheckAnswer, Listener, ParamInfo, PatternCount, RouterAdmin,
+    RouterStats, SessionInfo, SubscriptionInfo, Tap, TapOptions, Writers,
 };
 #[cfg(feature = "quic")]
 pub use router::QuicServerConfig;

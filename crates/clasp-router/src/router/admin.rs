@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use clasp_core::state::UpdateError;
-use clasp_core::{Address, SecurityMode, SetMessage, Value};
+use clasp_core::{Address, SecurityMode, Value};
 use dashmap::DashMap;
 
 use super::teardown::{close_evicted, SharedHoldings};
@@ -23,9 +23,19 @@ use crate::delivery::Deliverer;
 use crate::session::{Peer, Session, SessionId};
 use crate::state::RouterState;
 use crate::subscription::SubscriptionManager;
-use crate::write_path::{self, WriteRefused};
 
+mod address;
+mod check;
+mod holders;
+#[cfg(feature = "rules")]
+mod rules;
+mod send;
 mod tap;
+
+pub use address::{Listener, PatternCount, Writers};
+pub use check::{CheckAction, CheckAnswer};
+#[cfg(feature = "rules")]
+pub use rules::RuleInfo;
 pub use tap::{Tap, TapOptions};
 
 /// The feature a session made by [`RouterAdmin::tap`] lists, so tools can
@@ -59,6 +69,13 @@ pub struct SessionInfo {
     pub token_expires_at: Option<SystemTime>,
     /// A session this router opened for itself, such as a signal tap.
     pub internal: bool,
+    /// Frames it has sent the router since it connected.
+    pub frames_in: u64,
+    /// Frames the router has sent it since it connected.
+    pub frames_out: u64,
+    /// Frames waiting in its send queue, and their bytes, when the
+    /// transport keeps a queue.
+    pub queued: Option<(usize, usize)>,
 }
 
 /// One subscription of a session.
@@ -139,6 +156,9 @@ pub struct RouterAdmin {
     holdings: SharedHoldings,
     deliverer: Deliverer,
     transforms: Option<Arc<dyn SignalTransform>>,
+    write_validator: Option<Arc<dyn super::WriteValidator>>,
+    #[cfg(feature = "rules")]
+    rules: Option<Arc<parking_lot::Mutex<clasp_rules::RulesEngine>>>,
     name: String,
     pod_id: String,
     security_mode: SecurityMode,
@@ -157,6 +177,9 @@ impl Router {
             holdings: self.shared_holdings(),
             deliverer: self.deliverer(),
             transforms: self.transforms.clone(),
+            write_validator: self.write_validator.clone(),
+            #[cfg(feature = "rules")]
+            rules: self.rules_engine().cloned(),
             name: self.config.name.clone(),
             pod_id: self.pod_id.clone(),
             security_mode: self.config.security_mode,
@@ -261,31 +284,7 @@ impl RouterAdmin {
     /// do not apply; the console decides who may do this. Returns the
     /// revision it got.
     pub async fn set(&self, address: &str, value: Value, actor: &str) -> Result<u64, AdminError> {
-        Address::parse(address).map_err(|e| AdminError::InvalidAddress(e.to_string()))?;
-        let set = SetMessage {
-            address: address.to_string(),
-            value,
-            revision: None,
-            lock: false,
-            unlock: false,
-            ttl: None,
-        };
-        let set = write_path::transformed(self.transforms.as_ref(), &set).into_owned();
-        // A client's SET arrives in a frame, so it always fits in one; a
-        // console's value does not, and one too large would be stored but
-        // never reach a subscriber or another pod.
-        clasp_core::codec::encode(&clasp_core::Message::Set(set.clone()))
-            .map_err(|e| AdminError::TooLarge(e.to_string()))?;
-        let writer: SessionId = format!("console:{actor}");
-        let bus = Some(self.bus.as_ref());
-        match write_path::write_param(&set, &writer, None, bus, &self.deliverer).await {
-            Ok((revision, frame)) => {
-                write_path::after_param_write(&set, frame, &writer, bus, &self.deliverer).await;
-                Ok(revision)
-            }
-            Err(WriteRefused::Update(error)) => Err(AdminError::Refused(error)),
-            Err(WriteRefused::Unavailable(reason)) => Err(AdminError::Unavailable(reason)),
-        }
+        self.set_if(address, value, actor, None).await
     }
 
     fn info(&self, session: &Session) -> SessionInfo {
@@ -303,6 +302,9 @@ impl RouterAdmin {
             dropped: session.total_drops(),
             token_expires_at: session.token_expires_at(),
             internal: session.features.iter().any(|f| f == TAP_FEATURE),
+            frames_in: session.outbox.frames().0,
+            frames_out: session.outbox.frames().1,
+            queued: session.outbox.queued().map(|q| (q.messages, q.bytes)),
         }
     }
 }

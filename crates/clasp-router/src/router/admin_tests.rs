@@ -265,3 +265,200 @@ async fn a_tap_with_a_bad_pattern_is_refused_and_leaves_nothing() {
     assert!(matches!(result, Err(AdminError::InvalidAddress(_))));
     eventually(|| admin.stats().sessions == 0).await;
 }
+
+#[tokio::test]
+async fn counts_the_frames_a_client_sends_and_is_sent() {
+    let router = router();
+    let alice = peer(&router, ALICE).await;
+    let admin = router.admin();
+    let before = admin.session(&alice.session_id).unwrap();
+    alice.send(subscribe(1, "/pub/**")).await;
+    alice.send(set("/pub/a", 1)).await;
+    eventually(|| {
+        let now = admin.session(&alice.session_id).unwrap();
+        now.frames_in >= before.frames_in + 2 && now.frames_out > before.frames_out
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn names_who_listens_to_an_address_and_who_may_write_it() {
+    let router = router();
+    let alice = peer(&router, ALICE).await;
+    let bob = peer(&router, BOB).await;
+    bob.send(subscribe(3, "/pub/**")).await;
+    let admin = router.admin();
+    eventually(|| admin.listeners("/pub/a", 10).unwrap().1 == 1).await;
+
+    let (listeners, total) = admin.listeners("/pub/a", 10).unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(listeners[0].session, bob.session_id);
+    assert_eq!(listeners[0].pattern, "/pub/**");
+    assert_eq!(admin.listeners("/other", 10).unwrap().1, 0);
+
+    let writers = admin.writers("/pub/a", 10).unwrap();
+    assert!(!writers.open);
+    // Both hold write:/**.
+    let ids: Vec<&str> = writers.sessions.iter().map(|s| s.0.as_str()).collect();
+    assert!(ids.contains(&alice.session_id.as_str()));
+    assert!(ids.contains(&bob.session_id.as_str()));
+    assert_eq!(writers.total, 2);
+    // Dave may write only /room and /clasp.
+    let dave = peer(&router, 3).await;
+    let room = admin.writers("/room/x", 10).unwrap();
+    assert!(room.sessions.iter().any(|s| s.0 == dave.session_id));
+    assert!(!admin
+        .writers("/pub/a", 10)
+        .unwrap()
+        .sessions
+        .iter()
+        .any(|s| s.0 == dave.session_id));
+
+    let (patterns, distinct) = admin.patterns(10);
+    assert_eq!(distinct, 1);
+    assert_eq!(patterns[0].holders, 1);
+    assert!(admin.listeners("no slash [", 10).is_err());
+}
+
+#[tokio::test]
+async fn a_conditional_set_applies_only_at_its_revision() {
+    let admin = router().admin();
+    let first = admin
+        .set_if("/pub/c", Value::Int(1), "ops", None)
+        .await
+        .unwrap();
+    let second = admin
+        .set_if("/pub/c", Value::Int(2), "ops", Some(first))
+        .await
+        .unwrap();
+    assert!(second > first);
+    assert!(matches!(
+        admin
+            .set_if("/pub/c", Value::Int(3), "ops", Some(first))
+            .await,
+        Err(AdminError::Refused(_))
+    ));
+    assert_eq!(
+        admin.writer_of("/pub/c", second).as_deref(),
+        Some("console:ops")
+    );
+    assert_eq!(admin.writer_of("/pub/c", first), None);
+    assert!(matches!(
+        admin.set_if("/pub/*", Value::Int(1), "ops", None).await,
+        Err(AdminError::InvalidAddress(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_published_event_reaches_subscribers_and_is_not_stored() {
+    let router = router();
+    let bob = peer(&router, BOB).await;
+    bob.send(subscribe(4, "/pub/**")).await;
+    let admin = router.admin();
+    eventually(|| admin.listeners("/pub/go", 10).unwrap().1 == 1).await;
+    let reached = admin
+        .publish("/pub/go", Value::Int(7), "ops")
+        .await
+        .unwrap();
+    assert_eq!(reached, 1);
+    sent(&bob, |m| match m {
+        Message::Publish(p) if p.address == "/pub/go" => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(admin.params("/pub/go", 10).unwrap().1, 0);
+}
+
+#[tokio::test]
+async fn check_as_names_the_scope_that_decides() {
+    let router = router();
+    let dave = peer(&router, 3).await;
+    let admin = router.admin();
+    let yes = admin
+        .check_as(&dave.session_id, CheckAction::Set, "/room/a", None)
+        .unwrap()
+        .unwrap();
+    assert!(yes.allowed);
+    assert_eq!(yes.scope.as_deref(), Some("write:/room/**"));
+    let no = admin
+        .check_as(&dave.session_id, CheckAction::Read, "/pub/a", None)
+        .unwrap()
+        .unwrap();
+    assert!(!no.allowed && no.scope.is_none() && !no.open);
+    assert!(admin
+        .check_as("nobody", CheckAction::Read, "/a", None)
+        .unwrap()
+        .is_none());
+}
+
+/// Refuses the value 13, naming the writer.
+struct Unlucky;
+
+impl crate::WriteValidator for Unlucky {
+    fn validate_write(
+        &self,
+        _: &str,
+        value: &Value,
+        session: &crate::Session,
+        _: &crate::RouterState,
+    ) -> Result<(), String> {
+        match value {
+            Value::Int(13) => Err(format!(
+                "{} may not write 13",
+                session.subject.as_deref().unwrap_or("?")
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn check_as_puts_a_write_to_the_write_rules() {
+    let mut router = router();
+    router.set_write_validator(Unlucky);
+    let dave = peer(&router, 3).await;
+    let admin = router.admin();
+    let ask = |v: i64| {
+        admin
+            .check_as(
+                &dave.session_id,
+                CheckAction::Set,
+                "/room/a",
+                Some(&Value::Int(v)),
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let fine = ask(1);
+    assert!(fine.allowed);
+    assert_eq!(fine.write_rules, Some(Ok(())));
+    let refused = ask(13);
+    assert!(!refused.allowed, "the scope allows it, the rules do not");
+    assert_eq!(refused.scope.as_deref(), Some("write:/room/**"));
+    assert!(matches!(refused.write_rules, Some(Err(ref why)) if why.contains("13")));
+    let read = admin
+        .check_as(
+            &dave.session_id,
+            CheckAction::Read,
+            "/room/a",
+            Some(&Value::Int(13)),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.write_rules, None, "a read is not a write");
+}
+
+#[tokio::test]
+async fn disconnecting_holders_closes_only_sessions_with_that_token() {
+    let router = router();
+    let alice = peer(&router, ALICE).await;
+    let bob = peer(&router, BOB).await;
+    let admin = router.admin();
+    let alice_token = GRANTS[ALICE].token;
+    let closed = admin
+        .disconnect_holders(|t| t == alice_token, "key revoked")
+        .await;
+    assert_eq!(closed, 1);
+    assert!(admin.session(&alice.session_id).is_none());
+    assert!(admin.session(&bob.session_id).is_some());
+}

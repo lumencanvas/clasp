@@ -22,6 +22,8 @@ pub(crate) struct Outbox {
     slashless: OnceLock<Box<Slashless>>,
     /// Where the connection came from, set when it is accepted.
     peer: OnceLock<crate::session::Peer>,
+    /// Frames each way, for the console.
+    traffic: super::traffic::Traffic,
     #[cfg(any(test, feature = "egress-oracle"))]
     oracle: OnceLock<audit::Binding>,
 }
@@ -32,6 +34,7 @@ impl Outbox {
             transport,
             slashless: OnceLock::new(),
             peer: OnceLock::new(),
+            traffic: Default::default(),
             #[cfg(any(test, feature = "egress-oracle"))]
             oracle: OnceLock::new(),
         }
@@ -105,6 +108,16 @@ impl Outbox {
         self.transport.queued()
     }
 
+    /// Count one frame the client sent.
+    pub(crate) fn received(&self) {
+        self.traffic.received();
+    }
+
+    /// Frames received from and sent to this connection so far.
+    pub(crate) fn frames(&self) -> (u64, u64) {
+        self.traffic.totals()
+    }
+
     pub(in crate::delivery) async fn send(&self, data: Bytes) -> Result<(), TransportError> {
         #[cfg(any(test, feature = "egress-oracle"))]
         self.audit(&data);
@@ -120,6 +133,7 @@ impl Outbox {
     async fn send_frame(&self, data: Bytes) -> Result<(), TransportError> {
         let bytes = data.len();
         self.transport.send(data).await?;
+        self.traffic.sent();
         crate::telemetry::sent(bytes);
         Ok(())
     }
@@ -139,6 +153,7 @@ impl Outbox {
     fn try_send_frame(&self, data: Bytes) -> Result<(), TransportError> {
         let bytes = data.len();
         self.transport.try_send(data)?;
+        self.traffic.sent();
         crate::telemetry::sent(bytes);
         Ok(())
     }
@@ -178,6 +193,7 @@ impl Outbox {
             outcome,
             PushOutcome::Queued | PushOutcome::Coalesced | PushOutcome::DroppedOldest
         ) {
+            self.traffic.sent();
             tally.add(bytes);
         }
         Ok(outcome)
