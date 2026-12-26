@@ -1,4 +1,4 @@
-/* CLASP Bridge - CSS Custom Properties */
+/* CLASP Bridge: the older variables the Pro pages use, mapped onto PEGBOARD */
 
 :root {
   /* Teal Palette */
@@ -34,24 +34,24 @@
   --blue-500: #3b82f6;
   --blue-600: #2563eb;
 
-  /* Semantic */
-  --color-bg: var(--stone-100);
-  --color-surface: var(--stone-50);
-  --color-text: var(--stone-900);
-  --color-text-muted: var(--stone-500);
-  --color-border: var(--stone-300);
-  --color-border-dark: var(--stone-800);
-  --color-accent: var(--teal-500);
-  --color-success: #22c55e;
-  --color-warning: #f59e0b;
-  --color-error: #ef4444;
+  /* Semantic: the Pro pages wear PEGBOARD too (styles/pegboard.css) */
+  --color-bg: var(--paper);
+  --color-surface: var(--leaf);
+  --color-text: var(--ink);
+  --color-text-muted: var(--graphite);
+  --color-border: var(--rule);
+  --color-border-dark: var(--rule);
+  --color-accent: var(--verdigris);
+  --color-success: var(--sap);
+  --color-warning: var(--amber);
+  --color-error: var(--ember);
 
   /* Shadows */
-  --shadow-sm: 2px 2px 0 var(--stone-900);
-  --shadow-md: 3px 3px 0 var(--stone-900);
+  --shadow-sm: var(--block-lo);
+  --shadow-md: var(--block);
 
   /* Typography */
-  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font-mono: var(--font-code);
 
   /* Spacing */
   --space-xs: 4px;

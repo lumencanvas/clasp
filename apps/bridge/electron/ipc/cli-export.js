@@ -1,9 +1,11 @@
-// The current setup as commands: `clasp bridge` for each connection and a
-// router command for each router this app runs. Tokens and passwords are
+// The current setup as commands: `clasp bridge` for each connection and the
+// relay command of each Studio this app runs. Tokens and passwords are
 // replaced by placeholders, as commands get pasted into chats and scripts.
 
 const { bridgeSpec } = require('./bridge-spec');
-const { listenAddress, routerArgs } = require('./router-args');
+const path = require('path');
+const { listenAddress } = require('./router-args');
+const { relayArgs: studioArgs, codeOf } = require('./relay-args');
 const { routerUrl, routerToken } = require('./router-lookup');
 
 const TOKEN = 'YOUR_TOKEN';
@@ -55,78 +57,36 @@ function bridgeArgs(connection, router) {
   return args;
 }
 
-/** Arguments for `clasp-relay`, which has the options the bundled router lacks. */
-function relayArgs(r) {
-  const { host, port } = listenAddress(r.address);
-  const args = ['--host', host, '--ws-port', port];
-  const flag = (name, value) => {
-    if (value !== undefined && value !== null && value !== '') args.push(name, String(value));
+/** What each file of a Studio holds, for a comment beside the command. */
+const FILES = {
+  code: "the Studio's code on one line",
+  'rules.json': 'save it from Pro, Rules, Save as a file',
+  'app-config.json': 'save it from Pro, Access, Save as a file',
+};
+
+/**
+ * The Studio as the Bridge runs it: clasp-relay with the arguments of
+ * relay-args.js, its files in `dir`, secrets replaced by placeholders.
+ */
+function routerCommand(r, dir) {
+  const code = codeOf(r);
+  const safe = {
+    ...r,
+    token: code ? 'YOUR_CODE' : undefined,
+    tokenFileContent: undefined,
+    rulesContent: r.useRules ? '{}' : undefined,
+    appConfigContent: r.useAppConfig ? '{}' : undefined,
+    federationHub: r.federationHub && withoutSecrets(r.federationHub),
+    defraUrl: r.defraUrl && withoutSecrets(r.defraUrl),
+    federationToken: r.federationToken ? TOKEN : undefined,
   };
-  flag('--name', r.name);
-  flag('--max-sessions', r.maxSessions);
-  flag('--session-timeout', r.sessionTimeout);
-  if (r.authEnabled) {
-    flag('--auth-port', r.authPort);
-    flag('--auth-db', r.authDb);
-    flag('--admin-token', r.adminTokenPath);
-    flag('--token-ttl', r.tokenTtl);
-    flag('--cors-origin', r.corsOrigin);
-  }
-  if (r.quicEnabled) {
-    flag('--quic-port', r.quicPort);
-    flag('--cert', r.certPath);
-    flag('--key', r.keyPath);
-  }
-  if (r.mqttBridgeEnabled) {
-    flag('--mqtt-port', r.mqttBridgePort);
-    flag('--mqtt-namespace', r.mqttBridgeNamespace);
-  }
-  if (r.oscBridgeEnabled) {
-    flag('--osc-port', r.oscBridgePort);
-    flag('--osc-namespace', r.oscBridgeNamespace);
-  }
-  if (r.noTtl) args.push('--no-ttl');
-  else {
-    flag('--param-ttl', r.paramTtl);
-    flag('--signal-ttl', r.signalTtl);
-  }
-  if (r.persistEnabled && r.persistPath) {
-    flag('--persist', r.persistPath);
-    flag('--persist-interval', r.persistInterval);
-  }
-  if (r.journalEnabled) {
-    if (r.journalMemory) args.push('--journal-memory');
-    else flag('--journal', r.journalPath);
-  }
-  if (r.federationEnabled) {
-    flag('--federation-hub', r.federationHub && withoutSecrets(r.federationHub));
-    flag('--federation-id', r.federationId);
-    if (r.federationToken) flag('--federation-token', TOKEN);
-  }
-  if (r.healthEnabled) flag('--health-port', r.healthPort);
-  if (r.metricsEnabled) flag('--metrics-port', r.metricsPort);
-  flag('--drain-timeout', r.drainTimeout);
-  flag('--rendezvous-port', r.rendezvousPort);
-  flag('--rendezvous-ttl', r.rendezvousTtl);
-  flag('--rules', r.rulesPath);
-  return args;
+  const { args, files, authPort } = studioArgs(safe, dir);
+  return { args: ['clasp-relay', ...args], files: files.map((f) => f.path), authPort };
 }
 
-/** What the relay does not do for this router, for a comment. */
-function relayGap(r) {
-  return routerToken(r) && !(r.authEnabled && r.authPort)
-    ? 'clasp-relay takes no fixed token: this one lets anyone in. Add --auth-port and create tokens on it'
-    : null;
-}
-
-/** The command for a router: what the app runs, else the relay. */
-function routerCommand(r) {
-  const safe = { ...r, token: r.token && TOKEN };
-  try {
-    return { args: ['clasp-router', ...routerArgs(safe, 'tokens.txt')] };
-  } catch {
-    return { args: ['clasp-relay', ...relayArgs(r)], note: relayGap(r) };
-  }
+/** The relay's features that a Studio's options need, for cargo install. */
+function features(args) {
+  return args.includes('--announce') ? 'full,announce' : 'full';
 }
 
 const comment = (text) => `# ${String(text).replace(/\s+/g, ' ')}`;
@@ -135,14 +95,18 @@ function cliText(routers, connections) {
   const lines = [];
   for (const r of routers) {
     if (r.isRemote) continue;
-    const { args, note } = routerCommand(r);
-    lines.push(comment(r.name || 'Router'));
-    if (args[0] === 'clasp-relay') {
-      lines.push(comment('Needs a clasp-relay built with --features full, as its Docker image is'));
+    lines.push(comment(r.name || 'Studio'));
+    try {
+      const { args, files } = routerCommand(r, 'studio');
+      lines.push(comment(`clasp-relay as the Bridge runs it; cargo install clasp-relay --features ${features(args)}`));
+      for (const f of files) {
+        const name = path.basename(f);
+        lines.push(comment(`${f}: ${FILES[name]}${name === 'code' ? ' (the --token of the bridges below)' : ''}`));
+      }
+      lines.push(args.map(quote).join(' '), '');
+    } catch (err) {
+      lines.push(comment(`Not exported: ${err.message}`), '');
     }
-    if (note) lines.push(comment(note));
-    if (args.includes('--token-file')) lines.push(comment('tokens.txt: your tokens, one per line'));
-    lines.push(args.map(quote).join(' '), '');
   }
   for (const c of connections) {
     lines.push(comment(c.name || c.type));
@@ -175,26 +139,34 @@ function dockerText(routers) {
     for (let n = 2; names.has(name); n++) name = `${base}-${n}`;
     names.add(name);
     const { port } = listenAddress(r.address);
-    // In a container only 0.0.0.0 is reachable through the published ports.
-    const args = relayArgs({ ...r, address: `0.0.0.0:${port}` });
+    let run;
+    try {
+      // In a container only 0.0.0.0 is reachable through the published
+      // ports, and mDNS does not leave it.
+      run = routerCommand({ ...r, address: `0.0.0.0:${port}`, announce: false }, '/data');
+    } catch (err) {
+      lines.push(`  ${comment(`${name} not exported: ${err.message}`)}`);
+      continue;
+    }
+    const args = run.args.slice(1);
     if (r.healthEnabled) args.push('--health-host', '0.0.0.0');
     if (r.metricsEnabled) args.push('--metrics-host', '0.0.0.0');
     const ports = [
       port,
-      r.authEnabled && r.authPort,
-      r.quicEnabled && r.quicPort && `${r.quicPort}/udp`,
-      r.mqttBridgeEnabled && r.mqttBridgePort,
-      r.oscBridgeEnabled && r.oscBridgePort && `${r.oscBridgePort}/udp`,
-      r.healthEnabled && r.healthPort,
-      r.metricsEnabled && r.metricsPort,
+      run.authPort,
+      r.quicEnabled && `${r.quicPort ?? 7331}/udp`,
+      r.mqttBridgeEnabled && (r.mqttBridgePort ?? 1883),
+      r.oscBridgeEnabled && `${r.oscBridgePort ?? 8000}/udp`,
+      r.healthEnabled && (r.healthPort ?? 8080),
+      r.metricsEnabled && (r.metricsPort ?? 9090),
     ].filter(Boolean).map((p) => `${parseInt(p, 10)}:${p}`);
-    const gap = relayGap(r);
-    if (gap) lines.push(`  ${comment(gap)}`);
+    for (const f of run.files) lines.push(`  ${comment(`./studio/${path.basename(f)}: ${FILES[path.basename(f)]}`)}`);
     lines.push(
       `  ${name}:`,
       '    image: ghcr.io/lumencanvas/clasp-relay',
       `    command: ${JSON.stringify(args)}`,
       `    ports: ${JSON.stringify(ports)}`,
+      '    volumes: ["./studio:/data"]',
       '    restart: unless-stopped'
     );
   }
@@ -205,4 +177,4 @@ function exportCommands({ routers = [], connections = [] }) {
   return { cli: cliText(routers, connections), docker: dockerText(routers) };
 }
 
-module.exports = { exportCommands, bridgeArgs, relayArgs, quote };
+module.exports = { exportCommands, bridgeArgs, routerCommand, quote };

@@ -1,0 +1,16 @@
+[package]
+name = "clasp-console-assets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "The built web UI of the CLASP Console, embedded in the binary"
+readme = "README.md"
+keywords = ["clasp", "admin", "console"]
+categories = ["web-programming"]
+build = "build.rs"
+include = ["src/**", "dist/**", "build.rs", "README.md"]
+
+[dependencies]

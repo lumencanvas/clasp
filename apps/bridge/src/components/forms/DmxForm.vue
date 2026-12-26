@@ -37,13 +37,13 @@ onMounted(async () => {
 <template>
   <div class="protocol-form">
     <div class="form-group">
-      <label class="form-label">Serial Port</label>
+      <label class="form-label">USB port</label>
       <select
         class="select"
         :value="modelValue.serialPort ?? ''"
         @change="update('serialPort', ($event.target as HTMLSelectElement).value)"
       >
-        <option value="">-- Select Port --</option>
+        <option value="">Pick a port</option>
         <option v-for="port in serialPorts" :key="port.path" :value="port.path">
           {{ port.name }} ({{ port.path }})
         </option>
@@ -75,9 +75,9 @@ onMounted(async () => {
       />
     </div>
 
-    <CollapsibleSection title="ADVANCED">
+    <CollapsibleSection title="More settings">
       <div class="form-group">
-        <label class="form-label">Namespace</label>
+        <label class="form-label">Address prefix</label>
         <input
           class="input"
           type="text"
@@ -87,7 +87,7 @@ onMounted(async () => {
         />
       </div>
       <div class="form-group">
-        <label class="form-label">Refresh Rate (Hz)</label>
+        <label class="form-label">Frames per second</label>
         <input
           class="input"
           type="number"

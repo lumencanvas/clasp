@@ -27,6 +27,8 @@ members = [
     "crates/clasp-bus",
     "crates/clasp-presence",
     "crates/clasp-lens",
+    "crates/clasp-console",
+    "crates/clasp-console-assets",
     "tools/clasp-service",
     "tools/clasp-test",
     "tools/clasp-router",
@@ -36,7 +38,7 @@ members = [
 ]
 
 [workspace.package]
-version = "5.0.0"
+version = "5.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/lumencanvas/clasp"
@@ -101,28 +103,30 @@ base64 = "0.22"
 serde_bytes = "0.11"
 
 # Internal crates
-clasp-core = { version = "5.0", path = "crates/clasp-core" }
-clasp-transport = { version = "5.0", path = "crates/clasp-transport" }
-clasp-discovery = { version = "5.0", path = "crates/clasp-discovery" }
+clasp-core = { version = "5.1", path = "crates/clasp-core" }
+clasp-transport = { version = "5.1", path = "crates/clasp-transport" }
+clasp-discovery = { version = "5.1", path = "crates/clasp-discovery" }
 # No default features here, so clasp-service can build with only the
 # bridges it asks for; members that want the defaults say so.
-clasp-bridge = { version = "5.0", path = "crates/clasp-bridge", default-features = false }
-clasp-router = { version = "5.0", path = "crates/clasp-router" }
-clasp-client = { version = "5.0", path = "crates/clasp-client" }
-clasp-embedded = { version = "5.0", path = "crates/clasp-embedded" }
-clasp-test-utils = { version = "5.0", path = "crates/clasp-test-utils" }
-clasp-registry = { version = "5.0", path = "crates/clasp-registry" }
-clasp-journal = { version = "5.0", path = "crates/clasp-journal" }
-clasp-caps = { version = "5.0", path = "crates/clasp-caps" }
-clasp-rules = { version = "5.0", path = "crates/clasp-rules" }
-clasp-crypto = { version = "5.0", path = "crates/clasp-crypto" }
-clasp-identity = { version = "5.0", path = "crates/clasp-identity" }
-clasp-journal-defra = { version = "5.0", path = "crates/clasp-journal-defra" }
-clasp-config-defra = { version = "5.0", path = "crates/clasp-config-defra" }
-clasp-state-defra = { version = "5.0", path = "crates/clasp-state-defra" }
-clasp-bus = { version = "5.0", path = "crates/clasp-bus" }
-clasp-presence = { version = "5.0", path = "crates/clasp-presence" }
-clasp-lens = { version = "5.0", path = "crates/clasp-lens" }
+clasp-bridge = { version = "5.1", path = "crates/clasp-bridge", default-features = false }
+clasp-router = { version = "5.1", path = "crates/clasp-router" }
+clasp-console = { version = "5.1", path = "crates/clasp-console" }
+clasp-console-assets = { version = "5.1", path = "crates/clasp-console-assets" }
+clasp-client = { version = "5.1", path = "crates/clasp-client" }
+clasp-embedded = { version = "5.1", path = "crates/clasp-embedded" }
+clasp-test-utils = { version = "5.1", path = "crates/clasp-test-utils" }
+clasp-registry = { version = "5.1", path = "crates/clasp-registry" }
+clasp-journal = { version = "5.1", path = "crates/clasp-journal" }
+clasp-caps = { version = "5.1", path = "crates/clasp-caps" }
+clasp-rules = { version = "5.1", path = "crates/clasp-rules" }
+clasp-crypto = { version = "5.1", path = "crates/clasp-crypto" }
+clasp-identity = { version = "5.1", path = "crates/clasp-identity" }
+clasp-journal-defra = { version = "5.1", path = "crates/clasp-journal-defra" }
+clasp-config-defra = { version = "5.1", path = "crates/clasp-config-defra" }
+clasp-state-defra = { version = "5.1", path = "crates/clasp-state-defra" }
+clasp-bus = { version = "5.1", path = "crates/clasp-bus" }
+clasp-presence = { version = "5.1", path = "crates/clasp-presence" }
+clasp-lens = { version = "5.1", path = "crates/clasp-lens" }
 reqwest = { version = "0.12", features = ["json"] }
 
 [profile.release]

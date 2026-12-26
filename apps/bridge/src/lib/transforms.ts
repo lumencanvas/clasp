@@ -1,3 +1,4 @@
+import { evaluate } from './expression'
 import type { TransformConfig } from './types'
 
 export function applyTransform(value: number, config: TransformConfig): number {
@@ -31,12 +32,9 @@ export function applyTransform(value: number, config: TransformConfig): number {
         return value
       }
     case 'javascript':
-      try {
-        const fn = new Function('input', `${config.javascriptCode}\nreturn transform(input);`)
-        return fn(value) as number
-      } catch {
-        return value
-      }
+      // Code from older saves cannot run: the page may not compile code.
+      // An expression does the same job (lib/expression.ts).
+      return value
     case 'deadzone': {
       const min = config.deadzoneMin ?? 0.4
       const max = config.deadzoneMax ?? 0.6
@@ -86,27 +84,9 @@ function applyCurve(t: number, type: string): number {
   }
 }
 
+/** An expression on `value`; see lib/expression.ts for what it may use. */
 export function evaluateExpression(expr: string, value: number): number {
-  const safeExpr = expr
-    .replace(/\bvalue\b/g, String(value))
-    .replace(/\bsin\b/g, 'Math.sin')
-    .replace(/\bcos\b/g, 'Math.cos')
-    .replace(/\btan\b/g, 'Math.tan')
-    .replace(/\babs\b/g, 'Math.abs')
-    .replace(/\bmin\b/g, 'Math.min')
-    .replace(/\bmax\b/g, 'Math.max')
-    .replace(/\bpow\b/g, 'Math.pow')
-    .replace(/\bsqrt\b/g, 'Math.sqrt')
-    .replace(/\bfloor\b/g, 'Math.floor')
-    .replace(/\bceil\b/g, 'Math.ceil')
-    .replace(/\bround\b/g, 'Math.round')
-    .replace(/\bPI\b/g, 'Math.PI')
-
-  if (!/^[0-9a-zA-Z+\-*/%().\s,]+$/.test(safeExpr)) {
-    throw new Error('Invalid expression')
-  }
-
-  return Function(`"use strict"; return (${safeExpr})`)() as number
+  return evaluate(expr, value)
 }
 
 export function previewTransform(config: TransformConfig, testValue = 0.5): { output: number; error?: string } {
@@ -118,27 +98,29 @@ export function previewTransform(config: TransformConfig, testValue = 0.5): { ou
   }
 }
 
-export function formatTransformBadge(config: TransformConfig): string {
+/** What a route does to a value, in a few plain words. */
+export function formatTransformBadge(config: TransformConfig | undefined): string {
+  if (!config) return 'as is'
   switch (config.type) {
-    case 'direct': return '->'
-    case 'scale': return `${config.scaleInMin ?? 0}-${config.scaleInMax ?? 1} -> ${config.scaleOutMin ?? 0}-${config.scaleOutMax ?? 127}`
-    case 'invert': return 'INV'
-    case 'toggle': return 'TOG'
-    case 'threshold': return `>=${config.threshold ?? 0.5}`
-    case 'clamp': return `[${config.clampMin ?? 0}..${config.clampMax ?? 1}]`
-    case 'round': return 'ROUND'
-    case 'gate': return 'GATE'
-    case 'trigger': return 'TRIG'
-    case 'deadzone': return `DZ[${config.deadzoneMin ?? 0.4}-${config.deadzoneMax ?? 0.6}]`
-    case 'smooth': return `EMA(${config.smoothFactor ?? 0.3})`
-    case 'quantize': return `Q${config.quantizeSteps ?? 8}`
-    case 'curve': return config.curveType ?? 'linear'
-    case 'modulo': return `%${config.moduloDivisor ?? 1}`
-    case 'negate': return 'NEG'
-    case 'power': return `x^${config.powerExponent ?? 2}`
-    case 'expression': return 'f(x)'
-    case 'javascript': return 'JS'
-    case 'wasm': return config.wasmModuleName || 'WASM'
-    default: return '->'
+    case 'direct': return 'as is'
+    case 'scale': return `${config.scaleInMin ?? 0} to ${config.scaleInMax ?? 1} becomes ${config.scaleOutMin ?? 0} to ${config.scaleOutMax ?? 127}`
+    case 'invert': return 'flipped'
+    case 'toggle': return 'toggles'
+    case 'threshold': return `on at ${config.threshold ?? 0.5}`
+    case 'clamp': return `kept in ${config.clampMin ?? 0} to ${config.clampMax ?? 1}`
+    case 'round': return 'rounded'
+    case 'gate': return 'gated'
+    case 'trigger': return 'a trigger'
+    case 'deadzone': return `still between ${config.deadzoneMin ?? 0.4} and ${config.deadzoneMax ?? 0.6}`
+    case 'smooth': return `smoothed ${config.smoothFactor ?? 0.3}`
+    case 'quantize': return `in ${config.quantizeSteps ?? 8} steps`
+    case 'curve': return `${config.curveType ?? 'linear'} curve`
+    case 'modulo': return `wraps at ${config.moduloDivisor ?? 1}`
+    case 'negate': return 'negated'
+    case 'power': return `to the power ${config.powerExponent ?? 2}`
+    case 'expression': return 'a formula'
+    case 'javascript': return 'a script'
+    case 'wasm': return config.wasmModuleName || 'a WASM module'
+    default: return 'as is'
   }
 }

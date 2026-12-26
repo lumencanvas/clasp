@@ -165,7 +165,7 @@ Lines worth an alert or a search:
    cosign verify \
      --certificate-identity-regexp 'github.com/lumencanvas/clasp/' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-     ghcr.io/lumencanvas/clasp-relay:5.0.0
+     ghcr.io/lumencanvas/clasp-relay:5.1.0
    ```
 
 6. `docker compose up -d`. Clients are disconnected and reconnect by themselves. Users with a `cpsk_` token log in again.
@@ -196,6 +196,7 @@ Everything written since that backup is lost: accounts, params and journal entri
 ## Next Steps
 
 - [Production Checklist](production-checklist.md): what to set before going live
+- [Console](console.md): a web UI for clients, values, live signals and settings
 - [Metrics](../reference/metrics.md): every metric
 - [Persistence](../server/persistence.md): what snapshots and the journal hold
 - [Capacity and Sizing](capacity.md): when to get a bigger server

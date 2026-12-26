@@ -84,6 +84,12 @@ clasp-relay [OPTIONS]
 | `--persist` | none | Path to state snapshot file (enables persistence across restarts). A file that does not parse is renamed to `<file>.corrupt-<seconds>` and the relay starts empty; one that cannot be read stops the relay |
 | `--persist-interval` | `30` | Snapshot interval in seconds. With `--persist`, `0` is read as 30, with a warning. |
 
+## Local network
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--announce` | off | Announce the relay over mDNS as `_clasp._tcp.local`, under `--name` and the WebSocket port, so apps that browse for it (such as those using `clasp-discovery`) find it without an address. Needs the `announce` feature (off by default, and not in `full`); without it the relay stops at startup. |
+
 ## Rendezvous
 
 | Flag | Default | Description |
@@ -242,6 +248,23 @@ Requires: `--features metrics`
 
 Every HTTP listener of the relay (auth, admin, health, metrics, rendezvous) serves one HTTP/1 request per connection, closes a connection whose request headers have not arrived 10 seconds after it opened, and answers 408 to a request still running after 30 seconds.
 
+## Console
+
+Requires: `--features console` (in the default features and `full`). See [Console](../deployment/console.md).
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--console` | off | Serve the CLASP Console, a web UI for this relay |
+| `--console-bind` | `127.0.0.1:7380` | Where the console listens. A bind beyond loopback needs `--console-insecure` |
+| `--console-data` | `relay-console` | The console's people, audit log and setup token |
+| `--console-admin-password-file` | none | Make the first admin from the password in this file instead of a one-time setup link |
+| `--console-admin-name` | `admin` | Name of the first admin |
+| `--console-insecure` | off | Allow a console bind beyond loopback over plain HTTP |
+| `--console-allowed-host` | none | Another host name the console answers to, such as a TLS proxy's (repeatable) |
+| `--console-secure-cookies` | off | Mark the console's cookie Secure, behind a TLS proxy |
+| `--console-trust-proxy` | off | Behind a reverse proxy on this machine: take the client's address from the last `X-Forwarded-For` entry of requests from loopback, for sign-in limits and the audit log |
+| `--console-reset-password` | none | Set the named person's console password from a line on stdin, then exit |
+
 ## Shutdown
 
 | Flag | Default | Description |
@@ -263,7 +286,7 @@ Every HTTP listener of the relay (auth, admin, health, metrics, rendezvous) serv
 
 ## Feature Flags
 
-Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`. The default features are `websocket` and `rendezvous`. These flags are ignored, with a warning that names the feature, when the binary was built without it, as 4.5 ignored them: `--quic-port`, `--mqtt-port`, `--osc-port`, `--rendezvous-port`, `--journal` and `--journal-memory`, `--trust-anchor`, `--registry-db`, `--rules`, `--lenses`, `--federation-hub` and `--metrics-port`. `--nats-url`, `--redis-url`, `--token-signing-key`, `--state-backend defra` and `--journal-backend defra` without their feature stop the relay at startup.
+Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`. The default features are `websocket`, `rendezvous` and `console`. These flags are ignored, with a warning that names the feature, when the binary was built without it, as 4.5 ignored them: `--quic-port`, `--mqtt-port`, `--osc-port`, `--rendezvous-port`, `--journal` and `--journal-memory`, `--trust-anchor`, `--registry-db`, `--rules`, `--lenses`, `--federation-hub` and `--metrics-port`. `--nats-url`, `--redis-url`, `--token-signing-key`, `--state-backend defra`, `--journal-backend defra`, `--console` and `--announce` without their feature stop the relay at startup.
 
 | Feature | Description |
 |---------|-------------|
@@ -280,8 +303,10 @@ Compile-time features for `cargo build --features <flag>`, run in `deploy/relay`
 | `metrics` | Prometheus exporter (`--metrics-port`) |
 | `nats` | NATS signal bus for a cluster of relays (`--nats-url`) |
 | `defra-state` | DefraDB parameter state backend (`--state-backend defra`) |
+| `console` | The CLASP Console web UI (`--console`) |
 | `presence-redis` | Redis session presence (`--redis-url`): 404 for P2P signals to sessions on a crashed pod; includes `nats` |
 | `full` | All of the above |
+| `announce` | mDNS announcement on the local network (`--announce`), for desktop builds such as the one the CLASP Bridge bundles; not in `full` |
 
 Building the relay needs Rust 1.89 or later.
 

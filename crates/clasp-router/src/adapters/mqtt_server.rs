@@ -405,22 +405,8 @@ async fn handle_mqtt_connection(
 
     // Create CLASP session (using a transport sender that writes to our channel)
     let mqtt_sender = MqttTransportSender::new(tx.clone(), Arc::from(config.namespace.as_str()));
-    let mut clasp_session = Session::new(
-        Arc::new(mqtt_sender),
-        format!("mqtt:{}", client_id),
-        vec!["mqtt".to_string()],
-    );
-    match admitted {
-        login::Admitted::Token(token, info) => {
-            clasp_session.set_authenticated(token, info.subject, info.scopes);
-            clasp_session.set_token_expiry(info.expires_at);
-        }
-        login::Admitted::Anonymous(scopes) => {
-            clasp_session.set_scopes_without_token(login::ANONYMOUS_SUBJECT.into(), scopes)
-        }
-        login::Admitted::Open => {}
-    }
-    let clasp_session = Arc::new(clasp_session);
+    let clasp_session =
+        Arc::new(admitted.into_session(Arc::new(mqtt_sender), &client_id, peer_addr));
     deliverer.attach(&clasp_session);
     let session = Arc::clone(&clasp_session);
     let clasp_session_id = clasp_session.id.clone();

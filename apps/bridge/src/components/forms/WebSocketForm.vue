@@ -13,7 +13,7 @@ function update(field: string, value: any) {
 <template>
   <div class="protocol-form">
     <div class="form-group">
-      <label class="form-label">Host</label>
+      <label class="form-label">Listen on, or the server to join</label>
       <input
         class="input"
         type="text"
@@ -39,14 +39,14 @@ function update(field: string, value: any) {
         :value="modelValue.mode ?? 'server'"
         @change="update('mode', ($event.target as HTMLSelectElement).value)"
       >
-        <option value="server">Server</option>
-        <option value="client">Client</option>
+        <option value="server">Pages connect to the Bridge</option>
+        <option value="client">The Bridge connects to a server</option>
       </select>
     </div>
 
-    <CollapsibleSection title="ADVANCED">
+    <CollapsibleSection title="More settings">
       <div class="form-group">
-        <label class="form-label">Namespace</label>
+        <label class="form-label">Address prefix</label>
         <input
           class="input"
           type="text"

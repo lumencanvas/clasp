@@ -103,6 +103,10 @@ describe('artnetAddr', () => {
     expect(artnetAddr({})).toBe('0.0.0.0:6454');
   });
 
+  it('takes port 0 as any free port, for an output that only sends', () => {
+    expect(artnetAddr({ host: '0.0.0.0', port: 0 })).toBe('0.0.0.0:0');
+  });
+
   it('keeps the bind of a connection saved before the form had host and port', () => {
     expect(artnetAddr({ bind: '2.0.0.1:6454', host: '0.0.0.0' })).toBe('2.0.0.1:6454');
   });

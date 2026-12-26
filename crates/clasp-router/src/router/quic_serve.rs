@@ -48,7 +48,7 @@ impl Router {
                 }
                 Some((sender, receiver, addr, slot)) = ready_rx.recv() => {
                     debug!("QUIC connection from {}", addr);
-                    self.handle_connection(Arc::new(sender), receiver, addr, slot);
+                    self.handle_connection(Arc::new(sender), receiver, addr, "quic", slot);
                 }
                 incoming = server.incoming() => match incoming {
                     Ok(incoming) => {

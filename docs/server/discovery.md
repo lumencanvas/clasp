@@ -10,11 +10,11 @@ Clients can find a router without a hardcoded URL in three ways. Which ones work
 
 | Method | Scope | Router side | Client side |
 |--------|-------|-------------|-------------|
-| mDNS | LAN | `clasp-router --announce`, or `ServiceAdvertiser` in Rust | Rust `clasp-discovery` |
+| mDNS | LAN | `clasp-router --announce`, `clasp-relay --announce` (`announce` feature), or `ServiceAdvertiser` in Rust | Rust `clasp-discovery` |
 | UDP broadcast | LAN | `BroadcastResponder` in Rust (port 7331) | Rust `clasp-discovery` |
 | Rendezvous | WAN | `clasp-relay --rendezvous-port` hosts the registry; devices register over HTTP | Rust `clasp-discovery`, JS `@clasp-to/sdk` |
 
-The production relay (`clasp-relay`) does not announce itself over mDNS and does not answer UDP broadcasts. It can host a rendezvous server, but it does not register itself with one. If clients need to find a relay automatically, register it with a rendezvous server yourself (see below) or publish its URL through DNS.
+The production relay (`clasp-relay`) announces itself over mDNS only when it is built with the `announce` feature and started with `--announce` (the relay the CLASP Bridge bundles is built that way); it does not answer UDP broadcasts. It can host a rendezvous server, but it does not register itself with one. If clients need to find a relay automatically, register it with a rendezvous server yourself (see below) or publish its URL through DNS.
 
 ## mDNS
 

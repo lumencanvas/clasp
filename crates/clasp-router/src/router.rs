@@ -63,6 +63,7 @@ use std::time::Duration;
 
 pub use crate::delivery::{Deliverer, SnapshotFilter, Visibility};
 
+pub mod admin;
 mod background;
 mod config;
 mod hooks;

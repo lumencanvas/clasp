@@ -1,10 +1,11 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
-const { exportCommands, relayArgs } = require('../../electron/ipc/cli-export.js')
+const { exportCommands } = require('../../electron/ipc/cli-export.js')
+const { relayArgs } = require('../../electron/ipc/relay-args.js')
 
 const remote = { id: 'far', name: 'Far', isRemote: true, address: 'wss://relay.example.org', token: 'SECRET' }
 
@@ -32,29 +33,33 @@ describe('exportCommands', () => {
     )
     expect(cli).toContain("-o 'topics=[\"a/#\"]'")
     expect(cli).toContain('-o password=YOUR_PASSWORD -r ws://localhost:7330 --token YOUR_TOKEN')
-    expect(cli).toMatch(/^clasp-router --listen 127\.0\.0\.1:7330 .*--token YOUR_TOKEN$/m)
+    // The Studio as the Bridge runs it, its code in a file of its own.
+    expect(cli).toMatch(/^clasp-relay --host 127\.0\.0\.1 --ws-port 7330 .*--admin-token studio\/code /m)
+    expect(cli).toContain("# studio/code: the Studio's code on one line")
     // A connection without its router is named, not given another; its name
     // cannot leave the comment.
     expect(cli).toContain('# Lost rm -rf x\n# Not exported')
   })
 
-  it('gives clasp-relay only flags it has', () => {
-    const args: string[] = relayArgs({
-      address: '0.0.0.0:7330', name: 'R', maxSessions: 5, sessionTimeout: 9,
-      authEnabled: true, authPort: 1, authDb: 'a', adminTokenPath: 'b', tokenTtl: 1, corsOrigin: 'c',
-      quicEnabled: true, quicPort: 2, certPath: 'c', keyPath: 'k',
-      mqttBridgeEnabled: true, mqttBridgePort: 3, mqttBridgeNamespace: '/m',
-      oscBridgeEnabled: true, oscBridgePort: 4, oscBridgeNamespace: '/o',
-      paramTtl: 1, signalTtl: 1, persistEnabled: true, persistPath: 'p', persistInterval: 1,
-      journalEnabled: true, journalPath: 'j', federationEnabled: true, federationHub: 'h',
-      federationId: 'i', federationToken: 't', healthEnabled: true, healthPort: 5,
-      metricsEnabled: true, metricsPort: 6, drainTimeout: 1, rendezvousPort: 7, rendezvousTtl: 1, rulesPath: 'r',
-    }).concat(relayArgs({ noTtl: true, journalEnabled: true, journalMemory: true }), '--health-host', '--metrics-host')
-    const source = ['config.rs', 'config/listener_args.rs'].map((f) =>
-      readFileSync(path.resolve(__dirname, '../../../../deploy/relay/src', f), 'utf8')).join('\n')
-    const flags = [...new Set(args.filter((a) => a.startsWith('--')))]
-    expect(flags.length).toBeGreaterThan(30)
-    const unknown = flags.filter((f) => !new RegExp(`pub ${f.slice(2).replace(/-/g, '_')}:`).test(source))
-    expect(unknown).toEqual([])
+  it('runs the Studio with only flags clasp-relay has', () => {
+    const { args } = relayArgs({
+      address: '0.0.0.0:7330', name: 'R', announce: true, rateLimit: 5, maxSessions: 5, sessionTimeout: 9,
+      paramTtl: 1, signalTtl: 1, token: 'cpsk_x', tokenTtl: 1, corsOrigin: 'c',
+      useAppConfig: true, appConfigContent: '{}', useRules: true, rulesContent: '{}',
+      mqttBridgeEnabled: true, mqttBridgeNamespace: '/m', oscBridgeEnabled: true, oscBridgeNamespace: '/o',
+      quicEnabled: true, certPath: 'c', keyPath: 'k', persistEnabled: true, persistInterval: 1,
+      journalEnabled: true, journalBackend: 'defra', defraUrl: 'http://d',
+      federationEnabled: true, federationHub: 'h', federationId: 'i', federationToken: 't',
+      consoleEnabled: true, healthEnabled: true, metricsEnabled: true, drainTimeout: 1,
+    }, '/s')
+    const more = relayArgs({ address: 'localhost:1', noTtl: true, journalEnabled: true, journalMemory: true }, '/s').args
+    const dir = path.resolve(__dirname, '../../../../deploy/relay/src')
+    const source = [path.join(dir, 'config.rs'), ...readdirSync(path.join(dir, 'config')).filter((f) => f.endsWith('.rs')).map((f) => path.join(dir, 'config', f))]
+      .map((f) => readFileSync(f, 'utf8')).join('\n')
+    const flags = [...new Set([...args, ...more, '--health-host', '--metrics-host'].filter((a: string) => a.startsWith('--')))]
+    expect(flags.length).toBeGreaterThan(40)
+    // A flag is a field of its name, or one given its name with long = "...".
+    const known = (f: string) => new RegExp(`pub ${f.slice(2).replace(/-/g, '_')}:`).test(source) || source.includes(`long = "${f.slice(2)}"`)
+    expect(flags.filter((f) => !known(f))).toEqual([])
   })
 })

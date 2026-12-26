@@ -199,8 +199,19 @@ function registerHardwareHandlers() {
   });
 
   ipcMain.handle('list-midi-ports', async () => {
-    const ports = { inputs: [], outputs: [] };
+    // The service lists ports with the MIDI library its bridges open them
+    // with, on every platform, so the names are the ones a bridge finds.
+    try {
+      const { listMidiPortsFromService } = require('./bridge-service');
+      const found = await listMidiPortsFromService();
+      const named = (names) => (Array.isArray(names) ? names : []).map((name) => ({ id: name, name, manufacturer: '' }));
+      return { inputs: named(found?.inputs), outputs: named(found?.outputs) };
+    } catch (e) {
+      console.warn('MIDI ports from the bridge service:', e.message);
+    }
 
+    // Without the service: what the system reports, which may leave ports out.
+    const ports = { inputs: [], outputs: [] };
     try {
       if (process.platform === 'darwin') {
         try {
@@ -217,13 +228,7 @@ function registerHardwareHandlers() {
               }
             }
           }
-        } catch (e) {
-          const commonPorts = ['IAC Driver Bus 1', 'Network Session 1'];
-          for (const name of commonPorts) {
-            ports.inputs.push({ id: name, name, manufacturer: 'System' });
-            ports.outputs.push({ id: name, name, manufacturer: 'System' });
-          }
-        }
+        } catch (e) { /* MIDI not available */ }
       } else if (process.platform === 'linux') {
         try {
           const output = execSync('aconnect -l 2>/dev/null || echo ""', {
@@ -240,21 +245,14 @@ function registerHardwareHandlers() {
             }
           }
         } catch (e) { /* MIDI not available */ }
-      } else if (process.platform === 'win32') {
-        ports.inputs.push({ id: 'default', name: 'Default MIDI Input', manufacturer: 'System' });
-        ports.outputs.push({ id: 'default', name: 'Default MIDI Output', manufacturer: 'System' });
       }
     } catch (e) {
       console.error('Failed to enumerate MIDI ports:', e);
     }
 
-    if (!ports.inputs.find(p => p.id === 'default')) {
-      ports.inputs.unshift({ id: 'default', name: 'System Default', manufacturer: 'System' });
-    }
-    if (!ports.outputs.find(p => p.id === 'default')) {
-      ports.outputs.unshift({ id: 'default', name: 'System Default', manufacturer: 'System' });
-    }
-
+    // No made-up entries: the bridge opens the port whose name contains the
+    // one chosen, and none is called "default". Empty means none was found;
+    // "First input found" in the form still takes whatever is plugged in.
     return ports;
   });
 

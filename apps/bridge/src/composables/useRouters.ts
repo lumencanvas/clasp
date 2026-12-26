@@ -4,6 +4,10 @@ import { useElectron } from './useElectron'
 import { loadFromStorage, saveToStorage } from './useStorage'
 import { isUp } from '../lib/choose-router'
 import { useNotifications } from './useNotifications'
+import { useRules } from './useRules'
+import { useAppConfig } from './useAppConfig'
+import { toRulesFile } from '../lib/rules-file'
+import { joinProblem, plainError } from '../lib/plain-error'
 
 const routers = ref<Router[]>([])
 const editingRouter = ref<Router | null>(null)
@@ -16,7 +20,8 @@ function loadRouters(): Router[] {
 
 function saveRouters() {
   const toSave = routers.value.map(r => {
-    const { status, error, ...rest } = r
+    // Rules and access are attached when the Studio starts, never stored here.
+    const { status, error, rulesContent, appConfigContent, ...rest } = r
     return rest
   })
   saveToStorage('routers', toSave)
@@ -28,15 +33,28 @@ async function restore() {
 
   for (const config of saved) {
     try {
-      const result = await invoke<{ id: string }>('startServer', config)
+      const result = await invoke<{ id: string }>('startServer', startable(config))
       config.id = result?.id || config.id
       config.status = 'connected'
     } catch (err: any) {
       config.status = 'error'
-      config.error = err.message
+      config.error = plainError(err.message)
     }
     routers.value.push(config)
   }
+}
+
+/**
+ * What starts a router: a plain copy (IPC cannot clone Vue proxies), with
+ * the rules and access settings it runs, as of now.
+ */
+function startable(r: Router): Router {
+  const copy = JSON.parse(JSON.stringify(r)) as Router
+  delete copy.rulesContent
+  delete copy.appConfigContent
+  if (!r.isRemote && r.useRules) copy.rulesContent = JSON.stringify(toRulesFile(useRules().rules.value as any), null, 2)
+  if (!r.isRemote && r.useAppConfig) copy.appConfigContent = useAppConfig().fileContent()
+  return copy
 }
 
 async function add(config: Partial<Router>) {
@@ -59,7 +77,13 @@ async function add(config: Partial<Router>) {
   } as Router
 
   try {
-    const result = await invoke<{ id: string }>('startServer', router)
+    // A running local router is left as it is by startServer: stop it, so
+    // the edit takes effect. Its connections reconnect when it is back.
+    if (isEditing && !router.isRemote) {
+      await invoke('stopServer', router.id).catch(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    }
+    const result = await invoke<{ id: string }>('startServer', startable(router))
     router.id = result?.id || router.id
     router.status = 'connected'
 
@@ -75,7 +99,7 @@ async function add(config: Partial<Router>) {
     return true
   } catch (err: any) {
     router.status = 'error'
-    router.error = err.message
+    router.error = router.isRemote ? joinProblem(plainError(err.message), !!router.token) : plainError(err.message)
 
     if (isEditing) {
       const idx = routers.value.findIndex(r => r.id === router.id)
@@ -86,7 +110,7 @@ async function add(config: Partial<Router>) {
     }
     editingRouter.value = null
     saveRouters()
-    notify(`${router.isRemote ? 'No connection to' : 'Failed to start'} router "${router.name}": ${err.message}`, 'error')
+    notify(`${router.isRemote ? 'Could not join' : 'Could not start'} ${router.name}: ${router.error}`, 'error')
     return false
   }
 }
@@ -115,16 +139,16 @@ async function restart(id: string) {
   try {
     await invoke('stopServer', id)
     await new Promise(resolve => setTimeout(resolve, 500))
-    const result = await invoke<{ id: string }>('startServer', router)
+    const result = await invoke<{ id: string }>('startServer', startable(router))
     router.id = result?.id || router.id
     router.status = 'connected'
     saveRouters()
     notify(`${router.name} restarted`, 'success')
   } catch (err: any) {
     router.status = 'error'
-    router.error = err.message
+    router.error = plainError(err.message)
     saveRouters()
-    notify(`Failed to restart: ${err.message}`, 'error')
+    notify(`Could not restart ${router.name}: ${router.error}`, 'error')
   }
 }
 

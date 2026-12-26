@@ -132,7 +132,7 @@ clasp-setup
 
 ### Updating
 
-The compose file names one release (`clasp-relay:5.0.0`), so `docker compose pull` only fetches that version again. To move to another release, back up `/var/lib/clasp` ([Operations](operations.md#back-up)), change the tag on the relay's `image:` line in `/opt/clasp/docker-compose.yml`, and apply it:
+The compose file names one release (`clasp-relay:5.1.0`), so `docker compose pull` only fetches that version again. To move to another release, back up `/var/lib/clasp` ([Operations](operations.md#back-up)), change the tag on the relay's `image:` line in `/opt/clasp/docker-compose.yml`, and apply it:
 
 ```bash
 docker compose -f /opt/clasp/docker-compose.yml up -d relay

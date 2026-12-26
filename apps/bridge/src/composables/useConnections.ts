@@ -54,7 +54,9 @@ async function start(config: Connection): Promise<string | null> {
   try {
     if ('error' in choice) throw new Error(choice.error)
     live.routerId = choice.router.id
-    await invoke('startServer', { ...config, routerId: choice.router.id })
+    // A plain copy: a form's lists (MQTT topics, sACN universes) are Vue
+    // proxies, which IPC cannot clone.
+    await invoke('startServer', JSON.parse(JSON.stringify({ ...config, routerId: choice.router.id })))
     live.status = 'connected'
     return null
   } catch (err: any) {
@@ -137,6 +139,22 @@ function handleStatusUpdate(status: { id: string; status: string; error?: string
   return true
 }
 
+/** What a running bridge reports: lost its broker or server, back again. */
+function handleBridgeEvent(e: { bridgeId: string; event: string; data?: string | null }) {
+  const conn = connections.value.find((s) => s.id === e.bridgeId)
+  if (!conn) return
+  if (e.event === 'error') {
+    conn.status = 'error'
+    conn.error = e.data || 'Error'
+  } else if (e.event === 'disconnected') {
+    conn.status = 'reconnecting'
+    conn.error = e.data || undefined
+  } else if (e.event === 'connected') {
+    conn.status = 'connected'
+    conn.error = undefined
+  }
+}
+
 function handleRouterStatus(status: { bridgeId: string; connected: boolean; error?: string; routerId?: string }) {
   const conn = connections.value.find(s => s.id === status.bridgeId)
   if (conn) {
@@ -159,5 +177,6 @@ export function useConnections() {
     saveConnections,
     handleStatusUpdate,
     handleRouterStatus,
+    handleBridgeEvent,
   }
 }

@@ -31,7 +31,7 @@ With cargo 1.90 or newer, one command publishes every crate in dependency
 order and verifies each against the ones published before it:
 
 ```bash
-cargo publish --workspace --dry-run   # packages and verifies all 26 crates
+cargo publish --workspace --dry-run   # packages and verifies all 28 crates
 cargo publish --workspace
 ```
 
@@ -52,6 +52,7 @@ cargo publish -p clasp-embedded
 cargo publish -p clasp-identity
 cargo publish -p clasp-lens
 cargo publish -p clasp-presence
+cargo publish -p clasp-console-assets
 
 # Layer 1
 cargo publish -p clasp-bridge
@@ -83,6 +84,7 @@ cargo publish -p clasp-router
 
 # Layer 5
 cargo publish -p clasp-test-utils
+cargo publish -p clasp-console
 ```
 
 ### Dry Run
@@ -153,9 +155,9 @@ twine upload dist/*
 A pushed `v*` tag builds and pushes the image in the release workflow (both tags below, signed with cosign). By hand, from the repository root (the root `Dockerfile` builds the relay from this checkout with `--locked --features full`):
 
 ```bash
-docker build --target relay -t ghcr.io/lumencanvas/clasp-relay:5.0.0 .
-docker tag ghcr.io/lumencanvas/clasp-relay:5.0.0 ghcr.io/lumencanvas/clasp-relay:latest
-docker push ghcr.io/lumencanvas/clasp-relay:5.0.0
+docker build --target relay -t ghcr.io/lumencanvas/clasp-relay:5.1.0 .
+docker tag ghcr.io/lumencanvas/clasp-relay:5.1.0 ghcr.io/lumencanvas/clasp-relay:latest
+docker push ghcr.io/lumencanvas/clasp-relay:5.1.0
 docker push ghcr.io/lumencanvas/clasp-relay:latest
 ```
 
@@ -172,7 +174,9 @@ cd deploy/relay
 cargo publish
 ```
 
-Note: The relay's `[patch.crates-io]` section must be removed before publishing. The `Cargo.toml` dep pins (e.g., `clasp-core = "5.0"`) must match published versions.
+Note: The relay's `[patch.crates-io]` section must be removed before publishing. The `Cargo.toml` dep pins (e.g., `clasp-core = "5.1"`) must match published versions.
+
+Publish the crates before merging to `main`: the App Platform deploy of `deploy/relay` builds from crates.io, so a merge that needs crates not yet published fails its build.
 
 ---
 
@@ -192,7 +196,7 @@ See `deploy/marketplace/digitalocean/README.md` for the full submission process.
 ## GitHub Release
 
 ```bash
-git tag v5.0.0
+git tag v5.1.0
 git push --tags
 ```
 

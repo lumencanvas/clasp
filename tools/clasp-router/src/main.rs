@@ -30,6 +30,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
+#[cfg(feature = "console")]
+mod console;
+
 #[cfg(feature = "bridges")]
 use clasp_discovery::mdns::ServiceAdvertiser;
 
@@ -148,11 +151,19 @@ struct Cli {
     #[arg(long)]
     #[cfg(feature = "journal-defra")]
     journal_defra_url: Option<String>,
+
+    #[cfg(feature = "console")]
+    #[command(flatten)]
+    console: console::ConsoleArgs,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    #[cfg(feature = "console")]
+    if console::reset_password(&cli.console)? {
+        return Ok(());
+    }
 
     // Setup logging
     let filter = if cli.verbose {
@@ -307,6 +318,28 @@ async fn main() -> Result<()> {
 
     #[cfg(not(feature = "journal"))]
     let router = router;
+
+    #[cfg(feature = "console")]
+    {
+        #[cfg(feature = "journal")]
+        let journal = cli.journal.then(|| cli.journal_backend.clone());
+        #[cfg(not(feature = "journal"))]
+        let journal = None;
+        console::start(
+            &cli.console,
+            &router,
+            &console::HostFacts {
+                transport: format!("{:?}", cli.transport).to_lowercase(),
+                listen: cli.listen,
+                open: security_mode == SecurityMode::Open,
+                tokens: usize::from(cli.token.is_some()) + usize::from(cli.token_file.is_some()),
+                name: cli.name.clone(),
+                max_sessions: cli.max_sessions,
+                journal,
+                announce: cli.announce,
+            },
+        )?;
+    }
 
     tracing::info!("Router ready, accepting connections...");
 

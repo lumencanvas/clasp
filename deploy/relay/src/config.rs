@@ -15,6 +15,7 @@ use std::time::Duration;
 mod auth_args;
 mod cli;
 mod cluster_warnings;
+mod console_args;
 mod journal_args;
 mod legacy;
 mod listener_args;
@@ -26,6 +27,7 @@ mod startup_checks;
 mod validate;
 pub use auth_args::AuthArgs;
 pub use cli::Cli;
+pub use console_args::{ConsoleArgs, CONSOLE_DEFAULT_BIND};
 pub use journal_args::JournalRetentionArgs;
 pub use legacy::{APP_CONFIG_DIRS, NO_EXPIRY_TOKEN_TTL};
 pub use listener_args::ListenerArgs;
@@ -196,6 +198,8 @@ pub struct RelayConfig {
 
     // -- Shutdown --
     pub drain_timeout: Duration,
+    /// The web console, off unless `console.console` is set.
+    pub console: ConsoleArgs,
 
     // -- Injectable validators (library API) --
     /// Application-specific write validator. If `None`, no custom validation
@@ -284,6 +288,7 @@ impl Default for RelayConfig {
             federation_token: None,
             metrics_port: None,
             drain_timeout: Duration::from_secs(30),
+            console: ConsoleArgs::default(),
             write_validator: None,
             snapshot_filter: None,
         }
@@ -377,6 +382,7 @@ impl TryFrom<Cli> for RelayConfig {
             federation_token: cli.federation_token,
             metrics_port: cli.metrics_port,
             drain_timeout: Duration::from_secs(cli.drain_timeout),
+            console: cli.console,
             // The binary sets chat-specific validators below in main.rs;
             // library consumers provide their own or leave as None.
             write_validator: None,

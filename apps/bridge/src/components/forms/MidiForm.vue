@@ -10,28 +10,34 @@ const emit = defineEmits<{ 'update:modelValue': [value: Connection] }>()
 const { listMidiPorts } = useDevices()
 const midiInputs = ref<Array<{ id: string; name: string }>>([])
 const midiOutputs = ref<Array<{ id: string; name: string }>>([])
+const looked = ref(false)
 
 function update(field: string, value: any) {
   emit('update:modelValue', { ...props.modelValue, [field]: value })
 }
 
-onMounted(async () => {
+async function look() {
   try {
     const ports = await listMidiPorts()
-    if (ports) {
-      midiInputs.value = ports.inputs
-      midiOutputs.value = ports.outputs
-    }
+    midiInputs.value = ports?.inputs ?? []
+    midiOutputs.value = ports?.outputs ?? []
   } catch {
     // MIDI ports unavailable
   }
-})
+  looked.value = true
+}
+
+onMounted(look)
 </script>
 
 <template>
   <div class="protocol-form">
+    <div v-if="looked && !midiInputs.length && !midiOutputs.length" class="form-hint none">
+      No MIDI device found. Plug it in, then
+      <button type="button" class="pb-btn small" @click="look">Look again</button>
+    </div>
     <div class="form-group">
-      <label class="form-label">Input Port</label>
+      <label class="form-label">Input port</label>
       <select
         class="select"
         :value="modelValue.inputPort ?? ''"
@@ -44,7 +50,7 @@ onMounted(async () => {
       </select>
     </div>
     <div class="form-group">
-      <label class="form-label">Output Port</label>
+      <label class="form-label">Output port</label>
       <select
         class="select"
         :value="modelValue.outputPort ?? ''"
@@ -57,9 +63,9 @@ onMounted(async () => {
       </select>
     </div>
 
-    <CollapsibleSection title="ADVANCED">
+    <CollapsibleSection title="More settings">
       <div class="form-group">
-        <label class="form-label">Namespace</label>
+        <label class="form-label">Address prefix</label>
         <input
           class="input"
           type="text"
@@ -71,3 +77,10 @@ onMounted(async () => {
     </CollapsibleSection>
   </div>
 </template>
+
+<style scoped>
+.none {
+  display: flex; align-items: center; gap: var(--sp2, 8px); flex-wrap: wrap;
+  margin-bottom: var(--sp3, 12px);
+}
+</style>

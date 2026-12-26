@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-RELAY_VERSION="${RELAY_VERSION:-5.0.0}"
+RELAY_VERSION="${RELAY_VERSION:-5.1.0}"
 
 echo "==> Setting up CLASP Relay (${RELAY_VERSION})"
 

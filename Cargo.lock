@@ -200,6 +200,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03918c3dbd7701a85c6b9887732e2921175f26c350b4563841d0958c21d57e6d"
 
 [[package]]
+name = "argon2"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c3610892ee6e0cbce8ae2700349fcf8f98adb0dbfbee85aec3c9179d29cc072"
+dependencies = [
+ "base64ct",
+ "blake2",
+ "cpufeatures 0.2.17",
+ "password-hash",
+]
+
+[[package]]
 name = "artnet_protocol"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -385,7 +397,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edca88bc138befd0323b20752846e6587272d3b03b0343c8ea28a6f819e6e71f"
 dependencies = [
  "async-trait",
- "axum-core",
+ "axum-core 0.4.5",
  "axum-macros",
  "bytes",
  "futures-util",
@@ -395,7 +407,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "itoa",
- "matchit",
+ "matchit 0.7.3",
  "memchr",
  "mime",
  "percent-encoding",
@@ -407,6 +419,42 @@ dependencies = [
  "serde_urlencoded",
  "sync_wrapper",
  "tokio",
+ "tower",
+ "tower-layer",
+ "tower-service",
+ "tracing",
+]
+
+[[package]]
+name = "axum"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
+dependencies = [
+ "axum-core 0.5.6",
+ "base64 0.22.1",
+ "bytes",
+ "form_urlencoded",
+ "futures-util",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "itoa",
+ "matchit 0.8.4",
+ "memchr",
+ "mime",
+ "percent-encoding",
+ "pin-project-lite",
+ "serde_core",
+ "serde_json",
+ "serde_path_to_error",
+ "serde_urlencoded",
+ "sha1 0.10.6",
+ "sync_wrapper",
+ "tokio",
+ "tokio-tungstenite 0.29.0",
  "tower",
  "tower-layer",
  "tower-service",
@@ -428,6 +476,25 @@ dependencies = [
  "mime",
  "pin-project-lite",
  "rustversion",
+ "sync_wrapper",
+ "tower-layer",
+ "tower-service",
+ "tracing",
+]
+
+[[package]]
+name = "axum-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "http-body-util",
+ "mime",
+ "pin-project-lite",
  "sync_wrapper",
  "tower-layer",
  "tower-service",
@@ -515,6 +582,15 @@ name = "bitflags"
 version = "2.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "812e12b5285cc515a9c72a5c1d3b6d46a19dac5acfef5265968c166106e31dd3"
+
+[[package]]
+name = "blake2"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46502ad458c9a52b69d4d4d32775c788b7a1b85e8bc9d482d92250fc0e3f8efe"
+dependencies = [
+ "digest 0.10.7",
+]
 
 [[package]]
 name = "block-buffer"
@@ -828,7 +904,7 @@ checksum = "c3e64b0cc0439b12df2fa678eae89a1c56a529fd067a9115f7827f1fffd22b32"
 
 [[package]]
 name = "clasp-bench"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -846,11 +922,11 @@ dependencies = [
 
 [[package]]
 name = "clasp-bridge"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "artnet_protocol 0.2.0",
  "async-trait",
- "axum",
+ "axum 0.7.9",
  "bytes",
  "clasp-client",
  "clasp-core",
@@ -883,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-bus"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -899,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-caps"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "base64 0.22.1",
  "clasp-core",
@@ -913,7 +989,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-cli"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -945,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-client"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -966,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-config-defra"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -980,8 +1056,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "clasp-console"
+version = "5.1.0"
+dependencies = [
+ "argon2",
+ "axum 0.8.9",
+ "base64 0.22.1",
+ "clasp-console-assets",
+ "clasp-core",
+ "clasp-router",
+ "http-body-util",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tokio",
+ "tower",
+ "tracing",
+]
+
+[[package]]
+name = "clasp-console-assets"
+version = "5.1.0"
+
+[[package]]
 name = "clasp-core"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "bytes",
  "clasp-client",
@@ -1003,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-crypto"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -1026,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-defra-bridge"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -1040,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-defra-transport"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1056,10 +1157,10 @@ dependencies = [
 
 [[package]]
 name = "clasp-discovery"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
- "axum",
+ "axum 0.7.9",
  "clasp-core",
  "clasp-transport",
  "dashmap 5.5.3",
@@ -1082,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-e2e"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "artnet_protocol 0.4.4",
@@ -1125,14 +1226,14 @@ dependencies = [
 
 [[package]]
 name = "clasp-embedded"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "clasp-core",
 ]
 
 [[package]]
 name = "clasp-examples"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1146,7 +1247,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-federation"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1161,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-identity"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "bs58",
  "ed25519-dalek",
@@ -1176,7 +1277,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-journal"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -1194,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-journal-defra"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -1209,7 +1310,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-lens"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1221,7 +1322,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-presence"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "redis",
@@ -1231,7 +1332,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-registry"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1249,7 +1350,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-registry-defra"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-journal-defra",
@@ -1263,7 +1364,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-router"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1301,10 +1402,11 @@ dependencies = [
 
 [[package]]
 name = "clasp-router-server"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "clasp-console",
  "clasp-core",
  "clasp-discovery",
  "clasp-journal",
@@ -1322,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-rules"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "clasp-core",
  "serde",
@@ -1332,7 +1434,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-service"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -1351,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-state-defra"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "clasp-core",
@@ -1367,7 +1469,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-test"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1382,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-test-utils"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "clasp-client",
  "clasp-core",
@@ -1395,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-transport"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "btleplug",
@@ -1432,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "clasp-wasm"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "clasp-core",
  "console_error_panic_hook",
@@ -2313,7 +2415,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3198,7 +3300,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3466,6 +3568,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
 
 [[package]]
+name = "matchit"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
+
+[[package]]
 name = "md-5"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3705,7 +3813,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3970,6 +4078,17 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "password-hash"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "346f04948ba92c43e8469c1ee6736c7563d71012b17d40745260fe106aac2166"
+dependencies = [
+ "base64ct",
+ "rand_core 0.6.4",
+ "subtle",
 ]
 
 [[package]]
@@ -4296,7 +4415,7 @@ dependencies = [
  "once_cell",
  "socket2 0.6.5",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4821,7 +4940,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5557,7 +5676,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5780,6 +5899,18 @@ dependencies = [
  "tokio",
  "tokio-native-tls",
  "tungstenite 0.21.0",
+]
+
+[[package]]
+name = "tokio-tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite 0.29.0",
 ]
 
 [[package]]
@@ -6042,6 +6173,22 @@ dependencies = [
  "thiserror 1.0.69",
  "url",
  "utf-8",
+]
+
+[[package]]
+name = "tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.9.5",
+ "sha1 0.10.6",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6915,7 +7062,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

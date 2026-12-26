@@ -136,13 +136,16 @@ pub use event_log::{EventLog, ReplayConfig};
 pub use gesture::{GestureRegistry, GestureResult};
 pub use p2p::{analyze_address, P2PAddressType, P2PCapabilities};
 pub use rate_limit::{RateAdmit, RateLimit};
+pub use router::admin::{
+    AdminError, ParamInfo, RouterAdmin, RouterStats, SessionInfo, SubscriptionInfo, Tap, TapOptions,
+};
 #[cfg(feature = "quic")]
 pub use router::QuicServerConfig;
 pub use router::{
     MultiProtocolConfig, Router, RouterConfig, RouterConfigBuilder, SignalTransform,
     SnapshotFilter, TransportConfig, Visibility, WriteValidator, DEFAULT_TOKEN_RECHECK_INTERVAL,
 };
-pub use session::{Session, SessionId, NO_ACK_FEATURE};
+pub use session::{Peer, Session, SessionId, NO_ACK_FEATURE};
 #[cfg(feature = "journal")]
 pub use state::JOURNAL_QUEUE_BYTES;
 pub use state::{RouterState, RouterStateConfig};

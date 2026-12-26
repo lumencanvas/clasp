@@ -119,6 +119,7 @@ jobs:
         run: |
           cargo build --locked --release -p clasp-service
           cargo build --locked --release -p clasp-router-server
+          cargo build --locked --release --manifest-path deploy/relay/Cargo.toml --no-default-features --features "websocket,console,quic,mqtt-server,osc-server,journal,rules,caps,defra,metrics,federation,announce"
 
       # Both macOS apps (arm64 and x64) bundle target/release/*, so the
       # binaries there are universal: built for both and merged with lipo.
@@ -129,14 +130,19 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo build --locked --release --target "$target" -p clasp-service -p clasp-router-server
+            cargo build --locked --release --target "$target" --manifest-path deploy/relay/Cargo.toml --no-default-features --features "websocket,console,quic,mqtt-server,osc-server,journal,rules,caps,defra,metrics,federation,announce"
           done
-          mkdir -p target/release
+          mkdir -p target/release deploy/relay/target/release
           for bin in clasp-service clasp-router; do
             lipo -create -output "target/release/$bin" \
               "target/aarch64-apple-darwin/release/$bin" \
               "target/x86_64-apple-darwin/release/$bin"
             lipo -info "target/release/$bin"
           done
+          lipo -create -output deploy/relay/target/release/clasp-relay \
+            deploy/relay/target/aarch64-apple-darwin/release/clasp-relay \
+            deploy/relay/target/x86_64-apple-darwin/release/clasp-relay
+          lipo -info deploy/relay/target/release/clasp-relay
 
       - name: Install dependencies
         working-directory: apps/bridge
@@ -174,7 +180,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clasp-bridge-macos-zip
-          path: apps/bridge/release/*-mac.zip
+          path: apps/bridge/release/*.zip
 
       - name: Upload Linux AppImage
         if: matrix.os == 'ubuntu-latest'
@@ -252,10 +258,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # Only the release files: docker/build-push-action also uploads a
+      # build record artifact that download-artifact cannot extract.
       - name: Download all artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
+          pattern: clasp-*
 
       - name: Display artifacts
         run: ls -R artifacts

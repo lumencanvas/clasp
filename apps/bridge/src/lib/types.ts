@@ -1,3 +1,4 @@
+import type { Shape } from './shape'
 // Protocol types
 export type Protocol = 'osc' | 'midi' | 'artnet' | 'sacn' | 'dmx' | 'mqtt' | 'websocket' | 'socketio' | 'http'
 export type RouterProtocol = 'clasp'
@@ -74,6 +75,53 @@ export interface Router {
 
   // Rules
   rulesPath?: string
+  /** Run the rules written on the Rules page; rulesContent is filled at start. */
+  useRules?: boolean
+  rulesContent?: string
+
+  // Access (the relay's app config), from the Access page
+  useAppConfig?: boolean
+  appConfigContent?: string
+  allowSignups?: boolean
+  allowGuests?: boolean
+
+  // Limits: operations a second per client, 0 for none
+  rateLimit?: number
+
+  // Memory
+  journalBackend?: 'sqlite' | 'defra'
+  defraUrl?: string
+
+  // Doors
+  mqttAnonymous?: boolean
+
+  // The CLASP Console, on 127.0.0.1
+  consoleEnabled?: boolean
+  consolePort?: number
+}
+
+/** A snapshot of the setup kept in DefraDB (electron/ipc/defra.js). */
+export interface DefraSnapshot {
+  patchId: string
+  name: string
+  note: string
+  /** The patch file, as JSON: no passwords or codes. */
+  patch: string
+  /** The rules, as the Rules page keeps them, as JSON. */
+  rules: string
+  /** The access settings, as the relay's app config, as JSON. */
+  access: string
+  owner: string
+  createdAt: number
+}
+
+export type DefraSnapshotInfo = Pick<DefraSnapshot, 'patchId' | 'name' | 'note' | 'owner' | 'createdAt'> & { _docID: string }
+
+/** Settings of the app itself, kept by the main process. */
+export interface AppSettings {
+  /** Closing the window hides it; devices and cables keep running. */
+  keepRunning: boolean
+  openAtLogin: boolean
 }
 
 export interface Connection {
@@ -188,6 +236,10 @@ export interface RuleTrigger {
   address?: string
   threshold?: number
   direction?: 'rising' | 'falling' | 'both'
+  /** Fires while the value is above this (the relay's own form). */
+  above?: number
+  /** Fires while the value is below this. */
+  below?: number
   event?: string
   seconds?: number
 }
@@ -198,11 +250,25 @@ export interface RuleCondition {
   value: number | string
 }
 
+/** How "set from trigger" shapes the value, as the relay's transforms. */
+export interface RuleShape {
+  type: 'scale' | 'clamp' | 'invert' | 'threshold'
+  factor?: number
+  offset?: number
+  min?: number
+  max?: number
+  value?: number
+  above?: number | string
+  below?: number | string
+}
+
 export interface RuleAction {
   type: RuleActionType
   address: string
   value?: number | string
   transform?: string
+  /** For set_from_trigger: the value is passed on as is without one. */
+  shape?: RuleShape
   delayMs?: number
 }
 
@@ -216,68 +282,16 @@ export interface Rule {
   cooldown?: number
 }
 
-// App config / security
-export interface Scope {
-  id: string
-  name: string
-  action: string
-  pattern: string
-}
-
-export type CheckType = 'require_auth' | 'require_scope' | 'require_state_not_null' | 'rate_limit' | 'max_size' | 'schema_validate' | 'owner_only'
-
-export interface WriteCheck {
-  type: CheckType
-  scope?: string
-  limit?: number
-  window?: number
-  maxBytes?: number
-  schema?: string
-}
-
-export interface WriteRule {
-  id: string
-  path: string
-  preChecks: WriteCheck[]
-  checks: WriteCheck[]
-}
-
-export type VisibilityMode = true | false | 'owner' | 'require_state_not_null'
-
-export interface VisibilityRule {
-  id: string
-  type: 'path' | 'contains' | 'catchall'
-  pattern: string
-  visible: VisibilityMode
-}
-
-export interface SnapshotTransform {
-  id: string
-  path: string
-  redactFields: string[]
-}
-
-export interface RateLimits {
-  loginMaxAttempts: number
-  loginWindow: number
-  registerMaxAttempts: number
-  registerWindow: number
-}
-
-export interface AppConfig {
-  scopes: Scope[]
-  writeRules: WriteRule[]
-  visibility: VisibilityRule[]
-  snapshotTransforms: SnapshotTransform[]
-  rateLimits: RateLimits
-}
-
 export interface SignalRoute {
   id: string
   enabled: boolean
   source: SignalEndpoint
   target: SignalEndpoint
   transform: TransformConfig
+  /** A patchbay cable shapes its value with this in place of `transform`. */
+  shape?: Shape
+  /** A patchbay cable: the jacks it runs between ([device id, jack id]). */
+  jacks?: { in: [string, string]; out: [string, string] }
 }
 
 export interface Signal {
@@ -315,12 +329,6 @@ export interface Token {
   token: string
   scopes: string[]
   created: string
-}
-
-export interface SignalHistory {
-  values: number[]
-  updateCount: number
-  lastUpdate: number
 }
 
 export interface ServerStats {
@@ -422,6 +430,9 @@ export interface ClaspAPI {
   listSerialPorts: () => Promise<Array<{ path: string; name: string }>>
   listMidiPorts: () => Promise<{ inputs: Array<{ id: string; name: string }>; outputs: Array<{ id: string; name: string }> }>
   listNetworkInterfaces: () => Promise<Array<{ address: string; label: string }>>
+  getAppSettings: () => Promise<AppSettings>
+  getStudioEngine: (id?: string) => Promise<{ engine: 'relay' | 'router'; authPort: number | null; consoleSetup: string | null }>
+  setAppSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>
   testSerialPort: (portPath: string) => Promise<{ success: boolean; error?: string }>
   testPortAvailable: (host: string, port: number) => Promise<{ success: boolean; error?: string }>
   getServerStats: (id: string) => Promise<ServerStats>
@@ -439,20 +450,19 @@ export interface ClaspAPI {
   setFirstRunComplete: () => Promise<void>
   showSaveDialog: (options: any) => Promise<{ canceled: boolean; filePath?: string }>
   showOpenDialog: (options: any) => Promise<{ canceled: boolean; filePaths?: string[] }>
-  writeFile: (path: string, content: string) => Promise<void>
+  writeFile: (path: string, content: string) => Promise<{ success: boolean; error?: string }>
   readFile: (path: string) => Promise<{ success: boolean; content?: string; error?: string }>
   // DefraDB
-  defraHealthCheck?: (url: string) => Promise<{ healthy: boolean; url: string; error?: string }>
-  defraConfigExport?: (url: string) => Promise<any>
-  defraConfigImport?: (url: string, config: any) => Promise<{ success: boolean }>
-  // ACP (access control, optional)
-  acpAddRelationship?: (collection: string, docId: string, relation: string, actor: string, identity: string) => Promise<{ success: boolean }>
-  acpDeleteRelationship?: (collection: string, docId: string, relation: string, actor: string, identity: string) => Promise<{ success: boolean }>
+  defraStatus: (url: string) => Promise<{ success: boolean; ok?: boolean; error?: string }>
+  defraSavePatch: (url: string, snapshot: DefraSnapshot) => Promise<{ success: boolean; docId?: string | null; error?: string }>
+  defraListPatches: (url: string) => Promise<{ success: boolean; patches?: DefraSnapshotInfo[]; error?: string }>
+  defraGetPatch: (url: string, patchId: string) => Promise<{ success: boolean; patch?: DefraSnapshot & DefraSnapshotInfo; error?: string }>
   // Events (return cleanup functions)
   onDeviceFound: (callback: (device: Device) => void) => () => void
   onDeviceUpdated: (callback: (device: Device) => void) => () => void
   onDeviceLost: (callback: (deviceId: string) => void) => () => void
-  onSignal: (callback: (signal: Signal) => void) => () => void
+  /** Signals in batches: within one, a value is only its newest; `count` is all that came. */
+  onSignals: (callback: (batch: { signals: Signal[]; count: number }) => void) => () => void
   onScanStarted: (callback: () => void) => () => void
   onScanComplete: (callback: () => void) => () => void
   onServerStatus: (callback: (status: { id: string; status: string; error?: string }) => void) => () => void

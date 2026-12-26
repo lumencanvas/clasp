@@ -32,7 +32,7 @@ function textToDestinations(text: string): string[] {
 <template>
   <div class="protocol-form">
     <div class="form-group">
-      <label class="form-label">Host</label>
+      <label class="form-label">Listen on</label>
       <input
         class="input"
         type="text"
@@ -52,7 +52,7 @@ function textToDestinations(text: string): string[] {
       />
     </div>
     <div class="form-group">
-      <label class="form-label">Universes (comma-separated)</label>
+      <label class="form-label">Universes, separated by commas</label>
       <textarea
         class="input"
         rows="2"
@@ -75,9 +75,9 @@ function textToDestinations(text: string): string[] {
       </select>
     </div>
 
-    <CollapsibleSection title="ADVANCED">
+    <CollapsibleSection title="More settings">
       <div class="form-group">
-        <label class="form-label">Source Name</label>
+        <label class="form-label">Name other gear sees</label>
         <input
           class="input"
           type="text"
@@ -87,7 +87,7 @@ function textToDestinations(text: string): string[] {
         />
       </div>
       <div class="form-group">
-        <label class="form-label">Priority (0-200)</label>
+        <label class="form-label">Priority, 0 to 200</label>
         <input
           class="input"
           type="number"
@@ -109,7 +109,7 @@ function textToDestinations(text: string): string[] {
         </label>
       </div>
       <div class="form-group">
-        <label class="form-label">Bind Address</label>
+        <label class="form-label">Network card address</label>
         <input
           class="input"
           type="text"
@@ -119,7 +119,7 @@ function textToDestinations(text: string): string[] {
         />
       </div>
       <div class="form-group">
-        <label class="form-label">Unicast Destinations (one per line)</label>
+        <label class="form-label">Send only to these computers, one per line</label>
         <textarea
           class="input"
           rows="3"
@@ -129,7 +129,7 @@ function textToDestinations(text: string): string[] {
         />
       </div>
       <div class="form-group">
-        <label class="form-label">Namespace</label>
+        <label class="form-label">Address prefix</label>
         <input
           class="input"
           type="text"

@@ -11,6 +11,7 @@ const { directionOf } = require('./connection-io');
 const { findRouter } = require('./router-lookup');
 const { createEchoes } = require('./echoes');
 const { subscribeMessage, deliverToBridge, reportRefused } = require('./router-delivery');
+const { sendSignal } = require('./signal-batch');
 
 // Connection attempts under way, per running connection: a retry and its
 // router coming back can both ask for one.
@@ -380,7 +381,8 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
           };
 
           const mainWindow = getMainWindow();
-          mainWindow?.webContents.send('signal', signal);
+          // In batches (signal-batch.js); a PUBLISH is an event or stream.
+          sendSignal(getMainWindow, signal, msg.type === MSG.PUBLISH);
 
           const bridgeSvc = require('./bridge-service');
           if (bridgeSvc.isLearnModeActive() && bridgeSvc.getLearnModeTarget()) {
@@ -393,9 +395,8 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
 
         if (msg.type === MSG.SNAPSHOT && msg.params) {
           const serverInfo = runningServers.get(serverId);
-          const mainWindow = getMainWindow();
           for (const param of msg.params) {
-            mainWindow?.webContents.send('signal', {
+            sendSignal(getMainWindow, {
               bridgeId: serverId,
               address: param.address,
               value: param.value,

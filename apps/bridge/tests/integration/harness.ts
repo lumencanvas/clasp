@@ -139,7 +139,8 @@ export async function startApp() {
       send(channel: string, data: any) {
         sent.push({ channel, data })
         // As App.vue does.
-        if (channel === 'signal') void routes.processSignal(data)
+        // Signals reach the window in batches (electron/ipc/signal-batch.js).
+        if (channel === 'signals') for (const signal of data.signals) void routes.processSignal(signal)
         if (channel === 'server-status') routers.handleStatusUpdate(data)
         if (channel === 'bridge-router-status') connections.handleRouterStatus(data)
       },

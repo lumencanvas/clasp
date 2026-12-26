@@ -1,0 +1,25 @@
+<script setup lang="ts">
+// Square-capped line icons drawn for the console, 18 px.
+defineProps<{ name: string }>()
+
+const paths: Record<string, string> = {
+  overview: 'M3 3h6v8H3zM11 3h6v4h-6zM11 9h6v8h-6zM3 13h6v4H3z',
+  clients: 'M3 4h14v9H3zM7 16h6M10 13v3',
+  tree: 'M4 3v14M4 6h5M4 11h5M4 16h5M11 4h6v4h-6zM11 9h6v4h-6zM11 14h6v3h-6z',
+  tap: 'M2 10h3l2-6 3 12 3-9 2 3h3',
+  settings: 'M3 5h14M3 10h14M3 15h14M7 3v4M13 8v4M9 13v4',
+  people: 'M7 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 17c0-3 2-5 5-5s5 2 5 5M13 4a3 3 0 0 1 0 5M15 12c2 .6 3 2.4 3 5',
+  sun: 'M10 6a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM10 1v2M10 17v2M1 10h2M17 10h2M3.6 3.6l1.4 1.4M15 15l1.4 1.4M3.6 16.4 5 15M15 5l1.4-1.4',
+  moon: 'M16 12.5A7 7 0 0 1 7.5 4 7 7 0 1 0 16 12.5z',
+  check: 'M3 10l4 4 10-10',
+  alert: 'M10 2 1 18h18zM10 8v4M10 14v2',
+  pause: 'M6 4v12M14 4v12',
+  play: 'M5 3l12 7-12 7z',
+}
+</script>
+
+<template>
+  <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+    <path :d="paths[name] ?? ''" />
+  </svg>
+</template>

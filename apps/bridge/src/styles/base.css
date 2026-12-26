@@ -3,8 +3,8 @@
 
 html, body {
   height: 100%;
-  font-family: var(--font-mono);
-  font-size: 13px;
+  font-family: var(--font-body);
+  font-size: 14px;
   line-height: 1.4;
   background: var(--color-bg);
   color: var(--color-text);
@@ -26,9 +26,9 @@ html, body {
 
 /* Scrollbar */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-track { background: var(--stone-200); }
-::-webkit-scrollbar-thumb { background: var(--stone-400); }
-::-webkit-scrollbar-thumb:hover { background: var(--stone-500); }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--dust); }
 
 .signal-monitor::-webkit-scrollbar-track { background: var(--stone-800); }
 .signal-monitor::-webkit-scrollbar-thumb { background: var(--stone-600); }

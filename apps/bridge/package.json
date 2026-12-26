@@ -1,6 +1,6 @@
 {
   "name": "clasp-bridge",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "description": "CLASP Bridge - Universal Creative Protocol Bridge",
   "homepage": "https://clasp.to",
   "main": "electron/main.js",
@@ -16,6 +16,9 @@
   },
   "dependencies": {
     "@clasp-to/core": "file:../../bindings/js/packages/clasp-core",
+    "@fontsource/fredoka": "^6.0.0",
+    "@fontsource/jetbrains-mono": "^6.0.0",
+    "@fontsource/nunito": "^6.0.0",
     "@msgpack/msgpack": "^3.1.3",
     "@vitejs/plugin-vue": "^6.0.4",
     "serialport": "^13.0.0",
@@ -92,6 +95,10 @@
         {
           "from": "../../target/release/clasp-router",
           "to": "bin/clasp-router"
+        },
+        {
+          "from": "../../deploy/relay/target/release/clasp-relay",
+          "to": "bin/clasp-relay"
         }
       ]
     },
@@ -109,6 +116,10 @@
         {
           "from": "../../target/release/clasp-router.exe",
           "to": "bin/clasp-router.exe"
+        },
+        {
+          "from": "../../deploy/relay/target/release/clasp-relay.exe",
+          "to": "bin/clasp-relay.exe"
         }
       ]
     },
@@ -132,6 +143,10 @@
         {
           "from": "../../target/release/clasp-router",
           "to": "bin/clasp-router"
+        },
+        {
+          "from": "../../deploy/relay/target/release/clasp-relay",
+          "to": "bin/clasp-relay"
         }
       ]
     },

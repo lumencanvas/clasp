@@ -302,14 +302,18 @@ impl Bridge for MqttBridge {
         let (tx, rx) = mpsc::channel(100);
         let running = self.running.clone();
         let namespace = self.mqtt_config.namespace.clone();
-
-        info!(
-            "MQTT bridge connecting to {}:{}",
+        let broker = format!(
+            "{}:{}",
             self.mqtt_config.broker_host, self.mqtt_config.broker_port
         );
 
+        info!("MQTT bridge connecting to {}", broker);
+
         // Spawn event loop
         tokio::spawn(async move {
+            // An outage is reported once, not on every retry; a ConnAck
+            // ends it.
+            let mut down = false;
             loop {
                 if !*running.lock() {
                     break;
@@ -340,6 +344,7 @@ impl Bridge for MqttBridge {
                     }
                     Ok(Event::Incoming(Packet::ConnAck(_))) => {
                         info!("MQTT connected to broker");
+                        down = false;
                         let _ = tx.send(BridgeEvent::Connected).await;
                     }
                     Ok(Event::Incoming(Packet::Disconnect)) => {
@@ -351,7 +356,17 @@ impl Bridge for MqttBridge {
                             .await;
                     }
                     Err(e) => {
-                        error!("MQTT error: {:?}", e);
+                        // Logged and reported once per outage; the retries
+                        // every 5 seconds after it are quiet.
+                        if !down {
+                            down = true;
+                            error!("MQTT error: {:?}", e);
+                            let _ = tx
+                                .send(BridgeEvent::Error(broker_problem(&broker, &e)))
+                                .await;
+                        } else {
+                            debug!("MQTT still down: {:?}", e);
+                        }
                         tokio::time::sleep(Duration::from_secs(5)).await;
                     }
                     _ => {}
@@ -411,6 +426,20 @@ impl Bridge for MqttBridge {
 
     fn namespace(&self) -> &str {
         &self.mqtt_config.namespace
+    }
+}
+
+/// Why the broker cannot be used, in words for the person who set it up.
+fn broker_problem(broker: &str, error: &rumqttc::ConnectionError) -> String {
+    use rumqttc::{ConnectReturnCode, ConnectionError};
+    match error {
+        ConnectionError::ConnectionRefused(
+            ConnectReturnCode::BadUserNamePassword | ConnectReturnCode::NotAuthorized,
+        ) => format!("The MQTT broker at {broker} refused the user name or password"),
+        ConnectionError::ConnectionRefused(code) => {
+            format!("The MQTT broker at {broker} refused the connection: {code:?}")
+        }
+        _ => format!("Cannot reach the MQTT broker at {broker}: {error}"),
     }
 }
 

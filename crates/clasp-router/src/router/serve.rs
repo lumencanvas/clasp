@@ -97,7 +97,8 @@ impl Router {
             debug!("New connection from {}", addr);
             #[cfg(feature = "metrics")]
             metrics::gauge!("clasp_sessions_active").increment(1.0);
-            self.handle_connection(Arc::new(sender), receiver, addr, slot);
+            let transport = crate::session::Peer::transport_of::<S>();
+            self.handle_connection(Arc::new(sender), receiver, addr, transport, slot);
         }
 
         Ok(())
@@ -413,7 +414,11 @@ impl Router {
 
         self.ensure_background_tasks();
 
-        // Wait for any server to complete (usually due to error or shutdown)
+        // Wait for any server to complete (usually due to error or shutdown).
+        // One that fails leaves the others running; the first failure is
+        // returned once all have ended, so a process whose only listener
+        // could not bind exits with an error rather than as if stopped.
+        let mut first_error: Option<RouterError> = None;
         loop {
             if handles.is_empty() {
                 break;
@@ -429,16 +434,22 @@ impl Router {
                 }
                 Ok(Err(e)) => {
                     error!("Protocol server error: {}", e);
-                    // Continue running other servers
+                    first_error.get_or_insert(e);
                 }
                 Err(e) => {
                     error!("Protocol server task panicked: {}", e);
-                    // Continue running other servers
+                    first_error.get_or_insert(RouterError::Protocol(format!(
+                        "protocol server task failed: {}",
+                        e
+                    )));
                 }
             }
         }
 
-        Ok(())
+        match first_error {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     /// Handle a new connection
@@ -447,8 +458,14 @@ impl Router {
         sender: Arc<dyn TransportSender>,
         receiver: impl TransportReceiver + 'static,
         addr: SocketAddr,
+        transport: &'static str,
         slot: connection_slots::ConnectionSlot,
     ) {
+        let outbox = crate::delivery::Outbox::new(sender);
+        outbox.set_peer(crate::session::Peer {
+            transport,
+            addr: Some(addr),
+        });
         let conn = connection::Connection {
             sessions: Arc::clone(&self.sessions),
             subscriptions: Arc::clone(&self.subscriptions),
@@ -462,7 +479,7 @@ impl Router {
             gesture_registry: self.gesture_registry.clone(),
             write_validator: self.write_validator.clone(),
             deliverer: self.deliverer(),
-            outbox: crate::delivery::Outbox::new(sender),
+            outbox,
             transforms: self.transforms.clone(),
             bus_interest: Arc::clone(&self.bus_interest),
             presence: Arc::clone(&self.presence),

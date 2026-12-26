@@ -13,7 +13,7 @@ function update(field: string, value: any) {
 <template>
   <div class="protocol-form">
     <div class="form-group">
-      <label class="form-label">Bind Address</label>
+      <label class="form-label">Listen on</label>
       <input
         class="input"
         type="text"
@@ -33,7 +33,7 @@ function update(field: string, value: any) {
       />
     </div>
     <div class="form-group">
-      <label class="form-label">Output Address</label>
+      <label class="form-label">Send to</label>
       <input
         class="input"
         type="text"
@@ -41,12 +41,12 @@ function update(field: string, value: any) {
         :value="modelValue.outputAddress ?? ''"
         @input="update('outputAddress', ($event.target as HTMLInputElement).value)"
       />
-      <div class="form-hint">IP address and port to send OSC to. Empty: this connection only receives.</div>
+      <div class="form-hint">Computer and port to send OSC to. Leave it empty to only receive.</div>
     </div>
 
-    <CollapsibleSection title="ADVANCED">
+    <CollapsibleSection title="More settings">
       <div class="form-group">
-        <label class="form-label">Namespace</label>
+        <label class="form-label">Address prefix</label>
         <input
           class="input"
           type="text"

@@ -13,11 +13,11 @@ CADDY_FILE="${CLASP_DIR}/Caddyfile"
 TOKEN_FILE="${DATA_DIR}/admin.token"
 # Images, pinned. The release that ships this script publishes the relay
 # image with its version; Caddy and DefraDB are pinned by digest.
-RELAY_IMAGE="${CLASP_RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.0.0}"
+RELAY_IMAGE="${CLASP_RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.1.0}"
 CADDY_IMAGE="caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
 DEFRA_IMAGE="sourcenetwork/defradb:1.2.0@sha256:41a4a7ceeb025f346480e71f0687c3a1289031e3a8c7a97e06d8b120e03fd3f5"
 # The release tag this script comes from, for the reinstall hint.
-CLASP_REF="v5.0.0"
+CLASP_REF="v5.1.0"
 # The relay image runs as this user and group (deploy/relay/Dockerfile).
 RELAY_UID=999
 RELAY_GID=999

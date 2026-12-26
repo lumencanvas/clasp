@@ -35,9 +35,13 @@
 //! }
 //! ```
 
+#[cfg(feature = "announce")]
+pub mod announce;
 pub mod app_config;
 pub mod auth;
 pub mod config;
+#[cfg(feature = "console")]
+pub mod console;
 pub mod cpsk;
 pub mod crypto;
 #[cfg(feature = "federation")]

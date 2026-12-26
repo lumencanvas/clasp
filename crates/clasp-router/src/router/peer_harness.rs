@@ -100,7 +100,7 @@ impl Peer {
         *router.running.write() = true;
         let addr = "127.0.0.1:1".parse().unwrap();
         let slot = router.connection_slot(addr).expect("under max_sessions");
-        router.handle_connection(Arc::new(sender), PeerReceiver(rx), addr, slot);
+        router.handle_connection(Arc::new(sender), PeerReceiver(rx), addr, "internal", slot);
         let peer = Self {
             inbound,
             sent,

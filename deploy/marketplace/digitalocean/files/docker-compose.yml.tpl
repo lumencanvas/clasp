@@ -18,7 +18,7 @@ services:
     restart: unless-stopped
 
   relay:
-    image: ghcr.io/lumencanvas/clasp-relay:5.0.0
+    image: ghcr.io/lumencanvas/clasp-relay:5.1.0
     ports:
       {{MQTT_PORT}}
       {{OSC_PORT}}

@@ -66,11 +66,11 @@ let history = store.config_history("main-router", "ClaspRouterConfig").await?;
 
 ## Bridge App Integration
 
-The CLASP Bridge desktop app has a DEFRA tab:
+The CLASP Bridge desktop app's **DefraDB** page (Pro, DefraDB) keeps snapshots of the whole setup in a node:
 
-1. Enable DefraDB in the DEFRA tab
-2. Enter the DefraDB URL (e.g., `http://localhost:9181`)
-3. Health indicator shows connection status (`GET /health-check`)
-4. Export and Import buttons, which do not move the app's configuration yet: Export reads the config collections from DefraDB and discards them, and Import sends nothing to write
+1. Give the node's HTTP address (`http://localhost:9181` by default) and press **Connect**. The app checks it with a GraphQL `{ __typename }` query, as this crate does.
+2. **Save a snapshot** stores the patch (devices, jacks, cables and their shaping, with no passwords or codes), the rules and the access settings, with a name, a note and your name. The first save adds the collection `ClaspBridgePatch` (`patchId`, `name`, `note`, `patch`, `rules`, `access`, `owner`, `createdAt`); the patch, rules and access are JSON strings.
+3. **Snapshots on the node** lists them newest first. Nodes that are peered sync the collection, so teammates see each other's snapshots. **Open** puts a snapshot's patch on the board, and its rules and access settings when those boxes are ticked; the app asks for passwords again, as with a patch file.
+4. **The Studio's journal** keeps the Studio's journal of every change in the same node (the relay's `--journal-backend defra`).
 
-The Electron IPC handlers (`defra-config-export`, `defra-config-import`, `defra-health-check`) are available to the renderer as `window.clasp.defraConfigExport(url)`, `defraConfigImport(url, config)` and `defraHealthCheck(url)`. `defraConfigImport` writes only the `routers` of the config it is given.
+Snapshots have a collection of their own, so tools reading `ClaspConfigSnapshot` through this crate are never handed a Bridge patch.

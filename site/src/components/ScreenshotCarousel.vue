@@ -3,34 +3,39 @@ import { ref, onMounted, onUnmounted } from 'vue'
 
 const screenshots = [
   {
-    src: '/screenshots/bridges.png',
-    alt: 'CLASP Bridge main interface with bridges',
-    caption: 'Configure protocol bridges to connect OSC, MIDI, DMX, MQTT and more'
+    src: '/screenshots/patchbay.png',
+    alt: 'The CLASP Bridge patchbay: an iPad and test signals cabled to Resolume, stage lights and a web dashboard',
+    caption: 'Plug in what sends on the left and what receives on the right, then draw cables between them'
   },
   {
-    src: '/screenshots/mapping.png',
-    alt: 'Signal mapping configuration',
-    caption: 'Route signals between protocols with flexible address mapping'
+    src: '/screenshots/add-device.png',
+    alt: 'The Add an input picker: controllers, tablets, lighting desks, sensors, web pages, webhooks',
+    caption: 'Pick what you have: MIDI controllers, OSC apps, lighting desks, MQTT sensors, web pages and more'
   },
   {
-    src: '/screenshots/create-mapping.png',
-    alt: 'Create mapping dialog',
-    caption: 'Define source, transform, and target with visual configuration'
+    src: '/screenshots/studio.png',
+    alt: 'The Studio sheet with its rules, access, MQTT and OSC options',
+    caption: 'The Studio is a CLASP relay on your computer, with its options a click away'
   },
   {
-    src: '/screenshots/flow.png',
-    alt: 'Visual flow diagram',
-    caption: 'See your signal routing at a glance with the visual flow diagram'
+    src: '/screenshots/rules.png',
+    alt: 'The Rules page with four rules written as sentences',
+    caption: 'Rules read as sentences and run on the Studio, with no app open'
+  },
+  {
+    src: '/screenshots/access.png',
+    alt: 'The Access page with scopes and a write check',
+    caption: 'Decide who may read and write what, in the same app config any relay runs'
+  },
+  {
+    src: '/screenshots/route.png',
+    alt: 'The New route sheet scaling every iPad fader onto a lighting channel',
+    caption: 'Routes match address patterns and reshape values, for what a single cable cannot say'
   },
   {
     src: '/screenshots/monitor.png',
-    alt: 'Real-time signal monitor',
-    caption: 'Monitor signals in real-time with protocol filtering and search'
-  },
-  {
-    src: '/screenshots/run-tests.png',
-    alt: 'Test panel and diagnostics',
-    caption: 'Test connections and run diagnostics from the built-in test panel'
+    alt: 'The Monitor listing every message on the Studio',
+    caption: 'Watch every message on the Studio as it happens'
   }
 ]
 

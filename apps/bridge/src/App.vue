@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted } from 'vue'
-import AppShell from './components/layout/AppShell.vue'
 import ToastContainer from './components/shared/ToastContainer.vue'
-import OnboardingModal from './components/modals/OnboardingModal.vue'
 import { useElectron } from './composables/useElectron'
 import { useRouters } from './composables/useRouters'
 import { useConnections } from './composables/useConnections'
@@ -14,20 +12,22 @@ import { useTokens } from './composables/useTokens'
 import { useLogs } from './composables/useLogs'
 import { useDiagnostics } from './composables/useDiagnostics'
 import { useLearnMode } from './composables/useLearnMode'
-import { useOnboarding } from './composables/useOnboarding'
+import { usePatch } from './composables/usePatch'
+import { useStudio } from './composables/useStudio'
 import { useNotifications } from './composables/useNotifications'
 
 const { on } = useElectron()
 const { restore: restoreRouters, handleStatusUpdate: handleRouterStatus } = useRouters()
-const { restore: restoreConnections, handleStatusUpdate: handleConnStatus, handleRouterStatus: handleBridgeRouterStatus } = useConnections()
-const { load: loadRoutes, processSignal } = useRoutes()
-const { addSignal, startRateCounter, stopRateCounter } = useMonitor()
+const { restore: restoreConnections, handleStatusUpdate: handleConnStatus, handleRouterStatus: handleBridgeRouterStatus, handleBridgeEvent } = useConnections()
+const { load: loadRoutes, processSignal, onOutputs } = useRoutes()
+const { addSignal, countSignals, startRateCounter, stopRateCounter } = useMonitor()
 const { load: loadDevices, upsert: upsertDevice } = useDevices()
 const { load: loadTokens } = useTokens()
 const { addServerLog } = useLogs()
 const { checkBridgeStatus, updateStats, setBridgeReady, setBridgeProtocols } = useDiagnostics()
 const { handleSignal: handleLearnSignal } = useLearnMode()
-const { checkFirstRun } = useOnboarding()
+const patch = usePatch()
+const { ensureStudio } = useStudio()
 const { notify } = useNotifications()
 
 const cleanups: Array<() => void> = []
@@ -35,17 +35,28 @@ const cleanups: Array<() => void> = []
 onMounted(async () => {
   // Load persisted data
   loadRoutes()
+  patch.load()
   loadTokens()
 
   // Set up IPC event listeners
   cleanups.push(on('deviceFound', (device) => {
     upsertDevice(device)
   }))
-  cleanups.push(on('signal', (signal) => {
-    if (handleLearnSignal(signal)) return
+  const handle = (signal: any) => {
     addSignal(signal)
+    patch.onSignal(signal)
     processSignal(signal)
+  }
+  cleanups.push(on('signals', (batch: { signals: any[]; count: number }) => {
+    // Values replaced within the batch still count toward the rate.
+    countSignals(batch.count - batch.signals.length)
+    for (const signal of batch.signals) {
+      if (handleLearnSignal(signal)) continue
+      handle(signal)
+    }
   }))
+  cleanups.push(onOutputs((outputs) => patch.onOutputs(outputs)))
+  patch.runGenerator(handle)
   cleanups.push(on('serverStatus', (status) => {
     if (!handleRouterStatus(status)) {
       handleConnStatus(status)
@@ -64,6 +75,7 @@ onMounted(async () => {
   cleanups.push(on('bridgeProtocols', (protocols) => {
     setBridgeProtocols(protocols)
   }))
+  cleanups.push(on('bridgeEvent', handleBridgeEvent))
   cleanups.push(on('bridgeRouterStatus', (status) => {
     handleBridgeRouterStatus(status)
   }))
@@ -72,15 +84,13 @@ onMounted(async () => {
   // already: what is restored reports through them
   await checkBridgeStatus()
   await restoreRouters()
+  await ensureStudio()
   await restoreConnections()
   await convertSavedLinks()
   await loadDevices()
 
   // Start signal rate counter
   startRateCounter()
-
-  // Check first run
-  checkFirstRun()
 })
 
 onUnmounted(() => {
@@ -90,7 +100,6 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <AppShell />
+  <router-view />
   <ToastContainer />
-  <OnboardingModal />
 </template>

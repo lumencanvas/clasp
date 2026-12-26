@@ -8,6 +8,7 @@ const { persistLog } = require('./logging');
 const { getBinaryPath } = require('./paths');
 const { createReplyTracker } = require('./replies');
 const { createRequestTracker } = require('./requests');
+const { sendSignal } = require('./signal-batch');
 
 const createReplies = createReplyTracker();
 const signalReplies = createRequestTracker();
@@ -42,6 +43,14 @@ function sendSignalToBridge(bridgeId, address, value) {
     sendToBridge({
       type: 'send_signal', bridge_id: bridgeId, address, value: value ?? null, request_id: requestId,
     });
+  });
+}
+
+/** The MIDI ports as the service's MIDI bridge sees them: names, in and out. */
+function listMidiPortsFromService() {
+  return signalReplies.request((requestId) => {
+    if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
+    sendToBridge({ type: 'list_midi_ports', request_id: requestId });
   });
 }
 
@@ -99,17 +108,16 @@ function handleBridgeMessage(message) {
         }
       }
 
-      if (mainWindow) {
-        mainWindow.webContents.send('signal', {
-          bridgeId: message.bridge_id,
-          address: message.address,
-          value: message.value,
-          protocol: serverMeta?.protocol || message.protocol || 'unknown',
-          serverName: serverMeta?.serverName || null,
-          serverPort: serverMeta?.port || null,
-          serverAddress: serverMeta?.address || null,
-        });
-      }
+      // In batches (signal-batch.js); an event or stream is kept whole.
+      sendSignal(getMainWindow, {
+        bridgeId: message.bridge_id,
+        address: message.address,
+        value: message.value,
+        protocol: serverMeta?.protocol || message.protocol || 'unknown',
+        serverName: serverMeta?.serverName || null,
+        serverPort: serverMeta?.port || null,
+        serverAddress: serverMeta?.address || null,
+      }, !!message.signal_type);
       break;
     }
 
@@ -222,18 +230,24 @@ function startBridgeService() {
   }
 }
 
+/** Ask the service to stop; killed after a second. Resolves once it is gone. */
 function stopBridgeService() {
   const bridgeService = getBridgeService();
-  if (bridgeService) {
-    sendToBridge({ type: 'shutdown' });
-    setTimeout(() => {
-      const bs = getBridgeService();
-      if (bs) {
-        bs.kill();
-        setBridgeService(null);
-      }
+  if (!bridgeService) return Promise.resolve();
+  sendToBridge({ type: 'shutdown' });
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      if (getBridgeService() === bridgeService) setBridgeService(null);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      try { bridgeService.kill(); } catch (e) { /* gone */ }
+      done();
     }, 1000);
-  }
+    if (bridgeService.exitCode !== null) done();
+    else bridgeService.once('exit', done);
+  });
 }
 
 function setLearnMode(active, target = null) {
@@ -253,6 +267,7 @@ module.exports = {
   sendToBridge,
   createBridgeOnService,
   sendSignalToBridge,
+  listMidiPortsFromService,
   handleBridgeMessage,
   startBridgeService,
   stopBridgeService,

@@ -94,6 +94,14 @@ impl std::fmt::Display for Address {
     }
 }
 
+impl std::str::FromStr for Address {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        Address::parse(s)
+    }
+}
+
 impl TryFrom<&str> for Address {
     type Error = Error;
 

@@ -1242,8 +1242,8 @@ All in this repository:
 | `@clasp-to/core` | JavaScript, TypeScript | 4.4.0 | Browser + Node.js 22 (`bindings/js/packages/clasp-core`) |
 | `@clasp-to/sdk`, `@clasp-to/crypto` | JavaScript, TypeScript | 5.0.0 | Higher-level client and end-to-end encryption |
 | `clasp-to` | Python | 4.3.0 | asyncio client (`bindings/python`) |
-| `clasp-client`, `clasp-core` and the other `clasp-*` crates | Rust | 5.0.0 | Native; `clasp-wasm` builds a browser client |
-| `clasp-embedded` | Rust (`no_std`) | 5.0.0 | No allocator, bring your own link |
+| `clasp-client`, `clasp-core` and the other `clasp-*` crates | Rust | 5.1.0 | Native; `clasp-wasm` builds a browser client |
+| `clasp-embedded` | Rust (`no_std`) | 5.1.0 | No allocator, bring your own link |
 | Arduino library | C++ | 1.2.0 | ESP32, ESP8266 and other boards, over raw TCP (`bindings/arduino`) |
 
 ## 13.2 Router Implementation

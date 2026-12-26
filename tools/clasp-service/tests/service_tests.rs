@@ -283,6 +283,23 @@ async fn test_ping_pong() {
 }
 
 #[tokio::test]
+async fn midi_ports_are_listed_with_the_request_id() {
+    let mut harness = ServiceHarness::start().await.expect("Service should start");
+
+    let response = harness
+        .request(r#"{"type":"list_midi_ports","request_id":"r7"}"#)
+        .await
+        .expect("Listing should work");
+
+    assert_eq!(response["type"], "ok");
+    assert_eq!(response["request_id"], "r7");
+    assert!(response["data"]["inputs"].is_array());
+    assert!(response["data"]["outputs"].is_array());
+
+    harness.shutdown().await.expect("Shutdown should succeed");
+}
+
+#[tokio::test]
 async fn test_health_check_empty() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
 

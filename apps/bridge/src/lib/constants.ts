@@ -77,26 +77,3 @@ export const curveTypes = [
   { value: 'exponential', label: 'Exponential' },
   { value: 'logarithmic', label: 'Logarithmic' },
 ]
-
-export const ruleTriggerTypes = [
-  { value: 'on_change', label: 'On Change' },
-  { value: 'on_threshold', label: 'On Threshold' },
-  { value: 'on_event', label: 'On Event' },
-  { value: 'on_interval', label: 'On Interval' },
-]
-
-export const ruleActionTypes = [
-  { value: 'set', label: 'Set Value' },
-  { value: 'publish', label: 'Publish' },
-  { value: 'set_from_trigger', label: 'Set From Trigger' },
-  { value: 'delay', label: 'Delayed Set' },
-]
-
-export const ruleOperators = [
-  { value: 'eq', label: '=' },
-  { value: 'ne', label: '!=' },
-  { value: 'gt', label: '>' },
-  { value: 'gte', label: '>=' },
-  { value: 'lt', label: '<' },
-  { value: 'lte', label: '<=' },
-]

@@ -115,7 +115,7 @@ describe.skipIf(!binaries)('the router a connection was given', () => {
     expect(await app.routers.add({
       id: 'refusing', name: 'Refusing', address: `127.0.0.1:${REFUSING}`, isRemote: true, token: WRONG,
     })).toBe(false)
-    expect(app.routers.routers.value.find((r) => r.id === 'refusing')!.error).toMatch(/Authentication failed/)
+    expect(app.routers.routers.value.find((r) => r.id === 'refusing')!.error).toMatch(/did not take the code/)
     await app.routers.remove('refusing')
     await stop()
     expect(logged.length).toBeGreaterThan(0)

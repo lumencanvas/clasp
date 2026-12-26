@@ -9,6 +9,11 @@ describe('router command line', () => {
     expect(routerArgs({})).toEqual(['--listen', '127.0.0.1:7330', '--name', 'CLASP Bridge Server']);
   });
 
+  it('reads an IPv6 address with its brackets', () => {
+    expect(listenAddress('[::1]:7331')).toEqual({ host: '::1', port: '7331' });
+    expect(routerArgs({ address: '[::1]:7331' }).slice(0, 2)).toEqual(['--listen', '[::1]:7331']);
+  });
+
   it('passes max sessions and tokens', () => {
     expect(routerArgs({ address: '127.0.0.1:9000', maxSessions: 500 })).toEqual([
       '--listen', '127.0.0.1:9000', '--name', 'CLASP Bridge Server', '--max-sessions', '500',
@@ -29,7 +34,7 @@ describe('router command line', () => {
   });
 
   it('splits host and port at the last colon', () => {
-    expect(listenAddress('[::1]:7330')).toEqual({ host: '[::1]', port: '7330' });
+    expect(listenAddress('[::1]:7330')).toEqual({ host: '::1', port: '7330' });
     expect(listenAddress('localhost')).toEqual({ host: '127.0.0.1', port: '7330' });
   });
 });

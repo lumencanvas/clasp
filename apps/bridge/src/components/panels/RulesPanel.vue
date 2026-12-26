@@ -1,121 +1,104 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+// Rules: when this, do that, run by the Studio. Saved as the relay's rules
+// file for any relay, and opened from one.
+import { computed, ref } from 'vue'
 import type { Rule } from '../../lib/types'
+import { ruleWords } from '../../lib/rule-words'
 import { useRules } from '../../composables/useRules'
-import { useRouters } from '../../composables/useRouters'
-import RuleCard from '../forms/RuleCard.vue'
-import RuleBuilder from '../forms/RuleBuilder.vue'
-import EmptyState from '../shared/EmptyState.vue'
+import { useStudio } from '../../composables/useStudio'
+import { useNotifications } from '../../composables/useNotifications'
+import RuleSheet from '../rules/RuleSheet.vue'
 
-const { rules, add, update, remove, toggle, duplicate, exportRulesFile, createEmptyRule } = useRules()
-const { availableRouters } = useRouters()
-const builderRef = ref<InstanceType<typeof RuleBuilder> | null>(null)
-const selectedRouterId = ref('')
+const { rules: list, add, update, remove, toggle, duplicate, exportRulesFile, openRulesFile, enabledCount } = useRules()
+const { studio, reconfigure } = useStudio()
+const { notify } = useNotifications()
 
-function openBuilder(rule?: Rule) {
-  builderRef.value?.open(rule)
+// The list is read-only outside useRules; the page reads it as rules.
+const rules = computed(() => list.value as unknown as Rule[])
+const editing = ref<Rule | null | undefined>(undefined)
+const running = computed(() => !!studio.value?.useRules && !studio.value?.isRemote)
+const busy = ref(false)
+
+function save(rule: Rule) {
+  if (rules.value.some((r) => r.id === rule.id)) update(rule.id, rule)
+  else add(rule)
+  editing.value = undefined
 }
 
-function handleSave(rule: Rule) {
-  const existing = rules.value.find(r => r.id === rule.id)
-  if (existing) {
-    update(rule.id, rule)
-  } else {
-    add(rule)
-  }
+async function run(on: boolean) {
+  busy.value = true
+  const ok = await reconfigure({ useRules: on })
+  busy.value = false
+  if (ok) notify(on ? 'The Studio runs these rules' : 'The Studio no longer runs rules', 'success')
 }
 
-async function applyToRouter() {
-  const path = await exportRulesFile(selectedRouterId.value || undefined)
-  if (path && selectedRouterId.value) {
-    // The path is returned for the user to assign to a router's rulesPath
-    // or it's already been set via the export flow
-  }
+async function apply() {
+  busy.value = true
+  const ok = await reconfigure({})
+  busy.value = false
+  if (ok) notify('The Studio restarted with these rules', 'success')
 }
 </script>
 
 <template>
-  <div class="panel">
-    <div class="panel-toolbar">
-      <span class="panel-title">RULES ENGINE</span>
-      <div class="toolbar-actions">
-        <select v-model="selectedRouterId" class="select select--sm">
-          <option value="">Select router...</option>
-          <option v-for="r in availableRouters" :key="r.id" :value="r.id">{{ r.name }}</option>
-        </select>
-        <button class="btn btn-secondary btn--sm" :disabled="rules.length === 0" title="Export rules as JSON file" @click="applyToRouter">EXPORT</button>
-        <button class="btn btn-primary btn--sm" title="Create a new automation rule" @click="openBuilder()">+ RULE</button>
+  <div class="pp">
+    <header class="pp-head">
+      <div>
+        <h1>Rules</h1>
+        <p>
+          When something happens on the Studio, if it should, do something: turn a fan on when a sensor
+          reads hot, mirror one value to another, fire a cue every minute. The Studio runs them, with no app open.
+        </p>
       </div>
+      <div class="actions">
+        <button class="pb-btn" @click="openRulesFile">Open a rules file</button>
+        <button class="pb-btn" :disabled="!enabledCount" @click="exportRulesFile()">Save as a file</button>
+        <button class="pb-btn primary" @click="editing = null">Add a rule</button>
+      </div>
+    </header>
+
+    <div v-if="studio?.isRemote" class="pp-note">
+      <span>The Studio is a joined one: its rules are set where it runs. Save these as a file for it.</span>
+    </div>
+    <div v-else-if="running" class="pp-note">
+      <span>The Studio runs the {{ enabledCount }} rule{{ enabledCount === 1 ? '' : 's' }} switched on. Changes take effect when it restarts.</span>
+      <button class="pb-btn small" :disabled="busy" @click="apply">Restart it with them</button>
+      <button class="pb-btn small quiet" :disabled="busy" @click="run(false)">Stop running them</button>
+    </div>
+    <div v-else class="pp-note warn">
+      <span>The Studio does not run these. {{ enabledCount ? '' : 'Add one first.' }}</span>
+      <button class="pb-btn small primary" :disabled="busy || !enabledCount" @click="run(true)">Run them on the Studio</button>
     </div>
 
-    <div class="panel-body">
-      <EmptyState v-if="rules.length === 0" message="No rules configured." hint="Rules automate signal behavior with triggers, conditions, and actions." />
-      <div v-else class="rule-list">
-        <RuleCard
-          v-for="rule in rules"
-          :key="rule.id"
-          :rule="rule"
-          @edit="openBuilder"
-          @toggle="toggle"
-          @duplicate="duplicate"
-          @delete="remove"
+    <section class="pp-panel">
+      <p v-if="!rules.length" class="pp-empty">No rules yet. Add one, or open a rules file written for a relay.</p>
+      <div v-for="rule in rules" :key="rule.id" class="rule pp-row" :class="{ off: !rule.enabled }">
+        <button
+          type="button"
+          class="pb-switch"
+          role="switch"
+          :aria-checked="rule.enabled"
+          :aria-label="`${rule.name} on`"
+          @click="toggle(rule.id)"
         />
+        <div class="what">
+          <b>{{ rule.name }}</b>
+          <span>{{ ruleWords(rule) }}</span>
+        </div>
+        <button class="pb-btn small" @click="editing = rule">Change</button>
+        <button class="pb-btn small quiet" @click="duplicate(rule.id)">Copy</button>
+        <button class="pb-btn small quiet" @click="remove(rule.id)">Remove</button>
       </div>
-    </div>
+    </section>
 
-    <RuleBuilder ref="builderRef" @save="handleSave" />
+    <RuleSheet v-if="editing !== undefined" :rule="editing" @save="save" @close="editing = undefined" />
   </div>
 </template>
 
 <style scoped>
-.panel {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-.panel-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-sm) var(--space-md);
-  border-bottom: var(--border-width) solid var(--color-border-dark);
-  background: var(--stone-200);
-  flex-shrink: 0;
-}
-
-.panel-title {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 1px;
-}
-
-.toolbar-actions {
-  display: flex;
-  gap: var(--space-xs);
-  align-items: center;
-}
-
-.select--sm {
-  font-size: 10px;
-  padding: 3px 6px;
-}
-
-.btn--sm {
-  font-size: 10px;
-  padding: 3px 8px;
-}
-
-.panel-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--space-md);
-}
-
-.rule-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
+.rule { gap: var(--sp3); padding: var(--sp3) 0; }
+.what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.what b { font: 700 14px/1.3 var(--font-body); color: var(--ink); }
+.what span { font: 500 13px/1.4 var(--font-code); color: var(--graphite); overflow-wrap: anywhere; }
+.off .what { opacity: .55; }
 </style>

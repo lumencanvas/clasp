@@ -1,129 +1,154 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+// Send: put a value on the Studio, or straight out of one device, and see
+// how everything is doing.
+import { computed, ref } from 'vue'
+import type { Connection, Router } from '../../lib/types'
 import { useConnections } from '../../composables/useConnections'
 import { useRouters } from '../../composables/useRouters'
+import { useStudio } from '../../composables/useStudio'
 import { useDiagnostics } from '../../composables/useDiagnostics'
-import { useElectron } from '../../composables/useElectron'
 import { useNotifications } from '../../composables/useNotifications'
-import HealthCard from '../cards/HealthCard.vue'
+import { problemOf } from '../../lib/device-help'
+import { receives } from '../../lib/patch-model'
 
 const { connections } = useConnections()
 const { routers } = useRouters()
-const { diagnosticsResult, runDiagnostics: runDiag } = useDiagnostics()
-const diagRunning = ref(false)
-const { invoke } = useElectron()
+const { studio } = useStudio()
+const { diagnosticsResult, runDiagnostics } = useDiagnostics()
 const { notify } = useNotifications()
 
-const testProtocol = ref('osc')
-const testPath = ref('/test')
-const testValue = ref('0.5')
-const testResult = ref('')
-const testRunning = ref(false)
+const address = ref('/demo/level')
+const value = ref('0.5')
+const deviceId = ref('')
+const deviceAddress = ref('')
+const deviceValue = ref('1')
+const checking = ref(false)
 
-const allServers = computed(() => [
-  ...routers.value.map(r => ({ ...r, kind: 'router' as const })),
-  ...connections.value.map(c => ({ ...c, kind: 'connection' as const })),
-])
+const outputs = computed(() => (connections.value as Connection[]).filter(receives))
+const device = computed(() => outputs.value.find((c) => c.id === deviceId.value) ?? outputs.value[0])
+// The menu shows the device a send goes to, the first output until one is picked.
+const picked = computed({ get: () => device.value?.id ?? '', set: (id: string) => { deviceId.value = id } })
 
-async function runDiagnostics() {
-  diagRunning.value = true
+/** A typed value as what it reads as: a number, true or false, else text. */
+function typed(v: string): unknown {
+  const t = v.trim()
+  if (t === 'true' || t === 'false') return t === 'true'
+  return t !== '' && Number.isFinite(Number(t)) ? Number(t) : v
+}
+
+async function toStudio() {
+  if (!studio.value) return
+  const r = await window.clasp?.routeSignal({ sourceId: studio.value.id, protocol: 'clasp', address: address.value.trim(), value: typed(value.value) })
+  if (r?.success) notify(`Set ${address.value.trim()} to ${value.value} on the Studio`, 'success')
+  else notify(`Not sent: ${r?.error ?? 'no Studio'}`, 'error')
+}
+
+async function toDevice() {
+  const d = device.value
+  if (!d) return
+  const r = await window.clasp?.sendTestSignal({ bridgeId: d.id, protocol: d.type, signalAddress: deviceAddress.value.trim(), value: typed(deviceValue.value) })
+  if (r?.success) notify(`Sent ${deviceValue.value} out of ${d.name}`, 'success')
+  else notify(`Not sent: ${r?.error ?? 'unknown'}`, 'error')
+}
+
+function words(status?: string): { cls: string; text: string } {
+  if (status === 'connected' || status === 'running') return { cls: 'live', text: 'Working' }
+  if (status === 'starting' || status === 'reconnecting') return { cls: 'busy', text: 'Starting' }
+  if (status === 'error') return { cls: 'bad', text: 'Not working' }
+  return { cls: '', text: 'Stopped' }
+}
+
+async function check() {
+  checking.value = true
   try {
-    await runDiag()
+    await runDiagnostics()
   } finally {
-    diagRunning.value = false
+    checking.value = false
   }
 }
 
-async function sendTestSignal() {
-  testRunning.value = true
-  testResult.value = ''
-  try {
-    const proto = testProtocol.value
-    const conn = connections.value.find(c => c.protocol === proto || c.type === proto)
-    const payload: Record<string, any> = {
-      protocol: proto,
-      bridgeId: conn?.id,
-      signalAddress: testPath.value,
-      value: testValue.value.trim() !== '' && !isNaN(Number(testValue.value)) ? Number(testValue.value) : testValue.value,
-    }
-    const result = await invoke<{ success: boolean; address?: string; error?: string }>('sendTestSignal', payload)
-    if (!result?.success) throw new Error(result?.error || 'Not sent')
-    testResult.value = `Signal sent to ${result.address}`
-    notify('Test signal sent', 'success')
-  } catch (e: any) {
-    testResult.value = `Error: ${e.message || e}`
-    notify(`Test failed: ${e.message || e}`, 'error')
-  } finally {
-    testRunning.value = false
-  }
+const HINTS: Record<string, string> = {
+  osc: '/1/fader1', midi: '/cc/1/7', artnet: '0/1 (universe/channel)', sacn: '1/1 (universe/channel)',
+  dmx: '1 (channel)', mqtt: 'topic/name', websocket: '/any/address', http: '/name',
 }
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; height: 100%;">
-    <div class="panel-toolbar">
-      <span class="panel-title">TEST & DIAGNOSTICS</span>
-      <div class="toolbar-group">
-        <button class="btn btn-sm btn-secondary" :disabled="diagRunning" @click="runDiagnostics">
-          {{ diagRunning ? 'RUNNING...' : 'RUN DIAGNOSTICS' }}
-        </button>
+  <div class="pp">
+    <header class="pp-head">
+      <div>
+        <h1>Send</h1>
+        <p>Try things by hand: put a value on the Studio, where every device and app listening gets it, or send one straight out of a device to see the gear react.</p>
       </div>
-    </div>
-    <div class="panel-content" style="overflow-y: auto;">
-      <div class="test-panel-grid">
-        <div class="test-section">
-          <div class="test-section-title">SEND TEST SIGNAL</div>
-          <div class="test-generator">
-            <div class="form-group">
-              <label class="form-label">Protocol</label>
-              <select v-model="testProtocol" class="select select-sm">
-                <option value="osc">OSC</option>
-                <option value="midi">MIDI</option>
-                <option value="artnet">Art-Net</option>
-                <option value="sacn">sACN</option>
-                <option value="dmx">DMX</option>
-                <option value="mqtt">MQTT</option>
-                <option value="websocket">WebSocket</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label class="form-label">Path</label>
-              <input v-model="testPath" class="input input-sm" placeholder="/test, or 0/1 (universe/channel)" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Value</label>
-              <input v-model="testValue" class="input input-sm" placeholder="0.5" />
-            </div>
-            <button class="btn btn-primary btn-sm" :disabled="testRunning" @click="sendTestSignal">
-              {{ testRunning ? 'SENDING...' : 'SEND' }}
-            </button>
-            <div v-if="testResult" class="test-result-area">{{ testResult }}</div>
-          </div>
-        </div>
+    </header>
 
-        <div class="test-section">
-          <div class="test-section-title">SERVER HEALTH</div>
-          <div class="server-health-grid">
-            <HealthCard v-for="server in allServers" :key="server.id" :server="server" />
-            <div v-if="allServers.length === 0" class="empty-state-small">
-              No active servers
-            </div>
-          </div>
-        </div>
+    <section class="pp-panel">
+      <header><h2>To the Studio</h2><small>{{ studio?.name ?? 'no Studio' }}</small></header>
+      <form class="line" @submit.prevent="toStudio">
+        <label class="pp-field grow"><span>Address</span><input v-model="address" class="pb-input" spellcheck="false" /></label>
+        <label class="pp-field"><span>Value</span><input v-model="value" class="pb-input" /></label>
+        <button class="pb-btn primary" :disabled="!studio">Send</button>
+      </form>
+    </section>
 
-        <div v-if="diagnosticsResult" class="test-section test-section-full">
-          <div class="test-section-title">DIAGNOSTICS RESULTS</div>
-          <div class="diagnostics-output">
-            <div v-for="(section, key) in diagnosticsResult" :key="key" class="diagnostics-section">
-              <div class="diagnostics-section-title">{{ key }}</div>
-              <div v-for="(value, label) in section" :key="label" class="diagnostics-row">
-                <span class="diagnostics-label">{{ label }}</span>
-                <span class="diagnostics-value">{{ value }}</span>
-              </div>
-            </div>
-          </div>
+    <section class="pp-panel">
+      <header><h2>Straight out of a device</h2><small>skips the Studio</small></header>
+      <p v-if="!outputs.length" class="pp-empty">No outputs yet. Add one on the patchbay.</p>
+      <form v-else class="line" @submit.prevent="toDevice">
+        <label class="pp-field">
+          <span>Device</span>
+          <select v-model="picked" class="pb-select">
+            <option v-for="c in outputs" :key="c.id" :value="c.id">{{ c.name }}</option>
+          </select>
+        </label>
+        <label class="pp-field grow"><span>Its address</span><input v-model="deviceAddress" class="pb-input" :placeholder="HINTS[device?.type ?? ''] ?? '/address'" spellcheck="false" /></label>
+        <label class="pp-field"><span>Value</span><input v-model="deviceValue" class="pb-input" /></label>
+        <button class="pb-btn primary">Send</button>
+      </form>
+    </section>
+
+    <section class="pp-panel">
+      <header>
+        <h2>How everything is</h2>
+        <button class="pb-btn small" :disabled="checking" @click="check">{{ checking ? 'Checking' : 'Check this computer' }}</button>
+      </header>
+      <div v-for="r in routers as Router[]" :key="r.id" class="pp-row health">
+        <span class="dot" :class="words(r.status).cls" />
+        <b>{{ r.name }}</b><small>Studio</small>
+        <span class="what">{{ words(r.status).text }}{{ r.error ? `: ${r.error}` : '' }}</span>
+      </div>
+      <div v-for="c in connections as Connection[]" :key="c.id" class="pp-row health">
+        <span class="dot" :class="words(c.status).cls" />
+        <b>{{ c.name }}</b><small>{{ c.type }}</small>
+        <span class="what">{{ words(c.status).text }}{{ c.status === 'error' && c.error ? `: ${problemOf(c.type, c.error).title}` : '' }}</span>
+      </div>
+      <div v-if="diagnosticsResult" class="pp-sub">
+        <h3>This computer</h3>
+        <p class="diag">
+          Bridge service {{ diagnosticsResult.bridgeService.running ? `running (process ${diagnosticsResult.bridgeService.pid})` : 'not running' }} ·
+          {{ diagnosticsResult.system.platform }} · Electron {{ diagnosticsResult.system.electronVersion }} ·
+          app memory {{ Math.round(diagnosticsResult.system.memoryUsage.heapUsed / 1048576) }} MB
+        </p>
+        <div v-for="s in diagnosticsResult.servers" :key="s.name" class="pp-row diag">
+          <b>{{ s.name }}</b><span class="what">{{ s.messagesIn }} in, {{ s.messagesOut }} out, {{ s.errors }} errors</span>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.line { display: flex; flex-wrap: wrap; align-items: end; gap: var(--sp3); }
+.line .grow { flex: 1; min-width: 220px; }
+.line .pp-field:not(.grow) { width: 180px; }
+.pp-panel > header .pb-btn { margin-left: auto; }
+.health { gap: var(--sp3); }
+.health b { font: 700 14px/1.3 var(--font-body); }
+.health small { font: 500 12px/1 var(--font-code); color: var(--pencil); }
+.health .what, .diag .what { flex: 1; text-align: right; font: 600 13px/1.3 var(--font-body); color: var(--graphite); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pencil); flex: none; }
+.dot.live { background: var(--verdigris); }
+.dot.busy { background: var(--amber); }
+.dot.bad { background: var(--ember); }
+.diag { margin: 0 0 var(--sp2); font: 500 13px/1.5 var(--font-body); color: var(--graphite); }
+</style>

@@ -270,8 +270,8 @@ clasp.bundle([...], { at: clasp.time() + 100000 }); // 100ms from now
 // Discovery
 const discoveryCode = `// 1. mDNS (recommended for LAN)
 Service type: _clasp._tcp.local
-Advertised by: clasp-router --announce, or a Rust router you embed.
-The clasp-relay server does not announce itself.
+Advertised by: clasp-router --announce, clasp-relay --announce
+(built with the announce feature), or a Rust router you embed.
 
 // 2. Rendezvous server (across networks)
 clasp-relay --rendezvous-port 7340

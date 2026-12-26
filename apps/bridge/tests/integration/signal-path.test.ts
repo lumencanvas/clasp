@@ -93,7 +93,8 @@ describe.skipIf(!binaries)('the signal path', () => {
 
   it('does not send its own input back out, but does send a later write of it', async () => {
     device.send(oscFloat('/knob', 0.75), OSC_BOTH)
-    await until(() => app.sent.some((s) => s.data.address === '/both/knob' && s.data.protocol === 'clasp'), 'the router to have it')
+    const seen = (x: any) => x.address === '/both/knob' && x.protocol === 'clasp'
+    await until(() => app.sent.some((s) => s.channel === 'signals' && s.data.signals.some(seen)), 'the router to have it')
     await settle()
     expect(went('/knob')).toBe(0)
     client.set('/both/knob', 0.75)

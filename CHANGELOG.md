@@ -2,6 +2,46 @@
 
 All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub Releases](https://github.com/lumencanvas/clasp/releases).
 
+## [Unreleased]
+
+## [5.1.0] - 2026-12-25
+
+### Added
+
+- Relay: `--announce` puts the relay on the local network over mDNS as `_clasp._tcp`, as the router does, so apps that browse for it find it. It needs the new `announce` feature, which is off by default.
+- `clasp-core`: `Address` implements `FromStr`, so `"/a/b".parse::<Address>()` works. The `TryFrom` impls stay.
+- CLASP Console: a web UI served by the relay or router with `--console`. It lists clients with their scopes and subscriptions and can disconnect them, shows and sets the values held, taps live signals, and shows the listeners, features and settings in effect. There is no default password: the first admin is made through a one-time setup link or a password file. People have viewer, operator or admin roles, and every change goes to a hash-chained audit log. It listens on 127.0.0.1:7380 by default. Sign-in attempts are limited per address (IPv6 per /64) before any password is checked, and passwords are checked two at a time; behind a reverse proxy on the same machine, `--console-trust-proxy` tells people apart by `X-Forwarded-For`. `--console-reset-password` refuses while a console holds the data folder. See [Console](docs/deployment/console.md).
+- New crates `clasp-console` and `clasp-console-assets`; the relay's `console` feature is on by default.
+- `clasp-router`: `Router::admin()` returns a `RouterAdmin` for consoles and tools: list sessions and subscriptions, page through params, set a value, close a session with a reason (error 503), and open a tap. `Session::peer()` gives a session's transport and remote address.
+- Bridge app: a new patchbay. What sends sits on the left, what receives on the right, and a cable between two jacks carries a signal, with range, feel, smoothing, flip, switch and limit set in an inspector that shows the curve and live values. Devices are added by what they are (a controller, a tablet, a lighting desk, lights, a sensor) rather than by protocol, and their controls are learned by moving them. It also has recipes, built in test signals, a Studio (the app's own router) that can ask for a join code or join a router elsewhere, patch files without secrets, undo and redo, Simple and Pro modes, and day and night skins. Pro keeps the pattern routes, rules, access, send, monitor, logs and export pages. Connections and routes saved by 5.0.0 carry over: connections show up as devices, routes under Pro, Routes. See [The Bridge App](docs/getting-started/bridge-app.md).
+- Bridge app: the Studio runs on the CLASP relay, which the app now bundles, so the Studio sheet has the relay's options in plain words: rules, access settings with sign-up and guests, MQTT and OSC doors for gear, memory (values that stay or are forgotten, a snapshot across restarts, a journal on disk or in DefraDB), limits, QUIC, the CLASP Console with its first-admin link, joining a hub, and health and metrics. A build without the relay runs the Studio on the router, as before.
+- Bridge app: the Rules page writes and reads the relay's rules file (ids, `above` and `below` levels, cooldown in seconds, value transforms), and the Access page keeps the relay's app config itself, with the relay's nine write checks. Before, both exported files the relay refused or ignored. Access settings saved by 5.0.0 move over, with `{user_id}` written as the relay's `{userId}`; checks the relay never had are left out and named on the page. Settings the relay would refuse (a check missing a field, an empty pattern, a fractional limit) are listed, and the Studio is not restarted on them.
+- Bridge app: the DefraDB page keeps snapshots of the setup (the patch without secrets, the rules, the access settings) in a DefraDB node, lists the ones on it, peers' included, and opens them, and can keep the Studio's journal there. Its Export and Import buttons moved nothing before. A snapshot or patch file can add devices only, never a router, and only with the settings a device has.
+- Bridge app: the command line export prints the relay command the Studio runs, with a line for each file it reads, and the docker file mounts them.
+- Bridge app: a device that is not working says why and what to try; setup sheets show the address other gear should send to; a device shows on the side it was added to; the app keeps running in the tray or menu bar with the window closed, and can open at login.
+- Bridge app: the Routes, Send, Monitor and Logs pages and the route and export sheets take the patchbay's look. Send puts a value on the Studio or straight out of a device and says how each device is doing; Logs shows each Studio line with its level and the Studio's name, without colour codes.
+
+### Changed
+
+- `clasp-bridge`: OSC numbers go out as 32-bit `i` and `f`, which every OSC app reads; only an integer too large for 32 bits goes out as `h`. Resolume ignored the 64-bit `d` floats sent before. A float keeps about 7 significant digits, so values that need more lose precision on the way out.
+
+### Fixed
+
+- `clasp-discovery`: `ServiceAdvertiser` announces its service with this machine's addresses. It announced nothing and answered no query, so `clasp-router --announce` could not be found.
+- `clasp-bridge`: an MQTT bridge that cannot reach its broker says so, once, and the Bridge app shows it, rather than showing the device as working. A broker that refuses the user name or password says that, and the retries every 5 seconds no longer log an error each.
+- `clasp-router`: `serve_all` returns the first listener's error once its listeners have stopped. A relay whose port was taken logged the error and exited with code 0, as if it had been stopped.
+- Bridge app: editing a running router restarts it with the new settings (it kept the old ones). Expression transforms run (the page's content policy blocked them; expressions now go through a small arithmetic parser). An Art-Net output on port 0 sends from a free port, so a desk input can keep 6454 on the same computer. Values keep flowing while the window is hidden.
+- Bridge app: the Studio's code and an HTTP device's token are masked on screen. A Studio restart or window reload no longer stacks up cable error toasts; a problem shows when it lasts 3 seconds. The Monitor's level bars match their values.
+- Bridge app: a Studio whose port another program holds says the port is taken, rather than showing as running. In a narrow window, cables to rows scrolled out of view stay inside the rails and the bars keep to one line.
+- Bridge app: a lighting desk sending whole universes no longer freezes the window (it fell to 11 frames a second and stayed busy after the desk stopped): signals reach the window in batches, with every event and every on or off kept. A router saved without a type takes its devices again. The MIDI sheet no longer offers a System Default port the bridge could not open.
+- Bridge app: the Studio's MQTT and OSC doors say what to set on a board or tablet, and that only this computer can reach them until other computers may join. A device on both rails says so.
+- Bridge app: a Studio left running by a crash or a force quit is stopped at the next launch (it held the port, and the new Studio could not start); a kill or Ctrl+C quits the way the menu does. Joining a Studio elsewhere says when it asks for a code, did not take it, or does not answer, and a failed join leaves no extra router behind. The PLC card says what works today: a gateway that speaks plain MQTT.
+- Bridge app: on Windows the bridge service is found (its path had no `.exe`, so no device could start). MIDI ports are listed on every platform, by the bridge service with the library that opens them; the lists were empty on macOS and Windows.
+- Bridge app: quitting gives the Studio time to write its state (it was killed after half a second) and stops the bridge service, which was left running. A second launch shows the window already open instead of starting a second Studio on the same port. Two starts of one Studio at once no longer leave a relay running untracked, and a Studio that stops while starting shows the relay's own error.
+- Bridge app: a router saved with a token file keeps its code when the Studio sheet is saved, and one saved with a rendezvous port starts without it, saying so in its log. A Studio door (MQTT, OSC, QUIC, sign-in, console, health, metrics) whose port another program holds is named before the start; the relay ran on without the door. A Studio name or path that starts with `-` is no longer read as a relay flag.
+- Bridge app: a cable whose expression does not compile, or whose value comes out not a number, sends nothing and no longer stops the routes after it or sticks to the values after it. A rule's threshold is written as the relay runs it (true over, false under). Removing routers from before moves their devices to the Studio first.
+- Release workflow: the macOS ZIPs of the Bridge app are attached to releases. 5.0.0 shipped without them; its DMGs are complete.
+
 ## [5.0.0] - 2026-12-24
 
 Rust crates and `clasp-relay` 5.0.0, `@clasp-to/core` 4.4.0, `@clasp-to/crypto` 5.0.0, `@clasp-to/sdk` 5.0.0, `@clasp-to/relay` 0.2.0, Python 4.3.0, Arduino library 1.2.0. Minimum Rust 1.89.

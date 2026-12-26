@@ -33,6 +33,13 @@ const UNSUPPORTED = [
   ['rulesPath', 'rules'],
 ];
 
+/** A Studio code as CPSK tokens are written; undefined for none. */
+function studioToken(token) {
+  const t = String(token || '').trim();
+  if (!t) return undefined;
+  return t.startsWith('cpsk_') ? t : `cpsk_${t}`;
+}
+
 function isSet(v) {
   return v !== undefined && v !== null && v !== false && v !== '';
 }
@@ -43,7 +50,9 @@ function listenAddress(address) {
   const i = addr.lastIndexOf(':');
   const host = i > 0 ? addr.slice(0, i) : addr;
   const port = i > 0 ? addr.slice(i + 1) : '7330';
-  return { host: host === 'localhost' ? '127.0.0.1' : host, port };
+  // [::1]:7330 names an IPv6 host; the brackets are not part of it.
+  const bare = host.replace(/^\[(.*)\]$/, '$1');
+  return { host: bare === 'localhost' ? '127.0.0.1' : bare, port };
 }
 
 /**
@@ -59,16 +68,17 @@ function routerArgs(config, tokenFilePath) {
     );
   }
   const { host, port } = listenAddress(config.address);
-  const args = ['--listen', `${host}:${port}`, '--name', config.name || 'CLASP Bridge Server'];
+  const args = ['--listen', host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`, '--name', config.name || 'CLASP Bridge Server'];
   // mDNS tells the whole network the router is here: only when asked.
   if (config.announce === true) args.push('--announce');
   if (isSet(config.maxSessions)) args.push('--max-sessions', String(config.maxSessions));
   if (config.authEnabled && config.tokenFileContent && tokenFilePath) {
     args.push('--auth-mode', 'authenticated', '--token-file', tokenFilePath);
   } else if (config.token) {
-    args.push('--auth-mode', 'authenticated', '--token', config.token);
+    // The router takes only CPSK tokens; the app's devices send the same.
+    args.push('--auth-mode', 'authenticated', '--token', studioToken(config.token));
   }
   return args;
 }
 
-module.exports = { routerArgs, listenAddress, UNSUPPORTED };
+module.exports = { routerArgs, listenAddress, studioToken, UNSUPPORTED };

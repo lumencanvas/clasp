@@ -53,6 +53,12 @@ pub struct ListenerArgs {
     /// --allow-anonymous-mqtt.
     #[arg(long, value_name = "SCOPES")]
     pub mqtt_anonymous_scopes: Option<String>,
+
+    /// Announce the relay on the local network over mDNS as
+    /// `_clasp._tcp`, so apps that browse for it find it without an
+    /// address. Needs a relay built with the `announce` feature.
+    #[arg(long)]
+    pub announce: bool,
 }
 
 impl Default for ListenerArgs {
@@ -66,6 +72,7 @@ impl Default for ListenerArgs {
             allow_unauthenticated_osc: false,
             allow_anonymous_mqtt: false,
             mqtt_anonymous_scopes: None,
+            announce: false,
         }
     }
 }

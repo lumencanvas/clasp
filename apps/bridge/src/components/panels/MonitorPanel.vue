@@ -15,7 +15,7 @@ const filteredSignals = computed(() => {
   }
   if (filterText.value) {
     const q = filterText.value.toLowerCase()
-    list = list.filter(s => (s.path || s.address || '').toLowerCase().includes(q))
+    list = list.filter(s => (s.address || s.topic || '').toLowerCase().includes(q))
   }
   return list
 })
@@ -24,39 +24,32 @@ const hasSignals = computed(() => filteredSignals.value.length > 0)
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; height: 100%;">
-    <div class="panel-toolbar">
-      <span class="panel-title">SIGNAL MONITOR</span>
-      <div class="toolbar-group">
-        <input
-          v-model="filterText"
-          class="input input-sm"
-          placeholder="Filter path..."
-          style="width: 180px;"
-        />
-        <select v-model="filterProtocol" class="select select-sm">
-          <option value="">All protocols</option>
-          <option value="osc">OSC</option>
-          <option value="midi">MIDI</option>
-          <option value="artnet">Art-Net</option>
-          <option value="sacn">sACN</option>
-          <option value="dmx">DMX</option>
-          <option value="mqtt">MQTT</option>
-          <option value="websocket">WebSocket</option>
-          <option value="http">HTTP</option>
-        </select>
-        <span class="stat-value" style="font-size: 11px;">{{ signalRate }}/s</span>
-        <button class="btn btn-sm btn-secondary" @click="clear">CLEAR</button>
-      </div>
+  <div class="pp-tool-page">
+    <div class="pp-tool">
+      <h1>Monitor</h1>
+      <p>Every message on the Studio, newest first.</p>
+      <input v-model="filterText" class="pb-input" placeholder="Filter by address" spellcheck="false" aria-label="Filter by address" />
+      <select v-model="filterProtocol" class="pb-select" aria-label="Protocol">
+        <option value="">Every protocol</option>
+        <option value="clasp">CLASP</option>
+        <option value="osc">OSC</option>
+        <option value="midi">MIDI</option>
+        <option value="artnet">Art-Net</option>
+        <option value="sacn">sACN</option>
+        <option value="dmx">DMX</option>
+        <option value="mqtt">MQTT</option>
+        <option value="websocket">WebSocket</option>
+        <option value="http">HTTP</option>
+      </select>
+      <span class="rate">{{ signalRate }} a second</span>
+      <button class="pb-btn small" @click="clear">Clear</button>
     </div>
-    <div class="panel-content panel-monitor-content">
+    <div class="pp-bed">
       <div class="signal-monitor">
         <template v-if="hasSignals">
           <SignalRow v-for="(signal, i) in filteredSignals" :key="i" :signal="signal" />
         </template>
-        <div v-else class="signal-empty">
-          Waiting for signals...
-        </div>
+        <div v-else class="signal-empty">Nothing yet. Messages show here as they cross the Studio.</div>
       </div>
     </div>
   </div>

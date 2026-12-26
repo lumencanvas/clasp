@@ -21,7 +21,7 @@ variable "image_name" {
 # Must match RELAY_IMAGE in files/clasp-setup, which the image runs.
 variable "relay_version" {
   type    = string
-  default = "5.0.0"
+  default = "5.1.0"
 }
 
 variable "region" {

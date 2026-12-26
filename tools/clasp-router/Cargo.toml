@@ -16,6 +16,7 @@ clasp-core.workspace = true
 clasp-router.workspace = true
 clasp-transport.workspace = true
 clasp-discovery.workspace = true
+clasp-console = { workspace = true, optional = true }
 
 tokio.workspace = true
 futures.workspace = true
@@ -33,7 +34,9 @@ clasp-journal = { workspace = true, optional = true }
 clasp-journal-defra = { workspace = true, optional = true }
 
 [features]
-default = ["bridges", "websocket"]
+default = ["bridges", "websocket", "console"]
+# The web console, turned on at run time with --console
+console = ["dep:clasp-console"]
 # mDNS announcement (clasp-discovery); no bridge code is used.
 bridges = []
 # WebSocket - works everywhere including DO App Platform

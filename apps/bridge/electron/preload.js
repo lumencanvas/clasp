@@ -43,6 +43,9 @@ const api = {
 
   // Configuration
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
+  getAppSettings: () => ipcRenderer.invoke('app-settings-get'),
+  getStudioEngine: (id) => ipcRenderer.invoke('studio-engine', id),
+  setAppSettings: (patch) => ipcRenderer.invoke('app-settings-set', patch),
   isFirstRun: () => ipcRenderer.invoke('is-first-run'),
   setFirstRunComplete: () => ipcRenderer.invoke('set-first-run-complete'),
 
@@ -52,25 +55,21 @@ const api = {
   writeFile: (path, content) => ipcRenderer.invoke('write-file', { path, content }),
   readFile: (path) => ipcRenderer.invoke('read-file', path),
 
-  // DefraDB sync
-  defraHealthCheck: (url) => ipcRenderer.invoke('defra-health-check', url),
-  defraConfigExport: (url) => ipcRenderer.invoke('defra-config-export', url),
-  defraConfigImport: (url, config) => ipcRenderer.invoke('defra-config-import', { defraUrl: url, config }),
-
-  // ACP (access control) -- active only when DefraDB is connected
-  acpAddRelationship: (collection, docId, relation, actor, identity) =>
-    ipcRenderer.invoke('acp-add-relationship', { collection, docId, relation, actor, identity }),
-  acpDeleteRelationship: (collection, docId, relation, actor, identity) =>
-    ipcRenderer.invoke('acp-delete-relationship', { collection, docId, relation, actor, identity }),
+  // DefraDB: a node's status and snapshots of the setup kept in it
+  defraStatus: (url) => ipcRenderer.invoke('defra-status', url),
+  defraSavePatch: (url, snapshot) => ipcRenderer.invoke('defra-save-patch', url, snapshot),
+  defraListPatches: (url) => ipcRenderer.invoke('defra-list-patches', url),
+  defraGetPatch: (url, patchId) => ipcRenderer.invoke('defra-get-patch', url, patchId),
 
   // Events
   onDeviceFound: (callback) => {
     ipcRenderer.on('device-found', (event, device) => callback(device));
     return () => ipcRenderer.removeAllListeners('device-found');
   },
-  onSignal: (callback) => {
-    ipcRenderer.on('signal', (event, signal) => callback(signal));
-    return () => ipcRenderer.removeAllListeners('signal');
+  // Signals come in batches, one a frame (signal-batch.js).
+  onSignals: (callback) => {
+    ipcRenderer.on('signals', (event, batch) => callback(batch));
+    return () => ipcRenderer.removeAllListeners('signals');
   },
   onScanStarted: (callback) => {
     ipcRenderer.on('scan-started', () => callback());

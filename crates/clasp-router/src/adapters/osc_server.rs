@@ -315,6 +315,10 @@ impl OscServerAdapter {
             format!("osc:{}", peer_addr),
             vec!["osc".to_string()],
         ));
+        clasp_session.set_peer(crate::session::Peer {
+            transport: "osc",
+            addr: Some(peer_addr),
+        });
         self.deliverer.attach(&clasp_session);
         let clasp_session_id = clasp_session.id.clone();
         self.sessions

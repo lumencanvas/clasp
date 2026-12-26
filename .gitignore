@@ -56,6 +56,8 @@ coverage/
 dist/
 build/
 out/
+# The console UI is committed built, so its crate builds without Node
+!crates/clasp-console-assets/dist/
 
 # Node modules (for any JS in repo)
 node_modules/

@@ -43,6 +43,10 @@ jobs:
   msrv:
     name: Minimum Rust (1.89)
     runs-on: ubuntu-latest
+    # rust-toolchain.toml says stable and outranks `rustup default`;
+    # RUSTUP_TOOLCHAIN outranks the file, so the check really uses 1.89.
+    env:
+      RUSTUP_TOOLCHAIN: "1.89"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -66,6 +70,10 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Same reason as the msrv job: without this, rust-toolchain.toml
+    # puts every cargo command back on the newest stable.
+    env:
+      RUSTUP_TOOLCHAIN: "1.101.0"
     strategy:
       fail-fast: false
       matrix:
@@ -78,10 +86,12 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
+      # Pinned so a new Rust release cannot turn CI red with new lints.
+      # Bump it on purpose, together with any lint fixes it needs.
       - name: Install Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: "1.101.0"
           components: clippy, rustfmt
 
       - name: Cache cargo
@@ -122,6 +132,8 @@ jobs:
   relay:
     name: Relay
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: "1.101.0"
     defaults:
       run:
         working-directory: deploy/relay
@@ -131,10 +143,11 @@ jobs:
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
 
+      # Pinned for the same reason as the Test job.
       - name: Install Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: "1.101.0"
           components: clippy
 
       - name: Cache cargo
@@ -148,7 +161,7 @@ jobs:
           key: ubuntu-cargo-relay-${{ hashFiles('deploy/relay/Cargo.lock') }}
 
       - name: Clippy (shipped features)
-        run: cargo clippy --locked --features full,egress-oracle --all-targets -- -D warnings
+        run: cargo clippy --locked --features full,egress-oracle,announce --all-targets -- -D warnings
 
       - name: Build with default features
         run: cargo build --locked
@@ -476,12 +489,17 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
+            deploy/relay/target/
           key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-release-
 
       - name: Build Rust binaries
         run: cargo build --locked --release -p clasp-service -p clasp-router-server
+
+      # The Studio engine: the relay, with what a desktop Studio offers.
+      - name: Build the relay for the Bridge
+        run: cargo build --locked --release --manifest-path deploy/relay/Cargo.toml --no-default-features --features "websocket,console,quic,mqtt-server,osc-server,journal,rules,caps,defra,metrics,federation,announce"
 
       - name: Install dependencies
         working-directory: apps/bridge

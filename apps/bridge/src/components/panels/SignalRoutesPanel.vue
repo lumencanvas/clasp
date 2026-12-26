@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoutes } from '../../composables/useRoutes'
+import { isCable } from '../../lib/patch-model'
+import type { SignalRoute } from '../../lib/types'
 import SignalRouteCard from '../cards/SignalRouteCard.vue'
 import SignalRouteModal from '../modals/SignalRouteModal.vue'
-import EmptyState from '../shared/EmptyState.vue'
 
-const { routes } = useRoutes()
+const { routes: all } = useRoutes()
+// Cables live on the board; this page holds the routes drawn here.
+const routes = computed(() => all.value.filter((r) => !isCable(r as SignalRoute)) as SignalRoute[])
+const cables = computed(() => all.value.length - routes.value.length)
 const modalRef = ref<InstanceType<typeof SignalRouteModal> | null>(null)
 
 const hasRoutes = computed(() => routes.value.length > 0)
@@ -20,25 +24,23 @@ function openEdit(route: any) {
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; height: 100%;">
-    <div class="panel-toolbar">
-      <span class="panel-title">SIGNAL ROUTES</span>
-      <div class="toolbar-group">
-        <button class="btn btn-primary btn-sm" @click="openAdd">+ NEW ROUTE</button>
+  <div class="pp">
+    <header class="pp-head">
+      <div>
+        <h1>Routes</h1>
+        <p>A route matches addresses by pattern and reshapes what passes, for what a single cable cannot say: every fader on a page, a whole topic tree, one address into another.</p>
       </div>
-    </div>
-    <div class="panel-content">
-      <div v-if="hasRoutes" class="mapping-list">
+      <button class="pb-btn primary" @click="openAdd">New route</button>
+    </header>
+    <p v-if="cables" class="pp-note">
+      {{ cables }} {{ cables === 1 ? 'cable runs' : 'cables run' }} on the patchbay, shaped there.
+    </p>
+    <section class="pp-panel">
+      <template v-if="hasRoutes">
         <SignalRouteCard v-for="route in routes" :key="route.id" :route="route" @edit="openEdit" />
-      </div>
-      <EmptyState v-else message="No signal routes" hint="Signal routes transform and forward signals between connections">
-        <template #icon>
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.4">
-            <polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/>
-          </svg>
-        </template>
-      </EmptyState>
-    </div>
+      </template>
+      <p v-else class="pp-empty">No routes yet. Most setups only need cables; add a route when one address should feed many, or a pattern should land somewhere new.</p>
+    </section>
     <SignalRouteModal ref="modalRef" />
   </div>
 </template>

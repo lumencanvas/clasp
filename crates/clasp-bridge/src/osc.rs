@@ -281,13 +281,21 @@ fn osc_arg_to_value(arg: &OscType) -> Value {
     }
 }
 
-/// Convert Clasp value to OSC arguments
+/// Convert Clasp value to OSC arguments.
+///
+/// Numbers go out as the OSC 1.0 core types, 32-bit `i` and `f`, as the
+/// router's OSC server sends them: many receivers (Resolume, QLab, most
+/// hardware) ignore the optional 64-bit `h` and `d`. An integer too wide
+/// for 32 bits still goes as `h`.
 fn value_to_osc_args(value: &Value) -> Vec<OscType> {
     match value {
         Value::Null => vec![],
         Value::Bool(b) => vec![OscType::Bool(*b)],
-        Value::Int(i) => vec![OscType::Long(*i)],
-        Value::Float(f) => vec![OscType::Double(*f)],
+        Value::Int(i) => match i32::try_from(*i) {
+            Ok(n) => vec![OscType::Int(n)],
+            Err(_) => vec![OscType::Long(*i)],
+        },
+        Value::Float(f) => vec![OscType::Float(*f as f32)],
         Value::String(s) => vec![OscType::String(s.clone())],
         Value::Bytes(b) => vec![OscType::Blob(b.clone())],
         Value::Array(arr) => arr.iter().flat_map(value_to_osc_args).collect(),
@@ -382,8 +390,17 @@ mod tests {
         let args = value_to_osc_args(&Value::Float(0.75));
         assert_eq!(args.len(), 1);
         match &args[0] {
-            OscType::Double(f) => assert!((f - 0.75).abs() < 0.001),
-            _ => panic!("Expected Double"),
+            OscType::Float(f) => assert!((f - 0.75).abs() < 0.001),
+            other => panic!("expected a 32-bit float, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn test_ints_are_32_bit_when_they_fit() {
+        assert_eq!(value_to_osc_args(&Value::Int(127)), vec![OscType::Int(127)]);
+        assert_eq!(
+            value_to_osc_args(&Value::Int(1 << 40)),
+            vec![OscType::Long(1 << 40)]
+        );
     }
 }

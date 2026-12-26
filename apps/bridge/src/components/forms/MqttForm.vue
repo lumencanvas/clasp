@@ -21,7 +21,7 @@ function textToTopics(text: string): string[] {
 <template>
   <div class="protocol-form">
     <div class="form-group">
-      <label class="form-label">Host</label>
+      <label class="form-label">Broker address</label>
       <input
         class="input"
         type="text"
@@ -31,7 +31,7 @@ function textToTopics(text: string): string[] {
       />
     </div>
     <div class="form-group">
-      <label class="form-label">Port</label>
+      <label class="form-label">Broker port</label>
       <input
         class="input"
         type="number"
@@ -41,7 +41,7 @@ function textToTopics(text: string): string[] {
       />
     </div>
     <div class="form-group">
-      <label class="form-label">Topics (one per line)</label>
+      <label class="form-label">Topics to listen to, one per line</label>
       <textarea
         class="input"
         rows="3"
@@ -51,9 +51,9 @@ function textToTopics(text: string): string[] {
       />
     </div>
 
-    <CollapsibleSection title="ADVANCED">
+    <CollapsibleSection title="More settings">
       <div class="form-group">
-        <label class="form-label">Namespace</label>
+        <label class="form-label">Address prefix</label>
         <input
           class="input"
           type="text"
@@ -63,7 +63,7 @@ function textToTopics(text: string): string[] {
         />
       </div>
       <div class="form-group">
-        <label class="form-label">Client ID</label>
+        <label class="form-label">Client name</label>
         <input
           class="input"
           type="text"
@@ -79,13 +79,13 @@ function textToTopics(text: string): string[] {
           :value="modelValue.qos ?? 0"
           @change="update('qos', Number(($event.target as HTMLSelectElement).value))"
         >
-          <option :value="0">0 - At most once</option>
-          <option :value="1">1 - At least once</option>
-          <option :value="2">2 - Exactly once</option>
+          <option :value="0">0: at most once</option>
+          <option :value="1">1: at least once</option>
+          <option :value="2">2: exactly once</option>
         </select>
       </div>
       <div class="form-group">
-        <label class="form-label">Keep Alive (seconds)</label>
+        <label class="form-label">Keep-alive, in seconds</label>
         <input
           class="input"
           type="number"

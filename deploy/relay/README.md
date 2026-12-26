@@ -119,6 +119,8 @@ Core:
                                closed with ERROR 502 if nothing comes back
                                [default: 300, 0 disables]
       --no-websocket           Disable WebSocket
+      --announce               Announce the relay on the local network over mDNS
+                               (requires --features announce)
 
 Protocols:
       --quic-port <PORT>       Enable QUIC (requires --features quic, --cert, --key)
