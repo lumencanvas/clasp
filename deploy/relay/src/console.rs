@@ -1,9 +1,13 @@
 //! The CLASP Console beside the relay, when `--console` is given.
 
+mod capabilities;
 mod host;
+#[cfg(feature = "lens")]
+mod lenses;
 mod settings;
 
 use std::io::BufRead;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clasp_console::{Console, ConsoleConfig};
@@ -28,8 +32,26 @@ pub fn reset_password(args: &ConsoleArgs) -> Result<bool> {
     Ok(true)
 }
 
+/// The store of keys the console makes, when the console is on and the
+/// relay checks tokens (`--auth-port`). The relay's validator chain and the
+/// console share it.
+pub fn keys(config: &RelayConfig) -> Result<Option<Arc<clasp_console::Keys>>> {
+    if !config.console.console || config.auth_port.is_none() {
+        return Ok(None);
+    }
+    let keys = clasp_console::Keys::open(&config.console.console_data)
+        .map_err(|e| anyhow::anyhow!(e))
+        .context("the console's keys could not be read")?;
+    Ok(Some(Arc::new(keys)))
+}
+
 /// Start the console in the background if `--console` was given.
-pub fn start(config: &RelayConfig, router: &Router, protocols: &[&str]) -> Result<()> {
+pub fn start(
+    config: &RelayConfig,
+    router: &Router,
+    protocols: &[&str],
+    keys: Option<Arc<clasp_console::Keys>>,
+) -> Result<()> {
     let args = &config.console;
     if !args.console {
         return Ok(());
@@ -51,6 +73,15 @@ pub fn start(config: &RelayConfig, router: &Router, protocols: &[&str]) -> Resul
     )
     .map_err(|e| anyhow::anyhow!(e))
     .context("the console could not start")?;
+    if let Some(keys) = keys {
+        console.use_keys(keys);
+    }
+    // Rule changes made in the console are written back to --rules.
+    if let Some(path) = &config.rules {
+        console.use_rules_file(path.clone());
+    }
+    #[cfg(feature = "lens")]
+    console.use_lenses(lenses::lenses(config));
     if let Some(link) = console.setup_link() {
         tracing::warn!(
             "CLASP Console needs its first admin. Open this link within 30 minutes: {link} \

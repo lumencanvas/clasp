@@ -295,6 +295,7 @@ pub(super) fn describe(config: &RelayConfig, protocols: &[&str]) -> HostInfo {
             .collect(),
         command_line: Some(command),
         notes,
+        capabilities: super::capabilities::capabilities(config),
     }
 }
 

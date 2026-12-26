@@ -57,7 +57,7 @@ caps = ["clasp-caps", "dep:ed25519-dalek", "dep:base64"]
 # Entity registry (persistent device/user identity)
 registry = ["clasp-registry", "dep:ed25519-dalek"]
 # Rules engine (server-side automation)
-rules = ["clasp-router/rules", "clasp-rules"]
+rules = ["clasp-router/rules", "clasp-rules", "clasp-console?/rules"]
 # Federation (multi-site state sync)
 federation = ["clasp-federation", "clasp-transport", "clasp-router/federation"]
 # Prometheus metrics exporter

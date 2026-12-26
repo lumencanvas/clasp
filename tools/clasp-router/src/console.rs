@@ -243,6 +243,16 @@ fn host_info(facts: &HostFacts) -> HostInfo {
         ],
         command_line: Some(command),
         notes,
+        capabilities: [
+            (facts.transport.as_str(), true),
+            ("auth", !facts.open),
+            ("journal", facts.journal.is_some()),
+            ("announce", facts.announce),
+        ]
+        .into_iter()
+        .filter(|(_, on)| *on)
+        .map(|(key, _)| key.to_string())
+        .collect(),
     }
 }
 

@@ -1,57 +1,15 @@
-//! Tasks the relay runs beside the router: interval rules, the federation
-//! leaf, and the slow-consumer report of the signal bus.
+//! Tasks the relay runs beside the router: the federation leaf and the
+//! slow-consumer report of the signal bus. Interval rules have their own
+//! module.
 
-#[cfg(any(feature = "rules", feature = "nats"))]
+#[cfg(feature = "nats")]
 use std::sync::Arc;
-#[cfg(feature = "rules")]
-use std::time::Duration;
 
-#[cfg(any(feature = "rules", feature = "federation"))]
+#[cfg(feature = "federation")]
 use clasp_router::Router;
-#[cfg(feature = "rules")]
-use clasp_router::RouterState;
 
 #[cfg(feature = "federation")]
 use crate::config::RelayConfig;
-
-/// Run each interval rule on its period, on this pod only.
-#[cfg(feature = "rules")]
-pub(super) fn spawn_interval_rules(
-    router: &Router,
-    state: &Arc<RouterState>,
-    interval_rules: super::app_rules::IntervalRules,
-) {
-    if interval_rules.is_empty() {
-        return;
-    }
-    let Some(rules_engine) = router.rules_engine().cloned() else {
-        return;
-    };
-    for (rule_id, seconds) in interval_rules {
-        if seconds == 0 {
-            // A zero period would panic the timer, as it did in 4.5.
-            tracing::warn!(
-                "Rule '{rule_id}' has on_interval seconds 0 and never runs: give at least 1"
-            );
-            continue;
-        }
-        let engine = Arc::clone(&rules_engine);
-        let state = Arc::clone(state);
-        let deliverer = router.deliverer();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(seconds));
-            loop {
-                interval.tick().await;
-                let actions = engine
-                    .lock()
-                    .evaluate_interval(&rule_id, |addr| state.get(addr));
-                if !actions.is_empty() {
-                    deliverer.execute_rule_actions(actions);
-                }
-            }
-        });
-    }
-}
 
 /// Join the federation hub as a leaf, if `--federation-hub` is set.
 #[cfg(feature = "federation")]

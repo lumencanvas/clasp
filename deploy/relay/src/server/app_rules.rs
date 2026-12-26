@@ -10,21 +10,13 @@ use clasp_router::{Router, SnapshotFilter, WriteValidator};
 
 use crate::config::RelayConfig;
 
-/// Rules with an interval trigger: their id and period in seconds.
-#[cfg(feature = "rules")]
-pub(super) type IntervalRules = Vec<(String, u64)>;
-
 /// Load the rules file `config` names, if any, into a rules engine on
-/// `router`. Returns the rules that run on a timer, for
-/// [`spawn_interval_rules`](super::tasks::spawn_interval_rules).
+/// `router`. The rules that run on a timer are run by
+/// [`interval_rules::spawn`](super::interval_rules::spawn).
 #[cfg(feature = "rules")]
-pub(super) fn attach_rules(
-    router: Router,
-    config: &RelayConfig,
-) -> Result<(Router, IntervalRules)> {
-    let mut interval_rules = IntervalRules::new();
+pub(super) fn attach_rules(router: Router, config: &RelayConfig) -> Result<Router> {
     let Some(ref rules_path) = config.rules else {
-        return Ok((router, interval_rules));
+        return Ok(router);
     };
     let json = std::fs::read_to_string(rules_path)
         .with_context(|| format!("Failed to read rules file {}", rules_path.display()))?;
@@ -35,9 +27,6 @@ pub(super) fn attach_rules(
     }
     let mut engine = clasp_rules::RulesEngine::new();
     for rule in &rules {
-        if let clasp_rules::Trigger::OnInterval { seconds } = &rule.trigger {
-            interval_rules.push((rule.id.clone(), *seconds));
-        }
         engine
             .add_rule(rule.clone())
             .with_context(|| format!("Failed to add rule '{}'", rule.id))?;
@@ -47,13 +36,11 @@ pub(super) fn attach_rules(
         rules.len(),
         rules_path.display()
     );
-    if !interval_rules.is_empty() {
-        tracing::info!(
-            "Rules: {} interval trigger(s) registered",
-            interval_rules.len()
-        );
+    let timed = engine.interval_rules().len();
+    if timed > 0 {
+        tracing::info!("Rules: {timed} interval trigger(s) registered");
     }
-    Ok((router.with_rules(engine), interval_rules))
+    Ok(router.with_rules(engine))
 }
 
 /// Load the LensVM transforms `config` names, if any, onto `router`.

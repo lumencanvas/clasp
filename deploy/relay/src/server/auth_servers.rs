@@ -32,6 +32,7 @@ pub(super) async fn start(
     router: &mut Router,
     config: &RelayConfig,
     #[cfg(feature = "journal")] journal: &super::journal::Journal,
+    #[cfg(feature = "console")] console_keys: Option<&Arc<clasp_console::Keys>>,
 ) -> Result<Option<Arc<dyn TokenValidator>>> {
     let Some(auth_port) = config.auth_port else {
         return Ok(None);
@@ -46,7 +47,14 @@ pub(super) async fn start(
         bootstrap_admin_token(&cpsk_validator, admin_token_path)?;
     }
 
-    let validators = validators(config, &cpsk_validator)?;
+    #[cfg_attr(not(feature = "console"), allow(unused_mut))]
+    let mut validators = validators(config, &cpsk_validator)?;
+    // Keys made in the console: a `ckey_` prefix of their own, checked
+    // after CPSK tokens.
+    #[cfg(feature = "console")]
+    if let Some(keys) = console_keys {
+        validators.chain.add(SharedValidator(Arc::clone(keys)));
+    }
     let chain = Arc::new(validators.chain);
     router.set_validator(SharedValidator(Arc::clone(&chain)));
 
