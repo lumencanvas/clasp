@@ -1,12 +1,22 @@
 //! Opening a session on a server, shared by the driver and by browsing:
 //! the client, the endpoint with the security asked for, the user, and
 //! a task that drives the session and says when it is up or lost.
+//!
+//! What the library logs on the way is kept quiet: everything it would
+//! say comes back as a status, which the gateway reports in `_status`
+//! and its own log, and some of it misleads (an error for the missing
+//! certificate of a client that needs none, a warning for each clean
+//! close). `RUST_LOG` naming `opcua` lets the library speak.
 
 use futures::StreamExt;
-use std::sync::Arc;
+use std::future::Future;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
+use tracing::instrument::WithSubscriber;
+use tracing::subscriber::NoSubscriber;
+use tracing::Dispatch;
 use ua::client::transport::TcpConnector;
 use ua::client::{
     Client, ClientBuilder, IdentityToken, Password, Session, SessionEventLoop, SessionPollResult,
@@ -40,6 +50,30 @@ const LINK_STATUSES: &[&str] = &[
     "BadNoCommunication",
 ];
 
+/// Whether the library's own logs are wanted: `RUST_LOG` names it.
+fn loud() -> bool {
+    static LOUD: OnceLock<bool> = OnceLock::new();
+    *LOUD.get_or_init(|| std::env::var("RUST_LOG").is_ok_and(|v| v.contains("opcua")))
+}
+
+/// Run `f` without the library's logs, unless they are wanted.
+fn hushed<T>(f: impl FnOnce() -> T) -> T {
+    if loud() {
+        f()
+    } else {
+        tracing::dispatcher::with_default(&Dispatch::new(NoSubscriber::default()), f)
+    }
+}
+
+/// Await `future` without the library's logs, unless they are wanted.
+async fn hushed_async<F: Future>(future: F) -> F::Output {
+    if loud() {
+        future.await
+    } else {
+        future.with_subscriber(NoSubscriber::default()).await
+    }
+}
+
 /// An error as its status name, with the library's context if it gave any.
 pub(super) fn words(error: &Error) -> String {
     let status = name(error.status());
@@ -69,7 +103,8 @@ pub(super) struct Live {
 impl Live {
     /// Close the session politely, waiting at most 2 seconds.
     pub async fn close(self) {
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.session.disconnect()).await;
+        let close = tokio::time::timeout(Duration::from_secs(2), self.session.disconnect());
+        let _ = hushed_async(close).await;
     }
 }
 
@@ -92,10 +127,9 @@ pub(super) async fn open(
     on_lost: OnLost,
 ) -> Result<Live, String> {
     *complaint.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    let endpoints = client
-        .get_server_endpoints_from_url(settings.url.as_str())
+    let endpoints = hushed_async(client.get_server_endpoints_from_url(settings.url.as_str()))
         .await
-        .map_err(|e| format!("{}: {}", settings.url, words(&e)))?;
+        .map_err(|e| format!("could not reach {}: {}", settings.url, words(&e)))?;
     let token = if settings.user.is_some() {
         UserTokenType::UserName
     } else {
@@ -114,13 +148,12 @@ pub(super) async fn open(
         }
         None => IdentityToken::Anonymous,
     };
-    let (session, event_loop) = client
-        .connect_to_endpoint_directly(endpoint, identity)
+    let (session, event_loop) = hushed(|| client.connect_to_endpoint_directly(endpoint, identity))
         .map_err(|e| words(&e))?;
     let (up, is_up) = oneshot::channel();
     let live = Live {
         session,
-        watcher: tokio::spawn(watch(event_loop, up, on_lost)),
+        watcher: tokio::spawn(hushed_async(watch(event_loop, up, on_lost))),
     };
     match is_up.await {
         Ok(Ok(())) => Ok(live),
