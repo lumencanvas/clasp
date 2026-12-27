@@ -11,8 +11,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use ua::client::{Client, DataChangeCallback, Session};
 use ua::types::{
-    AttributeId, DataValue, MonitoredItemCreateRequest, NodeId, ReadValueId, TimestampsToReturn,
-    Variant, WriteValue,
+    AttributeId, DataChangeFilter, DataChangeTrigger, DataValue, DeadbandType, ExtensionObject,
+    MonitoredItemCreateRequest, NodeId, ReadValueId, TimestampsToReturn, Variant, WriteValue,
 };
 
 use super::session::{self, build_client, classify, Live};
@@ -36,6 +36,9 @@ struct Spot {
     readable: bool,
     writable: bool,
     group: usize,
+    /// The deadband the server is asked to keep, in the node's own units:
+    /// the point's, undone from its scale. None sends every change.
+    deadband: Option<f64>,
     /// The node's data type, read at connect for a writable point.
     data_type: Option<NodeId>,
     /// The built-in type of the last value seen.
@@ -78,6 +81,7 @@ impl OpcUaDriver {
                     readable: p.access.readable(),
                     writable: p.access.writable(),
                     group: p.group,
+                    deadband: raw_deadband(p),
                     data_type: None,
                     seen: None,
                 })
@@ -223,26 +227,62 @@ impl OpcUaDriver {
                 .create_subscription(*interval, keep_alive * 3, keep_alive, 0, 0, true, callback)
                 .await
                 .map_err(classify)?;
-            let items: Vec<MonitoredItemCreateRequest> = members
+            let item = |index: usize, node: &NodeId, filtered: bool| {
+                let mut request: MonitoredItemCreateRequest = node.clone().into();
+                let p = &mut request.requested_parameters;
+                p.client_handle = index as u32 + 1;
+                p.sampling_interval = f64::from(ms);
+                p.queue_size = 1;
+                p.discard_oldest = true;
+                if let Some(deadband) = self.spots[index].deadband.filter(|_| filtered) {
+                    p.filter = ExtensionObject::from_message(DataChangeFilter {
+                        trigger: DataChangeTrigger::StatusValue,
+                        deadband_type: DeadbandType::Absolute as u32,
+                        // The server sends changes bigger than its deadband;
+                        // the point's is "this big or bigger", so the
+                        // server's is a hair smaller and the gateway decides.
+                        deadband_value: deadband * (1.0 - 1e-9),
+                    });
+                }
+                request
+            };
+            let items = members
                 .iter()
-                .map(|(index, node)| {
-                    let mut request: MonitoredItemCreateRequest = node.clone().into();
-                    let p = &mut request.requested_parameters;
-                    p.client_handle = *index as u32 + 1;
-                    p.sampling_interval = f64::from(ms);
-                    p.queue_size = 1;
-                    p.discard_oldest = true;
-                    request
-                })
+                .map(|(index, node)| item(*index, node, true))
                 .collect();
             let created = session
                 .create_monitored_items(subscription, TimestampsToReturn::Both, items)
                 .await
                 .map_err(classify)?;
-            for ((index, _), item) in members.iter().zip(created) {
-                let status = item.result.status_code;
-                if !status.is_good() {
+            // A node that takes no deadband (text, a server without
+            // them) is watched again without one; the gateway keeps it.
+            let mut again = Vec::new();
+            for ((index, node), made) in members.iter().zip(created) {
+                let status = made.result.status_code;
+                if status.is_good() {
+                    continue;
+                }
+                if self.spots[*index].deadband.is_some() && refuses_filter(&name(status)) {
+                    again.push((*index, node.clone()));
+                } else {
                     let _ = sender.send(Event::Change(*index, Reading::Bad(name(status)), None));
+                }
+            }
+            if !again.is_empty() {
+                let items = again
+                    .iter()
+                    .map(|(index, node)| item(*index, node, false))
+                    .collect();
+                let created = session
+                    .create_monitored_items(subscription, TimestampsToReturn::Both, items)
+                    .await
+                    .map_err(classify)?;
+                for ((index, _), made) in again.iter().zip(created) {
+                    let status = made.result.status_code;
+                    if !status.is_good() {
+                        let _ =
+                            sender.send(Event::Change(*index, Reading::Bad(name(status)), None));
+                    }
                 }
             }
         }
@@ -261,6 +301,26 @@ impl OpcUaDriver {
             Event::Lost(why) => Err(DriverError::Link(why)),
         }
     }
+}
+
+/// The point's deadband in the node's own units, for the server to keep.
+fn raw_deadband(point: &crate::point::Point) -> Option<f64> {
+    if point.deadband <= 0.0 {
+        return None;
+    }
+    let gain = point.scale.as_ref().map_or(1.0, |s| s.gain.abs());
+    (gain > 0.0 && gain.is_finite()).then(|| point.deadband / gain)
+}
+
+/// Statuses a server answers a deadband it will not keep with.
+fn refuses_filter(status: &str) -> bool {
+    matches!(
+        status,
+        "BadFilterNotAllowed"
+            | "BadMonitoredItemFilterUnsupported"
+            | "BadMonitoredItemFilterInvalid"
+            | "BadDeadbandFilterInvalid"
+    )
 }
 
 #[async_trait]
