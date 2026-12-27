@@ -3,6 +3,7 @@
 
 mod address_api;
 mod assets;
+mod audit_api;
 mod auth;
 mod bridges_api;
 mod bundle;
@@ -165,7 +166,8 @@ pub(crate) fn routes(state: Shared) -> axum::Router {
             "/people/{name}",
             axum::routing::patch(people::change).delete(people::remove),
         )
-        .route("/audit", get(people::audit))
+        .route("/audit", get(audit_api::audit))
+        .route("/audit/export", get(audit_api::export))
         .route("/changes", get(changes::changes))
         .fallback(|| async { ApiError::not_found("API route") })
         .layer(middleware::from_fn(no_store))

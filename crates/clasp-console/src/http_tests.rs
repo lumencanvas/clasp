@@ -30,6 +30,9 @@ mod cluster;
 #[path = "http_diagnostics_tests.rs"]
 mod diagnostics;
 
+#[path = "http_audit_tests.rs"]
+mod audit;
+
 struct Rig {
     console: Console,
     app: axum::Router,

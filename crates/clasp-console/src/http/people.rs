@@ -1,6 +1,6 @@
-//! People and the audit log: admins only.
+//! People: admins only.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,6 @@ use super::guard::Caller;
 use super::{blocking, ApiError, ApiResult, Shared};
 use crate::accounts::PersonChange;
 use crate::actions::Action;
-use crate::audit::AuditEntry;
 use crate::users::Role;
 
 #[derive(Serialize)]
@@ -105,43 +104,4 @@ pub(crate) async fn remove(
     caller.may(Action::ManagePeople)?;
     state.accounts.remove(&caller.user.name, &name)?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Deserialize)]
-pub(crate) struct AuditQuery {
-    #[serde(default = "hundred")]
-    limit: usize,
-}
-
-fn hundred() -> usize {
-    100
-}
-
-#[derive(Serialize)]
-pub(crate) struct AuditBody {
-    entries: Vec<AuditEntry>,
-    /// The whole log checks out.
-    intact: bool,
-    /// Where the chain breaks, if it does: the 1-based entry.
-    broken_at: Option<usize>,
-}
-
-pub(crate) async fn audit(
-    State(state): State<Shared>,
-    caller: Caller,
-    Query(query): Query<AuditQuery>,
-) -> ApiResult<AuditBody> {
-    caller.may(Action::ManagePeople)?;
-    let limit = query.limit.clamp(1, 1000);
-    let body = blocking(move || {
-        let audit = state.accounts.audit();
-        let check = audit.verify();
-        AuditBody {
-            entries: audit.recent(limit),
-            intact: check.is_ok(),
-            broken_at: check.err(),
-        }
-    })
-    .await?;
-    Ok(Json(body))
 }

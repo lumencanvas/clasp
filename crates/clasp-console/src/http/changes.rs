@@ -30,8 +30,13 @@ pub(crate) struct ChangesBody {
     changes: Vec<Change>,
 }
 
+/// Signing in and saving the log or a bundle read; the audit log keeps
+/// them, Recent changes does not.
 pub(crate) fn is_change(action: &str) -> bool {
-    !matches!(action, "sign-in" | "sign-in-failed")
+    !matches!(
+        action,
+        "sign-in" | "sign-in-failed" | "export-audit" | "support-bundle"
+    )
 }
 
 pub(crate) async fn changes(State(state): State<Shared>, caller: Caller) -> ApiResult<ChangesBody> {

@@ -92,6 +92,8 @@ Admins add people from **People and audit**. A new person gets a first password 
 
 The console always keeps at least one admin who can sign in.
 
+The audit log below the people lists what was done through the console, newest first, with who did it, from which address, and whether the chain of hashes is intact. Filter it by person, by what they did, by the last hour, day, week or 30 days, and by text in what it was done to, the detail or the address. **Save as JSON Lines** saves every entry the filters show, oldest first, as they are in `audit.log`, hashes included; saving it is recorded too.
+
 ## Keys for Clients
 
 With sign-in on (`--auth-port`), **Access** makes keys for clients: a label, one or more scopes such as `write:/lights/**`, and an expiry. The key is shown once; the console keeps only its hash, in `keys.json` in its data folder. The relay accepts these keys beside its other tokens, so a client connects with one at once. Revoking a key also disconnects every client holding it. A key no longer in use can then be forgotten.

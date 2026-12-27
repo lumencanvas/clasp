@@ -161,6 +161,8 @@ export interface AuditEntry {
   target: string
   detail?: string
   ip?: string
+  /** Chains it to the entry before: unique in the log. */
+  hash: string
 }
 
 /** What to call a client: its key's label, its token's subject, or its name. */

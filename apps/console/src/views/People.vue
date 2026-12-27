@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import AuditPanel from '../components/AuditPanel.vue'
 import Confirm from '../components/Confirm.vue'
 import PasswordField from '../components/PasswordField.vue'
-import { api, type AuditEntry, type Person, type Role } from '../lib/api'
-import { date } from '../lib/format'
+import { api, type Person, type Role } from '../lib/api'
 import { usePoll } from '../lib/poll'
 
 const ROLES: { role: Role; says: string }[] = [
@@ -13,7 +13,7 @@ const ROLES: { role: Role; says: string }[] = [
 ]
 
 const people = usePoll(() => api.get<Person[]>('/people'), 10000)
-const audit = usePoll(() => api.get<{ entries: AuditEntry[]; intact: boolean; broken_at: number | null }>('/audit?limit=200'), 10000)
+const audit = ref<InstanceType<typeof AuditPanel> | null>(null)
 
 const name = ref('')
 const role = ref<Role>('viewer')
@@ -29,7 +29,7 @@ async function act(work: () => Promise<unknown>, done: string) {
   try {
     await work()
     message.value = done
-    await Promise.all([people.reload(), audit.reload()])
+    await Promise.all([people.reload(), audit.value?.reload()])
   } catch (e) {
     failure.value = (e as Error).message
   }
@@ -113,25 +113,6 @@ function reset(p: Person) {
       </form>
     </div>
 
-    <div class="card scroll" style="padding: 0">
-      <div class="row" style="justify-content: space-between; padding: 14px 18px 4px">
-        <span class="lbl">Audit log</span>
-        <span v-if="audit.data.value" class="pill" :class="audit.data.value.intact ? 'ok' : 'bad'">
-          {{ audit.data.value.intact ? 'Chain intact' : `Edited or cut at entry ${audit.data.value.broken_at}` }}
-        </span>
-      </div>
-      <table class="t" style="min-width: 640px">
-        <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Did</th><th scope="col">To</th><th scope="col">From</th></tr></thead>
-        <tbody>
-          <tr v-for="(e, i) in audit.data.value?.entries ?? []" :key="i">
-            <td class="m dim" style="font-size: 12px">{{ date(e.at) }}</td>
-            <td style="font-weight: 600">{{ e.actor }}</td>
-            <td class="m" style="font-size: 12px">{{ e.action }}</td>
-            <td class="m" style="font-size: 12px">{{ e.target }}<span v-if="e.detail" class="dim"> . {{ e.detail }}</span></td>
-            <td class="m dim" style="font-size: 12px">{{ e.ip ?? '' }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <AuditPanel ref="audit" />
   </div>
 </template>

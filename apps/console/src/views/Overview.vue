@@ -5,6 +5,7 @@ import Icon from '../components/Icon.vue'
 import Spark from '../components/Spark.vue'
 import TrafficChart from '../components/TrafficChart.vue'
 import { api, type Change, type Overview, type Window } from '../lib/api'
+import { did } from '../lib/audit'
 import { ago, bytes, count, date, duration, rate } from '../lib/format'
 import { usePoll } from '../lib/poll'
 import { allows, app } from '../lib/session'
@@ -111,15 +112,6 @@ const transports = computed(() => {
 
 const series = (key: 'sessions' | 'params' | 'frames_in' | 'frames_out') => (data.value?.history ?? []).map((s) => s[key])
 
-const words: Record<string, string> = {
-  set: 'set a value', disconnect: 'disconnected a client', setup: 'set up the console', 'change-password': 'changed their password',
-  'add-person': 'added a person', 'remove-person': 'removed a person', 'set-role': 'changed a role', 'rename-person': 'renamed a person',
-  'set-password': 'set a password', 'reset-password': 'reset a password',
-  publish: 'published an event', 'mint-key': 'made a key for', 'revoke-key': 'revoked the key for', 'forget-key': 'forgot the key for',
-  'add-rule': 'added the rule', 'change-rule': 'changed the rule', 'enable-rule': 'turned on the rule', 'disable-rule': 'turned off the rule',
-  'remove-rule': 'removed the rule',
-  'set-log-level': 'changed the log level to', 'support-bundle': 'downloaded a support bundle for',
-}
 </script>
 
 <template>
@@ -250,7 +242,7 @@ const words: Record<string, string> = {
       <span v-if="!changes.changes.length" class="dim">None yet.</span>
       <div v-for="c in changes.changes" :key="`${c.at}-${c.action}-${c.target}`" class="row item">
         <span class="m dim" style="width: 110px; font-size: 12px" :title="date(c.at)">{{ ago(c.at * 1000) }}</span>
-        <span style="flex: 1 1 260px"><b>{{ c.actor }}</b> {{ words[c.action] ?? c.action }} <span class="m">{{ c.target }}</span><span v-if="c.detail" class="dim"> ({{ c.detail }})</span></span>
+        <span style="flex: 1 1 260px"><b>{{ c.actor }}</b> {{ did(c.action) }} <span class="m">{{ c.target }}</span><span v-if="c.detail" class="dim"> ({{ c.detail }})</span></span>
       </div>
     </section>
 

@@ -77,7 +77,7 @@ pub(crate) async fn bundle(
 }
 
 /// `2026-12-27-1530` for a time in seconds since the Unix epoch, in UTC.
-fn stamp(secs: u64) -> String {
+pub(crate) fn stamp(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let minutes = secs % 86_400 / 60;
     // Days to a civil date (Howard Hinnant's algorithm).
