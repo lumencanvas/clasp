@@ -9,6 +9,7 @@ use tracing::{debug, warn};
 use super::fanout::{describe, Judge};
 use super::policy::Admit;
 use super::{raw, Deliverer, Outbox};
+use crate::refusals::{Refusal, RefusedHello};
 use crate::session::Session;
 
 /// Bytes of params, as [`param_bytes`] estimates them, gathered into one
@@ -77,6 +78,10 @@ impl Deliverer {
         let Some(message) = self.admit_message(session, message) else {
             return Ok(());
         };
+        if let Message::Error(error) = &*message {
+            self.refusals.count(error.code, &error.message);
+            session.refused.note(Refusal::of(error));
+        }
         match codec::encode(&message) {
             Ok(bytes) => {
                 raw::send(session, bytes).await?;
@@ -152,9 +157,23 @@ impl Deliverer {
 
 /// Send an ERROR on a connection that has no session yet (a refused
 /// HELLO).
-pub(crate) async fn error_before_session(outbox: &Outbox, error: ErrorMessage) {
+async fn error_before_session(outbox: &Outbox, error: ErrorMessage) {
     if let Ok(bytes) = codec::encode(&Message::Error(error)) {
         let _ = outbox.send(bytes).await;
+    }
+}
+
+impl Deliverer {
+    /// Refuse the HELLO of the client that calls itself `name`: count it
+    /// and keep it for the console (see [`crate::refusals`]), then send
+    /// the ERROR.
+    pub(crate) async fn refuse_hello(&self, outbox: &Outbox, name: &str, error: ErrorMessage) {
+        self.refusals.hello(RefusedHello {
+            name: name.to_string(),
+            peer: outbox.peer(),
+            refusal: Refusal::of(&error),
+        });
+        error_before_session(outbox, error).await;
     }
 }
 

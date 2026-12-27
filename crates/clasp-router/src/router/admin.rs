@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use clasp_core::state::UpdateError;
-use clasp_core::{Address, SecurityMode, Value};
+use clasp_core::{Address, SecurityMode, SignalType, Value};
 use dashmap::DashMap;
 
 use super::teardown::{close_evicted, SharedHoldings};
@@ -78,6 +78,25 @@ pub struct SessionInfo {
     /// Frames waiting in its send queue, and their bytes, when the
     /// transport keeps a queue.
     pub queued: Option<(usize, usize)>,
+    /// [`dropped`](Self::dropped) by signal type.
+    pub drops: DropCounts,
+    /// How many of its requests the router refused with an ERROR.
+    pub refused: u64,
+    /// The last of them.
+    pub last_refusal: Option<crate::Refusal>,
+}
+
+/// Messages dropped for a session that fell behind, by signal type. When
+/// its send queue is full a value waiting for an address is replaced by
+/// the newer one, which is not counted; an event is refused, and a stream,
+/// gesture or timeline frame pushes out the oldest one waiting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DropCounts {
+    pub param: u64,
+    pub event: u64,
+    pub stream: u64,
+    pub gesture: u64,
+    pub timeline: u64,
 }
 
 /// One subscription of a session.
@@ -334,7 +353,28 @@ impl RouterAdmin {
             frames_in: session.outbox.frames().0,
             frames_out: session.outbox.frames().1,
             queued: session.outbox.queued().map(|q| (q.messages, q.bytes)),
+            drops: DropCounts {
+                param: session.drops_by_type(SignalType::Param),
+                event: session.drops_by_type(SignalType::Event),
+                stream: session.drops_by_type(SignalType::Stream),
+                gesture: session.drops_by_type(SignalType::Gesture),
+                timeline: session.drops_by_type(SignalType::Timeline),
+            },
+            refused: session.refused.count(),
+            last_refusal: session.refused.last(),
         }
+    }
+
+    /// The ERRORs the router has answered clients with since it started,
+    /// by code, lowest first (see [`crate::refusals`]).
+    pub fn refusals(&self) -> Vec<crate::RefusalCount> {
+        self.deliverer.refusals().by_code()
+    }
+
+    /// The handshakes it refused most recently, newest first, at most
+    /// [`REFUSED_HELLOS_KEPT`](crate::refusals::REFUSED_HELLOS_KEPT).
+    pub fn refused_hellos(&self) -> Vec<crate::RefusedHello> {
+        self.deliverer.refusals().hellos()
     }
 }
 

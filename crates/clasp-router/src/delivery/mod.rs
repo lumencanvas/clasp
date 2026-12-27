@@ -44,7 +44,7 @@ pub(crate) use logged::Published;
 pub(crate) use outbox::Outbox;
 pub use policy::{SnapshotFilter, Visibility};
 pub(crate) use raw::{disconnect_lagging, disconnect_to_resume, probe};
-pub(crate) use reply::{error_before_session, error_now};
+pub(crate) use reply::error_now;
 
 /// The router's default per-session subscription limit, for adapters run
 /// without a router.
@@ -71,6 +71,8 @@ pub struct Deliverer {
     rules: Option<Arc<parking_lot::Mutex<clasp_rules::RulesEngine>>>,
     /// What a new session gets after WELCOME.
     welcome: WelcomeSnapshot,
+    /// What clients were told no, router wide (see [`crate::refusals`]).
+    refusals: Arc<crate::refusals::Refusals>,
 }
 
 impl Deliverer {
@@ -89,7 +91,19 @@ impl Deliverer {
             #[cfg(feature = "rules")]
             rules: None,
             welcome: WelcomeSnapshot::Full,
+            refusals: Default::default(),
         }
+    }
+
+    /// Count refusals in `refusals`, the router's, instead of a count of
+    /// this deliverer's own.
+    pub(crate) fn with_refusals(mut self, refusals: Arc<crate::refusals::Refusals>) -> Self {
+        self.refusals = refusals;
+        self
+    }
+
+    pub(crate) fn refusals(&self) -> &crate::refusals::Refusals {
+        &self.refusals
     }
 
     pub(crate) fn with_rate_limit(mut self, limit: crate::RateLimit) -> Self {

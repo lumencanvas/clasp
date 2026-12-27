@@ -142,6 +142,8 @@ pub struct Router {
     /// Start-once guard and live count for the background maintenance tasks,
     /// shared across `clone_internal`.
     background: Arc<BackgroundTasks>,
+    /// What clients were told no, for every deliverer the router makes.
+    refusals: Arc<crate::refusals::Refusals>,
     /// What a new session gets after WELCOME.
     welcome_snapshot: crate::WelcomeSnapshot,
     /// Connections under the `max_sessions` cap, shared across clones.
@@ -196,6 +198,7 @@ impl Router {
             param_kv: Default::default(),
             token_recheck: DEFAULT_TOKEN_RECHECK_INTERVAL,
             background: Arc::new(BackgroundTasks::default()),
+            refusals: Default::default(),
             welcome_snapshot: crate::WelcomeSnapshot::Full,
             connection_slots: Arc::default(),
             #[cfg(feature = "rules")]
@@ -531,7 +534,8 @@ impl Router {
         )
         .with_rate_limit(self.config.rate_limit())
         .with_max_subscriptions(self.config.max_subscriptions_per_session)
-        .with_welcome_snapshot(self.welcome_snapshot);
+        .with_welcome_snapshot(self.welcome_snapshot)
+        .with_refusals(Arc::clone(&self.refusals));
         #[cfg(feature = "rules")]
         let deliverer = deliverer.with_rules(self.rules_engine.clone());
         deliverer
@@ -563,6 +567,7 @@ impl Router {
             param_kv: self.param_kv.clone(),
             token_recheck: self.token_recheck,
             background: Arc::clone(&self.background),
+            refusals: Arc::clone(&self.refusals),
             welcome_snapshot: self.welcome_snapshot,
             connection_slots: Arc::clone(&self.connection_slots),
             #[cfg(feature = "rules")]

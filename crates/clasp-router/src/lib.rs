@@ -100,6 +100,7 @@ pub mod p2p;
 mod param_store;
 mod presence;
 pub mod rate_limit;
+pub mod refusals;
 pub mod router;
 mod scheduled;
 pub mod session;
@@ -136,12 +137,13 @@ pub use event_log::{EventLog, ReplayConfig};
 pub use gesture::{GestureRegistry, GestureResult};
 pub use p2p::{analyze_address, P2PAddressType, P2PCapabilities};
 pub use rate_limit::{RateAdmit, RateLimit};
+pub use refusals::{Refusal, RefusalCount, RefusedHello};
 #[cfg(feature = "rules")]
 pub use router::admin::RuleInfo;
 pub use router::admin::{
-    AdminError, BusView, CheckAction, CheckAnswer, ClusterView, FederationPeer, Listener,
-    ParamInfo, PatternCount, PodSeen, RouterAdmin, RouterStats, SessionInfo, SubscriptionInfo, Tap,
-    TapOptions, Writers,
+    AdminError, BusView, CheckAction, CheckAnswer, ClusterView, DropCounts, FederationPeer,
+    Listener, ParamInfo, PatternCount, PodSeen, RouterAdmin, RouterStats, SessionInfo,
+    SubscriptionInfo, Tap, TapOptions, Writers,
 };
 #[cfg(feature = "quic")]
 pub use router::QuicServerConfig;

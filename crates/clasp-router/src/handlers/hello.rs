@@ -58,7 +58,9 @@ pub(crate) async fn handle(
                         address: None,
                         correlation_id: None,
                     };
-                    crate::delivery::error_before_session(ctx.outbox, error).await;
+                    ctx.deliverer
+                        .refuse_hello(ctx.outbox, &hello.name, error)
+                        .await;
                     return Some(MessageResult::Disconnect);
                 }
             };
@@ -75,7 +77,9 @@ pub(crate) async fn handle(
                         address: None,
                         correlation_id: None,
                     };
-                    crate::delivery::error_before_session(ctx.outbox, error).await;
+                    ctx.deliverer
+                        .refuse_hello(ctx.outbox, &hello.name, error)
+                        .await;
                     return Some(MessageResult::Disconnect);
                 }
             };
@@ -99,7 +103,9 @@ pub(crate) async fn handle(
                         address: None,
                         correlation_id: None,
                     };
-                    crate::delivery::error_before_session(ctx.outbox, error).await;
+                    ctx.deliverer
+                        .refuse_hello(ctx.outbox, &hello.name, error)
+                        .await;
                     return Some(MessageResult::Disconnect);
                 }
                 ValidationResult::Invalid(reason) => {
@@ -112,7 +118,9 @@ pub(crate) async fn handle(
                         address: None,
                         correlation_id: None,
                     };
-                    crate::delivery::error_before_session(ctx.outbox, error).await;
+                    ctx.deliverer
+                        .refuse_hello(ctx.outbox, &hello.name, error)
+                        .await;
                     return Some(MessageResult::Disconnect);
                 }
                 ValidationResult::Unavailable(reason) => {
@@ -130,7 +138,9 @@ pub(crate) async fn handle(
                         address: None,
                         correlation_id: None,
                     };
-                    crate::delivery::error_before_session(ctx.outbox, error).await;
+                    ctx.deliverer
+                        .refuse_hello(ctx.outbox, &hello.name, error)
+                        .await;
                     return Some(MessageResult::Disconnect);
                 }
                 ValidationResult::NotMyToken => {
@@ -143,7 +153,9 @@ pub(crate) async fn handle(
                         address: None,
                         correlation_id: None,
                     };
-                    crate::delivery::error_before_session(ctx.outbox, error).await;
+                    ctx.deliverer
+                        .refuse_hello(ctx.outbox, &hello.name, error)
+                        .await;
                     return Some(MessageResult::Disconnect);
                 }
             }

@@ -243,7 +243,11 @@ impl Connection {
                         handshake_complete = true;
                     }
                     handlers::MessageResult::Send(Message::Error(error)) => {
-                        crate::delivery::error_before_session(outbox, error).await;
+                        let name = match &msg {
+                            Message::Hello(hello) => hello.name.as_str(),
+                            _ => "",
+                        };
+                        self.deliverer.refuse_hello(outbox, name, error).await;
                     }
                     handlers::MessageResult::Send(other) => {
                         warn!(
