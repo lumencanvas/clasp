@@ -19,6 +19,7 @@ use super::Settings;
 use crate::engine::status::Status;
 
 mod flush;
+mod rebirths;
 mod writes;
 
 /// The Sparkplug host gateway. Like every industrial gateway it keeps the
@@ -105,7 +106,7 @@ impl Bridge for SparkplugHost {
         };
         let (app, app_client) = ApplicationBuilder::new(
             settings.host_id.clone(),
-            event_loop,
+            rebirths::Rebirths::new(event_loop),
             client.clone(),
             subscription,
         )

@@ -11,6 +11,7 @@ use clasp_bridge::BridgeSpec;
 use clasp_core::Value;
 use serde_json::json;
 use sparkplug_support::{edge, Seen};
+use srad_eon::simple_manager::SimpleMetricBuilder;
 use std::time::Duration;
 
 #[tokio::test]
@@ -70,6 +71,53 @@ async fn a_late_gateway_asks_for_a_rebirth_and_rides_out_the_broker() {
     .await;
 
     ticker.abort();
+    node.task.abort();
+    gateway.stop().await.unwrap();
+    broker.stop();
+}
+
+/// A node born again in the same session keeps its bdSeq, as the
+/// specification says. The birth still brings the metrics it added.
+#[tokio::test]
+async fn a_node_born_again_in_its_session_brings_its_new_metrics() {
+    let broker = Broker::start("127.0.0.1:0").await;
+    let mut gateway = clasp_industrial::create_bridge(BridgeSpec {
+        id: "plant".into(),
+        protocol: "sparkplug".into(),
+        addr: format!("127.0.0.1:{}", broker.port),
+        options: Some(json!({"namespace": "/plant"})),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut seen = Seen::new(gateway.start().await.unwrap());
+    seen.until("up", |s| {
+        s.status("state") == Some(Value::String("up".into()))
+    })
+    .await;
+    let node = edge(broker.port);
+    seen.until("the birth", |s| s.get("/plant/Plant/Line1/Temp").is_some())
+        .await;
+
+    node.manager
+        .register_metric(SimpleMetricBuilder::new("Added", 7i64))
+        .unwrap();
+    // Births are timed in milliseconds, and one no later than the last is
+    // passed over.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    node.node.rebirth();
+    seen.until("the added metric", |s| {
+        s.get("/plant/Plant/Line1/Added") == Some(&Value::Int(7))
+    })
+    .await;
+    assert_eq!(seen.status("nodes"), Some(Value::Int(1)));
+    assert!(
+        matches!(
+            seen.get("/plant/_quality/Plant/Line1/Temp"),
+            None | Some(Value::Null)
+        ),
+        "online"
+    );
+
     node.task.abort();
     gateway.stop().await.unwrap();
     broker.stop();
