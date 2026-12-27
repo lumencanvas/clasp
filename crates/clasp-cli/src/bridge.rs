@@ -13,7 +13,9 @@ pub use clasp_bridge_host::{create_bridge, default_addr, forward};
 /// array, object, `true`, `false` or `null` is taken as JSON, and so is a
 /// number written the way JSON writes it back (`7`, `0.5`, `-3`), and a JSON
 /// string in double quotes is taken without its quotes. Anything else is the
-/// text as given, so `password=007` or `password=1e3` stays a string.
+/// text as given, so `password=007` or `password=1e3` stays a string. A
+/// `password` or `token` is always the text as given: `password=123456` is
+/// not a number.
 ///
 /// A value starting with `@` is the contents of the file it names, read the
 /// same way: `points=@points.json`, `points_csv=@points.csv`. `@@` starts a
@@ -35,16 +37,19 @@ pub fn parse_options(opts: &[String]) -> Result<serde_json::Value> {
             Some(path) => {
                 let text = std::fs::read_to_string(path)
                     .map_err(|e| anyhow::anyhow!("option {key}: reading {path}: {e}"))?;
-                option_value(text.trim_end())
+                option_value(key, text.trim_end())
             }
-            None => option_value(value),
+            None => option_value(key, value),
         };
         map.insert(key.to_string(), value);
     }
     Ok(serde_json::Value::Object(map))
 }
 
-fn option_value(text: &str) -> serde_json::Value {
+fn option_value(key: &str, text: &str) -> serde_json::Value {
+    if matches!(key, "password" | "token") {
+        return serde_json::Value::String(text.to_string());
+    }
     match serde_json::from_str::<serde_json::Value>(text) {
         Ok(serde_json::Value::Number(n)) if n.to_string() == text => serde_json::Value::Number(n),
         Ok(serde_json::Value::Number(_)) | Err(_) => serde_json::Value::String(text.to_string()),
@@ -206,6 +211,18 @@ mod file_tests {
         assert_eq!(options["points_csv"], "name,source\na,40001");
         assert_eq!(options["label"], "@home");
         assert!(parse_options(&["points=@/no/such/file".to_string()]).is_err());
+        // A password is text, from a file too, without its newline.
+        let pw = dir.join("scada.pw");
+        std::fs::write(&pw, "123456\n").unwrap();
+        let options = parse_options(&[
+            format!("password=@{}", pw.display()),
+            "token=42".to_string(),
+            "unit=3".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(options["password"], "123456");
+        assert_eq!(options["token"], "42");
+        assert_eq!(options["unit"], 3);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
