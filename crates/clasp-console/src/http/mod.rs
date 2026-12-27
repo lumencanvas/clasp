@@ -148,7 +148,10 @@ pub(crate) fn routes(state: Shared) -> axum::Router {
         .route("/federation", get(cluster_api::federation))
         .route("/diagnostics", get(diagnostics_api::diagnostics))
         .route("/diagnostics/checks", get(diagnostics_api::checks))
-        .route("/log-level", post(diagnostics_api::set_log_level))
+        .route(
+            "/log-level",
+            get(diagnostics_api::log_level).post(diagnostics_api::set_log_level),
+        )
         .route("/metrics", get(diagnostics_api::metrics))
         .route("/support-bundle", get(bundle::bundle))
         .route("/history/search", get(history_api::search))

@@ -74,7 +74,7 @@ const metricLines = computed(() => {
 </script>
 
 <template>
-  <section class="card stack" style="gap: 12px">
+  <section id="log" class="card stack" style="gap: 12px; scroll-margin-top: 16px">
     <div class="row" style="justify-content: space-between; flex-wrap: wrap; gap: 8px">
       <span class="lbl">Log level</span>
       <span v-if="log" class="pill teal">Live until restart</span>

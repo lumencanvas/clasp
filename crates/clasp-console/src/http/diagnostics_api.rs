@@ -293,6 +293,19 @@ pub(crate) struct LogLevelBody {
     filter: String,
 }
 
+/// The log filter now and at start, for a host that can change it.
+pub(crate) async fn log_level(State(state): State<Shared>, _: Caller) -> ApiResult<LogLevel> {
+    host(&state)
+        .and_then(|host| host.log_level())
+        .map(Json)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "This host cannot change its log level while it runs.",
+            )
+        })
+}
+
 /// Change the log filter until the host restarts.
 pub(crate) async fn set_log_level(
     State(state): State<Shared>,

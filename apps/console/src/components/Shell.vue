@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../lib/api'
 import { groups, off, shown } from '../lib/nav'
 import { app, refresh } from '../lib/session'
+import ConfigChip from './ConfigChip.vue'
 import Icon from './Icon.vue'
 import Logo from './Logo.vue'
 import Palette from './Palette.vue'
@@ -69,6 +70,7 @@ async function signOut() {
       <header class="top">
         <span class="pill teal" :title="app.host?.product"><span class="dot" />{{ app.state?.product || 'CLASP' }} {{ app.state?.version }}</span>
         <span v-if="open" class="pill warn" title="Anyone who can reach this relay may read and write everything">Open: no sign-in</span>
+        <ConfigChip v-if="route.path !== '/settings'" />
         <Palette />
         <span class="spacer" />
         <div role="group" aria-label="Detail level" class="seg">

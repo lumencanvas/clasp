@@ -3,7 +3,8 @@
 // behind and what they lose, what clients are told no, and the log. Every
 // figure comes from the running relay; checks run when the page opens and
 // when asked.
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import Confirm from '../components/Confirm.vue'
 import Icon from '../components/Icon.vue'
 import LogPanel from '../components/LogPanel.vue'
@@ -27,6 +28,17 @@ const { data, error, reload } = usePoll(() => api.get<DiagnosticsBody>(`/diagnos
 watch(win, (w) => {
   localStorage.setItem('clasp.window', w)
   void reload()
+})
+
+// Opened on one part (/diagnostics#log from Settings): bring it into view
+// once the page has drawn it.
+const route = useRoute()
+const stop = watch(data, async (d) => {
+  if (!d) return
+  stop()
+  if (!route.hash) return
+  await nextTick()
+  document.getElementById(route.hash.slice(1))?.scrollIntoView({ block: 'start' })
 })
 
 // Checks.

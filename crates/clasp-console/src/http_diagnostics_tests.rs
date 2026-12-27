@@ -105,6 +105,8 @@ async fn without_a_host_the_console_runs_its_own_checks() {
         )
         .await;
     assert_eq!(level.status, StatusCode::NOT_FOUND);
+    let read = rig.call("GET", "/api/log-level", Some(&admin), None).await;
+    assert_eq!(read.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -157,6 +159,9 @@ async fn a_host_adds_checks_log_level_metrics_and_warnings() {
     assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     assert_eq!(set.body["current"], "info,clasp_router=debug");
     assert_eq!(set.body["started"], "info");
+    let read = rig.call("GET", "/api/log-level", Some(&admin), None).await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert!(read.body["started"] == "info", "{}", read.body);
 
     let audit = rig.call("GET", "/api/audit", Some(&admin), None).await;
     assert!(

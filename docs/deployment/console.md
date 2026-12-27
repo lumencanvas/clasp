@@ -167,6 +167,10 @@ A bridge's password or token is never sent to the page: it shows as kept, and sa
 
 If the relay does not start on the change, or stops within five seconds of starting, it goes back to the settings before by itself, and the page says why. A change to the console's own flags (`--console-*`), which could lock you out, goes back unless an admin keeps it within two minutes of the relay starting on it; any other change can be held to the same rule. **Restart the relay** restarts it without a change.
 
+A change waiting for a restart, one that must be kept before it goes back, and a relay in safe mode also show as a chip in the top bar on every page, which opens Settings.
+
+**Changes now, without a restart** lists what the relay changes while it runs: for now the log level, changed on **Diagnostics** and back to the start value when the relay restarts.
+
 Settings set here are kept in `settings.json` in the console's data folder, readable by its owner only since it may hold secrets, and put over the command line at each start: a flag set here replaces the command line's value, and **Back to the command line** hands it back. A value read from an environment variable can be replaced here but not turned off. The console does not change `--console`, `--console-data`, `--console-reset-password` or `--console-safe-mode`.
 
 If settings set here keep the relay from starting, start it with `--console-safe-mode`: it starts on the command line alone, each setting shows the value saved here beside the one in force, and changes made in the console are saved for the next start without the flag.

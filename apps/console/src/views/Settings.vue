@@ -6,6 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ChangesTray from '../components/ChangesTray.vue'
 import Confirm from '../components/Confirm.vue'
+import LiveSettings from '../components/LiveSettings.vue'
 import RestartWait from '../components/RestartWait.vue'
 import SettingRow from '../components/SettingRow.vue'
 import { api, type HostInfo } from '../lib/api'
@@ -226,6 +227,8 @@ const features = computed(() => (data.value?.features ?? []).filter((f) => app.a
         </div>
       </div>
     </template>
+
+    <LiveSettings />
 
     <div v-if="view" class="card stack" style="gap: 12px">
       <div class="row" style="justify-content: space-between; gap: 10px">
