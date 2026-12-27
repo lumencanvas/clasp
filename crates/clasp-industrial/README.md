@@ -12,6 +12,7 @@ Protocols in this release:
 | `modbus` | `modbus` (default) | Modbus TCP, or RTU frames over TCP for serial gateways |
 | `modbus-rtu` | `modbus-rtu` | Modbus RTU on a serial port |
 | `opcua` | `opcua` | An OPC UA server's nodes, through subscriptions |
+| `opcua-server` | `opcua-server` | The params under a namespace, served as an OPC UA server |
 | `s7` | `s7` | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs over S7comm (PUT/GET) |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
 | `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
@@ -190,6 +191,20 @@ print!("{}", clasp_industrial::points_csv(&found.found));
 
 The library's own log is kept quiet, as what it says comes back as
 statuses; a `RUST_LOG` naming `opcua` lets it speak.
+
+`opcua-server` is the other way round: an OPC UA server whose variables are
+the params under its namespace (`/plant`), for SCADA, HMIs and historians.
+`/plant/line1/temp` is the variable `nsu=urn:clasp;s=/plant/line1/temp`, in
+folders by its segments. Numbers are Doubles, so a type never changes under
+a client; booleans, text and lists keep their types, and maps are JSON
+text. A gateway's `_quality` and `_status` beside the params become their
+status codes (Bad, Uncertain, UncertainLastUsableValue while the gateway is
+down). With `writes` on, a client's write goes to the router as a SET.
+Security is `none` or `encrypt` (Basic256Sha256 and Aes256Sha256RsaPss),
+with one `username` and `password` if given; client certificates are
+trusted from `pki_dir/trusted/certs` (`pki/opcua-server/<id>`) or, with
+`trust_clients`, all. Its status is at
+`<namespace>/_opcua-server/<id>/_status`, apart from a gateway's.
 
 ## Sparkplug B
 

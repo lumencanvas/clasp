@@ -1,9 +1,10 @@
 //! An OPC UA server as a CLASP bridge: the params under its namespace,
 //! served as variables to SCADA, HMIs and historians.
 //!
-//! The bridge listens at its address (`0.0.0.0:4840`, or a host and port)
-//! and serves every param under its namespace as it comes, typed by its
-//! value. Clients read, browse and subscribe; with `writes`
+//! The bridge listens at its address (a host and port; port 4840 when left
+//! out, and every interface for an empty host, as in `:4840`; the hosts
+//! give `127.0.0.1:4840` when there is no address) and serves every param
+//! under its namespace as it comes, typed by its value. Clients read, browse and subscribe; with `writes`
 //! on, a client's write goes to the router as a SET, and the variable
 //! holds it. A gateway's quality beside the params becomes their status
 //! codes, so a PLC read through CLASP is served as Bad or Uncertain when

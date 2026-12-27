@@ -185,7 +185,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `s7`, `logix`, `bacnet`, `sparkplug`, `sparkplug-edge` |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `logix`, `bacnet`, `sparkplug`, `sparkplug-edge` |
 | `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, device, MIDI port or serial port (table below) |
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
@@ -208,6 +208,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `modbus` | `/modbus` | The device, `host` or `host:port` (port 502), required | `points` or `points_csv` (required), `unit` (1), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (1000), `write_multiple`, `framing` (`tcp` or `rtu`), `max_gap`, `max_block`. See [Modbus](../protocols/modbus.md). |
 | `modbus-rtu` | `/modbus` | Serial port (required) | As `modbus` without `framing`, plus `baud` (19200), `parity` (`even`), `data_bits` (8), `stop_bits` (1) |
 | `opcua` | `/opcua` | The server's endpoint, `opc.tcp://host:port/path` (`opc.tcp://` and port 4840 added if left out), required | `points` or `points_csv` (required), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (5000), `security_policy` (`None`), `security_mode`, `username`, `password`, `pki_dir` (`pki/opcua`), `trust` (`first`). See [OPC UA](../protocols/opcua.md). |
+| `opcua-server` | `/plant` | Where it listens (`127.0.0.1:4840`; `:4840` for every interface) | `writes` (false), `endpoint_host`, `security` (`none` or `encrypt`), `username`, `password`, `trust_clients` (false), `pki_dir` (`pki/opcua-server/<id>`), `namespace_uri` (`urn:clasp`). See [Serving the Router](../protocols/opcua.md#serving-the-router). |
 | `s7` | `/s7` | The PLC, `host` or `host:port` (port 102), required | `points` or `points_csv` (required; a TIA Portal tag table works), `rack` (0), `slot` (1), `connection` (`pg`, `op`, `basic`), `local_tsap` and `remote_tsap` (for a LOGO!, instead of rack and slot), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000), `max_gap`, `max_block` (222). See [Siemens S7](../protocols/s7.md) |
 | `logix` | `/logix` | The device in front of the controller, `host` or `host:port` (port 44818), required | `points` or `points_csv` (required; a Studio 5000 tag export works), `slot` (0) or `route` (`1,2,2,10.0.0.9,1,0`, or `direct` for a Micro800), `messaging` (`connected` or `unconnected`), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000). See [Allen-Bradley Logix](../protocols/logix.md) |
 | `bacnet` | `/bacnet` | The device, `host` or `host:port` (UDP port 47808), required | `points` or `points_csv` (required), `device_id`, `priority` (16), `interval_ms` (1000), `groups`, `writes` (false), `cov` (false), `cov_lifetime_s` (300), `status_flags` (true), `batch` (20), `local_port` (any), `interface`, `timeout_ms` (3000), `retries` (1). See [BACnet/IP](../protocols/bacnet.md) |
@@ -232,6 +233,9 @@ clasp bridge -b modbus -a 10.0.0.5 -o namespace=/plant/press1 -o points=@points.
 
 # An OPC UA server's nodes as /plant/line1/*, signed and encrypted
 clasp bridge -b opcua -a opc.tcp://10.0.0.7:4840 -o namespace=/plant/line1 -o security_policy=Basic256Sha256 -o points=@points.json
+
+# The router's /plant params served to SCADA as an OPC UA server, on every interface
+clasp bridge -b opcua-server -a :4840 -o namespace=/plant -o security=encrypt -o username=scada -o password=@scada.pw
 
 # An S7-300's data block 1 as /plant/oven/*, the CPU in slot 2
 clasp bridge -b s7 -a 10.0.0.8 -o slot=2 -o namespace=/plant/oven -o points=@points.json

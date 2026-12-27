@@ -13,6 +13,7 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | Modbus TCP, and RTU frames over TCP for serial gateways | `modbus` | [Modbus](modbus.md) |
 | Modbus RTU on a serial port | `modbus-rtu` | [Modbus](modbus.md#modbus-rtu) |
 | OPC UA, from an OPC UA server in a PLC, a SCADA system or a gateway product | `opcua` | [OPC UA](opcua.md) |
+| OPC UA out: the router's params served as an OPC UA server, for SCADA, HMIs and historians | `opcua-server` | [OPC UA](opcua.md#serving-the-router) |
 | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs, over S7comm | `s7` | [Siemens S7](s7.md) |
 | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers, over EtherNet/IP | `logix` | [Allen-Bradley Logix](logix.md) |
 | Building controllers, air handlers, VAV boxes and meters, over BACnet/IP | `bacnet` | [BACnet/IP](bacnet.md) |

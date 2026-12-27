@@ -121,6 +121,7 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | WebSocket | `{"address": "/app/status", "value": 1}` | `/app/status`, the address as given |
 | Modbus | holding register 40001, named `count` | `/modbus/count`, the point's name |
 | OPC UA | node `ns=2;s=Line1.Temp`, named `temp` | `/opcua/temp`, the point's name |
+| OPC UA server | the variable `nsu=urn:clasp;s=/plant/line1/temp` | `/plant/line1/temp`, which it serves |
 | Siemens S7 | `DB1.DBD0`, named `temp` | `/s7/temp`, the point's name |
 | Allen-Bradley Logix | tag `Oven_Temp`, named `temp` | `/logix/temp`, the point's name |
 | BACnet/IP | object `AV1`, named `setpoint` | `/bacnet/setpoint`, the point's name |
@@ -149,6 +150,7 @@ Each protocol's native message types map to CLASP signal types:
 | WebSocket | JSON message | Param (a SET) |
 | Modbus | a point that changed | Param (a SET); changes from one poll go together in a bundle |
 | OPC UA | a data change from a subscription | Param (a SET); changes the server sends together go together in a bundle |
+| OPC UA server | a client's write to a variable | Param (a SET), with `writes` on |
 | Siemens S7 | a point that changed | Param (a SET); changes from one poll go together in a bundle |
 | Allen-Bradley Logix | a point that changed | Param (a SET); changes from one poll go together in a bundle |
 | BACnet/IP | a point that changed, or a change of value the device sent | Param (a SET); changes from one poll go together in a bundle |
@@ -171,13 +173,13 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | WebSocket | TCP | [WebSocket Bridge](websocket.md) |
 | Socket.IO | TCP | none yet; see the [CLI reference](../reference/clasp-cli.md#clasp-bridge) |
 | Modbus TCP and RTU | TCP; RS-485 serial | [Modbus Gateway](modbus.md), [Industrial Gateways](industrial.md) |
-| OPC UA | TCP (`opc.tcp`), signed and encrypted if asked | [OPC UA Gateway](opcua.md), [Industrial Gateways](industrial.md) |
+| OPC UA, client and server | TCP (`opc.tcp`), signed and encrypted if asked | [OPC UA Gateway](opcua.md), [Industrial Gateways](industrial.md) |
 | Siemens S7 | TCP port 102 (S7comm, PUT/GET) | [Siemens S7 Gateway](s7.md), [Industrial Gateways](industrial.md) |
 | Allen-Bradley Logix | TCP port 44818 (EtherNet/IP, CIP) | [Allen-Bradley Logix Gateway](logix.md), [Industrial Gateways](industrial.md) |
 | BACnet/IP | UDP port 47808 | [BACnet/IP Gateway](bacnet.md), [Industrial Gateways](industrial.md) |
 | Sparkplug B, host and edge node | MQTT 3.1.1 over TCP; TLS to an `mqtts://` broker | [Sparkplug B Gateway](sparkplug.md), [Industrial Gateways](industrial.md) |
 
-These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `s7`, `logix`, `bacnet`, and `sparkplug` for both Sparkplug bridges). `clasp bridge` is built with all of them; the Bridge app's forms offer the `clasp-bridge` ones.
+These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `logix`, `bacnet`, and `sparkplug` for both Sparkplug bridges). `clasp bridge` is built with all of them; the Bridge app's forms offer the `clasp-bridge` ones.
 
 ## Next Steps
 

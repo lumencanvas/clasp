@@ -1,6 +1,6 @@
 ---
 title: OPC UA Gateway
-description: Read and write an OPC UA server's nodes as CLASP params
+description: Read and write an OPC UA server's nodes as CLASP params, and serve CLASP params as an OPC UA server
 order: 14
 ---
 
@@ -8,7 +8,7 @@ order: 14
 
 Read an OPC UA server's nodes as CLASP params, and write the ones you allow. Most PLCs made in the last decade serve OPC UA, as do SCADA systems and gateway products such as Kepware and Ignition. How points, status and writes work is the same for every industrial protocol and is described in [Industrial Gateways](industrial.md); this page covers what is particular to OPC UA.
 
-The gateway is an OPC UA client. It runs on [async-opcua](https://crates.io/crates/async-opcua), in pure Rust, with no OpenSSL to install.
+The gateway is an OPC UA client. The other way round, the `opcua-server` bridge is an OPC UA server whose variables are the router's params, for SCADA, HMIs and historians to read, subscribe to and write: see [Serving the Router](#serving-the-router). Both run on [async-opcua](https://crates.io/crates/async-opcua), in pure Rust, with no OpenSSL to install.
 
 ## Quick Start
 
@@ -165,3 +165,84 @@ A relay that runs OPC UA gateways keeps their certificates relative to the folde
 - **A point is bad with `BadNodeIdUnknown`**: the server has no such node. Check the id and its namespace in a browse tool; prefer `nsu=` to a namespace number.
 - **`the server has no namespace ...`**: the URI after `nsu=` is not one the server lists. Check its spelling against the server's namespace array.
 - **Something else**: the gateway keeps the OPC UA library's own log quiet, since what it says comes back as a status. Run with `RUST_LOG=info,opcua=debug` (or any `RUST_LOG` naming `opcua`) to hear it.
+
+## Serving the Router
+
+The `opcua-server` bridge serves every param under its namespace as an OPC UA variable, so an OPC UA client sees the router's values as one server's nodes:
+
+```bash
+clasp bridge -b opcua-server -a :4840 -o namespace=/plant
+```
+
+`/plant/line1/temp` is then the variable `nsu=urn:clasp;s=/plant/line1/temp`, in the folder `line1` under the folder `plant` in Objects. A variable appears when its param first has a value, and clients that subscribe hear each change as the router delivers it. On a relay, pick **OPC UA server** on the console's **Bridges** page; it listens on `127.0.0.1:4840` unless given an address, so give `0.0.0.0:4840` or one of the machine's addresses to serve the network.
+
+Its namespace may be a gateway's. Serving `/plant/press` while a Modbus gateway reads a press there gives SCADA the press's points over OPC UA, with their quality.
+
+### Variable Types
+
+| Param | Variable |
+|---|---|
+| integer, float | Double, so a variable's type does not change when an integer param becomes a float |
+| boolean | Boolean |
+| text | String |
+| a list of numbers, booleans or text | an array of Double, Boolean or String |
+| a map, a mixed list, or a param whose values change kind | String, holding JSON |
+
+A variable is typed by its first value and widened when a later value needs it: from numbers to text, never back. A param that is null is served as an empty value of any type until it has another.
+
+### Status Codes
+
+A gateway's quality beside its points becomes their status code:
+
+- A point in the gateway's `_quality` is `Bad`, or `Uncertain` when the gateway lists it in `_status.doubtful` (read, but in doubt, such as a BACnet object out of service).
+- Every point of a gateway whose `_status` is not `up` is `UncertainLastUsableValue`: the last value read, served as such.
+- A value with no gateway beside it is `Good`.
+
+A gateway's `_status` and `_quality`, and any param with a segment that starts with `_`, are not served as variables.
+
+The source timestamp is when the value last changed. A change of status alone keeps it.
+
+### Client Writes
+
+Writes are off until `writes` is true; until then every variable is read only. With writes on, a client's write goes to the router as a SET of the param, and the variable holds it:
+
+- A number written to a variable that holds an integer is an integer when it is whole, and a float otherwise.
+- Text written to a variable that holds JSON must be JSON, and is set as the value it holds.
+- A list written to a variable that is not a list, or the reverse, is refused with `BadTypeMismatch`, as is an empty value: a client does not clear a param.
+- Writing part of an array (an index range) is refused with `BadIndexRangeInvalid`.
+- A client writing faster than the router takes the writes is told `BadResourceUnavailable`.
+
+`_status` counts writes and refusals and shows the last write and why it failed.
+
+### Server Security
+
+| Option | Default | Meaning |
+|---|---|---|
+| `security` | `none` | `none`: one endpoint, unsigned and anonymous. `encrypt`: signed and encrypted, with Basic256Sha256 and Aes256Sha256RsaPss |
+| `username`, `password` | anonymous | The one user clients sign in as. Needs `security` `encrypt`, so the password never crosses the network in the open |
+| `trust_clients` | false | Trust every client's certificate |
+| `pki_dir` | `pki/opcua-server/<id>` | Where the server's certificate and its clients' are kept |
+
+The server makes a certificate of its own in `pki_dir` the first time it starts, and keeps it; each server has a folder of its own, since the certificate names the server. With `encrypt`, a client's certificate is refused the first time it connects, and saved to `pki_dir/rejected/certs/`: move it to `pki_dir/trusted/certs/` to let that client in. With `trust_clients`, every client's certificate is trusted, which suits a bench, not a plant.
+
+With `writes` on, no `username` and an address beyond this machine, any client that reaches the port may write every param under the namespace. The log says so when the server starts, and the console warns before it is saved.
+
+### Server Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `namespace` | `/plant` | The params served |
+| `writes` | false | Let clients write the params |
+| `endpoint_host` | the address it listens on, or this machine's name on `0.0.0.0` | The host name in the endpoints the server offers. Clients connect to the endpoint the server names, so give the name or address they reach it by |
+| `namespace_uri` | `urn:clasp` | The OPC UA namespace of its nodes. OPC UA's own, `http://opcfoundation.org/UA/`, is refused |
+| `security`, `username`, `password`, `trust_clients`, `pki_dir` | | See [Server Security](#server-security) |
+
+`<namespace>/_opcua-server/<id>/_status`, where `<id>` is the bridge's id, says whether the server is listening, with `endpoint`, `points` (variables served), `writes`, `refused` and `last_write`. It is kept apart from `<namespace>/_status`, so a server can serve a gateway's namespace without taking the place of the gateway's status. A server that stops by itself ends the bridge, and the relay or the bridge service starts it again.
+
+### When the Server Is Wrong
+
+- **`cannot listen on ...`**: another program has the port. Pick another, or stop that program.
+- **A client finds the server but cannot connect**: the endpoint it was given names a host the client cannot reach. Set `endpoint_host` to the name or address it reaches this machine by.
+- **`BadSecurityChecksFailed` or `BadCertificateUntrusted` in the client**: the server has not trusted the client's certificate yet. Move it from `pki_dir/rejected/certs/` to `pki_dir/trusted/certs/`.
+- **A client cannot sign in anonymously**: with a `username`, only that user may sign in.
+- **A variable is `UncertainLastUsableValue`**: the gateway beside it is down. Its own `_status` says why.
