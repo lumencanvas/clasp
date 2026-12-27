@@ -105,7 +105,7 @@ pub struct Host {
 const STOP_WAIT: Duration = Duration::from_secs(5);
 
 fn create(bridge: &HostedBridge) -> Result<Box<dyn Bridge>, HostError> {
-    clasp_bridge::create_bridge(bridge.spec()?).map_err(|e| HostError::Config(e.to_string()))
+    crate::create_bridge(bridge.spec()?).map_err(|e| HostError::Config(e.to_string()))
 }
 
 impl Host {
@@ -123,7 +123,7 @@ impl Host {
         }
     }
 
-    /// Build bridges with `make` rather than `clasp_bridge::create_bridge`.
+    /// Build bridges with `make` rather than [`create_bridge`](crate::create_bridge).
     pub fn with_make(mut self, make: Make) -> Self {
         self.runner.make = make;
         self

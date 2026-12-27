@@ -22,10 +22,15 @@ mqtt = ["clasp-bridge/mqtt"]
 websocket = ["clasp-bridge/websocket"]
 socketio = ["clasp-bridge/socketio"]
 http = ["clasp-bridge/http"]
+# Industrial protocols, from clasp-industrial.
+industrial = ["dep:clasp-industrial"]
+modbus = ["industrial", "clasp-industrial/modbus"]
+modbus-rtu = ["modbus", "clasp-industrial/modbus-rtu"]
 
 [dependencies]
 clasp-core = { workspace = true }
 clasp-bridge = { workspace = true }
+clasp-industrial = { workspace = true, optional = true }
 clasp-client = { workspace = true }
 tokio = { workspace = true }
 futures = { workspace = true }

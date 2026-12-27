@@ -14,7 +14,8 @@ pub struct HostedBridge {
     /// What it is for, such as "Lighting desk".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// osc, midi, artnet, sacn, dmx, mqtt, websocket, http or socketio.
+    /// osc, midi, artnet, sacn, dmx, mqtt, websocket, http, socketio,
+    /// modbus or modbus-rtu.
     pub protocol: String,
     /// The protocol side: a bind address, a broker, a URL, a MIDI port or a
     /// serial port. Left out, the protocol's [`default_addr`].
@@ -104,7 +105,7 @@ impl HostedBridge {
         }
     }
 
-    /// The spec `clasp_bridge::create_bridge` builds the bridge from.
+    /// The spec [`create_bridge`](crate::create_bridge) builds the bridge from.
     pub fn spec(&self) -> Result<BridgeSpec, HostError> {
         let output = self
             .output
@@ -145,12 +146,12 @@ impl HostedBridge {
                 self.id
             )));
         }
-        if !clasp_bridge::factory::protocols().contains(&self.protocol.as_str()) {
+        if !crate::protocol_names().contains(&self.protocol.as_str()) {
             return Err(HostError::Config(format!(
                 "{}: this build has no {} bridge (it has {})",
                 self.id,
                 self.protocol,
-                clasp_bridge::factory::protocols().join(", ")
+                crate::protocol_names().join(", ")
             )));
         }
         if self.output.is_some() && !WITH_OUTPUT.contains(&self.protocol.as_str()) {
@@ -160,7 +161,7 @@ impl HostedBridge {
                 WITH_OUTPUT.join(", ")
             )));
         }
-        clasp_bridge::create_bridge(self.spec()?)
+        crate::create_bridge(self.spec()?)
             .map(drop)
             .map_err(|e| HostError::Config(format!("{}: {e}", self.id)))
     }
@@ -195,7 +196,7 @@ impl HostedBridge {
                 sends: output,
                 ..Reach::default()
             },
-            "dmx" => Reach {
+            "dmx" | "modbus-rtu" => Reach {
                 device: Some(addr),
                 ..Reach::default()
             },

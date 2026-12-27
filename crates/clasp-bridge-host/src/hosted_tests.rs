@@ -111,3 +111,35 @@ fn the_file_round_trips_and_is_private() {
     assert!(BridgesFile::read(&path).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A Modbus bridge is checked down to its points before anything opens.
+#[cfg(feature = "modbus")]
+#[test]
+fn a_modbus_bridge_is_checked_point_by_point() {
+    let bridge = |points: serde_json::Value| HostedBridge {
+        id: "press".into(),
+        label: None,
+        protocol: "modbus".into(),
+        addr: Some("10.0.0.5".into()),
+        output: None,
+        options: serde_json::json!({"namespace": "/press", "points": points})
+            .as_object()
+            .unwrap()
+            .clone(),
+        enabled: true,
+    };
+    bridge(serde_json::json!([{"name": "count", "source": "40001"}]))
+        .check()
+        .unwrap();
+    let wrong = bridge(serde_json::json!([{"name": "count", "source": "50001"}]))
+        .check()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        wrong.contains("count") && wrong.contains("50001"),
+        "{wrong}"
+    );
+    let reach = bridge(serde_json::json!([])).reach();
+    assert_eq!(reach.connects.as_deref(), Some("10.0.0.5"));
+    assert!(crate::protocols().iter().any(|p| p.name == "modbus"));
+}

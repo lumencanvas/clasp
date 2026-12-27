@@ -13,6 +13,7 @@ pub struct ProtocolInfo {
     pub name: &'static str,
     pub title: &'static str,
     /// What `addr` is: `bind` (a local address and port), `broker`, `url`,
+    /// `device` (a device's host, with its port if not the protocol's),
     /// `serial` (a serial port) or `midi` (a MIDI port name).
     pub addr_kind: &'static str,
     pub default_addr: Option<&'static str>,
@@ -28,7 +29,9 @@ pub struct ProtocolInfo {
 #[derive(Clone, Debug, Serialize)]
 pub struct OptionInfo {
     pub key: &'static str,
-    /// `text`, `number`, `flag`, `list` (of texts or numbers) or `choice`.
+    /// `text`, `number`, `flag`, `list` (of texts or numbers), `choice`,
+    /// `json` (an object, such as named poll intervals) or `points` (a
+    /// table of device points, see `clasp_industrial::PointConfig`).
     pub kind: &'static str,
     /// For a choice, the values it takes.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
@@ -214,6 +217,31 @@ fn all() -> Vec<ProtocolInfo> {
             ],
         ),
         info(
+            "modbus",
+            "Modbus TCP",
+            "device",
+            false,
+            "/modbus",
+            modbus_options(vec![choice(
+                "framing",
+                &["tcp", "rtu"],
+                "Modbus TCP frames, or RTU frames for a serial gateway",
+            )]),
+        ),
+        info(
+            "modbus-rtu",
+            "Modbus RTU (serial)",
+            "serial",
+            false,
+            "/modbus",
+            modbus_options(vec![
+                opt("baud", "number", "Bits a second (19200)"),
+                choice("parity", &["even", "odd", "none"], "Parity (even)"),
+                opt("data_bits", "number", "7 or 8 (8)"),
+                opt("stop_bits", "number", "1 or 2 (1)"),
+            ]),
+        ),
+        info(
             "socketio",
             "Socket.IO",
             "url",
@@ -228,9 +256,54 @@ fn all() -> Vec<ProtocolInfo> {
     ]
 }
 
+/// What every Modbus bridge takes, then `more`.
+fn modbus_options(more: Vec<OptionInfo>) -> Vec<OptionInfo> {
+    let mut options = vec![
+        opt(
+            "points",
+            "points",
+            "The device's points: name, source, type and more",
+        ),
+        opt("unit", "number", "The device's unit id (1)"),
+        opt(
+            "interval_ms",
+            "number",
+            "How often points are read, in ms (1000)",
+        ),
+        opt(
+            "groups",
+            "json",
+            "More poll groups, such as {\"fast\": 100}",
+        ),
+        opt(
+            "writes",
+            "flag",
+            "Let writes reach the device (off until turned on)",
+        ),
+        opt(
+            "timeout_ms",
+            "number",
+            "How long to wait for an answer (1000)",
+        ),
+        opt(
+            "write_multiple",
+            "flag",
+            "Write one register with function 16 instead of 6",
+        ),
+        opt(
+            "max_gap",
+            "number",
+            "Unread registers allowed inside one read (0)",
+        ),
+        opt("max_block", "number", "The most registers one read takes"),
+    ];
+    options.extend(more);
+    options
+}
+
 /// The protocols this build can bridge.
 pub fn protocols() -> Vec<ProtocolInfo> {
-    let built = clasp_bridge::factory::protocols();
+    let built = crate::protocol_names();
     all()
         .into_iter()
         .filter(|p| built.contains(&p.name))
@@ -254,6 +327,8 @@ mod tests {
             "websocket",
             "socketio",
             "http",
+            "modbus",
+            "modbus-rtu",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }
@@ -269,7 +344,7 @@ mod tests {
             }
         }
         let mut built: Vec<_> = protocols().iter().map(|p| p.name).collect();
-        let mut factory = clasp_bridge::factory::protocols();
+        let mut factory = crate::protocol_names();
         built.sort_unstable();
         factory.sort_unstable();
         assert_eq!(built, factory);
