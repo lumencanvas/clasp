@@ -26,6 +26,9 @@ mod value;
 
 pub use host::SparkplugHost;
 
+/// The largest MQTT packet sent or taken, births included.
+const MOST_PACKET: usize = 16 << 20;
+
 use clasp_bridge::factory::{mqtt_broker, MqttBroker};
 use serde_json::Value as Json;
 use std::time::Duration;

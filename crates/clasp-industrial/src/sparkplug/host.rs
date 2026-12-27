@@ -59,6 +59,9 @@ impl SparkplugHost {
         let s = &self.settings;
         let mut options = MqttOptions::new(&s.client_id, &s.broker.host, s.broker.port);
         options.set_keep_alive(s.keep_alive);
+        // rumqttc's default of 10 KiB is less than a birth from an edge
+        // node with a few hundred metrics.
+        options.set_max_packet_size(super::MOST_PACKET, super::MOST_PACKET);
         if let Some(user) = &s.username {
             options.set_credentials(user, s.password.as_deref().unwrap_or(""));
         }
