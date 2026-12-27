@@ -97,6 +97,14 @@ pub trait TransportReceiver: Send {
     async fn recv(&mut self) -> Option<TransportEvent>;
 }
 
+/// A boxed receiver, for code that picks its transport at run time.
+#[async_trait]
+impl<R: TransportReceiver + ?Sized> TransportReceiver for Box<R> {
+    async fn recv(&mut self) -> Option<TransportEvent> {
+        (**self).recv().await
+    }
+}
+
 /// Main transport trait
 #[async_trait]
 pub trait Transport: Send + Sync {
