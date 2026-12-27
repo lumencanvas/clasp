@@ -7,7 +7,7 @@ use crate::echoes::Echoes;
 use crate::error::HostError;
 use clasp_bridge::{Bridge, BridgeEvent};
 use clasp_client::Clasp;
-use clasp_core::{Message, SetMessage, SignalType, Value};
+use clasp_core::{Message, ParamValue, SetMessage, SignalType, SnapshotMessage, Value};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -83,21 +83,17 @@ async fn run(
     let pattern = format!("{}/**", namespace);
 
     let echoes = Arc::new(Echoes::default());
-    let (to_bridge, mut from_router) = mpsc::channel::<(String, Value)>(1024);
-    let seen = Arc::clone(&echoes);
-    let counted = Arc::clone(activity);
-    client
-        .subscribe(&pattern, move |value, address| {
-            if seen.is_echo(address, &value) {
-                return;
-            }
-            if to_bridge.try_send((address.to_string(), value)).is_err() {
-                counted.dropped();
-                debug!("bridge output queue full; dropped {}", address);
-            }
-        })
-        .await
-        .map_err(|e| HostError::Router(format!("subscribing to {pattern}: {e}")))?;
+    let (to_bridge, mut from_router) = mpsc::channel::<Outgoing>(1024);
+    let callback = |held: bool| queue(&echoes, &to_bridge, activity, held);
+    let subscribed = if bridge.sends_held_values() {
+        client.subscribe(&pattern, callback(false)).await
+    } else {
+        client
+            .subscribe_changes(&pattern, callback(false), callback(true))
+            .await
+    };
+    subscribed.map_err(|e| HostError::Router(format!("subscribing to {pattern}: {e}")))?;
+    drop(to_bridge);
     info!("Forwarding {} between the bridge and the router", pattern);
     activity.forwarding(true);
 
@@ -144,16 +140,8 @@ async fn run(
                     return Err(HostError::Ended);
                 }
             },
-            Some((address, value)) = from_router.recv() => {
-                let set = Message::Set(SetMessage {
-                    address,
-                    value,
-                    revision: None,
-                    lock: false,
-                    unlock: false,
-                    ttl: None,
-                });
-                match bridge.send(set).await {
+            Some(out) = from_router.recv() => {
+                match bridge.send(out.into_message()).await {
                     Ok(()) => activity.delivered(),
                     Err(e) => {
                         if output_warned {
@@ -177,6 +165,68 @@ async fn run(
                 }
             }
             _ = &mut shutdown => return Ok(()),
+        }
+    }
+}
+
+/// A value the router delivered, on its way out through the bridge.
+struct Outgoing {
+    address: String,
+    value: Value,
+    /// The router already held it (a snapshot), for a bridge that keeps
+    /// those apart.
+    held: bool,
+}
+
+impl Outgoing {
+    fn into_message(self) -> Message {
+        if self.held {
+            // The subscription callback does not carry the revision.
+            return Message::Snapshot(SnapshotMessage {
+                params: vec![ParamValue {
+                    address: self.address,
+                    value: self.value,
+                    revision: 0,
+                    writer: None,
+                    timestamp: None,
+                }],
+                correlation_id: None,
+            });
+        }
+        Message::Set(SetMessage {
+            address: self.address,
+            value: self.value,
+            revision: None,
+            lock: false,
+            unlock: false,
+            ttl: None,
+        })
+    }
+}
+
+/// A subscription callback that queues what the router delivers for the
+/// bridge, leaving out the bridge's own values coming back.
+fn queue(
+    echoes: &Arc<Echoes>,
+    to_bridge: &mpsc::Sender<Outgoing>,
+    activity: &Arc<Activity>,
+    held: bool,
+) -> impl Fn(Value, &str) + Send + Sync + 'static {
+    let echoes = Arc::clone(echoes);
+    let to_bridge = to_bridge.clone();
+    let activity = Arc::clone(activity);
+    move |value, address| {
+        if echoes.is_echo(address, &value) {
+            return;
+        }
+        let out = Outgoing {
+            address: address.to_string(),
+            value,
+            held,
+        };
+        if to_bridge.try_send(out).is_err() {
+            activity.dropped();
+            debug!("bridge output queue full; dropped {}", address);
         }
     }
 }
@@ -216,6 +266,12 @@ async fn to_router(client: &Clasp, message: Message, echoes: &Echoes) -> clasp_c
                 Some(time) => client.bundle_at(bundle.messages, time).await?,
                 None => client.bundle(bundle.messages).await?,
             }
+        }
+        // What the bridge offers, so the router can answer QUERY with it.
+        Message::Announce(announce) => {
+            client
+                .announce(&announce.namespace, announce.signals, announce.meta)
+                .await?
         }
         other => debug!("not forwarded: {:?}", other),
     }

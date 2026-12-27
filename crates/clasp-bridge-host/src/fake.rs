@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use clasp_bridge::{Bridge, BridgeConfig, BridgeEvent};
 use clasp_core::{Message, SetMessage, Value};
 use parking_lot::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
@@ -17,6 +17,10 @@ pub(crate) struct Fake {
     /// bridge, as a protocol that stopped.
     pub input: Arc<Mutex<Option<mpsc::Sender<BridgeEvent>>>>,
     pub output: Arc<Mutex<Vec<(String, Value)>>>,
+    /// It keeps its own state, as a PLC: held values come apart, into
+    /// `held`.
+    pub keeps_state: Arc<AtomicBool>,
+    pub held: Arc<Mutex<Vec<(String, Value)>>>,
     /// Starts that fail before one works.
     pub fail_starts: Arc<AtomicU32>,
     pub starts: Arc<AtomicU32>,
@@ -71,8 +75,13 @@ impl Bridge for FakeBridge {
         Ok(())
     }
     async fn send(&self, message: Message) -> clasp_bridge::Result<()> {
-        if let Message::Set(set) = message {
-            self.fake.output.lock().push((set.address, set.value));
+        match message {
+            Message::Set(set) => self.fake.output.lock().push((set.address, set.value)),
+            Message::Snapshot(snapshot) => {
+                let mut held = self.fake.held.lock();
+                held.extend(snapshot.params.into_iter().map(|p| (p.address, p.value)));
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -81,6 +90,9 @@ impl Bridge for FakeBridge {
     }
     fn namespace(&self) -> &str {
         "/fake"
+    }
+    fn sends_held_values(&self) -> bool {
+        !self.fake.keeps_state.load(Ordering::SeqCst)
     }
 }
 

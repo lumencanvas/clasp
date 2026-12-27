@@ -164,3 +164,74 @@ async fn a_bridge_that_does_not_start_says_why() {
         other => panic!("expected a start error, got {other:?}"),
     }
 }
+
+/// A bridge to equipment that keeps its own state is not handed what the
+/// router held from before as if someone had just written it; it gets
+/// those apart. What it announces reaches the router.
+#[tokio::test]
+async fn held_values_reach_a_stateful_bridge_apart_and_announcements_pass() {
+    let router = Arc::new(clasp_router::Router::default());
+    let test_router = TestRouter::start_with_shared_router(Arc::clone(&router)).await;
+    let other = test_router.connect_client().await.unwrap();
+    other.set("/fake/setpoint", Value::Int(40)).await.unwrap();
+    let bridge_client = test_router.connect_client().await.unwrap();
+
+    let fake = Fake::default();
+    fake.keeps_state
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let how = Forwarding::default();
+    let activity = Arc::clone(&how.activity);
+    let bridge = fake.bridge();
+    let run = tokio::spawn(async move {
+        forward_with(bridge, &bridge_client, std::future::pending(), how).await
+    });
+    assert!(until(|| activity.forwarding_since().is_some()).await);
+    let held = Arc::clone(&fake.held);
+    assert!(
+        until(|| held
+            .lock()
+            .contains(&("/fake/setpoint".to_string(), Value::Int(40))))
+        .await
+    );
+    assert!(fake.output.lock().is_empty(), "{:?}", fake.output.lock());
+
+    // A write made now goes out as one.
+    other.set("/fake/setpoint", Value::Int(50)).await.unwrap();
+    let output = Arc::clone(&fake.output);
+    assert!(
+        until(|| output
+            .lock()
+            .contains(&("/fake/setpoint".to_string(), Value::Int(50))))
+        .await
+    );
+
+    fake.send(BridgeEvent::ToClasp(Box::new(Message::Announce(
+        clasp_core::AnnounceMessage {
+            namespace: "/fake".into(),
+            signals: vec![clasp_core::SignalDefinition {
+                address: "/fake/setpoint".into(),
+                signal_type: SignalType::Param,
+                datatype: Some("f64".into()),
+                access: Some("rw".into()),
+                meta: Some(clasp_core::SignalMeta {
+                    unit: Some("bar".into()),
+                    range: Some((0.0, 100.0)),
+                    default: None,
+                    description: None,
+                }),
+            }],
+            meta: None,
+        },
+    ))))
+    .await;
+    assert!(
+        until(|| router.state().query_signals("/fake/**").iter().any(|s| s
+            .meta
+            .as_ref()
+            .and_then(|m| m.unit.as_deref())
+            == Some("bar")))
+        .await
+    );
+    assert_eq!(output.lock().len(), 1, "{:?}", output.lock());
+    run.abort();
+}
