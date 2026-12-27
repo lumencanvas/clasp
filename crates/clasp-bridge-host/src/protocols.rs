@@ -256,6 +256,14 @@ fn all() -> Vec<ProtocolInfo> {
             logix_options(),
         ),
         info(
+            "bacnet",
+            "BACnet/IP",
+            "device",
+            false,
+            "/bacnet",
+            bacnet_options(),
+        ),
+        info(
             "sparkplug",
             "Sparkplug B",
             "broker",
@@ -435,6 +443,57 @@ fn s7_options() -> Vec<OptionInfo> {
     ]
 }
 
+/// What a BACnet bridge takes.
+fn bacnet_options() -> Vec<OptionInfo> {
+    vec![
+        opt(
+            "points",
+            "points",
+            "The device's points: name and object (AV3, analog-value:3, AI1.units)",
+        ),
+        opt(
+            "device_id",
+            "number",
+            "The device's instance, checked when it connects (optional)",
+        ),
+        opt(
+            "priority",
+            "number",
+            "The priority writes go at, 1 to 16 but not 6 (16)",
+        ),
+        opt(
+            "interval_ms",
+            "number",
+            "How often points are read, in ms (1000)",
+        ),
+        opt(
+            "groups",
+            "json",
+            "More poll groups, such as {\"fast\": 100}",
+        ),
+        opt(
+            "cov",
+            "flag",
+            "Have the device send changes of value instead of polling it",
+        ),
+        opt(
+            "writes",
+            "flag",
+            "Let writes reach the device (off until turned on)",
+        ),
+        opt(
+            "local_port",
+            "number",
+            "The UDP port to send from: 0 for any, 47808 for a device that answers only there",
+        ),
+        opt(
+            "timeout_ms",
+            "number",
+            "How long to wait for an answer (3000)",
+        ),
+    ]
+}
+
 /// What a Logix bridge takes.
 fn logix_options() -> Vec<OptionInfo> {
     vec![
@@ -562,6 +621,7 @@ mod tests {
             "opcua",
             "s7",
             "logix",
+            "bacnet",
             "sparkplug",
             "sparkplug-edge",
         ] {

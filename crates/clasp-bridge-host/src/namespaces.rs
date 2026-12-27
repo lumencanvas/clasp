@@ -12,7 +12,15 @@
 use crate::HostedBridge;
 
 /// The bridges that publish a device under their namespace.
-const GATEWAYS: &[&str] = &["modbus", "modbus-rtu", "opcua", "s7", "logix", "sparkplug"];
+const GATEWAYS: &[&str] = &[
+    "modbus",
+    "modbus-rtu",
+    "opcua",
+    "s7",
+    "logix",
+    "bacnet",
+    "sparkplug",
+];
 
 /// The namespace `bridge` publishes in, if it is a gateway.
 fn gateway_namespace(bridge: &HostedBridge) -> Option<String> {

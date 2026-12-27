@@ -29,6 +29,7 @@ modbus-rtu = ["modbus", "clasp-industrial/modbus-rtu"]
 opcua = ["industrial", "clasp-industrial/opcua"]
 s7 = ["industrial", "clasp-industrial/s7"]
 logix = ["industrial", "clasp-industrial/logix"]
+bacnet = ["industrial", "clasp-industrial/bacnet"]
 sparkplug = ["industrial", "clasp-industrial/sparkplug"]
 
 [dependencies]

@@ -226,6 +226,7 @@ async fn ready_lists_the_protocols_built_in() {
         ("opcua", cfg!(feature = "opcua")),
         ("s7", cfg!(feature = "s7")),
         ("logix", cfg!(feature = "logix")),
+        ("bacnet", cfg!(feature = "bacnet")),
         ("sparkplug", cfg!(feature = "sparkplug")),
         ("sparkplug-edge", cfg!(feature = "sparkplug")),
     ]

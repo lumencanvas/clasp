@@ -96,6 +96,7 @@ bridges = [
     "clasp-bridge-host/opcua",
     "clasp-bridge-host/s7",
     "clasp-bridge-host/logix",
+    "clasp-bridge-host/bacnet",
     "clasp-bridge-host/sparkplug",
 ]
 # MIDI bridges too. On Linux this needs ALSA (libasound2-dev to build).
