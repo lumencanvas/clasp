@@ -258,6 +258,8 @@ mod tests {
         assert_eq!(s.index, Some(1));
         assert_eq!(s.to_string(), "MV2.state-text[1]");
         assert_eq!(parsed("AO4.priority-array[8]"), "AO4.priority-array[8]");
+        assert_eq!(parsed("AI1.high-limit"), "AI1.high-limit");
+        assert_eq!(parsed("device:1001.object-name"), "device:1001.object-name");
     }
 
     #[test]

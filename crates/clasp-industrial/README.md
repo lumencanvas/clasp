@@ -14,13 +14,15 @@ Protocols in this release:
 | `opcua` | `opcua` | An OPC UA server's nodes, through subscriptions |
 | `s7` | `s7` | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs over S7comm (PUT/GET) |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
+| `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
 | `sparkplug` | `sparkplug` | The edge nodes on a Sparkplug B MQTT broker, as a host application |
 | `sparkplug-edge` | `sparkplug` | The params under a namespace, as a Sparkplug B edge node |
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
 OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm) and Logix on
-[enip](https://crates.io/crates/enip) (both from this repository), Sparkplug on [srad](https://crates.io/crates/srad) over
+[enip](https://crates.io/crates/enip) (both from this repository), BACnet on
+[bacnet-client](https://crates.io/crates/bacnet-client), Sparkplug on [srad](https://crates.io/crates/srad) over
 [rumqttc](https://crates.io/crates/rumqttc).
 
 ## Quick start
@@ -62,7 +64,7 @@ then params on the router.
 | `name` | Unique on the device: letters, digits, `_`, `-`, `.` |
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace (default: the name), such as `tank/level` |
-| `type` | Optional for OPC UA and Logix, which type their own values. `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes; for S7 the STRING's declared length). IEC names (`sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint`, `lword`) work too |
+| `type` | Optional for OPC UA, Logix and BACnet, which type their own values. `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes; for S7 the STRING's declared length). IEC names (`sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint`, `lword`) work too |
 | `order` | `ABCD` (default, big endian), `CDAB` (words swapped), `BADC` (bytes swapped), `DCBA` (little endian) |
 | `scale` | `{"gain": 0.1, "offset": 0}` or `{"raw": [0, 27648], "eng": [0, 100]}` |
 | `deadband` | Publish only changes this big: a number, or a percent of `range` like `"2%"` |
@@ -84,7 +86,7 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/logix`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/logix`, `/bacnet`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -266,6 +268,25 @@ group is read in as few Multiple Service Packets as fit, and a write goes
 in the tag's own type. `logix::browse` lists tags, programs, members and
 elements. Tested so far against `enip`'s controller in memory only.
 `examples/logix_sim.rs` is a CompactLogix to try it on.
+
+## BACnet/IP
+
+Sources are objects as building tools write them: `AV3`, `av:3`,
+`analog-value:3`, `BO1`, with a property after a dot (`AI1.units`,
+`AV1.priority-array[8]`), else the present value. An analog present value
+is a float, a binary one a bool, a multistate one an integer from 1.
+
+Options: `device_id` (checked when it connects), `priority` (16; writes
+command a present value at it, and null relinquishes it), `cov` (subscribe
+to changes of value instead of polling), `cov_lifetime_s` (300),
+`status_flags` (true: a fault makes a point bad, out of service or
+overridden makes it uncertain), `batch` (20 objects to a
+ReadPropertyMultiple), `local_port`, `interface`, `timeout_ms` (3000) and
+`retries` (1). A device without ReadPropertyMultiple is read one property
+at a time. `bacnet::browse` lists objects with names, values and units.
+MS/TP behind a router is not reached yet. Tested so far against a
+simulated device only. `examples/bacnet_sim.rs` is an air handler to try
+it on.
 
 ## Adding a protocol
 

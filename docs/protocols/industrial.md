@@ -15,12 +15,13 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | OPC UA, from an OPC UA server in a PLC, a SCADA system or a gateway product | `opcua` | [OPC UA](opcua.md) |
 | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs, over S7comm | `s7` | [Siemens S7](s7.md) |
 | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers, over EtherNet/IP | `logix` | [Allen-Bradley Logix](logix.md) |
+| Building controllers, air handlers, VAV boxes and meters, over BACnet/IP | `bacnet` | [BACnet/IP](bacnet.md) |
 | Sparkplug B, from the edge nodes on an MQTT broker (Ignition, Opto 22, PLC gateways) | `sparkplug` | [Sparkplug B](sparkplug.md) |
 | Sparkplug B out: the router's params as an edge node, for Ignition or another SCADA host | `sparkplug-edge` | [Sparkplug B](sparkplug.md#edge-node) |
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 
-- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b logix` or `-b sparkplug` on any machine that reaches the device and the router.
+- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b logix`, `-b bacnet` or `-b sparkplug` on any machine that reaches the device and the router.
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 
@@ -53,7 +54,7 @@ A gateway reads only the points it is given. Each point has a name, which is its
 | `name` | Unique on the device: letters, digits, `_`, `-` and `.` |
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace, if not the name, such as `tank/level` |
-| `type` | `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, or `string` with `length` in bytes (for S7, the STRING's declared length). The IEC names `sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint` and `lword` work too. Left out, a register is `uint16` and a coil or bit is `bool`; OPC UA and Logix values come typed from the device. |
+| `type` | `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, or `string` with `length` in bytes (for S7, the STRING's declared length). The IEC names `sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint` and `lword` work too. Left out, a register is `uint16` and a coil or bit is `bool`; OPC UA, Logix and BACnet values come typed from the device. |
 | `order` | How a value wider than one register is laid out: `ABCD` (big endian, the default), `CDAB` (words swapped, common on PLCs), `BADC` (bytes swapped) or `DCBA` (little endian) |
 | `scale` | `{"gain": 0.1, "offset": 0}`, or two points of a line: `{"raw": [0, 27648], "eng": [0, 100]}`. A scaled point is a float on the router. |
 | `deadband` | Send a change only this big or bigger: a number, or a percent of `range` such as `"2%"` |
@@ -107,6 +108,6 @@ Add a gateway on the console's **Bridges** page. Its points are a table: one row
 
 ## In the Bridge App
 
-In the Bridge app, **Add input** or **Add output**, then **PLC or industrial gear**, asks what the device is and runs it as one of these gateways in the app's bridge service. Its points are a table of name, source, type, access, range and unit, with **More** for the address, byte order, string length, scale, deadband and description. **Paste CSV** reads the same tag lists as the console, **Browse** looks through an OPC UA server or a Logix controller with the form's settings before anything is saved, and **Save as CSV** writes the table out.
+In the Bridge app, **Add input** or **Add output**, then **PLC or industrial gear**, asks what the device is and runs it as one of these gateways in the app's bridge service. Its points are a table of name, source, type, access, range and unit, with **More** for the address, byte order, string length, scale, deadband and description. **Paste CSV** reads the same tag lists as the console, **Browse** looks through an OPC UA server, a Logix controller or a BACnet device with the form's settings before anything is saved, and **Save as CSV** writes the table out.
 
 Each readable point becomes an input jack and each writable one an output jack, with the point's range, so a cable scales to it. Writes are off until **Let cables write to it** is turned on, and a device opened from a patch file always has them off. The card shows the gateway's `_status`: connecting, how many points it reads, points the device refused with the reason on hover, a refused write, or that the device does not answer. See [The Bridge App](../getting-started/bridge-app.md#plcs-and-industrial-gear).
