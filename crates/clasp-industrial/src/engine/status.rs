@@ -16,6 +16,7 @@ pub(super) const STATS_EVERY: Duration = Duration::from_secs(10);
 /// often a gateway's, whose `_status` it must not take the place of, and
 /// two servers of one namespace (an open one and an encrypted one) must not
 /// take each other's.
+#[cfg(any(feature = "sparkplug", feature = "opcua-server"))]
 pub(crate) fn served_status(namespace: &str, protocol: &str, name: &str) -> String {
     let mut own = String::new();
     for c in name.trim().chars() {
