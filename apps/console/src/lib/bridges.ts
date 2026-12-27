@@ -5,7 +5,7 @@ import { ago } from './format'
 
 export interface OptionInfo {
   key: string
-  kind: 'text' | 'number' | 'flag' | 'list' | 'choice'
+  kind: 'text' | 'number' | 'flag' | 'list' | 'choice' | 'json' | 'points'
   choices?: string[]
   help: string
   secret?: boolean
@@ -14,7 +14,7 @@ export interface OptionInfo {
 export interface ProtocolInfo {
   name: string
   title: string
-  addr_kind: 'bind' | 'broker' | 'url' | 'serial' | 'midi'
+  addr_kind: 'bind' | 'broker' | 'url' | 'device' | 'serial' | 'midi'
   default_addr: string | null
   takes_output: boolean
   namespace: string

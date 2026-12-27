@@ -5,6 +5,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../lib/api'
 import { KEPT, freshId, isKept, reachLines, type Checked, type Devices, type HostedBridge, type OptionInfo, type ProtocolInfo } from '../lib/bridges'
+import type { PointConfig } from '../lib/points'
+import PointsEditor from './PointsEditor.vue'
 
 const props = defineProps<{ bridge: HostedBridge; isNew: boolean; protocols: ProtocolInfo[]; taken: string[]; addresses: string[] }>()
 const emit = defineEmits<{ save: [bridge: HostedBridge]; cancel: [] }>()
@@ -113,7 +115,7 @@ function setOption(o: OptionInfo, raw: string) {
   else if (o.kind === 'list') {
     const parts = raw.split(',').map((s) => s.trim()).filter(Boolean)
     opts[o.key] = parts.every((p) => /^-?\d+$/.test(p)) ? parts.map(Number) : parts
-  } else if (o.key === 'auth') {
+  } else if (o.key === 'auth' || o.kind === 'json') {
     try {
       opts[o.key] = JSON.parse(raw)
     } catch {
@@ -129,6 +131,19 @@ function shown(o: OptionInfo): string {
   if (Array.isArray(v)) return v.join(', ')
   return typeof v === 'object' ? JSON.stringify(v) : String(v)
 }
+
+/** Options in the grid; a table of points gets its own editor below. */
+const gridOptions = computed(() => (protocol.value?.options ?? []).filter((o) => o.kind !== 'points'))
+const pointOptions = computed(() => (protocol.value?.options ?? []).filter((o) => o.kind === 'points'))
+/** Poll groups named in the options, for the points table. */
+const groupNames = computed(() => {
+  const g = options.value.groups
+  return g && typeof g === 'object' && !Array.isArray(g) ? Object.keys(g as object).filter((k) => k !== 'default') : []
+})
+const addrLabel = computed(() => {
+  const kind = protocol.value?.addr_kind
+  return kind === 'bind' ? 'Listen on' : kind === 'broker' ? 'Broker' : kind === 'url' ? 'Server URL' : kind === 'device' ? 'Device' : kind === 'serial' ? 'Serial port' : 'MIDI input'
+})
 
 const idTaken = computed(() => props.isNew && props.taken.includes(draft.value.id.trim()))
 const lines = computed(() => (reach.value ? reachLines(reach.value) : []))
@@ -166,7 +181,7 @@ function submit() {
 
       <label class="stack" style="gap: 4px">
         <span class="dim" style="font-size: 12px">
-          {{ protocol.addr_kind === 'bind' ? 'Listen on' : protocol.addr_kind === 'broker' ? 'Broker' : protocol.addr_kind === 'url' ? 'Server URL' : protocol.addr_kind === 'serial' ? 'Serial port' : 'MIDI input' }}
+          {{ addrLabel }}
         </span>
         <template v-if="protocol.addr_kind === 'serial'">
           <div class="row" style="gap: 6px">
@@ -197,9 +212,10 @@ function submit() {
           <span v-if="devices && !devices.midi_inputs.length" class="dim" style="font-size: 12px">No MIDI input found on this machine. Plug it in and look again.</span>
         </template>
         <template v-else>
-          <input v-model="draft.addr" class="in m" :placeholder="protocol.default_addr ?? ''" spellcheck="false" :list="bindChoices.length ? `binds-${protocol.name}` : undefined" />
+          <input v-model="draft.addr" class="in m" :placeholder="protocol.default_addr ?? (protocol.addr_kind === 'device' ? '10.0.0.5' : '')" spellcheck="false" :list="bindChoices.length ? `binds-${protocol.name}` : undefined" />
           <datalist v-if="bindChoices.length" :id="`binds-${protocol.name}`"><option v-for="b in bindChoices" :key="b" :value="b" /></datalist>
           <span v-if="protocol.addr_kind === 'bind'" class="dim" style="font-size: 12px">0.0.0.0 takes packets from the whole network; 127.0.0.1 from this machine only. Left empty: {{ protocol.default_addr }}.</span>
+          <span v-if="protocol.addr_kind === 'device'" class="dim" style="font-size: 12px">The device's host or IP address, with :port if it is not the protocol's own (502 for Modbus).</span>
         </template>
       </label>
 
@@ -214,7 +230,7 @@ function submit() {
       </label>
 
       <div class="grid">
-        <label v-for="o in protocol.options" :key="o.key" class="stack" style="gap: 4px">
+        <label v-for="o in gridOptions" :key="o.key" class="stack" style="gap: 4px">
           <span class="dim" style="font-size: 12px">{{ o.key.replace(/_/g, ' ') }}</span>
           <select v-if="o.kind === 'choice' || o.kind === 'flag'" class="in m" :value="shown(o)" @change="setOption(o, ($event.target as HTMLSelectElement).value)">
             <option value="">default</option>
@@ -224,10 +240,13 @@ function submit() {
             <input class="in m" type="password" autocomplete="new-password" :value="typeof options[o.key] === 'string' ? options[o.key] : ''" :placeholder="isKept(options[o.key]) ? 'kept: type to replace it' : 'not set'" @input="setOption(o, ($event.target as HTMLInputElement).value)" />
             <button v-if="options[o.key] !== undefined" type="button" class="btn sm" style="align-self: flex-start" @click="delete options[o.key]">Remove it</button>
           </template>
-          <input v-else class="in m" :value="shown(o)" :inputmode="o.kind === 'number' ? 'numeric' : undefined" :placeholder="o.key === 'namespace' ? protocol.namespace : o.kind === 'list' ? 'a, b' : ''" spellcheck="false" @change="setOption(o, ($event.target as HTMLInputElement).value)" />
+          <input v-else class="in m" :value="shown(o)" :inputmode="o.kind === 'number' ? 'numeric' : undefined" :placeholder="o.key === 'namespace' ? protocol.namespace : o.kind === 'list' ? 'a, b' : o.kind === 'json' ? '{}' : ''" spellcheck="false" @change="setOption(o, ($event.target as HTMLInputElement).value)" />
           <span class="dim" style="font-size: 11px">{{ o.help }}</span>
         </label>
       </div>
+      <p v-if="pointOptions.length && options.writes === true" class="warnline" style="margin: 0; font-size: 12px">Writes reach the device: a point marked write or readwrite takes what a client sets, within its range. Leave this off to only read.</p>
+
+      <PointsEditor v-for="o in pointOptions" :key="o.key" :model-value="options[o.key] as PointConfig[] | undefined" :problem="problem" :groups="groupNames" @update:model-value="options[o.key] = $event" />
 
       <div class="stack" style="gap: 4px" aria-live="polite">
         <span class="lbl">What it opens</span>

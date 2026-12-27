@@ -1,0 +1,207 @@
+<script setup lang="ts">
+// The points of an industrial bridge as a table: one row a point, with a
+// CSV paste-in for a tag list from PLC software or a spreadsheet, and a
+// CSV download to edit it there. The relay checks the result as you go;
+// a point its check names is marked.
+import { computed, ref } from 'vue'
+import { ACCESS, ORDERS, TYPES, namedPoint, pointsFromCsv, pointsToCsv, type PointConfig } from '../lib/points'
+
+const props = defineProps<{ modelValue: PointConfig[] | undefined; problem: string; groups: string[] }>()
+const emit = defineEmits<{ 'update:modelValue': [points: PointConfig[]] }>()
+
+const points = computed(() => props.modelValue ?? [])
+const flagged = computed(() => namedPoint(props.problem))
+const open = ref<number | null>(null)
+const pasting = ref(false)
+const csv = ref('')
+const csvProblem = ref('')
+const replace = ref(true)
+
+function update(i: number, change: (p: PointConfig) => void) {
+  const next = points.value.map((p) => ({ ...p }))
+  change(next[i])
+  emit('update:modelValue', next)
+}
+
+/** Set field `key` of point `i`, leaving it out when emptied. */
+function field(i: number, key: keyof PointConfig, raw: string, numeric = false) {
+  update(i, (p) => {
+    const rec = p as unknown as Record<string, unknown>
+    if (raw.trim() === '') delete rec[key]
+    else rec[key] = numeric && Number.isFinite(Number(raw)) ? Number(raw) : raw.trim()
+  })
+}
+
+function scaleOf(p: PointConfig): { gain?: number; offset?: number } | null {
+  return p.scale && !('raw' in p.scale) ? p.scale : null
+}
+
+function setScale(i: number, key: 'gain' | 'offset', raw: string) {
+  update(i, (p) => {
+    const s = { ...(scaleOf(p) ?? {}) }
+    if (raw.trim() === '' || !Number.isFinite(Number(raw))) delete s[key]
+    else s[key] = Number(raw)
+    if (s.gain === undefined && s.offset === undefined) delete p.scale
+    else p.scale = s
+  })
+}
+
+function setRange(i: number, end: 0 | 1, raw: string) {
+  update(i, (p) => {
+    const r: [number | undefined, number | undefined] = [p.range?.[0], p.range?.[1]]
+    r[end] = raw.trim() === '' || !Number.isFinite(Number(raw)) ? undefined : Number(raw)
+    if (r[0] === undefined && r[1] === undefined) delete p.range
+    else p.range = [r[0] ?? 0, r[1] ?? 0]
+  })
+}
+
+function deadband(i: number, raw: string) {
+  update(i, (p) => {
+    const v = raw.trim()
+    if (!v) delete p.deadband
+    else p.deadband = Number.isFinite(Number(v)) ? Number(v) : v
+  })
+}
+
+function add() {
+  const taken = new Set(points.value.map((p) => p.name))
+  let n = points.value.length + 1
+  while (taken.has(`point${n}`)) n++
+  emit('update:modelValue', [...points.value, { name: `point${n}`, source: '' }])
+  open.value = null
+}
+
+function remove(i: number) {
+  emit('update:modelValue', points.value.filter((_, j) => j !== i))
+  open.value = null
+}
+
+function readCsv() {
+  try {
+    const read = pointsFromCsv(csv.value)
+    emit('update:modelValue', replace.value ? read : [...points.value, ...read])
+    csvProblem.value = ''
+    csv.value = ''
+    pasting.value = false
+  } catch (e) {
+    csvProblem.value = (e as Error).message
+  }
+}
+
+async function loadFile(e: Event) {
+  const file = (e.target as HTMLInputElement).files?.[0]
+  if (file) csv.value = await file.text()
+}
+
+function download() {
+  const blob = new Blob([pointsToCsv(points.value)], { type: 'text/csv' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = 'points.csv'
+  a.click()
+  URL.revokeObjectURL(a.href)
+}
+
+const num = (v: number | undefined) => (v === undefined ? '' : String(v))
+</script>
+
+<template>
+  <div class="stack" style="gap: 8px">
+    <div class="row" style="justify-content: space-between; flex-wrap: wrap; gap: 8px">
+      <span class="dim" style="font-size: 12px">Points: each a param under the namespace, read from <b>source</b> (40001, hr:0, coil:5, 40001.3 for one bit, 40001@2 for unit 2).</span>
+      <div class="row" style="gap: 6px">
+        <button type="button" class="btn sm" @click="pasting = !pasting">{{ pasting ? 'Close' : 'Paste CSV' }}</button>
+        <button v-if="points.length" type="button" class="btn sm" @click="download">Download CSV</button>
+      </div>
+    </div>
+
+    <div v-if="pasting" class="card stack" style="gap: 8px; padding: 12px">
+      <span class="dim" style="font-size: 12px">First row names the columns: name, source, and any of address, type, length, order, gain, offset, deadband, unit, min, max, access, group, arm, description. Commas or semicolons.</span>
+      <textarea v-model="csv" class="in m" rows="6" spellcheck="false" aria-label="Points as CSV" placeholder="name,source,type,unit&#10;temp,40001,float32,C" />
+      <div class="row" style="gap: 8px; flex-wrap: wrap">
+        <label class="btn sm" style="cursor: pointer">Load a file<input type="file" accept=".csv,text/csv,text/plain" hidden @change="loadFile" /></label>
+        <label class="row" style="gap: 4px; font-size: 12px"><input v-model="replace" type="checkbox" /> Replace the points here</label>
+        <button type="button" class="btn sm p" :disabled="!csv.trim()" @click="readCsv">Read CSV</button>
+      </div>
+      <p v-if="csvProblem" class="error" style="margin: 0">{{ csvProblem }}</p>
+    </div>
+
+    <div style="overflow-x: auto">
+      <table class="t pts" style="min-width: 1080px">
+        <colgroup>
+          <col style="width: 12%" /><col style="width: 9%" /><col style="width: 10%" /><col style="width: 8%" /><col style="width: 10%" />
+          <col style="width: 6%" /><col style="width: 6%" /><col style="width: 6%" /><col style="width: 6%" /><col style="width: 7%" /><col style="width: 9%" /><col />
+        </colgroup>
+        <thead>
+          <tr>
+            <th scope="col">Name</th><th scope="col">Source</th><th scope="col">Type</th><th scope="col">Order</th><th scope="col">Access</th>
+            <th scope="col">Unit</th><th scope="col">Gain</th><th scope="col">Min</th><th scope="col">Max</th><th scope="col">Deadband</th><th scope="col">Group</th><th scope="col" />
+          </tr>
+        </thead>
+        <tbody>
+          <template v-for="(p, i) in points" :key="i">
+            <tr :class="{ flagged: flagged === p.name }">
+              <td><input class="in m" :value="p.name" aria-label="Name" spellcheck="false" @change="field(i, 'name', ($event.target as HTMLInputElement).value)" /></td>
+              <td><input class="in m" :value="p.source" aria-label="Source" placeholder="40001" spellcheck="false" @change="field(i, 'source', ($event.target as HTMLInputElement).value)" /></td>
+              <td>
+                <select class="in m" :value="p.type ?? ''" aria-label="Type" @change="field(i, 'type', ($event.target as HTMLSelectElement).value)">
+                  <option value="">auto</option>
+                  <option v-for="t in TYPES" :key="t" :value="t">{{ t }}</option>
+                </select>
+              </td>
+              <td>
+                <select class="in m" :value="p.order ?? ''" aria-label="Byte order" @change="field(i, 'order', ($event.target as HTMLSelectElement).value)">
+                  <option value="">ABCD</option>
+                  <option v-for="o in ORDERS.slice(1)" :key="o" :value="o">{{ o }}</option>
+                </select>
+              </td>
+              <td>
+                <select class="in m" :value="p.access ?? ''" aria-label="Access" @change="field(i, 'access', ($event.target as HTMLSelectElement).value)">
+                  <option value="">read</option>
+                  <option v-for="a in ACCESS.slice(1)" :key="a" :value="a">{{ a }}</option>
+                </select>
+              </td>
+              <td><input class="in m" :value="p.unit ?? ''" aria-label="Unit" @change="field(i, 'unit', ($event.target as HTMLInputElement).value)" /></td>
+              <td><input class="in m" :value="num(scaleOf(p)?.gain)" :placeholder="p.scale && 'raw' in p.scale ? 'map' : '1'" aria-label="Gain" inputmode="decimal" @change="setScale(i, 'gain', ($event.target as HTMLInputElement).value)" /></td>
+              <td><input class="in m" :value="num(p.range?.[0])" aria-label="Lowest value" inputmode="decimal" @change="setRange(i, 0, ($event.target as HTMLInputElement).value)" /></td>
+              <td><input class="in m" :value="num(p.range?.[1])" aria-label="Highest value" inputmode="decimal" @change="setRange(i, 1, ($event.target as HTMLInputElement).value)" /></td>
+              <td><input class="in m" :value="p.deadband === undefined ? '' : String(p.deadband)" aria-label="Deadband" placeholder="0" @change="deadband(i, ($event.target as HTMLInputElement).value)" /></td>
+              <td>
+                <select class="in m" :value="p.group ?? ''" aria-label="Poll group" @change="field(i, 'group', ($event.target as HTMLSelectElement).value)">
+                  <option value="">default</option>
+                  <option v-for="g in groups" :key="g" :value="g">{{ g }}</option>
+                  <option v-if="p.group && !groups.includes(p.group)" :value="p.group">{{ p.group }} (no such group)</option>
+                </select>
+              </td>
+              <td style="white-space: nowrap; text-align: right">
+                <button type="button" class="btn sm" :aria-expanded="open === i" @click="open = open === i ? null : i">More</button>
+                <button type="button" class="btn sm" :aria-label="`Remove ${p.name}`" @click="remove(i)">Remove</button>
+              </td>
+            </tr>
+            <tr v-if="open === i" class="more">
+              <td colspan="12">
+                <div class="row" style="gap: 10px; flex-wrap: wrap">
+                  <label class="stack" style="gap: 2px"><span class="dim" style="font-size: 11px">Address under the namespace</span><input class="in m" :value="p.address ?? ''" :placeholder="p.name" spellcheck="false" @change="field(i, 'address', ($event.target as HTMLInputElement).value)" /></label>
+                  <label class="stack" style="gap: 2px"><span class="dim" style="font-size: 11px">Offset</span><input class="in m" style="width: 90px" :value="num(scaleOf(p)?.offset)" inputmode="decimal" placeholder="0" @change="setScale(i, 'offset', ($event.target as HTMLInputElement).value)" /></label>
+                  <label v-if="p.type === 'string'" class="stack" style="gap: 2px"><span class="dim" style="font-size: 11px">Length in bytes</span><input class="in m" style="width: 90px" :value="num(p.length)" inputmode="numeric" @change="field(i, 'length', ($event.target as HTMLInputElement).value, true)" /></label>
+                  <label v-if="p.access === 'write' || p.access === 'readwrite'" class="stack" style="gap: 2px"><span class="dim" style="font-size: 11px">Arm first, seconds</span><input class="in m" style="width: 90px" :value="num(p.arm)" inputmode="decimal" placeholder="no" @change="field(i, 'arm', ($event.target as HTMLInputElement).value, true)" /></label>
+                  <label class="stack" style="gap: 2px; flex: 1; min-width: 220px"><span class="dim" style="font-size: 11px">Description</span><input class="in" :value="p.description ?? ''" @change="field(i, 'description', ($event.target as HTMLInputElement).value)" /></label>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+    <div v-if="!points.length" class="dim" style="font-size: 12px">No points yet. Add one, or paste a CSV.</div>
+    <button type="button" class="btn sm" style="align-self: flex-start" @click="add">Add a point</button>
+  </div>
+</template>
+
+<style scoped>
+.pts td { padding: 4px 6px; }
+.pts .in { width: 100%; min-width: 0; padding: 4px 6px; font-size: 12px; }
+.pts select.in { padding-right: 2px; }
+.pts tr.flagged td { background: var(--badbg); }
+.pts tr.more td { background: var(--warm, transparent); }
+</style>
