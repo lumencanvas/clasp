@@ -68,6 +68,9 @@ fn set(address: &str, value: Value) -> Message {
     })
 }
 
+/// Where the server named `scada` serving `/plant` says its status.
+const SERVED: &str = "/plant/_opcua-server/scada";
+
 fn text(s: &str) -> Value {
     Value::String(s.into())
 }
@@ -112,11 +115,11 @@ async fn params_are_served_with_their_quality_and_take_writes() {
     let mut router = Seen::new(server.start().await.unwrap());
     router
         .until("the server's status", |s| {
-            s.status("/plant", "state") == Some(text("up"))
+            s.status(SERVED, "state") == Some(text("up"))
         })
         .await;
     assert_eq!(
-        router.status("/plant", "endpoint"),
+        router.status(SERVED, "endpoint"),
         Some(text(&format!("opc.tcp://127.0.0.1:{port}/")))
     );
 
@@ -252,10 +255,13 @@ async fn params_are_served_with_their_quality_and_take_writes() {
     .await;
     router
         .until("the writes counted", |s| {
-            s.status("/plant", "writes") == Some(Value::Int(3))
+            s.status(SERVED, "writes") == Some(Value::Int(3))
         })
         .await;
-    assert_eq!(router.status("/plant", "points"), Some(Value::Int(8)));
+    assert_eq!(router.status(SERVED, "points"), Some(Value::Int(8)));
+    // Its status is its own, never in place of a gateway's.
+    assert_eq!(router.get("/plant/_status"), None);
+    assert_eq!(router.get("/plant/press/_status"), None);
 
     client.stop().await.unwrap();
     server.stop().await.unwrap();

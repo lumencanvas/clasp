@@ -123,7 +123,7 @@ clasp bridge -b sparkplug-edge -a 10.0.0.9:1883 -o namespace=/lights -o group=Sh
 - **Writes** are off until `writes` is true, and until then every metric is born with the property `readOnly` true, which hosts such as this gateway take as not writable. With writes on, a host's command to a metric (an NCMD) sets the param, and the new value goes back as DATA. Text written to a metric that holds a map or a list is read as JSON. The node says the new value as soon as it sets it: a write the router then refuses (a lock, a rule) shows until the param next changes.
 - **Primary host**: with `primary_host`, the node is not born until that host application says it is online, as Sparkplug edge nodes do for the host they report to.
 
-`<namespace>/_status` says whether the broker answers, with `node` (group/node), `births`, `points` (metrics), `writes`, `refused` and `last_write`. `_status` and `_quality` under the namespace are not published.
+`<namespace>/_sparkplug-edge/<id>/_status`, where `<id>` is the bridge's id, says whether the broker answers, with `node` (group/node), `births`, `points` (metrics), `writes`, `refused` and `last_write`. It is kept apart from `<namespace>/_status`, so an edge node can publish a gateway's namespace (a PLC's points, for Ignition) without taking the place of the gateway's status. A param with a segment that starts with `_` (a gateway's `_status` and `_quality`, a bridge's own status) is not published as a metric.
 
 | Option | Default | What it does |
 |---|---|---|

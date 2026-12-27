@@ -9,6 +9,10 @@
 //! codes, so a PLC read through CLASP is served as Bad or Uncertain when
 //! it is.
 //!
+//! The server says how it is at `<namespace>/_opcua-server/<name>/_status`:
+//! the namespace it serves is often a gateway's, whose `_status` stays the
+//! gateway's own.
+//!
 //! Security is `none`, one open endpoint for anonymous clients, or
 //! `encrypt`: Basic256Sha256 and Aes256Sha256RsaPss, signed and encrypted,
 //! with a username and password if given. A client's certificate must be
@@ -36,7 +40,7 @@ use ua::server::{
 
 pub use settings::{Security, ServerSettings, OPTIONS, PORT};
 
-use crate::engine::status::Status;
+use crate::engine::status::{served_status, Status};
 use space::Space;
 
 /// The token id of the one user.
@@ -162,7 +166,9 @@ impl Bridge for OpcUaServer {
         let (values, inbox) = mpsc::channel(1024);
         let mut status = Status::new(target(&settings), 0);
         status.set("up", None);
+        let status_at = served_status(&settings.namespace, "opcua-server", &self.config.name);
         let serve = Serve {
+            status_at,
             settings,
             events,
             space,
@@ -239,6 +245,8 @@ fn target(settings: &ServerSettings) -> String {
 
 /// What runs while the server does.
 struct Serve {
+    /// Where the server says its own status.
+    status_at: String,
     settings: Arc<ServerSettings>,
     events: mpsc::Sender<BridgeEvent>,
     space: Space,
@@ -317,8 +325,7 @@ impl Serve {
         self.status.points = self.space.len();
         self.status.extra = vec![("endpoint", Value::String(self.settings.url()))];
         if let Some(status) = self.status.due(Instant::now()) {
-            let at = format!("{}/_status", self.settings.namespace);
-            self.pending.push((at, status));
+            self.pending.push((self.status_at.clone(), status));
         }
         let mut sets: Vec<Message> = std::mem::take(&mut self.pending)
             .into_iter()

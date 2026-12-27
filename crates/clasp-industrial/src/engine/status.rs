@@ -10,6 +10,26 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) const STATS_EVERY: Duration = Duration::from_secs(10);
 
+/// Where a bridge that serves the params under its namespace to others (an
+/// OPC UA server, a Sparkplug edge node) says its own status:
+/// `<namespace>/_<protocol>/<name>/_status`. The namespace it serves is
+/// often a gateway's, whose `_status` it must not take the place of, and
+/// two servers of one namespace (an open one and an encrypted one) must not
+/// take each other's.
+pub(crate) fn served_status(namespace: &str, protocol: &str, name: &str) -> String {
+    let mut own = String::new();
+    for c in name.trim().chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+            own.push(c);
+        } else if !own.ends_with('-') {
+            own.push('-');
+        }
+    }
+    let own: String = own.chars().take(64).collect();
+    let own = if own.is_empty() { protocol } else { &own };
+    format!("{namespace}/_{protocol}/{own}/_status")
+}
+
 /// What the last write was.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LastWrite {

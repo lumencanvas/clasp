@@ -88,10 +88,15 @@ async fn params_go_out_as_an_edge_node_and_take_a_hosts_writes() {
     // One birth for all of them: it waited for them to settle.
     router
         .until("one birth", |s| {
-            s.status_at("/lights", "births") == Some(Value::Int(1))
+            s.status_at("/lights/_sparkplug-edge/out", "births") == Some(Value::Int(1))
         })
         .await;
-    assert_eq!(router.status_at("/lights", "state"), Some(text("up")));
+    assert_eq!(
+        router.status_at("/lights/_sparkplug-edge/out", "state"),
+        Some(text("up"))
+    );
+    // Its status is its own, never in place of a gateway's in the namespace.
+    assert_eq!(router.get("/lights/_status"), None);
 
     // A change goes out as DATA.
     edge.send(set("/lights/fixture/1/dimmer", Value::Int(200)))
@@ -129,7 +134,7 @@ async fn params_go_out_as_an_edge_node_and_take_a_hosts_writes() {
     .await;
     router
         .until("the write counted", |s| {
-            s.status_at("/lights", "writes") == Some(Value::Int(1))
+            s.status_at("/lights/_sparkplug-edge/out", "writes") == Some(Value::Int(1))
         })
         .await;
 

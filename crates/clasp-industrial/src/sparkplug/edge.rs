@@ -22,7 +22,7 @@ use tracing::{debug, info, warn};
 
 use super::mqtt::{self, Link};
 use super::EdgeSettings;
-use crate::engine::status::Status;
+use crate::engine::status::{served_status, Status};
 
 mod book;
 mod kind;
@@ -105,7 +105,8 @@ impl Bridge for SparkplugEdge {
         let (eon, node) = builder.build().map_err(BridgeError::Other)?;
         let (events, receiver) = mpsc::channel(256);
         let (values, inbox) = mpsc::channel(1024);
-        let edge = Edge::new(settings, events, book, node);
+        let status_at = served_status(&settings.namespace, "sparkplug-edge", &self.config.name);
+        let edge = Edge::new(settings, status_at, events, book, node);
         self.values = Some(values);
         self.task = Some(tokio::spawn(edge.run(inbox, link_inbox, wrote_inbox, eon)));
         Ok(receiver)
@@ -158,6 +159,8 @@ struct Edge {
     book: Arc<Mutex<Book>>,
     node: NodeHandle,
     status: Status,
+    /// Where the edge node says its own status.
+    status_at: String,
     /// srad's node runs (and is born when the broker answers).
     started: bool,
     /// When srad's node starts: once the router's values settle.
@@ -172,6 +175,7 @@ struct Edge {
 impl Edge {
     fn new(
         settings: Arc<EdgeSettings>,
+        status_at: String,
         events: mpsc::Sender<BridgeEvent>,
         book: Arc<Mutex<Book>>,
         node: NodeHandle,
@@ -184,6 +188,7 @@ impl Edge {
             book,
             node,
             status,
+            status_at,
             started: false,
             birth_at: now + SETTLE,
             settle_by: now + SETTLE_AT_MOST,
@@ -269,10 +274,10 @@ impl Edge {
         else {
             return;
         };
+        // A segment starting with `_` is a bridge's own (a gateway's
+        // `_status` and `_quality`, a server's status), never a metric.
         if name.is_empty()
-            || name == "_status"
-            || name == "_quality"
-            || name.starts_with("_quality/")
+            || name.split('/').any(|s| s.starts_with('_'))
             || RESERVED.contains(&name)
         {
             return;
@@ -361,8 +366,7 @@ impl Edge {
             ];
         }
         if let Some(status) = self.status.due(Instant::now()) {
-            let at = format!("{}/_status", self.settings.namespace);
-            self.pending.push((at, status));
+            self.pending.push((self.status_at.clone(), status));
         }
         let mut sets: Vec<Message> = std::mem::take(&mut self.pending)
             .into_iter()
