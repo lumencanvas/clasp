@@ -1,0 +1,27 @@
+[package]
+name = "s7comm"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["s7", "siemens", "plc", "s7comm", "industrial"]
+categories = ["network-programming", "hardware-support"]
+description = "Siemens S7 PLCs over S7comm (PUT/GET): an async client, S7 addresses, and a small PLC in memory for tests"
+readme = "README.md"
+
+[features]
+# A small S7 PLC in memory, for tests and simulators.
+server = ["tokio/rt", "tokio/sync"]
+
+[dependencies]
+thiserror = { workspace = true }
+tokio = { version = "1.35", default-features = false, features = ["net", "io-util", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.35", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
+
+[[test]]
+name = "client_server_test"
+required-features = ["server"]
