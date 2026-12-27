@@ -71,6 +71,7 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [Modbus Gateway](../protocols/modbus.md): Modbus TCP and RTU sources and options
 - [OPC UA Gateway](../protocols/opcua.md): OPC UA node ids, subscriptions, security and options
 - [Siemens S7 Gateway](../protocols/s7.md): S7 addresses and types, PLC setup, TIA Portal tag tables and options
+- [Allen-Bradley Logix Gateway](../protocols/logix.md): tag names, slots and routes, browsing, Studio 5000 tag exports and options
 - [Sparkplug B Gateway](../protocols/sparkplug.md): Sparkplug addresses, births and deaths, quality, writes and options, and the edge node that publishes params
 
 ## Next Steps

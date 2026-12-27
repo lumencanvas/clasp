@@ -14,12 +14,13 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | Modbus RTU on a serial port | `modbus-rtu` | [Modbus](modbus.md#modbus-rtu) |
 | OPC UA, from an OPC UA server in a PLC, a SCADA system or a gateway product | `opcua` | [OPC UA](opcua.md) |
 | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs, over S7comm | `s7` | [Siemens S7](s7.md) |
+| Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers, over EtherNet/IP | `logix` | [Allen-Bradley Logix](logix.md) |
 | Sparkplug B, from the edge nodes on an MQTT broker (Ignition, Opto 22, PLC gateways) | `sparkplug` | [Sparkplug B](sparkplug.md) |
 | Sparkplug B out: the router's params as an edge node, for Ignition or another SCADA host | `sparkplug-edge` | [Sparkplug B](sparkplug.md#edge-node) |
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 
-- `clasp bridge -b modbus`, `-b opcua`, `-b s7` or `-b sparkplug` on any machine that reaches the device and the router.
+- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b logix` or `-b sparkplug` on any machine that reaches the device and the router.
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 
@@ -52,7 +53,7 @@ A gateway reads only the points it is given. Each point has a name, which is its
 | `name` | Unique on the device: letters, digits, `_`, `-` and `.` |
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace, if not the name, such as `tank/level` |
-| `type` | `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, or `string` with `length` in bytes (for S7, the STRING's declared length). The IEC names `sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint` and `lword` work too. Left out, a register is `uint16` and a coil or bit is `bool`. |
+| `type` | `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, or `string` with `length` in bytes (for S7, the STRING's declared length). The IEC names `sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint` and `lword` work too. Left out, a register is `uint16` and a coil or bit is `bool`; OPC UA and Logix values come typed from the device. |
 | `order` | How a value wider than one register is laid out: `ABCD` (big endian, the default), `CDAB` (words swapped, common on PLCs), `BADC` (bytes swapped) or `DCBA` (little endian) |
 | `scale` | `{"gain": 0.1, "offset": 0}`, or two points of a line: `{"raw": [0, 27648], "eng": [0, 100]}`. A scaled point is a float on the router. |
 | `deadband` | Send a change only this big or bigger: a number, or a percent of `range` such as `"2%"` |
@@ -61,7 +62,7 @@ A gateway reads only the points it is given. Each point has a name, which is its
 | `group` | A poll group from `groups`, read at that group's interval |
 | `arm` | Seconds. A write must come within this long of arming the point (below). |
 
-A tag list kept in a spreadsheet or exported from PLC software comes in as CSV: the `points_csv` option takes CSV text whose first row names the columns `name`, `source`, and any of `address`, `type`, `length`, `order`, `gain`, `offset`, `deadband`, `unit`, `min`, `max`, `access`, `group`, `arm` and `description`, separated by commas or semicolons. `clasp bridge` reads it from a file with `-o points_csv=@points.csv`, and the console's points table pastes it in or loads the file, and downloads the points back as CSV.
+A tag list kept in a spreadsheet or exported from PLC software comes in as CSV: the `points_csv` option takes CSV text whose first row names the columns `name`, `source`, and any of `address`, `type`, `length`, `order`, `gain`, `offset`, `deadband`, `unit`, `min`, `max`, `access`, `group`, `arm` and `description`, separated by commas, semicolons or tabs. A TIA Portal tag table and a Studio 5000 tag export read as they are. `clasp bridge` reads it from a file with `-o points_csv=@points.csv`, and the console's points table pastes it in or loads the file, and downloads the points back as CSV.
 
 ## Polling
 
@@ -102,4 +103,4 @@ At start the gateway announces each point to the router with its type (`f64` whe
 
 ## In the Console
 
-Add a gateway on the console's **Bridges** page. Its points are a table: one row a point, with a second row for the address, offset, string length, arming and description. **Paste CSV** reads a tag list (a TIA Portal tag table as it is), **Download CSV** writes one, and a point the relay's check names, such as a source the protocol cannot read, is marked in red before anything is saved. The form also says when writes are on and what they let through.
+Add a gateway on the console's **Bridges** page. Its points are a table: one row a point, with a second row for the address, offset, string length, arming and description. **Paste CSV** reads a tag list (a TIA Portal tag table or a Studio 5000 tag export as it is), **Download CSV** writes one, and a point the relay's check names, such as a source the protocol cannot read, is marked in red before anything is saved. The form also says when writes are on and what they let through.

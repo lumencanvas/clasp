@@ -1,7 +1,7 @@
 ---
 title: Sparkplug B Gateway
 description: The edge nodes on a Sparkplug MQTT broker as CLASP params, and CLASP params as an edge node
-order: 16
+order: 17
 ---
 
 # Sparkplug B Gateway

@@ -1,6 +1,6 @@
 ---
 title: Protocol Bridges
-description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7 and Sparkplug B to CLASP
+description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Allen-Bradley Logix and Sparkplug B to CLASP
 order: 1
 ---
 
@@ -122,6 +122,7 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | Modbus | holding register 40001, named `count` | `/modbus/count`, the point's name |
 | OPC UA | node `ns=2;s=Line1.Temp`, named `temp` | `/opcua/temp`, the point's name |
 | Siemens S7 | `DB1.DBD0`, named `temp` | `/s7/temp`, the point's name |
+| Allen-Bradley Logix | tag `Oven_Temp`, named `temp` | `/logix/temp`, the point's name |
 | Sparkplug B | metric `Temp` of node `Line3` in group `Plant1` | `/sparkplug/Plant1/Line3/Temp` |
 | Sparkplug B edge node | the node's metric `line1/temp` | `/edge/line1/temp`, which it publishes |
 
@@ -148,6 +149,7 @@ Each protocol's native message types map to CLASP signal types:
 | Modbus | a point that changed | Param (a SET); changes from one poll go together in a bundle |
 | OPC UA | a data change from a subscription | Param (a SET); changes the server sends together go together in a bundle |
 | Siemens S7 | a point that changed | Param (a SET); changes from one poll go together in a bundle |
+| Allen-Bradley Logix | a point that changed | Param (a SET); changes from one poll go together in a bundle |
 | Sparkplug B | a metric in a birth or data message | Param (a SET); a message's metrics go together in a bundle |
 | Sparkplug B edge node | a host's command to a metric | Param (a SET), with `writes` on |
 
@@ -169,9 +171,10 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | Modbus TCP and RTU | TCP; RS-485 serial | [Modbus Gateway](modbus.md), [Industrial Gateways](industrial.md) |
 | OPC UA | TCP (`opc.tcp`), signed and encrypted if asked | [OPC UA Gateway](opcua.md), [Industrial Gateways](industrial.md) |
 | Siemens S7 | TCP port 102 (S7comm, PUT/GET) | [Siemens S7 Gateway](s7.md), [Industrial Gateways](industrial.md) |
+| Allen-Bradley Logix | TCP port 44818 (EtherNet/IP, CIP) | [Allen-Bradley Logix Gateway](logix.md), [Industrial Gateways](industrial.md) |
 | Sparkplug B, host and edge node | MQTT 3.1.1 over TCP; TLS to an `mqtts://` broker | [Sparkplug B Gateway](sparkplug.md), [Industrial Gateways](industrial.md) |
 
-These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `s7`, and `sparkplug` for both Sparkplug bridges). `clasp bridge` is built with all of them; the Bridge app's forms offer the `clasp-bridge` ones.
+These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `s7`, `logix`, and `sparkplug` for both Sparkplug bridges). `clasp bridge` is built with all of them; the Bridge app's forms offer the `clasp-bridge` ones.
 
 ## Next Steps
 

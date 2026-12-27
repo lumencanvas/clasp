@@ -13,13 +13,14 @@ Protocols in this release:
 | `modbus-rtu` | `modbus-rtu` | Modbus RTU on a serial port |
 | `opcua` | `opcua` | An OPC UA server's nodes, through subscriptions |
 | `s7` | `s7` | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs over S7comm (PUT/GET) |
+| `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
 | `sparkplug` | `sparkplug` | The edge nodes on a Sparkplug B MQTT broker, as a host application |
 | `sparkplug-edge` | `sparkplug` | The params under a namespace, as a Sparkplug B edge node |
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
-OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm) (from this
-repository), Sparkplug on [srad](https://crates.io/crates/srad) over
+OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm) and Logix on
+[enip](https://crates.io/crates/enip) (both from this repository), Sparkplug on [srad](https://crates.io/crates/srad) over
 [rumqttc](https://crates.io/crates/rumqttc).
 
 ## Quick start
@@ -61,7 +62,7 @@ then params on the router.
 | `name` | Unique on the device: letters, digits, `_`, `-`, `.` |
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace (default: the name), such as `tank/level` |
-| `type` | Optional for OPC UA, which types its own values. `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes; for S7 the STRING's declared length). IEC names (`sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint`, `lword`) work too |
+| `type` | Optional for OPC UA and Logix, which type their own values. `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes; for S7 the STRING's declared length). IEC names (`sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint`, `lword`) work too |
 | `order` | `ABCD` (default, big endian), `CDAB` (words swapped), `BADC` (bytes swapped), `DCBA` (little endian) |
 | `scale` | `{"gain": 0.1, "offset": 0}` or `{"raw": [0, 27648], "eng": [0, 100]}` |
 | `deadband` | Publish only changes this big: a number, or a percent of `range` like `"2%"` |
@@ -76,13 +77,14 @@ columns: `name`, `source`, and any of `address`, `type`, `length`, `order`,
 `arm`, `description`, separated by commas, semicolons or tabs.
 `points_from_csv` reads the same table, and a PLC tag table exported from
 TIA Portal (Name, Data Type, Logical Address, Comment, in English or
-German) as points, with its S7 types by their names here.
+German) as points, with its S7 types by their names here, and a Studio
+5000 tag export (each tag of a value, and each alias) as Logix points.
 
 ## Device options
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/logix`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -246,6 +248,24 @@ or `basic`), or `local_tsap` and `remote_tsap` for a LOGO! (`"01.00"`),
 and `timeout_ms` (3000). An S7-1200 or S7-1500 must permit PUT/GET, and
 its data blocks must not use optimized access. Reads go out several to a
 request, as the PDU size the PLC agreed allows.
+
+## Allen-Bradley Logix
+
+Sources are tag names as Studio 5000 writes them: `Line_Speed`,
+`Pump.Amps`, `Recipe[3]`, `Grid[1,2]`, `Program:MainProgram.Step`, and
+`Status.3` for one bit of an integer. The controller types each tag, so
+`type` is optional; a STRING is text, and so is a string type of the
+program's own when the point says `string`. A whole structure or array is
+not a value: name a member or an element.
+
+Options: `slot` (0, a CompactLogix; the controller's slot behind a
+ControlLogix EtherNet/IP module), or `route` (`"1,2,2,10.0.0.9,1,0"`, or
+`"direct"` for a Micro800), `messaging` (`connected`, the default, which
+falls back by itself, or `unconnected`) and `timeout_ms` (3000). Each poll
+group is read in as few Multiple Service Packets as fit, and a write goes
+in the tag's own type. `logix::browse` lists tags, programs, members and
+elements. Tested so far against `enip`'s controller in memory only.
+`examples/logix_sim.rs` is a CompactLogix to try it on.
 
 ## Adding a protocol
 
