@@ -23,6 +23,9 @@ pub struct ProtocolInfo {
     /// Its namespace when none is given.
     pub namespace: &'static str,
     pub options: Vec<OptionInfo>,
+    /// Its device can be looked through for points ([`crate::browse`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub browses: bool,
 }
 
 /// One option.
@@ -99,6 +102,7 @@ fn info(
         takes_output,
         namespace,
         options,
+        browses: crate::browses(name),
     }
 }
 

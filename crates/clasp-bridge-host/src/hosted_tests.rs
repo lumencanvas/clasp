@@ -181,3 +181,30 @@ fn an_opcua_bridge_is_checked_and_says_where_its_certificates_go() {
     );
     assert!(crate::protocols().iter().any(|p| p.name == "opcua"));
 }
+
+/// Only a device that describes itself is looked through, connecting as
+/// the bridge would, before it has points.
+#[cfg(feature = "opcua")]
+#[tokio::test]
+async fn only_an_opcua_server_is_looked_through() {
+    let protocols = crate::protocols();
+    let browses = |name: &str| protocols.iter().any(|p| p.name == name && p.browses);
+    assert!(browses("opcua"));
+    assert!(!browses("osc"));
+    let desk = bridge(json!({"id": "desk", "protocol": "osc"}));
+    let refused = crate::browse(&desk, None).await.unwrap_err();
+    assert!(refused.contains("cannot look through"), "{refused}");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let line = bridge(json!({
+        "id": "line",
+        "protocol": "opcua",
+        "addr": format!("127.0.0.1:{port}"),
+        "options": {"timeout_ms": 200},
+    }));
+    let gone = crate::browse(&line, None).await.unwrap_err();
+    assert!(gone.contains(&format!("127.0.0.1:{port}")), "{gone}");
+}

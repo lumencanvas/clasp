@@ -35,7 +35,7 @@ pub use error::HostError;
 pub use forward::{forward, forward_with, Forwarding};
 pub use host::{Backoff, Connect, Host, Identity, Make};
 pub use hosted::{check_all, default_addr, is_secret_option, BridgesFile, HostedBridge, Reach};
-pub use make::{create_bridge, protocol_names};
+pub use make::{browse, browses, create_bridge, protocol_names};
 pub use protocols::{protocols, OptionInfo, ProtocolInfo};
 pub use secrets::kept;
 pub use status::{BridgeStatus, Phase};
