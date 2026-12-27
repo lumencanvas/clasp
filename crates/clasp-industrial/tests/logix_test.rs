@@ -324,10 +324,14 @@ async fn a_controller_is_looked_through_for_points() {
         sources,
         ["Pump.Amps", "Pump.Running", "Pump.Name", "Pump.History"]
     );
+    let name = find(&members.found, "Pump.Name");
+    assert_eq!(name.value, Some(Value::String("Feed".into())));
     assert_eq!(
-        find(&members.found, "Pump.Name").value,
-        Some(Value::String("Feed".into()))
+        name.kind,
+        Some("string"),
+        "a STRING20 is text when its point says so"
     );
+    assert_eq!(find(&members.found, "Pump.Amps").kind, None);
     assert_eq!(find(&members.found, "Pump.History").class, "object");
 
     let history = clasp_industrial::browse(&spec, Some("Pump.History"))
@@ -341,7 +345,10 @@ async fn a_controller_is_looked_through_for_points() {
     assert_eq!(cell.value, Some(Value::Int(12)));
 
     let csv = clasp_industrial::points_csv(&members.found);
-    assert!(csv.contains("pump.amps,Pump.Amps"), "{csv}");
+    assert!(csv.contains("pump.amps,Pump.Amps,,"), "{csv}");
+    assert!(csv.contains("pump.name,Pump.Name,string,"), "{csv}");
+    let points = clasp_industrial::points_from_csv(&csv).unwrap();
+    assert_eq!(points[2].kind.as_deref(), Some("string"));
     assert!(clasp_industrial::browse(&spec, Some("Nothing"))
         .await
         .is_err());

@@ -30,6 +30,11 @@ pub struct Found {
     /// The device's name for its type, such as `Double`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_type: Option<String>,
+    /// The `type` a point of it needs, when its value alone would not say:
+    /// `string` for a Logix string type of the program's own, which reads
+    /// as a structure otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<&'static str>,
     pub readable: bool,
     pub writable: bool,
     /// Its value now, when it could be read and carried.
@@ -127,7 +132,7 @@ pub fn points_csv(found: &[Found]) -> String {
         }
     }
     let mut taken = std::collections::HashSet::new();
-    let mut out = String::from("name,source,unit,min,max,access,description\n");
+    let mut out = String::from("name,source,type,unit,min,max,access,description\n");
     for f in found.iter().filter(|f| f.class == "variable") {
         let (min, max) = f.range.map_or((String::new(), String::new()), |[lo, hi]| {
             (lo.to_string(), hi.to_string())
@@ -145,6 +150,7 @@ pub fn points_csv(found: &[Found]) -> String {
         let row = [
             point_name(&f.name, &mut taken),
             f.source.clone(),
+            f.kind.unwrap_or_default().to_string(),
             f.unit.clone().unwrap_or_default(),
             min,
             max,
@@ -169,6 +175,7 @@ mod tests {
             class: "variable",
             opens: false,
             data_type: Some("Double".into()),
+            kind: None,
             readable: true,
             writable: false,
             value: None,
@@ -204,9 +211,9 @@ mod tests {
         let csv = points_csv(&[temp, cmd, folder]);
         assert_eq!(
             csv,
-            "name,source,unit,min,max,access,description\n\
-             temp,nsu=urn:plant;s=Temp,\u{b0}C,0,50,,\"Oven, top\"\n\
-             cmd,ns=2;s=Cmd,,,,write,\n"
+            "name,source,type,unit,min,max,access,description\n\
+             temp,nsu=urn:plant;s=Temp,,\u{b0}C,0,50,,\"Oven, top\"\n\
+             cmd,ns=2;s=Cmd,,,,,write,\n"
         );
         let points = crate::points_from_csv(&csv).unwrap();
         assert_eq!(points.len(), 2);

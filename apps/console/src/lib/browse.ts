@@ -13,6 +13,8 @@ export interface Found {
   /** It holds more to look through. */
   opens: boolean
   data_type?: string
+  /** The type a point of it needs, when its value alone would not say: `string` for a Logix string type of the program's own. */
+  kind?: string
   readable: boolean
   writable: boolean
   value?: unknown
@@ -51,6 +53,7 @@ export function pointName(name: string, taken: Set<string>): string {
 /** The point a variable found becomes: read only (or write only if it cannot be read), with its unit, range and description. */
 export function pointFrom(found: Found, taken: Set<string>): PointConfig {
   const p: PointConfig = { name: pointName(found.name, taken), source: found.source }
+  if (found.kind) p.type = found.kind
   if (!found.readable && found.writable) p.access = 'write'
   if (found.unit) p.unit = found.unit
   if (found.range) p.range = found.range

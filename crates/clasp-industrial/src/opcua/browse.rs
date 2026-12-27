@@ -140,6 +140,7 @@ async fn look(session: &Session, at: Option<&str>) -> Result<Browsed, String> {
                 class: "object",
                 opens: true,
                 data_type: None,
+                kind: None,
                 readable: false,
                 writable: false,
                 value: None,

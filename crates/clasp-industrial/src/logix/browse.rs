@@ -116,6 +116,9 @@ impl Look<'_> {
             class: if opens { "object" } else { "variable" },
             opens,
             data_type: Some(data_type),
+            // A string type of the program's own reads as text only when
+            // its point says so.
+            kind: (string && !array).then_some("string"),
             readable: true,
             writable: true,
             value: None,
@@ -228,6 +231,7 @@ fn folder(name: &str) -> Found {
         class: "folder",
         opens: true,
         data_type: None,
+        kind: None,
         readable: false,
         writable: false,
         value: None,
