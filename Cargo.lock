@@ -1524,6 +1524,7 @@ dependencies = [
  "clasp-core",
  "futures",
  "rumqttc",
+ "s7comm",
  "serde",
  "serde_json",
  "srad-app",

@@ -35,6 +35,8 @@ pub mod modbus;
 #[cfg(feature = "opcua")]
 pub mod opcua;
 pub mod point;
+#[cfg(feature = "s7")]
+pub mod s7;
 #[cfg(feature = "sparkplug")]
 pub mod sparkplug;
 
@@ -54,6 +56,7 @@ const ALL: &[&str] = &[
     "modbus",
     "modbus-rtu",
     "opcua",
+    "s7",
     "sparkplug",
     "sparkplug-edge",
 ];
@@ -69,6 +72,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("modbus", cfg!(feature = "modbus")),
         ("modbus-rtu", cfg!(feature = "modbus-rtu")),
         ("opcua", cfg!(feature = "opcua")),
+        ("s7", cfg!(feature = "s7")),
         ("sparkplug", cfg!(feature = "sparkplug")),
         ("sparkplug-edge", cfg!(feature = "sparkplug")),
     ]
@@ -100,13 +104,18 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     if protocol == "opcua" {
         names.extend(opcua::OPTIONS);
     }
+    #[cfg(feature = "s7")]
+    if protocol == "s7" {
+        names.extend(s7::OPTIONS);
+        names.extend(memory::OPTIONS);
+    }
     let _ = protocol;
     names
 }
 
 /// Build (but do not start) the gateway `spec` describes. `spec.addr` is
 /// the device: `host:port` for Modbus TCP, a serial port for RTU, the
-/// endpoint URL for OPC UA, the MQTT broker for Sparkplug.
+/// endpoint URL for OPC UA, the PLC for S7, the MQTT broker for Sparkplug.
 pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> {
     let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
     let protocol = ALL
@@ -154,6 +163,24 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
                 .map_err(BridgeError::Mapping)?;
             let make: bridge::MakeDriver = Box::new(move |device| {
                 Ok(Box::new(opcua::OpcUaDriver::new(settings.clone(), device)?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "s7")]
+        "s7" => {
+            let settings =
+                s7::Settings::from_options(&spec.addr, &options).map_err(BridgeError::Mapping)?;
+            let planning = Planning::from_options(&options).map_err(BridgeError::Mapping)?;
+            let probe = s7::S7Driver::new(settings.clone());
+            let own = [s7::OPTIONS, memory::OPTIONS].concat();
+            let device =
+                Device::build(&options, &probe, &own, "/s7").map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                let s7 = s7::S7Driver::new(settings.clone());
+                Ok(Box::new(MemoryDriver::new(s7, device, planning)?))
             });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(
