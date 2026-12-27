@@ -205,7 +205,12 @@ impl Outgoing {
 }
 
 /// A subscription callback that queues what the router delivers for the
-/// bridge, leaving out the bridge's own values coming back.
+/// bridge, leaving out the bridge's own values coming back. A held value
+/// is never one coming back, and does not use up the bridge's record of
+/// what it sent: the snapshot that answers the SUBSCRIBE can arrive after
+/// the bridge's first values went out, holding the same ones, and the
+/// SETs coming back after it would pass as writes by someone else (a
+/// gateway restarted would write the router's values to its device).
 fn queue(
     echoes: &Arc<Echoes>,
     to_bridge: &mpsc::Sender<Outgoing>,
@@ -216,7 +221,7 @@ fn queue(
     let to_bridge = to_bridge.clone();
     let activity = Arc::clone(activity);
     move |value, address| {
-        if echoes.is_echo(address, &value) {
+        if !held && echoes.is_echo(address, &value) {
             return;
         }
         let out = Outgoing {

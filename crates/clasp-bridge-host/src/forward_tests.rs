@@ -235,3 +235,21 @@ async fn held_values_reach_a_stateful_bridge_apart_and_announcements_pass() {
     assert_eq!(output.lock().len(), 1, "{:?}", output.lock());
     run.abort();
 }
+
+#[test]
+fn a_held_value_does_not_use_up_the_record_of_a_value_sent() {
+    // The bridge's first read went out, then the snapshot answering its
+    // SUBSCRIBE arrived holding the same value, then the SET came back.
+    let echoes = Arc::new(Echoes::default());
+    let activity = Arc::new(Activity::default());
+    let (to_bridge, mut from_router) = mpsc::channel(8);
+    echoes.sent("/s7/run", &Value::Bool(true));
+    queue(&echoes, &to_bridge, &activity, true)(Value::Bool(true), "/s7/run");
+    queue(&echoes, &to_bridge, &activity, false)(Value::Bool(true), "/s7/run");
+    let held = from_router.try_recv().unwrap();
+    assert!(held.held, "the snapshot reaches the bridge as held");
+    assert!(
+        from_router.try_recv().is_err(),
+        "the SET coming back is the bridge's own, not a write"
+    );
+}
