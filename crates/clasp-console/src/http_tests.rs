@@ -39,6 +39,9 @@ mod api_keys;
 #[path = "http_developer_tests.rs"]
 mod developer;
 
+#[path = "http_app_tests.rs"]
+mod app;
+
 struct Rig {
     console: Console,
     app: axum::Router,

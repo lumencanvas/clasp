@@ -3,6 +3,7 @@
 
 mod address_api;
 mod api_keys_api;
+mod app_api;
 mod assets;
 mod audit_api;
 mod auth;
@@ -159,6 +160,9 @@ pub(crate) fn routes(state: Shared) -> axum::Router {
         .route("/support-bundle", get(bundle::bundle))
         .route("/history/search", get(history_api::search))
         .route("/history/at", get(history_api::state_at))
+        .route("/app", get(app_api::view).post(app_api::save))
+        .route("/app/try", post(app_api::try_write))
+        .route("/app/check", post(app_api::check))
         .route("/rules", get(rules_list).post(rules_put))
         .route("/rules/{id}/enabled", post(rules_enabled))
         .route("/rules/{id}", axum::routing::delete(rules_remove))

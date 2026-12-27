@@ -38,6 +38,7 @@
 pub mod accounts;
 pub mod actions;
 pub mod api_keys;
+pub mod app_host;
 pub mod audit;
 pub mod bridges_host;
 mod checks;
@@ -69,6 +70,7 @@ use clasp_router::RouterAdmin;
 
 pub use accounts::{reset_password, AccountError, Accounts, PersonChange};
 pub use actions::Action;
+pub use app_host::{AppView, CheckVerdict, HostAppConfig, TriedWrite};
 pub use bridges_host::{BridgeCheck, BridgeView, HostBridges};
 pub use config::{ConsoleConfig, DEFAULT_BIND};
 pub use config_host::{Change, Changes, Checked, HostConfig, Outcome};
@@ -110,6 +112,7 @@ pub(crate) struct State {
     pub(crate) config_host: RwLock<Option<Arc<dyn HostConfig>>>,
     pub(crate) bridges: RwLock<Option<Arc<dyn HostBridges>>>,
     pub(crate) record: RwLock<Option<Arc<dyn HostHistory>>>,
+    pub(crate) app: RwLock<Option<Arc<dyn HostAppConfig>>>,
     pub(crate) federation: RwLock<Option<Arc<dyn HostFederation>>>,
     pub(crate) diagnostics: RwLock<Option<Arc<dyn HostDiagnostics>>>,
     setup_token: RwLock<Option<String>>,
@@ -164,6 +167,7 @@ impl Console {
                 config_host: RwLock::new(None),
                 bridges: RwLock::new(None),
                 record: RwLock::new(None),
+                app: RwLock::new(None),
                 federation: RwLock::new(None),
                 diagnostics: RwLock::new(None),
                 setup_token: RwLock::new(token),
@@ -217,6 +221,12 @@ impl Console {
     /// Search the record of writes `host` keeps, on the Replay and history page.
     pub fn use_history(&self, host: Arc<dyn HostHistory>) {
         *self.state.record.write().unwrap() = Some(host);
+    }
+
+    /// Show `host`'s app config on the App rules page, try writes against
+    /// it, and let an admin give it a new one.
+    pub fn use_app_config(&self, host: Arc<dyn HostAppConfig>) {
+        *self.state.app.write().unwrap() = Some(host);
     }
 
     /// Show how `host`'s link to its federation hub is doing.
