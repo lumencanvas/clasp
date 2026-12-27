@@ -56,6 +56,7 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 - `clasp-federation`: a link reports `LinkEvent::Connected` when the hub's WELCOME arrives. It came only after a snapshot sync, which a relay hub sends only when asked and the relay's leaf never asks for, so a working link never said it was connected.
 - `clasp-bridge`: stopping an OSC or Art-Net bridge frees its port at once. Its receiving task held the socket after `stop`, so starting a bridge on the same port again failed until the task noticed.
 - `clasp-rules`: a clamp with its minimum over its maximum no longer panics, which took down the connection of the client whose write fired the rule and stopped the rule for good; the rules file now refuses such a clamp. A cooldown too long to hold is refused instead of panicking.
+- `clasp-bridge`: the MQTT bridge takes and sends messages up to 16 MiB. It took at most 10 KiB (its MQTT library's default), and a bigger message dropped its connection; a retained one did so again at every reconnect.
 - `clasp-router`: stopping the router now ends its MQTT connections and OSC sessions, as it does WebSocket and QUIC ones. Before, a graceful shutdown with an MQTT client connected, or an OSC sender heard from in the last 30 seconds, waited out its whole drain timeout, and `serve_all` did not return.
 
 ### Changed
