@@ -32,6 +32,7 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 
 ### Fixed
 
+- Relay: builds with the console but without WebSocket (`--no-default-features --features console,mqtt-server`, an MQTT-only relay with a console). The console turned on the router's WebSocket support, which the relay then left unset.
 - `clasp-federation`: a link reports `LinkEvent::Connected` when the hub's WELCOME arrives. It came only after a snapshot sync, which a relay hub sends only when asked and the relay's leaf never asks for, so a working link never said it was connected.
 - `clasp-bridge`: stopping an OSC or Art-Net bridge frees its port at once. Its receiving task held the socket after `stop`, so starting a bridge on the same port again failed until the task noticed.
 - `clasp-rules`: a clamp with its minimum over its maximum no longer panics, which took down the connection of the client whose write fired the rule and stopped the rule for good; the rules file now refuses such a clamp. A cooldown too long to hold is refused instead of panicking.
