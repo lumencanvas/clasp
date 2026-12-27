@@ -226,6 +226,13 @@ fn mqtt_options(config: &MqttBridgeConfig) -> MqttOptions {
     options
 }
 
+/// The TLS transport another MQTT client in a host uses to trust a broker
+/// as this bridge does: only the CA certificates in `ca_pem` when given,
+/// otherwise the platform's roots.
+pub fn tls_transport_for(ca_pem: Option<Vec<u8>>) -> Result<rumqttc::Transport> {
+    tls_transport(&ca_pem.map_or(MqttTls::Platform, MqttTls::Ca))
+}
+
 /// The TLS transport for `tls`. Fails, instead of connecting with no trusted
 /// roots, if the platform has no root certificates to offer.
 fn tls_transport(tls: &MqttTls) -> Result<rumqttc::Transport> {
@@ -430,7 +437,7 @@ impl Bridge for MqttBridge {
 }
 
 /// Why the broker cannot be used, in words for the person who set it up.
-fn broker_problem(broker: &str, error: &rumqttc::ConnectionError) -> String {
+pub fn broker_problem(broker: &str, error: &rumqttc::ConnectionError) -> String {
     use rumqttc::{ConnectReturnCode, ConnectionError};
     match error {
         ConnectionError::ConnectionRefused(
