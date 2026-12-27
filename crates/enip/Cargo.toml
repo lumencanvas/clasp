@@ -1,0 +1,27 @@
+[package]
+name = "enip"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["ethernet-ip", "cip", "logix", "plc", "industrial"]
+categories = ["network-programming", "hardware-support"]
+description = "EtherNet/IP for Allen-Bradley Logix controllers: an async tag client, the tag list and UDTs, and a small controller in memory for tests"
+readme = "README.md"
+
+[features]
+# A small Logix controller in memory, for tests and simulators.
+server = ["tokio/rt"]
+
+[dependencies]
+thiserror = { workspace = true }
+tokio = { version = "1.38", default-features = false, features = ["net", "io-util", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.38", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
+
+[[test]]
+name = "client_server_test"
+required-features = ["server"]

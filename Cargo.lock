@@ -2703,6 +2703,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "enip"
+version = "0.1.0"
+dependencies = [
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

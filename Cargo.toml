@@ -8,6 +8,7 @@ members = [
     "crates/clasp-bridge-host",
     "crates/clasp-industrial",
     "crates/s7comm",
+    "crates/enip",
     "crates/clasp-router",
     "crates/clasp-client",
     "crates/clasp-embedded",
