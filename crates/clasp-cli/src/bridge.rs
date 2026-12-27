@@ -1,19 +1,23 @@
 //! `clasp bridge`: run a protocol bridge against a CLASP router.
 //!
-//! The bridge is built by `clasp_bridge::create_bridge`, the same factory the
-//! Bridge app's service uses, so a protocol takes the same options in both,
-//! and run by `clasp_bridge_host::forward`, as a relay runs the bridges it
-//! hosts.
+//! The bridge is built by `clasp_bridge_host::create_bridge`, the same
+//! factory the Bridge app's service and a relay use, so a protocol takes the
+//! same options everywhere, and run by `clasp_bridge_host::forward`, as a
+//! relay runs the bridges it hosts.
 
 use anyhow::{bail, Result};
 use clasp_bridge::BridgeSpec;
-pub use clasp_bridge_host::{default_addr, forward};
+pub use clasp_bridge_host::{create_bridge, default_addr, forward};
 
 /// Parse `key=value` options into a JSON object. A value that is a JSON
 /// array, object, `true`, `false` or `null` is taken as JSON, and so is a
 /// number written the way JSON writes it back (`7`, `0.5`, `-3`), and a JSON
 /// string in double quotes is taken without its quotes. Anything else is the
 /// text as given, so `password=007` or `password=1e3` stays a string.
+///
+/// A value starting with `@` is the contents of the file it names, read the
+/// same way: `points=@points.json`, `points_csv=@points.csv`. `@@` starts a
+/// value that is text beginning with `@`.
 pub fn parse_options(opts: &[String]) -> Result<serde_json::Value> {
     let mut map = serde_json::Map::new();
     for opt in opts {
@@ -24,7 +28,18 @@ pub fn parse_options(opts: &[String]) -> Result<serde_json::Value> {
         if key.is_empty() {
             bail!("option '{}' has no key", opt);
         }
-        map.insert(key.to_string(), option_value(value));
+        let value = match value.strip_prefix('@') {
+            Some(escaped) if escaped.starts_with('@') => {
+                serde_json::Value::String(escaped.to_string())
+            }
+            Some(path) => {
+                let text = std::fs::read_to_string(path)
+                    .map_err(|e| anyhow::anyhow!("option {key}: reading {path}: {e}"))?;
+                option_value(text.trim_end())
+            }
+            None => option_value(value),
+        };
+        map.insert(key.to_string(), value);
     }
     Ok(serde_json::Value::Object(map))
 }
@@ -166,5 +181,31 @@ mod tests {
         assert_eq!(options["interface"], "open-dmx");
         assert!(spec("dmx", Some("p".into()), None, Some("[1]"), &[]).is_err());
         assert!(spec("osc", None, None, Some("  "), &[]).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn an_option_reads_a_file_named_with_at() {
+        let dir = std::env::temp_dir().join(format!("clasp-cli-opt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let json = dir.join("points.json");
+        let csv = dir.join("points.csv");
+        std::fs::write(&json, r#"[{"name": "a", "source": "40001"}]"#).unwrap();
+        std::fs::write(&csv, "name,source\na,40001\n").unwrap();
+        let options = parse_options(&[
+            format!("points=@{}", json.display()),
+            format!("points_csv=@{}", csv.display()),
+            "label=@@home".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(options["points"][0]["source"], "40001");
+        assert_eq!(options["points_csv"], "name,source\na,40001");
+        assert_eq!(options["label"], "@home");
+        assert!(parse_options(&["points=@/no/such/file".to_string()]).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

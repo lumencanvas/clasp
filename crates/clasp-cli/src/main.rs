@@ -66,7 +66,7 @@ enum Commands {
     /// Run a protocol bridge connected to a CLASP router
     Bridge {
         /// Protocol: osc, midi, artnet, sacn, dmx, mqtt, websocket, http,
-        /// socketio
+        /// socketio, modbus, modbus-rtu
         #[arg(short, long, env = "CLASP_BRIDGE_PROTOCOL")]
         bridge_type: String,
 
@@ -1046,7 +1046,7 @@ async fn run_bridge(command: Commands, shutdown_rx: &mut mpsc::Receiver<()>) -> 
         },
         router
     );
-    let made = clasp_bridge::create_bridge(spec)
+    let made = bridge::create_bridge(spec)
         .with_context(|| format!("creating the {} bridge", bridge_type))?;
 
     let mut builder =
