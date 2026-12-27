@@ -76,8 +76,8 @@ When a device refuses a read of several points, the gateway reads them one at a 
 
 ## What Else It Publishes
 
-- `<namespace>/_status`: `state` (`connecting`, `up`, `down` or `stopped`), `since`, the last `error`, `target`, how many points there are and how many are bad, poll counts and the time a poll takes, `overruns` (polls that took longer than their interval), how many writes went through and how many were refused, and `last_write` with its point, value, time and, when refused, why. It is sent at once when the state, the error, the number of bad points or the write counts change, and otherwise with fresh counts at most every 10 seconds.
-- `<namespace>/_quality/<point>`: why a point is bad, such as the device refusing its read or bytes that are not a value. It is set back to null when the point reads again. A good point costs nothing here.
+- `<namespace>/_status`: `state` (`connecting`, `up`, `down` or `stopped`), `since`, the last `error`, `target`, how many points there are, how many are `bad` (not read) and how many `uncertain` (read, but in doubt, named in `doubtful`), poll counts and the time a poll takes, `overruns` (polls that took longer than their interval), how many writes went through and how many were refused, and `last_write` with its point, value, time and, when refused, why. It is sent at once when the state, the error, the number of bad points or the write counts change, and otherwise with fresh counts at most every 10 seconds.
+- `<namespace>/_quality/<point>`: why a point is bad, such as the device refusing its read or bytes that are not a value, or why its value is in doubt, such as an OPC UA uncertain status or a BACnet object out of service. A doubtful value is still published; a bad point keeps its last one. It is set back to null when the point reads well again. A good point costs nothing here.
 - `<namespace>/_arm/<point>`: set it to `true` to arm a point that has `arm`.
 
 While the device is down, the points keep their last values, so check `_status` before trusting them; it says `down` with the error. The gateway tries again after 1 second, then 2, 4 and so on up to 30 seconds.

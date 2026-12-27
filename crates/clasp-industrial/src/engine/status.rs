@@ -27,7 +27,11 @@ pub(crate) struct Status {
     pub error: Option<String>,
     pub target: String,
     pub points: usize,
+    /// Points not read.
     pub bad: usize,
+    /// Points whose value is published, but in doubt (OPC UA's uncertain,
+    /// a BACnet object out of service or overridden).
+    pub doubtful: Vec<String>,
     pub polls: u64,
     pub errors: u64,
     pub overruns: u64,
@@ -47,6 +51,7 @@ struct Key {
     state: &'static str,
     error: Option<String>,
     bad: usize,
+    doubtful: Vec<String>,
     writes: u64,
     refused: u64,
     extra: Vec<(&'static str, Value)>,
@@ -68,6 +73,7 @@ impl Status {
             target,
             points,
             bad: 0,
+            doubtful: Vec::new(),
             polls: 0,
             errors: 0,
             overruns: 0,
@@ -111,6 +117,7 @@ impl Status {
             state: self.state,
             error: self.error.clone(),
             bad: self.bad,
+            doubtful: self.doubtful.clone(),
             writes: self.writes,
             refused: self.refused,
             extra: self.extra.clone(),
@@ -144,6 +151,10 @@ impl Status {
             ("target".to_string(), text(&self.target)),
             ("points".to_string(), Value::Int(self.points as i64)),
             ("bad".to_string(), Value::Int(self.bad as i64)),
+            (
+                "uncertain".to_string(),
+                Value::Int(self.doubtful.len() as i64),
+            ),
             ("polls".to_string(), Value::Int(self.polls as i64)),
             ("errors".to_string(), Value::Int(self.errors as i64)),
             ("overruns".to_string(), Value::Int(self.overruns as i64)),
@@ -151,6 +162,12 @@ impl Status {
             ("writes".to_string(), Value::Int(self.writes as i64)),
             ("refused".to_string(), Value::Int(self.refused as i64)),
         ]);
+        if !self.doubtful.is_empty() {
+            map.insert(
+                "doubtful".to_string(),
+                Value::Array(self.doubtful.iter().map(|n| text(n)).collect()),
+            );
+        }
         for (key, value) in &self.extra {
             map.insert(key.to_string(), value.clone());
         }

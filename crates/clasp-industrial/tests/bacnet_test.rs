@@ -232,6 +232,16 @@ async fn a_bacnet_device_reads_writes_and_comes_back() {
     // Out of service: the value is published, and its doubt.
     assert_eq!(seen.at("/ahu/spare"), Some(&Value::Float(1.0)));
     assert_eq!(seen.quality("spare"), "out of service");
+    // Counted apart from the points not read.
+    let Some(Value::Map(status)) = seen.at("/ahu/_status") else {
+        panic!("no status")
+    };
+    assert_eq!(status.get("bad"), Some(&Value::Int(2)), "{status:?}");
+    assert_eq!(status.get("uncertain"), Some(&Value::Int(1)));
+    assert_eq!(
+        status.get("doubtful"),
+        Some(&Value::Array(vec![Value::String("spare".into())]))
+    );
     assert!(seen.at("/ahu/_quality/supply").is_none());
 
     for (address, value) in [

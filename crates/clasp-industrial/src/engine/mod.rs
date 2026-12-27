@@ -48,6 +48,9 @@ pub(crate) struct Engine {
     values: Vec<Option<Value>>,
     /// Why each point is bad, as published.
     bad: Vec<Option<String>>,
+    /// Whether each point's reason is a doubt (its value still
+    /// published) rather than a value not read.
+    doubt: Vec<bool>,
     armed: Vec<Option<Instant>>,
     status: Status,
     events: mpsc::Sender<BridgeEvent>,
@@ -99,6 +102,7 @@ impl Engine {
             by_arm,
             values: vec![None; n],
             bad: vec![None; n],
+            doubt: vec![false; n],
             armed: vec![None; n],
             status,
             driver,

@@ -43,7 +43,7 @@ impl Engine {
                     raw
                 }
                 Reading::Uncertain(raw, why) => {
-                    self.mark_bad(index, Some(why));
+                    self.mark(index, Some(why), true);
                     raw
                 }
                 Reading::Bad(why) => {
@@ -63,21 +63,42 @@ impl Engine {
     /// Note why point `index` is bad (or that it is good again), publishing
     /// its quality when that changes.
     pub(super) fn mark_bad(&mut self, index: usize, why: Option<String>) {
-        if self.bad[index] == why {
+        self.mark(index, why, false);
+    }
+
+    /// Note why point `index` is bad, or (`doubt`) why its value, which
+    /// is published, is in doubt; or that it is good again. Its quality is
+    /// published when the reason changes, and the status counts each kind.
+    pub(super) fn mark(&mut self, index: usize, why: Option<String>, doubt: bool) {
+        let doubt = doubt && why.is_some();
+        if self.bad[index] == why && self.doubt[index] == doubt {
             return;
         }
         let point = &self.device.points[index];
-        match &why {
-            Some(why) => info!("{}: {} is bad: {why}", self.status.target, point.name),
-            None => info!("{}: {} is good again", self.status.target, point.name),
+        match (&why, doubt) {
+            (Some(why), true) => {
+                info!("{}: {} is uncertain: {why}", self.status.target, point.name)
+            }
+            (Some(why), false) => info!("{}: {} is bad: {why}", self.status.target, point.name),
+            (None, _) => info!("{}: {} is good again", self.status.target, point.name),
         }
-        let address = self.device.quality_address(point);
-        self.publish(
-            address,
-            why.clone()
-                .map_or(clasp_core::Value::Null, clasp_core::Value::String),
-        );
+        if self.bad[index] != why {
+            let address = self.device.quality_address(point);
+            self.publish(
+                address,
+                why.clone()
+                    .map_or(clasp_core::Value::Null, clasp_core::Value::String),
+            );
+        }
         self.bad[index] = why;
-        self.status.bad = self.bad.iter().filter(|b| b.is_some()).count();
+        self.doubt[index] = doubt;
+        let points = &self.device.points;
+        self.status.bad = (0..points.len())
+            .filter(|&i| self.bad[i].is_some() && !self.doubt[i])
+            .count();
+        self.status.doubtful = (0..points.len())
+            .filter(|&i| self.doubt[i])
+            .map(|i| points[i].name.clone())
+            .collect();
     }
 }
