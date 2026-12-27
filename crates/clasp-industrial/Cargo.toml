@@ -24,6 +24,8 @@ opcua = ["dep:ua", "dep:futures"]
 s7 = ["dep:s7comm"]
 # Allen-Bradley Logix controllers over EtherNet/IP.
 logix = ["dep:enip"]
+# BACnet/IP devices, read by ReadPropertyMultiple or changes of value.
+bacnet = ["dep:bacnet-client", "dep:bacnet-transport", "dep:bacnet-types", "dep:bacnet-encoding", "dep:bytes"]
 # Sparkplug B host application: the edge nodes on an MQTT broker.
 sparkplug = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:srad-app", "dep:srad-client", "dep:srad-eon", "dep:srad-types"]
 
@@ -42,6 +44,11 @@ ua = { package = "async-opcua", version = "0.20.1", default-features = false, fe
 futures = { workspace = true, optional = true }
 s7comm = { version = "0.1", path = "../s7comm", optional = true }
 enip = { version = "0.1", path = "../enip", optional = true }
+bacnet-client = { version = "0.16", default-features = false, optional = true }
+bacnet-transport = { version = "0.16", optional = true }
+bacnet-types = { version = "0.16", optional = true }
+bacnet-encoding = { version = "0.16", optional = true }
+bytes = { workspace = true, optional = true }
 rumqttc = { version = "0.25", optional = true }
 srad-app = { version = "0.4", optional = true }
 srad-client = { version = "0.4", optional = true }
@@ -60,12 +67,19 @@ required-features = ["logix"]
 name = "sparkplug_sim"
 required-features = ["sparkplug"]
 
+[[example]]
+name = "bacnet_sim"
+required-features = ["bacnet"]
+
 [dev-dependencies]
 tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "tcp-server"] }
 ua = { package = "async-opcua", version = "0.20.1", default-features = false, features = ["client", "server"] }
 tempfile = "3"
 s7comm = { version = "0.1", path = "../s7comm", features = ["server"] }
 enip = { version = "0.1", path = "../enip", features = ["server"] }
+# A BACnet device for the BACnet tests and examples/bacnet_sim.rs.
+bacnet-server = "0.16"
+bacnet-objects = "0.16"
 # The Sparkplug tests' in-process broker (srad-eon and rumqttc come with
 # the sparkplug feature, which those tests need).
 bytes = { workspace = true }

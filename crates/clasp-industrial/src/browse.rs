@@ -1,6 +1,6 @@
 //! Looking through a device for points: what a server says it holds, to
 //! pick points from instead of typing their sources. Only protocols whose
-//! devices describe themselves browse (OPC UA, Logix); a Modbus device
+//! devices describe themselves browse (OPC UA, Logix, BACnet); a Modbus device
 //! does not.
 
 use clasp_bridge::BridgeSpec;
@@ -62,6 +62,7 @@ pub struct Browsed {
 pub fn browses(protocol: &str) -> bool {
     (cfg!(feature = "opcua") && protocol == "opcua")
         || (cfg!(feature = "logix") && protocol == "logix")
+        || (cfg!(feature = "bacnet") && protocol == "bacnet")
 }
 
 /// Look through the device `spec` names, at `at` (a source; the device's
@@ -84,6 +85,11 @@ pub async fn browse(spec: &BridgeSpec, at: Option<&str>) -> Result<Browsed, Stri
     if spec.protocol == "logix" {
         let settings = crate::logix::Settings::from_options(&spec.addr, &options)?;
         return crate::logix::browse(&settings, at).await;
+    }
+    #[cfg(feature = "bacnet")]
+    if spec.protocol == "bacnet" {
+        let settings = crate::bacnet::Settings::from_options(&spec.addr, &options)?;
+        return crate::bacnet::browse(&settings, at).await;
     }
     let _ = (at, options);
     unreachable!("browses() is false without a browsing protocol")

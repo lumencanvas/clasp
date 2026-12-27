@@ -20,6 +20,8 @@
 //! [`handles`] and [`create_bridge`] before `clasp_bridge::create_bridge`.
 
 pub mod announce;
+#[cfg(feature = "bacnet")]
+pub mod bacnet;
 pub mod bridge;
 pub mod browse;
 pub mod config;
@@ -62,6 +64,7 @@ const ALL: &[&str] = &[
     "opcua",
     "s7",
     "logix",
+    "bacnet",
     "sparkplug",
     "sparkplug-edge",
 ];
@@ -79,6 +82,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("opcua", cfg!(feature = "opcua")),
         ("s7", cfg!(feature = "s7")),
         ("logix", cfg!(feature = "logix")),
+        ("bacnet", cfg!(feature = "bacnet")),
         ("sparkplug", cfg!(feature = "sparkplug")),
         ("sparkplug-edge", cfg!(feature = "sparkplug")),
     ]
@@ -119,6 +123,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     if protocol == "logix" {
         names.extend(logix::OPTIONS);
     }
+    #[cfg(feature = "bacnet")]
+    if protocol == "bacnet" {
+        names.extend(bacnet::OPTIONS);
+    }
     let _ = protocol;
     names
 }
@@ -126,7 +134,8 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
 /// Build (but do not start) the gateway `spec` describes. `spec.addr` is
 /// the device: `host:port` for Modbus TCP, a serial port for RTU, the
 /// endpoint URL for OPC UA, the PLC for S7, the device in front of the
-/// controller for Logix, the MQTT broker for Sparkplug.
+/// controller for Logix, the BACnet/IP device for BACnet, the MQTT broker
+/// for Sparkplug.
 pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> {
     let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
     let protocol = ALL
@@ -206,6 +215,24 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
                 .map_err(BridgeError::Mapping)?;
             let make: bridge::MakeDriver = Box::new(move |device| {
                 Ok(Box::new(logix::LogixDriver::new(settings.clone(), device)?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "bacnet")]
+        "bacnet" => {
+            let settings = bacnet::Settings::from_options(&spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            let device =
+                Device::build(&options, &bacnet::BacnetSources, bacnet::OPTIONS, "/bacnet")
+                    .map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                Ok(Box::new(bacnet::BacnetDriver::new(
+                    settings.clone(),
+                    device,
+                )?))
             });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(
