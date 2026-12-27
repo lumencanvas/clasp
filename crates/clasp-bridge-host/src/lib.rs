@@ -30,6 +30,10 @@ mod fake;
 
 pub use activity::{Activity, Counts, Link, Noted};
 pub use clashes::{explain, port_taken};
+/// The industrial gateways, for what they offer beside bridges, such as
+/// looking through a device for points.
+#[cfg(feature = "industrial")]
+pub use clasp_industrial as industrial;
 pub use devices::{devices, Devices, SerialPort};
 pub use error::HostError;
 pub use forward::{forward, forward_with, Forwarding};

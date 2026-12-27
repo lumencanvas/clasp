@@ -3,6 +3,7 @@
 //! Start protocol servers, bridges, and manage CLASP signals from the command line.
 
 mod bridge;
+mod browse;
 mod crypto;
 mod entity;
 mod http_cmd;
@@ -105,6 +106,16 @@ enum Commands {
         /// environment. `-o` options override its keys.
         #[arg(long, env = "CLASP_BRIDGE_OPTIONS", hide = true)]
         options_json: Option<String>,
+
+        /// Look through the device for points instead of running (OPC UA):
+        /// what is under NODE, or the top. Nothing is sent to the router.
+        #[arg(long, value_name = "NODE", num_args = 0..=1, default_missing_value = "")]
+        browse: Option<String>,
+
+        /// With --browse, print the variables found as a points CSV, for
+        /// -o points_csv=@points.csv.
+        #[arg(long, requires = "browse")]
+        as_csv: bool,
     },
 
     /// Start an OSC server
@@ -1029,12 +1040,17 @@ async fn run_bridge(command: Commands, shutdown_rx: &mut mpsc::Receiver<()>) -> 
         token,
         opt,
         options_json,
+        browse,
+        as_csv,
     } = command
     else {
         unreachable!("run_bridge is given the bridge command");
     };
     let (bridge_type, router) = (bridge_type.as_str(), router.as_str());
     let spec = bridge::spec(bridge_type, addr, output, options_json.as_deref(), &opt)?;
+    if let Some(at) = browse {
+        return browse::run(&spec, &at, as_csv).await;
+    }
     println!(
         "{} Starting {} bridge on {} for {}",
         "CLASP".cyan().bold(),
