@@ -135,6 +135,11 @@ impl RulesEngine {
             }
         }
 
+        // Nothing is being evaluated on entry (this takes &mut self, so it
+        // cannot be re-entered); a panic in an earlier call must not leave
+        // a rule marked for good.
+        self.evaluating.clear();
+
         let mut actions = Vec::new();
         let now = Instant::now();
 
