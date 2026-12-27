@@ -248,6 +248,14 @@ fn all() -> Vec<ProtocolInfo> {
         info("opcua", "OPC UA", "url", false, "/opcua", opcua_options()),
         info("s7", "Siemens S7", "device", false, "/s7", s7_options()),
         info(
+            "logix",
+            "Allen-Bradley Logix",
+            "device",
+            false,
+            "/logix",
+            logix_options(),
+        ),
+        info(
             "sparkplug",
             "Sparkplug B",
             "broker",
@@ -427,6 +435,52 @@ fn s7_options() -> Vec<OptionInfo> {
     ]
 }
 
+/// What a Logix bridge takes.
+fn logix_options() -> Vec<OptionInfo> {
+    vec![
+        opt(
+            "points",
+            "points",
+            "The controller's points: name and tag (Speed, Pump.Amps, Program:Main.Step, Flags.3)",
+        ),
+        opt(
+            "slot",
+            "number",
+            "The controller's slot in the chassis (0, as a CompactLogix is)",
+        ),
+        opt(
+            "route",
+            "text",
+            "In place of the slot: the path through modules (1,2,2,10.0.0.9,1,0), or direct for a Micro800",
+        ),
+        choice(
+            "messaging",
+            &["connected", "unconnected"],
+            "How requests go (connected, which falls back by itself)",
+        ),
+        opt(
+            "interval_ms",
+            "number",
+            "How often points are read, in ms (1000)",
+        ),
+        opt(
+            "groups",
+            "json",
+            "More poll groups, such as {\"fast\": 100}",
+        ),
+        opt(
+            "writes",
+            "flag",
+            "Let writes reach the controller (off until turned on)",
+        ),
+        opt(
+            "timeout_ms",
+            "number",
+            "How long to wait for an answer (3000)",
+        ),
+    ]
+}
+
 /// What an OPC UA bridge takes.
 fn opcua_options() -> Vec<OptionInfo> {
     vec![
@@ -507,6 +561,7 @@ mod tests {
             "modbus-rtu",
             "opcua",
             "s7",
+            "logix",
             "sparkplug",
             "sparkplug-edge",
         ] {
