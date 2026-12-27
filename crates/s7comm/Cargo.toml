@@ -13,14 +13,14 @@ readme = "README.md"
 
 [features]
 # A small S7 PLC in memory, for tests and simulators.
-server = ["tokio/rt", "tokio/sync"]
+server = ["tokio/rt"]
 
 [dependencies]
 thiserror = { workspace = true }
-tokio = { version = "1.35", default-features = false, features = ["net", "io-util", "time"] }
+tokio = { version = "1.38", default-features = false, features = ["net", "io-util", "time"] }
 
 [dev-dependencies]
-tokio = { version = "1.35", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
+tokio = { version = "1.38", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
 
 [[test]]
 name = "client_server_test"

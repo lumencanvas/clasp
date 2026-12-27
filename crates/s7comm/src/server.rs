@@ -197,14 +197,17 @@ impl Server {
     }
 
     /// Take connections until the listener fails, each in a task of its
-    /// own.
+    /// own. Dropping the future (or aborting its task) closes them all, as
+    /// a PLC switched off would.
     pub async fn run(self) -> io::Result<()> {
         let config = Arc::new(self.config);
+        let mut sessions = tokio::task::JoinSet::new();
         loop {
             let (stream, _) = self.listener.accept().await?;
+            while sessions.try_join_next().is_some() {}
             let memory = self.memory.clone();
             let config = Arc::clone(&config);
-            tokio::spawn(async move {
+            sessions.spawn(async move {
                 let _ = session(stream, memory, config).await;
             });
         }
