@@ -16,13 +16,14 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | OPC UA out: the router's params served as an OPC UA server, for SCADA, HMIs and historians | `opcua-server` | [OPC UA](opcua.md#serving-the-router) |
 | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs, over S7comm | `s7` | [Siemens S7](s7.md) |
 | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers, over EtherNet/IP | `logix` | [Allen-Bradley Logix](logix.md) |
+| Beckhoff TwinCAT 2 and TwinCAT 3 PLCs, over ADS | `ads` | [Beckhoff TwinCAT (ADS)](ads.md) |
 | Building controllers, air handlers, VAV boxes and meters, over BACnet/IP | `bacnet` | [BACnet/IP](bacnet.md) |
 | Sparkplug B, from the edge nodes on an MQTT broker (Ignition, Opto 22, PLC gateways) | `sparkplug` | [Sparkplug B](sparkplug.md) |
 | Sparkplug B out: the router's params as an edge node, for Ignition or another SCADA host | `sparkplug-edge` | [Sparkplug B](sparkplug.md#edge-node) |
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 
-- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b logix`, `-b bacnet` or `-b sparkplug` on any machine that reaches the device and the router.
+- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b logix`, `-b ads`, `-b bacnet` or `-b sparkplug` on any machine that reaches the device and the router.
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 
@@ -109,6 +110,6 @@ Add a gateway on the console's **Bridges** page. Its points are a table: one row
 
 ## In the Bridge App
 
-In the Bridge app, **Add input** or **Add output**, then **PLC or industrial gear**, asks what the device is and runs it as one of these gateways in the app's bridge service. Its points are a table of name, source, type, access, range and unit, with **More** for the address, byte order, string length, scale, deadband and description. **Paste CSV** reads the same tag lists as the console, **Browse** looks through an OPC UA server, a Logix controller or a BACnet device with the form's settings before anything is saved, and **Save as CSV** writes the table out.
+In the Bridge app, **Add input** or **Add output**, then **PLC or industrial gear**, asks what the device is and runs it as one of these gateways in the app's bridge service. Its points are a table of name, source, type, access, range and unit, with **More** for the address, byte order, string length, scale, deadband and description. **Paste CSV** reads the same tag lists as the console, **Browse** looks through an OPC UA server, a Logix controller, a TwinCAT PLC or a BACnet device with the form's settings before anything is saved, and **Save as CSV** writes the table out.
 
 Each readable point becomes an input jack and each writable one an output jack, with the point's range, so a cable scales to it. Writes are off until **Let cables write to it** is turned on, and a device opened from a patch file always has them off. The card shows the gateway's `_status`: connecting, how many points it reads, points the device refused with the reason on hover, a refused write, or that the device does not answer. See [The Bridge App](../getting-started/bridge-app.md#plcs-and-industrial-gear).

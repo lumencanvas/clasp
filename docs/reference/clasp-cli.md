@@ -185,12 +185,12 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `logix`, `bacnet`, `sparkplug`, `sparkplug-edge` |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `logix`, `ads`, `bacnet`, `sparkplug`, `sparkplug-edge` |
 | `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, device, MIDI port or serial port (table below) |
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
 | `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one. `--help` does not print the variable's value. |
-| `--browse [NODE]` | off | OPC UA, Logix and BACnet: look through the device under `NODE` (a node id; a tag, structure or `Program:Name`; a BACnet object; the top when left out) and print what is there instead of running. Never connects to the router. See [Finding Points](../protocols/opcua.md#finding-points), [Finding the Tags](../protocols/logix.md#finding-the-tags) and [BACnet/IP](../protocols/bacnet.md#quick-start). |
+| `--browse [NODE]` | off | OPC UA, Logix, ADS and BACnet: look through the device under `NODE` (a node id; a tag, structure or `Program:Name`; a TwinCAT program, list or symbol such as `MAIN`; a BACnet object; the top when left out) and print what is there instead of running. Never connects to the router. See [Finding Points](../protocols/opcua.md#finding-points), [Finding the Tags](../protocols/logix.md#finding-the-tags), [Finding the Symbols](../protocols/ads.md#finding-the-symbols) and [BACnet/IP](../protocols/bacnet.md#quick-start). |
 | `--as-csv` | off | With `--browse`, print the variables found as a points CSV, for `-o points_csv=@points.csv` |
 | `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. JSON arrays, objects, `true`, `false` and plain numbers (`3`, `[1,2]`) are taken as JSON; anything else is a string (`007` stays a string). A value starting with `@` is read from the file it names (`-o points=@points.json`), and taken the same way; `@@` starts a value that begins with `@`. |
 
@@ -211,6 +211,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `opcua-server` | `/plant` | Where it listens (`127.0.0.1:4840`; `:4840` for every interface) | `writes` (false), `endpoint_host`, `security` (`none` or `encrypt`), `username`, `password`, `trust_clients` (false), `pki_dir` (`pki/opcua-server/<id>`), `namespace_uri` (`urn:clasp`). See [Serving the Router](../protocols/opcua.md#serving-the-router). |
 | `s7` | `/s7` | The PLC, `host` or `host:port` (port 102), required | `points` or `points_csv` (required; a TIA Portal tag table works), `rack` (0), `slot` (1), `connection` (`pg`, `op`, `basic`), `local_tsap` and `remote_tsap` (for a LOGO!, instead of rack and slot), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000), `max_gap`, `max_block` (222). See [Siemens S7](../protocols/s7.md) |
 | `logix` | `/logix` | The device in front of the controller, `host` or `host:port` (port 44818), required | `points` or `points_csv` (required; a Studio 5000 tag export works), `slot` (0) or `route` (`1,2,2,10.0.0.9,1,0`, or `direct` for a Micro800), `messaging` (`connected` or `unconnected`), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000). See [Allen-Bradley Logix](../protocols/logix.md) |
+| `ads` | `/ads` | The PLC, `host` or `host:port` (port 48898), required; it needs a route for this computer | `points` or `points_csv` (required), `ams_net_id` (this computer's address and `.1.1`), `target_net_id` (asked of the PLC), `ams_port` (851; 801 for TwinCAT 2), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000). See [Beckhoff TwinCAT (ADS)](../protocols/ads.md) |
 | `bacnet` | `/bacnet` | The device, `host` or `host:port` (UDP port 47808), required | `points` or `points_csv` (required), `device_id`, `priority` (16), `interval_ms` (1000), `groups`, `writes` (false), `cov` (false), `cov_lifetime_s` (300), `status_flags` (true), `batch` (20), `local_port` (any), `interface`, `timeout_ms` (3000), `retries` (1). See [BACnet/IP](../protocols/bacnet.md) |
 | `sparkplug` | `/sparkplug` | The MQTT broker, `host:port` (`localhost:1883`), `mqtts://` for TLS | `group` (one or a list; all when left out), `host_id` (`clasp-<id>`), `writes` (false), `rebirth` (true), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Sparkplug B](../protocols/sparkplug.md). |
 | `sparkplug-edge` | `/edge` | The MQTT broker, as for `sparkplug` | `group` (`CLASP`), `node` (the bridge's id, which changes at each run: give one), `primary_host`, `writes` (false), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Edge Node](../protocols/sparkplug.md#edge-node). |
@@ -242,6 +243,9 @@ clasp bridge -b s7 -a 10.0.0.8 -o slot=2 -o namespace=/plant/oven -o points=@poi
 
 # A ControlLogix in slot 3 behind the 1756-EN2T at 10.0.0.20, its tags as /plant/line2/*
 clasp bridge -b logix -a 10.0.0.20 -o slot=3 -o namespace=/plant/line2 -o points=@points.json
+
+# A TwinCAT 3 PLC's symbols as /plant/press/*, after a route for this computer on it
+clasp bridge -b ads -a 10.0.0.30 -o namespace=/plant/press -o points=@points.json
 
 # An air handler's objects over BACnet/IP, its setpoint commanded at priority 8
 clasp bridge -b bacnet -a 10.0.0.40 -o priority=8 -o writes=true -o points=@ahu.json

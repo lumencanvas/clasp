@@ -15,6 +15,7 @@ Protocols in this release:
 | `opcua-server` | `opcua-server` | The params under a namespace, served as an OPC UA server |
 | `s7` | `s7` | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs over S7comm (PUT/GET) |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
+| `ads` | `ads` | Beckhoff TwinCAT 2 and TwinCAT 3 PLCs' symbols over ADS |
 | `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
 | `sparkplug` | `sparkplug` | The edge nodes on a Sparkplug B MQTT broker, as a host application |
 | `sparkplug-edge` | `sparkplug` | The params under a namespace, as a Sparkplug B edge node |
@@ -22,7 +23,8 @@ Protocols in this release:
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
 OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm) and Logix on
-[enip](https://crates.io/crates/enip) (both from this repository), BACnet on
+[enip](https://crates.io/crates/enip) (both from this repository), ADS on
+[ads](https://crates.io/crates/ads), BACnet on
 [bacnet-client](https://crates.io/crates/bacnet-client), Sparkplug on [srad](https://crates.io/crates/srad) over
 [rumqttc](https://crates.io/crates/rumqttc).
 
@@ -65,7 +67,7 @@ then params on the router.
 | `name` | Unique on the device: letters, digits, `_`, `-`, `.` |
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace (default: the name), such as `tank/level` |
-| `type` | Optional for OPC UA, Logix and BACnet, which type their own values. `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes; for S7 the STRING's declared length). IEC names (`sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint`, `lword`) work too |
+| `type` | Optional for OPC UA, Logix, ADS and BACnet, which type their own values. `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes; for S7 the STRING's declared length). IEC names (`sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint`, `lword`) work too |
 | `order` | `ABCD` (default, big endian), `CDAB` (words swapped), `BADC` (bytes swapped), `DCBA` (little endian) |
 | `scale` | `{"gain": 0.1, "offset": 0}` or `{"raw": [0, 27648], "eng": [0, 100]}` |
 | `deadband` | Publish only changes this big: a number, or a percent of `range` like `"2%"` |
@@ -87,7 +89,7 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/logix`, `/bacnet`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/logix`, `/ads`, `/bacnet`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -283,6 +285,26 @@ group is read in as few Multiple Service Packets as fit, and a write goes
 in the tag's own type. `logix::browse` lists tags, programs, members and
 elements. Tested so far against `enip`'s controller in memory only.
 `examples/logix_sim.rs` is a CompactLogix to try it on.
+
+## Beckhoff TwinCAT (ADS)
+
+Sources are symbol names as TwinCAT writes them: `MAIN.fTemp`,
+`GVL.aSpeeds[2]`, `MAIN.stMotor.fAmps`, or a whole array of numbers as a
+list; or an index group and offset, `0x4020:10`, with a `type`. The PLC
+types each symbol, so `type` is optional; STRING is Windows-1252 text and
+WSTRING UTF-16.
+
+Options: `ams_net_id` (this computer's address and `.1.1`, as the PLC's
+route for it says), `target_net_id` (asked of the PLC over UDP, else its
+address and `.1.1`), `ams_port` (851; 801 for TwinCAT 2) and `timeout_ms`
+(3000). TwinCAT takes one ADS connection from a computer, so every gateway
+in a process to one PLC shares one connection. A probe before connecting
+says plainly when a route, a NetId or the port is wrong. Each poll group
+is one sum read with the symbol version first, and a download looks the
+symbols up again; a write goes by a handle for the symbol's name.
+`ads::browse` lists programs, global lists, members and elements. Tested
+so far against a PLC in memory only. `examples/ads_sim.rs` is a TwinCAT 3
+PLC to try it on.
 
 ## BACnet/IP
 
