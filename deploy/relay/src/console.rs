@@ -54,6 +54,7 @@ pub fn start(
     router: &Router,
     protocols: &[&str],
     keys: Option<Arc<clasp_console::Keys>>,
+    #[cfg(feature = "bridges")] bridges: Option<Arc<crate::bridges::Hosting>>,
 ) -> Result<()> {
     let args = &config.console;
     if !args.console {
@@ -85,6 +86,10 @@ pub fn start(
     }
     #[cfg(feature = "lens")]
     console.use_lenses(lenses::lenses(config));
+    #[cfg(feature = "bridges")]
+    if let Some(bridges) = bridges {
+        console.use_bridges(Arc::new(crate::bridges::page::Page(bridges)));
+    }
     // The binary's settings, changed from the console and applied by a
     // restart. A relay embedded as a library shows its settings only.
     if let Some(host) = crate::managed::host::host() {

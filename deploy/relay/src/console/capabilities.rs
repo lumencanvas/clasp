@@ -28,6 +28,10 @@ pub(super) fn capabilities(c: &RelayConfig) -> Vec<String> {
         ),
         ("app_config", c.app_config.is_some()),
         ("rules", cfg!(feature = "rules") && c.rules.is_some()),
+        (
+            "bridges",
+            cfg!(feature = "bridges") && crate::bridges::file(c).is_some(),
+        ),
         ("lenses", cfg!(feature = "lens") && c.lenses.is_some()),
         (
             "journal",

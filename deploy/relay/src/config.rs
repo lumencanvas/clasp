@@ -182,6 +182,11 @@ pub struct RelayConfig {
     // -- Rules --
     pub rules: Option<PathBuf>,
 
+    // -- Bridges --
+    /// The bridges file (`--bridges`); with the console on and none named,
+    /// `bridges.json` in its data folder.
+    pub bridges: Option<PathBuf>,
+
     // -- Lenses --
     pub lenses: Option<PathBuf>,
 
@@ -281,6 +286,7 @@ impl Default for RelayConfig {
             token_verify_key: Vec::new(),
             registry_db: None,
             rules: None,
+            bridges: None,
             lenses: None,
             app_config: None,
             federation_hub: None,
@@ -375,6 +381,7 @@ impl TryFrom<Cli> for RelayConfig {
             token_verify_key: cli.token_verify_key,
             registry_db: cli.registry_db,
             rules: cli.rules,
+            bridges: cli.bridges,
             lenses: cli.lenses,
             app_config,
             federation_hub: cli.federation_hub,

@@ -178,6 +178,13 @@ fn features(c: &RelayConfig) -> Vec<Feature> {
             Some("--rules"),
         ),
         f(
+            "Bridges",
+            "OSC, Art-Net, sACN, DMX, MQTT and more, run by the relay",
+            cfg!(feature = "bridges"),
+            crate::bridges::file(c).is_some(),
+            Some("--bridges"),
+        ),
+        f(
             "Lenses",
             "WASM transforms on writes",
             cfg!(feature = "lens"),

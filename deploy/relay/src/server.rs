@@ -82,6 +82,9 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
     // Keys made in the console, checked beside the other tokens.
     #[cfg(feature = "console")]
     let console_keys = crate::console::keys(&config)?;
+    crate::bridges::refuse_without_feature(&config)?;
+    #[cfg(feature = "bridges")]
+    let bridge_tokens = crate::bridges::tokens(&config);
     // The relay's token validator once auth is on, for other servers that
     // check tokens (rendezvous).
     #[cfg_attr(not(feature = "rendezvous"), allow(unused_variables))]
@@ -92,14 +95,26 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
         &journal,
         #[cfg(feature = "console")]
         console_keys.as_ref(),
+        #[cfg(feature = "bridges")]
+        bridge_tokens.as_ref(),
     )
     .await?;
+    let router = Arc::new(router);
+    #[cfg(feature = "bridges")]
+    let bridges = crate::bridges::Hosting::start(&config, &router, bridge_tokens)?;
 
     let (multi_config, protocols) = protocols::multi_protocol_config(&config)?;
     protocols::log_banner(&config, &router, &protocols);
     persist::log_config(&config);
     #[cfg(feature = "console")]
-    crate::console::start(&config, &router, &protocols, console_keys)?;
+    crate::console::start(
+        &config,
+        &router,
+        &protocols,
+        console_keys,
+        #[cfg(feature = "bridges")]
+        bridges.clone(),
+    )?;
     #[cfg(not(feature = "console"))]
     if config.console.console {
         anyhow::bail!("this relay was built without the console; rebuild with the `console` feature");
@@ -150,6 +165,8 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
         persist: config.persist.clone(),
         #[cfg(feature = "nats")]
         nats_bus,
+        #[cfg(feature = "bridges")]
+        bridges,
     };
     shutdown::serve_until_shutdown(&router, multi_config, drain).await
 }

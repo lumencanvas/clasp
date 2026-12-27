@@ -30,6 +30,7 @@ fn made(c: &RelayConfig) -> Vec<(&'static str, Vec<PathBuf>)> {
         ("--persist", one(&c.persist)),
         ("--registry-db", one(&c.registry_db)),
         ("--auth-db", vec![PathBuf::from(&c.auth_db)]),
+        ("--bridges", one(&c.bridges)),
     ]
 }
 

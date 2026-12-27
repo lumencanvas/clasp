@@ -39,6 +39,7 @@
 pub mod announce;
 pub mod app_config;
 pub mod auth;
+pub mod bridges;
 pub mod config;
 #[cfg(feature = "console")]
 pub mod console;
