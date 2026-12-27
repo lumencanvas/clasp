@@ -67,6 +67,7 @@ pub mod admin;
 mod background;
 mod config;
 mod hooks;
+mod local;
 mod presence_heartbeat;
 mod serve;
 mod teardown;
@@ -694,6 +695,9 @@ mod background_task_tests;
 
 #[cfg(all(test, feature = "mqtt-server", feature = "osc-server"))]
 mod adapter_stop_tests;
+
+#[cfg(test)]
+mod local_tests;
 
 #[cfg(test)]
 mod peer_harness;
