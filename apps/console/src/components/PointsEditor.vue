@@ -16,17 +16,22 @@ const props = defineProps<{ modelValue: PointConfig[] | undefined; problem: stri
 const emit = defineEmits<{ 'update:modelValue': [points: PointConfig[]] }>()
 
 const points = computed(() => props.modelValue ?? [])
-// OPC UA and Logix values come typed from the device: no byte order, no
-// string length, and a node id or a tag's name for a source.
+// OPC UA, Logix and BACnet values come typed from the device: no byte
+// order, no string length, and a node id, a tag's name or an object for a
+// source.
 const logix = computed(() => props.protocol === 'logix')
-const typed = computed(() => props.protocol === 'opcua' || logix.value)
-// What the device is called: an OPC UA server, a Logix controller.
-const device = computed(() => (logix.value ? 'controller' : 'server'))
+const bacnet = computed(() => props.protocol === 'bacnet')
+const typed = computed(() => props.protocol === 'opcua' || logix.value || bacnet.value)
+// What the device is called: an OPC UA server, a Logix controller, a
+// BACnet device.
+const device = computed(() => (logix.value ? 'controller' : bacnet.value ? 'device' : 'server'))
 // S7 values are big endian, as S7 CPUs hold them: no byte order either.
 const s7 = computed(() => props.protocol === 's7')
 const ordered = computed(() => !typed.value && !s7.value)
 const sourceHint = computed(() =>
-  logix.value
+  bacnet.value
+    ? 'an object, as building tools write it: AV3, analog-value:3, BO1; a property after a dot, AI1.units, else its present value. An analog value is a number, a binary one on or off, a multi-state one its state from 1.'
+    : logix.value
     ? "a tag's name as Studio 5000 writes it: Line_Speed, Pump.Amps for a member, Recipe[3] for an element, Program:MainProgram.Step for a program's tag, Status.3 for one bit. Type is optional: the controller says it."
     : typed.value
     ? 'a node id: ns=2;s=Line1.Temp, i=2258, or nsu=urn:plant;s=Temp to name the namespace by URI. Type is optional: the server says it.'
@@ -34,9 +39,9 @@ const sourceHint = computed(() =>
       ? 'an S7 address as STEP 7 writes it: DB1.DBD4, DB1.DBX0.1 for a bit, MW10, IW2, PQW256 (only written), T5. Its size letter fits the type: W for an int, D for a real or dint, B for a byte, and for a string the byte it starts at.'
       : '40001, hr:0, coil:5, 40001.3 for one bit, 40001@2 for unit 2.',
 )
-const sourceExample = computed(() => (logix.value ? 'Line_Speed' : typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : '40001'))
+const sourceExample = computed(() => (bacnet.value ? 'AV3' : logix.value ? 'Line_Speed' : typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : '40001'))
 const csvExample = computed(() =>
-  logix.value ? 'name,source,unit\nspeed,Line_Speed,m/min' : typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : 'name,source,type,unit\ntemp,40001,float32,C',
+  bacnet.value ? 'name,source,unit\nsetpoint,AV3,C' : logix.value ? 'name,source,unit\nspeed,Line_Speed,m/min' : typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : 'name,source,type,unit\ntemp,40001,float32,C',
 )
 const columns = computed(() => (ordered.value ? 12 : 11))
 const flagged = computed(() => namedPoint(props.problem))
@@ -146,7 +151,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
     <div class="row" style="justify-content: space-between; flex-wrap: wrap; gap: 8px">
       <span class="dim" style="font-size: 12px">Points: each a param under the namespace, read from <b>source</b>, {{ sourceHint }}</span>
       <div class="row" style="gap: 6px">
-        <button v-if="browse !== undefined" type="button" class="btn sm" :disabled="!browse" :title="browse ? undefined : logix ? 'Give the controller\'s address first' : 'Give the server\'s URL first'" :aria-expanded="browsing" @click="browsing = !browsing">Browse the {{ device }}</button>
+        <button v-if="browse !== undefined" type="button" class="btn sm" :disabled="!browse" :title="browse ? undefined : logix || bacnet ? `Give the ${device}'s address first` : 'Give the server\'s URL first'" :aria-expanded="browsing" @click="browsing = !browsing">Browse the {{ device }}</button>
         <button type="button" class="btn sm" @click="pasting = !pasting">{{ pasting ? 'Close' : 'Paste CSV' }}</button>
         <button v-if="points.length" type="button" class="btn sm" @click="download">Download CSV</button>
       </div>
