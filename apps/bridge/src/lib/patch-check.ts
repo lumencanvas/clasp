@@ -6,10 +6,12 @@
 
 import type { Connection, Protocol, SignalRoute } from './types'
 import type { DeviceJacks, Jack } from './patch-model'
+import { INDUSTRIAL, isIndustrial } from './patch-model'
 import { SIG_TYPES } from './signal-types'
+import { readIndustrial } from './industrial-check'
 
 export const DEVICE_PROTOCOLS: readonly Protocol[] = [
-  'osc', 'midi', 'artnet', 'sacn', 'dmx', 'mqtt', 'websocket', 'socketio', 'http',
+  'osc', 'midi', 'artnet', 'sacn', 'dmx', 'mqtt', 'websocket', 'socketio', 'http', ...INDUSTRIAL,
 ]
 
 // The settings a saved device keeps (see saveConnections), less secrets,
@@ -39,6 +41,7 @@ export function readDevice(d: unknown): Partial<Connection> | null {
   if (Array.isArray(d.topics)) out.topics = d.topics.filter(isText)
   if (Array.isArray(d.unicastDestinations)) out.unicastDestinations = d.unicastDestinations.filter(isText)
   if (Array.isArray(d.universes)) out.universes = d.universes.filter(isNumber)
+  if (isIndustrial(protocol)) readIndustrial(d, out)
   if (!isText(out.name)) out.name = String(protocol).toUpperCase()
   return out as Partial<Connection>
 }

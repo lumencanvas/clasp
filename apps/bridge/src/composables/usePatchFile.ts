@@ -59,8 +59,9 @@ async function applyPatch(file: PatchFile, from = 'the patch') {
   notify(
     `Opened ${from}: ${started} of ${count(file.devices.length, 'device')} started, ${count(file.cables.length, 'cable')}.` +
       (refused ? ` ${count(refused, 'device')} left out: a file can add devices, not routers or relays.` : '') +
-      (secrets.length ? ` Enter again: ${secrets.join(', ')}.` : ''),
-    started === file.devices.length && !refused ? 'success' : 'warning'
+      (secrets.length ? ` Enter again: ${secrets.join(', ')}.` : '') +
+      (file.writesOff?.length ? ` Writes are off on ${file.writesOff.join(', ')}: a file never turns them on, so turn them on in each to write.` : ''),
+    started === file.devices.length && !refused && !file.writesOff?.length ? 'success' : 'warning'
   )
 }
 

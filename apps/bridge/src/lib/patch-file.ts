@@ -6,6 +6,8 @@
 import type { Connection, SignalRoute } from './types'
 import type { DeviceJacks, Side } from './patch-model'
 import { readDevice, readJacks, readRoute } from './patch-check'
+import { hadWrites, withoutDeviceSecrets } from './industrial-check'
+import { isIndustrial } from './patch-model'
 
 export const PATCH_VERSION = 1
 
@@ -24,6 +26,8 @@ export interface PatchFile {
   sides?: Record<string, Side[]>
   /** Devices left out on reading: not ones a person can add here. */
   refused?: number
+  /** Industrial devices whose writes the file had on: reading turns them off. */
+  writesOff?: string[]
   cables: SignalRoute[]
   routes: SignalRoute[]
 }
@@ -40,7 +44,7 @@ export function toPatchFile(opts: {
   const devices = opts.connections.map((c) => {
     const copy: Record<string, unknown> = { ...c }
     for (const k of [...SECRET_KEYS, ...LIVE_KEYS]) delete copy[k]
-    return copy as Partial<Connection>
+    return withoutDeviceSecrets(copy as Partial<Connection>)
   })
   const ids = new Set([...devices.map((d) => d.id!), ...opts.extras.map((e) => e.id)])
   const jacks: Record<string, DeviceJacks> = {}
@@ -80,12 +84,16 @@ export function parsePatchFile(text: string): PatchFile | { error: string } {
     list(v).map(read).filter((x): x is T => x !== null)
   const devices = kept(data.devices, readDevice)
   const refused = list(data.devices).length - devices.length
+  const writesOff = list(data.devices)
+    .filter((d: any) => hadWrites(d) && devices.some((k) => k.id === d.id && isIndustrial(k.protocol)))
+    .map((d: any) => devices.find((k) => k.id === d.id)!.name as string)
   return {
     patch: data.patch,
     app: String(data.app ?? ''),
     saved: String(data.saved ?? ''),
     devices,
     refused,
+    ...(writesOff.length ? { writesOff } : {}),
     extras: list(data.extras).filter((e: any) => e && typeof e.id === 'string' && (e.side === 'in' || e.side === 'out')),
     names: readNames(data.names),
     jacks: readJacks(data.jacks),
@@ -119,5 +127,6 @@ export function missingSecrets(d: Partial<Connection>): string[] {
   if (d.authEnabled && d.protocol === 'mqtt') out.push('MQTT password')
   const host = String(d.host ?? '127.0.0.1')
   if ((d.protocol || d.type) === 'http' && d.mode !== 'client' && !['127.0.0.1', 'localhost', '::1'].includes(host)) out.push('HTTP token')
+  if (isIndustrial(d.protocol || d.type) && d.device?.username && !d.device.password) out.push('password')
   return out
 }
