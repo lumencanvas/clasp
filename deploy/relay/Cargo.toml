@@ -94,6 +94,7 @@ bridges = [
     "clasp-bridge-host/socketio",
     "clasp-bridge-host/modbus-rtu",
     "clasp-bridge-host/opcua",
+    "clasp-bridge-host/sparkplug",
 ]
 # MIDI bridges too. On Linux this needs ALSA (libasound2-dev to build).
 bridges-midi = ["bridges", "clasp-bridge-host/midi"]
