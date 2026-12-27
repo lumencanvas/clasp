@@ -1,12 +1,12 @@
 //! TIA Portal tag tables as points.
 //!
-//! A PLC tag table exported from TIA Portal (and saved as CSV) has the
-//! columns Name, Path, Data Type, Logical Address and Comment, then some
-//! for HMI access; rows copied from its editor have Name, Data type,
-//! Address and Comment among others, separated by tabs. German TIA Portal
-//! names them Name, Datentyp, (Logische) Adresse and Kommentar. Either way
-//! the name, type, address and comment are taken as a point's name, type,
-//! source and description, and the other columns left out.
+//! A PLC tag table exported from TIA Portal (and saved as CSV, or copied
+//! from a spreadsheet with its header row, tab separated) has the columns
+//! Name, Path, Data Type, Logical Address and Comment, then some for HMI
+//! access. A header of Name, Data type, Address and Comment is taken too,
+//! and the German names Datentyp, (Logische) Adresse and Kommentar. The
+//! name, type, address and comment become a point's name, type, source and
+//! description, and the other columns are left out.
 
 use crate::datatype::Kind;
 use crate::point::PointConfig;

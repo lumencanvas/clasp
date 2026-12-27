@@ -150,7 +150,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
     <NodeBrowser v-if="browsing && browse" :bridge="browse" :have="sources" @add="addFound" @close="browsing = false" />
 
     <div v-if="pasting" class="card stack" style="gap: 8px; padding: 12px">
-      <span class="dim" style="font-size: 12px">First row names the columns: name, source, and any of address, type, length, order, gain, offset, deadband, unit, min, max, access, group, arm, description. Commas, semicolons or tabs.<template v-if="s7"> A TIA Portal tag table reads as it is: exported and saved as CSV, or rows copied from its editor with their header.</template></span>
+      <span class="dim" style="font-size: 12px">First row names the columns: name, source, and any of address, type, length, order, gain, offset, deadband, unit, min, max, access, group, arm, description. Commas, semicolons or tabs.<template v-if="s7"> A TIA Portal tag table reads as it is: exported and saved as CSV, or its rows copied from a spreadsheet with the header row.</template></span>
       <textarea v-model="csv" class="in m" rows="6" spellcheck="false" aria-label="Points as CSV" :placeholder="csvExample" />
       <div class="row" style="gap: 8px; flex-wrap: wrap">
         <label class="btn sm" style="cursor: pointer">Load a file<input type="file" accept=".csv,text/csv,text/plain" hidden @change="loadFile" /></label>
