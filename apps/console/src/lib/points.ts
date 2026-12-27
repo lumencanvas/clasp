@@ -1,5 +1,6 @@
-// Points of an industrial bridge (Modbus, OPC UA): the shape clasp-industrial
-// reads, and CSV in and out, with the same columns as its points_csv.
+// Points of an industrial bridge (Modbus, OPC UA, S7): the shape
+// clasp-industrial reads, and CSV in and out, with the same columns as its
+// points_csv. A TIA Portal tag table reads as points too, as it does there.
 
 export interface PointConfig {
   name: string
@@ -18,16 +19,18 @@ export interface PointConfig {
   description?: string
 }
 
-export const TYPES = ['bool', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64', 'float32', 'float64', 'bcd16', 'bcd32', 'string']
+export const TYPES = ['bool', 'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64', 'float32', 'float64', 'bcd16', 'bcd32', 'string']
 export const ORDERS = ['ABCD', 'CDAB', 'BADC', 'DCBA']
 export const ACCESS = ['read', 'write', 'readwrite']
 
 export const COLUMNS = ['name', 'source', 'address', 'type', 'length', 'order', 'gain', 'offset', 'deadband', 'unit', 'min', 'max', 'access', 'group', 'arm', 'description']
 
-/** The records of a CSV text, comma or semicolon separated, with quotes. */
+/** The records of a CSV text, separated by commas, semicolons or tabs
+ * (whichever the first row has most; commas on a tie), with quotes. */
 function records(text: string): string[][] {
   const first = text.split(/\r?\n/).find((l) => l.trim()) ?? ''
-  const sep = (first.match(/;/g)?.length ?? 0) > (first.match(/,/g)?.length ?? 0) ? ';' : ','
+  const count = (c: string) => first.split(c).length - 1
+  const sep = ['\t', ';', ','].reduce((best, c) => (count(c) >= count(best) ? c : best))
   const rows: string[][] = []
   let row: string[] = []
   let field = ''
@@ -65,7 +68,8 @@ function records(text: string): string[][] {
 export function pointsFromCsv(text: string): PointConfig[] {
   const rows = records(text.replace(/^\uFEFF/, ''))
   if (!rows.length) throw new Error('the CSV is empty')
-  const header = rows[0].map((h) => h.trim().toLowerCase())
+  const tia = tiaColumns(rows[0].map((h) => h.trim().toLowerCase()))
+  const header = tia ?? rows[0].map((h) => h.trim().toLowerCase())
   const unknown = header.find((h) => h && !COLUMNS.includes(h))
   if (unknown) throw new Error(`column "${unknown}" is not one of ${COLUMNS.join(', ')}`)
   for (const needed of ['name', 'source']) if (!header.includes(needed)) throw new Error(`the CSV needs a "${needed}" column`)
@@ -114,9 +118,68 @@ export function pointsFromCsv(text: string): PointConfig[] {
     if (deadband !== undefined) p.deadband = Number.isFinite(Number(deadband)) ? Number(deadband) : deadband
     const arm = num('arm')
     if (arm !== undefined) p.arm = arm
+    if (tia) tidy(p)
     points.push(p)
   })
   return points
+}
+
+/** A TIA Portal tag table's header as the columns read (the rest left
+ * empty), or null when it is not one: Name, Data Type, Logical Address (or
+ * Address, when copied from the editor) and Comment, in English or German. */
+function tiaColumns(header: string[]): string[] | null {
+  const has = (names: string[]) => header.some((h) => names.includes(h))
+  const isTia = has(['name']) && has(['data type', 'datentyp']) && has(['logical address', 'logische adresse', 'address', 'adresse']) && !has(['source'])
+  if (!isTia) return null
+  const as: Record<string, string> = {
+    name: 'name',
+    'data type': 'type',
+    datentyp: 'type',
+    'logical address': 'source',
+    'logische adresse': 'source',
+    address: 'source',
+    adresse: 'source',
+    comment: 'description',
+    kommentar: 'description',
+  }
+  return header.map((h) => as[h] ?? '')
+}
+
+/** A point from a tag table as the gateway takes it: a name of letters,
+ * digits, _, - and ., and an S7 data type as one of the gateway's. */
+function tidy(p: PointConfig) {
+  p.name = p.name.replace(/[^A-Za-z0-9_.-]/g, '_')
+  const type = p.type?.toLowerCase()
+  if (type === undefined) return
+  const sized = /^string\[\s*(\d+)\s*\]$/.exec(type)
+  if (sized) {
+    p.type = 'string'
+    p.length = Number(sized[1])
+  } else if (type === 'string') {
+    p.type = 'string'
+    p.length ??= 254
+  } else if (['timer', 'counter', 's5time'].includes(type)) p.type = 'uint16'
+  else if (type === 'time') p.type = 'int32'
+  else if (type === 'char') p.type = 'uint8'
+  else p.type = IEC[type] ?? type
+}
+
+/** IEC 61131 type names as the gateway's own. */
+const IEC: Record<string, string> = {
+  sint: 'int8',
+  usint: 'uint8',
+  byte: 'uint8',
+  int: 'int16',
+  uint: 'uint16',
+  word: 'uint16',
+  dint: 'int32',
+  udint: 'uint32',
+  dword: 'uint32',
+  lint: 'int64',
+  ulint: 'uint64',
+  lword: 'uint64',
+  real: 'float32',
+  lreal: 'float64',
 }
 
 function cell(v: unknown): string {

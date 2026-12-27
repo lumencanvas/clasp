@@ -19,14 +19,21 @@ const points = computed(() => props.modelValue ?? [])
 // OPC UA values come typed from the server, as nodes: no byte order, no
 // string length, and a node id for a source.
 const typed = computed(() => props.protocol === 'opcua')
+// S7 values are big endian, as S7 CPUs hold them: no byte order either.
+const s7 = computed(() => props.protocol === 's7')
+const ordered = computed(() => !typed.value && !s7.value)
 const sourceHint = computed(() =>
   typed.value
     ? 'a node id: ns=2;s=Line1.Temp, i=2258, or nsu=urn:plant;s=Temp to name the namespace by URI. Type is optional: the server says it.'
-    : '40001, hr:0, coil:5, 40001.3 for one bit, 40001@2 for unit 2.',
+    : s7.value
+      ? 'an S7 address as STEP 7 writes it: DB1.DBD4, DB1.DBX0.1 for a bit, MW10, IW2, PQW256 (only written), T5. Its size letter fits the type: W for an int, D for a real or dint, B for a byte, and for a string the byte it starts at.'
+      : '40001, hr:0, coil:5, 40001.3 for one bit, 40001@2 for unit 2.',
 )
-const sourceExample = computed(() => (typed.value ? 'ns=2;s=Temp' : '40001'))
-const csvExample = computed(() => (typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : 'name,source,type,unit\ntemp,40001,float32,C'))
-const columns = computed(() => (typed.value ? 11 : 12))
+const sourceExample = computed(() => (typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : '40001'))
+const csvExample = computed(() =>
+  typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : 'name,source,type,unit\ntemp,40001,float32,C',
+)
+const columns = computed(() => (ordered.value ? 12 : 11))
 const flagged = computed(() => namedPoint(props.problem))
 const open = ref<number | null>(null)
 const pasting = ref(false)
@@ -143,7 +150,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
     <NodeBrowser v-if="browsing && browse" :bridge="browse" :have="sources" @add="addFound" @close="browsing = false" />
 
     <div v-if="pasting" class="card stack" style="gap: 8px; padding: 12px">
-      <span class="dim" style="font-size: 12px">First row names the columns: name, source, and any of address, type, length, order, gain, offset, deadband, unit, min, max, access, group, arm, description. Commas or semicolons.</span>
+      <span class="dim" style="font-size: 12px">First row names the columns: name, source, and any of address, type, length, order, gain, offset, deadband, unit, min, max, access, group, arm, description. Commas, semicolons or tabs.<template v-if="s7"> A TIA Portal tag table reads as it is: exported and saved as CSV, or rows copied from its editor with their header.</template></span>
       <textarea v-model="csv" class="in m" rows="6" spellcheck="false" aria-label="Points as CSV" :placeholder="csvExample" />
       <div class="row" style="gap: 8px; flex-wrap: wrap">
         <label class="btn sm" style="cursor: pointer">Load a file<input type="file" accept=".csv,text/csv,text/plain" hidden @change="loadFile" /></label>
@@ -156,12 +163,12 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
     <div style="overflow-x: auto">
       <table class="t pts" style="min-width: 1080px">
         <colgroup>
-          <col style="width: 12%" /><col :style="{ width: typed ? '17%' : '9%' }" /><col style="width: 10%" /><col v-if="!typed" style="width: 8%" /><col style="width: 10%" />
+          <col style="width: 12%" /><col :style="{ width: typed ? '17%' : '9%' }" /><col style="width: 10%" /><col v-if="ordered" style="width: 8%" /><col style="width: 10%" />
           <col style="width: 6%" /><col style="width: 6%" /><col style="width: 6%" /><col style="width: 6%" /><col style="width: 7%" /><col style="width: 9%" /><col />
         </colgroup>
         <thead>
           <tr>
-            <th scope="col">Name</th><th scope="col">Source</th><th scope="col">Type</th><th v-if="!typed" scope="col">Order</th><th scope="col">Access</th>
+            <th scope="col">Name</th><th scope="col">Source</th><th scope="col">Type</th><th v-if="ordered" scope="col">Order</th><th scope="col">Access</th>
             <th scope="col">Unit</th><th scope="col">Gain</th><th scope="col">Min</th><th scope="col">Max</th><th scope="col">Deadband</th><th scope="col">Group</th><th scope="col" />
           </tr>
         </thead>
@@ -173,10 +180,11 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
               <td>
                 <select class="in m" :value="p.type ?? ''" aria-label="Type" @change="field(i, 'type', ($event.target as HTMLSelectElement).value)">
                   <option value="">{{ typed ? "server's" : 'auto' }}</option>
+                  <option v-if="p.type && !TYPES.includes(p.type)" :value="p.type">{{ p.type }}</option>
                   <option v-for="t in TYPES" :key="t" :value="t">{{ t }}</option>
                 </select>
               </td>
-              <td v-if="!typed">
+              <td v-if="ordered">
                 <select class="in m" :value="p.order ?? ''" aria-label="Byte order" @change="field(i, 'order', ($event.target as HTMLSelectElement).value)">
                   <option value="">ABCD</option>
                   <option v-for="o in ORDERS.slice(1)" :key="o" :value="o">{{ o }}</option>
@@ -210,7 +218,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
                 <div class="row" style="gap: 10px; flex-wrap: wrap">
                   <label class="stack" style="gap: 2px"><span class="dim" style="font-size: 11px">Address under the namespace</span><input class="in m" :value="p.address ?? ''" :placeholder="p.name" spellcheck="false" @change="field(i, 'address', ($event.target as HTMLInputElement).value)" /></label>
                   <label class="stack" style="gap: 2px"><span class="dim" style="font-size: 11px">Offset</span><input class="in m" style="width: 90px" :value="num(scaleOf(p)?.offset)" inputmode="decimal" placeholder="0" @change="setScale(i, 'offset', ($event.target as HTMLInputElement).value)" /></label>
-                  <label v-if="p.type === 'string' && !typed" class="stack" style="gap: 2px"><span class="dim" style="font-size: 11px">Length in bytes</span><input class="in m" style="width: 90px" :value="num(p.length)" inputmode="numeric" @change="field(i, 'length', ($event.target as HTMLInputElement).value, true)" /></label>
+                  <label v-if="p.type === 'string' && !typed" class="stack" style="gap: 2px"><span class="dim" style="font-size: 11px">{{ s7 ? 'Characters, as STRING[n]' : 'Length in bytes' }}</span><input class="in m" style="width: 90px" :value="num(p.length)" inputmode="numeric" @change="field(i, 'length', ($event.target as HTMLInputElement).value, true)" /></label>
                   <label v-if="p.access === 'write' || p.access === 'readwrite'" class="stack" style="gap: 2px"><span class="dim" style="font-size: 11px">Arm first, seconds</span><input class="in m" style="width: 90px" :value="num(p.arm)" inputmode="decimal" placeholder="no" @change="field(i, 'arm', ($event.target as HTMLInputElement).value, true)" /></label>
                   <label class="stack" style="gap: 2px; flex: 1; min-width: 220px"><span class="dim" style="font-size: 11px">Description</span><input class="in" :value="p.description ?? ''" @change="field(i, 'description', ($event.target as HTMLInputElement).value)" /></label>
                 </div>
