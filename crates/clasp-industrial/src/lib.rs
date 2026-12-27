@@ -31,6 +31,8 @@ mod fake;
 pub mod memory;
 #[cfg(feature = "modbus")]
 pub mod modbus;
+#[cfg(feature = "opcua")]
+pub mod opcua;
 pub mod point;
 
 pub use bridge::IndustrialBridge;
@@ -44,7 +46,7 @@ pub use point::{Access, Point, PointConfig};
 use clasp_bridge::{Bridge, BridgeError, BridgeSpec};
 
 /// Every protocol this crate knows, built in or not.
-const ALL: &[&str] = &["modbus", "modbus-rtu"];
+const ALL: &[&str] = &["modbus", "modbus-rtu", "opcua"];
 
 /// Whether `protocol` is one of this crate's, so a host sends it here.
 pub fn handles(protocol: &str) -> bool {
@@ -56,6 +58,7 @@ pub fn protocols() -> Vec<&'static str> {
     [
         ("modbus", cfg!(feature = "modbus")),
         ("modbus-rtu", cfg!(feature = "modbus-rtu")),
+        ("opcua", cfg!(feature = "opcua")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)
@@ -72,12 +75,17 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
         names.extend(modbus::OPTIONS);
         names.extend(memory::OPTIONS);
     }
+    #[cfg(feature = "opcua")]
+    if protocol == "opcua" {
+        names.extend(opcua::OPTIONS);
+    }
     let _ = protocol;
     names
 }
 
 /// Build (but do not start) the gateway `spec` describes. `spec.addr` is
-/// the device: `host:port` for TCP, a serial port for RTU.
+/// the device: `host:port` for Modbus TCP, a serial port for RTU, the
+/// endpoint URL for OPC UA.
 pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> {
     let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
     let protocol = ALL
@@ -112,6 +120,20 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
                 Ok(Box::new(MemoryDriver::new(modbus, device, planning)?))
             });
             // Says now, not at start, if the points do not place.
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "opcua")]
+        "opcua" => {
+            let settings = opcua::Settings::from_options(&spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            let device = Device::build(&options, &opcua::OpcUaSources, opcua::OPTIONS, "/opcua")
+                .map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                Ok(Box::new(opcua::OpcUaDriver::new(settings.clone(), device)?))
+            });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(
                 name, protocol, device, make,

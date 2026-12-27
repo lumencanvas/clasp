@@ -11,8 +11,11 @@ Protocols in this release:
 |---|---|---|
 | `modbus` | `modbus` (default) | Modbus TCP, or RTU frames over TCP for serial gateways |
 | `modbus-rtu` | `modbus-rtu` | Modbus RTU on a serial port |
+| `opcua` | `opcua` | An OPC UA server's nodes, through subscriptions |
 
-Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus).
+Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
+on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
+OpenSSL).
 
 ## Quick start
 
@@ -53,7 +56,7 @@ then params on the router.
 | `name` | Unique on the device: letters, digits, `_`, `-`, `.` |
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace (default: the name), such as `tank/level` |
-| `type` | `bool`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes). IEC names (`int`, `dint`, `real`, `lreal`, `word`, `dword`) work too |
+| `type` | Optional for OPC UA, which types its own values. `bool`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes). IEC names (`int`, `dint`, `real`, `lreal`, `word`, `dword`) work too |
 | `order` | `ABCD` (default, big endian), `CDAB` (words swapped), `BADC` (bytes swapped), `DCBA` (little endian) |
 | `scale` | `{"gain": 0.1, "offset": 0}` or `{"raw": [0, 27648], "eng": [0, 100]}` |
 | `deadband` | Publish only changes this big: a number, or a percent of `range` like `"2%"` |
@@ -71,12 +74,12 @@ columns: `name`, `source`, and any of `address`, `type`, `length`, `order`,
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
-| `max_gap` | Unread registers allowed inside one block read (0) |
-| `max_block` | The most registers one read takes |
+| `max_gap` | Modbus: unread registers allowed inside one block read (0) |
+| `max_block` | Modbus: the most registers one read takes |
 
 ## What else is published
 
@@ -95,7 +98,8 @@ point is `write` or `readwrite`, the device has `"writes": true`, the point
 was armed in time when it asks for that, and the value fits the type and
 `range`. Anything else is refused: logged, counted in `_status`, and the
 device's value is put back at the address. Readable points are read back
-at once after a write.
+at once after a write (OPC UA sends the new value through its
+subscription).
 
 The device is the source of truth. Values a router held from before a
 restart are compared with the device and corrected, never written: the
@@ -125,6 +129,38 @@ A block read the device refuses is split into one read per point for good,
 so one missing register marks only its own point bad. Over TCP a timeout
 drops the connection and reconnects; on a serial line it marks the points
 of the unit that did not answer.
+
+## OPC UA
+
+The address is the server's endpoint: `opc.tcp://10.0.0.5:4840/path`, or
+just `10.0.0.5` (`opc.tcp://` and port 4840 are added). A source is a node
+id: `ns=2;s=Line1.Temp`, `i=2258`, `ns=3;g=...`, `ns=1;b=...`, or
+`nsu=urn:plant:line1;s=Temp` to name the namespace by its URI, which stays
+right when the server renumbers its namespaces.
+
+Each poll group is one subscription at the group's interval, so the server
+sends changes and nothing is polled. Values keep the server's types (a
+Float stays a short decimal, a DateTime is RFC 3339 text). A status the
+server calls uncertain publishes the value and puts the status name in
+`_quality`; a bad one marks the point. A write goes as the node's own data
+type, read when the gateway connects.
+
+Options: `security_policy` (`None`, `Basic256Sha256`,
+`Aes128Sha256RsaOaep`, `Aes256Sha256RsaPss`), `security_mode` (`Sign`, or
+`SignAndEncrypt`, the default with a policy), `username` and `password`,
+`pki_dir` (`pki/opcua`), `trust` and `timeout_ms` (5000).
+
+With security on, the gateway makes its own certificate in `pki_dir` and
+checks the server's as `trust` says:
+
+- `first` (default): the first certificate seen is kept in
+  `pki_dir/pinned/`, and a different one later is refused until that file is
+  deleted.
+- `listed`: only certificates in `pki_dir/trusted/certs/`; one not there is
+  saved to `pki_dir/rejected/certs/` for you to check and move.
+- `any`: every certificate, for a test bench.
+
+Without security and without a password nothing is written to disk.
 
 ## Adding a protocol
 

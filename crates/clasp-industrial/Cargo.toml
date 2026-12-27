@@ -7,9 +7,9 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
-keywords = ["modbus", "plc", "industrial", "scada", "clasp"]
+keywords = ["modbus", "opcua", "plc", "industrial", "scada"]
 categories = ["network-programming", "hardware-support"]
-description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU)"
+description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA)"
 readme = "README.md"
 
 [features]
@@ -18,6 +18,8 @@ default = ["modbus"]
 modbus = ["dep:tokio-modbus"]
 # Modbus RTU on a serial port.
 modbus-rtu = ["modbus", "dep:tokio-serial"]
+# OPC UA client: nodes on a server, read through subscriptions.
+opcua = ["dep:ua", "dep:futures"]
 
 [dependencies]
 clasp-core = { workspace = true }
@@ -30,6 +32,10 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "rtu"], optional = true }
 tokio-serial = { version = "5.4", default-features = false, optional = true }
+ua = { package = "async-opcua", version = "0.20.1", default-features = false, features = ["client"], optional = true }
+futures = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "tcp-server"] }
+ua = { package = "async-opcua", version = "0.20.1", default-features = false, features = ["client", "server"] }
+tempfile = "3"
