@@ -18,6 +18,8 @@ The CLASP Console is a web page served by the relay or router itself. It shows:
 - the server's listeners, the features built in and turned on, and every setting in effect, with secrets hidden, which an admin can change (see [Settings](#settings));
 - the people allowed into the console, and an audit log of what they changed.
 
+![The Overview: clients connected, messages in and out a second, values held, traffic over the last hour and what needs attention](../images/console/overview.webp)
+
 A page that needs a feature the server has off says how to turn it on.
 
 The console is off unless you turn it on. It needs nothing else: the page is built into the binary.
@@ -80,6 +82,20 @@ clasp-relay --console --console-admin-password-file /run/secrets/console-admin
 
 The file is read only while no admin exists.
 
+## Clients, Values and the Tap
+
+**Clients** lists everything connected, whatever it speaks, with its message rates, queue and drops. Pick one to see what it subscribes to, what its scopes let it touch and whether it keeps up; an operator can disconnect it there.
+
+![Clients: each connected client with what it speaks, its subscriptions, message rates, queue and how long it has been connected](../images/console/clients.webp)
+
+**Address space** holds every value the relay keeps, by address, as a client joining now would receive it. Pick a value to see who listens to it, who may change it and its recent history, or set a new one.
+
+![The address space: every value the relay holds, grouped by the first part of its address, with a form to set one](../images/console/addresses.webp)
+
+**Signal tap** shows signals as they cross the relay, with who wrote each, and saves what it caught as JSON Lines. The tap never slows real clients: when it cannot keep up it skips, and says how many.
+
+![The signal tap: a live feed of values as they cross the relay, with the time, type, address, value and who wrote it](../images/console/tap.webp)
+
 ## People and Roles
 
 Admins add people from **People and audit**. A new person gets a first password from the admin and must choose their own at first sign-in.
@@ -96,6 +112,8 @@ The console always keeps at least one admin who can sign in.
 A developer is given one or more namespaces when added, or when their role is changed to developer: address prefixes such as `/myapp` or `/shared/lights`, each including everything under it. The relay holds them to those addresses, not only the pages: the value list, the tap and History show only what is inside (asking for everything reads each namespace), setting, publishing, **Check as a client** and who listens outside them are refused, a client key they make may only read or write patterns inside them, they see and revoke only the keys they made, and they see and change only rules whose trigger, conditions and actions are all inside. The rest of the console, such as Overview, Clients and Ways in, they see as a viewer does; they do not disconnect clients, export lists, restart bridges or change the log level. Changing someone's namespaces ends their sign-ins, and a person whose role changes from developer loses them. A key for scripts cannot act as a developer.
 
 The audit log below the people lists what was done through the console, newest first, with who did it, from which address, and whether the chain of hashes is intact. Filter it by person, by what they did, by the last hour, day, week or 30 days, and by text in what it was done to, the detail or the address. **Save as JSON Lines** saves every entry the filters show, oldest first, as they are in `audit.log`, hashes included; saving it is recorded too.
+
+![People and audit: an admin and two developers, one working in /lights and one in /sensors and /door, beside the form to add a person](../images/console/people.webp)
 
 ## Keys for Clients
 
@@ -118,7 +136,9 @@ A script needs neither a cookie nor the console's own request header. A key acts
 
 ## Automations
 
-With a rules file (`--rules rules.json`; a file holding `{"rules": []}` is enough), **Automations** lists each rule in plain words with how often it fired and when it last did. Operators turn rules on and off, add, edit and remove them, with a form or as JSON. A change is live at once and written back to the rules file in the [documented format](../reference/rules-schema.md), so it outlasts a restart. Interval rules follow the change within a second.
+With a rules file (`--rules rules.json`; a file holding `{"rules": []}` is enough), **Automations** lists each rule in plain words with how often it fired and when it last did. Operators turn rules on and off, add, edit and remove them, with a form or as JSON; a developer does the same for rules wholly inside their namespaces. A change is live at once and written back to the rules file in the [documented format](../reference/rules-schema.md), so it outlasts a restart. Interval rules follow the change within a second.
+
+![Automations: four rules written as sentences, each with whether it is on, how often it fired, and a note where one rule watches another](../images/console/automations.webp)
 
 A patch is the simple rule: one control drives another address, as it is, from one range to another, as on or off, or upside down. **Learn** fills in an address by watching for the first one that moves twice, ignoring the ones already moving.
 
@@ -168,6 +188,8 @@ A bridge's password or token is never sent to the page: it shows as kept, and sa
 
 **Diagnostics** answers what an operator on call asks first.
 
+![Diagnostics: health checks grouped by security, certificate and ways in, each saying what it found and what to do](../images/console/diagnostics.webp)
+
 - **Is it healthy** runs checks when the page opens and on **Run all**: does each TCP listener take a connection, do clients need a token, are MQTT or OSC open without one, is the console reachable over plain HTTP from the network, when does the `--cert` certificate end (it warns from 21 days), can the relay write the folders of its snapshot, journal, rules, registry, bridges and console data and is there room on those disks, is the log keeping up, is there room for more clients, does every client keep up, were clients refused at sign-in in the last hour, and, where they are on, the cluster bus and the federation link. Each says what it found and, when something needs doing, what to do, with a link to the setting.
 - **Who is falling behind** lists the clients with messages waiting or dropped, what they lost by signal type, and lets operators disconnect one. When a client's queue is full a value waiting for an address is replaced by the newer one, an event is refused (1,000 in 10 seconds disconnects the client so it starts again from the current values), and a stream, gesture or timeline frame pushes out the oldest one waiting.
 - **What clients are told no** counts every ERROR the relay answered a CLASP client with, by code, in the last hour, day or week and since the relay started, with what the newest of each said; the connected clients refused most and what they were last told; and the newest 50 refused sign-ins with the name the client gave and where it came from, since such a client never shows on **Clients**. MQTT and OSC clients are answered in their own protocols and are not counted.
@@ -184,6 +206,8 @@ A bridge's password or token is never sent to the page: it shows as kept, and sa
 1. Change one or more settings. Nothing happens yet: the changes wait in a tray at the foot of the page.
 2. **Check the change.** The relay reads it with its own command line parser and startup checks, makes sure the files it names are there (or, for files it creates, their folder), and tries each address it would newly listen at. The tray also gives the command line, docker compose service and systemd unit that start the relay this way elsewhere, with secrets as placeholders.
 3. **Apply and restart.** The relay finishes what it was doing as it does on SIGTERM (clients are told to reconnect, state is written), then starts again on the change. You stay signed in.
+
+![Settings: the relay's ways in with what each asks of clients, and the features built in and turned on](../images/console/settings.webp)
 
 If the relay does not start on the change, or stops within five seconds of starting, it goes back to the settings before by itself, and the page says why. A change to the console's own flags (`--console-*`), which could lock you out, goes back unless an admin keeps it within two minutes of the relay starting on it; any other change can be held to the same rule. **Restart the relay** restarts it without a change.
 
