@@ -49,6 +49,8 @@ function deviceAddr(config) {
 function industrialOptions(config) {
   const type = config.type || config.protocol;
   const options = { ...(config.device || {}) };
+  // The namespace is the form's own field (protocols.js withNamespace).
+  delete options.namespace;
   if (type !== 'sparkplug') options.points = Array.isArray(config.points) ? config.points : [];
   options.writes = config.writes === true;
   if (Number(config.intervalMs) > 0 && type !== 'sparkplug') options.interval_ms = Number(config.intervalMs);

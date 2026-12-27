@@ -9,6 +9,7 @@ import { matchPattern } from './pattern-cache'
 import {
   dmxPlace, isUnder, midiPlace, namespaceOf, underNamespace, type MidiKind,
 } from './signal-address'
+import { isIndustrial } from './patch-model'
 
 export type RouteConnection = Pick<Connection, 'type' | 'protocol'> &
   Partial<Pick<Connection, 'namespace' | 'universe' | 'universes' | 'subnet'>>
@@ -117,6 +118,10 @@ export function targetAddress(
     const path = address.startsWith('/') ? address : `/${address}`
     return namespaces.some((ns) => isUnder(ns, path)) ? path : underNamespace(namespaces[0], path)
   }
+  // An industrial device is written only at an address under its own
+  // namespace: a guess at which device of several would write a PLC
+  // nobody meant to.
+  const industrial = isIndustrial(target.protocol)
 
   if (target.address) {
     let address = target.address
@@ -129,6 +134,9 @@ export function targetAddress(
       address = address.slice(0, -3) + rest
     }
     if (address.includes('*')) return { error: `Target address ${target.address} must not hold a wildcard` }
+    if (industrial && !namespaces.some((ns) => isUnder(ns, address))) {
+      return { error: `${address} is under no ${target.protocol} device's namespace` }
+    }
     return { address: place(address) }
   }
   if (dmxLike(target.protocol)) {
@@ -148,6 +156,7 @@ export function targetAddress(
     return { address: kind === 'cc' ? `${base}/cc/${number}` : `${base}/note` }
   }
   if (target.protocol === 'clasp') return { address: signal.address! }
+  if (industrial) return { error: `A cable to a ${target.protocol} device needs one of its points` }
   return { address: place(localAddress(signal, connections)) }
 }
 

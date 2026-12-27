@@ -15,6 +15,15 @@ const isPair = (v: unknown): v is [number, number] => Array.isArray(v) && v.leng
 /** The gateway options that are secrets: never saved, never read. */
 export const DEVICE_SECRETS = ['password'] as const
 
+/**
+ * Gateway options a file never sets. Whom to trust and where certificates
+ * live are this computer's to say: a file that trusted any server would
+ * have the password typed here go to a server nobody checked. The
+ * namespace, points, poll interval and writes have fields of their own,
+ * which a file sets only through those.
+ */
+const NOT_FROM_FILES = ['trust', 'trust_clients', 'pki_dir', 'tls_ca', 'namespace', 'points', 'interval_ms', 'writes']
+
 const POINT_TEXT = ['address', 'type', 'order', 'unit', 'access', 'group', 'description'] as const
 const POINT_NUMBERS = ['length', 'arm'] as const
 const MOST_POINTS = 10000
@@ -44,7 +53,7 @@ function readOptions(v: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (!isObject(v)) return out
   for (const [k, value] of Object.entries(v)) {
-    if (k === '__proto__' || (DEVICE_SECRETS as readonly string[]).includes(k) || k === 'writes') continue
+    if (k === '__proto__' || (DEVICE_SECRETS as readonly string[]).includes(k) || NOT_FROM_FILES.includes(k)) continue
     if (isText(value) || isNumber(value) || typeof value === 'boolean') out[k] = value
     else if (Array.isArray(value) && value.every(isText)) out[k] = value
     else if (isObject(value) && Object.values(value).every(isNumber)) out[k] = { ...value }

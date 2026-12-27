@@ -6,7 +6,12 @@ import type { Connection } from '../../src/lib/types'
 const plc = {
   id: 'p1', protocol: 'opcua', type: 'opcua', name: 'Plant SCADA', host: 'opc.tcp://10.0.0.7:4840',
   namespace: '/opcua/plant', writes: true, intervalMs: 250,
-  device: { username: 'op', password: 'hunter2', security_policy: 'Basic256Sha256', groups: { fast: 100 }, evil: { a: 'x' } },
+  device: {
+    username: 'op', password: 'hunter2', security_policy: 'Basic256Sha256', groups: { fast: 100 }, evil: { a: 'x' },
+    // Whom to trust, where certificates go and where the device publishes
+    // are this computer's to say.
+    trust: 'any', pki_dir: '/etc', tls_ca: '/etc/passwd', namespace: '/s7/local-plc', points: [], interval_ms: 1, writes: true,
+  },
   points: [
     { name: 'temp', source: 'ns=2;s=Temp', unit: 'C', range: [0, 300], scale: { gain: 0.1 } },
     { name: 'setpoint', source: 'ns=2;s=SP', access: 'readwrite', scale: { raw: [0, 4095], eng: [0, 100] } },
