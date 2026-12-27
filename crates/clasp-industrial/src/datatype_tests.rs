@@ -137,3 +137,16 @@ fn type_names_from_plc_tools_are_taken() {
     assert!(Kind::parse("complex", None).is_err());
     assert!(Order::parse("ACBD").is_err());
 }
+
+#[test]
+fn a_float32_reads_as_its_shortest_decimal() {
+    assert_eq!(widen(22.1), 22.1);
+    assert_eq!(widen(21.734713), 21.734713);
+    assert_eq!(widen(-0.5), -0.5);
+    assert!(widen(f32::NAN).is_nan());
+    let bytes = 22.1f32.to_be_bytes();
+    assert_eq!(
+        Kind::Float32.decode(&bytes, Order::default()),
+        Ok(Value::Float(22.1))
+    );
+}

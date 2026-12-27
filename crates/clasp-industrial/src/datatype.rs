@@ -118,7 +118,7 @@ impl Kind {
                     Err(_) => Value::Float(n as f64),
                 }
             }
-            Kind::Float32 => float(f32::from_be_bytes(take(b)) as f64)?,
+            Kind::Float32 => float(widen(f32::from_be_bytes(take(b))))?,
             Kind::Float64 => float(f64::from_be_bytes(take(b)))?,
             Kind::Bcd16 => Value::Int(bcd(&b[..2])?),
             Kind::Bcd32 => Value::Int(bcd(&b[..4])?),
@@ -262,6 +262,15 @@ fn take<const N: usize>(b: &[u8]) -> [u8; N] {
     out
 }
 
+/// A float32 as the f64 with the shortest decimal that reads back as it,
+/// so 22.1 stays 22.1 rather than 22.100000381469727.
+pub fn widen(f: f32) -> f64 {
+    if !f.is_finite() {
+        return f64::from(f);
+    }
+    f.to_string().parse().unwrap_or(f64::from(f))
+}
+
 fn float(f: f64) -> Result<Value, String> {
     if f.is_finite() {
         Ok(Value::Float(f))
@@ -295,7 +304,7 @@ fn to_bcd(mut n: u32, bytes: usize) -> Vec<u8> {
     out
 }
 
-fn truthy(value: &Value) -> Result<bool, String> {
+pub(crate) fn truthy(value: &Value) -> Result<bool, String> {
     match value {
         Value::Bool(b) => Ok(*b),
         Value::Int(n) => Ok(*n != 0),
@@ -304,7 +313,7 @@ fn truthy(value: &Value) -> Result<bool, String> {
     }
 }
 
-fn number(value: &Value) -> Result<f64, String> {
+pub(crate) fn number(value: &Value) -> Result<f64, String> {
     match value {
         Value::Int(n) => Ok(*n as f64),
         Value::Float(f) if f.is_finite() => Ok(*f),
@@ -314,7 +323,7 @@ fn number(value: &Value) -> Result<f64, String> {
 }
 
 /// A whole number in `min..=max`. A float is rounded to the nearest.
-fn int(value: &Value, min: i128, max: i128) -> Result<i128, String> {
+pub(crate) fn int(value: &Value, min: i128, max: i128) -> Result<i128, String> {
     let n = match value {
         Value::Int(n) => i128::from(*n),
         Value::Bool(b) => i128::from(*b),
