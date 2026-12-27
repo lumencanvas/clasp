@@ -18,6 +18,7 @@ const { studioCommand } = require('./studio-engine');
 const { parseLogLine } = require('./log-line');
 const { assertProtocolBuilt } = require('./protocols');
 const { bridgeSpec } = require('./bridge-spec');
+const { namespaceTaken } = require('./gateway-namespaces');
 
 function createServerStats() {
   return {
@@ -243,6 +244,9 @@ function createBridgeServer(config, logMessage, port = null) {
 }
 
 async function startBridge(config) {
+  const live = [...runningServers.values()].filter((s) => s.status !== 'error' && s.status !== 'stopped');
+  const taken = namespaceTaken(config, live.map((s) => s.config));
+  if (taken) throw new Error(taken);
   const { request, port, log } = bridgeSpec(config);
   if (!isBridgeReady()) throw new Error('Bridge service not ready');
   await createBridgeOnService({ type: 'create_bridge', id: config.id, ...request });
