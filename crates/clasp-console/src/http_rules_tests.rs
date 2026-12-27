@@ -97,3 +97,84 @@ async fn a_bad_rule_is_refused_and_a_rule_watching_another_is_noted() {
     assert_eq!(notes("watcher"), 1, "writer writes what watcher watches");
     assert_eq!(notes("writer"), 0, "nothing writes what writer watches");
 }
+
+#[tokio::test]
+async fn a_developer_changes_only_rules_inside_their_namespaces() {
+    let (rig, _) = rules_rig("rules-dev");
+    let admin = rig.admin().await;
+    rig.call(
+        "POST",
+        "/api/people",
+        Some(&admin),
+        Some(json!({"name": "dev", "role": "developer", "password": OTHER, "namespaces": ["/myapp"]})),
+    )
+    .await;
+    let dev = rig.login("dev", OTHER).await;
+    rig.call(
+        "POST",
+        "/api/password",
+        Some(&dev),
+        Some(json!({"current": OTHER, "new": "amber canyon wool drift"})),
+    )
+    .await;
+    let rule = |id: &str, pattern: &str, address: &str| {
+        json!({"id": id, "trigger": {"type": "on_change", "pattern": pattern},
+               "actions": [{"type": "set", "address": address, "value": 1}]})
+    };
+    let theirs = rig
+        .call(
+            "POST",
+            "/api/rules",
+            Some(&admin),
+            Some(rule("house", "/lights/*", "/lights/all")),
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::CREATED);
+    let mine = rig
+        .call(
+            "POST",
+            "/api/rules",
+            Some(&dev),
+            Some(rule("mine", "/myapp/in/*", "/myapp/out")),
+        )
+        .await;
+    assert_eq!(mine.status, StatusCode::CREATED, "{}", mine.body);
+    for bad in [
+        rule("reach", "/myapp/in/*", "/lights/all"),
+        rule("watch", "/**", "/myapp/out"),
+        rule("house", "/myapp/in/*", "/myapp/out"),
+    ] {
+        let reply = rig
+            .call("POST", "/api/rules", Some(&dev), Some(bad.clone()))
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{bad}");
+    }
+    let listed = rig.call("GET", "/api/rules", Some(&dev), None).await;
+    let ids: Vec<&str> = listed.body["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["mine"]);
+    for (method, path, body) in [
+        (
+            "POST",
+            "/api/rules/house/enabled",
+            Some(json!({"enabled": false})),
+        ),
+        ("DELETE", "/api/rules/house", None),
+    ] {
+        let reply = rig.call(method, path, Some(&dev), body).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+    let off = rig
+        .call(
+            "POST",
+            "/api/rules/mine/enabled",
+            Some(&dev),
+            Some(json!({"enabled": false})),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::NO_CONTENT);
+}

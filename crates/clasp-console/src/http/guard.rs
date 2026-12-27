@@ -268,6 +268,7 @@ fn keyed(token: &str, parts: &Parts, state: &Shared) -> Result<Caller, ApiError>
             created_at: key.created_at,
             failed: 0,
             locked: false,
+            namespaces: Vec::new(),
         },
         token: String::new(),
         ip,

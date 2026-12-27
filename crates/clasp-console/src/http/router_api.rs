@@ -360,17 +360,23 @@ pub(crate) fn admin_error(error: AdminError) -> ApiError {
 
 pub(crate) async fn params(
     State(state): State<Shared>,
-    _: Caller,
+    caller: Caller,
     Query(query): Query<ParamsQuery>,
 ) -> ApiResult<ParamsBody> {
-    let (params, total) = state
-        .router
-        .params_starting(
-            &query.pattern,
-            &query.starts_with,
-            query.limit.clamp(1, 5000),
-        )
-        .map_err(admin_error)?;
+    let limit = query.limit.clamp(1, 5000);
+    let mut params = Vec::new();
+    let mut total = 0;
+    for pattern in caller.within(&query.pattern)? {
+        let (found, count) = state
+            .router
+            .params_starting(&pattern, &query.starts_with, limit)
+            .map_err(admin_error)?;
+        params.extend(found);
+        total += count;
+    }
+    // Several namespaces' pages, merged.
+    params.sort_by(|a, b| a.address.cmp(&b.address));
+    params.truncate(limit);
     Ok(Json(ParamsBody {
         params: params.into_iter().map(Into::into).collect(),
         total,
@@ -397,6 +403,7 @@ pub(crate) async fn set(
     Json(body): Json<SetBody>,
 ) -> ApiResult<SetResult> {
     caller.may(Action::Write)?;
+    caller.may_address(&body.address)?;
     let shown = body.value.to_string();
     let revision = tokio::time::timeout(
         Duration::from_secs(10),

@@ -111,6 +111,7 @@ async fn a_key_needs_a_role_and_a_sensible_life() {
     let admin = rig.admin().await;
     for body in [
         json!({"label": "x", "role": "owner", "days": 30}),
+        json!({"label": "x", "role": "developer", "days": 30}),
         json!({"label": "x", "role": "viewer", "days": 0}),
         json!({"label": "x", "role": "viewer", "days": 99999}),
         json!({"label": "", "role": "viewer"}),

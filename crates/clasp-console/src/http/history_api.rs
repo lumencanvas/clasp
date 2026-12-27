@@ -57,6 +57,7 @@ pub(crate) async fn search(
             "A pattern starts with /, such as /lights/**.",
         ));
     }
+    let pattern = caller.one_within(&pattern)?;
     let query = HistoryQuery {
         pattern,
         from: q.from,
@@ -97,8 +98,9 @@ pub(crate) async fn state_at(
             "A pattern starts with /, such as /lights/**.",
         ));
     }
+    let pattern = caller.one_within(&q.pattern)?;
     host(&state)?
-        .state_at(q.pattern, q.at)
+        .state_at(pattern, q.at)
         .await
         .map(Json)
         .map_err(ApiError::bad)

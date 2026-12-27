@@ -141,7 +141,48 @@ fn write_beside(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, contents)
 }
 
-pub(crate) async fn list(State(state): State<Shared>, _: Caller) -> ApiResult<RulesBody> {
+/// Whether every address `rule` reads or writes is one `caller` may: for
+/// a developer, inside their namespaces.
+fn reachable(caller: &Caller, rule: &Rule) -> bool {
+    if caller.namespaces().is_none() {
+        return true;
+    }
+    let trigger = match &rule.trigger {
+        Trigger::OnChange { pattern } | Trigger::OnEvent { pattern } => {
+            caller.may_pattern(pattern).is_ok()
+        }
+        Trigger::OnThreshold { address, .. } => caller.sees(address),
+        Trigger::OnInterval { .. } => true,
+    };
+    trigger
+        && rule.conditions.iter().all(|c| caller.sees(&c.address))
+        && rule.actions.iter().all(|a| match a {
+            RuleAction::Set { address, .. }
+            | RuleAction::Publish { address, .. }
+            | RuleAction::SetFromTrigger { address, .. } => caller.sees(address),
+            RuleAction::Delay { .. } => true,
+        })
+}
+
+/// Refuse a developer a rule that reaches outside their namespaces.
+fn may_edit(caller: &Caller, state: &Shared, id: &str) -> Result<(), ApiError> {
+    if caller.namespaces().is_none() {
+        return Ok(());
+    }
+    match state.router.rules().into_iter().find(|r| r.rule.id == id) {
+        Some(listed) if !reachable(caller, &listed.rule) => Err(outside_rule()),
+        _ => Ok(()),
+    }
+}
+
+fn outside_rule() -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "That rule reaches outside where you work: a developer changes rules whose addresses are all inside their namespaces.",
+    )
+}
+
+pub(crate) async fn list(State(state): State<Shared>, caller: Caller) -> ApiResult<RulesBody> {
     let file = state
         .rules_file
         .read()
@@ -155,6 +196,7 @@ pub(crate) async fn list(State(state): State<Shared>, _: Caller) -> ApiResult<Ru
         file,
         rules: listed
             .iter()
+            .filter(|r| reachable(&caller, &r.rule))
             .map(|r| body(&r.rule, &all, r.fired, r.last_fired))
             .collect(),
     }))
@@ -173,6 +215,10 @@ pub(crate) async fn put(
     let rule = parsed
         .pop()
         .ok_or_else(|| ApiError::bad("No rule was given."))?;
+    if !reachable(&caller, &rule) {
+        return Err(outside_rule());
+    }
+    may_edit(&caller, &state, &rule.id)?;
     let replaced = state.router.put_rule(rule.clone()).map_err(rules_error)?;
     let all: Vec<Rule> = state.router.rules().into_iter().map(|r| r.rule).collect();
     let shown = body(&rule, &all, 0, None);
@@ -205,6 +251,7 @@ pub(crate) async fn enabled(
     Json(body): Json<Enabled>,
 ) -> Result<StatusCode, ApiError> {
     caller.may(Action::EditRules)?;
+    may_edit(&caller, &state, &id)?;
     state
         .router
         .set_rule_enabled(&id, body.enabled)
@@ -230,6 +277,7 @@ pub(crate) async fn remove(
     UrlPath(id): UrlPath<String>,
 ) -> Result<StatusCode, ApiError> {
     caller.may(Action::EditRules)?;
+    may_edit(&caller, &state, &id)?;
     state.router.remove_rule(&id).map_err(rules_error)?;
     state.accounts.audit.record(
         &caller.user.name,

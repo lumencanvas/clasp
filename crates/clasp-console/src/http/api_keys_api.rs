@@ -43,8 +43,10 @@ pub(crate) async fn mint(
 ) -> ApiResult<Minted> {
     caller.may(Action::ManagePeople)?;
     caller.person()?;
+    // A developer works in namespaces, which a key does not have.
     let role = Role::parse(&body.role)
-        .ok_or_else(|| ApiError::bad("The role is viewer, operator or admin."))?;
+        .filter(|r| *r != Role::Developer)
+        .ok_or_else(|| ApiError::bad("A key for scripts acts as viewer, operator or admin."))?;
     let expires_at = match body.days {
         Some(0) => return Err(ApiError::bad("A key lasts at least a day.")),
         Some(days) if days > MOST_DAYS => {

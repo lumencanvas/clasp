@@ -291,6 +291,7 @@ impl Accounts {
     }
 
     /// Add a person with a first password they must change at sign-in.
+    /// A developer needs namespaces: see [`add_in`](Self::add_in).
     pub fn add(
         &self,
         actor: &str,
@@ -298,6 +299,19 @@ impl Accounts {
         role: Role,
         password: &str,
     ) -> Result<(), AccountError> {
+        self.add_in(actor, name, role, password, &[])
+    }
+
+    /// Add a person, a developer with the namespaces they work in.
+    pub fn add_in(
+        &self,
+        actor: &str,
+        name: &str,
+        role: Role,
+        password: &str,
+        namespaces: &[String],
+    ) -> Result<(), AccountError> {
+        let namespaces = namespaces_for(role, namespaces)?;
         if let Some(problem) = name_problem(name) {
             return Err(AccountError::Invalid(problem.to_string()));
         }
@@ -312,12 +326,17 @@ impl Accounts {
                 }
                 let mut user = new_user(name, role, Some(hash));
                 user.must_change = true;
+                user.namespaces = namespaces.clone();
                 list.push(user);
                 Ok(())
             })
             .map_err(AccountError::Invalid)?;
+        let detail = match namespaces.is_empty() {
+            true => role.as_str().to_string(),
+            false => format!("{} in {}", role.as_str(), namespaces.join(" ")),
+        };
         self.audit
-            .record(actor, "add-person", name, Some(role.as_str().into()), None);
+            .record(actor, "add-person", name, Some(detail), None);
         Ok(())
     }
 
@@ -334,7 +353,13 @@ impl Accounts {
             rename,
             password,
             locked,
+            namespaces,
         } = change;
+        // Checked against the role the person ends with, below.
+        let namespaces = namespaces
+            .map(|given| crate::namespaces::parse(&given).map_err(AccountError::Invalid))
+            .transpose()?;
+        let mut kept_namespaces: Option<Vec<String>> = None;
         if let Some(new) = &rename {
             if let Some(problem) = name_problem(new) {
                 return Err(AccountError::Invalid(problem.to_string()));
@@ -355,6 +380,18 @@ impl Accounts {
                 if let Some(role) = role {
                     ended |= list[index].role != role;
                     list[index].role = role;
+                }
+                if role.is_some() || namespaces.is_some() {
+                    let given = namespaces
+                        .clone()
+                        .unwrap_or_else(|| list[index].namespaces.clone());
+                    let now =
+                        namespaces_for(list[index].role, &given).map_err(|e| e.to_string())?;
+                    if now != list[index].namespaces {
+                        ended = true;
+                        kept_namespaces = Some(now.clone());
+                        list[index].namespaces = now;
+                    }
                 }
                 if let Some(locked) = locked {
                     ended |= locked;
@@ -396,6 +433,14 @@ impl Accounts {
         if let Some(role) = role {
             self.audit
                 .record(actor, "set-role", name, Some(role.as_str().into()), None);
+        }
+        if let Some(now) = kept_namespaces {
+            let detail = match now.is_empty() {
+                true => "none".to_string(),
+                false => now.join(" "),
+            };
+            self.audit
+                .record(actor, "set-namespaces", now_named, Some(detail), None);
         }
         if let Some(locked) = locked {
             self.audit.record(
@@ -458,6 +503,9 @@ pub struct PersonChange {
     pub rename: Option<String>,
     pub password: Option<String>,
     pub locked: Option<bool>,
+    /// A developer's namespaces. A person made a developer keeps the ones
+    /// they had unless these are given; anyone else has none.
+    pub namespaces: Option<Vec<String>>,
 }
 
 fn new_user(name: &str, role: Role, hash: Option<String>) -> User {
@@ -469,7 +517,23 @@ fn new_user(name: &str, role: Role, hash: Option<String>) -> User {
         created_at: files::now(),
         failed: 0,
         locked: false,
+        namespaces: Vec::new(),
     }
+}
+
+/// The namespaces kept for a person of `role`: a developer's, checked and
+/// at least one; nobody else has any.
+fn namespaces_for(role: Role, given: &[String]) -> Result<Vec<String>, AccountError> {
+    if role != Role::Developer {
+        return Ok(Vec::new());
+    }
+    let namespaces = crate::namespaces::parse(given).map_err(AccountError::Invalid)?;
+    if namespaces.is_empty() {
+        return Err(AccountError::Invalid(
+            "A developer works in at least one namespace, such as /myapp.".into(),
+        ));
+    }
+    Ok(namespaces)
 }
 
 /// Set `name`'s password from the server's command line, creating the

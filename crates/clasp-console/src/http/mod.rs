@@ -16,6 +16,7 @@ mod history_api;
 pub(crate) use config_api::CARRY;
 mod guard;
 mod keys_api;
+mod limit;
 mod people;
 mod router_api;
 #[cfg(feature = "rules")]

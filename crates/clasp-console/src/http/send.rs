@@ -33,6 +33,7 @@ pub(crate) async fn publish(
     Json(body): Json<PublishBody>,
 ) -> ApiResult<PublishResult> {
     caller.may(Action::Write)?;
+    caller.may_address(&body.address)?;
     let shown = body.value.to_string();
     let reached = tokio::time::timeout(
         Duration::from_secs(10),

@@ -51,6 +51,7 @@ pub mod history_host;
 pub mod host;
 mod http;
 pub mod keys;
+pub mod namespaces;
 pub mod password;
 mod process;
 pub mod reach;

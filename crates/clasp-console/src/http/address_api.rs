@@ -43,9 +43,10 @@ pub(crate) struct WhoBody {
 
 pub(crate) async fn who(
     State(state): State<Shared>,
-    _: Caller,
+    caller: Caller,
     Query(query): Query<WhoQuery>,
 ) -> ApiResult<WhoBody> {
+    caller.may_address(&query.address)?;
     let (listeners, listeners_total) = state
         .router
         .listeners(&query.address, NAMED)
@@ -88,11 +89,16 @@ pub(crate) struct PatternsBody {
     total: usize,
 }
 
-pub(crate) async fn patterns(State(state): State<Shared>, _: Caller) -> ApiResult<PatternsBody> {
+pub(crate) async fn patterns(
+    State(state): State<Shared>,
+    caller: Caller,
+) -> ApiResult<PatternsBody> {
     let (list, total) = state.router.patterns(500);
     Ok(Json(PatternsBody {
         patterns: list
             .into_iter()
+            // A developer sees the patterns inside their namespaces.
+            .filter(|p| caller.may_pattern(&p.pattern).is_ok())
             .map(|p| PatternBody {
                 pattern: p.pattern,
                 holders: p.holders,
@@ -133,9 +139,10 @@ pub(crate) struct CheckBody {
 /// May this connected client read or write that address? Nothing is sent.
 pub(crate) async fn check(
     State(state): State<Shared>,
-    _: Caller,
+    caller: Caller,
     Query(query): Query<CheckQuery>,
 ) -> ApiResult<CheckBody> {
+    caller.may_address(&query.address)?;
     use clasp_router::CheckAction;
     let action = match query.action.as_str() {
         "read" => CheckAction::Read,

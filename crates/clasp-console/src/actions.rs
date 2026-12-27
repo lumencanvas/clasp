@@ -76,11 +76,10 @@ impl Action {
     pub fn least_role(self) -> Role {
         match self {
             Action::View | Action::Tap => Role::Viewer,
-            Action::Write
-            | Action::Disconnect
-            | Action::Revoke
-            | Action::Mint
-            | Action::EditRules
+            // A developer only inside their namespaces: each handler checks
+            // the addresses, patterns and scopes too.
+            Action::Write | Action::Revoke | Action::Mint | Action::EditRules => Role::Developer,
+            Action::Disconnect
             | Action::Export
             | Action::SeeChanges
             | Action::RestartBridges
@@ -109,6 +108,24 @@ mod tests {
     }
 
     #[test]
+    fn a_developer_changes_values_keys_and_rules_but_runs_nothing() {
+        let developer = allowed(Role::Developer);
+        for may in ["view", "tap", "write", "mint", "revoke", "edit_rules"] {
+            assert!(developer.contains(&may), "{may}");
+        }
+        for may_not in [
+            "disconnect",
+            "export",
+            "see_changes",
+            "restart_bridges",
+            "set_log_level",
+            "configure",
+        ] {
+            assert!(!developer.contains(&may_not), "{may_not}");
+        }
+    }
+
+    #[test]
     fn only_an_admin_manages_people() {
         assert!(!allowed(Role::Operator).contains(&"manage_people"));
         assert!(allowed(Role::Admin).contains(&"manage_people"));
@@ -123,8 +140,11 @@ mod tests {
     #[test]
     fn each_higher_role_keeps_what_the_lower_one_had() {
         let viewer = allowed(Role::Viewer);
+        let developer = allowed(Role::Developer);
         let operator = allowed(Role::Operator);
         let admin = allowed(Role::Admin);
+        assert!(viewer.iter().all(|a| developer.contains(a)));
+        assert!(developer.iter().all(|a| operator.contains(a)));
         assert!(viewer.iter().all(|a| operator.contains(a)));
         assert!(operator.iter().all(|a| admin.contains(a)));
     }

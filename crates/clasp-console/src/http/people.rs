@@ -21,6 +21,8 @@ pub(crate) struct Person {
     failed: u32,
     created_at: u64,
     you: bool,
+    /// A developer's namespaces.
+    namespaces: Vec<String>,
 }
 
 pub(crate) async fn list(State(state): State<Shared>, caller: Caller) -> ApiResult<Vec<Person>> {
@@ -39,13 +41,15 @@ pub(crate) async fn list(State(state): State<Shared>, caller: Caller) -> ApiResu
                 locked: u.locked,
                 failed: u.failed,
                 created_at: u.created_at,
+                namespaces: u.namespaces,
             })
             .collect(),
     ))
 }
 
 fn role(text: &str) -> Result<Role, ApiError> {
-    Role::parse(text).ok_or_else(|| ApiError::bad("The role is viewer, operator or admin."))
+    Role::parse(text)
+        .ok_or_else(|| ApiError::bad("The role is viewer, developer, operator or admin."))
 }
 
 #[derive(Deserialize)]
@@ -53,6 +57,9 @@ pub(crate) struct AddBody {
     name: String,
     role: String,
     password: String,
+    /// For a developer: the namespaces they work in.
+    #[serde(default)]
+    namespaces: Vec<String>,
 }
 
 pub(crate) async fn add(
@@ -64,9 +71,13 @@ pub(crate) async fn add(
     caller.person()?;
     let role = role(&body.role)?;
     blocking(move || {
-        state
-            .accounts
-            .add(&caller.user.name, body.name.trim(), role, &body.password)
+        state.accounts.add_in(
+            &caller.user.name,
+            body.name.trim(),
+            role,
+            &body.password,
+            &body.namespaces,
+        )
     })
     .await??;
     Ok(StatusCode::CREATED)
@@ -78,6 +89,7 @@ pub(crate) struct ChangeBody {
     rename: Option<String>,
     password: Option<String>,
     locked: Option<bool>,
+    namespaces: Option<Vec<String>>,
 }
 
 pub(crate) async fn change(
@@ -93,6 +105,7 @@ pub(crate) async fn change(
         rename: body.rename.map(|n| n.trim().to_string()),
         password: body.password,
         locked: body.locked,
+        namespaces: body.namespaces,
     };
     blocking(move || state.accounts.change(&caller.user.name, &name, change)).await??;
     Ok(StatusCode::NO_CONTENT)

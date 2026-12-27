@@ -15,6 +15,9 @@ pub(crate) struct Me {
     name: String,
     role: &'static str,
     must_change: bool,
+    /// For a developer: where they work.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    namespaces: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -43,6 +46,7 @@ pub(crate) async fn state(
             name: user.name,
             role: user.role.as_str(),
             must_change: user.must_change,
+            namespaces: user.namespaces,
         });
     let setup = state.accounts.setup_pending();
     let host = state.host.read().unwrap();

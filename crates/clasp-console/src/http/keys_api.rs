@@ -63,11 +63,17 @@ fn unavailable() -> ApiError {
     )
 }
 
-pub(crate) async fn list(State(state): State<Shared>, _: Caller) -> ApiResult<KeysBody> {
+pub(crate) async fn list(State(state): State<Shared>, caller: Caller) -> ApiResult<KeysBody> {
     Ok(Json(match store(&state) {
         Some(keys) => KeysBody {
             available: true,
-            keys: keys.list().into_iter().map(Into::into).collect(),
+            // A developer sees the keys they made.
+            keys: keys
+                .list()
+                .into_iter()
+                .filter(|k| caller.namespaces().is_none() || k.created_by == caller.user.name)
+                .map(Into::into)
+                .collect(),
         },
         None => KeysBody {
             available: false,
@@ -116,6 +122,16 @@ pub(crate) async fn mint(
                 "Only a console admin may make a key with an admin scope.",
             ));
         }
+        // A developer's keys read and write inside their namespaces.
+        if caller.namespaces().is_some() {
+            if !matches!(scope.action(), ScopeAction::Read | ScopeAction::Write) {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "A developer makes keys that read or write, nothing else.",
+                ));
+            }
+            caller.may_pattern(scope.pattern().address().as_str())?;
+        }
         scopes.push(scope);
     }
     if body.expires_days == Some(0) || body.expires_days.is_some_and(|d| d > 3650) {
@@ -161,6 +177,7 @@ pub(crate) async fn revoke(
 ) -> ApiResult<Revoked> {
     caller.may(Action::Revoke)?;
     let keys = store(&state).ok_or_else(unavailable)?;
+    made_by_them(&caller, &keys, &id)?;
     let actor = caller.user.name.clone();
     let wanted = id.clone();
     let store_ref = std::sync::Arc::clone(&keys);
@@ -196,6 +213,7 @@ pub(crate) async fn forget(
 ) -> Result<StatusCode, ApiError> {
     caller.may(Action::Revoke)?;
     let keys = store(&state).ok_or_else(unavailable)?;
+    made_by_them(&caller, &keys, &id)?;
     let key = blocking(move || keys.forget(&id))
         .await?
         .map_err(ApiError::bad)?;
@@ -207,4 +225,22 @@ pub(crate) async fn forget(
         Some(caller.ip.to_string()),
     );
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A developer revokes and forgets only the keys they made.
+fn made_by_them(caller: &Caller, keys: &Keys, id: &str) -> Result<(), ApiError> {
+    if caller.namespaces().is_none() {
+        return Ok(());
+    }
+    match keys.list().into_iter().find(|k| k.id == id) {
+        Some(key) if key.created_by == caller.user.name => Ok(()),
+        Some(_) => Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "A developer revokes only the keys they made.",
+        )),
+        None => Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "There is no such key.",
+        )),
+    }
 }

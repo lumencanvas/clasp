@@ -57,17 +57,26 @@ pub(crate) async fn upgrade(
     Query(query): Query<TapQuery>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
-    let patterns: Vec<String> = query
+    let asked: Vec<&str> = query
         .patterns
         .split(',')
         .map(str::trim)
         .filter(|p| !p.is_empty())
-        .map(String::from)
         .collect();
-    if patterns.is_empty() || patterns.len() > PATTERNS_MAX {
+    if asked.is_empty() || asked.len() > PATTERNS_MAX {
         return Err(ApiError::bad(format!(
             "Watch 1 to {PATTERNS_MAX} patterns."
         )));
+    }
+    // A developer watches inside their namespaces: everything means each
+    // of them.
+    let mut patterns: Vec<String> = Vec::new();
+    for pattern in asked {
+        for p in caller.within(pattern)? {
+            if !patterns.contains(&p) {
+                patterns.push(p);
+            }
+        }
     }
     let mut types = Vec::new();
     for name in query
