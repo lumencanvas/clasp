@@ -195,10 +195,10 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
           <template v-for="(p, i) in points" :key="i">
             <tr>
               <td><input class="cell" :value="p.name" aria-label="Name" spellcheck="false" @change="field(i, 'name', ($event.target as HTMLInputElement).value)" /></td>
-              <td><input class="cell" :value="p.source" aria-label="Source" :placeholder="hint.example" spellcheck="false" @change="field(i, 'source', ($event.target as HTMLInputElement).value)" /></td>
+              <td><input class="cell" :value="p.source" :title="p.source" aria-label="Source" :placeholder="hint.example" spellcheck="false" @change="field(i, 'source', ($event.target as HTMLInputElement).value)" /></td>
               <td>
                 <select class="cell" :value="p.type ?? ''" aria-label="Type" @change="field(i, 'type', ($event.target as HTMLSelectElement).value)">
-                  <option value="">{{ typed ? `the ${noun}'s` : 'auto' }}</option>
+                  <option value="">auto</option>
                   <option v-if="p.type && !TYPES.includes(p.type)" :value="p.type">{{ p.type }}</option>
                   <option v-for="t in TYPES" :key="t" :value="t">{{ t }}</option>
                 </select>

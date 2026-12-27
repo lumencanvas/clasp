@@ -196,7 +196,7 @@ async function removeDevice() {
 <template>
   <Sheet
     :title="editing ? connection!.name : `Set up: ${kind}`"
-    :subtitle="editing ? `${kind}, ${KIND_NAMES[protocol] ?? protocol}` : choosing ? 'What is it?' : 'Name it the way you would say it out loud.'"
+    :subtitle="editing ? (kind === (KIND_NAMES[protocol] ?? protocol) ? kind : `${kind}, ${KIND_NAMES[protocol] ?? protocol}`) : choosing ? 'What is it?' : 'Name it the way you would say it out loud.'"
     :wide="industrial"
     @close="emit('close')"
   >
