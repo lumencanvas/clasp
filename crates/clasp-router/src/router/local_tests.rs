@@ -16,9 +16,7 @@ async fn next_message(rx: &mut clasp_transport::ChannelReceiver) -> Message {
 }
 
 async fn send(tx: &clasp_transport::ChannelSender, message: &Message) {
-    tx.send(codec::encode(message).unwrap())
-        .await
-        .unwrap();
+    tx.send(codec::encode(message).unwrap()).await.unwrap();
 }
 
 #[tokio::test]
