@@ -39,13 +39,16 @@ impl Schedule {
                 *entry = (*seconds, now);
             }
             if now >= entry.1 {
+                // A period too long to add to a clock time never comes round.
+                let (Some(next), Some(from_now)) =
+                    (entry.1.checked_add(period), now.checked_add(period))
+                else {
+                    continue;
+                };
                 out.push(id.clone());
-                entry.1 += period;
-                if entry.1 <= now {
-                    // Fell behind (a stalled runtime): carry on from now
-                    // rather than fire a burst to catch up.
-                    entry.1 = now + period;
-                }
+                // Fell behind (a stalled runtime): carry on from now rather
+                // than fire a burst to catch up.
+                entry.1 = if next <= now { from_now } else { next };
             }
         }
         out
@@ -136,5 +139,14 @@ mod tests {
         );
         assert!(schedule.take_due(&current, at(10)).is_empty());
         assert_eq!(schedule.take_due(&current, at(11)), ["a"]);
+    }
+
+    #[test]
+    fn a_period_past_any_clock_never_runs_and_stops_no_other() {
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        let current = rules(&[("huge", u64::MAX), ("a", 1)]);
+        assert_eq!(schedule.take_due(&current, now), ["a"]);
+        assert!(schedule.take_due(&current, now).is_empty());
     }
 }

@@ -33,6 +33,11 @@ pub(super) fn capabilities(c: &RelayConfig) -> Vec<String> {
             "journal",
             cfg!(feature = "journal") && (c.journal.is_some() || c.journal_memory),
         ),
+        // A journal in a file, which a restart reads back.
+        (
+            "journal_disk",
+            cfg!(feature = "journal") && c.journal.is_some(),
+        ),
         ("persist", c.persist.is_some()),
         ("replay", !c.replay_patterns.is_empty()),
         (
