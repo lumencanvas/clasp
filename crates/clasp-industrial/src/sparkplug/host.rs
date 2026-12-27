@@ -3,7 +3,6 @@
 use async_trait::async_trait;
 use clasp_bridge::{Bridge, BridgeConfig, BridgeError, BridgeEvent, Result};
 use clasp_core::{Message, Value};
-use rumqttc::MqttOptions;
 use srad_app::generic_app::{ApplicationBuilder, RebirthConfig};
 use srad_app::{AppClient, NamespaceSubConfig, SubscriptionConfig};
 use srad_types::payload::DataType;
@@ -54,22 +53,6 @@ impl SparkplugHost {
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
-
-    fn options(&self) -> Result<MqttOptions> {
-        let s = &self.settings;
-        let mut options = MqttOptions::new(&s.client_id, &s.broker.host, s.broker.port);
-        options.set_keep_alive(s.keep_alive);
-        // rumqttc's default of 10 KiB is less than a birth from an edge
-        // node with a few hundred metrics.
-        options.set_max_packet_size(super::MOST_PACKET, super::MOST_PACKET);
-        if let Some(user) = &s.username {
-            options.set_credentials(user, s.password.as_deref().unwrap_or(""));
-        }
-        if s.broker.tls {
-            options.set_transport(clasp_bridge::mqtt::tls_transport_for(s.tls_ca.clone())?);
-        }
-        Ok(options)
-    }
 }
 
 fn rebirths(on: bool) -> RebirthConfig {
@@ -102,7 +85,11 @@ impl Bridge for SparkplugHost {
         let settings = Arc::clone(&self.settings);
         let (links, link_inbox) = mpsc::unbounded_channel();
         let (tell, happenings) = mpsc::unbounded_channel();
-        let (event_loop, client) = mqtt::connect(self.options()?, settings.broker_url(), links);
+        let (event_loop, client) = mqtt::connect(
+            settings.connection.mqtt_options()?,
+            settings.broker_url(),
+            links,
+        );
         let subscription = if settings.groups.is_empty() {
             SubscriptionConfig::AllGroups
         } else {
