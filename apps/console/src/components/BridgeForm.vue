@@ -233,6 +233,7 @@ function submit() {
           <span v-if="protocol.addr_kind === 'device'" class="dim" style="font-size: 12px">The device's host or IP address, with :port if it is not the protocol's own (502 for Modbus).</span>
           <span v-if="protocol.name === 'opcua'" class="dim" style="font-size: 12px">The server's endpoint, with its path if it has one. opc.tcp:// and port 4840 are added when left out.</span>
           <span v-if="protocol.name === 'sparkplug'" class="dim" style="font-size: 12px">The MQTT broker the edge nodes publish to: host or host:port (1883), mqtts://host for TLS. Nodes already running are asked to rebirth, so their metrics arrive within a few seconds.</span>
+          <span v-if="protocol.name === 'sparkplug-edge'" class="dim" style="font-size: 12px">The MQTT broker the SCADA host listens to: host or host:port (1883), mqtts://host for TLS. Every param under the namespace goes out as a metric of this one edge node.</span>
         </template>
       </label>
 
