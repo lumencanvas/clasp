@@ -46,6 +46,12 @@ pub fn parse(list: &[String]) -> Result<Vec<String>, String> {
             out.push(ns);
         }
     }
+    // One inside another adds nothing, and would list its values twice.
+    let all = out.clone();
+    out.retain(|ns| {
+        !all.iter()
+            .any(|other| other != ns && holds(std::slice::from_ref(other), ns))
+    });
     if out.len() > MOST {
         return Err(format!("A person works in at most {MOST} namespaces."));
     }
@@ -93,6 +99,7 @@ mod tests {
             assert!(normalize(bad).is_err(), "{bad:?}");
         }
         assert_eq!(ns(&["/a", "/a/**", "", "/b"]), ["/a", "/b"]);
+        assert_eq!(ns(&["/a/b", "/a", "/ab"]), ["/a", "/ab"]);
     }
 
     #[test]
