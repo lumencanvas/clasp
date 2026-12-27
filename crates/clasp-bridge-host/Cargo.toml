@@ -26,6 +26,7 @@ http = ["clasp-bridge/http"]
 industrial = ["dep:clasp-industrial"]
 modbus = ["industrial", "clasp-industrial/modbus"]
 modbus-rtu = ["modbus", "clasp-industrial/modbus-rtu"]
+opcua = ["industrial", "clasp-industrial/opcua"]
 
 [dependencies]
 clasp-core = { workspace = true }

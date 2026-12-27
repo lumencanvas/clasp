@@ -15,7 +15,7 @@ pub struct HostedBridge {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// osc, midi, artnet, sacn, dmx, mqtt, websocket, http, socketio,
-    /// modbus or modbus-rtu.
+    /// modbus, modbus-rtu or opcua.
     pub protocol: String,
     /// The protocol side: a bind address, a broker, a URL, a MIDI port or a
     /// serial port. Left out, the protocol's [`default_addr`].
@@ -86,6 +86,10 @@ pub struct Reach {
     pub sends: Option<String>,
     /// Its clients write to the router with the bridge's scopes.
     pub clients_write: bool,
+    /// Where it keeps files on the host: an OPC UA bridge's certificates,
+    /// when it signs, encrypts or sends a password.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<String>,
 }
 
 fn every_interface(addr: &str) -> bool {
@@ -208,6 +212,16 @@ impl HostedBridge {
                 clients_write: true,
                 ..listen("tcp")
             },
+            "opcua" => {
+                let secured = option("security_policy")
+                    .is_some_and(|p| !p.trim().is_empty() && !p.eq_ignore_ascii_case("none"))
+                    || option("username").is_some_and(|u| !u.trim().is_empty());
+                Reach {
+                    connects: Some(addr),
+                    files: secured.then(|| option("pki_dir").unwrap_or("pki/opcua").to_string()),
+                    ..Reach::default()
+                }
+            }
             _ => Reach {
                 connects: Some(addr),
                 ..Reach::default()

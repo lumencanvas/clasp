@@ -1,5 +1,5 @@
-//! Which crate builds a bridge: the industrial protocols (Modbus) come
-//! from `clasp-industrial`, the rest from `clasp-bridge`.
+//! Which crate builds a bridge: the industrial protocols (Modbus, OPC UA)
+//! come from `clasp-industrial`, the rest from `clasp-bridge`.
 
 use clasp_bridge::{Bridge, BridgeSpec};
 

@@ -143,3 +143,41 @@ fn a_modbus_bridge_is_checked_point_by_point() {
     assert_eq!(reach.connects.as_deref(), Some("10.0.0.5"));
     assert!(crate::protocols().iter().any(|p| p.name == "modbus"));
 }
+
+/// An OPC UA bridge's nodes are checked, and a secured one says where its
+/// certificates go.
+#[cfg(feature = "opcua")]
+#[test]
+fn an_opcua_bridge_is_checked_and_says_where_its_certificates_go() {
+    let bridge = |options: serde_json::Value| HostedBridge {
+        id: "line".into(),
+        label: None,
+        protocol: "opcua".into(),
+        addr: Some("opc.tcp://10.0.0.7:4840".into()),
+        output: None,
+        options: options.as_object().unwrap().clone(),
+        enabled: true,
+    };
+    let points = serde_json::json!([{"name": "temp", "source": "ns=2;s=Temp"}]);
+    let open = bridge(serde_json::json!({"points": points}));
+    open.check().unwrap();
+    assert_eq!(
+        open.reach().connects.as_deref(),
+        Some("opc.tcp://10.0.0.7:4840")
+    );
+    assert_eq!(open.reach().files, None);
+    let secured = bridge(serde_json::json!({
+        "points": points,
+        "security_policy": "Basic256Sha256",
+    }));
+    assert_eq!(secured.reach().files.as_deref(), Some("pki/opcua"));
+    let wrong = bridge(serde_json::json!({"points": [{"name": "temp", "source": "Temp"}]}))
+        .check()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        wrong.contains("temp") && wrong.contains("node id"),
+        "{wrong}"
+    );
+    assert!(crate::protocols().iter().any(|p| p.name == "opcua"));
+}

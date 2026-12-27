@@ -241,6 +241,7 @@ fn all() -> Vec<ProtocolInfo> {
                 opt("stop_bits", "number", "1 or 2 (1)"),
             ]),
         ),
+        info("opcua", "OPC UA", "url", false, "/opcua", opcua_options()),
         info(
             "socketio",
             "Socket.IO",
@@ -301,6 +302,56 @@ fn modbus_options(more: Vec<OptionInfo>) -> Vec<OptionInfo> {
     options
 }
 
+/// What an OPC UA bridge takes.
+fn opcua_options() -> Vec<OptionInfo> {
+    vec![
+        opt(
+            "points",
+            "points",
+            "The nodes to read: name, source (a node id such as ns=2;s=Temp) and more",
+        ),
+        opt(
+            "interval_ms",
+            "number",
+            "How often the server sends changes, in ms (1000)",
+        ),
+        opt("groups", "json", "More intervals, such as {\"fast\": 100}"),
+        opt(
+            "writes",
+            "flag",
+            "Let writes reach the server (off until turned on)",
+        ),
+        choice(
+            "security_policy",
+            &[
+                "None",
+                "Basic256Sha256",
+                "Aes128Sha256RsaOaep",
+                "Aes256Sha256RsaPss",
+            ],
+            "How messages are secured (None)",
+        ),
+        choice(
+            "security_mode",
+            &["SignAndEncrypt", "Sign", "None"],
+            "Sign, or sign and encrypt (the default with a policy)",
+        ),
+        opt("username", "text", "Sign in as this user, not anonymously"),
+        secret("password", "The user's password"),
+        choice(
+            "trust",
+            &["first", "listed", "any"],
+            "Server certificates: the first seen, those in trusted/, or any",
+        ),
+        opt(
+            "pki_dir",
+            "text",
+            "Where its certificates are kept on the host (pki/opcua)",
+        ),
+        opt("timeout_ms", "number", "How long a request may take (5000)"),
+    ]
+}
+
 /// The protocols this build can bridge.
 pub fn protocols() -> Vec<ProtocolInfo> {
     let built = crate::protocol_names();
@@ -329,6 +380,7 @@ mod tests {
             "http",
             "modbus",
             "modbus-rtu",
+            "opcua",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }
