@@ -66,7 +66,7 @@ enum Commands {
     /// Run a protocol bridge connected to a CLASP router
     Bridge {
         /// Protocol: osc, midi, artnet, sacn, dmx, mqtt, websocket, http,
-        /// socketio, modbus, modbus-rtu
+        /// socketio, modbus, modbus-rtu, opcua
         #[arg(short, long, env = "CLASP_BRIDGE_PROTOCOL")]
         bridge_type: String,
 
