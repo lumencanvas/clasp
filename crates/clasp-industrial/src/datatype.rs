@@ -317,7 +317,8 @@ pub(crate) fn truthy(value: &Value) -> Result<bool, String> {
     match value {
         Value::Bool(b) => Ok(*b),
         Value::Int(n) => Ok(*n != 0),
-        Value::Float(f) => Ok(*f != 0.0),
+        // NaN is not true: it would switch an output on.
+        Value::Float(f) if f.is_finite() => Ok(*f != 0.0),
         _ => Err("expects true or false".into()),
     }
 }

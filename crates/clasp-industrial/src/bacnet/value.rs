@@ -22,6 +22,9 @@ pub(super) fn reading(value: &PropertyValue, source: &Source, kind: Option<Kind>
         },
         P::Enumerated(n) => Value::Int((*n).into()),
         P::Signed(n) => Value::Int((*n).into()),
+        // A sensor with nothing to say often sends NaN.
+        P::Real(f) if !f.is_finite() => return no_number(),
+        P::Double(f) if !f.is_finite() => return no_number(),
         P::Real(f) => Value::Float(widen(*f)),
         P::Double(f) => Value::Float(*f),
         P::CharacterString(s) => Value::String(s.clone()),
@@ -56,6 +59,19 @@ pub(super) fn reading(value: &PropertyValue, source: &Source, kind: Option<Kind>
             return Reading::Bad("a constructed value: name one of its parts".into())
         }
     })
+}
+
+fn no_number() -> Reading {
+    Reading::Bad("the device sent no number (NaN or infinity)".into())
+}
+
+/// `raw` as a REAL, refused past the largest one.
+fn real(raw: &Value) -> Result<f32, String> {
+    let n = number(raw)?;
+    if n.abs() > f64::from(f32::MAX) {
+        return Err(format!("{n} is past the largest a REAL holds"));
+    }
+    Ok(n as f32)
 }
 
 /// A bit string's bits, first bit first.
@@ -105,7 +121,7 @@ pub(super) fn to_value(
     }
     if source.is_present_value() {
         match family(source.object.object_type()) {
-            Family::Analog => return Ok(P::Real(number(raw)? as f32)),
+            Family::Analog => return Ok(P::Real(real(raw)?)),
             Family::Binary => return Ok(P::Enumerated(truthy(raw)?.into())),
             Family::MultiState => {
                 let n = int(raw, 1, u32::MAX.into())?;
@@ -128,7 +144,7 @@ pub(super) fn to_value(
     };
     Ok(match wanted {
         P::Boolean(_) => P::Boolean(truthy(raw)?),
-        P::Real(_) => P::Real(number(raw)? as f32),
+        P::Real(_) => P::Real(real(raw)?),
         P::Double(_) => P::Double(number(raw)?),
         P::Unsigned(_) => P::Unsigned(int(raw, 0, u64::MAX.into())? as u64),
         P::Signed(_) => P::Signed(int(raw, i32::MIN.into(), i32::MAX.into())? as i32),
@@ -209,6 +225,28 @@ mod tests {
                 Value::Bool(false),
                 Value::Bool(false)
             ]))
+        );
+    }
+
+    #[test]
+    fn no_number_is_bad_and_none_is_written() {
+        let r = |v: PropertyValue| reading(&v, &src("AV1"), src("AV1").kind());
+        assert!(matches!(r(PropertyValue::Real(f32::NAN)), Reading::Bad(_)));
+        assert!(matches!(
+            r(PropertyValue::Double(f64::INFINITY)),
+            Reading::Bad(_)
+        ));
+        let w = |v: Value, s: &str| to_value(&v, &src(s), src(s).kind(), None);
+        // NaN would switch an output on.
+        assert!(w(Value::Float(f64::NAN), "BO1").is_err());
+        assert!(w(Value::Float(f64::NAN), "AV1").is_err());
+        // Past the largest REAL would be written as infinity.
+        assert!(w(Value::Float(1e39), "AV1")
+            .unwrap_err()
+            .contains("largest"));
+        assert_eq!(
+            w(Value::Float(-3.0e38), "AV1"),
+            Ok(PropertyValue::Real(-3.0e38))
         );
     }
 
