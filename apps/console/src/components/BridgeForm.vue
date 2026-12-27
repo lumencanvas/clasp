@@ -212,10 +212,11 @@ function submit() {
           <span v-if="devices && !devices.midi_inputs.length" class="dim" style="font-size: 12px">No MIDI input found on this machine. Plug it in and look again.</span>
         </template>
         <template v-else>
-          <input v-model="draft.addr" class="in m" :placeholder="protocol.default_addr ?? (protocol.addr_kind === 'device' ? '10.0.0.5' : '')" spellcheck="false" :list="bindChoices.length ? `binds-${protocol.name}` : undefined" />
+          <input v-model="draft.addr" class="in m" :placeholder="protocol.default_addr ?? (protocol.addr_kind === 'device' ? '10.0.0.5' : protocol.name === 'opcua' ? 'opc.tcp://10.0.0.5:4840' : '')" spellcheck="false" :list="bindChoices.length ? `binds-${protocol.name}` : undefined" />
           <datalist v-if="bindChoices.length" :id="`binds-${protocol.name}`"><option v-for="b in bindChoices" :key="b" :value="b" /></datalist>
           <span v-if="protocol.addr_kind === 'bind'" class="dim" style="font-size: 12px">0.0.0.0 takes packets from the whole network; 127.0.0.1 from this machine only. Left empty: {{ protocol.default_addr }}.</span>
           <span v-if="protocol.addr_kind === 'device'" class="dim" style="font-size: 12px">The device's host or IP address, with :port if it is not the protocol's own (502 for Modbus).</span>
+          <span v-if="protocol.name === 'opcua'" class="dim" style="font-size: 12px">The server's endpoint, with its path if it has one. opc.tcp:// and port 4840 are added when left out.</span>
         </template>
       </label>
 
@@ -246,7 +247,7 @@ function submit() {
       </div>
       <p v-if="pointOptions.length && options.writes === true" class="warnline" style="margin: 0; font-size: 12px">Writes reach the device: a point marked write or readwrite takes what a client sets, within its range. Leave this off to only read.</p>
 
-      <PointsEditor v-for="o in pointOptions" :key="o.key" :model-value="options[o.key] as PointConfig[] | undefined" :problem="problem" :groups="groupNames" @update:model-value="options[o.key] = $event" />
+      <PointsEditor v-for="o in pointOptions" :key="o.key" :model-value="options[o.key] as PointConfig[] | undefined" :problem="problem" :groups="groupNames" :protocol="protocol.name" @update:model-value="options[o.key] = $event" />
 
       <div class="stack" style="gap: 4px" aria-live="polite">
         <span class="lbl">What it opens</span>

@@ -38,6 +38,7 @@ export interface Reach {
   device?: string
   sends?: string
   clients_write: boolean
+  files?: string
 }
 
 /** What a check gives: what it would open, and whether its address is taken now. */
@@ -118,6 +119,7 @@ export function reachLines(r: Reach): string[] {
   if (r.connects) lines.push(`Connects to ${r.connects}`)
   if (r.device) lines.push(`Uses ${r.device}`)
   if (r.sends) lines.push(`Sends to ${r.sends}`)
+  if (r.files) lines.push(`Keeps its certificates in ${r.files}`)
   return lines
 }
 
