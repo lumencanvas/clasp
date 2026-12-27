@@ -7,7 +7,7 @@ use clasp_console::{Feature, HostInfo, Listener, Note, Setting};
 use super::settings::{command_line, rows};
 use crate::config::RelayConfig;
 
-fn listeners(c: &RelayConfig) -> Vec<Listener> {
+pub(crate) fn listeners(c: &RelayConfig) -> Vec<Listener> {
     let signed = c.auth_port.is_some();
     let token = |open: &str| {
         if signed {

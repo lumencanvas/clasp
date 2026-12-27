@@ -141,6 +141,8 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
         crate::http_serve::spawn("Health", health_addr, app).await?;
     }
     health.ready.store(true, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(feature = "console")]
+    crate::managed::restart::serving();
 
     let drain = shutdown::Drain {
         health,
@@ -154,17 +156,8 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
 
 /// Reject flag combinations that cannot work, before anything connects.
 fn check(config: &RelayConfig) -> Result<()> {
-    config.validate_cluster().map_err(anyhow::Error::msg)?;
-    for warning in config.cluster_warnings() {
+    for warning in config.preflight().map_err(anyhow::Error::msg)? {
         tracing::warn!("{}", warning);
-    }
-    config.auth.check().map_err(anyhow::Error::msg)?;
-    config
-        .listen
-        .check(config.auth_port.is_some())
-        .map_err(anyhow::Error::msg)?;
-    if let Some(app_config) = &config.app_config {
-        app_config.validate().map_err(anyhow::Error::msg)?;
     }
     Ok(())
 }

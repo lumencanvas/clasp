@@ -57,6 +57,11 @@ pub struct ConsoleArgs {
     /// person as admin if needed
     #[arg(long, value_name = "NAME")]
     pub console_reset_password: Option<String>,
+
+    /// Start on the command line alone, leaving out the settings set in
+    /// the console (for when they keep the relay from starting)
+    #[arg(long)]
+    pub console_safe_mode: bool,
 }
 
 impl Default for ConsoleArgs {
@@ -72,6 +77,7 @@ impl Default for ConsoleArgs {
             console_secure_cookies: false,
             console_trust_proxy: false,
             console_reset_password: None,
+            console_safe_mode: false,
         }
     }
 }

@@ -15,6 +15,9 @@ use clasp_router::Router;
 
 use crate::config::{ConsoleArgs, RelayConfig};
 
+pub(crate) use host::listeners;
+pub(crate) use settings::labels as setting_labels;
+
 /// Handle `--console-reset-password`: read a line from stdin and set it as
 /// the person's password. Returns true when it ran, and the relay should
 /// exit.
@@ -82,6 +85,13 @@ pub fn start(
     }
     #[cfg(feature = "lens")]
     console.use_lenses(lenses::lenses(config));
+    // The binary's settings, changed from the console and applied by a
+    // restart. A relay embedded as a library shows its settings only.
+    if let Some(host) = crate::managed::host::host() {
+        console.use_config(host);
+        let carrying = console.clone();
+        crate::managed::restart::before_restart(move || carrying.carry_sign_ins());
+    }
     if let Some(link) = console.setup_link() {
         tracing::warn!(
             "CLASP Console needs its first admin. Open this link within 30 minutes: {link} \

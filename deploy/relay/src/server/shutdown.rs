@@ -149,12 +149,24 @@ async fn shutdown_signal() {
         tokio::select! {
             _ = ctrl_c => {}
             _ = sigterm.recv() => {}
+            _ = restart_requested() => {}
         }
     }
     #[cfg(not(unix))]
     {
-        ctrl_c.await.ok();
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = restart_requested() => {}
+        }
     }
+}
+
+/// A restart asked for from the console drains as a signal does.
+async fn restart_requested() {
+    #[cfg(feature = "console")]
+    crate::managed::restart::wait().await;
+    #[cfg(not(feature = "console"))]
+    std::future::pending::<()>().await;
 }
 
 #[cfg(test)]

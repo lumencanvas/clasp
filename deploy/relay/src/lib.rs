@@ -57,6 +57,8 @@ pub mod journal_api;
 #[cfg(feature = "journal")]
 pub mod journal_retention;
 pub mod logging;
+#[cfg(feature = "console")]
+pub mod managed;
 #[cfg(feature = "nats")]
 pub mod nats_connect;
 #[cfg(feature = "nats")]

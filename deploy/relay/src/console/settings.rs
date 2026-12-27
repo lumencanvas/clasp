@@ -341,6 +341,14 @@ pub(super) fn rows(c: &RelayConfig) -> Vec<Row> {
     ]
 }
 
+/// Each setting the page names, by flag: (flag, section, label).
+pub(crate) fn labels() -> Vec<(&'static str, &'static str, &'static str)> {
+    rows(&RelayConfig::default())
+        .into_iter()
+        .map(|r| (r.flag, r.section, r.label))
+        .collect()
+}
+
 /// The relay's command line for this configuration, secrets as placeholders.
 pub(super) fn command_line(rows: &[Row]) -> String {
     let mut parts = vec!["clasp-relay".to_string()];

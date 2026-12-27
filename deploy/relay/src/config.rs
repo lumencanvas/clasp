@@ -20,6 +20,7 @@ mod journal_args;
 mod legacy;
 mod listener_args;
 mod nats_url;
+mod preflight;
 mod rate;
 mod state_args;
 mod state_backend;
