@@ -27,7 +27,7 @@ const ASKED: &[PropertyIdentifier] = &[
 /// Look through the device: its objects when `at` is `None`, an object's
 /// properties when `at` names one.
 pub async fn browse(settings: &Settings, at: Option<&str>) -> Result<Browsed, String> {
-    let (mut client, to) = start(settings).await?;
+    let (mut client, to) = start(settings, 0).await?;
     let looked = look(&client, &to, settings, at).await;
     let _ = client.stop().await;
     looked

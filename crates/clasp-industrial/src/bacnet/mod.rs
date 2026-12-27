@@ -26,6 +26,7 @@
 //! `cov_lifetime_s` (300), `status_flags` (true).
 
 mod browse;
+mod cov;
 mod read;
 mod settings;
 mod source;
@@ -36,7 +37,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use bacnet_client::client::{BACnetClient, ClientConfig, CovEvent};
+use bacnet_client::client::{BACnetClient, ClientConfig, ClientOptions, MAX_COV_CHANNEL_CAPACITY};
 use bacnet_encoding::primitives::encode_property_value;
 use bacnet_transport::bip::BipTransport;
 use bacnet_types::constructed::{PropertyReference, ReadAccessSpecification};
@@ -45,8 +46,6 @@ use bacnet_types::error::{Error, RemoteError};
 use bacnet_types::primitives::{ObjectIdentifier, PropertyValue};
 use bytes::BytesMut;
 use clasp_core::Value;
-use tokio::sync::{broadcast, mpsc};
-use tokio::task::JoinHandle;
 
 use crate::config::Device;
 use crate::datatype::Kind;
@@ -78,16 +77,10 @@ struct Link {
     to: [u8; 6],
     /// Whether the device takes ReadPropertyMultiple.
     rpm: bool,
-    cov: Option<Cov>,
-}
-
-/// The subscriptions of a device with `cov` on.
-struct Cov {
-    events: broadcast::Receiver<CovEvent>,
-    renewing: JoinHandle<()>,
-    failed: mpsc::Receiver<String>,
-    /// What the first notifications could not give: refused subscriptions.
-    pending: Vec<(usize, Reading)>,
+    cov: Option<cov::Cov>,
+    /// The device stopped answering: nothing more is asked of it, and
+    /// [`Driver::disconnect`] lets it go.
+    broken: bool,
 }
 
 /// A BACnet device for the gateway.
@@ -153,6 +146,7 @@ impl BacnetDriver {
     fn link(&mut self) -> Result<&mut Link, DriverError> {
         self.link
             .as_mut()
+            .filter(|l| !l.broken)
             .ok_or_else(|| DriverError::Link("not connected".into()))
     }
 
@@ -160,11 +154,19 @@ impl BacnetDriver {
     /// connection to make again.
     fn failed(&mut self, error: Error) -> DriverError {
         if is_link(&error) {
-            self.link = None;
-            DriverError::Link(said(&error))
+            self.gone(said(&error))
         } else {
             DriverError::Device(said(&error))
         }
+    }
+
+    /// The device stopped answering, as `why` says. The link is kept for
+    /// [`Driver::disconnect`] to let go of, its renewals and socket with it.
+    fn gone(&mut self, why: String) -> DriverError {
+        if let Some(link) = self.link.as_mut() {
+            link.broken = true;
+        }
+        DriverError::Link(why)
     }
 
     /// The properties to read for `indexes`, by object, with each present
@@ -219,106 +221,38 @@ impl BacnetDriver {
         answers.map_err(|e| self.failed(e))
     }
 
-    /// Subscribe to every object a point reads the present value of.
-    /// Refused subscriptions make their points bad.
-    async fn subscribe(&mut self) -> Result<(), DriverError> {
-        let objects: Vec<ObjectIdentifier> = self.by_object.keys().copied().collect();
-        let (process_id, lifetime) = (self.process_id, self.settings.cov_lifetime);
-        let link = self.link()?;
-        let (client, to) = (Arc::clone(&link.client), link.to);
-        let events = client.cov_notifications();
-        let mut pending = Vec::new();
-        let mut taken = Vec::new();
-        for object in objects {
-            match client
-                .subscribe_cov(
-                    &to,
-                    process_id,
-                    object,
-                    false,
-                    Some(lifetime.as_secs() as u32),
-                )
-                .await
-            {
-                Ok(()) => taken.push(object),
-                Err(e) if is_link(&e) => return Err(self.failed(e)),
-                Err(e) => {
-                    let why = format!("the device refused a COV subscription: {}", said(&e));
-                    for &i in &self.by_object[&object] {
-                        pending.push((i, Reading::Bad(why.clone())));
-                    }
+    /// Read points `indexes` into `out`, `batch` objects a request.
+    async fn read_points(
+        &mut self,
+        indexes: &[usize],
+        out: &mut Vec<(usize, Reading)>,
+    ) -> Result<(), DriverError> {
+        let specs = self.specs(indexes);
+        for chunk in specs.chunks(self.settings.batch) {
+            let answers = self.read(chunk.to_vec()).await?;
+            for &i in indexes {
+                let source = self.spots[i].source;
+                if !chunk.iter().any(|s| s.object_identifier == source.object) {
+                    continue;
                 }
-            }
-        }
-        let (tell, failed) = mpsc::channel(1);
-        let renewing = tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(lifetime / 2).await;
-                for &object in &taken {
-                    let renewed = client
-                        .subscribe_cov(
-                            &to,
-                            process_id,
-                            object,
-                            false,
-                            Some(lifetime.as_secs() as u32),
-                        )
-                        .await;
-                    if let Err(e) = renewed {
-                        if is_link(&e) {
-                            let _ = tell
-                                .send(format!("renewing a COV subscription: {}", said(&e)))
-                                .await;
-                            return;
+                let reading = match answers.get(source.object, source.property, source.index) {
+                    Some(Ok(value)) => {
+                        self.spots[i].seen = Some(value.clone());
+                        let reading = value::reading(value, &source, self.spots[i].kind);
+                        match answers.get(source.object, PropertyIdentifier::STATUS_FLAGS, None) {
+                            Some(Ok(flags)) if source.is_present_value() => {
+                                value::judged(reading, flags)
+                            }
+                            _ => reading,
                         }
                     }
-                }
+                    Some(Err(why)) => Reading::Bad(why.clone()),
+                    None => Reading::Bad("the device did not answer for it".into()),
+                };
+                out.push((i, reading));
             }
-        });
-        self.link()?.cov = Some(Cov {
-            events,
-            renewing,
-            failed,
-            pending,
-        });
+        }
         Ok(())
-    }
-
-    /// The readings a notification gives.
-    fn notified(&mut self, event: CovEvent, out: &mut Vec<(usize, Reading)>) {
-        let CovEvent::Object(n) = event else { return };
-        let n = n.notification;
-        if n.subscriber_process_identifier != self.process_id {
-            return;
-        }
-        let Some(indexes) = self.by_object.get(&n.monitored_object_identifier).cloned() else {
-            return;
-        };
-        let mut present = None;
-        let mut flags = None;
-        for v in &n.list_of_values {
-            match v.property_identifier {
-                PropertyIdentifier::PRESENT_VALUE => present = Some(decode(&v.value)),
-                PropertyIdentifier::STATUS_FLAGS => flags = decode(&v.value).ok(),
-                _ => {}
-            }
-        }
-        let Some(present) = present else { return };
-        for i in indexes {
-            let spot = &mut self.spots[i];
-            let reading = match &present {
-                Ok(value) => {
-                    spot.seen = Some(value.clone());
-                    let reading = value::reading(value, &spot.source, spot.kind);
-                    match (&flags, self.settings.status_flags) {
-                        (Some(flags), true) => value::judged(reading, flags),
-                        _ => reading,
-                    }
-                }
-                Err(why) => Reading::Bad(why.clone()),
-            };
-            out.push((i, reading));
-        }
     }
 }
 
@@ -333,6 +267,9 @@ fn is_link(error: &Error) -> bool {
             })
             | Error::State(..)
             | Error::RequestCutOff { .. }
+            // This computer's network: unreachable, down.
+            | Error::Transport(..)
+            | Error::RouterBusyTimeout(..)
     )
 }
 
@@ -400,7 +337,9 @@ async fn station(addr: &str) -> Result<[u8; 6], String> {
 }
 
 /// Start a client, as `settings` say, and find the device at `addr`.
-async fn start(settings: &Settings) -> Result<(Client, [u8; 6]), String> {
+/// With `cov` on, the client keeps notifications for `subscribed` objects
+/// twice over until they are read: every subscription brings one at once.
+async fn start(settings: &Settings, subscribed: usize) -> Result<(Client, [u8; 6]), String> {
     let to = station(&settings.addr).await?;
     let transport = BipTransport::new(settings.interface, settings.local_port, Ipv4Addr::BROADCAST);
     let config = ClientConfig {
@@ -408,7 +347,9 @@ async fn start(settings: &Settings) -> Result<(Client, [u8; 6]), String> {
         apdu_retries: settings.retries,
         ..ClientConfig::default()
     };
-    let client = BACnetClient::start(config, transport)
+    let options = ClientOptions::default()
+        .with_cov_channel_capacity((subscribed * 2).clamp(64, MAX_COV_CHANNEL_CAPACITY));
+    let client = BACnetClient::start_with_options(config, transport, options)
         .await
         .map_err(|e| format!("starting BACnet/IP on port {}: {e}", settings.local_port))?;
     Ok((client, to))
@@ -432,7 +373,14 @@ impl Driver for BacnetDriver {
     }
 
     async fn connect(&mut self) -> Result<(), DriverError> {
-        let (mut client, to) = start(&self.settings).await.map_err(DriverError::Link)?;
+        let subscribed = if self.settings.cov {
+            self.by_object.len()
+        } else {
+            0
+        };
+        let (mut client, to) = start(&self.settings, subscribed)
+            .await
+            .map_err(DriverError::Link)?;
         // A device that does not answer is down, not a device whose
         // points are all bad.
         let me = device_object(&self.settings);
@@ -465,6 +413,7 @@ impl Driver for BacnetDriver {
             to,
             rpm: true,
             cov: None,
+            broken: false,
         });
         if self.settings.cov {
             self.subscribe().await?;
@@ -473,10 +422,13 @@ impl Driver for BacnetDriver {
     }
 
     async fn disconnect(&mut self) {
-        let Some(link) = self.link.take() else { return };
-        if let Some(cov) = link.cov {
-            cov.renewing.abort();
-            let _ = cov.renewing.await;
+        let Some(mut link) = self.link.take() else {
+            return;
+        };
+        if let Some(cov) = link.cov.as_mut() {
+            cov.stop().await;
+        }
+        if link.cov.take().is_some() && !link.broken {
             // Tell the device, briefly; it lets them lapse otherwise.
             let objects: Vec<ObjectIdentifier> = self.by_object.keys().copied().collect();
             let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
@@ -504,60 +456,11 @@ impl Driver for BacnetDriver {
         out: &mut Vec<(usize, Reading)>,
     ) -> Result<(), DriverError> {
         let indexes = self.groups.get(group).cloned().unwrap_or_default();
-        let specs = self.specs(&indexes);
-        for chunk in specs.chunks(self.settings.batch) {
-            let answers = self.read(chunk.to_vec()).await?;
-            for &i in &indexes {
-                let source = self.spots[i].source;
-                if !chunk.iter().any(|s| s.object_identifier == source.object) {
-                    continue;
-                }
-                let reading = match answers.get(source.object, source.property, source.index) {
-                    Some(Ok(value)) => {
-                        self.spots[i].seen = Some(value.clone());
-                        let reading = value::reading(value, &source, self.spots[i].kind);
-                        match answers.get(source.object, PropertyIdentifier::STATUS_FLAGS, None) {
-                            Some(Ok(flags)) if source.is_present_value() => {
-                                value::judged(reading, flags)
-                            }
-                            _ => reading,
-                        }
-                    }
-                    Some(Err(why)) => Reading::Bad(why.clone()),
-                    None => Reading::Bad("the device did not answer for it".into()),
-                };
-                out.push((i, reading));
-            }
-        }
-        Ok(())
+        self.read_points(&indexes, out).await
     }
 
     async fn changes(&mut self, out: &mut Vec<(usize, Reading)>) -> Result<(), DriverError> {
-        let Some(cov) = self.link.as_mut().and_then(|l| l.cov.as_mut()) else {
-            return std::future::pending().await;
-        };
-        if !cov.pending.is_empty() {
-            out.append(&mut cov.pending);
-            return Ok(());
-        }
-        tokio::select! {
-            event = cov.events.recv() => match event {
-                Ok(event) => {
-                    self.notified(event, out);
-                    Ok(())
-                }
-                // Fell behind, or the client is gone: subscribe again,
-                // which sends every value afresh.
-                Err(e) => {
-                    self.link = None;
-                    Err(DriverError::Link(format!("COV notifications: {e}")))
-                }
-            },
-            why = cov.failed.recv() => {
-                self.link = None;
-                Err(DriverError::Link(why.unwrap_or_else(|| "COV renewal stopped".into())))
-            }
-        }
+        self.cov_changes(out).await
     }
 
     async fn write(&mut self, index: usize, raw: &Value) -> Result<(), DriverError> {
@@ -584,7 +487,17 @@ impl Driver for BacnetDriver {
             )
             .await
         {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                // A device sends no change when a higher priority holds the
+                // value, so the point is read again to say what it is now.
+                let reads = self.spots[index].readable && source.is_present_value();
+                if let Some(cov) = self.link.as_mut().and_then(|l| l.cov.as_mut()) {
+                    if reads {
+                        cov.reread(index);
+                    }
+                }
+                Ok(())
+            }
             Err(e) => Err(self.failed(e)),
         }
     }

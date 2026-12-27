@@ -27,8 +27,9 @@ pub const OPTIONS: &[&str] = &[
 pub struct Settings {
     /// `host:port`, resolved at each connect.
     pub addr: String,
-    /// The device's instance, when given: checked against the device's
-    /// I-Am at connect, and needed for nothing else.
+    /// The device's instance, when given: its device object is read at
+    /// connect, which a wrong instance fails, and it is needed for nothing
+    /// else.
     pub device_id: Option<u32>,
     /// The priority writes go at (1 highest to 16 lowest; 6 is reserved
     /// for minimum on and off times).
