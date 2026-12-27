@@ -958,6 +958,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "clasp-bridge-host"
+version = "5.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "clasp-bridge",
+ "clasp-client",
+ "clasp-core",
+ "clasp-router",
+ "clasp-test-utils",
+ "futures",
+ "parking_lot",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "clasp-bus"
 version = "5.1.0"
 dependencies = [
@@ -996,6 +1017,7 @@ dependencies = [
  "bs58",
  "clap",
  "clasp-bridge",
+ "clasp-bridge-host",
  "clasp-caps",
  "clasp-client",
  "clasp-core",
@@ -1062,6 +1084,7 @@ dependencies = [
  "argon2",
  "axum 0.8.9",
  "base64 0.22.1",
+ "clasp-bridge-host",
  "clasp-console-assets",
  "clasp-core",
  "clasp-router",
@@ -1502,6 +1525,7 @@ dependencies = [
 name = "clasp-transport"
 version = "5.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "btleplug",
  "bytes",

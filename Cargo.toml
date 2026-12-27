@@ -5,6 +5,7 @@ members = [
     "crates/clasp-transport",
     "crates/clasp-discovery",
     "crates/clasp-bridge",
+    "crates/clasp-bridge-host",
     "crates/clasp-router",
     "crates/clasp-client",
     "crates/clasp-embedded",
@@ -109,6 +110,7 @@ clasp-discovery = { version = "5.1", path = "crates/clasp-discovery" }
 # No default features here, so clasp-service can build with only the
 # bridges it asks for; members that want the defaults say so.
 clasp-bridge = { version = "5.1", path = "crates/clasp-bridge", default-features = false }
+clasp-bridge-host = { version = "5.1", path = "crates/clasp-bridge-host", default-features = false }
 clasp-router = { version = "5.1", path = "crates/clasp-router" }
 clasp-console = { version = "5.1", path = "crates/clasp-console" }
 clasp-console-assets = { version = "5.1", path = "crates/clasp-console-assets" }

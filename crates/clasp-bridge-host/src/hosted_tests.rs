@@ -1,0 +1,113 @@
+use super::*;
+use serde_json::json;
+
+fn bridge(value: serde_json::Value) -> HostedBridge {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn a_bridge_reads_with_defaults_and_writes_back_the_same() {
+    let b = bridge(json!({"id": "desk", "protocol": "osc"}));
+    assert!(b.enabled);
+    assert_eq!(b.address().unwrap(), "0.0.0.0:9000");
+    let spec = b.spec().unwrap();
+    assert_eq!(
+        (spec.target.as_str(), spec.addr.as_str()),
+        ("clasp", "0.0.0.0:9000")
+    );
+    assert_eq!(
+        serde_json::to_value(&b).unwrap(),
+        json!({"id": "desk", "protocol": "osc"})
+    );
+
+    let b = bridge(
+        json!({"id": "desk", "protocol": "osc", "output": "10.0.0.2:8000", "enabled": false}),
+    );
+    let spec = b.spec().unwrap();
+    assert_eq!(
+        (spec.target.as_str(), spec.target_addr.as_str()),
+        ("osc", "10.0.0.2:8000")
+    );
+    assert_eq!(serde_json::to_value(&b).unwrap()["enabled"], false);
+
+    assert!(serde_json::from_value::<HostedBridge>(
+        json!({"id": "x", "protocol": "osc", "typo": 1})
+    )
+    .is_err());
+}
+
+#[test]
+fn check_refuses_what_cannot_run() {
+    for (value, says) in [
+        (json!({"id": "Desk", "protocol": "osc"}), "must be 1 to 40"),
+        (json!({"id": "", "protocol": "osc"}), "must be 1 to 40"),
+        (json!({"id": "a", "protocol": "telex"}), "no telex bridge"),
+        (json!({"id": "a", "protocol": "dmx"}), "needs an address"),
+        (
+            json!({"id": "a", "protocol": "mqtt", "output": "x"}),
+            "take an output",
+        ),
+        (
+            json!({"id": "a", "protocol": "dmx", "addr": "/dev/x", "options": {"interface": "nope"}}),
+            "Unknown DMX interface",
+        ),
+    ] {
+        let err = bridge(value.clone()).check().unwrap_err().to_string();
+        assert!(err.contains(says), "{value}: {err}");
+    }
+    assert!(bridge(json!({"id": "desk-1", "protocol": "osc"}))
+        .check()
+        .is_ok());
+
+    let twice = vec![
+        bridge(json!({"id": "a", "protocol": "osc"})),
+        bridge(json!({"id": "a", "protocol": "mqtt"})),
+    ];
+    assert!(check_all(&twice)
+        .unwrap_err()
+        .to_string()
+        .contains("two bridges"));
+}
+
+#[test]
+fn reach_says_what_a_bridge_opens() {
+    let osc = bridge(json!({"id": "a", "protocol": "osc", "output": "10.0.0.2:8000"})).reach();
+    assert_eq!(osc.listens.as_deref(), Some("udp 0.0.0.0:9000"));
+    assert!(osc.every_interface && !osc.clients_write);
+    assert_eq!(osc.sends.as_deref(), Some("10.0.0.2:8000"));
+
+    let ws = bridge(json!({"id": "a", "protocol": "websocket"})).reach();
+    assert_eq!(ws.listens.as_deref(), Some("tcp 127.0.0.1:8080"));
+    assert!(!ws.every_interface && ws.clients_write);
+    let ws = bridge(json!({"id": "a", "protocol": "websocket", "addr": "ws://h:1", "options": {"mode": "client"}})).reach();
+    assert_eq!(ws.connects.as_deref(), Some("ws://h:1"));
+
+    let mqtt = bridge(json!({"id": "a", "protocol": "mqtt"})).reach();
+    assert_eq!(mqtt.connects.as_deref(), Some("localhost:1883"));
+    let dmx = bridge(json!({"id": "a", "protocol": "dmx", "addr": "/dev/ttyUSB0"})).reach();
+    assert_eq!(dmx.device.as_deref(), Some("/dev/ttyUSB0"));
+}
+
+#[test]
+fn the_file_round_trips_and_is_private() {
+    let dir = std::env::temp_dir().join(format!("clasp-bridges-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bridges.json");
+    assert_eq!(BridgesFile::read(&path).unwrap(), BridgesFile::default());
+    let file = BridgesFile {
+        bridges: vec![bridge(
+            json!({"id": "a", "protocol": "mqtt", "options": {"password": "p"}}),
+        )],
+    };
+    file.write(&path).unwrap();
+    assert_eq!(BridgesFile::read(&path).unwrap(), file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    std::fs::write(&path, "{not json").unwrap();
+    assert!(BridgesFile::read(&path).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

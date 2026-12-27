@@ -1,0 +1,46 @@
+[package]
+name = "clasp-bridge-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Run CLASP protocol bridges against a router: forwarding, echo suppression, restarts and status"
+readme = "README.md"
+keywords = ["clasp", "bridge", "osc", "dmx", "mqtt"]
+categories = ["network-programming"]
+
+[features]
+default = []
+osc = ["clasp-bridge/osc"]
+midi = ["clasp-bridge/midi"]
+artnet = ["clasp-bridge/artnet"]
+sacn = ["clasp-bridge/sacn"]
+dmx = ["clasp-bridge/dmx"]
+mqtt = ["clasp-bridge/mqtt"]
+websocket = ["clasp-bridge/websocket"]
+socketio = ["clasp-bridge/socketio"]
+http = ["clasp-bridge/http"]
+
+[dependencies]
+clasp-core = { workspace = true }
+clasp-bridge = { workspace = true }
+clasp-client = { workspace = true }
+tokio = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+rand = { workspace = true }
+base64 = { workspace = true }
+
+[dev-dependencies]
+# By path only, so they stay out of the published crate.
+clasp-bridge = { path = "../clasp-bridge", default-features = false, features = ["osc", "mqtt", "websocket", "dmx"] }
+clasp-test-utils = { path = "../clasp-test-utils" }
+clasp-router = { path = "../clasp-router" }
+async-trait = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
