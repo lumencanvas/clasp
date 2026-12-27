@@ -79,28 +79,16 @@ impl Clasp {
     async fn try_reconnect(&self) -> Result<()> {
         info!("Attempting to reconnect to {}", self.url);
 
-        // Connect WebSocket
-        let (sender, mut receiver) = <WebSocketTransport as Transport>::connect(&self.url).await?;
+        let (sender, mut receiver) = self.dial().await?;
 
         // Create send channel
         let (tx, rx) = mpsc::channel::<Bytes>(100);
         *self.sender.write() = Some(tx);
 
-        // Spawn sender task
-        let sender = Arc::new(sender);
         *self.transport.write() = Some(sender.clone());
         *self.send_task.lock() = Some(send_task::spawn(sender, rx));
 
-        // Send HELLO
-        let hello = Message::Hello(HelloMessage {
-            version: PROTOCOL_VERSION,
-            name: self.name.clone(),
-            features: self.hello_features(),
-            capabilities: None,
-            token: self.token.clone(),
-        });
-
-        self.send_message(&hello).await?;
+        self.send_message(&self.hello()).await?;
 
         // Wait for WELCOME with timeout
         let welcome_timeout = Duration::from_secs(10);

@@ -31,6 +31,8 @@ use crate::p2p;
 #[cfg(feature = "p2p")]
 use clasp_core::{P2PConfig, P2P_SIGNAL_PREFIX};
 
+mod dial;
+pub use dial::Dialer;
 mod fresh;
 mod gets;
 use gets::PendingGets;
@@ -194,6 +196,9 @@ pub struct Clasp {
     /// Notify for triggering reconnect
     reconnect_notify: Arc<Notify>,
 
+    /// Opens the connection, when it is not a WebSocket to `url`.
+    dialer: Option<Dialer>,
+
     /// P2P config (optional, feature-gated)
     #[cfg(feature = "p2p")]
     p2p_config: Option<P2PConfig>,
@@ -237,6 +242,7 @@ impl Clasp {
             max_reconnect_attempts: 10,
             intentionally_closed: Arc::new(AtomicBool::new(false)),
             reconnect_notify: Arc::new(Notify::new()),
+            dialer: None,
             #[cfg(feature = "p2p")]
             p2p_config: None,
             #[cfg(feature = "p2p")]
@@ -268,28 +274,16 @@ impl Clasp {
 
         info!("Connecting to {}", self.url);
 
-        // Connect WebSocket
-        let (sender, mut receiver) = <WebSocketTransport as Transport>::connect(&self.url).await?;
+        let (sender, mut receiver) = self.dial().await?;
 
         // Create send channel
         let (tx, rx) = mpsc::channel::<Bytes>(100);
         *self.sender.write() = Some(tx);
 
-        // Spawn sender task
-        let sender = Arc::new(sender);
         *self.transport.write() = Some(sender.clone());
         *self.send_task.lock() = Some(send_task::spawn(sender, rx));
 
-        // Send HELLO
-        let hello = Message::Hello(HelloMessage {
-            version: PROTOCOL_VERSION,
-            name: self.name.clone(),
-            features: self.hello_features(),
-            capabilities: None,
-            token: self.token.clone(),
-        });
-
-        self.send_message(&hello).await?;
+        self.send_message(&self.hello()).await?;
 
         // Wait for WELCOME
         loop {
