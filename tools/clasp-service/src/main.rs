@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use clasp_bridge::{Bridge, BridgeEvent};
-use clasp_core::{Message, SetMessage, Value};
+use clasp_core::Value;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, RwLock};
@@ -48,6 +48,9 @@ enum Request {
         bridge_id: String,
         address: String,
         value: serde_json::Value,
+        /// A value the router held from before, not a write.
+        #[serde(default)]
+        held: bool,
         /// Given back in the reply, so the caller can tell which signal it
         /// is about.
         #[serde(default)]
@@ -501,18 +504,11 @@ impl BridgeService {
         bridge_id: &str,
         address: String,
         value: serde_json::Value,
+        held: bool,
     ) -> Result<()> {
         let bridges = self.bridges.read().await;
         if let Some(bridge) = bridges.get(bridge_id) {
-            let sf_value = json_to_value(&value);
-            let msg = Message::Set(SetMessage {
-                address,
-                value: sf_value,
-                revision: None,
-                lock: false,
-                unlock: false,
-                ttl: None,
-            });
+            let msg = signals::to_bridge(address, json_to_value(&value), held);
             let sent = bridge.bridge.send(msg).await;
             let mut metrics = bridge.metrics.write().await;
             match &sent {
@@ -741,8 +737,9 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
             bridge_id,
             address,
             value,
+            held,
             request_id,
-        } => match service.send_signal(&bridge_id, address, value).await {
+        } => match service.send_signal(&bridge_id, address, value, held).await {
             Ok(()) => Response::Ok {
                 data: serde_json::json!({"sent": true}),
                 request_id,

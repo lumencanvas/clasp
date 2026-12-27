@@ -71,8 +71,10 @@ function reportFailure(bridgeId, connection, address, err) {
  * What of `msg` goes out through a bridge of `config`: what is under its
  * namespace, less the values the bridge itself just set coming back
  * (`connection.echoes`). A gateway to equipment that keeps its own state,
- * such as a PLC, is given nothing the router held from before: a setpoint
- * held from before a restart is not a request to write it. A held value
+ * such as a PLC, is given what the router held from before marked `held`:
+ * a setpoint held from before a restart is not a request to write it, and
+ * the gateway only uses it to clear quality left from an earlier run. A
+ * held value
  * also never uses up the record of what the bridge sent, so the SET coming
  * back after it is still known as an echo. The bridge host's rule
  * (crates/clasp-bridge-host/src/forward.rs).
@@ -80,7 +82,8 @@ function reportFailure(bridgeId, connection, address, err) {
 function toDeliver(config, connection, msg) {
   if (!directionOf(config).output) return [];
   const held = msg.type === MSG.SNAPSHOT;
-  if (held && !sendsHeldValues(config)) return [];
+  // Held values go to a gateway as held, to anything else as values.
+  const markHeld = held && !sendsHeldValues(config);
   const namespace = namespaceOf(config);
   const out = [];
   for (const { address, value, revision } of signalsIn(msg)) {
@@ -94,7 +97,7 @@ function toDeliver(config, connection, msg) {
     } else if (connection.echoes.isEcho(address, value)) {
       continue;
     }
-    out.push({ address, value });
+    out.push(markHeld ? { address, value, held: true } : { address, value });
   }
   return out;
 }
@@ -103,8 +106,8 @@ function toDeliver(config, connection, msg) {
 function deliverToBridge(bridgeId, connection, msg) {
   const server = runningServers.get(bridgeId);
   if (!server) return;
-  for (const { address, value } of toDeliver(server.config, connection, msg)) {
-    sendSignalToBridge(bridgeId, address, value).then(
+  for (const { address, value, held } of toDeliver(server.config, connection, msg)) {
+    sendSignalToBridge(bridgeId, address, value, held).then(
       () => {
         server.stats.messagesOut++;
         server.stats.lastActivity = Date.now();

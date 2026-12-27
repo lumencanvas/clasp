@@ -37,11 +37,12 @@ function createBridgeOnService(message) {
  * Send a value out through a bridge's protocol. Resolves when the bridge
  * sent it; rejects with the service's error.
  */
-function sendSignalToBridge(bridgeId, address, value) {
+function sendSignalToBridge(bridgeId, address, value, held = false) {
   return signalReplies.request((requestId) => {
     if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
     sendToBridge({
       type: 'send_signal', bridge_id: bridgeId, address, value: value ?? null, request_id: requestId,
+      ...(held ? { held: true } : {}),
     });
   });
 }

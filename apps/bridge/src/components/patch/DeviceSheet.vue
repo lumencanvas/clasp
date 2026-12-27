@@ -192,6 +192,12 @@ async function removeDevice() {
   notify(`Removed ${c.name}${cableCount.value ? ` and its ${cableCount.value} cables` : ''}`, 'success')
   emit('done', null)
 }
+
+/** Start it again, forgetting what its gateway said before. */
+async function restartDevice(id: string) {
+  gateways.forget(id)
+  await restart(id)
+}
 </script>
 
 <template>
@@ -223,7 +229,7 @@ async function removeDevice() {
         <button type="button" class="pb-btn danger" :disabled="busy" @click="removeDevice">
           {{ confirmRemove ? (cableCount ? `Remove it and ${cableCount} cables` : 'Remove it') : 'Remove' }}
         </button>
-        <button type="button" class="pb-btn quiet" :disabled="busy" @click="restart(connection!.id)">Restart</button>
+        <button type="button" class="pb-btn quiet" :disabled="busy" @click="restartDevice(connection!.id)">Restart</button>
         <span class="grow" />
       </template>
       <button v-if="!editing && category?.kinds && !choosing" type="button" class="pb-btn quiet" @click="config = { ...(category.preset ?? {}) }">Back</button>

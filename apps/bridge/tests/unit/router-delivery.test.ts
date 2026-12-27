@@ -49,9 +49,11 @@ describe('toDeliver', () => {
   const osc = { type: 'osc', outputAddress: '127.0.0.1:9000' }
   const plc = { type: 's7', writes: true, namespace: '/s7/press' }
 
-  it("gives a PLC nothing the router held: a setpoint from before a restart is not a write", () => {
+  it("gives a PLC what the router held only marked held: a setpoint from before a restart is not a write", () => {
     const c = link()
-    expect(toDeliver(plc, c, held('/s7/press/setpoint', 120))).toEqual([])
+    // The gateway never writes it; it clears quality left from before.
+    expect(toDeliver(plc, c, held('/s7/press/setpoint', 120))).toEqual([{ address: '/s7/press/setpoint', value: 120, held: true }])
+    expect(toDeliver(plc, c, held('/s7/press/_quality/temp', 'timed out'))).toEqual([{ address: '/s7/press/_quality/temp', value: 'timed out', held: true }])
     expect(toDeliver(plc, c, set('/s7/press/setpoint', 125))).toEqual([{ address: '/s7/press/setpoint', value: 125 }])
   })
 
