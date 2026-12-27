@@ -14,7 +14,7 @@ The CLASP Console is a web page served by the relay or router itself. It shows:
 - a live signal tap that names who wrote each value, a form to set a value or publish an event, and Check as, which asks whether a client may read or write an address;
 - keys for clients, made and revoked in the console (see [Keys for Clients](#keys-for-clients));
 - the rules the relay runs, which can be changed live (see [Automations](#automations));
-- the server's listeners, the features built in and turned on, and every setting in effect, with secrets hidden;
+- the server's listeners, the features built in and turned on, and every setting in effect, with secrets hidden, which an admin can change (see [Settings](#settings));
 - the people allowed into the console, and an audit log of what they changed.
 
 A page that needs a feature the server has off says how to turn it on.
@@ -103,6 +103,22 @@ A patch is the simple rule: one control drives another address, as it is, from o
 
 The page also lists the lenses loaded with `--lenses`, in the order they apply, with the names of their settings but not their values.
 
+## Settings
+
+**Settings** shows every flag of the relay: its value now (never a secret's), where that value comes from (set here, the command line, the environment or the default), and what it does. An admin changes any of them in three steps:
+
+1. Change one or more settings. Nothing happens yet: the changes wait in a tray at the foot of the page.
+2. **Check the change.** The relay reads it with its own command line parser and startup checks, makes sure the files it names are there (or, for files it creates, their folder), and tries each address it would newly listen at. The tray also gives the command line, docker compose service and systemd unit that start the relay this way elsewhere, with secrets as placeholders.
+3. **Apply and restart.** The relay finishes what it was doing as it does on SIGTERM (clients are told to reconnect, state is written), then starts again on the change. You stay signed in.
+
+If the relay does not start on the change, or stops within five seconds of starting, it goes back to the settings before by itself, and the page says why. A change to the console's own flags (`--console-*`), which could lock you out, goes back unless an admin keeps it within two minutes of the relay starting on it; any other change can be held to the same rule. **Restart the relay** restarts it without a change.
+
+Settings set here are kept in `settings.json` in the console's data folder, readable by its owner only since it may hold secrets, and put over the command line at each start: a flag set here replaces the command line's value, and **Back to the command line** hands it back. A value read from an environment variable can be replaced here but not turned off. The console does not change `--console`, `--console-data`, `--console-reset-password` or `--console-safe-mode`.
+
+If settings set here keep the relay from starting, start it with `--console-safe-mode`: it starts on the command line alone, each setting shows the value saved here beside the one in force, and changes made in the console are saved for the next start without the flag.
+
+Restarting in place needs a Unix system. Elsewhere a change is saved and applies the next time the relay is started. A relay embedded as a library shows its settings and does not change them.
+
 ## Forgotten Password
 
 An admin can set a new password for anyone else. For your own, or the last admin's, run on the server:
@@ -124,6 +140,7 @@ Stop the relay first: while it runs, the command refuses, since the running cons
 - The signal tap sees everything on the server, regardless of client scopes. Give the console only to people who may see all traffic. Eight taps can be open at once, two per person; a page that stops reading is cut off after 10 seconds, and an open tap does not keep an idle sign-in alive.
 - Client keys are stored as SHA-256 hashes; the key itself is shown once, when it is made. Making, revoking and forgetting a key are audited.
 - A rule change rewrites the rules file in one step, keeping its permissions. Rules are checked as the rules file is: an action names one address, never a pattern.
+- Only admins change settings or restart the relay. Each change is audited by flag and value, and a secret's value never reaches the audit log or the page: it is shown as set or not.
 - The data folder is locked while the console runs, so two consoles cannot share one.
 
 ## Flags
@@ -140,6 +157,7 @@ Stop the relay first: while it runs, the command refuses, since the running cons
 | `--console-secure-cookies` | off | Mark the cookie Secure, behind a TLS proxy |
 | `--console-trust-proxy` | off | Behind a proxy on this machine: take the client's address from the last `X-Forwarded-For` entry of requests from loopback |
 | `--console-reset-password` | none | Set a password from standard input, then exit |
+| `--console-safe-mode` | off | Start on the command line alone, leaving out settings set in the console |
 
 ## Embedding
 
