@@ -13,12 +13,13 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | Modbus TCP, and RTU frames over TCP for serial gateways | `modbus` | [Modbus](modbus.md) |
 | Modbus RTU on a serial port | `modbus-rtu` | [Modbus](modbus.md#modbus-rtu) |
 | OPC UA, from an OPC UA server in a PLC, a SCADA system or a gateway product | `opcua` | [OPC UA](opcua.md) |
+| Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs, over S7comm | `s7` | [Siemens S7](s7.md) |
 | Sparkplug B, from the edge nodes on an MQTT broker (Ignition, Opto 22, PLC gateways) | `sparkplug` | [Sparkplug B](sparkplug.md) |
 | Sparkplug B out: the router's params as an edge node, for Ignition or another SCADA host | `sparkplug-edge` | [Sparkplug B](sparkplug.md#edge-node) |
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 
-- `clasp bridge -b modbus`, `-b opcua` or `-b sparkplug` on any machine that reaches the device and the router.
+- `clasp bridge -b modbus`, `-b opcua`, `-b s7` or `-b sparkplug` on any machine that reaches the device and the router.
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 
@@ -51,7 +52,7 @@ A gateway reads only the points it is given. Each point has a name, which is its
 | `name` | Unique on the device: letters, digits, `_`, `-` and `.` |
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace, if not the name, such as `tank/level` |
-| `type` | `bool`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, or `string` with `length` in bytes. The IEC names `int`, `dint`, `real`, `lreal`, `word` and `dword` work too. Left out, a register is `uint16` and a coil or bit is `bool`. |
+| `type` | `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, or `string` with `length` in bytes (for S7, the STRING's declared length). The IEC names `sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint` and `lword` work too. Left out, a register is `uint16` and a coil or bit is `bool`. |
 | `order` | How a value wider than one register is laid out: `ABCD` (big endian, the default), `CDAB` (words swapped, common on PLCs), `BADC` (bytes swapped) or `DCBA` (little endian) |
 | `scale` | `{"gain": 0.1, "offset": 0}`, or two points of a line: `{"raw": [0, 27648], "eng": [0, 100]}`. A scaled point is a float on the router. |
 | `deadband` | Send a change only this big or bigger: a number, or a percent of `range` such as `"2%"` |
@@ -89,7 +90,9 @@ A write is a SET of a point's address. It reaches the device only when all of th
 3. The point was armed in the last `arm` seconds, if it has `arm`.
 4. The value fits the point's type and `range` (after undoing `scale`).
 
-Anything else is refused: logged, counted in `_status` with the reason, and the device's value is put back at the address, so every client sees what the device really holds. A readable point is read again at once after a write that went through.
+Anything else is refused: logged, counted in `_status` with the reason, and the device's value is put back at the address, so every client sees what the device really holds. A point written again and again gets its value back at most once a second, the last when the second is over, and the log says how many were refused meanwhile. A readable point is read again at once after a write that went through.
+
+Each gateway needs a namespace of its own. Two in one namespace would overwrite each other's `_status`, and two with a point at the same address would take each other's values as writes; a relay refuses to save the second.
 
 The device is the source of truth. When a gateway starts or reconnects to the router, the values the router held from before are compared with the device and corrected; they are never written to it. A setpoint someone set yesterday is not sent to the machine again because the gateway restarted.
 
@@ -99,4 +102,4 @@ At start the gateway announces each point to the router with its type (`f64` whe
 
 ## In the Console
 
-Add a gateway on the console's **Bridges** page. Its points are a table: one row a point, with a second row for the address, offset, string length, arming and description. **Paste CSV** reads a tag list, **Download CSV** writes one, and a point the relay's check names, such as a source the protocol cannot read, is marked in red before anything is saved. The form also says when writes are on and what they let through.
+Add a gateway on the console's **Bridges** page. Its points are a table: one row a point, with a second row for the address, offset, string length, arming and description. **Paste CSV** reads a tag list (a TIA Portal tag table as it is), **Download CSV** writes one, and a point the relay's check names, such as a source the protocol cannot read, is marked in red before anything is saved. The form also says when writes are on and what they let through.

@@ -12,12 +12,14 @@ Protocols in this release:
 | `modbus` | `modbus` (default) | Modbus TCP, or RTU frames over TCP for serial gateways |
 | `modbus-rtu` | `modbus-rtu` | Modbus RTU on a serial port |
 | `opcua` | `opcua` | An OPC UA server's nodes, through subscriptions |
+| `s7` | `s7` | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs over S7comm (PUT/GET) |
 | `sparkplug` | `sparkplug` | The edge nodes on a Sparkplug B MQTT broker, as a host application |
 | `sparkplug-edge` | `sparkplug` | The params under a namespace, as a Sparkplug B edge node |
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
-OpenSSL), Sparkplug on [srad](https://crates.io/crates/srad) over
+OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm) (from this
+repository), Sparkplug on [srad](https://crates.io/crates/srad) over
 [rumqttc](https://crates.io/crates/rumqttc).
 
 ## Quick start
@@ -59,7 +61,7 @@ then params on the router.
 | `name` | Unique on the device: letters, digits, `_`, `-`, `.` |
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace (default: the name), such as `tank/level` |
-| `type` | Optional for OPC UA, which types its own values. `bool`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes). IEC names (`int`, `dint`, `real`, `lreal`, `word`, `dword`) work too |
+| `type` | Optional for OPC UA, which types its own values. `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes; for S7 the STRING's declared length). IEC names (`sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint`, `lword`) work too |
 | `order` | `ABCD` (default, big endian), `CDAB` (words swapped), `BADC` (bytes swapped), `DCBA` (little endian) |
 | `scale` | `{"gain": 0.1, "offset": 0}` or `{"raw": [0, 27648], "eng": [0, 100]}` |
 | `deadband` | Publish only changes this big: a number, or a percent of `range` like `"2%"` |
@@ -71,18 +73,21 @@ then params on the router.
 Points can also come as CSV in `points_csv`, with a header row naming the
 columns: `name`, `source`, and any of `address`, `type`, `length`, `order`,
 `gain`, `offset`, `deadband`, `unit`, `min`, `max`, `access`, `group`,
-`arm`, `description`. `points_from_csv` reads the same table.
+`arm`, `description`, separated by commas, semicolons or tabs.
+`points_from_csv` reads the same table, and a PLC tag table exported from
+TIA Portal (Name, Data Type, Logical Address, Comment, in English or
+German) as points, with its S7 types by their names here.
 
 ## Device options
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
-| `max_gap` | Modbus: unread registers allowed inside one block read (0) |
-| `max_block` | Modbus: the most registers one read takes |
+| `max_gap` | Modbus and S7: unread registers or bytes allowed inside one block read (0) |
+| `max_block` | Modbus and S7: the most registers or bytes one read takes |
 
 ## What else is published
 
@@ -100,9 +105,10 @@ A write is a SET of the point's address. It reaches the device only if the
 point is `write` or `readwrite`, the device has `"writes": true`, the point
 was armed in time when it asks for that, and the value fits the type and
 `range`. Anything else is refused: logged, counted in `_status`, and the
-device's value is put back at the address. Readable points are read back
-at once after a write (OPC UA sends the new value through its
-subscription).
+device's value is put back at the address, at most once a second for a
+point written again and again (so two gateways with a point at the same
+address cannot spin). Readable points are read back at once after a write
+(OPC UA sends the new value through its subscription).
 
 The device is the source of truth. Values a router held from before a
 restart are compared with the device and corrected, never written: the
@@ -224,6 +230,22 @@ application before the birth.
 speak MQTT 5; it serves edge nodes built with `srad-eon` as well as hosts.
 `examples/sparkplug_sim.rs` is an edge node, with a broker of its own when
 given `--broker`.
+
+## Siemens S7
+
+Sources are S7 addresses as STEP 7 and TIA Portal write them, English or
+German, with or without `%`: `DB1.DBX0.3`, `DB1.DBB2`, `DB1.DBW4`,
+`DB1.DBD8`, `M0.1`, `MW10`, `IW2` (or `EW2`), `QD4` (or `AD4`), `PIW256`
+(read only), `PQW256` (write only), `T5`, `C3`. The size letter and the
+type agree (`W` for `int16`, `D` for `float32`, `B` for `uint8`, a bit for
+`bool`); 64-bit types and strings start at a `B`. A `string` is an S7
+STRING whose `length` is its declared length.
+
+Options: `rack` (0), `slot` (1; 2 for an S7-300), `connection` (`pg`, `op`
+or `basic`), or `local_tsap` and `remote_tsap` for a LOGO! (`"01.00"`),
+and `timeout_ms` (3000). An S7-1200 or S7-1500 must permit PUT/GET, and
+its data blocks must not use optimized access. Reads go out several to a
+request, as the PDU size the PLC agreed allows.
 
 ## Adding a protocol
 
