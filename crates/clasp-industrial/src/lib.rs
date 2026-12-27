@@ -1,0 +1,117 @@
+//! Industrial protocol gateways for CLASP.
+//!
+//! A device (a PLC, a meter, a drive) becomes a set of params under one
+//! namespace: each point a value, polled and published when it changes,
+//! with its type, unit and range announced. Points marked writable take
+//! writes, once the device's writes are turned on.
+//!
+//! Alongside the points the gateway keeps:
+//!
+//! - `<namespace>/_status`: `state` (`connecting`, `up`, `down`,
+//!   `stopped`), `since`, `error`, poll and write counters, the last write;
+//! - `<namespace>/_quality/<point>`: why a point is bad (the device refused
+//!   its read, or its bytes are not a value), cleared when it is good;
+//! - `<namespace>/_arm/<point>`: set true to arm a point that asks for it.
+//!
+//! The device is the source of truth. Values a router held from before a
+//! restart are compared with the device, never written to it.
+//!
+//! Hosts (the bridge service, `clasp bridge`, a relay hosting bridges) ask
+//! [`handles`] and [`create_bridge`] before `clasp_bridge::create_bridge`.
+
+pub mod announce;
+pub mod bridge;
+pub mod config;
+pub mod csv;
+pub mod datatype;
+pub mod driver;
+mod engine;
+#[cfg(test)]
+mod fake;
+#[cfg(feature = "modbus")]
+pub mod modbus;
+pub mod plan;
+pub mod point;
+
+pub use bridge::IndustrialBridge;
+pub use config::Device;
+pub use csv::points_from_csv;
+pub use datatype::{Kind, Order};
+pub use driver::{AreaInfo, Driver, DriverError, Location, Unit, Written};
+pub use point::{Access, Point, PointConfig};
+
+use clasp_bridge::{Bridge, BridgeError, BridgeSpec};
+
+/// Every protocol this crate knows, built in or not.
+const ALL: &[&str] = &["modbus", "modbus-rtu"];
+
+/// Whether `protocol` is one of this crate's, so a host sends it here.
+pub fn handles(protocol: &str) -> bool {
+    ALL.contains(&protocol)
+}
+
+/// The protocols this build can create.
+pub fn protocols() -> Vec<&'static str> {
+    [
+        ("modbus", cfg!(feature = "modbus")),
+        ("modbus-rtu", cfg!(feature = "modbus-rtu")),
+    ]
+    .into_iter()
+    .filter(|(_, on)| *on)
+    .map(|(name, _)| name)
+    .collect()
+}
+
+/// The option names `protocol` takes: the common ones and its driver's.
+pub fn options(protocol: &str) -> Vec<&'static str> {
+    #[allow(unused_mut)]
+    let mut names = config::COMMON_OPTIONS.to_vec();
+    #[cfg(feature = "modbus")]
+    if protocol.starts_with("modbus") {
+        names.extend(modbus::OPTIONS);
+    }
+    let _ = protocol;
+    names
+}
+
+/// Build (but do not start) the gateway `spec` describes. `spec.addr` is
+/// the device: `host:port` for TCP, a serial port for RTU.
+pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> {
+    let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
+    let protocol = ALL
+        .iter()
+        .copied()
+        .find(|p| *p == spec.protocol)
+        .ok_or_else(|| {
+            BridgeError::Other(format!("{} is not an industrial protocol", spec.protocol))
+        })?;
+    if !protocols().contains(&protocol) {
+        return Err(BridgeError::Other(format!(
+            "this build has no {protocol} (feature {protocol})"
+        )));
+    }
+    let name = if spec.id.is_empty() {
+        protocol
+    } else {
+        &spec.id
+    };
+    match protocol {
+        #[cfg(feature = "modbus")]
+        "modbus" | "modbus-rtu" => {
+            let settings = modbus::Settings::from_options(protocol, &spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            let probe = modbus::ModbusDriver::new(settings.clone());
+            let device = Device::build(&options, &probe, modbus::OPTIONS, "/modbus")
+                .map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver =
+                Box::new(move || Box::new(modbus::ModbusDriver::new(settings.clone())));
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        _ => {
+            let _ = (name, options);
+            Err(BridgeError::Other(format!("this build has no {protocol}")))
+        }
+    }
+}

@@ -6,6 +6,7 @@ members = [
     "crates/clasp-discovery",
     "crates/clasp-bridge",
     "crates/clasp-bridge-host",
+    "crates/clasp-industrial",
     "crates/clasp-router",
     "crates/clasp-client",
     "crates/clasp-embedded",

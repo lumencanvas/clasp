@@ -1302,6 +1302,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "clasp-industrial"
+version = "5.1.0"
+dependencies = [
+ "async-trait",
+ "clasp-bridge",
+ "clasp-core",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-modbus",
+ "tokio-serial",
+ "tracing",
+]
+
+[[package]]
 name = "clasp-journal"
 version = "5.1.0"
 dependencies = [
@@ -5855,6 +5871,26 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tokio-modbus"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95d06136e737e962c71d922a09148f5a264f6609a021fdf031ad16ffd172c818"
+dependencies = [
+ "async-trait",
+ "byteorder",
+ "bytes",
+ "crc",
+ "futures-core",
+ "futures-util",
+ "log",
+ "smallvec",
+ "socket2 0.6.5",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

@@ -1,0 +1,35 @@
+[package]
+name = "clasp-industrial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords = ["modbus", "plc", "industrial", "scada", "clasp"]
+categories = ["network-programming", "hardware-support"]
+description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU)"
+readme = "README.md"
+
+[features]
+default = ["modbus"]
+# Modbus TCP, and RTU framing over TCP for serial gateways.
+modbus = ["dep:tokio-modbus"]
+# Modbus RTU on a serial port.
+modbus-rtu = ["modbus", "dep:tokio-serial"]
+
+[dependencies]
+clasp-core = { workspace = true }
+clasp-bridge = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "rtu"], optional = true }
+tokio-serial = { version = "5.4", default-features = false, optional = true }
+
+[dev-dependencies]
+tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "tcp-server"] }
