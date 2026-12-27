@@ -67,6 +67,8 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [MQTT Bridge](../protocols/mqtt.md): MQTT to CLASP mapping
 - [sACN Bridge](../protocols/sacn.md): sACN to CLASP mapping
 - [HTTP Bridge](../protocols/http.md): HTTP to CLASP mapping
+- [Industrial Gateways](../protocols/industrial.md): PLC points as params, polling, status and safe writes
+- [Modbus Gateway](../protocols/modbus.md): Modbus TCP and RTU sources and options
 
 ## Next Steps
 

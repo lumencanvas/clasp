@@ -1,12 +1,12 @@
 ---
 title: Protocol Bridges
-description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, and WebSocket to CLASP
+description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket and Modbus to CLASP
 order: 1
 ---
 
 # Protocol Bridges
 
-CLASP bridges external protocols to its signals. Devices speaking OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, WebSocket or Socket.IO can participate in the same signal routing graph without modification. A lighting desk sending Art-Net, a synthesizer sending MIDI, and a web dashboard using WebSocket all share the same address space and see each other's state.
+CLASP bridges external protocols to its signals. Devices speaking OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, WebSocket or Socket.IO can participate in the same signal routing graph without modification, and [industrial gateways](industrial.md) bring in PLCs, meters and drives over Modbus. A lighting desk sending Art-Net, a synthesizer sending MIDI, and a web dashboard using WebSocket all share the same address space and see each other's state.
 
 ## How Bridging Works
 
@@ -64,7 +64,7 @@ Embedded mode provides lower latency (no network hop between bridge and router) 
 
 ### Run by the Relay
 
-A relay built with the `bridges` feature (its `full` build and Docker image have it) runs bridges itself, for when the relay is the machine on the lighting network or holds the USB DMX interface. Add them on the console's **Bridges** page (see [Console](../deployment/console.md#bridges)), or list them in a file:
+A relay built with the `bridges` feature (its `full` build and Docker image have it) runs bridges itself, for when the relay is the machine on the lighting or plant network, or holds the USB DMX interface or RS-485 adapter. Add them on the console's **Bridges** page (see [Console](../deployment/console.md#bridges)), or list them in a file:
 
 ```bash
 clasp-relay --bridges bridges.json
@@ -84,7 +84,7 @@ Each bridge takes what `clasp bridge` takes: `addr` is `--addr` (left out, the p
 
 Each bridge is a client of the relay over a connection inside the process, so it is held to the relay's limits and shows on the Clients page as `bridge <id>`. When the relay checks tokens (`--auth-port`), each bridge connects with a token of its own, made at start and never shown, that reads and writes its namespace and nothing else. A bridge that fails to start (a port in use, a device not plugged in) is tried again after 1 second, then 2, 4 and so on up to a minute; one whose settings are wrong waits until they change. On the way out the relay stops its bridges first, so their ports and devices are free when it exits or restarts.
 
-When a bridge that sends starts, it receives the values already under its namespace and sends them out, its own earlier input included, so a desk with motorised faders takes the relay's values.
+When a bridge that sends starts, it receives the values already under its namespace and sends them out, its own earlier input included, so a desk with motorised faders takes the relay's values. An industrial gateway is the exception: it corrects those values from the device and never writes them to it (see [Writes](industrial.md#writes)).
 
 If a bridge does not start, the console's Bridges page says why in its terms (the port is taken, the serial port is not there, nothing answered at the broker) and when it tries again. The form there also says whether a bridge's port is taken before it is saved.
 
@@ -119,6 +119,7 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | sACN | Universe 2, Channel 50 | `/sacn/2/50` |
 | HTTP | PUT `/api/lights/on` | `/http/lights/on` |
 | WebSocket | `{"address": "/app/status", "value": 1}` | `/app/status`, the address as given |
+| Modbus | holding register 40001, named `count` | `/modbus/count`, the point's name |
 
 These are the default namespaces. Every bridge can use another: `-o namespace=/stage` with `clasp bridge`, the Namespace field in the Bridge app (Socket.IO has none there), or the bridge's config from Rust. Give two bridges of one protocol different namespaces (for example `/stage` and `/foh`), so that each sends only its own addresses. The relay's embedded MQTT and OSC adapters take `--mqtt-namespace` and `--osc-namespace`.
 
@@ -140,6 +141,7 @@ Each protocol's native message types map to CLASP signal types:
 | HTTP | POST | Event |
 | HTTP | GET | none: answered from the values the bridge holds |
 | WebSocket | JSON message | Param (a SET) |
+| Modbus | a point that changed | Param (a SET); changes from one poll go together in a bundle |
 
 For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and Art-Net, whether an integer or a float. sACN keeps its own rule: an integer is a level, and a float is a fraction of full (0.5 is 127, 1.0 is 255). See each page.
 
@@ -156,8 +158,9 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | HTTP | TCP | [HTTP Bridge](http.md) |
 | WebSocket | TCP | [WebSocket Bridge](websocket.md) |
 | Socket.IO | TCP | none yet; see the [CLI reference](../reference/clasp-cli.md#clasp-bridge) |
+| Modbus TCP and RTU | TCP; RS-485 serial | [Modbus Gateway](modbus.md), [Industrial Gateways](industrial.md) |
 
-All bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). `clasp bridge` and the Bridge app are built with all of them.
+These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`). `clasp bridge` is built with all of them; the Bridge app's forms offer the `clasp-bridge` ones.
 
 ## Next Steps
 

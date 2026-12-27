@@ -1,0 +1,95 @@
+---
+title: Industrial Gateways
+description: PLCs, meters and drives as CLASP params, polled, announced and written safely
+order: 12
+---
+
+# Industrial Gateways
+
+An industrial gateway turns a PLC, a meter or a drive into params under one namespace. Each point on the device is read on a schedule, sent to the router when it changes, and announced with its type, unit and range, so a dashboard, a console, a rule or a lighting desk can use it without knowing the protocol.
+
+| Protocol | Bridge | Page |
+|---|---|---|
+| Modbus TCP, and RTU frames over TCP for serial gateways | `modbus` | [Modbus](modbus.md) |
+| Modbus RTU on a serial port | `modbus-rtu` | [Modbus](modbus.md#modbus-rtu) |
+
+The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
+
+- `clasp bridge -b modbus` on any machine that reaches the device and the router.
+- A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
+- From Rust, with `clasp_industrial::create_bridge`.
+
+The Bridge app's forms do not offer them yet.
+
+## Points
+
+A gateway reads only the points it is given. Each point has a name, which is its address under the namespace unless `address` says otherwise, and a source, which says where it is on the device in the protocol's own terms:
+
+```json
+{
+  "namespace": "/plant/press1",
+  "interval_ms": 500,
+  "points": [
+    { "name": "count", "source": "40001" },
+    { "name": "temp", "source": "40002", "type": "float32", "unit": "C", "deadband": 0.2 },
+    { "name": "level", "source": "40004", "type": "int16", "scale": { "gain": 0.1 }, "unit": "%", "range": [0, 100] },
+    { "name": "door", "source": "40005.2", "description": "Guard door open" },
+    { "name": "setpoint", "source": "40011", "access": "readwrite", "range": [0, 1500], "unit": "rpm" }
+  ]
+}
+```
+
+`/plant/press1/count`, `/plant/press1/temp` and the rest are then params on the router.
+
+| Field | Meaning |
+|---|---|
+| `name` | Unique on the device: letters, digits, `_`, `-` and `.` |
+| `source` | Where on the device, in the protocol's syntax |
+| `address` | Where under the namespace, if not the name, such as `tank/level` |
+| `type` | `bool`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, or `string` with `length` in bytes. The IEC names `int`, `dint`, `real`, `lreal`, `word` and `dword` work too. Left out, a register is `uint16` and a coil or bit is `bool`. |
+| `order` | How a value wider than one register is laid out: `ABCD` (big endian, the default), `CDAB` (words swapped, common on PLCs), `BADC` (bytes swapped) or `DCBA` (little endian) |
+| `scale` | `{"gain": 0.1, "offset": 0}`, or two points of a line: `{"raw": [0, 27648], "eng": [0, 100]}`. A scaled point is a float on the router. |
+| `deadband` | Send a change only this big or bigger: a number, or a percent of `range` such as `"2%"` |
+| `unit`, `range`, `description` | Announced with the point; `range` also bounds writes |
+| `access` | `read` (the default), `write` or `readwrite` |
+| `group` | A poll group from `groups`, read at that group's interval |
+| `arm` | Seconds. A write must come within this long of arming the point (below). |
+
+A tag list kept in a spreadsheet or exported from PLC software comes in as CSV: the `points_csv` option takes CSV text whose first row names the columns `name`, `source`, and any of `address`, `type`, `length`, `order`, `gain`, `offset`, `deadband`, `unit`, `min`, `max`, `access`, `group`, `arm` and `description`, separated by commas or semicolons. `clasp bridge` reads it from a file with `-o points_csv=@points.csv`, and the console's points table pastes it in or loads the file, and downloads the points back as CSV.
+
+## Polling
+
+The default group is read every `interval_ms` (1000). `groups` adds more, such as `{"fast": 100, "slow": 10000}`, and a point joins one with `group`.
+
+Points next to each other on the device are read together: one request reads a run of registers, up to the protocol's limit or `max_block`. `max_gap` lets one read cover a few registers that no point uses, which is faster on most devices; it is 0 by default because some devices refuse a read that touches an address they do not have.
+
+When a device refuses a read of several points, the gateway reads them one at a time from then on, so a single missing register marks only its own point bad.
+
+## What Else It Publishes
+
+- `<namespace>/_status`: `state` (`connecting`, `up`, `down` or `stopped`), `since`, the last `error`, `target`, how many points there are and how many are bad, poll counts and the time a poll takes, `overruns` (polls that took longer than their interval), how many writes went through and how many were refused, and `last_write` with its point, value, time and, when refused, why. It is sent at once when the state, the error, the number of bad points or the write counts change, and otherwise with fresh counts at most every 10 seconds.
+- `<namespace>/_quality/<point>`: why a point is bad, such as the device refusing its read or bytes that are not a value. It is set back to null when the point reads again. A good point costs nothing here.
+- `<namespace>/_arm/<point>`: set it to `true` to arm a point that has `arm`.
+
+While the device is down, the points keep their last values, so check `_status` before trusting them; it says `down` with the error. The gateway tries again after 1 second, then 2, 4 and so on up to 30 seconds.
+
+## Writes
+
+A write is a SET of a point's address. It reaches the device only when all of these hold:
+
+1. The point is `write` or `readwrite`.
+2. The device has `"writes": true`. Writes are off until it is turned on, so a gateway added only to watch a machine cannot change it.
+3. The point was armed in the last `arm` seconds, if it has `arm`.
+4. The value fits the point's type and `range` (after undoing `scale`).
+
+Anything else is refused: logged, counted in `_status` with the reason, and the device's value is put back at the address, so every client sees what the device really holds. A readable point is read again at once after a write that went through.
+
+The device is the source of truth. When a gateway starts or reconnects to the router, the values the router held from before are compared with the device and corrected; they are never written to it. A setpoint someone set yesterday is not sent to the machine again because the gateway restarted.
+
+## Signals It Announces
+
+At start the gateway announces each point to the router with its type (`f64` when scaled), unit, range, access and description, and the protocol and device. A client that asks the router which signals exist under the namespace (a QUERY) gets them back.
+
+## In the Console
+
+Add a gateway on the console's **Bridges** page. Its points are a table: one row a point, with a second row for the address, offset, string length, arming and description. **Paste CSV** reads a tag list, **Download CSV** writes one, and a point the relay's check names, such as a source the protocol cannot read, is marked in red before anything is saved. The form also says when writes are on and what they let through.

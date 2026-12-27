@@ -185,12 +185,12 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio` |
-| `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, MIDI port or serial port (table below) |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu` |
+| `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, device, MIDI port or serial port (table below) |
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
 | `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one. `--help` does not print the variable's value. |
-| `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. JSON arrays, objects, `true`, `false` and plain numbers (`3`, `[1,2]`) are taken as JSON; anything else is a string (`007` stays a string). |
+| `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. JSON arrays, objects, `true`, `false` and plain numbers (`3`, `[1,2]`) are taken as JSON; anything else is a string (`007` stays a string). A value starting with `@` is read from the file it names (`-o points=@points.json`), and taken the same way; `@@` starts a value that begins with `@`. |
 
 | Protocol | Namespace | `--addr` (default) | Options |
 |----------|-----------|--------------------|---------|
@@ -203,6 +203,8 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `websocket` | `/ws` | Bind address, or URL in client mode (`127.0.0.1:8080`; pass `-a 0.0.0.0:8080` to accept connections from other hosts) | `mode` (`server` or `client`) |
 | `http` | `/http` | Bind address (`127.0.0.1:3000`). An address other hosts can reach needs a `token` | `token` (clients send it as a bearer token), `allow_unauthenticated` (false), `base_path` (`/api`), `cors` (true), `cors_origins` |
 | `socketio` | `/socketio` | Socket.IO server URL (required) | `sio_namespace` (`/`), `events` (`["message"]`), `auth` |
+| `modbus` | `/modbus` | The device, `host` or `host:port` (port 502), required | `points` or `points_csv` (required), `unit` (1), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (1000), `write_multiple`, `framing` (`tcp` or `rtu`), `max_gap`, `max_block`. See [Modbus](../protocols/modbus.md). |
+| `modbus-rtu` | `/modbus` | Serial port (required) | As `modbus` without `framing`, plus `baud` (19200), `parity` (`even`), `data_bits` (8), `stop_bits` (1) |
 
 ```bash
 # OSC from a mixer into the router
@@ -216,6 +218,9 @@ clasp bridge -b dmx -a /dev/tty.usbserial-EN123456 -o interface=enttec-pro -o un
 
 # MQTT sensors into the router
 clasp bridge -b mqtt -a broker.local:1883 -o 'topics=["sensors/#"]'
+
+# A PLC's registers as /plant/press1/*, points from a file
+clasp bridge -b modbus -a 10.0.0.5 -o namespace=/plant/press1 -o points=@points.json
 ```
 
 The router may echo a write back to the client that made it; the bridge does not send a value it just received back out through its protocol.

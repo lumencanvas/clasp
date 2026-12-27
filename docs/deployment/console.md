@@ -195,6 +195,8 @@ An admin adds a bridge by picking a protocol and filling in its address, output 
 
 A bridge's password or token is never sent to the page: it shows as kept, and saving the bridge keeps it unless a new one is typed.
 
+A Modbus gateway's points are a table, one row a point, with its source, type, byte order, access, unit, gain, range, deadband and poll group, and more on a second row. **Paste CSV** reads a tag list from a spreadsheet or PLC software (or loads the file), **Download CSV** writes the points out, and a point the check refuses is marked in the table. Writes to the device stay off until **writes** is turned on, and the form says what that lets through. See [Industrial Gateways](../protocols/industrial.md).
+
 ## Diagnostics
 
 **Diagnostics** answers what an operator on call asks first.
