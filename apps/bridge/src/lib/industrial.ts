@@ -40,6 +40,11 @@ export const KINDS: Kind[] = [
     preset: {},
   },
   {
+    protocol: 'ads', title: 'Beckhoff TwinCAT PLC', tech: 'ADS, port 48898',
+    blurb: 'TwinCAT 2 and 3 PLCs and Beckhoff IPCs, by symbol name.',
+    preset: {},
+  },
+  {
     protocol: 'modbus', title: 'Modbus device', tech: 'Modbus TCP or RTU',
     blurb: 'Meters, drives, sensors and PLCs, on the network or on a serial line.',
     preset: { device: { unit: 1 } },
@@ -66,6 +71,7 @@ export function deviceNoun(protocol: string): string {
   switch (protocol) {
     case 's7': return 'PLC'
     case 'logix': return 'controller'
+    case 'ads': return 'PLC'
     case 'opcua': return 'server'
     case 'sparkplug': return 'broker'
     default: return 'device'
@@ -74,7 +80,7 @@ export function deviceNoun(protocol: string): string {
 
 /** Whether the device can be looked through for points. */
 export function browses(protocol: string): boolean {
-  return protocol === 'opcua' || protocol === 'logix' || protocol === 'bacnet'
+  return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet'
 }
 
 /** Whether the gateway takes a point list (a Sparkplug host learns its metrics). */

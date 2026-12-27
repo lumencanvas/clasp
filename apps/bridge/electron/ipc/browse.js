@@ -8,7 +8,7 @@ const { bridgeSpec } = require('./bridge-spec');
 const { browseOnService } = require('./bridge-service');
 
 /** The devices that can be looked through. */
-const BROWSES = ['opcua', 'logix', 'bacnet'];
+const BROWSES = ['opcua', 'logix', 'ads', 'bacnet'];
 
 /** The browse request for `connection` (the form's values) at `at`. */
 function browseRequest(connection, at) {

@@ -42,6 +42,7 @@ const FORMS: Record<Protocol, Component> = {
   opcua: markRaw(IndustrialForm),
   s7: markRaw(IndustrialForm),
   logix: markRaw(IndustrialForm),
+  ads: markRaw(IndustrialForm),
   bacnet: markRaw(IndustrialForm),
   sparkplug: markRaw(IndustrialForm),
 }

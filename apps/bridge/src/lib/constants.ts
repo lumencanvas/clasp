@@ -16,6 +16,7 @@ export const protocolNames: Record<AnyProtocol, string> = {
   opcua: 'OPC UA',
   s7: 'S7',
   logix: 'Logix',
+  ads: 'ADS',
   bacnet: 'BACnet',
   sparkplug: 'Sparkplug',
 }
@@ -35,6 +36,7 @@ export const protocolHints: Record<Protocol, string> = {
   opcua: 'OPC UA server - nodes read as points, written with writes on',
   s7: 'Siemens S7 PLC - data blocks and memory read as points, written with writes on',
   logix: 'Allen-Bradley Logix controller - tags read as points, written with writes on',
+  ads: 'Beckhoff TwinCAT PLC over ADS - symbols read as points, written with writes on',
   bacnet: 'BACnet/IP device - objects read as points, commanded at a priority with writes on',
   sparkplug: 'Sparkplug B host - edge node metrics from a broker, commands with writes on',
 }
@@ -56,17 +58,18 @@ export const protocolBadgeClass: Record<AnyProtocol, string> = {
   opcua: 'industrial',
   s7: 'industrial',
   logix: 'industrial',
+  ads: 'industrial',
   bacnet: 'industrial',
   sparkplug: 'industrial',
 }
 
 // Protocols that are "source" types in flow diagram (left side)
-export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio', 'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'bacnet', 'sparkplug']
+export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio', 'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug']
 // Protocols that are "target" types in flow diagram (right side)
 export const targetProtocols: Protocol[] = ['artnet', 'dmx', 'sacn']
 
 // All protocol types available for connections
-export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx', 'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'bacnet', 'sparkplug']
+export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx', 'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug']
 
 export const transformTypes: { value: TransformType; label: string }[] = [
   { value: 'direct', label: 'Direct (pass-through)' },

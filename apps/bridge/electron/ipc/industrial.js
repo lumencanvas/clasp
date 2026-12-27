@@ -4,7 +4,7 @@
 // when the connection's writes are on.
 
 /** The industrial protocols, as the service names them. */
-const INDUSTRIAL = ['modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'bacnet', 'sparkplug'];
+const INDUSTRIAL = ['modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug'];
 
 /** What the log calls each. */
 const NAMES = {
@@ -13,6 +13,7 @@ const NAMES = {
   opcua: 'OPC UA',
   s7: 'S7',
   logix: 'Logix',
+  ads: 'ADS',
   bacnet: 'BACnet',
   sparkplug: 'Sparkplug B',
 };

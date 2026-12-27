@@ -22,7 +22,7 @@ const serial = computed(() => protocol.value === 'modbus-rtu')
 const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
 
-const PORTS: Record<string, number> = { modbus: 502, s7: 102, logix: 44818, bacnet: 47808, sparkplug: 1883 }
+const PORTS: Record<string, number> = { modbus: 502, s7: 102, logix: 44818, ads: 48898, bacnet: 47808, sparkplug: 1883 }
 
 function update(field: string, value: any) {
   emit('update:modelValue', { ...props.modelValue, [field]: value })
@@ -130,6 +130,19 @@ const writesSaid = computed(() =>
       <input id="ind-lslot" class="input" inputmode="numeric" placeholder="0" :value="shown('slot')" @input="setDevice('slot', ($event.target as HTMLInputElement).value, true)" />
       <p class="form-hint">The controller's slot in the chassis: 0 for a CompactLogix. A route through modules, or a Micro800, is under More settings.</p>
     </div>
+    <template v-else-if="protocol === 'ads'">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="ind-target">PLC's AMS NetId</label>
+          <input id="ind-target" class="input" placeholder="asked of the PLC" spellcheck="false" :value="shown('target_net_id')" @input="setDevice('target_net_id', ($event.target as HTMLInputElement).value)" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ind-amsport">AMS port</label>
+          <input id="ind-amsport" class="input" inputmode="numeric" placeholder="851" :value="shown('ams_port')" @input="setDevice('ams_port', ($event.target as HTMLInputElement).value, true)" />
+        </div>
+      </div>
+      <p class="form-hint below">851 for the first TwinCAT 3 PLC, 852 for the second, 801 for TwinCAT 2. The PLC needs a route for this computer, made in TwinCAT XAE (SYSTEM, Routes) or from its tray icon. TwinCAT takes one ADS connection from a computer, so XAE online on this computer takes it from this gateway.</p>
+    </template>
     <template v-else-if="protocol === 'bacnet'">
       <div class="form-row">
         <div class="form-group">
@@ -206,6 +219,11 @@ const writesSaid = computed(() =>
         <label class="form-label" for="ind-lport">Local port</label>
         <input id="ind-lport" class="input" inputmode="numeric" placeholder="any" :value="shown('local_port')" @input="setDevice('local_port', ($event.target as HTMLInputElement).value, true)" />
         <p class="form-hint">47808 for a device that answers only to that port. Only one program on this computer can have it.</p>
+      </div>
+      <div v-if="protocol === 'ads'" class="form-group">
+        <label class="form-label" for="ind-amsnet">This computer's AMS NetId</label>
+        <input id="ind-amsnet" class="input" placeholder="its address and .1.1" spellcheck="false" :value="shown('ams_net_id')" @input="setDevice('ams_net_id', ($event.target as HTMLInputElement).value)" />
+        <p class="form-hint">As the PLC's route for this computer names it. On the PLC's own computer, leave it empty: TwinCAT gives one.</p>
       </div>
       <template v-if="protocol === 'logix'">
         <div class="form-group">

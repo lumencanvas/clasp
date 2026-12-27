@@ -19,9 +19,9 @@ const emit = defineEmits<{ 'update:modelValue': [points: PointConfig[]] }>()
 const points = computed(() => props.modelValue ?? [])
 const protocol = computed(() => String(props.connection.protocol || props.connection.type))
 const noun = computed(() => deviceNoun(protocol.value))
-// OPC UA, Logix and BACnet values come typed from the device, and S7 ones
-// in the CPU's byte order: only Modbus takes a byte order.
-const typed = computed(() => ['opcua', 'logix', 'bacnet'].includes(protocol.value))
+// OPC UA, Logix, ADS and BACnet values come typed from the device, and S7
+// ones in the CPU's byte order: only Modbus takes a byte order.
+const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet'].includes(protocol.value))
 const modbus = computed(() => protocol.value.startsWith('modbus'))
 const canBrowse = computed(() => browses(protocol.value))
 const hasAddress = computed(() => !!String(props.connection.host ?? '').trim())
@@ -36,6 +36,11 @@ const HINTS: Record<string, { source: string; example: string; csv: string }> = 
     source: "A tag's name as Studio 5000 writes it: Line_Speed, Pump.Amps, Recipe[3], Program:MainProgram.Step, Status.3 for one bit.",
     example: 'Line_Speed',
     csv: 'name,source,unit\nspeed,Line_Speed,m/min',
+  },
+  ads: {
+    source: 'A symbol as TwinCAT writes it: MAIN.fTemp, GVL.aSpeeds[2], MAIN.stMotor.fAmps. Or an index group and offset, 0x4020:10, with a type.',
+    example: 'MAIN.fTemp',
+    csv: 'name,source,unit\ntemp,MAIN.fTemp,C',
   },
   bacnet: {
     source: 'An object as building tools write it: AV3, analog-value:3, BO1, and a property after a dot (AI1.units), else its present value.',
