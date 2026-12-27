@@ -15,6 +15,9 @@ const OTHER: &str = "copper meadow rain signal";
 #[path = "http_rules_tests.rs"]
 mod rules;
 
+#[path = "http_config_tests.rs"]
+mod config;
+
 struct Rig {
     console: Console,
     app: axum::Router,

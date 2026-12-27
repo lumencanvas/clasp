@@ -5,6 +5,8 @@ mod address_api;
 mod assets;
 mod auth;
 mod changes;
+mod config_api;
+pub(crate) use config_api::CARRY;
 mod guard;
 mod keys_api;
 mod people;
@@ -124,6 +126,12 @@ pub(crate) fn routes(state: Shared) -> axum::Router {
         .route("/keys/{id}/revoke", post(keys_api::revoke))
         .route("/keys/{id}", axum::routing::delete(keys_api::forget))
         .route("/lenses", get(lenses))
+        .route("/config", get(config_api::view))
+        .route("/config/check", post(config_api::check))
+        .route("/config/apply", post(config_api::apply))
+        .route("/config/keep", post(config_api::keep))
+        .route("/config/undo", post(config_api::undo))
+        .route("/restart", post(config_api::restart))
         .route("/rules", get(rules_list).post(rules_put))
         .route("/rules/{id}/enabled", post(rules_enabled))
         .route("/rules/{id}", axum::routing::delete(rules_remove))

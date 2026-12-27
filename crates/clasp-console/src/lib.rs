@@ -39,6 +39,7 @@ pub mod accounts;
 pub mod actions;
 pub mod audit;
 pub mod config;
+pub mod config_host;
 mod files;
 mod history;
 pub mod host;
@@ -60,6 +61,7 @@ use clasp_router::RouterAdmin;
 pub use accounts::{reset_password, AccountError, Accounts, PersonChange};
 pub use actions::Action;
 pub use config::{ConsoleConfig, DEFAULT_BIND};
+pub use config_host::{Change, Changes, Checked, HostConfig, Outcome};
 pub use host::{Feature, HostInfo, Lens, Listener, Note, Setting};
 pub use keys::Keys;
 pub use users::Role;
@@ -85,6 +87,8 @@ pub(crate) struct State {
     pub(crate) rules_file: RwLock<Option<std::path::PathBuf>>,
     /// The LensVM transforms the host loaded, in the order they apply.
     pub(crate) lenses: RwLock<Vec<Lens>>,
+    /// The host's settings, when the console may change them.
+    pub(crate) config_host: RwLock<Option<Arc<dyn HostConfig>>>,
     setup_token: RwLock<Option<String>>,
     /// Held while the console runs, so a password reset from the command
     /// line cannot be overwritten by it (see `files::hold`).
@@ -106,6 +110,10 @@ impl Console {
             )
         })?;
         let accounts = Accounts::open(&config.data_dir)?;
+        // People signed in before a restart from the console stay signed in.
+        accounts
+            .signins
+            .take_carried(&config.data_dir.join(http::CARRY));
         let password = match &config.admin_password_file {
             Some(path) if !accounts.users.has_ready_admin() => Some(
                 std::fs::read_to_string(path)
@@ -127,6 +135,7 @@ impl Console {
                 keys: RwLock::new(None),
                 rules_file: RwLock::new(None),
                 lenses: RwLock::new(Vec::new()),
+                config_host: RwLock::new(None),
                 setup_token: RwLock::new(token),
                 _held: held,
             }),
@@ -162,6 +171,20 @@ impl Console {
     /// changes are live only until the host restarts, and the page says so.
     pub fn use_rules_file(&self, path: impl Into<std::path::PathBuf>) {
         *self.state.rules_file.write().unwrap() = Some(path.into());
+    }
+
+    /// Let admins change the host's settings from the console. Without it
+    /// the settings page shows them only.
+    pub fn use_config(&self, host: Arc<dyn HostConfig>) {
+        *self.state.config_host.write().unwrap() = Some(host);
+    }
+
+    /// Write down the sign-ins in effect, for the console's next start on
+    /// the same data folder to take back (once, within two minutes). A host
+    /// that restarts itself calls this just before, so no one is signed out.
+    pub fn carry_sign_ins(&self) -> std::io::Result<()> {
+        let path = self.state.config.data_dir.join(http::CARRY);
+        self.state.accounts.signins.carry(&path)
     }
 
     /// Show the LensVM transforms the host loaded, in the order they apply.

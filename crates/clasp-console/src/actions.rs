@@ -28,10 +28,12 @@ pub enum Action {
     SeeChanges,
     /// Add and change people, read the audit log.
     ManagePeople,
+    /// Change the host's settings and restart it.
+    Configure,
 }
 
 impl Action {
-    pub const ALL: [Action; 10] = [
+    pub const ALL: [Action; 11] = [
         Action::View,
         Action::Tap,
         Action::Write,
@@ -42,6 +44,7 @@ impl Action {
         Action::Export,
         Action::SeeChanges,
         Action::ManagePeople,
+        Action::Configure,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -56,6 +59,7 @@ impl Action {
             Action::Export => "export",
             Action::SeeChanges => "see_changes",
             Action::ManagePeople => "manage_people",
+            Action::Configure => "configure",
         }
     }
 
@@ -70,7 +74,7 @@ impl Action {
             | Action::EditRules
             | Action::Export
             | Action::SeeChanges => Role::Operator,
-            Action::ManagePeople => Role::Admin,
+            Action::ManagePeople | Action::Configure => Role::Admin,
         }
     }
 }
@@ -97,6 +101,12 @@ mod tests {
     fn only_an_admin_manages_people() {
         assert!(!allowed(Role::Operator).contains(&"manage_people"));
         assert!(allowed(Role::Admin).contains(&"manage_people"));
+    }
+
+    #[test]
+    fn only_an_admin_changes_settings() {
+        assert!(!allowed(Role::Operator).contains(&"configure"));
+        assert!(allowed(Role::Admin).contains(&"configure"));
     }
 
     #[test]
