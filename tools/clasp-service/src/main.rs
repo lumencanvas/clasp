@@ -212,14 +212,23 @@ impl BridgeService {
     ) -> Result<BridgeInfo> {
         let id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
 
-        let bridge = clasp_bridge::create_bridge(clasp_bridge::BridgeSpec {
+        let spec = clasp_bridge::BridgeSpec {
             id: id.clone(),
             protocol: source.clone(),
             addr: source_addr.clone(),
             target: target.clone(),
             target_addr: target_addr.clone(),
             options: extra_config.clone(),
-        })?;
+        };
+        // Industrial protocols (Modbus) come from clasp-industrial.
+        #[cfg(feature = "modbus")]
+        let bridge = if clasp_industrial::handles(&spec.protocol) {
+            clasp_industrial::create_bridge(spec)?
+        } else {
+            clasp_bridge::create_bridge(spec)?
+        };
+        #[cfg(not(feature = "modbus"))]
+        let bridge = clasp_bridge::create_bridge(spec)?;
 
         // Start the bridge
         let signal_tx = self.signal_tx.clone();
@@ -607,7 +616,13 @@ async fn main() -> Result<()> {
     // Send ready signal
     lines
         .write(&Response::Ready {
-            protocols: clasp_bridge::factory::protocols(),
+            protocols: {
+                #[allow(unused_mut)]
+                let mut names = clasp_bridge::factory::protocols();
+                #[cfg(feature = "modbus")]
+                names.extend(clasp_industrial::protocols());
+                names
+            },
         })
         .await;
 

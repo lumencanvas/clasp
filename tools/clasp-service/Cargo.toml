@@ -14,7 +14,7 @@ path = "src/main.rs"
 [features]
 # Every protocol the Bridge app offers. lens (WASM transforms) stays opt-in:
 # it brings a WASM runtime.
-default = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http"]
+default = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "modbus-rtu"]
 osc = ["clasp-bridge/osc"]
 midi = ["clasp-bridge/midi"]
 artnet = ["clasp-bridge/artnet"]
@@ -25,11 +25,15 @@ websocket = ["clasp-bridge/websocket"]
 socketio = ["clasp-bridge/socketio"]
 http = ["clasp-bridge/http"]
 lens = ["clasp-bridge/lens"]
-full = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "lens"]
+# Industrial protocols, from clasp-industrial.
+modbus = ["dep:clasp-industrial", "clasp-industrial/modbus"]
+modbus-rtu = ["modbus", "clasp-industrial/modbus-rtu"]
+full = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "lens", "modbus-rtu"]
 
 [dependencies]
 clasp-core = { workspace = true }
 clasp-bridge = { workspace = true }
+clasp-industrial = { workspace = true, optional = true }
 
 # Async
 tokio = { workspace = true, features = ["full", "io-std"] }
