@@ -1,5 +1,6 @@
-//! The gateway loop for one device: connect, poll each group on time,
-//! publish what changed, take writes in between, and report status.
+//! The gateway loop for one device: connect, poll each group on time (or
+//! wait for what the device sends), publish what changed, take writes in
+//! between, and report status.
 //!
 //! The device is the source of truth for its points. Values the router
 //! held from before (a snapshot) are compared, never written: one that
@@ -19,8 +20,7 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::config::Device;
-use crate::driver::{Driver, DriverError};
-use crate::plan::{self, Block, Placed};
+use crate::driver::{Driver, DriverError, Reading};
 use status::Status;
 
 /// What the bridge hands the engine.
@@ -39,9 +39,7 @@ pub(crate) struct Engine {
     driver: Box<dyn Driver>,
     device: Arc<Device>,
     protocol: &'static str,
-    /// The blocks of each poll group.
-    plans: Vec<Vec<Block>>,
-    /// When each group is next read.
+    /// When each group is next read (unused when the device pushes).
     due: Vec<Instant>,
     by_address: HashMap<String, usize>,
     by_arm: HashMap<String, usize>,
@@ -55,6 +53,8 @@ pub(crate) struct Engine {
     commands: mpsc::Receiver<Command>,
     /// Sets waiting to go out as one bundle.
     pending: Vec<(String, Value)>,
+    /// Where a pushing driver puts what changed.
+    pushed: Vec<(usize, Reading)>,
 }
 
 /// How a wait ended.
@@ -62,6 +62,7 @@ enum Woke {
     Command(Command),
     Stopped,
     Poll(usize),
+    Pushed(Result<(), DriverError>),
     Retry,
 }
 
@@ -74,27 +75,6 @@ impl Engine {
         commands: mpsc::Receiver<Command>,
     ) -> Engine {
         let n = device.points.len();
-        let plans = (0..device.groups.len())
-            .map(|g| {
-                let placed: Vec<Placed> = device
-                    .points
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, p)| p.group == g && p.access.readable())
-                    .map(|(index, p)| Placed {
-                        index,
-                        location: p.location,
-                        units: driver.area(p.location.area).units(p.kind, p.location.bit),
-                    })
-                    .collect();
-                plan::plan(
-                    &placed,
-                    |area| driver.area(area),
-                    device.max_gap,
-                    device.max_block,
-                )
-            })
-            .collect();
         let by_address = device
             .points
             .iter()
@@ -111,7 +91,6 @@ impl Engine {
         let status = Status::new(driver.describe(), n);
         Engine {
             due: vec![Instant::now(); device.groups.len()],
-            plans,
             by_address,
             by_arm,
             values: vec![None; n],
@@ -124,6 +103,7 @@ impl Engine {
             events,
             commands,
             pending: Vec::new(),
+            pushed: Vec::new(),
         }
     }
 
@@ -173,9 +153,12 @@ impl Engine {
         self.flush().await;
     }
 
-    /// Poll and take writes until the link fails (`Err`) or the bridge
-    /// stops (`Ok`).
+    /// Poll (or wait for what the device sends) and take writes until the
+    /// link fails (`Err`) or the bridge stops (`Ok`).
     async fn connected(&mut self) -> Result<(), DriverError> {
+        let polls = !self.driver.pushes();
+        // A pushing device's status still goes out on time.
+        let mut tick = tokio::time::interval(status::STATS_EVERY);
         loop {
             let (group, at) = self
                 .due
@@ -187,12 +170,19 @@ impl Engine {
             let woke = tokio::select! {
                 biased;
                 command = self.commands.recv() => command.map_or(Woke::Stopped, Woke::Command),
-                _ = tokio::time::sleep_until(at.into()) => Woke::Poll(group),
+                pushed = self.driver.changes(&mut self.pushed) => Woke::Pushed(pushed),
+                _ = tokio::time::sleep_until(at.into()), if polls => Woke::Poll(group),
+                _ = tick.tick(), if !polls => Woke::Retry,
             };
             match woke {
                 Woke::Stopped => return Ok(()),
                 Woke::Command(command) => self.command(command).await?,
                 Woke::Poll(group) => self.poll_group(group).await?,
+                Woke::Pushed(result) => {
+                    let readings = std::mem::take(&mut self.pushed);
+                    self.apply(readings);
+                    result?;
+                }
                 Woke::Retry => {}
             }
             self.flush().await;
@@ -213,7 +203,7 @@ impl Engine {
                 Woke::Command(Command::Write { address, value }) => {
                     self.refuse_unconnected(&address, value).await
                 }
-                Woke::Command(Command::Held { .. }) | Woke::Poll(_) => {}
+                Woke::Command(Command::Held { .. }) | Woke::Poll(_) | Woke::Pushed(_) => {}
                 Woke::Retry => return true,
             }
             self.flush().await;
@@ -271,5 +261,7 @@ impl Engine {
     }
 }
 
+#[cfg(test)]
+mod push_tests;
 #[cfg(test)]
 mod tests;

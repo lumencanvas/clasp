@@ -1,12 +1,12 @@
 //! A device's config: its namespace, poll groups, write switch and points,
-//! from the bridge's JSON options, checked against its driver.
+//! from the bridge's JSON options, checked against its protocol.
 
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use crate::datatype::{Kind, Order};
-use crate::driver::Driver;
+use crate::driver::Sources;
 use crate::point::{Access, DeadbandConfig, Point, PointConfig, Scale};
 
 /// The options every industrial bridge takes; a driver adds its own.
@@ -15,8 +15,6 @@ pub const COMMON_OPTIONS: &[&str] = &[
     "interval_ms",
     "groups",
     "writes",
-    "max_gap",
-    "max_block",
     "points",
     "points_csv",
 ];
@@ -42,11 +40,6 @@ pub struct Device {
     /// Whether writes reach the device at all. Off unless the config turns
     /// it on.
     pub writes: bool,
-    /// Unread units allowed inside one block read, to merge reads of
-    /// nearby points. 0 reads only adjacent points together.
-    pub max_gap: u32,
-    /// The most units one read takes, below the protocol's own limit.
-    pub max_block: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -58,20 +51,17 @@ struct Common {
     #[serde(default)]
     writes: bool,
     #[serde(default)]
-    max_gap: u32,
-    max_block: Option<u32>,
-    #[serde(default)]
     points: Vec<PointConfig>,
     points_csv: Option<String>,
 }
 
 impl Device {
-    /// The device `options` describe, for `driver`. `driver_options` are
-    /// the option names the driver reads; any other name is refused, so a
-    /// misspelt `writes` does not pass unnoticed.
+    /// The device `options` describe, its points checked by `sources`.
+    /// `driver_options` are the option names the protocol reads; any other
+    /// name is refused, so a misspelt `writes` does not pass unnoticed.
     pub fn build(
         options: &serde_json::Value,
-        driver: &dyn Driver,
+        sources: &dyn Sources,
         driver_options: &[&str],
         default_namespace: &str,
     ) -> Result<Device, String> {
@@ -103,15 +93,12 @@ impl Device {
         if configs.is_empty() {
             return Err("a device needs at least one point".into());
         }
-        if common.max_block == Some(0) {
-            return Err("max_block must be at least 1".into());
-        }
 
         let mut names = HashSet::new();
         let mut addresses = HashSet::new();
         let mut points = Vec::with_capacity(configs.len());
         for config in &configs {
-            let point = point(config, driver, &namespace, &groups)
+            let point = point(config, sources, &namespace, &groups)
                 .map_err(|e| format!("point {:?}: {e}", config.name))?;
             if !names.insert(point.name.clone()) {
                 return Err(format!("two points are named {:?}", point.name));
@@ -126,8 +113,6 @@ impl Device {
             groups,
             points,
             writes: common.writes,
-            max_gap: common.max_gap,
-            max_block: common.max_block,
         })
     }
 
@@ -149,7 +134,7 @@ impl Device {
 
 fn point(
     config: &PointConfig,
-    driver: &dyn Driver,
+    sources: &dyn Sources,
     namespace: &str,
     groups: &[Group],
 ) -> Result<Point, String> {
@@ -171,55 +156,38 @@ fn point(
         .as_deref()
         .map(|name| Kind::parse(name, config.length))
         .transpose()?;
-    let probe = given.unwrap_or(Kind::Bool);
-    let location = driver.locate(&config.source, probe)?;
-    let kind = match given {
-        Some(kind) => kind,
-        None => {
-            let kind = driver.default_kind(&location);
-            driver.locate(&config.source, kind)?;
-            kind
-        }
-    };
-    let area = driver.area(location.area);
     let access = config
         .access
         .as_deref()
         .map(Access::parse)
         .transpose()?
         .unwrap_or(Access::Read);
-    if access.writable() && !area.writable {
-        return Err(format!("{} cannot be written", area.name));
-    }
-    if area.units(kind, location.bit) > area.max_units {
-        return Err(format!(
-            "a {} this long is more than one read of {} takes",
-            kind.name(),
-            area.name
-        ));
-    }
+    let kind = sources.resolve(config, given, access)?;
+    let not_numeric = kind.filter(|k| !k.is_numeric());
     let order = config
         .order
         .as_deref()
         .map(Order::parse)
         .transpose()?
         .unwrap_or_default();
-    let scale = match &config.scale {
-        Some(_) if !kind.is_numeric() => return Err(format!("a {} has no scale", kind.name())),
-        Some(scale) => Some(Scale::from_config(scale)?),
-        None => None,
+    let scale = match (&config.scale, not_numeric) {
+        (Some(_), Some(kind)) => return Err(format!("a {} has no scale", kind.name())),
+        (Some(scale), None) => Some(Scale::from_config(scale)?),
+        (None, _) => None,
     };
     let range = match config.range {
         Some([low, high]) if low < high && low.is_finite() && high.is_finite() => Some((low, high)),
         Some(_) => return Err("range is [lowest, highest]".into()),
         None => None,
     };
-    let deadband = match &config.deadband {
-        None => 0.0,
-        Some(_) if !kind.is_numeric() => return Err(format!("a {} has no deadband", kind.name())),
-        Some(DeadbandConfig::Absolute(n)) if *n >= 0.0 && n.is_finite() => *n,
-        Some(DeadbandConfig::Absolute(_)) => return Err("a deadband is not negative".into()),
-        Some(DeadbandConfig::Text(text)) => {
+    let deadband = match (&config.deadband, not_numeric) {
+        (None, _) => 0.0,
+        (Some(_), Some(kind)) => return Err(format!("a {} has no deadband", kind.name())),
+        (Some(DeadbandConfig::Absolute(n)), None) if *n >= 0.0 && n.is_finite() => *n,
+        (Some(DeadbandConfig::Absolute(_)), None) => {
+            return Err("a deadband is not negative".into())
+        }
+        (Some(DeadbandConfig::Text(text)), None) => {
             let percent = text
                 .trim()
                 .strip_suffix('%')
@@ -249,7 +217,6 @@ fn point(
         name: config.name.clone(),
         address: format!("{namespace}/{relative}"),
         source: config.source.clone(),
-        location,
         kind,
         order,
         scale,

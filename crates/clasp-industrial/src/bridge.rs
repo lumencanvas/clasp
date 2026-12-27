@@ -13,10 +13,11 @@ use crate::config::Device;
 use crate::driver::Driver;
 use crate::engine::{Command, Engine};
 
-/// Makes a fresh driver for each start.
-pub type MakeDriver = Box<dyn Fn() -> Box<dyn Driver> + Send + Sync>;
+/// Makes a fresh driver for the device at each start.
+pub type MakeDriver =
+    Box<dyn Fn(&Device) -> std::result::Result<Box<dyn Driver>, String> + Send + Sync>;
 
-/// A device's points as params under its namespace, polled through a
+/// A device's points as params under its namespace, read through a
 /// protocol driver. It keeps values the router held apart from writes
 /// ([`Bridge::sends_held_values`] is false), so restarting a gateway never
 /// writes old setpoints back.
@@ -71,10 +72,11 @@ impl Bridge for IndustrialBridge {
         if self.is_running() {
             return Err(BridgeError::Other("already running".into()));
         }
+        let driver = (self.make)(&self.device).map_err(BridgeError::Mapping)?;
         let (events, receiver) = mpsc::channel(256);
         let (commands, inbox) = mpsc::channel(256);
         let engine = Engine::new(
-            (self.make)(),
+            driver,
             Arc::clone(&self.device),
             self.protocol,
             events,

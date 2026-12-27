@@ -12,24 +12,36 @@ use tokio::sync::mpsc;
 use crate::bridge::IndustrialBridge;
 use crate::config::Device;
 use crate::fake::FakeDevice;
+use crate::memory::{self, MemoryDriver, Planning};
 
-struct Run {
-    bridge: IndustrialBridge,
+pub(super) struct Run {
+    pub(super) bridge: IndustrialBridge,
     events: mpsc::Receiver<BridgeEvent>,
     /// The last value published at each address.
     seen: HashMap<String, Value>,
     /// Every SET, in order.
     sets: Vec<(String, Value)>,
     announce: Option<AnnounceMessage>,
-    errors: Vec<String>,
-    links: Vec<bool>,
+    pub(super) errors: Vec<String>,
+    pub(super) links: Vec<bool>,
 }
 
 async fn start(options: serde_json::Value, device: Arc<FakeDevice>) -> Run {
-    let probe = device.driver();
-    let built = Device::build(&options, probe.as_ref(), &[], "/dev").unwrap();
+    let built = Device::build(&options, &device.memory(), memory::OPTIONS, "/dev").unwrap();
+    let planning = Planning::from_options(&options).unwrap();
     let maker = Arc::clone(&device);
-    let mut bridge = IndustrialBridge::new("test", "fake", built, Box::new(move || maker.driver()));
+    let make: crate::bridge::MakeDriver = Box::new(move |device| {
+        Ok(Box::new(MemoryDriver::new(
+            maker.memory(),
+            device,
+            planning,
+        )?))
+    });
+    run(IndustrialBridge::new("test", "fake", built, make)).await
+}
+
+/// Start `bridge` and watch what it sends.
+pub(super) async fn run(mut bridge: IndustrialBridge) -> Run {
     let events = bridge.start().await.unwrap();
     Run {
         bridge,
@@ -80,7 +92,7 @@ impl Run {
     }
 
     /// Take events until `check` holds, up to 5 s.
-    async fn until(&mut self, check: impl Fn(&Run) -> bool) -> bool {
+    pub(super) async fn until(&mut self, check: impl Fn(&Run) -> bool) -> bool {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         while !check(self) {
             match tokio::time::timeout_at(deadline, self.events.recv()).await {
@@ -92,18 +104,18 @@ impl Run {
     }
 
     /// Take events for `ms`.
-    async fn settle(&mut self, ms: u64) {
+    pub(super) async fn settle(&mut self, ms: u64) {
         let deadline = tokio::time::Instant::now() + Duration::from_millis(ms);
         while let Ok(Some(event)) = tokio::time::timeout_at(deadline, self.events.recv()).await {
             self.take(event);
         }
     }
 
-    fn at(&self, address: &str) -> Option<&Value> {
+    pub(super) fn at(&self, address: &str) -> Option<&Value> {
         self.seen.get(address)
     }
 
-    fn state(&self) -> Option<String> {
+    pub(super) fn state(&self) -> Option<String> {
         match self.at("/dev/_status") {
             Some(Value::Map(map)) => match map.get("state") {
                 Some(Value::String(s)) => Some(s.clone()),
@@ -113,7 +125,7 @@ impl Run {
         }
     }
 
-    async fn write(&mut self, address: &str, value: Value) {
+    pub(super) async fn write(&mut self, address: &str, value: Value) {
         self.bridge.send(set(address, value)).await.unwrap();
     }
 }

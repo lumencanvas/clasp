@@ -8,7 +8,7 @@ use clasp_core::Value;
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const STATS_EVERY: Duration = Duration::from_secs(10);
+pub(super) const STATS_EVERY: Duration = Duration::from_secs(10);
 
 /// What the last write was.
 #[derive(Clone, Debug, PartialEq)]

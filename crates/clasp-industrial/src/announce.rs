@@ -15,14 +15,11 @@ pub fn announce(device: &Device, protocol: &str, target: &str) -> AnnounceMessag
         .map(|point| SignalDefinition {
             address: point.address.clone(),
             signal_type: SignalType::Param,
-            datatype: Some(
-                if point.scale.is_some() {
-                    "f64"
-                } else {
-                    point.kind.announced()
-                }
-                .to_string(),
-            ),
+            datatype: if point.scale.is_some() {
+                Some("f64".to_string())
+            } else {
+                point.kind.map(|kind| kind.announced().to_string())
+            },
             access: Some(point.access.announced().to_string()),
             meta: Some(SignalMeta {
                 unit: point.unit.clone(),

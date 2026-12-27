@@ -5,7 +5,7 @@
 //! block's end and the block stays within the area's read limit. A point
 //! that overlaps another (two bits of one register) shares its block.
 
-use crate::driver::{AreaInfo, Location};
+use super::{AreaInfo, Location};
 
 /// One read, and the points it carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,7 +68,7 @@ pub fn plan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::driver::Unit;
+    use crate::memory::Unit;
 
     fn registers(_: u32) -> AreaInfo {
         AreaInfo {

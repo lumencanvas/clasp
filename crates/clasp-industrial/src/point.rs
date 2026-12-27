@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 use crate::datatype::{Kind, Order};
-use crate::driver::Location;
 
 /// A point as a config writes it. Only `name` and `source` are needed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -174,8 +173,10 @@ pub struct Point {
     /// Its full CLASP address.
     pub address: String,
     pub source: String,
-    pub location: Location,
-    pub kind: Kind,
+    /// Its data type: the one its config names or the protocol's default.
+    /// None when the device says it at run time (a typed protocol such as
+    /// OPC UA, and no `type` given).
+    pub kind: Option<Kind>,
     pub order: Order,
     pub scale: Option<Scale>,
     /// The smallest change published, in engineering units. 0 publishes

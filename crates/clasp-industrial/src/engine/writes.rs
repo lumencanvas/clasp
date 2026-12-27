@@ -11,7 +11,7 @@ use std::time::Instant;
 use tracing::{info, warn};
 
 use super::Engine;
-use crate::driver::{DriverError, Unit, Written};
+use crate::driver::DriverError;
 
 impl Engine {
     pub(super) async fn write(&mut self, address: &str, value: Value) -> Result<(), DriverError> {
@@ -24,30 +24,27 @@ impl Engine {
         let Some(&index) = self.by_address.get(address) else {
             return Ok(());
         };
-        let data = match self.check(index, &value) {
-            Ok(data) => data,
+        let raw = match self.check(index, &value) {
+            Ok(raw) => raw,
             Err(why) => {
                 self.refuse(index, value, why).await;
                 return Ok(());
             }
         };
         self.armed[index] = None;
-        let point = &self.device.points[index];
-        let at = point.location;
-        let written = match &data {
-            Data::Bit(on) => Written::Bit(*on),
-            Data::Bytes(bytes) => Written::Bytes(bytes),
-        };
-        match self.driver.write(&at, written).await {
+        match self.driver.write(index, &raw).await {
             Ok(()) => {
                 let point = &self.device.points[index];
                 info!("{}: wrote {} = {:?}", self.status.target, point.name, value);
                 self.status.wrote(&point.name, &value, None);
                 if point.access.readable() {
-                    // Read it back soon, and publish what the device holds
-                    // even if that is what was there before.
+                    // Read it back soon (or take what the device sends),
+                    // and publish what the device holds even if that is
+                    // what was there before.
                     self.values[index] = None;
-                    self.due[point.group] = Instant::now();
+                    if !self.driver.pushes() {
+                        self.due[point.group] = Instant::now();
+                    }
                 } else {
                     self.values[index] = Some(value);
                 }
@@ -64,8 +61,8 @@ impl Engine {
         }
     }
 
-    /// What to write for `value` at point `index`, or why not.
-    fn check(&self, index: usize, value: &Value) -> Result<Data, String> {
+    /// The raw value to write for `value` at point `index`, or why not.
+    fn check(&self, index: usize, value: &Value) -> Result<Value, String> {
         let point = &self.device.points[index];
         if !point.access.writable() {
             return Err("the point is read only".into());
@@ -83,16 +80,7 @@ impl Engine {
                 ));
             }
         }
-        let raw = point.to_raw(value)?;
-        let area = self.driver.area(point.location.area);
-        if area.unit == Unit::Bit || point.location.bit.is_some() {
-            return match raw {
-                Value::Bool(on) => Ok(Data::Bit(on)),
-                Value::Int(n) => Ok(Data::Bit(n != 0)),
-                _ => Err("expects true or false".into()),
-            };
-        }
-        Ok(Data::Bytes(point.kind.encode(&raw, point.order)?))
+        point.to_raw(value)
     }
 
     async fn refuse(&mut self, index: usize, value: Value, why: String) {
@@ -150,10 +138,4 @@ impl Engine {
             }
         }
     }
-}
-
-/// A checked write.
-enum Data {
-    Bit(bool),
-    Bytes(Vec<u8>),
 }

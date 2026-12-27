@@ -20,7 +20,8 @@ use tokio_modbus::prelude::{Client, Reader, SlaveContext, Writer};
 use tokio_modbus::{ExceptionCode, Slave};
 
 use crate::datatype::Kind;
-use crate::driver::{AreaInfo, Driver, DriverError, Location, Unit, Written};
+use crate::driver::DriverError;
+use crate::memory::{AreaInfo, Location, Memory, Unit, Written};
 pub use source::{parse as parse_source, Source, Table};
 
 /// The options a Modbus bridge reads.
@@ -223,7 +224,7 @@ fn exception(code: ExceptionCode) -> String {
 }
 
 #[async_trait]
-impl Driver for ModbusDriver {
+impl Memory for ModbusDriver {
     fn describe(&self) -> String {
         match &self.settings.link {
             Link::Tcp { addr, rtu: false } => format!("modbus {addr} unit {}", self.settings.unit),

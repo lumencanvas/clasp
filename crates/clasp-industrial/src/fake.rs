@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::datatype::Kind;
-use crate::driver::{AreaInfo, Driver, DriverError, Location, Unit, Written};
+use crate::driver::DriverError;
+use crate::memory::{AreaInfo, Location, Memory, Unit, Written};
 
 #[derive(Default)]
 pub(crate) struct FakeDevice {
@@ -30,11 +31,11 @@ impl FakeDevice {
         self.words.lock().unwrap().insert((area, offset), value);
     }
 
-    pub fn driver(self: &Arc<Self>) -> Box<dyn Driver> {
-        Box::new(FakeDriver {
+    pub fn memory(self: &Arc<Self>) -> FakeDriver {
+        FakeDriver {
             device: Arc::clone(self),
             connected: false,
-        })
+        }
     }
 }
 
@@ -51,7 +52,7 @@ pub(crate) fn driver() -> FakeDriver {
 }
 
 #[async_trait]
-impl Driver for FakeDriver {
+impl Memory for FakeDriver {
     fn describe(&self) -> String {
         "fake device".into()
     }

@@ -28,16 +28,17 @@ pub mod driver;
 mod engine;
 #[cfg(test)]
 mod fake;
+pub mod memory;
 #[cfg(feature = "modbus")]
 pub mod modbus;
-pub mod plan;
 pub mod point;
 
 pub use bridge::IndustrialBridge;
 pub use config::Device;
 pub use csv::points_from_csv;
 pub use datatype::{Kind, Order};
-pub use driver::{AreaInfo, Driver, DriverError, Location, Unit, Written};
+pub use driver::{Driver, DriverError, Reading, Sources};
+pub use memory::{AreaInfo, Location, Memory, MemoryDriver, Planning, Unit, Written};
 pub use point::{Access, Point, PointConfig};
 
 use clasp_bridge::{Bridge, BridgeError, BridgeSpec};
@@ -69,6 +70,7 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "modbus")]
     if protocol.starts_with("modbus") {
         names.extend(modbus::OPTIONS);
+        names.extend(memory::OPTIONS);
     }
     let _ = protocol;
     names
@@ -100,11 +102,17 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
         "modbus" | "modbus-rtu" => {
             let settings = modbus::Settings::from_options(protocol, &spec.addr, &options)
                 .map_err(BridgeError::Mapping)?;
+            let planning = Planning::from_options(&options).map_err(BridgeError::Mapping)?;
             let probe = modbus::ModbusDriver::new(settings.clone());
-            let device = Device::build(&options, &probe, modbus::OPTIONS, "/modbus")
-                .map_err(BridgeError::Mapping)?;
-            let make: bridge::MakeDriver =
-                Box::new(move || Box::new(modbus::ModbusDriver::new(settings.clone())));
+            let own = [modbus::OPTIONS, memory::OPTIONS].concat();
+            let device =
+                Device::build(&options, &probe, &own, "/modbus").map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                let modbus = modbus::ModbusDriver::new(settings.clone());
+                Ok(Box::new(MemoryDriver::new(modbus, device, planning)?))
+            });
+            // Says now, not at start, if the points do not place.
+            make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(
                 name, protocol, device, make,
             )))

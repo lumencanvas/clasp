@@ -3,7 +3,12 @@ use crate::fake;
 use serde_json::json;
 
 fn build(options: serde_json::Value) -> Result<Device, String> {
-    Device::build(&options, &fake::driver(), &["unit"], "/dev")
+    Device::build(
+        &options,
+        &fake::driver(),
+        &["unit", "max_gap", "max_block"],
+        "/dev",
+    )
 }
 
 #[test]
@@ -24,12 +29,12 @@ fn a_point_gets_its_address_type_and_defaults() {
         panic!("three points")
     };
     assert_eq!(speed.address, "/plant/press1/speed");
-    assert_eq!(speed.kind, Kind::Uint16);
+    assert_eq!(speed.kind, Some(Kind::Uint16));
     assert_eq!(speed.access, Access::Read);
     assert_eq!(temp.address, "/plant/press1/tank/temp");
     assert_eq!(temp.order, Order::parse("CDAB").unwrap());
     assert!((temp.deadband - 3.0).abs() < 1e-9, "2% of 0..150");
-    assert_eq!(run.kind, Kind::Bool);
+    assert_eq!(run.kind, Some(Kind::Bool));
     assert_eq!(run.arm, Some(Duration::from_secs(5)));
     assert!(!device.writes, "writes are off unless turned on");
     assert_eq!(device.groups[0].interval, Duration::from_secs(1));

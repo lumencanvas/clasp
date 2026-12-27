@@ -128,9 +128,21 @@ of the unit that did not answer.
 
 ## Adding a protocol
 
-A protocol is a `Driver`: it names its memory areas (unit, read limit,
-writable), places a source in one, and moves bytes. Planning, decoding,
-polling, writes and status are shared.
+A protocol whose device has memory in areas (Modbus, S7, SLMP, FINS) is a
+`Memory`: it names its areas (unit, read limit, writable), places a source
+in one, and moves bytes. `MemoryDriver` makes a driver of it, with block
+planning, splitting a refused block, decoding and encoding shared.
+
+A protocol whose points are typed tags (OPC UA, Logix, ADS, BACnet) is a
+`Driver` itself: it gives a `Reading` (good, uncertain with why, or bad
+with why) for each point of a poll group, or sends them as the device
+reports changes (`pushes`), and writes one checked value. It says what a
+source may be through `Sources`, so mistakes are found before anything
+connects.
+
+Either way the gateway does the rest: scaling, deadbands, status,
+quality, the write checks, reconnecting, and keeping held values from
+being written.
 
 ## License
 
