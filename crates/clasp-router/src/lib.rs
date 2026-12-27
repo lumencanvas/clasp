@@ -139,8 +139,9 @@ pub use rate_limit::{RateAdmit, RateLimit};
 #[cfg(feature = "rules")]
 pub use router::admin::RuleInfo;
 pub use router::admin::{
-    AdminError, CheckAction, CheckAnswer, Listener, ParamInfo, PatternCount, RouterAdmin,
-    RouterStats, SessionInfo, SubscriptionInfo, Tap, TapOptions, Writers,
+    AdminError, BusView, CheckAction, CheckAnswer, ClusterView, FederationPeer, Listener,
+    ParamInfo, PatternCount, PodSeen, RouterAdmin, RouterStats, SessionInfo, SubscriptionInfo, Tap,
+    TapOptions, Writers,
 };
 #[cfg(feature = "quic")]
 pub use router::QuicServerConfig;

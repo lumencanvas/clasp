@@ -81,6 +81,28 @@ impl PodLiveness {
     }
 }
 
+impl PodLiveness {
+    /// Every pod still remembered, with how long ago it was last heard
+    /// from and whether that is recent enough to take it as alive. A pod
+    /// taken as gone is forgotten at the next sweep.
+    pub(crate) fn seen(&self, now: Instant) -> Vec<(String, Duration, bool)> {
+        let mut seen: Vec<_> = self
+            .last_heard
+            .lock()
+            .iter()
+            .map(|(pod, last)| {
+                (
+                    pod.clone(),
+                    now.saturating_duration_since(*last),
+                    is_recent(*last, now),
+                )
+            })
+            .collect();
+        seen.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        seen
+    }
+}
+
 fn is_recent(last: Instant, now: Instant) -> bool {
     now.saturating_duration_since(last) < DEAD_AFTER
 }

@@ -26,6 +26,7 @@ use crate::subscription::SubscriptionManager;
 
 mod address;
 mod check;
+mod cluster;
 mod holders;
 #[cfg(feature = "rules")]
 mod rules;
@@ -34,6 +35,7 @@ mod tap;
 
 pub use address::{Listener, PatternCount, Writers};
 pub use check::{CheckAction, CheckAnswer};
+pub use cluster::{BusView, ClusterView, FederationPeer, PodSeen};
 #[cfg(feature = "rules")]
 pub use rules::RuleInfo;
 pub use tap::{Tap, TapOptions};
