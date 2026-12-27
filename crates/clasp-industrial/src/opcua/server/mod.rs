@@ -226,10 +226,12 @@ impl Bridge for OpcUaServer {
 fn collect(message: Message, out: &mut Vec<(String, Value)>) {
     match message {
         Message::Set(set) => out.push((set.address, set.value)),
-        Message::Publish(publish) => out.push((
-            publish.address,
-            publish.value.or(publish.payload).unwrap_or(Value::Null),
-        )),
+        // An event or stream with no value says nothing of the param:
+        // only a SET clears one.
+        Message::Publish(publish) => match publish.value.or(publish.payload) {
+            None | Some(Value::Null) => {}
+            Some(value) => out.push((publish.address, value)),
+        },
         Message::Bundle(bundle) => {
             for message in bundle.messages {
                 collect(message, out);

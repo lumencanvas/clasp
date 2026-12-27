@@ -128,10 +128,12 @@ impl Bridge for SparkplugEdge {
     async fn send(&self, message: Message) -> Result<()> {
         let (address, value) = match message {
             Message::Set(set) => (set.address, set.value),
-            Message::Publish(publish) => (
-                publish.address,
-                publish.value.or(publish.payload).unwrap_or(Value::Null),
-            ),
+            // An event or stream with no value is no write: only a SET
+            // clears one.
+            Message::Publish(publish) => match publish.value.or(publish.payload) {
+                None | Some(Value::Null) => return Ok(()),
+                Some(value) => (publish.address, value),
+            },
             _ => return Ok(()),
         };
         let Some(values) = &self.values else {

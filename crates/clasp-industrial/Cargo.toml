@@ -82,6 +82,8 @@ enip = { version = "0.1", path = "../enip", features = ["server"] }
 # A BACnet device for the BACnet tests and examples/bacnet_sim.rs.
 bacnet-server = "0.16"
 bacnet-objects = "0.16"
+# Its COV policy, for a device with room for more subscriptions.
+bacnet-device-core = "0.16"
 # The Sparkplug tests' in-process broker (srad-eon and rumqttc come with
 # the sparkplug feature, which those tests need).
 bytes = { workspace = true }

@@ -111,14 +111,18 @@ impl Bridge for IndustrialBridge {
                 })
                 .await
             }
-            Message::Publish(publish) => {
-                let value = publish.value.or(publish.payload).unwrap_or(Value::Null);
-                self.command(Command::Write {
-                    address: publish.address,
-                    value,
-                })
-                .await
-            }
+            Message::Publish(publish) => match publish.value.or(publish.payload) {
+                // An event or stream with no value is no write, and only
+                // a SET clears one: a null releases a BACnet command.
+                None | Some(Value::Null) => Ok(()),
+                Some(value) => {
+                    self.command(Command::Write {
+                        address: publish.address,
+                        value,
+                    })
+                    .await
+                }
+            },
             Message::Snapshot(snapshot) => {
                 for param in snapshot.params {
                     self.command(Command::Held {
