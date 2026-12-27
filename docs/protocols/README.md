@@ -28,9 +28,9 @@ Each bridge only talks to the router. An OSC bridge puts what it receives under 
 
 [TouchOSC to lights](touchosc-to-lights.md) shows the first two.
 
-## Two Modes
+## Three Modes
 
-Bridges run in one of two modes depending on your deployment needs.
+Bridges run in one of three ways depending on your deployment needs.
 
 ### Standalone Bridge
 
@@ -61,6 +61,36 @@ clasp-relay --osc-port 8000 --osc-namespace /osc
 These need a relay built with the `mqtt-server` and `osc-server` features. The relay's Docker image is built with them (`--features full`); a plain `cargo build` of the relay is not, and then ignores `--mqtt-port` and `--osc-port`.
 
 Embedded mode provides lower latency (no network hop between bridge and router) and simpler deployment (one process instead of two). Use this when the relay and the protocol devices are on the same machine or network.
+
+### Run by the Relay
+
+A relay built with the `bridges` feature (its `full` build and Docker image have it) runs bridges itself, for when the relay is the machine on the lighting network or holds the USB DMX interface. Add them on the console's **Bridges** page (see [Console](../deployment/console.md#bridges)), or list them in a file:
+
+```bash
+clasp-relay --bridges bridges.json
+```
+
+```json
+{
+  "bridges": [
+    { "id": "desk", "protocol": "osc", "addr": "0.0.0.0:9000", "output": "10.0.0.20:8000", "options": { "namespace": "/stage" } },
+    { "id": "dimmers", "protocol": "dmx", "addr": "/dev/ttyUSB0", "options": { "interface": "enttec-pro", "universe": 1 } },
+    { "id": "sensors", "protocol": "mqtt", "addr": "broker.local:1883", "options": { "topics": ["sensors/#"] }, "enabled": false }
+  ]
+}
+```
+
+Each bridge takes what `clasp bridge` takes: `addr` is `--addr` (left out, the protocol's default), `output` is `--output`, and `options` are the `-o` options. With the console on and no `--bridges`, the bridges are kept in `bridges.json` in the console's data folder.
+
+Each bridge is a client of the relay over a connection inside the process, so it is held to the relay's limits and shows on the Clients page as `bridge <id>`. When the relay checks tokens (`--auth-port`), each bridge connects with a token of its own, made at start and never shown, that reads and writes its namespace and nothing else. A bridge that fails to start (a port in use, a device not plugged in) is tried again after 1 second, then 2, 4 and so on up to a minute; one whose settings are wrong waits until they change. On the way out the relay stops its bridges first, so their ports and devices are free when it exits or restarts.
+
+When a bridge that sends starts, it receives the values already under its namespace and sends them out, its own earlier input included, so a desk with motorised faders takes the relay's values.
+
+If a bridge does not start, the console's Bridges page says why in its terms (the port is taken, the serial port is not there, nothing answered at the broker) and when it tries again. The form there also says whether a bridge's port is taken before it is saved.
+
+Bridges a relay runs are not shared in a cluster: each pod runs those in its own file.
+
+MIDI needs ALSA on Linux, so it has a feature of its own: `bridges-midi`.
 
 ### The Bridge App
 

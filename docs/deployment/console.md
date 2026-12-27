@@ -14,6 +14,7 @@ The CLASP Console is a web page served by the relay or router itself. It shows:
 - a live signal tap that names who wrote each value, a form to set a value or publish an event, and Check as, which asks whether a client may read or write an address;
 - keys for clients, made and revoked in the console (see [Keys for Clients](#keys-for-clients));
 - the rules the relay runs, which can be changed live (see [Automations](#automations));
+- the protocol bridges the relay runs itself, such as OSC, Art-Net, DMX and MQTT, with what each opens on the machine and how it is doing (see [Bridges](#bridges));
 - the server's listeners, the features built in and turned on, and every setting in effect, with secrets hidden, which an admin can change (see [Settings](#settings));
 - the people allowed into the console, and an audit log of what they changed.
 
@@ -86,8 +87,8 @@ Admins add people from **People and audit**. A new person gets a first password 
 | Role | May |
 |------|-----|
 | viewer | See every page and use the signal tap |
-| operator | Also set values, publish events, disconnect clients, make and revoke client keys, change rules, export lists, and see recent changes |
-| admin | Also add, change and remove people, read the audit log, and make keys with an admin scope |
+| operator | Also set values, publish events, disconnect clients, make and revoke client keys, change rules, restart bridges, export lists, and see recent changes |
+| admin | Also add, change and remove people, read the audit log, make keys with an admin scope, change settings, and add, change and remove bridges |
 
 The console always keeps at least one admin who can sign in.
 
@@ -102,6 +103,19 @@ With a rules file (`--rules rules.json`; a file holding `{"rules": []}` is enoug
 A patch is the simple rule: one control drives another address, as it is, from one range to another, as on or off, or upside down. **Learn** fills in an address by watching for the first one that moves twice, ignoring the ones already moving.
 
 The page also lists the lenses loaded with `--lenses`, in the order they apply, with the names of their settings but not their values.
+
+## Bridges
+
+On a relay built with bridges, **Bridges** lists the protocol bridges the relay runs (see [Run by the Relay](../protocols/README.md#run-by-the-relay)). For each it shows:
+
+- whether it runs, is starting, is trying again (with why and when), or waits for its settings to be fixed;
+- what it opens on the machine: the port it listens on and whether on every network interface, the broker or server it connects to, the serial or MIDI port it holds, and where it sends;
+- messages in and out with when each last moved, what it dropped, and the last problem;
+- its namespace, with links to watch it in the signal tap and to its values.
+
+An admin adds a bridge by picking a protocol and filling in its address, output and options. Serial and MIDI ports on the machine are listed to pick from, USB serial ports first with what each device says it is, and listening addresses are offered for every interface, this machine only, or one interface. As the form changes, the relay checks the bridge with the checks a save makes, says what it would open, and says whether the port it would listen on is taken now, naming the bridge that holds it if one does. A bridge is live once saved, and kept in the bridges file. Admins also turn bridges off and on, change and remove them; turning one off or removing it gives its port or device back at once. Operators restart a bridge.
+
+A bridge's password or token is never sent to the page: it shows as kept, and saving the bridge keeps it unless a new one is typed.
 
 ## Settings
 
@@ -141,6 +155,7 @@ Stop the relay first: while it runs, the command refuses, since the running cons
 - Client keys are stored as SHA-256 hashes; the key itself is shown once, when it is made. Making, revoking and forgetting a key are audited.
 - A rule change rewrites the rules file in one step, keeping its permissions. Rules are checked as the rules file is: an action names one address, never a pattern.
 - Only admins change settings or restart the relay. Each change is audited by flag and value, and a secret's value never reaches the audit log or the page: it is shown as set or not.
+- Only admins add, change and remove bridges, since a bridge opens ports and devices on the machine. Each change is audited with the bridge's settings, secrets left out; the bridges file is readable by its owner only. A WebSocket or HTTP bridge lets its own clients write to the router as the bridge, under its namespace: it listens on this machine only unless its address says otherwise, and the page says when it takes them from the whole network.
 - The data folder is locked while the console runs, so two consoles cannot share one.
 
 ## Flags
