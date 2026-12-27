@@ -162,6 +162,22 @@ checks the server's as `trust` says:
 
 Without security and without a password nothing is written to disk.
 
+A point's `deadband` is also asked of the server, so small changes are
+not sent at all.
+
+`browse` looks through a server for points: the folders, objects and
+variables under a node, each variable with its type, value, unit and range
+(from EngineeringUnits and EURange) and access, its source by namespace
+URI. `points_csv` writes the variables found as a points CSV.
+
+```rust
+let found = clasp_industrial::browse(&spec, Some("nsu=urn:plant;s=Line1")).await?;
+print!("{}", clasp_industrial::points_csv(&found.found));
+```
+
+The library's own log is kept quiet, as what it says comes back as
+statuses; a `RUST_LOG` naming `opcua` lets it speak.
+
 ## Adding a protocol
 
 A protocol whose device has memory in areas (Modbus, S7, SLMP, FINS) is a

@@ -190,6 +190,8 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
 | `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one. `--help` does not print the variable's value. |
+| `--browse [NODE]` | off | OPC UA: look through the server under `NODE` (the top when left out) and print what is there instead of running. Never connects to the router. See [Finding Points](../protocols/opcua.md#finding-points). |
+| `--as-csv` | off | With `--browse`, print the variables found as a points CSV, for `-o points_csv=@points.csv` |
 | `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. JSON arrays, objects, `true`, `false` and plain numbers (`3`, `[1,2]`) are taken as JSON; anything else is a string (`007` stays a string). A value starting with `@` is read from the file it names (`-o points=@points.json`), and taken the same way; `@@` starts a value that begins with `@`. |
 
 | Protocol | Namespace | `--addr` (default) | Options |
