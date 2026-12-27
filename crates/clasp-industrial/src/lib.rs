@@ -35,6 +35,8 @@ pub mod modbus;
 #[cfg(feature = "opcua")]
 pub mod opcua;
 pub mod point;
+#[cfg(feature = "sparkplug")]
+pub mod sparkplug;
 
 pub use bridge::IndustrialBridge;
 pub use browse::{browse, browses, points_csv, Browsed, Found};
@@ -48,7 +50,7 @@ pub use point::{Access, Point, PointConfig};
 use clasp_bridge::{Bridge, BridgeError, BridgeSpec};
 
 /// Every protocol this crate knows, built in or not.
-const ALL: &[&str] = &["modbus", "modbus-rtu", "opcua"];
+const ALL: &[&str] = &["modbus", "modbus-rtu", "opcua", "sparkplug"];
 
 /// Whether `protocol` is one of this crate's, so a host sends it here.
 pub fn handles(protocol: &str) -> bool {
@@ -61,6 +63,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("modbus", cfg!(feature = "modbus")),
         ("modbus-rtu", cfg!(feature = "modbus-rtu")),
         ("opcua", cfg!(feature = "opcua")),
+        ("sparkplug", cfg!(feature = "sparkplug")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)
@@ -70,6 +73,11 @@ pub fn protocols() -> Vec<&'static str> {
 
 /// The option names `protocol` takes: the common ones and its driver's.
 pub fn options(protocol: &str) -> Vec<&'static str> {
+    // Sparkplug has no points or polling: its own options only.
+    #[cfg(feature = "sparkplug")]
+    if protocol == "sparkplug" {
+        return sparkplug::OPTIONS.to_vec();
+    }
     #[allow(unused_mut)]
     let mut names = config::COMMON_OPTIONS.to_vec();
     #[cfg(feature = "modbus")]
@@ -87,7 +95,7 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
 
 /// Build (but do not start) the gateway `spec` describes. `spec.addr` is
 /// the device: `host:port` for Modbus TCP, a serial port for RTU, the
-/// endpoint URL for OPC UA.
+/// endpoint URL for OPC UA, the MQTT broker for Sparkplug.
 pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> {
     let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
     let protocol = ALL
@@ -140,6 +148,12 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
             Ok(Box::new(IndustrialBridge::new(
                 name, protocol, device, make,
             )))
+        }
+        #[cfg(feature = "sparkplug")]
+        "sparkplug" => {
+            let settings = sparkplug::Settings::from_options(&spec.id, &spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            Ok(Box::new(sparkplug::SparkplugHost::new(name, settings)))
         }
         _ => {
             let _ = (name, options);

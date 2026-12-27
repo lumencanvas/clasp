@@ -529,13 +529,13 @@ dependencies = [
 
 [[package]]
 name = "async-trait"
-version = "0.1.89"
+version = "0.1.95"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9035ad2d096bed7955a320ee7e2230574d28fd3c3a0f186cbea1ff3c7eed5dbb"
+checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.114",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1519,11 +1519,17 @@ version = "5.1.0"
 dependencies = [
  "async-opcua",
  "async-trait",
+ "bytes",
  "clasp-bridge",
  "clasp-core",
  "futures",
+ "rumqttc",
  "serde",
  "serde_json",
+ "srad-app",
+ "srad-client",
+ "srad-eon",
+ "srad-types",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -4425,6 +4431,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "paste"
+version = "1.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
 name = "pem"
 version = "3.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4684,6 +4696,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "535d180e0ecab6268a3e718bb9fd44db66bbbc256257165fc699dadf70d16fe7"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "prost"
+version = "0.13.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2796faa41db3ec313a31f7624d9286acf277b52de526150b7e69f3debf891ee5"
+dependencies = [
+ "bytes",
+ "prost-derive",
+]
+
+[[package]]
+name = "prost-derive"
+version = "0.13.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
+dependencies = [
+ "anyhow",
+ "itertools 0.14.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.114",
 ]
 
 [[package]]
@@ -5926,6 +5961,74 @@ checksum = "041d3b724dec5e8a8d664028967a027b9a02b304101e83f4db79af17efc8d860"
 dependencies = [
  "cc",
  "rsqlite-vfs",
+]
+
+[[package]]
+name = "srad-app"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "561b9df09a9b10f92f79459b1e4288020c1dc72ec001ce3de1f43b65ff0ddde0"
+dependencies = [
+ "futures",
+ "log",
+ "srad-client",
+ "srad-types",
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
+name = "srad-client"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8813506cf572cb2da5c047f65e9e24beed8a8c270fc523123d5868d19fdd749c"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "prost",
+ "srad-types",
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
+name = "srad-eon"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3b8cfa47b51a2ac904ff33ef782e77abcc84bdf38ecc0b55ec7e5ce6d64e55e"
+dependencies = [
+ "async-trait",
+ "futures",
+ "log",
+ "srad-client",
+ "srad-types",
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
+name = "srad-macros"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de3d70d24ddd4a431eadec89580eb809d8837c1505589bee0fc7a03ddb6b0b0c"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.114",
+]
+
+[[package]]
+name = "srad-types"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6780823b12766395710effdd32eb19ee6ce0c4ca49bb2d841a4cd4f226412aa1"
+dependencies = [
+ "paste",
+ "prost",
+ "serde",
+ "serde_json",
+ "srad-macros",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
