@@ -29,7 +29,7 @@ Press **Add input** or **Add output** and pick what it is: an instrument or cont
 
 Each device gets its own namespace, such as `/osc/phone-touchosc`, so a cable reaches that device and no other of the same kind.
 
-PLCs and other industrial gear (Modbus, OPC UA) are not in the list yet. Until they are, a gateway that publishes plain MQTT values, such as Node-RED, Kepware or Ignition, comes in as a sensor, and one that takes MQTT values can be written to as a smart device.
+PLCs and other industrial gear (Modbus, OPC UA) are not in the list yet. Until they are, run them with `clasp bridge` or on a relay (see [Industrial Gateways](../protocols/industrial.md)). A gateway that publishes plain MQTT values, such as Node-RED, Kepware or Ignition, also comes in as a sensor, and one that takes MQTT values can be written to as a smart device.
 
 ## Jacks
 

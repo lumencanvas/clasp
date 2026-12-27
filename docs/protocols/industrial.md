@@ -12,10 +12,11 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 |---|---|---|
 | Modbus TCP, and RTU frames over TCP for serial gateways | `modbus` | [Modbus](modbus.md) |
 | Modbus RTU on a serial port | `modbus-rtu` | [Modbus](modbus.md#modbus-rtu) |
+| OPC UA, from an OPC UA server in a PLC, a SCADA system or a gateway product | `opcua` | [OPC UA](opcua.md) |
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 
-- `clasp bridge -b modbus` on any machine that reaches the device and the router.
+- `clasp bridge -b modbus` or `-b opcua` on any machine that reaches the device and the router.
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 
@@ -60,6 +61,8 @@ A tag list kept in a spreadsheet or exported from PLC software comes in as CSV: 
 ## Polling
 
 The default group is read every `interval_ms` (1000). `groups` adds more, such as `{"fast": 100, "slow": 10000}`, and a point joins one with `group`.
+
+This section is about polled protocols such as Modbus. An OPC UA server sends changes itself, and its groups are subscriptions at those intervals; see [OPC UA](opcua.md#subscriptions-not-polling).
 
 Points next to each other on the device are read together: one request reads a run of registers, up to the protocol's limit or `max_block`. `max_gap` lets one read cover a few registers that no point uses, which is faster on most devices; it is 0 by default because some devices refuse a read that touches an address they do not have.
 

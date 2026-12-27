@@ -69,6 +69,7 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [HTTP Bridge](../protocols/http.md): HTTP to CLASP mapping
 - [Industrial Gateways](../protocols/industrial.md): PLC points as params, polling, status and safe writes
 - [Modbus Gateway](../protocols/modbus.md): Modbus TCP and RTU sources and options
+- [OPC UA Gateway](../protocols/opcua.md): OPC UA node ids, subscriptions, security and options
 
 ## Next Steps
 
