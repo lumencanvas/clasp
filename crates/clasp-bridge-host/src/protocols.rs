@@ -247,6 +247,44 @@ fn all() -> Vec<ProtocolInfo> {
         ),
         info("opcua", "OPC UA", "url", false, "/opcua", opcua_options()),
         info(
+            "sparkplug",
+            "Sparkplug B",
+            "broker",
+            false,
+            "/sparkplug",
+            vec![
+                opt(
+                    "group",
+                    "list",
+                    "The Sparkplug groups it listens to (all when empty)",
+                ),
+                opt(
+                    "host_id",
+                    "text",
+                    "The host id its STATE goes out as (clasp-<id>)",
+                ),
+                opt(
+                    "writes",
+                    "flag",
+                    "Send writes to the nodes as commands (off until turned on)",
+                ),
+                opt(
+                    "rebirth",
+                    "flag",
+                    "Ask a node to rebirth when the gateway has missed something (on)",
+                ),
+                opt("username", "text", "The broker user"),
+                secret("password", "The broker password"),
+                opt("client_id", "text", "Its client id at the broker"),
+                opt("keep_alive", "number", "Seconds between keep-alives (30)"),
+                opt(
+                    "tls_ca",
+                    "text",
+                    "A PEM file of the CAs to trust for an mqtts:// broker",
+                ),
+            ],
+        ),
+        info(
             "socketio",
             "Socket.IO",
             "url",
@@ -385,6 +423,7 @@ mod tests {
             "modbus",
             "modbus-rtu",
             "opcua",
+            "sparkplug",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }
