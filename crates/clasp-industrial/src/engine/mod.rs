@@ -8,7 +8,7 @@
 //! the device refuses, puts the device's value back.
 
 mod poll;
-mod status;
+pub(crate) mod status;
 mod writes;
 
 use clasp_bridge::BridgeEvent;

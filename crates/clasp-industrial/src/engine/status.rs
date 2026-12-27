@@ -35,6 +35,8 @@ pub(crate) struct Status {
     pub writes: u64,
     pub refused: u64,
     pub last_write: Option<LastWrite>,
+    /// More a gateway says about itself (a Sparkplug host's nodes online).
+    pub extra: Vec<(&'static str, Value)>,
     sent: Option<(Value, Instant)>,
     sent_key: Option<Key>,
 }
@@ -47,6 +49,7 @@ struct Key {
     bad: usize,
     writes: u64,
     refused: u64,
+    extra: Vec<(&'static str, Value)>,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -72,6 +75,7 @@ impl Status {
             writes: 0,
             refused: 0,
             last_write: None,
+            extra: Vec::new(),
             sent: None,
             sent_key: None,
         }
@@ -109,6 +113,7 @@ impl Status {
             bad: self.bad,
             writes: self.writes,
             refused: self.refused,
+            extra: self.extra.clone(),
         };
         let urgent = self.sent_key.as_ref() != Some(&key);
         let stale = self
@@ -146,6 +151,9 @@ impl Status {
             ("writes".to_string(), Value::Int(self.writes as i64)),
             ("refused".to_string(), Value::Int(self.refused as i64)),
         ]);
+        for (key, value) in &self.extra {
+            map.insert(key.to_string(), value.clone());
+        }
         if let Some(w) = &self.last_write {
             map.insert(
                 "last_write".to_string(),
