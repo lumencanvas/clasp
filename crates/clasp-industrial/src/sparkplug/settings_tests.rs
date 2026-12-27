@@ -15,6 +15,7 @@ fn a_broker_and_nothing_else_is_enough() {
     assert!(!s.writes && s.rebirth);
     assert_eq!(s.keep_alive, Duration::from_secs(30));
     assert_eq!(s.target(), "sparkplug mqtt://10.0.0.9:1883");
+    assert_eq!(s.broker_url(), "mqtt://10.0.0.9:1883");
 }
 
 #[test]

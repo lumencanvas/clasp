@@ -142,13 +142,15 @@ impl Settings {
         })
     }
 
+    /// The broker's URL.
+    pub fn broker_url(&self) -> String {
+        let scheme = if self.broker.tls { "mqtts" } else { "mqtt" };
+        format!("{scheme}://{}:{}", self.broker.host, self.broker.port)
+    }
+
     /// The broker as the status says it.
     pub fn target(&self) -> String {
-        let scheme = if self.broker.tls { "mqtts" } else { "mqtt" };
-        format!(
-            "sparkplug {scheme}://{}:{}",
-            self.broker.host, self.broker.port
-        )
+        format!("sparkplug {}", self.broker_url())
     }
 }
 

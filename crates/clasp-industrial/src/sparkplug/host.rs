@@ -99,7 +99,7 @@ impl Bridge for SparkplugHost {
         let settings = Arc::clone(&self.settings);
         let (links, link_inbox) = mpsc::unbounded_channel();
         let (tell, happenings) = mpsc::unbounded_channel();
-        let (event_loop, client) = mqtt::connect(self.options()?, settings.target(), links);
+        let (event_loop, client) = mqtt::connect(self.options()?, settings.broker_url(), links);
         let subscription = if settings.groups.is_empty() {
             SubscriptionConfig::AllGroups
         } else {
