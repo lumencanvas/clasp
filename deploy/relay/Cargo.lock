@@ -240,8 +240,11 @@ checksum = "6972de207d9e546f35c2210a52226a212c652f3f754dcd1cb0760fb80ef478c3"
 dependencies = [
  "async-opcua-client",
  "async-opcua-core",
+ "async-opcua-core-namespace",
  "async-opcua-crypto",
  "async-opcua-macros",
+ "async-opcua-nodes",
+ "async-opcua-server",
  "async-opcua-types",
  "chrono",
 ]
@@ -288,6 +291,16 @@ dependencies = [
  "tracing",
  "url",
  "yaml_serde",
+]
+
+[[package]]
+name = "async-opcua-core-namespace"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbf8e672ae3be66f82e4046fc26ff35ce51d6275e4ce42611947d16408b5abf7"
+dependencies = [
+ "async-opcua-nodes",
+ "async-opcua-types",
 ]
 
 [[package]]
@@ -342,6 +355,33 @@ dependencies = [
  "regex",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "async-opcua-server"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9e09e3e505028b395758776d4ad18aec1ba46dc5b9b2f6950e0cfaf01d11fc4"
+dependencies = [
+ "arc-swap",
+ "async-opcua-core",
+ "async-opcua-core-namespace",
+ "async-opcua-crypto",
+ "async-opcua-nodes",
+ "async-opcua-types",
+ "async-trait",
+ "bitflags 2.11.0",
+ "chrono",
+ "futures",
+ "hashbrown 0.15.5",
+ "parking_lot",
+ "postcard",
+ "regex",
+ "serde",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-futures",
 ]
 
 [[package]]
@@ -5268,6 +5308,16 @@ checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
  "valuable",
+]
+
+[[package]]
+name = "tracing-futures"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97d095ae15e245a057c8e8451bab9b3ee1e1f68e9ba2b4fbc18d0ac5237835f2"
+dependencies = [
+ "pin-project",
+ "tracing",
 ]
 
 [[package]]

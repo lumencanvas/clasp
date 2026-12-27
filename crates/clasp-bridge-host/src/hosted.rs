@@ -53,6 +53,8 @@ pub fn default_addr(protocol: &str) -> Option<&'static str> {
         // scopes, so they listen on this machine only unless told otherwise.
         "websocket" => "127.0.0.1:8080",
         "http" => "127.0.0.1:3000",
+        // Anyone who reaches it reads the namespace it serves.
+        "opcua-server" => "127.0.0.1:4840",
         _ => return None,
     })
 }
@@ -210,6 +212,11 @@ impl HostedBridge {
             },
             "websocket" | "http" => Reach {
                 clients_write: true,
+                ..listen("tcp")
+            },
+            "opcua-server" => Reach {
+                clients_write: self.options.get("writes").and_then(Value::as_bool) == Some(true),
+                files: Some(option("pki_dir").unwrap_or("pki/opcua-server").to_string()),
                 ..listen("tcp")
             },
             "opcua" => {

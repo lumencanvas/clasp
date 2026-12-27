@@ -208,3 +208,51 @@ async fn only_an_opcua_server_is_looked_through() {
     let gone = crate::browse(&line, None).await.unwrap_err();
     assert!(gone.contains(&format!("127.0.0.1:{port}")), "{gone}");
 }
+
+#[cfg(feature = "opcua-server")]
+#[test]
+fn an_opcua_server_listens_here_and_says_what_it_lets_in() {
+    let server = |options: serde_json::Value| HostedBridge {
+        id: "scada".into(),
+        label: None,
+        protocol: "opcua-server".into(),
+        addr: None,
+        output: None,
+        options: options.as_object().unwrap().clone(),
+        enabled: true,
+    };
+    let quiet = server(json!({"namespace": "/plant"}));
+    quiet.check().unwrap();
+    let reach = quiet.reach();
+    // This machine only, unless told otherwise.
+    assert_eq!(reach.listens.as_deref(), Some("tcp 127.0.0.1:4840"));
+    assert!(!reach.every_interface && !reach.clients_write);
+    assert_eq!(reach.files.as_deref(), Some("pki/opcua-server"));
+    let open = server(json!({"namespace": "/plant", "writes": true}));
+    assert!(open.reach().clients_write);
+    // It serves a namespace it is given, and never in the open with a password.
+    let e = server(json!({})).check().unwrap_err().to_string();
+    assert!(e.contains("namespace is required"), "{e}");
+    let e = server(json!({"namespace": "/plant", "username": "a", "password": "b"}))
+        .check()
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("security to encrypt"), "{e}");
+    // Not a gateway: it may serve a gateway's namespace.
+    let plc = HostedBridge {
+        id: "press".into(),
+        label: None,
+        protocol: "opcua".into(),
+        addr: Some("opc.tcp://10.0.0.7:4840".into()),
+        output: None,
+        options: json!({"namespace": "/plant", "points": [{"name": "t", "source": "i=2258"}]})
+            .as_object()
+            .unwrap()
+            .clone(),
+        enabled: true,
+    };
+    assert_eq!(
+        crate::namespace_taken(&quiet, std::slice::from_ref(&plc)),
+        None
+    );
+}

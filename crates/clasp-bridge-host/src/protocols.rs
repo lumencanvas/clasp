@@ -293,6 +293,14 @@ fn all() -> Vec<ProtocolInfo> {
             ]),
         ),
         info(
+            "opcua-server",
+            "OPC UA server",
+            "bind",
+            false,
+            "/plant",
+            opcua_server_options(),
+        ),
+        info(
             "sparkplug-edge",
             "Sparkplug B edge node",
             "broker",
@@ -444,6 +452,47 @@ fn s7_options() -> Vec<OptionInfo> {
 }
 
 /// What a BACnet bridge takes.
+fn opcua_server_options() -> Vec<OptionInfo> {
+    vec![
+        opt(
+            "endpoint_host",
+            "text",
+            "The name clients reach this computer by, for its endpoints (this computer's name on 0.0.0.0)",
+        ),
+        choice(
+            "security",
+            &["none", "encrypt"],
+            "none: one open endpoint for anyone; encrypt: signed and encrypted, Basic256Sha256 and Aes256Sha256RsaPss",
+        ),
+        opt(
+            "username",
+            "text",
+            "The one user clients sign in as (needs security encrypt); anonymous without it",
+        ),
+        secret("password", "That user's password"),
+        opt(
+            "trust_clients",
+            "flag",
+            "Trust every client's certificate, not only those moved to the trusted folder",
+        ),
+        opt(
+            "pki_dir",
+            "text",
+            "Where its certificate and the clients' are kept (pki/opcua-server)",
+        ),
+        opt(
+            "namespace_uri",
+            "text",
+            "The OPC UA namespace its nodes are in (urn:clasp)",
+        ),
+        opt(
+            "writes",
+            "flag",
+            "Let clients write the params (off until turned on)",
+        ),
+    ]
+}
+
 fn bacnet_options() -> Vec<OptionInfo> {
     vec![
         opt(
@@ -624,6 +673,7 @@ mod tests {
             "bacnet",
             "sparkplug",
             "sparkplug-edge",
+            "opcua-server",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }

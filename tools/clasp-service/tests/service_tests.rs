@@ -224,6 +224,7 @@ async fn ready_lists_the_protocols_built_in() {
         ("modbus", cfg!(feature = "modbus")),
         ("modbus-rtu", cfg!(feature = "modbus-rtu")),
         ("opcua", cfg!(feature = "opcua")),
+        ("opcua-server", cfg!(feature = "opcua-server")),
         ("s7", cfg!(feature = "s7")),
         ("logix", cfg!(feature = "logix")),
         ("bacnet", cfg!(feature = "bacnet")),

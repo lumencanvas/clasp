@@ -94,6 +94,7 @@ bridges = [
     "clasp-bridge-host/socketio",
     "clasp-bridge-host/modbus-rtu",
     "clasp-bridge-host/opcua",
+    "clasp-bridge-host/opcua-server",
     "clasp-bridge-host/s7",
     "clasp-bridge-host/logix",
     "clasp-bridge-host/bacnet",
