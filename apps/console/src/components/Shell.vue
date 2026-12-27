@@ -57,7 +57,7 @@ async function signOut() {
         <div class="who">
           <span class="lbl" style="font-size: 10px">Signed in</span>
           <span style="font-weight: 700">{{ me?.name }}</span>
-          <span class="m dim" style="font-size: 11px">{{ me?.role }}</span>
+          <span class="m dim" style="font-size: 11px">{{ me?.role }}<template v-if="me?.namespaces?.length"> in {{ me.namespaces.join(', ') }}</template></span>
         </div>
         <div class="row" style="gap: 6px">
           <RouterLink to="/password" class="btn sm">Password</RouterLink>

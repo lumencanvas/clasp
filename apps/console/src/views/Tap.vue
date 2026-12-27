@@ -6,7 +6,7 @@ import Icon from '../components/Icon.vue'
 import SendSignal from '../components/SendSignal.vue'
 import { api, who as nameOf, type Session } from '../lib/api'
 import { clock, count, value } from '../lib/format'
-import { allows } from '../lib/session'
+import { allows, everywhere } from '../lib/session'
 
 interface Item { k: 'set' | 'publish'; a: string; s?: string; v?: unknown; r?: number; w?: string; t: number }
 interface Batch { items: Item[]; skipped: number; dropped: number }
@@ -15,7 +15,7 @@ const KEEP = 500
 const TYPES = ['param', 'event', 'stream', 'gesture', 'timeline'] as const
 
 const route = useRoute()
-const patterns = ref(typeof route.query.patterns === 'string' ? route.query.patterns : '/**')
+const patterns = ref(typeof route.query.patterns === 'string' ? route.query.patterns : everywhere())
 // Only what one client wrote: from the Clients page, or picked here.
 const writer = ref(typeof route.query.writer === 'string' ? route.query.writer : '')
 const names = ref(new Map<string, string>())

@@ -6,7 +6,7 @@ import type { AuditEntry } from './api'
 const DID: Record<string, string> = {
   setup: 'set up the console', 'create-admin': 'made the first admin', 'sign-in': 'signed in as', 'sign-in-failed': 'failed to sign in as',
   'change-password': 'changed their password', 'add-person': 'added', 'remove-person': 'removed', 'rename-person': 'renamed',
-  'set-role': 'changed the role of', 'set-password': 'set a password for', 'reset-password': 'reset the password of', lock: 'locked', unlock: 'unlocked',
+  'set-role': 'changed the role of', 'set-namespaces': 'set the namespaces of', 'set-password': 'set a password for', 'reset-password': 'reset the password of', lock: 'locked', unlock: 'unlocked',
   set: 'set', publish: 'published an event on', disconnect: 'disconnected',
   'mint-key': 'made a key for', 'revoke-key': 'revoked the key for', 'forget-key': 'forgot the key for',
   'add-rule': 'added the rule', 'change-rule': 'changed the rule', 'enable-rule': 'turned on the rule', 'disable-rule': 'turned off the rule', 'remove-rule': 'removed the rule',
@@ -22,7 +22,7 @@ export const did = (action: string): string => DID[action] ?? action
 // Where the words lean on what follows ("added" bridge x), the filter
 // says what it was done to.
 const KIND: Record<string, string> = {
-  'add-person': 'added a person', 'remove-person': 'removed a person', 'rename-person': 'renamed a person', 'set-role': 'changed a role',
+  'add-person': 'added a person', 'remove-person': 'removed a person', 'rename-person': 'renamed a person', 'set-role': 'changed a role', 'set-namespaces': 'changed where a developer works',
   'set-password': 'set a password', 'reset-password': 'reset a password', lock: 'locked a person', unlock: 'unlocked a person',
   set: 'set a value', disconnect: 'disconnected a client',
   'add-bridge': 'added a bridge', 'change-bridge': 'changed a bridge', 'remove-bridge': 'removed a bridge', 'restart-bridge': 'restarted a bridge',

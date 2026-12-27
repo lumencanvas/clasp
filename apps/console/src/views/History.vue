@@ -7,7 +7,7 @@ import Confirm from '../components/Confirm.vue'
 import Icon from '../components/Icon.vue'
 import { api, type Param, type Value } from '../lib/api'
 import { ago, count, value as show } from '../lib/format'
-import { allows, has } from '../lib/session'
+import { allows, has, home } from '../lib/session'
 
 interface Entry { seq: number; at: number; writer: string; address: string; kind: string; value: Value; revision?: number }
 interface Facts { backend: string; entries: number; oldest?: number; newest?: number; keeps?: string }
@@ -34,7 +34,7 @@ onMounted(async () => {
 })
 
 // Search.
-const pattern = ref('/**')
+const pattern = ref(home())
 const writer = ref('')
 const kinds = ref<string[]>([])
 const window = ref('1h')
@@ -46,7 +46,7 @@ async function search() {
   searching.value = true
   searchError.value = ''
   const w = WINDOWS.find((x) => x.key === window.value)
-  const q = new URLSearchParams({ pattern: pattern.value.trim() || '/**', limit: '300' })
+  const q = new URLSearchParams({ pattern: pattern.value.trim() || home(), limit: '300' })
   if (w?.ms) q.set('from', String(Date.now() - w.ms))
   if (writer.value.trim()) q.set('writer', writer.value.trim())
   if (kinds.value.length) q.set('kinds', kinds.value.join(','))
@@ -80,7 +80,7 @@ const local = (ms: number) => {
   const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000)
   return d.toISOString().slice(0, 19)
 }
-const thenPattern = ref('/**')
+const thenPattern = ref(home())
 const thenAt = ref(local(Date.now() - 3_600_000))
 const then = shallowRef<Then | null>(null)
 const now = shallowRef<Map<string, Value>>(new Map())
@@ -103,7 +103,7 @@ async function look(keepNote = false) {
   if (!keepNote) restored.value = ''
   // The input holds whole seconds: the moment picked is the end of that second.
   const at = new Date(thenAt.value).getTime() + 999
-  const p = thenPattern.value.trim() || '/**'
+  const p = thenPattern.value.trim() || home()
   try {
     const [t, current] = await Promise.all([
       api.get<Then>(`/history/at?pattern=${encodeURIComponent(p)}&at=${at}`),

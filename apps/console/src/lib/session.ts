@@ -3,7 +3,7 @@
 import { reactive, watch } from 'vue'
 import { api, type ConsoleState, type HostBody, type Role } from './api'
 
-const rank: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 }
+const rank: Record<Role, number> = { viewer: 0, developer: 1, operator: 2, admin: 3 }
 
 function savedTheme(): 'light' | 'dark' {
   const saved = localStorage.getItem('clasp-console-theme')
@@ -48,6 +48,24 @@ export function has(capability: string): boolean {
 export async function loadHost(): Promise<HostBody | null> {
   app.host = await api.get<HostBody>('/host').catch(() => app.host)
   return app.host
+}
+
+/** A developer's namespaces; empty for anyone not limited to some. */
+export function myNamespaces(): string[] {
+  const me = app.state?.me
+  return me?.role === 'developer' ? me.namespaces ?? [] : []
+}
+
+/** The pattern for "everything I may see": a developer's first namespace. */
+export function home(): string {
+  const mine = myNamespaces()
+  return mine.length ? `${mine[0]}/**` : '/**'
+}
+
+/** Every pattern the caller may watch, comma separated, for the tap. */
+export function everywhere(): string {
+  const mine = myNamespaces()
+  return mine.length ? mine.map((ns) => `${ns}/**`).join(', ') : '/**'
 }
 
 export function can(role: Role): boolean {

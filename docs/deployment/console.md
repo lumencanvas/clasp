@@ -87,10 +87,13 @@ Admins add people from **People and audit**. A new person gets a first password 
 | Role | May |
 |------|-----|
 | viewer | See every page and use the signal tap |
+| developer | Work inside the namespaces they are given, such as `/myapp`: see, tap, search the history of, set and publish to addresses there, make client keys that read or write there, and change rules whose addresses are all there |
 | operator | Also set values, publish events, disconnect clients, make and revoke client keys, change rules, restart bridges, change the log level, export lists and the support bundle, and see recent changes |
 | admin | Also add, change and remove people, read the audit log, make keys with an admin scope, change settings, and add, change and remove bridges |
 
 The console always keeps at least one admin who can sign in.
+
+A developer is given one or more namespaces when added, or when their role is changed to developer: address prefixes such as `/myapp` or `/shared/lights`, each including everything under it. The relay holds them to those addresses, not only the pages: the value list, the tap and History show only what is inside (asking for everything reads each namespace), setting, publishing, **Check as a client** and who listens outside them are refused, a client key they make may only read or write patterns inside them, they see and revoke only the keys they made, and they see and change only rules whose trigger, conditions and actions are all inside. The rest of the console, such as Overview, Clients and Ways in, they see as a viewer does; they do not disconnect clients, export lists, restart bridges or change the log level. Changing someone's namespaces ends their sign-ins, and a person whose role changes from developer loses them. A key for scripts cannot act as a developer.
 
 The audit log below the people lists what was done through the console, newest first, with who did it, from which address, and whether the chain of hashes is intact. Filter it by person, by what they did, by the last hour, day, week or 30 days, and by text in what it was done to, the detail or the address. **Save as JSON Lines** saves every entry the filters show, oldest first, as they are in `audit.log`, hashes included; saving it is recorded too.
 

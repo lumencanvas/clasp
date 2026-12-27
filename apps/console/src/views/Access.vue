@@ -7,7 +7,7 @@ import Icon from '../components/Icon.vue'
 import { api } from '../lib/api'
 import { ago, count, date } from '../lib/format'
 import { usePoll } from '../lib/poll'
-import { allows, app, can, has } from '../lib/session'
+import { allows, app, can, has, home, myNamespaces } from '../lib/session'
 
 interface Key {
   id: string
@@ -24,7 +24,7 @@ interface Key {
 const { data, error, reload } = usePoll(() => api.get<{ available: boolean; keys: Key[] }>('/keys'), 10000)
 
 const label = ref('')
-const rows = reactive([{ action: 'write', pattern: '' }])
+const rows = reactive([{ action: 'write', pattern: myNamespaces().length ? home() : '' }])
 const days = ref<string>('90')
 const made = ref<{ token: string; key: Key } | null>(null)
 const mintError = ref('')
@@ -182,6 +182,7 @@ const signIn = computed(() => (app.host?.settings ?? []).filter((s) => s.section
           </div>
           <button type="button" class="btn sm" style="align-self: flex-start" @click="rows.push({ action: 'read', pattern: '' })">Add a scope</button>
           <span class="dim" style="font-size: 12px">Write includes read. <code>*</code> matches one level, <code>**</code> any depth. The number is how many values exist there today.</span>
+          <span v-if="myNamespaces().length" class="dim" style="font-size: 12px">You make keys that read or write inside {{ myNamespaces().join(', ') }}.</span>
         </div>
         <label class="field">
           <span class="lbl">Works for</span>

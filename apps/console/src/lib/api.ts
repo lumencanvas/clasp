@@ -35,9 +35,9 @@ export const api = {
   del: <T>(path: string) => call<T>('DELETE', path),
 }
 
-export type Role = 'viewer' | 'operator' | 'admin'
+export type Role = 'viewer' | 'developer' | 'operator' | 'admin'
 
-export interface Me { name: string; role: Role; must_change: boolean }
+export interface Me { name: string; role: Role; must_change: boolean; namespaces?: string[] }
 
 export interface ConsoleState {
   setup: boolean
@@ -152,6 +152,8 @@ export interface Person {
   failed: number
   created_at: number
   you: boolean
+  /** A developer's namespaces. */
+  namespaces: string[]
 }
 
 export interface AuditEntry {
