@@ -978,6 +978,7 @@ dependencies = [
  "serde_json",
  "srad-app",
  "srad-client",
+ "srad-eon",
  "srad-types",
  "thiserror 1.0.69",
  "tokio",
@@ -4462,6 +4463,21 @@ dependencies = [
  "async-trait",
  "bytes",
  "prost",
+ "srad-types",
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
+name = "srad-eon"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3b8cfa47b51a2ac904ff33ef782e77abcc84bdf38ecc0b55ec7e5ce6d64e55e"
+dependencies = [
+ "async-trait",
+ "futures",
+ "log",
+ "srad-client",
  "srad-types",
  "thiserror 1.0.69",
  "tokio",
