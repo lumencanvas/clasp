@@ -192,6 +192,9 @@ pub struct RelayConfig {
 
     // -- App Config --
     pub app_config: Option<crate::app_config::AppConfig>,
+    /// The file `app_config` was read from, for the console to show and
+    /// change. None when it was given through the library.
+    pub app_config_path: Option<PathBuf>,
 
     // -- Federation --
     pub federation_hub: Option<String>,
@@ -289,6 +292,7 @@ impl Default for RelayConfig {
             bridges: None,
             lenses: None,
             app_config: None,
+            app_config_path: None,
             federation_hub: None,
             federation_id: None,
             federation_namespace: Vec::new(),
@@ -384,6 +388,7 @@ impl TryFrom<Cli> for RelayConfig {
             bridges: cli.bridges,
             lenses: cli.lenses,
             app_config,
+            app_config_path,
             federation_hub: cli.federation_hub,
             federation_id: cli.federation_id,
             federation_namespace: cli.federation_namespace,

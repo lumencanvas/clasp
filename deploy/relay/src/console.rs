@@ -1,5 +1,6 @@
 //! The CLASP Console beside the relay, when `--console` is given.
 
+mod app;
 mod capabilities;
 #[cfg(any(feature = "websocket", feature = "quic"))]
 mod certificate;
@@ -96,6 +97,11 @@ pub fn start(
         console.use_rules_file(path.clone());
     }
     console.use_diagnostics(Arc::new(diagnostics::Relay::new(config)));
+    console.use_app_config(Arc::new(app::AppRules::new(
+        config.app_config_path.clone(),
+        config.app_config.clone(),
+        router.admin(),
+    )));
     #[cfg(feature = "lens")]
     console.use_lenses(lenses::lenses(config));
     #[cfg(feature = "bridges")]

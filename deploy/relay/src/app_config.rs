@@ -9,12 +9,14 @@
 
 use clasp_core::Value;
 use clasp_router::{RouterState, Session, WriteValidator};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod explain;
 mod snapshot_filter;
 mod validate;
 
+pub use explain::{Checked, Explained};
 pub use snapshot_filter::RuleSnapshotFilter;
 
 // ---------------------------------------------------------------------------
@@ -22,7 +24,7 @@ pub use snapshot_filter::RuleSnapshotFilter;
 // ---------------------------------------------------------------------------
 
 /// Top-level application config loaded from `--app-config`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AppConfig {
     /// Scope templates with `{userId}` placeholder, e.g. `"read:/chat/user/{userId}/**"`.
     #[serde(default)]
@@ -46,7 +48,7 @@ pub struct AppConfig {
 }
 
 /// A write validation rule.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct WriteRule {
     /// Path pattern with `{named}` captures, e.g. `/chat/room/{roomId}/meta`.
     pub path: String,
@@ -69,7 +71,7 @@ pub struct WriteRule {
 }
 
 /// How multiple checks within a rule combine.
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum CheckMode {
     All,
@@ -81,7 +83,7 @@ fn default_check_mode() -> CheckMode {
 }
 
 /// Individual check within a write rule.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type")]
 pub enum WriteCheck {
     /// Look up `lookup` in state, extract `field` from the Map, compare to session subject.
@@ -141,7 +143,7 @@ pub enum WriteCheck {
 }
 
 /// Snapshot field transform (redaction).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SnapshotTransform {
     /// Path pattern to match.
     pub path: String,
@@ -152,7 +154,7 @@ pub struct SnapshotTransform {
 }
 
 /// Snapshot visibility rule (first-match).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct VisibilityRule {
     /// If set, match only addresses containing this substring.
     #[serde(default)]
@@ -185,7 +187,7 @@ pub struct VisibilityRule {
 }
 
 /// How visibility is determined.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum VisibilityMode {
     /// Static: always visible or always hidden.
@@ -195,7 +197,7 @@ pub enum VisibilityMode {
 }
 
 /// Rate limit configuration.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RateLimitConfig {
     #[serde(default = "default_login_max")]
     pub login_max_attempts: u32,
@@ -332,11 +334,36 @@ impl RuleWriteValidator {
 /// so a refused write tells nothing about hidden state.
 pub const RULE_DENIED: &str = "Not allowed by the app's write rules";
 
+/// Why a check refused a write: what the writer is told, and the detail
+/// for the operator, which may name state the writer may not see.
+#[derive(Debug, Clone)]
+pub(crate) struct Refusal {
+    pub(crate) told: String,
+    pub(crate) detail: String,
+}
+
+impl Refusal {
+    /// A refusal that tells the writer all of it.
+    fn plain(text: String) -> Self {
+        Self {
+            told: text.clone(),
+            detail: text,
+        }
+    }
+}
+
+/// Reads the state a check looks up.
+pub(crate) type Lookup<'a> = &'a dyn Fn(&str) -> Option<Value>;
+
 /// Refuse on state: log the detail for the operator, tell the client only
 /// [`RULE_DENIED`].
-fn state_denied(detail: std::fmt::Arguments) -> Result<(), String> {
+fn state_denied(detail: std::fmt::Arguments) -> Result<(), Refusal> {
+    let detail = detail.to_string();
     tracing::debug!("write rule refused: {}", detail);
-    Err(RULE_DENIED.to_string())
+    Err(Refusal {
+        told: RULE_DENIED.to_string(),
+        detail,
+    })
 }
 
 impl WriteValidator for RuleWriteValidator {
@@ -367,6 +394,7 @@ impl WriteValidator for RuleWriteValidator {
             }
         };
 
+        let lookup = |address: &str| state.get(address);
         for rule in &self.rules {
             if let Some(captures) = match_address(&rule.path, address) {
                 // Pre-checks always run (even for null writes)
@@ -377,9 +405,10 @@ impl WriteValidator for RuleWriteValidator {
                         &captures,
                         session_id,
                         value,
-                        state,
+                        &lookup,
                         address,
-                    )?;
+                    )
+                    .map_err(|r| r.told)?;
                 }
                 // Skip main checks for null writes when allowed
                 if rule.allow_null_write && matches!(value, Value::Null) {
@@ -391,9 +420,10 @@ impl WriteValidator for RuleWriteValidator {
                     &captures,
                     session_id,
                     value,
-                    state,
+                    &lookup,
                     address,
-                );
+                )
+                .map_err(|r| r.told);
             }
         }
 
@@ -409,14 +439,14 @@ fn evaluate_checks(
     captures: &HashMap<&str, &str>,
     session_id: &str,
     value: &Value,
-    state: &RouterState,
+    state: Lookup,
     address: &str,
-) -> Result<(), String> {
+) -> Result<(), Refusal> {
     if checks.is_empty() {
         return Ok(());
     }
 
-    let mut results: Vec<Result<(), String>> = Vec::with_capacity(checks.len());
+    let mut results: Vec<Result<(), Refusal>> = Vec::with_capacity(checks.len());
 
     for check in checks {
         let result = evaluate_single_check(check, captures, session_id, value, state, address);
@@ -444,14 +474,14 @@ fn evaluate_checks(
 }
 
 /// Evaluate a single check.
-fn evaluate_single_check(
+pub(crate) fn evaluate_single_check(
     check: &WriteCheck,
     captures: &HashMap<&str, &str>,
     session_id: &str,
     value: &Value,
-    state: &RouterState,
+    state: Lookup,
     address: &str,
-) -> Result<(), String> {
+) -> Result<(), Refusal> {
     match check {
         WriteCheck::StateFieldEqualsSession {
             lookup,
@@ -459,7 +489,7 @@ fn evaluate_single_check(
             allow_if_missing,
         } => {
             let addr = lookup_at(lookup, captures, session_id, address);
-            match state.get(&addr) {
+            match state(&addr) {
                 Some(val) => {
                     let field_val = match &val {
                         Value::Map(map) => map.get(field.as_str()).and_then(|v| v.as_str()),
@@ -486,7 +516,7 @@ fn evaluate_single_check(
 
         WriteCheck::StateNotNull { lookup } => {
             let addr = lookup_at(lookup, captures, session_id, address);
-            match state.get(&addr) {
+            match state(&addr) {
                 Some(Value::Null) | None => {
                     state_denied(format_args!("state is null or missing at '{}'", addr))
                 }
@@ -496,7 +526,7 @@ fn evaluate_single_check(
 
         WriteCheck::StateNull { lookup } => {
             let addr = lookup_at(lookup, captures, session_id, address);
-            match state.get(&addr) {
+            match state(&addr) {
                 Some(Value::Null) | None => Ok(()),
                 Some(_) => state_denied(format_args!("state is set at '{}'", addr)),
             }
@@ -512,22 +542,22 @@ fn evaluate_single_check(
             };
             match field_val {
                 Some(v) if v == session_id => Ok(()),
-                Some(v) => Err(format!(
+                Some(v) => Err(Refusal::plain(format!(
                     "Value field '{}' is '{}', does not match session identity '{}'",
                     field, v, session_id
-                )),
-                None => Err(format!("Value must include a {} field", field)),
+                ))),
+                None => Err(Refusal::plain(format!("Value must include a {} field", field))),
             }
         }
 
         WriteCheck::SegmentEqualsSession { segment } => {
             match captures.get(segment.as_str()) {
                 Some(val) if *val == session_id => Ok(()),
-                Some(val) => Err(format!(
+                Some(val) => Err(Refusal::plain(format!(
                     "Path segment '{}' is '{}', does not match session identity '{}'",
                     segment, val, session_id
-                )),
-                None => Err(format!("Path segment '{}' not found in pattern", segment)),
+                ))),
+                None => Err(Refusal::plain(format!("Path segment '{}' not found in pattern", segment))),
             }
         }
 
@@ -537,10 +567,10 @@ fn evaluate_single_check(
             field,
         } => {
             let Some(val) = captures.get(segment.as_str()) else {
-                return Err(format!("Path segment '{}' not found in pattern", segment));
+                return Err(Refusal::plain(format!("Path segment '{}' not found in pattern", segment)));
             };
             let addr = lookup_at(lookup, captures, session_id, address);
-            let stored = match state.get(&addr) {
+            let stored = match state(&addr) {
                 Some(Value::Map(map)) => map.get(field.as_str()).and_then(|v| v.as_str().map(String::from)),
                 _ => None,
             };
@@ -557,8 +587,8 @@ fn evaluate_single_check(
         WriteCheck::EitherStateNotNull { lookup_a, lookup_b } => {
             let addr_a = lookup_at(lookup_a, captures, session_id, address);
             let addr_b = lookup_at(lookup_b, captures, session_id, address);
-            let a_ok = matches!(state.get(&addr_a), Some(v) if !matches!(v, Value::Null));
-            let b_ok = matches!(state.get(&addr_b), Some(v) if !matches!(v, Value::Null));
+            let a_ok = matches!(state(&addr_a), Some(v) if !matches!(v, Value::Null));
+            let b_ok = matches!(state(&addr_b), Some(v) if !matches!(v, Value::Null));
             if a_ok || b_ok {
                 Ok(())
             } else {
@@ -576,7 +606,7 @@ fn evaluate_single_check(
             };
             match field_val {
                 Some(_) => Ok(()),
-                None => Err(format!("Value must include a {} field", field)),
+                None => Err(Refusal::plain(format!("Value must include a {} field", field))),
             }
         }
 
@@ -584,7 +614,7 @@ fn evaluate_single_check(
             if match_address(pattern, address).is_some() {
                 Ok(())
             } else {
-                Err(message.clone())
+                Err(Refusal::plain(message.clone()))
             }
         }
     }
