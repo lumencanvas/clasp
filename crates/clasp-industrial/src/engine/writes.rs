@@ -3,12 +3,12 @@
 //! A write goes through only to a point that is written, on a device whose
 //! writes are on, armed first when the point asks for it, and with a value
 //! the point takes. Anything else is refused, said in the log, counted in
-//! the status, and the device's value put back where the write landed.
+//! the status, and the device's value put back where the write landed (see
+//! [`super::put_back`]).
 
-use clasp_bridge::BridgeEvent;
 use clasp_core::Value;
 use std::time::Instant;
-use tracing::{info, warn};
+use tracing::info;
 
 use super::Engine;
 use crate::driver::DriverError;
@@ -27,7 +27,7 @@ impl Engine {
         let raw = match self.check(index, &value) {
             Ok(raw) => raw,
             Err(why) => {
-                self.refuse(index, value, why).await;
+                self.refused(index, value, why).await;
                 return Ok(());
             }
         };
@@ -51,11 +51,11 @@ impl Engine {
                 Ok(())
             }
             Err(DriverError::Device(why)) => {
-                self.refuse(index, value, why).await;
+                self.refused(index, value, why).await;
                 Ok(())
             }
             Err(DriverError::Link(why)) => {
-                self.refuse(index, value, why.clone()).await;
+                self.refused(index, value, why.clone()).await;
                 Err(DriverError::Link(why))
             }
         }
@@ -83,26 +83,10 @@ impl Engine {
         point.to_raw(value)
     }
 
-    async fn refuse(&mut self, index: usize, value: Value, why: String) {
-        let point = &self.device.points[index];
-        warn!(
-            "{}: write to {} refused: {why}",
-            self.status.target, point.name
-        );
-        self.status.wrote(&point.name, &value, Some(why.clone()));
-        let text = format!("write to {} refused: {why}", point.name);
-        let address = point.address.clone();
-        let back = self.values[index].clone().unwrap_or(Value::Null);
-        self.publish(address, back);
-        // The value goes back before the error is reported.
-        self.flush().await;
-        self.event(BridgeEvent::Error(text)).await;
-    }
-
     /// A write while the device is not connected.
     pub(super) async fn refuse_unconnected(&mut self, address: &str, value: Value) {
         if let Some(&index) = self.by_address.get(address) {
-            self.refuse(index, value, "the device is not connected".into())
+            self.refused(index, value, "the device is not connected".into())
                 .await;
         }
     }

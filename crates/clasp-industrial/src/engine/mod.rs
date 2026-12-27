@@ -8,6 +8,7 @@
 //! the device refuses, puts the device's value back.
 
 mod poll;
+mod put_back;
 pub(crate) mod status;
 mod writes;
 
@@ -55,6 +56,8 @@ pub(crate) struct Engine {
     pending: Vec<(String, Value)>,
     /// Where a pushing driver puts what changed.
     pushed: Vec<(usize, Reading)>,
+    /// When each point's value last went back over a refused write.
+    put_back: Vec<put_back::PutBack>,
 }
 
 /// How a wait ended.
@@ -64,6 +67,7 @@ enum Woke {
     Poll(usize),
     Pushed(Result<(), DriverError>),
     Retry,
+    PutBack,
 }
 
 impl Engine {
@@ -104,6 +108,7 @@ impl Engine {
             commands,
             pending: Vec::new(),
             pushed: Vec::new(),
+            put_back: vec![Default::default(); n],
         }
     }
 
@@ -167,11 +172,13 @@ impl Engine {
                 .enumerate()
                 .min_by_key(|(_, at)| *at)
                 .expect("a device has the default group");
+            let back = self.next_put_back();
             let woke = tokio::select! {
                 biased;
                 command = self.commands.recv() => command.map_or(Woke::Stopped, Woke::Command),
                 pushed = self.driver.changes(&mut self.pushed) => Woke::Pushed(pushed),
                 _ = tokio::time::sleep_until(at.into()), if polls => Woke::Poll(group),
+                _ = tokio::time::sleep_until(back.unwrap_or(at).into()), if back.is_some() => Woke::PutBack,
                 _ = tick.tick(), if !polls => Woke::Retry,
             };
             match woke {
@@ -183,6 +190,7 @@ impl Engine {
                     self.apply(readings);
                     result?;
                 }
+                Woke::PutBack => self.put_back_owed().await,
                 Woke::Retry => {}
             }
             self.flush().await;
@@ -194,8 +202,10 @@ impl Engine {
     async fn wait_to_retry(&mut self, delay: Duration) -> bool {
         let until = tokio::time::Instant::now() + delay;
         loop {
+            let back = self.next_put_back();
             let woke = tokio::select! {
                 command = self.commands.recv() => command.map_or(Woke::Stopped, Woke::Command),
+                _ = tokio::time::sleep_until(back.map_or(until, Into::into)), if back.is_some() => Woke::PutBack,
                 _ = tokio::time::sleep_until(until) => Woke::Retry,
             };
             match woke {
@@ -204,6 +214,7 @@ impl Engine {
                     self.refuse_unconnected(&address, value).await
                 }
                 Woke::Command(Command::Held { .. }) | Woke::Poll(_) | Woke::Pushed(_) => {}
+                Woke::PutBack => self.put_back_owed().await,
                 Woke::Retry => return true,
             }
             self.flush().await;
@@ -263,5 +274,7 @@ impl Engine {
 
 #[cfg(test)]
 mod push_tests;
+#[cfg(test)]
+mod put_back_tests;
 #[cfg(test)]
 mod tests;

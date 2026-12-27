@@ -215,6 +215,9 @@ struct Gateway {
     announce: bool,
     /// Writes sent, waiting for the node to say the new value.
     waiting: HashMap<String, (Instant, Value)>,
+    /// When a metric's value last went back over a refused write, and
+    /// whether another is owed once a second has passed.
+    backs: HashMap<String, (Instant, bool)>,
 }
 
 impl Gateway {
@@ -235,6 +238,7 @@ impl Gateway {
             pending: Vec::new(),
             announce: false,
             waiting: HashMap::new(),
+            backs: HashMap::new(),
         }
     }
 

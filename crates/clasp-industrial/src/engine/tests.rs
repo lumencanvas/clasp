@@ -20,13 +20,13 @@ pub(super) struct Run {
     /// The last value published at each address.
     seen: HashMap<String, Value>,
     /// Every SET, in order.
-    sets: Vec<(String, Value)>,
+    pub(super) sets: Vec<(String, Value)>,
     announce: Option<AnnounceMessage>,
     pub(super) errors: Vec<String>,
     pub(super) links: Vec<bool>,
 }
 
-async fn start(options: serde_json::Value, device: Arc<FakeDevice>) -> Run {
+pub(super) async fn start(options: serde_json::Value, device: Arc<FakeDevice>) -> Run {
     let built = Device::build(&options, &device.memory(), memory::OPTIONS, "/dev").unwrap();
     let planning = Planning::from_options(&options).unwrap();
     let maker = Arc::clone(&device);
