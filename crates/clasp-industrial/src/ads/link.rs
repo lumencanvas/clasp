@@ -240,7 +240,15 @@ impl Conn {
             ads::Error::Overflow(_) => DriverError::Device(e.to_string()),
             _ => {
                 self.client = None;
-                DriverError::Link(e.to_string())
+                // The route was checked when connecting: not the cause now.
+                let text = e.to_string().replace(" (route set?)", "");
+                DriverError::Link(match e {
+                    ads::Error::Io(..) => format!(
+                        "the PLC stopped answering ({text}). If another ADS program on this \
+                         computer connected to it, TwinCAT closed this connection for that one"
+                    ),
+                    _ => text,
+                })
             }
         }
     }
