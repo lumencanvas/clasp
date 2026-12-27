@@ -185,7 +185,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `sparkplug` |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `sparkplug`, `sparkplug-edge` |
 | `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, device, MIDI port or serial port (table below) |
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
@@ -209,6 +209,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `modbus-rtu` | `/modbus` | Serial port (required) | As `modbus` without `framing`, plus `baud` (19200), `parity` (`even`), `data_bits` (8), `stop_bits` (1) |
 | `opcua` | `/opcua` | The server's endpoint, `opc.tcp://host:port/path` (`opc.tcp://` and port 4840 added if left out), required | `points` or `points_csv` (required), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (5000), `security_policy` (`None`), `security_mode`, `username`, `password`, `pki_dir` (`pki/opcua`), `trust` (`first`). See [OPC UA](../protocols/opcua.md). |
 | `sparkplug` | `/sparkplug` | The MQTT broker, `host:port` (`localhost:1883`), `mqtts://` for TLS | `group` (one or a list; all when left out), `host_id` (`clasp-<id>`), `writes` (false), `rebirth` (true), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Sparkplug B](../protocols/sparkplug.md). |
+| `sparkplug-edge` | `/edge` | The MQTT broker, as for `sparkplug` | `group` (`CLASP`), `node` (the bridge's id, which changes at each run: give one), `primary_host`, `writes` (false), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Edge Node](../protocols/sparkplug.md#edge-node). |
 
 ```bash
 # OSC from a mixer into the router
@@ -231,6 +232,9 @@ clasp bridge -b opcua -a opc.tcp://10.0.0.7:4840 -o namespace=/plant/line1 -o se
 
 # Every edge node in the Sparkplug group Plant1 as /sparkplug/Plant1/*
 clasp bridge -b sparkplug -a 10.0.0.9:1883 -o group=Plant1
+
+# The router's /lights params as the Sparkplug edge node Show/Desk
+clasp bridge -b sparkplug-edge -a 10.0.0.9:1883 -o namespace=/lights -o group=Show -o node=Desk
 ```
 
 The router may echo a write back to the client that made it; the bridge does not send a value it just received back out through its protocol.

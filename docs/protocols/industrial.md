@@ -14,6 +14,7 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | Modbus RTU on a serial port | `modbus-rtu` | [Modbus](modbus.md#modbus-rtu) |
 | OPC UA, from an OPC UA server in a PLC, a SCADA system or a gateway product | `opcua` | [OPC UA](opcua.md) |
 | Sparkplug B, from the edge nodes on an MQTT broker (Ignition, Opto 22, PLC gateways) | `sparkplug` | [Sparkplug B](sparkplug.md) |
+| Sparkplug B out: the router's params as an edge node, for Ignition or another SCADA host | `sparkplug-edge` | [Sparkplug B](sparkplug.md#edge-node) |
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 

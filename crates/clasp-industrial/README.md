@@ -13,6 +13,7 @@ Protocols in this release:
 | `modbus-rtu` | `modbus-rtu` | Modbus RTU on a serial port |
 | `opcua` | `opcua` | An OPC UA server's nodes, through subscriptions |
 | `sparkplug` | `sparkplug` | The edge nodes on a Sparkplug B MQTT broker, as a host application |
+| `sparkplug-edge` | `sparkplug` | The params under a namespace, as a Sparkplug B edge node |
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
@@ -209,6 +210,14 @@ the node does not answer with data within 5 seconds, puts the value back.
 Options: `group` (one or a list; all when left out), `host_id`
 (`clasp-<id>`), `writes` (false), `rebirth` (true), `username`, `password`,
 `client_id`, `keep_alive` (30) and `tls_ca`.
+
+`sparkplug-edge` is the other way round: an edge node whose metrics are
+the params under its namespace (`/edge`), as group `group` (`CLASP`) and
+node `node` (the bridge's id). Metrics are born with a type from their
+values that only widens; a new param or a wider type makes the node born
+again, a few together. With `writes` on, a host's commands set the params;
+without, the metrics are born `readOnly`. `primary_host` waits for a host
+application before the birth.
 
 `clasp_industrial::sparkplug::mqtt` is srad's transport on rumqttc's MQTT
 3.1.1 client, for brokers such as Ignition's MQTT Distributor that do not

@@ -1,12 +1,12 @@
 ---
 title: Sparkplug B Gateway
-description: The edge nodes on a Sparkplug MQTT broker as CLASP params
+description: The edge nodes on a Sparkplug MQTT broker as CLASP params, and CLASP params as an edge node
 order: 15
 ---
 
 # Sparkplug B Gateway
 
-Sparkplug B is how many plants put their data on MQTT: edge nodes (Ignition Edge, Opto 22 groov, Cirrus Link's modules, many PLC gateways) publish typed metrics to a broker, announce all of them in a birth message, and then send only what changes. The gateway is a Sparkplug host application. It listens to the broker and turns every metric of every node into a CLASP param, so there are no points to list.
+Sparkplug B is how many plants put their data on MQTT: edge nodes (Ignition Edge, Opto 22 groov, Cirrus Link's modules, many PLC gateways) publish typed metrics to a broker, announce all of them in a birth message, and then send only what changes. The gateway is a Sparkplug host application. It listens to the broker and turns every metric of every node into a CLASP param, so there are no points to list. The other way round, the `sparkplug-edge` bridge is an edge node whose metrics are the router's params, for Ignition or another SCADA host to read and write: see [Edge Node](#edge-node).
 
 It keeps the Sparkplug state (sequence numbers, births and deaths, asking a node to rebirth) with [srad](https://crates.io/crates/srad), and speaks MQTT 3.1.1, which every Sparkplug broker does, Ignition's MQTT Distributor among them.
 
@@ -47,6 +47,7 @@ Names keep their case. A metric's `/` folders become address segments, and chara
 - **A death** (NDEATH, DDEATH, or the node's MQTT will when it drops off) marks the node's metrics `offline` in `<namespace>/_quality/<group>/<node>/<metric>`, its devices' too. The values stay as they were. The next birth clears the marks.
 - **Losing the broker** marks everything offline, and `_status` says `down` and why. The gateway tries again at once, then after a second, waiting twice as long each time up to 30 seconds.
 - **Data from a node the gateway has not seen born**, because the gateway started after the node or missed a message, makes it ask the node to rebirth (a `Node Control/Rebirth` command, as the specification says), and the birth brings everything within a few seconds. With `rebirth` false it only listens, and a node's metrics appear at its next birth.
+- **A node born again** while it stays online, because it was asked to or has metrics to add, brings its new metrics with it, and nothing is marked offline on the way.
 
 The gateway publishes its own STATE as a host application, on `spBv1.0/STATE/<host_id>`, `clasp-<bridge id>` unless `host_id` says otherwise. Edge nodes set up with a primary host wait for that host's STATE before they publish; give the gateway that host id only if it is meant to be the primary host.
 
@@ -105,6 +106,35 @@ The address is the broker, as for the [MQTT bridge](mqtt.md): `host`, `host:port
 | `client_id` | `clasp-<bridge id>` | The client id at the broker; two gateways on one broker need different ones |
 | `keep_alive` | 30 | Seconds between keep-alives, 5 to 3600 |
 | `tls_ca` | the system's roots | A PEM file of the CAs to trust, for an `mqtts://` broker |
+
+## Edge Node
+
+The `sparkplug-edge` bridge is a Sparkplug edge node. Every param under its namespace is one of its metrics, named by its path under the namespace, so a SCADA host on the same broker sees the router's values as one node's tags:
+
+```bash
+clasp bridge -b sparkplug-edge -a 10.0.0.9:1883 -o namespace=/lights -o group=Show -o node=Desk
+```
+
+`/lights/fixture/1/dimmer` is then the metric `fixture/1/dimmer` of the node `Show/Desk`. On a relay, pick **Sparkplug B edge node** on the console's **Bridges** page.
+
+- **Types** come from the values: a whole number is an Int64, any other number a Double, true or false a Boolean, text a String, bytes Bytes, and a list of one of those an array of it. A map, or a list of mixed kinds, is a String holding its JSON. A metric's type only widens: a whole number metric that gets a fraction becomes a Double, and one whose value changes kind any other way becomes a String, so each metric settles after at most two rebirths.
+- **Births**: the first waits for the values the router holds (up to 3 seconds). A new param, or a type that widens, makes the node born again with the others that come within half a second, at most once every 2 seconds. A host's Rebirth command is answered at once, one every 5 seconds at most.
+- **Data**: each change goes out as DATA. Changes made while the broker is away go in the birth when it is back. A null is not sent as DATA; the next birth says it.
+- **Writes** are off until `writes` is true, and until then every metric is born with the property `readOnly` true, which hosts such as this gateway take as not writable. With writes on, a host's command to a metric (an NCMD) sets the param, and the new value goes back as DATA. Text written to a metric that holds a map or a list is read as JSON. The node says the new value as soon as it sets it: a write the router then refuses (a lock, a rule) shows until the param next changes.
+- **Primary host**: with `primary_host`, the node is not born until that host application says it is online, as Sparkplug edge nodes do for the host they report to.
+
+`<namespace>/_status` says whether the broker answers, with `node` (group/node), `births`, `points` (metrics), `writes`, `refused` and `last_write`. `_status` and `_quality` under the namespace are not published.
+
+| Option | Default | What it does |
+|---|---|---|
+| `namespace` | `/edge` | The params published |
+| `group` | `CLASP` | The Sparkplug group id |
+| `node` | the bridge's id | The edge node id. Give one with `clasp bridge`, whose own id changes at each run |
+| `primary_host` | none | A host application to wait for before the node is born |
+| `writes` | false | Let a host's commands set the params |
+| `username`, `password`, `client_id`, `keep_alive`, `tls_ca` | as for the gateway | How it reaches the broker |
+
+Do not give an edge node the namespace of a Sparkplug gateway on the same broker, or one above it: the gateway's params would go out as metrics, come back to the gateway as a node of their own, and grow without end.
 
 ## When Something Is Wrong
 

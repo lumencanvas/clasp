@@ -122,6 +122,7 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | Modbus | holding register 40001, named `count` | `/modbus/count`, the point's name |
 | OPC UA | node `ns=2;s=Line1.Temp`, named `temp` | `/opcua/temp`, the point's name |
 | Sparkplug B | metric `Temp` of node `Line3` in group `Plant1` | `/sparkplug/Plant1/Line3/Temp` |
+| Sparkplug B edge node | the node's metric `line1/temp` | `/edge/line1/temp`, which it publishes |
 
 These are the default namespaces. Every bridge can use another: `-o namespace=/stage` with `clasp bridge`, the Namespace field in the Bridge app (Socket.IO has none there), or the bridge's config from Rust. Give two bridges of one protocol different namespaces (for example `/stage` and `/foh`), so that each sends only its own addresses. The relay's embedded MQTT and OSC adapters take `--mqtt-namespace` and `--osc-namespace`.
 
@@ -146,6 +147,7 @@ Each protocol's native message types map to CLASP signal types:
 | Modbus | a point that changed | Param (a SET); changes from one poll go together in a bundle |
 | OPC UA | a data change from a subscription | Param (a SET); changes the server sends together go together in a bundle |
 | Sparkplug B | a metric in a birth or data message | Param (a SET); a message's metrics go together in a bundle |
+| Sparkplug B edge node | a host's command to a metric | Param (a SET), with `writes` on |
 
 For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and Art-Net, whether an integer or a float. sACN keeps its own rule: an integer is a level, and a float is a fraction of full (0.5 is 127, 1.0 is 255). See each page.
 
@@ -164,9 +166,9 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | Socket.IO | TCP | none yet; see the [CLI reference](../reference/clasp-cli.md#clasp-bridge) |
 | Modbus TCP and RTU | TCP; RS-485 serial | [Modbus Gateway](modbus.md), [Industrial Gateways](industrial.md) |
 | OPC UA | TCP (`opc.tcp`), signed and encrypted if asked | [OPC UA Gateway](opcua.md), [Industrial Gateways](industrial.md) |
-| Sparkplug B | MQTT 3.1.1 over TCP; TLS to an `mqtts://` broker | [Sparkplug B Gateway](sparkplug.md), [Industrial Gateways](industrial.md) |
+| Sparkplug B, host and edge node | MQTT 3.1.1 over TCP; TLS to an `mqtts://` broker | [Sparkplug B Gateway](sparkplug.md), [Industrial Gateways](industrial.md) |
 
-These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `sparkplug`). `clasp bridge` is built with all of them; the Bridge app's forms offer the `clasp-bridge` ones.
+These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, and `sparkplug` for both Sparkplug bridges). `clasp bridge` is built with all of them; the Bridge app's forms offer the `clasp-bridge` ones.
 
 ## Next Steps
 
