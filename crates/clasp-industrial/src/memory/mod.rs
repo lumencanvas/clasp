@@ -39,6 +39,7 @@ pub struct AreaInfo {
     pub unit: Unit,
     /// The most units one read may take.
     pub max_units: u32,
+    pub readable: bool,
     pub writable: bool,
 }
 
@@ -100,9 +101,10 @@ pub trait Memory: Send + 'static {
     /// read or a kind the area cannot hold.
     fn locate(&self, source: &str, kind: Kind) -> Result<Location, String>;
 
-    /// The kind a point gets when its config names none: bool for a bit
-    /// area, for instance.
-    fn default_kind(&self, location: &Location) -> Kind;
+    /// The kind a point at `source` gets when its config names none: bool
+    /// for a bit, for instance. Refuses, saying why, a source it does not
+    /// read.
+    fn default_kind(&self, source: &str) -> Result<Kind, String>;
 
     /// What area `area` is.
     fn area(&self, area: u32) -> AreaInfo;
@@ -168,18 +170,20 @@ impl<M: Memory + ?Sized> Sources for M {
         if kind == Some(Kind::String(0)) {
             return Err("a string here needs a length in bytes".into());
         }
-        let location = self.locate(&point.source, kind.unwrap_or(Kind::Bool))?;
         let kind = match kind {
             Some(kind) => kind,
-            None => {
-                let kind = self.default_kind(&location);
-                self.locate(&point.source, kind)?;
-                kind
-            }
+            None => self.default_kind(&point.source)?,
         };
+        let location = self.locate(&point.source, kind)?;
         let area = self.area(location.area);
         if access.writable() && !area.writable {
             return Err(format!("{} cannot be written", area.name));
+        }
+        if access.readable() && !area.readable {
+            return Err(format!(
+                "{} can only be written: give the point access \"write\"",
+                area.name
+            ));
         }
         if area.units(self.size(kind), location.bit) > area.max_units {
             return Err(format!(

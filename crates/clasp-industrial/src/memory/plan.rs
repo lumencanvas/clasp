@@ -75,6 +75,7 @@ mod tests {
             name: "holding registers",
             unit: Unit::Bytes(2),
             max_units: 10,
+            readable: true,
             writable: true,
         }
     }

@@ -264,13 +264,13 @@ impl Memory for ModbusDriver {
         Ok(location)
     }
 
-    fn default_kind(&self, location: &Location) -> Kind {
-        let (_, table) = Self::split(location.area);
-        if table.is_some_and(Table::is_bits) || location.bit.is_some() {
+    fn default_kind(&self, source: &str) -> Result<Kind, String> {
+        let s = source::parse(source)?;
+        Ok(if s.table.is_bits() || s.bit.is_some() {
             Kind::Bool
         } else {
             Kind::Uint16
-        }
+        })
     }
 
     fn area(&self, area: u32) -> AreaInfo {
@@ -280,24 +280,28 @@ impl Memory for ModbusDriver {
                 name: "coils",
                 unit: Unit::Bit,
                 max_units: 2000,
+                readable: true,
                 writable: true,
             },
             Some(Table::DiscreteInputs) => AreaInfo {
                 name: "discrete inputs",
                 unit: Unit::Bit,
                 max_units: 2000,
+                readable: true,
                 writable: false,
             },
             Some(Table::InputRegisters) => AreaInfo {
                 name: "input registers",
                 unit: Unit::Bytes(2),
                 max_units: 125,
+                readable: true,
                 writable: false,
             },
             Some(Table::HoldingRegisters) | None => AreaInfo {
                 name: "holding registers",
                 unit: Unit::Bytes(2),
                 max_units: 123,
+                readable: true,
                 writable: true,
             },
         }
@@ -508,9 +512,8 @@ mod tests {
             driver.locate("40001", Kind::Uint8).is_err(),
             "a register is 16 bits"
         );
-        assert_eq!(
-            driver.default_kind(&driver.locate("10001", Kind::Bool).unwrap()),
-            Kind::Bool
-        );
+        assert_eq!(driver.default_kind("10001"), Ok(Kind::Bool));
+        assert_eq!(driver.default_kind("40001"), Ok(Kind::Uint16));
+        assert_eq!(driver.default_kind("40001.2"), Ok(Kind::Bool));
     }
 }

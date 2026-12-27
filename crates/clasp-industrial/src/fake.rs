@@ -77,12 +77,13 @@ impl Memory for FakeDriver {
         Ok(Location { area, offset, bit })
     }
 
-    fn default_kind(&self, location: &Location) -> Kind {
-        if location.area < 2 || location.bit.is_some() {
+    fn default_kind(&self, source: &str) -> Result<Kind, String> {
+        let location = self.locate(source, Kind::Bool)?;
+        Ok(if location.area < 2 || location.bit.is_some() {
             Kind::Bool
         } else {
             Kind::Uint16
-        }
+        })
     }
 
     fn area(&self, area: u32) -> AreaInfo {
@@ -96,6 +97,7 @@ impl Memory for FakeDriver {
             name,
             unit: if bits { Unit::Bit } else { Unit::Bytes(2) },
             max_units: if bits { 100 } else { 10 },
+            readable: true,
             writable,
         }
     }
