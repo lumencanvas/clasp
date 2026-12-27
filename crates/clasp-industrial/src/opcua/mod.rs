@@ -24,6 +24,8 @@
 mod browse;
 mod driver;
 mod endpoint;
+#[cfg(feature = "opcua-server")]
+pub mod server;
 mod session;
 pub mod source;
 pub mod trust;

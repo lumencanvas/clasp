@@ -41,6 +41,8 @@ pub mod opcua;
 pub mod point;
 #[cfg(feature = "s7")]
 pub mod s7;
+#[cfg(any(feature = "sparkplug", feature = "opcua-server"))]
+mod shape;
 #[cfg(feature = "sparkplug")]
 pub mod sparkplug;
 pub mod studio;
@@ -62,6 +64,7 @@ const ALL: &[&str] = &[
     "modbus",
     "modbus-rtu",
     "opcua",
+    "opcua-server",
     "s7",
     "logix",
     "bacnet",
@@ -80,6 +83,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("modbus", cfg!(feature = "modbus")),
         ("modbus-rtu", cfg!(feature = "modbus-rtu")),
         ("opcua", cfg!(feature = "opcua")),
+        ("opcua-server", cfg!(feature = "opcua-server")),
         ("s7", cfg!(feature = "s7")),
         ("logix", cfg!(feature = "logix")),
         ("bacnet", cfg!(feature = "bacnet")),
@@ -102,6 +106,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "sparkplug")]
     if protocol == "sparkplug-edge" {
         return sparkplug::EDGE_OPTIONS.to_vec();
+    }
+    #[cfg(feature = "opcua-server")]
+    if protocol == "opcua-server" {
+        return opcua::server::OPTIONS.to_vec();
     }
     #[allow(unused_mut)]
     let mut names = config::COMMON_OPTIONS.to_vec();
@@ -244,6 +252,12 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
             let settings = sparkplug::Settings::from_options(&spec.id, &spec.addr, &options)
                 .map_err(BridgeError::Mapping)?;
             Ok(Box::new(sparkplug::SparkplugHost::new(name, settings)))
+        }
+        #[cfg(feature = "opcua-server")]
+        "opcua-server" => {
+            let settings = opcua::server::ServerSettings::from_options(&spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            Ok(Box::new(opcua::server::OpcUaServer::new(name, settings)))
         }
         #[cfg(feature = "sparkplug")]
         "sparkplug-edge" => {

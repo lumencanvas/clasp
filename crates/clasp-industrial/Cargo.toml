@@ -20,6 +20,8 @@ modbus = ["dep:tokio-modbus"]
 modbus-rtu = ["modbus", "dep:tokio-serial"]
 # OPC UA client: nodes on a server, read through subscriptions.
 opcua = ["dep:ua", "dep:futures"]
+# OPC UA server: the params under a namespace, as variables for SCADA.
+opcua-server = ["opcua", "ua/server"]
 # Siemens S7 PLCs over S7comm (PUT/GET).
 s7 = ["dep:s7comm"]
 # Allen-Bradley Logix controllers over EtherNet/IP.
