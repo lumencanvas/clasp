@@ -160,6 +160,13 @@ const addrLabel = computed(() => {
   return kind === 'bind' ? 'Listen on' : kind === 'broker' ? 'Broker' : kind === 'url' ? 'Server URL' : kind === 'device' ? 'Device' : kind === 'serial' ? 'Serial port' : 'MIDI input'
 })
 
+/** An OPC UA server that lets anyone who reaches it write the params. */
+const openWrites = computed(() => {
+  if (draft.value.protocol !== 'opcua-server' || options.value.writes !== true || options.value.username) return false
+  const host = (draft.value.addr?.trim() || protocol.value?.default_addr || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '')
+  return !['127.0.0.1', 'localhost', '::1'].includes(host)
+})
+
 const idTaken = computed(() => props.isNew && props.taken.includes(draft.value.id.trim()))
 const lines = computed(() => (reach.value ? reachLines(reach.value) : []))
 
@@ -236,6 +243,7 @@ function submit() {
           <span v-if="protocol.name === 's7'" class="dim" style="font-size: 12px">An S7-1200 or S7-1500 must permit PUT/GET communication in its protection settings, and each data block read must have optimized block access turned off.</span>
           <span v-if="protocol.name === 'opcua'" class="dim" style="font-size: 12px">The server's endpoint, with its path if it has one. opc.tcp:// and port 4840 are added when left out.</span>
           <span v-if="protocol.name === 'sparkplug'" class="dim" style="font-size: 12px">The MQTT broker the edge nodes publish to: host or host:port (1883), mqtts://host for TLS. Nodes already running are asked to rebirth, so their metrics arrive within a few seconds.</span>
+          <span v-if="protocol.name === 'opcua-server'" class="dim" style="font-size: 12px">SCADA and HMI clients connect to opc.tcp:// at this address. Every param under the namespace is a variable, with a gateway's quality as its status. On 0.0.0.0 its endpoints carry this computer's name: set endpoint host below if clients know it by another.</span>
           <span v-if="protocol.name === 'sparkplug-edge'" class="dim" style="font-size: 12px">The MQTT broker the SCADA host listens to: host or host:port (1883), mqtts://host for TLS. Every param under the namespace goes out as a metric of this one edge node.</span>
         </template>
       </label>
@@ -266,6 +274,8 @@ function submit() {
         </label>
       </div>
       <p v-if="pointOptions.length && options.writes === true" class="warnline" style="margin: 0; font-size: 12px">Writes reach the device: a point marked write or readwrite takes what a client sets, within its range. Leave this off to only read.</p>
+
+      <p v-if="openWrites" class="warnline" style="margin: 0; font-size: 12px">Any OPC UA client that reaches this port may write every param under the namespace, signed in as nobody. Set a username and password (with security encrypt), or listen on 127.0.0.1 only.</p>
 
       <PointsEditor v-for="o in pointOptions" :key="o.key" :model-value="options[o.key] as PointConfig[] | undefined" :problem="problem" :groups="groupNames" :protocol="protocol.name" :browse="browseWith" @update:model-value="options[o.key] = $event" />
 
