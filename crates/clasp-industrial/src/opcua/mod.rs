@@ -21,8 +21,10 @@
 //! - `trust`: `first`, `listed` or `any` (see [`trust`]);
 //! - `timeout_ms`: how long a request may take (5000).
 
+mod browse;
 mod driver;
 mod endpoint;
+mod session;
 pub mod source;
 pub mod trust;
 mod value;
@@ -34,6 +36,7 @@ use std::time::Duration;
 use ua::crypto::SecurityPolicy;
 use ua::types::MessageSecurityMode;
 
+pub use browse::browse;
 pub use driver::OpcUaDriver;
 pub use source::{parse as parse_source, OpcUaSources, Source};
 pub use trust::Trust;

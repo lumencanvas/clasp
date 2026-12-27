@@ -6,26 +6,20 @@
 
 use async_trait::async_trait;
 use clasp_core::Value;
-use futures::StreamExt;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
-use ua::client::transport::TcpConnector;
-use ua::client::{
-    Client, ClientBuilder, DataChangeCallback, IdentityToken, Password, Session, SessionEventLoop,
-    SessionPollResult,
-};
-use ua::crypto::{CertificateStore, CertificateStoreConfig};
+use tokio::sync::mpsc;
+use ua::client::{Client, DataChangeCallback, Session};
 use ua::types::{
-    AttributeId, DataValue, Error, MonitoredItemCreateRequest, NodeId, ReadValueId,
-    TimestampsToReturn, UserTokenType, Variant, WriteValue,
+    AttributeId, DataValue, MonitoredItemCreateRequest, NodeId, ReadValueId, TimestampsToReturn,
+    Variant, WriteValue,
 };
 
+use super::session::{self, build_client, classify, Live};
 use super::source::{parse, Source};
-use super::trust::{self, Complaint, Trust};
+use super::trust::Complaint;
 use super::value::{name, reading, to_variant, type_of};
-use super::{endpoint, Settings};
+use super::Settings;
 use crate::config::Device;
 use crate::datatype::Kind;
 use crate::driver::{Driver, DriverError, Reading};
@@ -53,17 +47,6 @@ enum Event {
     Lost(String),
 }
 
-struct Live {
-    session: Arc<Session>,
-    watcher: JoinHandle<()>,
-}
-
-impl Drop for Live {
-    fn drop(&mut self) {
-        self.watcher.abort();
-    }
-}
-
 /// An OPC UA client for the gateway.
 pub struct OpcUaDriver {
     settings: Settings,
@@ -73,44 +56,6 @@ pub struct OpcUaDriver {
     live: Option<Live>,
     events: mpsc::UnboundedReceiver<Event>,
     complaint: Complaint,
-}
-
-/// Statuses that mean the connection, not the request, failed.
-const LINK_STATUSES: &[&str] = &[
-    "BadTimeout",
-    "BadRequestTimeout",
-    "BadCommunicationError",
-    "BadConnectionClosed",
-    "BadConnectionRejected",
-    "BadNotConnected",
-    "BadDisconnect",
-    "BadServerHalted",
-    "BadServerNotConnected",
-    "BadSecureChannelClosed",
-    "BadSecureChannelIdInvalid",
-    "BadSessionClosed",
-    "BadSessionIdInvalid",
-    "BadSessionNotActivated",
-    "BadShutdown",
-    "BadTcpInternalError",
-    "BadNoCommunication",
-];
-
-fn words(error: &Error) -> String {
-    let status = name(error.status());
-    let text = error.to_string();
-    match text.split_once("): ") {
-        Some((_, context)) if !context.is_empty() => format!("{status}: {context}"),
-        _ => status,
-    }
-}
-
-fn classify(error: Error) -> DriverError {
-    if LINK_STATUSES.contains(&name(error.status()).as_str()) {
-        DriverError::Link(words(&error))
-    } else {
-        DriverError::Device(words(&error))
-    }
 }
 
 fn closed() -> mpsc::UnboundedReceiver<Event> {
@@ -156,79 +101,24 @@ impl OpcUaDriver {
             .ok_or_else(|| DriverError::Link("not connected".into()))
     }
 
-    /// Why the session did not come up, in words that say what to do.
-    fn explain(&self, status: String) -> String {
-        if let Some(why) = self
-            .complaint
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            return why;
-        }
-        let pki = self.settings.pki_dir.display();
-        match status.as_str() {
-            "BadCertificateUntrusted" | "BadSecurityChecksFailed"
-                if self.settings.trust == Trust::Listed =>
-            {
-                format!(
-                    "the server's certificate is not trusted yet: check it, then move it \
-                     from {pki}/rejected/certs to {pki}/trusted/certs ({status})"
-                )
-            }
-            "BadIdentityTokenRejected" | "BadIdentityTokenInvalid" | "BadUserAccessDenied" => {
-                format!("the server refused the user name or password ({status})")
-            }
-            _ => status,
-        }
-    }
-
     async fn open(&mut self) -> Result<(), DriverError> {
-        let settings = self.settings.clone();
         if self.client.is_none() {
-            let client = build_client(&settings, &self.complaint).map_err(DriverError::Link)?;
+            let client =
+                build_client(&self.settings, &self.complaint).map_err(DriverError::Link)?;
             self.client = Some(client);
         }
         let client = self.client.as_mut().expect("the client was just built");
-        *self.complaint.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let endpoints = client
-            .get_server_endpoints_from_url(settings.url.as_str())
-            .await
-            .map_err(|e| DriverError::Link(format!("{}: {}", settings.url, words(&e))))?;
-        let token = if settings.user.is_some() {
-            UserTokenType::UserName
-        } else {
-            UserTokenType::Anonymous
-        };
-        let endpoint = endpoint::pick(
-            &endpoints,
-            &settings.url,
-            settings.policy,
-            settings.mode,
-            token,
-        )
-        .map_err(DriverError::Link)?;
-        let identity = match &settings.user {
-            Some((user, password)) => {
-                IdentityToken::UserName(user.clone(), Password::new(password.clone()))
-            }
-            None => IdentityToken::Anonymous,
-        };
-        let (session, event_loop) = client
-            .connect_to_endpoint_directly(endpoint, identity)
-            .map_err(|e| DriverError::Link(words(&e)))?;
         let (sender, events) = mpsc::unbounded_channel();
         self.events = events;
-        let (up, is_up) = oneshot::channel();
-        self.live = Some(Live {
-            session: Arc::clone(&session),
-            watcher: tokio::spawn(watch(event_loop, up, sender.clone())),
+        let lost = sender.clone();
+        let on_lost: session::OnLost = Box::new(move |why| {
+            let _ = lost.send(Event::Lost(why));
         });
-        match is_up.await {
-            Ok(Ok(())) => {}
-            Ok(Err(status)) => return Err(DriverError::Link(self.explain(status))),
-            Err(_) => return Err(DriverError::Link("the session ended".into())),
-        }
+        let live = session::open(client, &self.settings, &self.complaint, on_lost)
+            .await
+            .map_err(DriverError::Link)?;
+        let session = Arc::clone(&live.session);
+        self.live = Some(live);
         self.namespaces(&session, &sender).await?;
         self.data_types(&session).await?;
         self.subscribe(&session, &sender).await
@@ -373,75 +263,6 @@ impl OpcUaDriver {
     }
 }
 
-/// Drive the session's event loop, saying when it is up, and when it is
-/// lost after that.
-async fn watch(
-    event_loop: SessionEventLoop<TcpConnector>,
-    up: oneshot::Sender<Result<(), String>>,
-    events: mpsc::UnboundedSender<Event>,
-) {
-    let mut stream = Box::pin(event_loop.enter());
-    let mut up = Some(up);
-    let why = loop {
-        match stream.next().await {
-            Some(Ok(SessionPollResult::Reconnected(_))) => {
-                if let Some(up) = up.take() {
-                    let _ = up.send(Ok(()));
-                }
-            }
-            Some(Ok(
-                SessionPollResult::ConnectionLost(status)
-                | SessionPollResult::ReconnectFailed(status),
-            )) => break name(status),
-            Some(Ok(_)) => {}
-            Some(Err(status)) => break name(status),
-            None => break "the session ended".to_string(),
-        }
-    };
-    match up.take() {
-        Some(up) => {
-            let _ = up.send(Err(why));
-        }
-        None => {
-            let _ = events.send(Event::Lost(why));
-        }
-    }
-}
-
-fn build_client(settings: &Settings, complaint: &Complaint) -> Result<Client, String> {
-    let builder = ClientBuilder::new()
-        .application_name("CLASP industrial gateway")
-        .application_uri("urn:clasp:industrial")
-        .product_uri("urn:clasp:industrial")
-        .pki_dir(&settings.pki_dir)
-        .create_sample_keypair(true)
-        .session_retry_limit(0)
-        .recreate_subscriptions(false)
-        .request_timeout(settings.timeout)
-        .keep_alive_interval(Duration::from_secs(5))
-        .max_failed_keep_alive_count(3);
-    if !settings.needs_identity() {
-        // Nothing to sign, encrypt or send a password for: no certificate
-        // of our own, and nothing written to the PKI directory.
-        let store = CertificateStore::new_in_memory(CertificateStoreConfig::default());
-        return Ok(Client::new_with_certificate_store(
-            builder.into_config(),
-            store,
-        ));
-    }
-    let builder = match settings.trust {
-        Trust::Any => builder.trust_server_certs(true).verify_server_certs(false),
-        Trust::Listed => builder.trust_server_certs(false).verify_server_certs(true),
-        Trust::First => builder.certificate_validator(trust::pinning(
-            trust::pinned_file(&settings.pki_dir, &settings.url),
-            Arc::clone(complaint),
-        )),
-    };
-    builder
-        .client()
-        .map_err(|errors| format!("the OPC UA client: {}", errors.join("; ")))
-}
-
 #[async_trait]
 impl Driver for OpcUaDriver {
     fn describe(&self) -> String {
@@ -480,7 +301,7 @@ impl Driver for OpcUaDriver {
 
     async fn disconnect(&mut self) {
         if let Some(live) = self.live.take() {
-            let _ = tokio::time::timeout(Duration::from_secs(2), live.session.disconnect()).await;
+            live.close().await;
         }
         self.events = closed();
     }

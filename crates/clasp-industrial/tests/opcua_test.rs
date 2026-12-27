@@ -5,127 +5,16 @@
 
 #![cfg(feature = "opcua")]
 
+mod support;
+
 use clasp_bridge::{Bridge, BridgeEvent, BridgeSpec};
 use clasp_core::{Message, SetMessage, Value};
 use serde_json::json;
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
+use support::{free_port, Plant, NS};
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
-use ua::nodes::{Variable, VariableBuilder};
-use ua::server::diagnostics::NamespaceMetadata;
-use ua::server::node_manager::memory::{simple_node_manager, SimpleNodeManager};
-use ua::server::{
-    ServerBuilder, ServerEndpoint, ServerHandle, ServerUserToken, ANONYMOUS_USER_TOKEN_ID,
-};
-use ua::types::{DataTypeId, DataValue, NodeId, StatusCode};
-
-const NS: &str = "urn:clasp:test:plant";
-
-/// An OPC UA server with a few nodes under `Line1`.
-struct Plant {
-    handle: ServerHandle,
-    manager: Arc<SimpleNodeManager>,
-    ns: u16,
-    task: JoinHandle<()>,
-}
-
-impl Plant {
-    fn start(port: u16, pki: &Path, secure: bool) -> Plant {
-        let tokens = [ANONYMOUS_USER_TOKEN_ID.to_string(), "op".to_string()];
-        let mut builder = ServerBuilder::new()
-            .application_name("clasp test plant")
-            .application_uri("urn:clasp:test:plant-server")
-            .host("127.0.0.1")
-            .port(port)
-            .pki_dir(pki)
-            .create_sample_keypair(true)
-            .trust_client_certs(true)
-            .add_user_token("op", ServerUserToken::user_pass("op", "open-sesame"))
-            .add_endpoint("none", ServerEndpoint::new_none("/", &tokens))
-            .discovery_urls(vec!["/".to_owned()])
-            .with_node_manager(simple_node_manager(
-                NamespaceMetadata {
-                    namespace_uri: NS.into(),
-                    ..Default::default()
-                },
-                "plant",
-            ));
-        if secure {
-            builder = builder.add_endpoint(
-                "secure",
-                ServerEndpoint::new_basic256sha256_sign_encrypt("/", &tokens),
-            );
-        }
-        let (server, handle) = builder.build().unwrap();
-        let manager = handle
-            .node_managers()
-            .get_of_type::<SimpleNodeManager>()
-            .unwrap();
-        let ns = handle.get_namespace_index(NS).unwrap();
-        {
-            let space = manager.address_space();
-            let mut space = space.write();
-            let line = NodeId::new(ns, "Line1");
-            space.add_folder(&line, "Line1", "Line1", &NodeId::objects_folder_id());
-            let id = |name: &str| NodeId::new(ns, name);
-            space.add_variables(
-                vec![
-                    Variable::new(&id("Temp"), "Temp", "Temp", 21.5f32),
-                    Variable::new(&id("Name"), "Name", "Name", "press-1"),
-                ],
-                &line,
-            );
-            VariableBuilder::new(&id("SP"), "SP", "SP")
-                .value(500u16)
-                .data_type(DataTypeId::UInt16)
-                .writable()
-                .organized_by(line.clone())
-                .insert(&mut *space);
-            VariableBuilder::new(&id("Run"), "Run", "Run")
-                .value(true)
-                .data_type(DataTypeId::Boolean)
-                .writable()
-                .organized_by(line.clone())
-                .insert(&mut *space);
-        }
-        let task = tokio::spawn(async move {
-            let _ = server.run().await;
-        });
-        Plant {
-            handle,
-            manager,
-            ns,
-            task,
-        }
-    }
-
-    fn set(&self, name: &str, value: DataValue) {
-        self.manager
-            .set_value(
-                self.handle.subscriptions(),
-                &NodeId::new(self.ns, name),
-                None,
-                value,
-            )
-            .unwrap();
-    }
-
-    async fn stop(self) {
-        self.handle.cancel();
-        let _ = self.task.await;
-    }
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
+use ua::types::{DataValue, StatusCode};
 
 struct Seen {
     events: mpsc::Receiver<BridgeEvent>,
