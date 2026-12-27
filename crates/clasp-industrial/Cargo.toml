@@ -7,9 +7,9 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
-keywords = ["modbus", "opcua", "s7", "plc", "sparkplug"]
+keywords = ["modbus", "opcua", "s7", "logix", "sparkplug"]
 categories = ["network-programming", "hardware-support"]
-description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA, Siemens S7, Sparkplug B)"
+description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA, Siemens S7, Allen-Bradley Logix, Sparkplug B)"
 readme = "README.md"
 
 [features]
@@ -22,6 +22,8 @@ modbus-rtu = ["modbus", "dep:tokio-serial"]
 opcua = ["dep:ua", "dep:futures"]
 # Siemens S7 PLCs over S7comm (PUT/GET).
 s7 = ["dep:s7comm"]
+# Allen-Bradley Logix controllers over EtherNet/IP.
+logix = ["dep:enip"]
 # Sparkplug B host application: the edge nodes on an MQTT broker.
 sparkplug = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:srad-app", "dep:srad-client", "dep:srad-eon", "dep:srad-types"]
 
@@ -39,6 +41,7 @@ tokio-serial = { version = "5.4", default-features = false, optional = true }
 ua = { package = "async-opcua", version = "0.20.1", default-features = false, features = ["client"], optional = true }
 futures = { workspace = true, optional = true }
 s7comm = { version = "0.1", path = "../s7comm", optional = true }
+enip = { version = "0.1", path = "../enip", optional = true }
 rumqttc = { version = "0.25", optional = true }
 srad-app = { version = "0.4", optional = true }
 srad-client = { version = "0.4", optional = true }
@@ -50,6 +53,10 @@ name = "s7_sim"
 required-features = ["s7"]
 
 [[example]]
+name = "logix_sim"
+required-features = ["logix"]
+
+[[example]]
 name = "sparkplug_sim"
 required-features = ["sparkplug"]
 
@@ -58,6 +65,7 @@ tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", 
 ua = { package = "async-opcua", version = "0.20.1", default-features = false, features = ["client", "server"] }
 tempfile = "3"
 s7comm = { version = "0.1", path = "../s7comm", features = ["server"] }
+enip = { version = "0.1", path = "../enip", features = ["server"] }
 # The Sparkplug tests' in-process broker (srad-eon and rumqttc come with
 # the sparkplug feature, which those tests need).
 bytes = { workspace = true }

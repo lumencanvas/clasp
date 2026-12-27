@@ -1,6 +1,7 @@
 //! Looking through a device for points: what a server says it holds, to
 //! pick points from instead of typing their sources. Only protocols whose
-//! devices describe themselves browse (OPC UA); a Modbus device does not.
+//! devices describe themselves browse (OPC UA, Logix); a Modbus device
+//! does not.
 
 use clasp_bridge::BridgeSpec;
 use clasp_core::Value;
@@ -14,7 +15,8 @@ pub const MOST_FOUND: usize = 1000;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Found {
     /// Its source, as a point names it: for OPC UA a node id, by
-    /// namespace URI when it is not in namespace 0.
+    /// namespace URI when it is not in namespace 0; for Logix a tag's
+    /// name.
     pub source: String,
     /// Its name on the device, suggested as the point's name.
     pub name: String,
@@ -53,7 +55,8 @@ pub struct Browsed {
 
 /// Whether `protocol`'s devices can be looked through in this build.
 pub fn browses(protocol: &str) -> bool {
-    cfg!(feature = "opcua") && protocol == "opcua"
+    (cfg!(feature = "opcua") && protocol == "opcua")
+        || (cfg!(feature = "logix") && protocol == "logix")
 }
 
 /// Look through the device `spec` names, at `at` (a source; the device's
@@ -66,17 +69,19 @@ pub async fn browse(spec: &BridgeSpec, at: Option<&str>) -> Result<Browsed, Stri
             spec.protocol
         ));
     }
+    let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
     #[cfg(feature = "opcua")]
-    {
-        let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
+    if spec.protocol == "opcua" {
         let settings = crate::opcua::Settings::from_options(&spec.addr, &options)?;
-        crate::opcua::browse(&settings, at).await
+        return crate::opcua::browse(&settings, at).await;
     }
-    #[cfg(not(feature = "opcua"))]
-    {
-        let _ = at;
-        unreachable!("browses() is false without a browsing protocol")
+    #[cfg(feature = "logix")]
+    if spec.protocol == "logix" {
+        let settings = crate::logix::Settings::from_options(&spec.addr, &options)?;
+        return crate::logix::browse(&settings, at).await;
     }
+    let _ = (at, options);
+    unreachable!("browses() is false without a browsing protocol")
 }
 
 /// A point name for something found: lower case letters, digits, `_`,

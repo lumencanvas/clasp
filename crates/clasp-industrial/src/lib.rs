@@ -29,6 +29,8 @@ pub mod driver;
 mod engine;
 #[cfg(test)]
 mod fake;
+#[cfg(feature = "logix")]
+pub mod logix;
 pub mod memory;
 #[cfg(feature = "modbus")]
 pub mod modbus;
@@ -58,6 +60,7 @@ const ALL: &[&str] = &[
     "modbus-rtu",
     "opcua",
     "s7",
+    "logix",
     "sparkplug",
     "sparkplug-edge",
 ];
@@ -74,6 +77,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("modbus-rtu", cfg!(feature = "modbus-rtu")),
         ("opcua", cfg!(feature = "opcua")),
         ("s7", cfg!(feature = "s7")),
+        ("logix", cfg!(feature = "logix")),
         ("sparkplug", cfg!(feature = "sparkplug")),
         ("sparkplug-edge", cfg!(feature = "sparkplug")),
     ]
@@ -110,13 +114,18 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
         names.extend(s7::OPTIONS);
         names.extend(memory::OPTIONS);
     }
+    #[cfg(feature = "logix")]
+    if protocol == "logix" {
+        names.extend(logix::OPTIONS);
+    }
     let _ = protocol;
     names
 }
 
 /// Build (but do not start) the gateway `spec` describes. `spec.addr` is
 /// the device: `host:port` for Modbus TCP, a serial port for RTU, the
-/// endpoint URL for OPC UA, the PLC for S7, the MQTT broker for Sparkplug.
+/// endpoint URL for OPC UA, the PLC for S7, the device in front of the
+/// controller for Logix, the MQTT broker for Sparkplug.
 pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> {
     let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
     let protocol = ALL
@@ -182,6 +191,20 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
             let make: bridge::MakeDriver = Box::new(move |device| {
                 let s7 = s7::S7Driver::new(settings.clone());
                 Ok(Box::new(MemoryDriver::new(s7, device, planning)?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "logix")]
+        "logix" => {
+            let settings = logix::Settings::from_options(&spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            let device = Device::build(&options, &logix::LogixSources, logix::OPTIONS, "/logix")
+                .map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                Ok(Box::new(logix::LogixDriver::new(settings.clone(), device)?))
             });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(

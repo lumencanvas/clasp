@@ -1522,6 +1522,7 @@ dependencies = [
  "bytes",
  "clasp-bridge",
  "clasp-core",
+ "enip",
  "futures",
  "rumqttc",
  "s7comm",
