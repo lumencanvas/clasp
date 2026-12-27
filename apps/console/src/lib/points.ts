@@ -1,4 +1,4 @@
-// Points of an industrial bridge (Modbus): the shape clasp-industrial
+// Points of an industrial bridge (Modbus, OPC UA): the shape clasp-industrial
 // reads, and CSV in and out, with the same columns as its points_csv.
 
 export interface PointConfig {
