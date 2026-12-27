@@ -40,12 +40,14 @@ fn parse_concatenated_json(s: &str) -> Vec<serde_json::Value> {
 }
 
 /// Find an available port for testing
+#[cfg(any(feature = "websocket", feature = "http"))]
 async fn find_available_port() -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     listener.local_addr().unwrap().port()
 }
 
 /// Verify a port is listening
+#[cfg(any(feature = "websocket", feature = "http"))]
 async fn wait_for_port(port: u16, max_wait: Duration) -> bool {
     let start = std::time::Instant::now();
     while start.elapsed() < max_wait {
@@ -61,6 +63,7 @@ async fn wait_for_port(port: u16, max_wait: Duration) -> bool {
 }
 
 /// Verify a port is NOT listening
+#[cfg(any(feature = "websocket", feature = "http"))]
 async fn verify_port_closed(port: u16) -> bool {
     tokio::net::TcpStream::connect(format!("127.0.0.1:{}", port))
         .await
@@ -218,6 +221,8 @@ async fn ready_lists_the_protocols_built_in() {
         ("websocket", cfg!(feature = "websocket")),
         ("socketio", cfg!(feature = "socketio")),
         ("http", cfg!(feature = "http")),
+        ("modbus", cfg!(feature = "modbus")),
+        ("modbus-rtu", cfg!(feature = "modbus-rtu")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)
@@ -387,6 +392,7 @@ async fn test_get_diagnostics_nonexistent() {
 // WebSocket Server Tests
 // ============================================================================
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn test_websocket_server_startup() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
@@ -442,6 +448,7 @@ async fn test_websocket_server_startup() {
     harness.shutdown().await.expect("Shutdown should succeed");
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn test_websocket_server_diagnostics() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
@@ -483,6 +490,7 @@ async fn test_websocket_server_diagnostics() {
 // HTTP Server Tests
 // ============================================================================
 
+#[cfg(feature = "http")]
 #[tokio::test]
 async fn test_http_server_startup() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
@@ -519,6 +527,7 @@ async fn test_http_server_startup() {
 // Multiple Bridge Tests
 // ============================================================================
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn test_multiple_bridges() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
@@ -591,6 +600,7 @@ async fn test_multiple_bridges() {
 // Bridge Info Tests
 // ============================================================================
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn test_bridge_info_has_metrics() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
