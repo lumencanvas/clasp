@@ -59,8 +59,8 @@ function listMidiPortsFromService() {
 const BROWSE_TIMEOUT_MS = 35000;
 
 /**
- * Look through an industrial device (an OPC UA server, a Logix controller)
- * at `at`, its top when absent: what clasp_industrial::browse finds.
+ * Look through an industrial device (an OPC UA server, a Logix controller,
+ * a BACnet device) at `at`, its top when absent: what clasp_industrial::browse finds.
  */
 function browseOnService({ protocol, addr, options, at }) {
   return signalReplies.request((requestId) => {

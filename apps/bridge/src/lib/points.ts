@@ -27,20 +27,46 @@ export const TYPES = ['bool', 'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint
 export const ORDERS = ['ABCD', 'CDAB', 'BADC', 'DCBA']
 export const ACCESS = ['read', 'write', 'readwrite']
 
+/**
+ * `access` as the gateway reads it, one of ACCESS ('' for read), or as
+ * given when it is not one: `rw`, `RW`, `read-write` are readwrite; `ro`,
+ * `r` read; `w`, `wo` write.
+ */
+export function accessOf(access: string | undefined): string {
+  const a = String(access ?? '').trim().toLowerCase()
+  if (['readwrite', 'rw', 'read-write', 'read_write'].includes(a)) return 'readwrite'
+  if (['write', 'w', 'wo', 'writeonly'].includes(a)) return 'write'
+  if (['', 'read', 'r', 'ro', 'readonly'].includes(a)) return ''
+  return String(access)
+}
+
+type Row = string[] & { line?: number }
+
 export const COLUMNS = ['name', 'source', 'address', 'type', 'length', 'order', 'gain', 'offset', 'deadband', 'unit', 'min', 'max', 'access', 'group', 'arm', 'description']
 
 /** The records of a CSV text, separated by commas, semicolons or tabs
- * (whichever the first row has most; commas on a tie), with quotes. */
-function records(text: string): string[][] {
-  const first = text.split(/\r?\n/).find((l) => l.trim()) ?? ''
+ * (whichever the first row has most; commas on a tie, or as an Excel
+ * `sep=` first line says), with quotes. Each knows its line. */
+function records(input: string): Row[] {
+  let text = input.replace(/\r\n?/g, '\n')
+  let sep: string | undefined
+  const said = /^\s*sep=(.)\s*\n/i.exec(text)
+  if (said) {
+    sep = said[1]
+    text = text.slice(said[0].length)
+  }
+  let line = said ? 2 : 1
+  const first = text.split('\n').find((l) => l.trim() && !l.trim().startsWith('#')) ?? ''
   const count = (c: string) => first.split(c).length - 1
-  const sep = ['\t', ';', ','].reduce((best, c) => (count(c) >= count(best) ? c : best))
-  const rows: string[][] = []
-  let row: string[] = []
+  sep ??= ['\t', ';', ','].reduce((best, c) => (count(c) >= count(best) ? c : best))
+  const rows: Row[] = []
+  let row: Row = []
+  row.line = line
   let field = ''
   let quoted = false
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
+    if (c === '\n') line++
     if (quoted) {
       if (c === '"' && text[i + 1] === '"') {
         field += '"'
@@ -57,8 +83,9 @@ function records(text: string): string[][] {
       row.push(field)
       rows.push(row)
       row = []
+      row.line = line
       field = ''
-    } else if (c !== '\r') field += c
+    } else field += c
   }
   if (quoted) throw new Error('a quote is not closed')
   if (field || row.length) {
@@ -71,6 +98,8 @@ function records(text: string): string[][] {
 /** Points from CSV text whose first row names the columns. */
 export function pointsFromCsv(text: string): PointConfig[] {
   const rows = records(text.replace(/^\uFEFF/, ''))
+  // Comments above the header.
+  while (rows.length && rows[0][0]?.trim().startsWith('#')) rows.shift()
   if (!rows.length) throw new Error('the CSV is empty')
   const exported = studioPoints(rows)
   if (exported) return exported
@@ -82,7 +111,7 @@ export function pointsFromCsv(text: string): PointConfig[] {
   const points: PointConfig[] = []
   rows.slice(1).forEach((fields, i) => {
     if (fields[0]?.trim().startsWith('#')) return
-    const row = i + 2
+    const row = fields.line ?? i + 2
     const get = (c: string) => {
       const at = header.indexOf(c)
       const v = at >= 0 ? (fields[at] ?? '').trim() : ''
@@ -108,7 +137,8 @@ export function pointsFromCsv(text: string): PointConfig[] {
     text('type')
     text('order')
     text('unit')
-    text('access')
+    const access = get('access')
+    if (access !== undefined && accessOf(access)) p.access = accessOf(access)
     text('group')
     text('description')
     const length = num('length')
@@ -230,6 +260,11 @@ const IEC: Record<string, string> = {
   lreal: 'float64',
 }
 
+function mapScale(raw: [number, number], eng: [number, number]) {
+  const gain = (eng[1] - eng[0]) / (raw[1] - raw[0])
+  return Number.isFinite(gain) ? { gain, offset: eng[0] - raw[0] * gain } : undefined
+}
+
 function cell(v: unknown): string {
   if (v === undefined || v === null) return ''
   const s = String(v)
@@ -239,7 +274,13 @@ function cell(v: unknown): string {
 /** The points as CSV, with only the columns any of them uses. */
 export function pointsToCsv(points: PointConfig[]): string {
   const rows = points.map((p) => {
-    const scale = p.scale && 'gain' in p.scale ? p.scale : undefined
+    // A raw to engineering map is a gain and an offset, as the gateway
+    // takes it too.
+    const scale = !p.scale
+      ? undefined
+      : 'raw' in p.scale
+        ? mapScale(p.scale.raw, p.scale.eng)
+        : p.scale
     return {
       name: p.name,
       source: p.source,

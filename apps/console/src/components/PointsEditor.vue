@@ -7,7 +7,7 @@
 import { computed, ref } from 'vue'
 import { pointFrom, type Found } from '../lib/browse'
 import type { HostedBridge } from '../lib/bridges'
-import { ACCESS, ORDERS, TYPES, namedPoint, pointsFromCsv, pointsToCsv, type PointConfig } from '../lib/points'
+import { ACCESS, ORDERS, TYPES, namedPoint, pointsFromCsv, pointsToCsv, accessOf, type PointConfig } from '../lib/points'
 import NodeBrowser from './NodeBrowser.vue'
 
 // `browse` is the bridge to look through with, null until it has an
@@ -201,8 +201,9 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
                 </select>
               </td>
               <td>
-                <select class="in m" :value="p.access ?? ''" aria-label="Access" @change="field(i, 'access', ($event.target as HTMLSelectElement).value)">
+                <select class="in m" :value="accessOf(p.access)" aria-label="Access" @change="field(i, 'access', ($event.target as HTMLSelectElement).value)">
                   <option value="">read</option>
+                  <option v-if="!['', ...ACCESS].includes(accessOf(p.access))" :value="accessOf(p.access)">{{ p.access }}</option>
                   <option v-for="a in ACCESS.slice(1)" :key="a" :value="a">{{ a }}</option>
                 </select>
               </td>

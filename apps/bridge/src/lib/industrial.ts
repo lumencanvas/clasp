@@ -96,7 +96,8 @@ export function writable(p: PointConfig): boolean {
 
 /** A point's address under the namespace: its address, else its name. */
 export function pointPath(p: PointConfig): string {
-  return `/${String(p.address || p.name).replace(/^\/+/, '')}`
+  // Trimmed at both ends, as the gateway trims it.
+  return `/${String(p.address || p.name).trim().replace(/^\/+|\/+$/g, '')}`
 }
 
 /**
@@ -173,7 +174,13 @@ export interface GatewayStatus {
 export function readStatus(v: unknown): GatewayStatus | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   const s = v as Record<string, any>
-  return typeof s.state === 'string' ? (s as GatewayStatus) : null
+  if (typeof s.state !== 'string') return null
+  // Only names are in doubt: anything else there is dropped.
+  if (s.doubtful !== undefined) {
+    const names = Array.isArray(s.doubtful) ? s.doubtful.filter((d: unknown) => typeof d === 'string') : []
+    return { ...s, doubtful: names } as GatewayStatus
+  }
+  return s as GatewayStatus
 }
 
 /**
@@ -205,12 +212,14 @@ export function gatewaySays(s: GatewayStatus | undefined, protocol: string): {
       const of = s.points ? ` of ${s.points}` : ''
       const inDoubt = doubtful ? `${doubtful} ${doubtful === 1 ? 'value is' : 'values are'} in doubt.` : ''
       if (bad > 0) {
-        const notRead = `${bad}${of} ${bad === 1 && !of ? 'point is' : 'points are'} not read.`
-        return { cls: 'warn', text: `${bad}${of} points not read`, note: refused ?? [notRead, inDoubt, 'Hover one for why.'].filter(Boolean).join(' ') }
+        // 1 of 5 points is; 2 of 5 points are; 1 point is.
+        const counted = `${bad}${of} ${bad === 1 && !of ? 'point' : 'points'}`
+        const notRead = `${counted} ${bad === 1 ? 'is' : 'are'} not read.`
+        return { cls: 'warn', text: `${counted} not read`, note: refused ?? [notRead, inDoubt, 'Hover one for why.'].filter(Boolean).join(' ') }
       }
       return {
         cls: 'live',
-        text: s.points ? `Reading ${s.points} points` : 'Working',
+        text: s.points ? `Reading ${s.points} ${s.points === 1 ? 'point' : 'points'}` : 'Working',
         note: refused ?? (inDoubt ? `${inDoubt} Hover one for why.` : undefined),
       }
     }

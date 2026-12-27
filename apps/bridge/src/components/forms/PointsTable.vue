@@ -8,7 +8,7 @@
 import { computed, ref } from 'vue'
 import { pointFrom, type Found } from '../../lib/browse'
 import { browses, deviceNoun } from '../../lib/industrial'
-import { ACCESS, ORDERS, TYPES, pointsFromCsv, pointsToCsv, type PointConfig } from '../../lib/points'
+import { ACCESS, ORDERS, TYPES, pointsFromCsv, pointsToCsv, accessOf, type PointConfig } from '../../lib/points'
 import type { Connection } from '../../lib/types'
 import { useNotifications } from '../../composables/useNotifications'
 import PointBrowser from './PointBrowser.vue'
@@ -175,7 +175,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
 
     <div v-if="pasting" class="paste">
       <small>
-        The first row names the columns: name, source, and any of address, type, length, order, gain, offset, deadband, unit, min, max, access, description. Commas, semicolons or tabs.
+        The first row names the columns: name, source, and any of address, type, length, order, gain, offset, deadband, unit, min, max, access, group, arm, description. Commas, semicolons or tabs.
         <template v-if="protocol === 's7'"> A TIA Portal tag table reads as it is.</template>
         <template v-if="protocol === 'logix'"> A Studio 5000 tag export reads as it is: structures and arrays are left out, so browse for their members.</template>
       </small>
@@ -209,8 +209,9 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
                 </select>
               </td>
               <td>
-                <select class="cell" :value="p.access ?? ''" aria-label="Access" @change="field(i, 'access', ($event.target as HTMLSelectElement).value)">
+                <select class="cell" :value="accessOf(p.access)" aria-label="Access" @change="field(i, 'access', ($event.target as HTMLSelectElement).value)">
                   <option value="">read</option>
+                  <option v-if="!['', ...ACCESS].includes(accessOf(p.access))" :value="accessOf(p.access)">{{ p.access }}</option>
                   <option v-for="a in ACCESS.slice(1)" :key="a" :value="a">{{ a }}</option>
                 </select>
               </td>

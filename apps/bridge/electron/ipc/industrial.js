@@ -78,7 +78,8 @@ function industrialSpec(config) {
 
 /** Where under the namespace a point lives: its address, else its name. */
 function pointAddress(namespace, point) {
-  const at = String(point.address || point.name || '').replace(/^\/+/, '');
+  // Trimmed at both ends, as the gateway trims it.
+  const at = String(point.address || point.name || '').trim().replace(/^\/+|\/+$/g, '');
   return `${namespace}/${at}`;
 }
 

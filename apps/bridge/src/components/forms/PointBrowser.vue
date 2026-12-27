@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// Look through the device (an OPC UA server, a Logix controller) and pick
-// points from what it holds, instead of typing node ids or tag names. The
-// bridge service connects with the settings the form has now, so a wrong
-// address or slot shows here before anything is saved.
+// Look through the device (an OPC UA server, a Logix controller, a BACnet
+// device) and pick points from what it holds, instead of typing node ids
+// or tag names. The bridge service connects with the settings the form
+// has now, so a wrong address or slot shows here before anything is saved.
 import { computed, onMounted, ref } from 'vue'
 import { accessWords, ordered, shownValue, type Browsed, type Found } from '../../lib/browse'
 import { deviceNoun } from '../../lib/industrial'

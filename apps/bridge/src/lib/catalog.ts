@@ -125,7 +125,9 @@ export const CATEGORIES: Category[] = [
 
 /** The category a connection most likely came from, for its card icon. */
 export function categoryOf(c: Pick<Connection, 'protocol' | 'type' | 'mode'>, side: Side): Category | undefined {
-  const protocol = c.protocol || c.type
+  const given = c.protocol || c.type
+  // A Modbus device on a serial line is the Modbus kind still.
+  const protocol = given === 'modbus-rtu' ? 'modbus' : given
   const matches = CATEGORIES.filter((k) => k.protocol === protocol || k.kinds?.some((x) => x.protocol === protocol))
   return matches.find((k) => k.side === side) ?? matches[0]
 }

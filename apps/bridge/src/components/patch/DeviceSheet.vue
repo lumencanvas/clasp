@@ -97,7 +97,14 @@ const placeholder = computed(() => {
   if (props.category?.id === 'visuals') return 'Resolume'
   if (props.category?.id?.startsWith('lights')) return 'Stage lights'
   if (props.category?.id === 'sensor') return 'Greenhouse sensors'
-  if (industrial.value) return protocol.value === 'opcua' ? 'Plant SCADA' : protocol.value === 'sparkplug' ? 'Plant broker' : protocol.value.startsWith('modbus') ? 'Power meter' : 'Line 1 PLC'
+  if (industrial.value) {
+    const p = protocol.value
+    if (p === 'opcua') return 'Plant SCADA'
+    if (p === 'sparkplug') return 'Plant broker'
+    if (p === 'bacnet') return 'Rooftop unit 2'
+    if (p.startsWith('modbus')) return 'Power meter'
+    return 'Line 1 PLC'
+  }
   return props.category?.title ?? 'Name'
 })
 

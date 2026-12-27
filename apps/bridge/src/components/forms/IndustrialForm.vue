@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// An industrial device: a Siemens S7 or Allen-Bradley PLC, a Modbus
-// device, an OPC UA server or a Sparkplug B broker. Where it is, the few
+// An industrial device: a Siemens S7 or Allen-Bradley PLC, a Modbus or
+// BACnet device, an OPC UA server or a Sparkplug B broker. Where it is, the few
 // settings its protocol needs, how often it is read, whether cables may
 // write to it, and its points. The rest of the gateway's options (see
 // clasp-bridge-host's protocols.rs) are under More settings, by the
@@ -31,7 +31,8 @@ function update(field: string, value: any) {
 /** Set one of the gateway's own options, leaving it out when emptied. */
 function setDevice(key: string, raw: string | number | boolean | undefined, numeric = false) {
   const next = { ...device.value }
-  const text = typeof raw === 'string' ? raw.trim() : raw
+  // A password is kept as typed: spaces may be part of it.
+  const text = typeof raw === 'string' && key !== 'password' ? raw.trim() : raw
   if (text === '' || text === undefined) delete next[key]
   else next[key] = numeric && Number.isFinite(Number(text)) ? Number(text) : text
   update('device', next)
