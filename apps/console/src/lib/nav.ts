@@ -25,6 +25,7 @@ export const groups: Group[] = [
       { to: '/clients', label: 'Clients', icon: 'clients', words: 'sessions connections disconnect' },
       { to: '/addresses', label: 'Address space', icon: 'tree', words: 'values params state tree' },
       { to: '/tap', label: 'Signal tap', icon: 'tap', words: 'watch live monitor send', action: 'tap' },
+      { to: '/history', label: 'History', icon: 'history', words: 'journal replay past undo restore time who changed', action: 'tap', capability: 'journal' },
       { to: '/connect', label: 'Connect something', icon: 'plug', words: 'snippet sdk quick start device' },
     ],
   },
@@ -33,6 +34,7 @@ export const groups: Group[] = [
     pages: [
       { to: '/access', label: 'Access', icon: 'key', words: 'keys tokens scopes sign in revoke mint', capability: 'auth' },
       { to: '/automations', label: 'Automations', icon: 'flow', words: 'rules patch lenses trigger automation learn', capability: 'rules' },
+      { to: '/doors', label: 'Ways in', icon: 'door', words: 'protocols ports listeners doors mqtt osc quic websocket tls reach topic land' },
       { to: '/bridges', label: 'Bridges', icon: 'bridge', words: 'osc artnet sacn dmx mqtt midi serial usb protocol devices', capability: 'bridges' },
       { to: '/settings', label: 'Settings', icon: 'settings', words: 'configuration flags command line' },
     ],

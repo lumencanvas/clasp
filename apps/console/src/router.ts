@@ -13,6 +13,8 @@ const routes: RouteRecordRaw[] = [
   { path: '/access', component: () => import('./views/Access.vue'), meta: { title: 'Access' } },
   { path: '/automations', component: () => import('./views/Automations.vue'), meta: { title: 'Automations' } },
   { path: '/bridges', component: () => import('./views/Bridges.vue'), meta: { title: 'Bridges' } },
+  { path: '/doors', component: () => import('./views/Doors.vue'), meta: { title: 'Ways in' } },
+  { path: '/history', component: () => import('./views/History.vue'), meta: { title: 'History' } },
   { path: '/settings', component: () => import('./views/Settings.vue'), meta: { title: 'Settings' } },
   { path: '/people', component: () => import('./views/People.vue'), meta: { title: 'People and audit', role: 'admin' } },
   { path: '/:rest(.*)*', redirect: '/' },

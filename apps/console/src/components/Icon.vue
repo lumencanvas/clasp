@@ -16,6 +16,8 @@ const paths: Record<string, string> = {
   pause: 'M6 4v12M14 4v12',
   play: 'M5 3l12 7-12 7z',
   plug: 'M7 2v4M13 2v4M5 6h10v4a5 5 0 0 1-10 0zM10 15v3',
+  door: 'M5 18V3h10v15M3 18h14M12 10v1',
+  history: 'M3 10a7 7 0 1 0 2-4.9M3 3v3h3M10 6v4l3 2',
   search: 'M8.5 3a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM12.5 12.5 17 17',
   copy: 'M7 7h10v10H7zM3 13V3h10',
   key: 'M7 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10 10h8M15 10v3M18 10v2',

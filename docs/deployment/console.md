@@ -104,6 +104,21 @@ A patch is the simple rule: one control drives another address, as it is, from o
 
 The page also lists the lenses loaded with `--lenses`, in the order they apply, with the names of their settings but not their values.
 
+## Ways In
+
+**Ways in** lists every door into the relay: the WebSocket, QUIC, MQTT and OSC listeners, the token API, rendezvous, health, metrics and the console itself. For each it shows where it listens, who can reach it (this machine only, the local network, or every network the machine is on), what it asks for (a token, a key, or nothing, as OSC has no sign-in), and how many clients use it now. A door open to every network that asks for nothing is called out at the top.
+
+**Where does it land** answers the question a person wiring up a device asks first. Pick how a message comes in (a CLASP client, the MQTT door, the OSC door, or one of the relay's bridges), type the address the device uses (an MQTT topic, an OSC path, a DMX universe and channel), and the page shows the CLASP address it becomes, with the namespace flags and bridge namespaces applied. Under it are the value held there, who listens and who may change it, with links to watch it in the signal tap.
+
+## History
+
+On a relay that keeps a journal (`--journal <file>` or `--journal-memory`), **History** shows what the relay remembers of past writes: where the record is kept, how many entries it holds, and from when.
+
+- **Search** finds writes and events under an address pattern, by who wrote them, of some kinds, in the last 15 minutes, hour or day, or in all that is kept. Results come newest first and save as JSON Lines.
+- **Go back in time** shows each address under a pattern as it was at a moment, next to its value now. Operators pick the ones that differ and put them back; each is set again as a person would set it by hand, so subscribers hear it and the audit log records it under their name.
+
+One search reads at most 200,000 entries. When it stops there, the page says how far back it read; narrow the time or the pattern to go further. An address last written before the record began, or before what was read, has no past value to show. Seeing history shows every value written, so it needs the same role as the signal tap.
+
 ## Bridges
 
 On a relay built with bridges, **Bridges** lists the protocol bridges the relay runs (see [Run by the Relay](../protocols/README.md#run-by-the-relay)). For each it shows:
