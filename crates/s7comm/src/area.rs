@@ -13,9 +13,12 @@ pub enum Area {
     Flags,
     /// A data block (`DB`), by number.
     DataBlock(u16),
-    /// Peripheral I/O, read from and written to the modules themselves
-    /// rather than the process image (`PI`, `PQ`).
-    Peripheral,
+    /// Peripheral inputs, read from the input modules themselves rather
+    /// than the process image (`PI`, or `PE`). Only read.
+    PeripheralInputs,
+    /// Peripheral outputs, written to the output modules themselves (`PQ`,
+    /// or `PA`). Only written.
+    PeripheralOutputs,
     /// S7 timers (`T`), two bytes each, counted by number.
     Timers,
     /// S7 counters (`C`, or `Z` in German), two bytes each, counted by
@@ -27,7 +30,7 @@ impl Area {
     /// The area's code in an S7comm item.
     pub(crate) fn code(self) -> u8 {
         match self {
-            Area::Peripheral => 0x80,
+            Area::PeripheralInputs | Area::PeripheralOutputs => 0x80,
             Area::Inputs => 0x81,
             Area::Outputs => 0x82,
             Area::Flags => 0x83,
@@ -40,7 +43,8 @@ impl Area {
     #[cfg(feature = "server")]
     pub(crate) fn from_code(code: u8, db: u16) -> Option<Area> {
         Some(match code {
-            0x80 => Area::Peripheral,
+            // Which one it is, the request says: a read or a write.
+            0x80 => Area::PeripheralInputs,
             0x81 => Area::Inputs,
             0x82 => Area::Outputs,
             0x83 => Area::Flags,
@@ -76,14 +80,16 @@ impl Area {
             Area::Outputs => "outputs",
             Area::Flags => "flags",
             Area::DataBlock(_) => "data block",
-            Area::Peripheral => "peripheral I/O",
+            Area::PeripheralInputs => "peripheral inputs",
+            Area::PeripheralOutputs => "peripheral outputs",
             Area::Timers => "timers",
             Area::Counters => "counters",
         }
     }
 }
 
-/// The area as S7 addresses begin: `I`, `Q`, `M`, `DB1`, `P`, `T`, `C`.
+/// The area as S7 addresses begin: `I`, `Q`, `M`, `DB1`, `PI`, `PQ`, `T`,
+/// `C`.
 impl fmt::Display for Area {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -91,7 +97,8 @@ impl fmt::Display for Area {
             Area::Outputs => f.write_str("Q"),
             Area::Flags => f.write_str("M"),
             Area::DataBlock(n) => write!(f, "DB{n}"),
-            Area::Peripheral => f.write_str("P"),
+            Area::PeripheralInputs => f.write_str("PI"),
+            Area::PeripheralOutputs => f.write_str("PQ"),
             Area::Timers => f.write_str("T"),
             Area::Counters => f.write_str("C"),
         }

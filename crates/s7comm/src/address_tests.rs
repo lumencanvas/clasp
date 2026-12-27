@@ -70,10 +70,14 @@ fn inputs_outputs_and_flags_in_english_or_german() {
 fn peripheral_io_timers_and_counters() {
     assert_eq!(
         Address::parse("PIW256"),
-        Ok(at(Area::Peripheral, 256, None, Size::Word))
+        Ok(at(Area::PeripheralInputs, 256, None, Size::Word))
     );
     assert_eq!(Address::parse("PEW256"), Address::parse("PIW256"));
     assert_eq!(Address::parse("PQB4"), Address::parse("PAB4"));
+    assert_eq!(
+        Address::parse("PQB4").unwrap().area,
+        Area::PeripheralOutputs
+    );
     assert!(Address::parse("PI0.0").is_err(), "no peripheral bits");
     assert_eq!(
         Address::parse("T5"),

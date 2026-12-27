@@ -72,7 +72,7 @@ German letters and an optional leading `%`:
 | `M0.1`, `MB10`, `MW10`, `MD20` | Flags (markers) |
 | `I0.0`, `IB2`, `IW2`, `ID4` (or `E0.0`, `EB2` and so on) | Inputs |
 | `Q0.0`, `QB2`, `QW2`, `QD4` (or `A0.0`, `AB2` and so on) | Outputs |
-| `PIW256`, `PQW256` (or `PEW`, `PAW`) | Peripheral I/O |
+| `PIW256`, `PQW256` (or `PEW`, `PAW`) | Peripheral inputs (only read) and outputs (only written) |
 | `T5`, `C3` (or `Z3`) | A timer or counter |
 
 ## Setting up the PLC

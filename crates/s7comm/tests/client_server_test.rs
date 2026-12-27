@@ -209,3 +209,30 @@ async fn requests_no_item_can_name_are_refused_before_sending() {
     ));
     assert!(client.read_area(Area::Flags, 0, 1).await.is_ok());
 }
+
+#[tokio::test]
+async fn peripheral_inputs_are_read_and_peripheral_outputs_written() {
+    let (memory, addr) = plc(|s| s).await;
+    let mut client = Client::connect(addr, options()).await.unwrap();
+    memory.write(Area::Inputs, 256, &[0x0F, 0xA0]).unwrap();
+    assert_eq!(
+        client
+            .read_area(Area::PeripheralInputs, 256, 2)
+            .await
+            .unwrap(),
+        [0x0F, 0xA0]
+    );
+    client
+        .write_area(Area::PeripheralOutputs, 256, &[1, 2])
+        .await
+        .unwrap();
+    assert_eq!(memory.read(Area::Outputs, 256, 2).unwrap(), [1, 2]);
+    assert!(matches!(
+        client.read_area(Area::PeripheralOutputs, 256, 2).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        client.write_area(Area::PeripheralInputs, 256, &[1]).await,
+        Err(Error::Invalid(_))
+    ));
+}

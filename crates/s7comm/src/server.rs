@@ -123,9 +123,10 @@ impl Areas {
         let bytes = match area {
             Area::Inputs => &mut self.inputs,
             Area::Outputs => &mut self.outputs,
-            // Peripheral inputs are read, peripheral outputs written.
-            Area::Peripheral if writing => &mut self.outputs,
-            Area::Peripheral => &mut self.inputs,
+            // A request names the peripheral area alone: a read is of the
+            // inputs, a write of the outputs.
+            Area::PeripheralInputs | Area::PeripheralOutputs if writing => &mut self.outputs,
+            Area::PeripheralInputs | Area::PeripheralOutputs => &mut self.inputs,
             Area::Flags => &mut self.flags,
             Area::Timers => &mut self.timers,
             Area::Counters => &mut self.counters,

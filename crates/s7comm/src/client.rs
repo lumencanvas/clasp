@@ -178,7 +178,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
     /// Read each of `reads`: its bytes, or why the PLC refused it.
     pub async fn read(&mut self, reads: &[Read]) -> Result<Vec<Result<Vec<u8>, ItemError>>, Error> {
         for r in reads {
-            check(r.area, r.start, r.len)?;
+            check(r.area, r.start, r.len, false)?;
         }
         let sizes: Vec<(u32, u32)> = reads
             .iter()
@@ -241,7 +241,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
                             area.name()
                         )));
                     }
-                    check(area, start, data.len() as u32 / unit)?;
+                    check(area, start, data.len() as u32 / unit, true)?;
                     (data.len() as u32, unit)
                 }
                 Write::Bit {
@@ -250,7 +250,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
                     if bit > 7 || area.unit() != 1 {
                         return Err(Error::Invalid(format!("no bit {bit} of {area}{byte}")));
                     }
-                    check(area, byte, 1)?;
+                    check(area, byte, 1, true)?;
                     (1, 1)
                 }
             });
@@ -387,7 +387,18 @@ fn closed(kind: ErrorKind) -> bool {
 }
 
 /// Refuses a read or write no item can name.
-fn check(area: Area, start: u32, len: u32) -> Result<(), Error> {
+fn check(area: Area, start: u32, len: u32, writing: bool) -> Result<(), Error> {
+    match (area, writing) {
+        (Area::PeripheralInputs, true) => {
+            return Err(Error::Invalid("peripheral inputs are only read".into()))
+        }
+        (Area::PeripheralOutputs, false) => {
+            return Err(Error::Invalid(
+                "peripheral outputs are only written: read the outputs (Q)".into(),
+            ))
+        }
+        _ => {}
+    }
     if len == 0 {
         return Err(Error::Invalid("nothing to read or write".into()));
     }

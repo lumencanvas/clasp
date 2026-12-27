@@ -83,10 +83,16 @@ impl Address {
             'Q' | 'A' => placed(text, Area::Outputs, rest),
             'M' => placed(text, Area::Flags, rest),
             'P' => {
-                let rest = rest.strip_prefix(['I', 'E', 'Q', 'A']).ok_or_else(|| {
-                    format!("{text:?}: peripheral I/O is PI or PQ, such as PIW256")
-                })?;
-                let address = placed(text, Area::Peripheral, rest)?;
+                let (area, rest) = match rest.chars().next() {
+                    Some('I' | 'E') => (Area::PeripheralInputs, &rest[1..]),
+                    Some('Q' | 'A') => (Area::PeripheralOutputs, &rest[1..]),
+                    _ => {
+                        return Err(format!(
+                            "{text:?}: peripheral I/O is PI or PQ, such as PIW256"
+                        ))
+                    }
+                };
+                let address = placed(text, area, rest)?;
                 if address.size == Size::Bit {
                     return Err(format!(
                         "{text:?}: peripheral I/O is read in bytes, words or double words, such as PIB0"
