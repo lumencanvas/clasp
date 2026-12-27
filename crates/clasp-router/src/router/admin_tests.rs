@@ -449,6 +449,18 @@ async fn check_as_puts_a_write_to_the_write_rules() {
 }
 
 #[tokio::test]
+async fn the_admin_reads_one_value() {
+    let router = router();
+    let admin = router.admin();
+    assert_eq!(admin.value("/room/a"), None);
+    admin
+        .set_if("/room/a", Value::Int(7), "test", None)
+        .await
+        .unwrap();
+    assert_eq!(admin.value("/room/a"), Some(Value::Int(7)));
+}
+
+#[tokio::test]
 async fn disconnecting_holders_closes_only_sessions_with_that_token() {
     let router = router();
     let alice = peer(&router, ALICE).await;

@@ -35,6 +35,11 @@ pub struct CheckAnswer {
 }
 
 impl RouterAdmin {
+    /// The value held at `address`, as the write rules read it.
+    pub fn value(&self, address: &str) -> Option<Value> {
+        self.state.get(address)
+    }
+
     /// Ask about the session `id`. With a `value`, a set or publish is
     /// also put to the write rules, as the value would be sent. None if
     /// there is no such session here.
