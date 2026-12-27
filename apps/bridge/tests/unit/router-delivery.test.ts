@@ -5,7 +5,12 @@ import { describe, expect, it } from 'vitest'
 const require = createRequire(import.meta.url)
 const id = require.resolve('electron')
 require.cache[id] = { id, filename: id, loaded: true, exports: { app: {} } } as any
-const { signalsIn, subscribeMessage } = require('../../electron/ipc/router-delivery.js')
+const { signalsIn, subscribeMessage, toDeliver } = require('../../electron/ipc/router-delivery.js')
+const { createEchoes } = require('../../electron/ipc/echoes.js')
+
+const link = () => ({ echoes: createEchoes(), restored: new Map() })
+const set = (address: string, value: unknown) => ({ type: 'SET', address, value })
+const held = (address: string, value: unknown) => ({ type: 'SNAPSHOT', params: [{ address, value, revision: 1 }] })
 
 describe('signalsIn', () => {
   it('reads SET, PUBLISH, SNAPSHOT and what a BUNDLE holds, in order', () => {
@@ -37,5 +42,39 @@ describe('subscribeMessage', () => {
     expect(subscribeMessage({ type: 'dmx' }).pattern).toBe('/dmx/**')
     expect(subscribeMessage({ type: 'osc' })).toBeNull()
     expect(subscribeMessage({ type: 'sacn', mode: 'receiver' })).toBeNull()
+  })
+})
+
+describe('toDeliver', () => {
+  const osc = { type: 'osc', outputAddress: '127.0.0.1:9000' }
+  const plc = { type: 's7', writes: true, namespace: '/s7/press' }
+
+  it("gives a PLC nothing the router held: a setpoint from before a restart is not a write", () => {
+    const c = link()
+    expect(toDeliver(plc, c, held('/s7/press/setpoint', 120))).toEqual([])
+    expect(toDeliver(plc, c, set('/s7/press/setpoint', 125))).toEqual([{ address: '/s7/press/setpoint', value: 125 }])
+  })
+
+  it("knows the gateway's own reading coming back after a snapshot that held the same value", () => {
+    for (const config of [plc, osc]) {
+      const c = link()
+      const address = config === plc ? '/s7/press/count' : '/osc/count'
+      c.echoes.sent(address, 7)
+      toDeliver(config, c, held(address, 7))
+      expect(toDeliver(config, c, set(address, 7))).toEqual([])
+      // Someone else writing the same value later still goes out.
+      expect(toDeliver(config, c, set(address, 7))).toEqual([{ address, value: 7 }])
+    }
+  })
+
+  it('restores held values to other outputs once', () => {
+    const c = link()
+    expect(toDeliver(osc, c, held('/osc/a', 1))).toEqual([{ address: '/osc/a', value: 1 }])
+    expect(toDeliver(osc, c, held('/osc/a', 1))).toEqual([])
+    expect(toDeliver(osc, c, held('/elsewhere/a', 1))).toEqual([])
+  })
+
+  it('gives a PLC with its writes off nothing at all', () => {
+    expect(toDeliver({ ...plc, writes: false }, link(), set('/s7/press/setpoint', 1))).toEqual([])
   })
 })

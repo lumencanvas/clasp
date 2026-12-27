@@ -1,0 +1,100 @@
+// Industrial devices: a PLC, a meter, an OPC UA server, a Sparkplug broker.
+// The bridge service runs them as clasp-industrial gateways: each point a
+// param under the device's namespace, read on a schedule, and written only
+// when the connection's writes are on.
+
+/** The industrial protocols, as the service names them. */
+const INDUSTRIAL = ['modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'sparkplug'];
+
+/** What the log calls each. */
+const NAMES = {
+  modbus: 'Modbus',
+  'modbus-rtu': 'Modbus RTU',
+  opcua: 'OPC UA',
+  s7: 'S7',
+  logix: 'Logix',
+  sparkplug: 'Sparkplug B',
+};
+
+/** Whether `type` is an industrial protocol. */
+function isIndustrial(type) {
+  return INDUSTRIAL.includes(type);
+}
+
+/**
+ * The device's address as the gateway reads it: `host` or `host:port` (the
+ * protocol's port when left out), the endpoint URL for OPC UA, the serial
+ * port for Modbus RTU.
+ */
+function deviceAddr(config) {
+  const type = config.type || config.protocol;
+  if (type === 'modbus-rtu') {
+    const port = String(config.serialPort || '').trim();
+    if (!port) throw new Error('Pick the serial port the device is on');
+    return port;
+  }
+  const host = String(config.host || '').trim();
+  if (!host) {
+    throw new Error(type === 'opcua' ? "Give the server's address, such as opc.tcp://10.0.0.7:4840" : "Give the device's address");
+  }
+  return config.port ? `${host}:${config.port}` : host;
+}
+
+/**
+ * The gateway's options from the app's form: the protocol's own settings
+ * (`device`, by the gateway's names), the points, writes and the poll
+ * interval. A Sparkplug host takes no points: its edge nodes say theirs.
+ */
+function industrialOptions(config) {
+  const type = config.type || config.protocol;
+  const options = { ...(config.device || {}) };
+  if (type !== 'sparkplug') options.points = Array.isArray(config.points) ? config.points : [];
+  options.writes = config.writes === true;
+  if (Number(config.intervalMs) > 0 && type !== 'sparkplug') options.interval_ms = Number(config.intervalMs);
+  return options;
+}
+
+/**
+ * Whether a bridge of `config` is given the values the router held from
+ * before (the snapshot a subscription gets). Equipment that keeps its own
+ * state, such as a PLC, is not: clasp_bridge's `sends_held_values`.
+ */
+function sendsHeldValues(config) {
+  return !isIndustrial(config.type || config.protocol);
+}
+
+/** The create_bridge fields of an industrial connection. */
+function industrialSpec(config) {
+  const type = config.type || config.protocol;
+  const addr = deviceAddr(config);
+  const options = industrialOptions(config);
+  const count = options.points ? `, ${options.points.length} points` : '';
+  return { addr, options, port: null, log: `${NAMES[type]} ${addr}${count}${options.writes ? ', writes on' : ''}` };
+}
+
+/** Where under the namespace a point lives: its address, else its name. */
+function pointAddress(namespace, point) {
+  const at = String(point.address || point.name || '').replace(/^\/+/, '');
+  return `${namespace}/${at}`;
+}
+
+/**
+ * Why a value sent to `address` would not reach the device, or null when
+ * it would: writes off, no point there, or a point that is only read.
+ */
+function industrialProblem(config, namespace, address) {
+  const name = config.name || NAMES[config.type || config.protocol];
+  if (config.writes !== true) return `"${name}" only reads: turn its writes on to send to it`;
+  if ((config.type || config.protocol) === 'sparkplug') return null;
+  const point = (config.points || []).find((p) => pointAddress(namespace, p) === address);
+  if (!point) return `${address} is not a point of "${name}"`;
+  const access = String(point.access || 'read').trim().toLowerCase();
+  if (!['write', 'w', 'wo', 'writeonly', 'readwrite', 'rw', 'read-write', 'read_write'].includes(access)) {
+    return `${address} is read only: make the point readwrite to send to it`;
+  }
+  return null;
+}
+
+module.exports = {
+  INDUSTRIAL, isIndustrial, sendsHeldValues, industrialSpec, industrialProblem, pointAddress,
+};

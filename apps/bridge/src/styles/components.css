@@ -304,6 +304,7 @@
 .device-protocol-badge.websocket { background: #fef9c3; color: #854d0e; }
 .device-protocol-badge.socketio { background: #fee2e2; color: #991b1b; }
 .device-protocol-badge.http { background: #f3e8ff; color: #6b21a8; }
+.device-protocol-badge.industrial { background: #e7e5e4; color: #44403c; }
 .device-protocol-badge.remote { background: #dbeafe; color: #1e40af; }
 
 /* Protocol colors (signal monitor) */

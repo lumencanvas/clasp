@@ -13,6 +13,12 @@ export const defaultNamespaces: Record<string, string> = {
   websocket: '/ws',
   http: '/http',
   socketio: '/socketio',
+  modbus: '/modbus',
+  'modbus-rtu': '/modbus',
+  opcua: '/opcua',
+  s7: '/s7',
+  logix: '/logix',
+  sparkplug: '/sparkplug',
 }
 
 export function namespaceOf(protocol: AnyProtocol, configured?: string): string {

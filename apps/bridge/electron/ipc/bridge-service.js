@@ -54,6 +54,20 @@ function listMidiPortsFromService() {
   });
 }
 
+// The service gives a look at most 30 s, connecting included.
+const BROWSE_TIMEOUT_MS = 35000;
+
+/**
+ * Look through an industrial device (an OPC UA server, a Logix controller)
+ * at `at`, its top when absent: what clasp_industrial::browse finds.
+ */
+function browseOnService({ protocol, addr, options, at }) {
+  return signalReplies.request((requestId) => {
+    if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
+    sendToBridge({ type: 'browse', request_id: requestId, protocol, addr, options, at: at ?? null });
+  }, BROWSE_TIMEOUT_MS);
+}
+
 function handleBridgeMessage(message) {
   if (signalReplies.handle(message)) return;
   const mainWindow = getMainWindow();
@@ -268,6 +282,7 @@ module.exports = {
   createBridgeOnService,
   sendSignalToBridge,
   listMidiPortsFromService,
+  browseOnService,
   handleBridgeMessage,
   startBridgeService,
   stopBridgeService,

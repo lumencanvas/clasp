@@ -1,6 +1,8 @@
 // Looking through a device for points (an OPC UA server's nodes, a Logix
 // controller's tags): what the relay's POST /api/bridge-browse answers, as
-// clasp_industrial::Browsed, and how a variable found becomes a point.
+// clasp_industrial::Browsed, and how a variable found becomes a point. The
+// Bridge app has the same file (apps/bridge/src/lib/browse.ts): change both
+// together.
 
 import type { PointConfig } from './points'
 

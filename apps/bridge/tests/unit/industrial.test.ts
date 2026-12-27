@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest'
+import { bridgeSpec } from '../../electron/ipc/bridge-spec.js'
+import { addressProblem, directionOf } from '../../electron/ipc/connection-io.js'
+import { INDUSTRIAL, sendsHeldValues } from '../../electron/ipc/industrial.js'
+import { INDUSTRIAL as APP_INDUSTRIAL, receives, sends } from '../../src/lib/patch-model'
+
+const press = {
+  type: 's7',
+  name: 'Press 1',
+  host: '10.0.0.7',
+  namespace: '/s7/press-1',
+  device: { rack: 0, slot: 1 },
+  intervalMs: 250,
+  points: [
+    { name: 'temp', source: 'DB1.DBD0', type: 'real', unit: 'C' },
+    { name: 'setpoint', source: 'DB1.DBD4', type: 'real', access: 'readwrite', range: [0, 300] },
+    { name: 'run', address: 'cmd/run', source: 'M0.0', access: 'rw' },
+  ],
+}
+
+describe('industrial connections', () => {
+  it('become a gateway on the router with their points, options and writes', () => {
+    const { request, log } = bridgeSpec({ ...press, writes: true })
+    expect(request).toEqual({
+      source: 's7',
+      source_addr: '10.0.0.7',
+      target: 'clasp',
+      target_addr: 'internal',
+      config: {
+        rack: 0,
+        slot: 1,
+        points: press.points,
+        writes: true,
+        interval_ms: 250,
+        namespace: '/s7/press-1',
+      },
+    })
+    expect(log).toBe('S7 10.0.0.7, 3 points, writes on')
+  })
+
+  it('keep writes off unless they are turned on', () => {
+    expect(bridgeSpec(press).request.config.writes).toBe(false)
+  })
+
+  it('give each protocol its address', () => {
+    expect(bridgeSpec({ type: 'modbus', host: '10.0.0.9', port: 5020 }).request.source_addr).toBe('10.0.0.9:5020')
+    expect(bridgeSpec({ type: 'opcua', host: 'opc.tcp://10.0.0.7:4840' }).request.source_addr).toBe('opc.tcp://10.0.0.7:4840')
+    expect(bridgeSpec({ type: 'modbus-rtu', serialPort: '/dev/ttyUSB0' }).request.source_addr).toBe('/dev/ttyUSB0')
+    expect(() => bridgeSpec({ type: 'logix' })).toThrow(/address/)
+    expect(() => bridgeSpec({ type: 'modbus-rtu' })).toThrow(/serial port/)
+  })
+
+  it('give a Sparkplug host no points: its edge nodes say theirs', () => {
+    const { config } = bridgeSpec({ type: 'sparkplug', host: '10.0.0.3:1883', points: [], intervalMs: 100 }).request
+    expect(config).not.toHaveProperty('points')
+    expect(config).not.toHaveProperty('interval_ms')
+  })
+
+  it('are read always, and written only with writes on', () => {
+    expect(directionOf(press)).toEqual({ input: true, output: false })
+    expect(directionOf({ ...press, writes: true })).toEqual({ input: true, output: true })
+    expect(sends(press)).toBe(true)
+    expect(receives(press)).toBe(false)
+    expect(receives({ ...press, writes: true })).toBe(true)
+  })
+
+  it('take values only at a point that may be written', () => {
+    const on = { ...press, writes: true }
+    expect(addressProblem(press, '/s7/press-1/setpoint')).toMatch(/turn its writes on/)
+    expect(addressProblem(on, '/s7/press-1/setpoint')).toBeNull()
+    expect(addressProblem(on, '/s7/press-1/cmd/run')).toBeNull()
+    expect(addressProblem(on, '/s7/press-1/temp')).toMatch(/read only/)
+    expect(addressProblem(on, '/s7/press-1/nothing')).toMatch(/not a point/)
+    expect(addressProblem({ type: 'sparkplug', writes: true }, '/sparkplug/plant/line1/speed')).toBeNull()
+  })
+
+  it('are never given held values', () => {
+    for (const type of INDUSTRIAL) expect(sendsHeldValues({ type })).toBe(false)
+    expect(sendsHeldValues({ type: 'osc' })).toBe(true)
+  })
+
+  it('are the same protocols in the app and in electron', () => {
+    expect([...APP_INDUSTRIAL]).toEqual(INDUSTRIAL)
+  })
+})

@@ -1,0 +1,33 @@
+// Looking through an industrial device for points, for the device form's
+// Browse. The service connects with the settings the form has now, through
+// the same spec a bridge would start with, so a wrong address or slot
+// shows here before anything is saved.
+
+const { ipcMain } = require('electron');
+const { bridgeSpec } = require('./bridge-spec');
+const { browseOnService } = require('./bridge-service');
+
+/** The devices that can be looked through. */
+const BROWSES = ['opcua', 'logix'];
+
+/** The browse request for `connection` (the form's values) at `at`. */
+function browseRequest(connection, at) {
+  const type = connection.type || connection.protocol;
+  if (!BROWSES.includes(type)) throw new Error('Only an OPC UA server or a Logix controller can be looked through');
+  const { source, source_addr, config } = bridgeSpec(connection).request;
+  return { protocol: source, addr: source_addr, options: config, at };
+}
+
+function registerBrowseHandler() {
+  // Answers { success, data } or { success: false, error }, so the form
+  // shows the device's own words.
+  ipcMain.handle('browse-device', async (_event, { connection, at }) => {
+    try {
+      return { success: true, data: await browseOnService(browseRequest(connection, at)) };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  });
+}
+
+module.exports = { BROWSES, browseRequest, registerBrowseHandler };

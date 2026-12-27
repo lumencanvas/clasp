@@ -29,6 +29,8 @@ function saveConnections() {
     universes: s.universes, sourceName: s.sourceName, priority: s.priority,
     multicast: s.multicast, bindAddress: s.bindAddress,
     unicastDestinations: s.unicastDestinations,
+    // Industrial: the points, writes, poll interval and the gateway's options.
+    points: s.points, writes: s.writes, intervalMs: s.intervalMs, device: s.device,
   }))
   saveToStorage('servers', toSave)
 }

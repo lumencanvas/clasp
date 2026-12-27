@@ -6,6 +6,7 @@ const { MSG } = require('./clasp-protocol');
 const { namespaceOf, directionOf, isUnder } = require('./connection-io');
 const { sendSignalToBridge } = require('./bridge-service');
 const { valueKey } = require('./echoes');
+const { sendsHeldValues } = require('./industrial');
 
 /** The SUBSCRIBE for a bridge, or null when it does not send. */
 function subscribeMessage(config) {
@@ -67,25 +68,42 @@ function reportFailure(bridgeId, connection, address, err) {
 }
 
 /**
- * Send what `msg` carries for this bridge out through its protocol. Values
- * the bridge itself just set (`connection.echoes`) are left out.
+ * What of `msg` goes out through a bridge of `config`: what is under its
+ * namespace, less the values the bridge itself just set coming back
+ * (`connection.echoes`). A gateway to equipment that keeps its own state,
+ * such as a PLC, is given nothing the router held from before: a setpoint
+ * held from before a restart is not a request to write it. A held value
+ * also never uses up the record of what the bridge sent, so the SET coming
+ * back after it is still known as an echo. The bridge host's rule
+ * (crates/clasp-bridge-host/src/forward.rs).
  */
-function deliverToBridge(bridgeId, connection, msg) {
-  const server = runningServers.get(bridgeId);
-  if (!server || !directionOf(server.config).output) return;
-  const namespace = namespaceOf(server.config);
-
+function toDeliver(config, connection, msg) {
+  if (!directionOf(config).output) return [];
+  const held = msg.type === MSG.SNAPSHOT;
+  if (held && !sendsHeldValues(config)) return [];
+  const namespace = namespaceOf(config);
+  const out = [];
   for (const { address, value, revision } of signalsIn(msg)) {
     // The snapshot after WELCOME holds every address the token may read.
     if (!isUnder(namespace, address)) continue;
-    if (msg.type === MSG.SNAPSHOT) {
+    if (held) {
       // That snapshot and the one after SUBSCRIBE overlap.
       const key = `${revision}:${valueKey(value)}`;
       if (connection.restored.get(address) === key) continue;
       connection.restored.set(address, key);
+    } else if (connection.echoes.isEcho(address, value)) {
+      continue;
     }
-    if (connection.echoes.isEcho(address, value)) continue;
+    out.push({ address, value });
+  }
+  return out;
+}
 
+/** Send what `msg` carries for this bridge out through its protocol. */
+function deliverToBridge(bridgeId, connection, msg) {
+  const server = runningServers.get(bridgeId);
+  if (!server) return;
+  for (const { address, value } of toDeliver(server.config, connection, msg)) {
     sendSignalToBridge(bridgeId, address, value).then(
       () => {
         server.stats.messagesOut++;
@@ -96,4 +114,4 @@ function deliverToBridge(bridgeId, connection, msg) {
   }
 }
 
-module.exports = { subscribeMessage, signalsIn, reportRefused, deliverToBridge };
+module.exports = { subscribeMessage, signalsIn, toDeliver, reportRefused, deliverToBridge };

@@ -1,7 +1,8 @@
 // Points of an industrial bridge (Modbus, OPC UA, S7, Logix): the shape
 // clasp-industrial reads, and CSV in and out, with the same columns as its
 // points_csv. A TIA Portal tag table and a Studio 5000 tag export read as
-// points too, as they do there.
+// points too, as they do there. The Bridge app has the same file
+// (apps/bridge/src/lib/points.ts): change both together.
 
 import { pointName } from './browse'
 

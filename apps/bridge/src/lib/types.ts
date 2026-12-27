@@ -1,6 +1,10 @@
 import type { Shape } from './shape'
+import type { PointConfig } from './points'
+import type { Browsed } from './browse'
 // Protocol types
-export type Protocol = 'osc' | 'midi' | 'artnet' | 'sacn' | 'dmx' | 'mqtt' | 'websocket' | 'socketio' | 'http'
+/** The industrial gateways' protocols, from clasp-industrial. */
+export type IndustrialProtocol = 'modbus' | 'modbus-rtu' | 'opcua' | 's7' | 'logix' | 'sparkplug'
+export type Protocol = 'osc' | 'midi' | 'artnet' | 'sacn' | 'dmx' | 'mqtt' | 'websocket' | 'socketio' | 'http' | IndustrialProtocol
 export type RouterProtocol = 'clasp'
 export type AnyProtocol = Protocol | RouterProtocol
 
@@ -179,6 +183,13 @@ export interface Connection {
   refreshRate?: number
   // Security
   token?: string
+  // Industrial: the points, writes on or off, the poll interval in ms, and
+  // the protocol's own options by the gateway's names (unit, rack, slot,
+  // route, security_policy, group...)
+  points?: PointConfig[]
+  writes?: boolean
+  intervalMs?: number
+  device?: Record<string, unknown>
 }
 
 export interface SignalEndpoint {
@@ -443,6 +454,7 @@ export interface ClaspAPI {
   sendTestSignal: (config: any) => Promise<{ success: boolean; error?: string }>
   sendTestSignalBatch: (signals: any[]) => Promise<any>
   routeSignal: (signal: { sourceId?: string; protocol: AnyProtocol; address: string; value: any }) => Promise<{ success: boolean; error?: string }>
+  browseDevice?: (connection: Partial<Connection>, at?: string) => Promise<{ success: true; data: Browsed } | { success: false; error: string }>
   startLearnMode: (target: string) => Promise<void>
   stopLearnMode: () => Promise<void>
   getAppVersion: () => Promise<string>

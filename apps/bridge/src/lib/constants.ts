@@ -11,6 +11,12 @@ export const protocolNames: Record<AnyProtocol, string> = {
   websocket: 'WS',
   socketio: 'SIO',
   http: 'HTTP',
+  modbus: 'Modbus',
+  'modbus-rtu': 'Modbus RTU',
+  opcua: 'OPC UA',
+  s7: 'S7',
+  logix: 'Logix',
+  sparkplug: 'Sparkplug',
 }
 
 export const protocolHints: Record<Protocol, string> = {
@@ -23,6 +29,12 @@ export const protocolHints: Record<Protocol, string> = {
   artnet: 'Art-Net connection - DMX512 over Ethernet from lighting consoles, and out to an output address',
   sacn: 'sACN/E1.31 connection - industry-standard streaming ACN for professional lighting',
   dmx: 'DMX connection - connect directly to DMX fixtures via USB adapter',
+  modbus: 'Modbus TCP device - registers and coils read as points, written with writes on',
+  'modbus-rtu': 'Modbus RTU device - a serial line, read as points, written with writes on',
+  opcua: 'OPC UA server - nodes read as points, written with writes on',
+  s7: 'Siemens S7 PLC - data blocks and memory read as points, written with writes on',
+  logix: 'Allen-Bradley Logix controller - tags read as points, written with writes on',
+  sparkplug: 'Sparkplug B host - edge node metrics from a broker, commands with writes on',
 }
 
 // Protocol badge CSS class mapping (matches global.css .device-protocol-badge.X)
@@ -37,15 +49,21 @@ export const protocolBadgeClass: Record<AnyProtocol, string> = {
   websocket: 'websocket',
   socketio: 'socketio',
   http: 'http',
+  modbus: 'industrial',
+  'modbus-rtu': 'industrial',
+  opcua: 'industrial',
+  s7: 'industrial',
+  logix: 'industrial',
+  sparkplug: 'industrial',
 }
 
 // Protocols that are "source" types in flow diagram (left side)
-export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio']
+export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio', 'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'sparkplug']
 // Protocols that are "target" types in flow diagram (right side)
 export const targetProtocols: Protocol[] = ['artnet', 'dmx', 'sacn']
 
 // All protocol types available for connections
-export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx']
+export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx', 'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'sparkplug']
 
 export const transformTypes: { value: TransformType; label: string }[] = [
   { value: 'direct', label: 'Direct (pass-through)' },

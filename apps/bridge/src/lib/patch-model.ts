@@ -44,7 +44,8 @@ export function sends(c: Pick<Connection, 'protocol' | 'type' | 'inputPort' | 'm
 }
 
 /** Whether `c` takes signals from the router out to its device. */
-export function receives(c: Pick<Connection, 'protocol' | 'type' | 'outputPort' | 'outputAddress' | 'mode'>): boolean {
+export function receives(c: Pick<Connection, 'protocol' | 'type' | 'outputPort' | 'outputAddress' | 'mode' | 'writes'>): boolean {
+  if (isIndustrial(c.protocol || c.type)) return c.writes === true
   switch (c.protocol || c.type) {
     case 'midi': return !!c.outputPort
     case 'osc':
@@ -129,7 +130,20 @@ export const KIND_NAMES: Record<string, string> = {
   websocket: 'WebSocket',
   socketio: 'Socket.IO',
   http: 'HTTP',
+  modbus: 'Modbus device',
+  'modbus-rtu': 'Modbus RTU device',
+  opcua: 'OPC UA server',
+  s7: 'Siemens S7 PLC',
+  logix: 'Allen-Bradley Logix controller',
+  sparkplug: 'Sparkplug B broker',
   clasp: 'CLASP router',
+}
+
+/** The industrial protocols: a device read on a schedule, written only with its writes on. */
+export const INDUSTRIAL: readonly Protocol[] = ['modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'sparkplug']
+
+export function isIndustrial(protocol: string | undefined): boolean {
+  return INDUSTRIAL.includes(protocol as Protocol)
 }
 
 /** An endpoint as one line, for Pro: `/midi/launch/ch/0/cc/16`, `universe 0 channel 3`. */
