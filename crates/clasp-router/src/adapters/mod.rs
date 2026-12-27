@@ -37,6 +37,10 @@ pub mod mqtt_server;
 mod namespace;
 #[cfg(feature = "osc-server")]
 pub mod osc_server;
+#[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
+mod running;
+#[cfg(any(feature = "mqtt-server", feature = "osc-server"))]
+use running::Running;
 
 #[cfg(feature = "mqtt-server")]
 pub use mqtt_server::{MqttServerAdapter, MqttServerConfig, TlsConfig};

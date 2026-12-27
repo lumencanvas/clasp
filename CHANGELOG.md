@@ -15,6 +15,11 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 - `clasp-rules`: `render_rules_file` and `render_rule` write rules in the documented file format, so a program that edits rules keeps the file readable. `RulesEngine::firings` says how often a rule fired and when it last did.
 - `clasp-router`: `RouterAdmin` gains per-client message counters and queue depth, who listens to and may write an address, subscription patterns, the writer of a value, a conditional set, publish, check as (with the write rules), disconnecting the holders of a token, and live rule editing.
 
+### Fixed
+
+- `clasp-rules`: a clamp with its minimum over its maximum no longer panics, which took down the connection of the client whose write fired the rule and stopped the rule for good; the rules file now refuses such a clamp. A cooldown too long to hold is refused instead of panicking.
+- `clasp-router`: stopping the router now ends its MQTT connections and OSC sessions, as it does WebSocket and QUIC ones. Before, a graceful shutdown with an MQTT client connected, or an OSC sender heard from in the last 30 seconds, waited out its whole drain timeout, and `serve_all` did not return.
+
 ### Changed
 
 - Relay: interval rules run from the rules engine as it is now, checked every second, so an interval rule added, changed, turned off or removed while the relay runs takes effect without a restart. A rule that falls behind carries on from now instead of firing a burst.

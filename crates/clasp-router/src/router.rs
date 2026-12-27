@@ -692,6 +692,9 @@ mod bus_inbound_tests;
 #[cfg(all(test, feature = "websocket"))]
 mod background_task_tests;
 
+#[cfg(all(test, feature = "mqtt-server", feature = "osc-server"))]
+mod adapter_stop_tests;
+
 #[cfg(test)]
 mod peer_harness;
 #[cfg(test)]
