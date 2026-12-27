@@ -24,7 +24,7 @@ The gateways come from the `clasp-industrial` crate. They run wherever bridges r
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 
-The Bridge app's forms do not offer them yet.
+- The Bridge app: **Add input** or **Add output**, then **PLC or industrial gear**. See [In the Bridge App](#in-the-bridge-app).
 
 Sparkplug is the exception to the points below: its edge nodes announce their metrics themselves, and every one of them becomes a param. See [Sparkplug B](sparkplug.md).
 
@@ -104,3 +104,9 @@ At start the gateway announces each point to the router with its type (`f64` whe
 ## In the Console
 
 Add a gateway on the console's **Bridges** page. Its points are a table: one row a point, with a second row for the address, offset, string length, arming and description. **Paste CSV** reads a tag list (a TIA Portal tag table or a Studio 5000 tag export as it is), **Download CSV** writes one, and a point the relay's check names, such as a source the protocol cannot read, is marked in red before anything is saved. The form also says when writes are on and what they let through.
+
+## In the Bridge App
+
+In the Bridge app, **Add input** or **Add output**, then **PLC or industrial gear**, asks what the device is and runs it as one of these gateways in the app's bridge service. Its points are a table of name, source, type, access, range and unit, with **More** for the address, byte order, string length, scale, deadband and description. **Paste CSV** reads the same tag lists as the console, **Browse** looks through an OPC UA server or a Logix controller with the form's settings before anything is saved, and **Save as CSV** writes the table out.
+
+Each readable point becomes an input jack and each writable one an output jack, with the point's range, so a cable scales to it. Writes are off until **Let cables write to it** is turned on, and a device opened from a patch file always has them off. The card shows the gateway's `_status`: connecting, how many points it reads, points the device refused with the reason on hover, a refused write, or that the device does not answer. See [The Bridge App](../getting-started/bridge-app.md#plcs-and-industrial-gear).

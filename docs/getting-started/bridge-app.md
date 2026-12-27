@@ -29,7 +29,15 @@ Press **Add input** or **Add output** and pick what it is: an instrument or cont
 
 Each device gets its own namespace, such as `/osc/phone-touchosc`, so a cable reaches that device and no other of the same kind.
 
-PLCs and other industrial gear (Modbus, OPC UA) are not in the list yet. Until they are, run them with `clasp bridge` or on a relay (see [Industrial Gateways](../protocols/industrial.md)). A gateway that publishes plain MQTT values, such as Node-RED, Kepware or Ignition, also comes in as a sensor, and one that takes MQTT values can be written to as a smart device.
+### PLCs and industrial gear
+
+**PLC or industrial gear** first asks what the device is: a Siemens S7 PLC, an Allen-Bradley controller, a Modbus device (on the network or a serial line), an OPC UA server or a Sparkplug B broker. The sheet then takes its address, the few settings its protocol needs (rack and slot, a unit id, a security policy), how often it is read, and its points.
+
+- **Points** are the values to read: a name and where it is on the device (`DB1.DBD4`, `Line_Speed`, `40001`, `ns=2;s=Temp`). Type them, paste a tag list (a TIA Portal tag table and a Studio 5000 tag export read as they are), or, for an OPC UA server or a Logix controller, press **Browse** and pick them from what the device holds. Each point becomes a jack on the card, with its range and unit, so cables run to it at once. A Sparkplug broker needs no points: its edge nodes say theirs, and **Listen** turns the metrics into jacks.
+- **Let cables write to it** is off until you turn it on. With it off nothing is ever written to the device. With it on, only points made `readwrite` (or `write`) take values from cables, and the device shows under Outputs too.
+- The card says how the device is doing: connecting, reading so many points, points the device refused (hover a point for why), a refused write, or that the device does not answer.
+
+A PLC device opened from a patch file always comes in with its writes off, and its password is never saved in the file. The gateways and their options are the same as `clasp bridge` runs: see [Industrial Gateways](../protocols/industrial.md).
 
 ## Jacks
 
