@@ -132,6 +132,21 @@ function shown(o: OptionInfo): string {
   return typeof v === 'object' ? JSON.stringify(v) : String(v)
 }
 
+/** The bridge to look through its device with: its connection, not its
+ *  points. Null until it has an address; undefined if it cannot. */
+const browseWith = computed<HostedBridge | null | undefined>(() => {
+  if (!protocol.value?.browses) return undefined
+  if (!draft.value.addr?.trim()) return null
+  const b = cleaned()
+  if (b.options) {
+    const opts = { ...b.options }
+    delete opts.points
+    delete opts.points_csv
+    b.options = opts
+  }
+  return b
+})
+
 /** Options in the grid; a table of points gets its own editor below. */
 const gridOptions = computed(() => (protocol.value?.options ?? []).filter((o) => o.kind !== 'points'))
 const pointOptions = computed(() => (protocol.value?.options ?? []).filter((o) => o.kind === 'points'))
@@ -247,7 +262,7 @@ function submit() {
       </div>
       <p v-if="pointOptions.length && options.writes === true" class="warnline" style="margin: 0; font-size: 12px">Writes reach the device: a point marked write or readwrite takes what a client sets, within its range. Leave this off to only read.</p>
 
-      <PointsEditor v-for="o in pointOptions" :key="o.key" :model-value="options[o.key] as PointConfig[] | undefined" :problem="problem" :groups="groupNames" :protocol="protocol.name" @update:model-value="options[o.key] = $event" />
+      <PointsEditor v-for="o in pointOptions" :key="o.key" :model-value="options[o.key] as PointConfig[] | undefined" :problem="problem" :groups="groupNames" :protocol="protocol.name" :browse="browseWith" @update:model-value="options[o.key] = $event" />
 
       <div class="stack" style="gap: 4px" aria-live="polite">
         <span class="lbl">What it opens</span>

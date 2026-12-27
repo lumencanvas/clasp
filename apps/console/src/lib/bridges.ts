@@ -19,6 +19,8 @@ export interface ProtocolInfo {
   takes_output: boolean
   namespace: string
   options: OptionInfo[]
+  /** Its device can be looked through for points (POST /api/bridge-browse). */
+  browses?: boolean
 }
 
 export interface HostedBridge {

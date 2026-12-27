@@ -2,11 +2,17 @@
 // The points of an industrial bridge as a table: one row a point, with a
 // CSV paste-in for a tag list from PLC software or a spreadsheet, and a
 // CSV download to edit it there. The relay checks the result as you go;
-// a point its check names is marked.
+// a point its check names is marked. A device that describes itself (an
+// OPC UA server) can be looked through for points to add.
 import { computed, ref } from 'vue'
+import { pointFrom, type Found } from '../lib/browse'
+import type { HostedBridge } from '../lib/bridges'
 import { ACCESS, ORDERS, TYPES, namedPoint, pointsFromCsv, pointsToCsv, type PointConfig } from '../lib/points'
+import NodeBrowser from './NodeBrowser.vue'
 
-const props = defineProps<{ modelValue: PointConfig[] | undefined; problem: string; groups: string[]; protocol: string }>()
+// `browse` is the bridge to look through with, null until it has an
+// address, and left out for a protocol whose devices say nothing.
+const props = defineProps<{ modelValue: PointConfig[] | undefined; problem: string; groups: string[]; protocol: string; browse?: HostedBridge | null }>()
 const emit = defineEmits<{ 'update:modelValue': [points: PointConfig[]] }>()
 
 const points = computed(() => props.modelValue ?? [])
@@ -27,6 +33,13 @@ const pasting = ref(false)
 const csv = ref('')
 const csvProblem = ref('')
 const replace = ref(true)
+const browsing = ref(false)
+const sources = computed(() => points.value.map((p) => p.source))
+
+function addFound(found: Found[]) {
+  const taken = new Set(points.value.map((p) => p.name))
+  emit('update:modelValue', [...points.value, ...found.map((f) => pointFrom(f, taken))])
+}
 
 function update(i: number, change: (p: PointConfig) => void) {
   const next = points.value.map((p) => ({ ...p }))
@@ -121,10 +134,13 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
     <div class="row" style="justify-content: space-between; flex-wrap: wrap; gap: 8px">
       <span class="dim" style="font-size: 12px">Points: each a param under the namespace, read from <b>source</b>, {{ sourceHint }}</span>
       <div class="row" style="gap: 6px">
+        <button v-if="browse !== undefined" type="button" class="btn sm" :disabled="!browse" :title="browse ? undefined : 'Give the server\'s URL first'" :aria-expanded="browsing" @click="browsing = !browsing">Browse the server</button>
         <button type="button" class="btn sm" @click="pasting = !pasting">{{ pasting ? 'Close' : 'Paste CSV' }}</button>
         <button v-if="points.length" type="button" class="btn sm" @click="download">Download CSV</button>
       </div>
     </div>
+
+    <NodeBrowser v-if="browsing && browse" :bridge="browse" :have="sources" @add="addFound" @close="browsing = false" />
 
     <div v-if="pasting" class="card stack" style="gap: 8px; padding: 12px">
       <span class="dim" style="font-size: 12px">First row names the columns: name, source, and any of address, type, length, order, gain, offset, deadband, unit, min, max, access, group, arm, description. Commas or semicolons.</span>
@@ -204,7 +220,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
         </tbody>
       </table>
     </div>
-    <div v-if="!points.length" class="dim" style="font-size: 12px">No points yet. Add one, or paste a CSV.</div>
+    <div v-if="!points.length" class="dim" style="font-size: 12px">No points yet. {{ browse !== undefined ? 'Browse the server, add one,' : 'Add one,' }} or paste a CSV.</div>
     <button type="button" class="btn sm" style="align-self: flex-start" @click="add">Add a point</button>
   </div>
 </template>
