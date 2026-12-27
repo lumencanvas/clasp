@@ -21,7 +21,7 @@ modbus-rtu = ["modbus", "dep:tokio-serial"]
 # OPC UA client: nodes on a server, read through subscriptions.
 opcua = ["dep:ua", "dep:futures"]
 # Sparkplug B host application: the edge nodes on an MQTT broker.
-sparkplug = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:srad-app", "dep:srad-client", "dep:srad-types"]
+sparkplug = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:srad-app", "dep:srad-client", "dep:srad-eon", "dep:srad-types"]
 
 [dependencies]
 clasp-core = { workspace = true }
@@ -39,6 +39,7 @@ futures = { workspace = true, optional = true }
 rumqttc = { version = "0.25", optional = true }
 srad-app = { version = "0.4", optional = true }
 srad-client = { version = "0.4", optional = true }
+srad-eon = { version = "0.6", optional = true }
 srad-types = { version = "0.4", optional = true }
 
 [[example]]
@@ -49,7 +50,6 @@ required-features = ["sparkplug"]
 tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "tcp-server"] }
 ua = { package = "async-opcua", version = "0.20.1", default-features = false, features = ["client", "server"] }
 tempfile = "3"
-# Sparkplug tests: an edge node, and the in-process broker's codec.
-srad-eon = "0.6"
-rumqttc = "0.25"
+# The Sparkplug tests' in-process broker (srad-eon and rumqttc come with
+# the sparkplug feature, which those tests need).
 bytes = { workspace = true }

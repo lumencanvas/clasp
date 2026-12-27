@@ -62,7 +62,12 @@ impl Seen {
     }
 
     pub fn status(&self, field: &str) -> Option<Value> {
-        match self.values.get("/plant/_status") {
+        self.status_at("/plant", field)
+    }
+
+    /// A field of the status a gateway with `namespace` sent.
+    pub fn status_at(&self, namespace: &str, field: &str) -> Option<Value> {
+        match self.values.get(&format!("{namespace}/_status")) {
             Some(Value::Map(map)) => map.get(field).cloned(),
             _ => None,
         }

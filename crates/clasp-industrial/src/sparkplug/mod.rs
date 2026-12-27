@@ -13,11 +13,16 @@
 //! and are announced. A DEATH, or losing the broker, marks the metrics
 //! `offline` in `<namespace>/_quality/...`; a BIRTH clears that.
 //!
+//! As an edge node ([`SparkplugEdge`]), it does the reverse: the params
+//! under its namespace are the metrics of one node, born with their types
+//! and sent as DATA when they change, and a host's commands write them.
+//!
 //! The Sparkplug state machine (sequence numbers, reordering, asking a node
 //! to rebirth when the host has missed something) is srad's. The MQTT
 //! connection is rumqttc's MQTT 3.1.1 client, which every Sparkplug broker
 //! speaks.
 
+mod edge;
 mod host;
 pub mod mqtt;
 mod names;
@@ -25,5 +30,6 @@ mod settings;
 mod store;
 mod value;
 
+pub use edge::SparkplugEdge;
 pub use host::SparkplugHost;
 pub use settings::{Connection, EdgeSettings, Settings, EDGE_OPTIONS, OPTIONS};

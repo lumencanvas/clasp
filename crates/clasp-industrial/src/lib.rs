@@ -50,7 +50,13 @@ pub use point::{Access, Point, PointConfig};
 use clasp_bridge::{Bridge, BridgeError, BridgeSpec};
 
 /// Every protocol this crate knows, built in or not.
-const ALL: &[&str] = &["modbus", "modbus-rtu", "opcua", "sparkplug"];
+const ALL: &[&str] = &[
+    "modbus",
+    "modbus-rtu",
+    "opcua",
+    "sparkplug",
+    "sparkplug-edge",
+];
 
 /// Whether `protocol` is one of this crate's, so a host sends it here.
 pub fn handles(protocol: &str) -> bool {
@@ -64,6 +70,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("modbus-rtu", cfg!(feature = "modbus-rtu")),
         ("opcua", cfg!(feature = "opcua")),
         ("sparkplug", cfg!(feature = "sparkplug")),
+        ("sparkplug-edge", cfg!(feature = "sparkplug")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)
@@ -77,6 +84,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "sparkplug")]
     if protocol == "sparkplug" {
         return sparkplug::OPTIONS.to_vec();
+    }
+    #[cfg(feature = "sparkplug")]
+    if protocol == "sparkplug-edge" {
+        return sparkplug::EDGE_OPTIONS.to_vec();
     }
     #[allow(unused_mut)]
     let mut names = config::COMMON_OPTIONS.to_vec();
@@ -154,6 +165,12 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
             let settings = sparkplug::Settings::from_options(&spec.id, &spec.addr, &options)
                 .map_err(BridgeError::Mapping)?;
             Ok(Box::new(sparkplug::SparkplugHost::new(name, settings)))
+        }
+        #[cfg(feature = "sparkplug")]
+        "sparkplug-edge" => {
+            let settings = sparkplug::EdgeSettings::from_options(&spec.id, &spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            Ok(Box::new(sparkplug::SparkplugEdge::new(name, settings)))
         }
         _ => {
             let _ = (name, options);
