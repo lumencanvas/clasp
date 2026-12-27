@@ -1,9 +1,10 @@
 //! Subscribing: plain, resumable, and with limits on what is sent.
 
-use clasp_core::{SubscribeOptions, Value};
-use std::sync::atomic::AtomicU64;
+use clasp_core::{Message, SubscribeMessage, SubscribeOptions, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tracing::debug;
 
-use super::{Clasp, CURSOR_UNKNOWN};
+use super::{Clasp, ClientSubscription, SubscriptionCallback, CURSOR_UNKNOWN};
 use crate::error::Result;
 
 /// Limits on what the router sends a subscription, for params and streams
@@ -73,8 +74,44 @@ impl Clasp {
     where
         F: Fn(Value, &str) + Send + Sync + 'static,
     {
-        self.add_subscription(pattern, None, SubscribeLimits::NONE, Box::new(callback))
-            .await
+        self.add_subscription(
+            pattern,
+            None,
+            SubscribeLimits::NONE,
+            Box::new(callback),
+            None,
+        )
+        .await
+    }
+
+    /// Subscribe, with the values the router already holds kept apart from
+    /// changes.
+    ///
+    /// `on_change` gets what is sent after the subscription is made: each
+    /// SET and PUBLISH that matches. `on_held` gets the values the router
+    /// already held: the snapshot that answers the SUBSCRIBE, and the one
+    /// after each reconnect. Use it where a value that was already there
+    /// must not be acted on as if just sent, such as a bridge to equipment
+    /// that keeps its own state: a setpoint the router held from before a
+    /// restart is not a new request to write it.
+    pub async fn subscribe_changes<F, H>(
+        &self,
+        pattern: &str,
+        on_change: F,
+        on_held: H,
+    ) -> Result<u32>
+    where
+        F: Fn(Value, &str) + Send + Sync + 'static,
+        H: Fn(Value, &str) + Send + Sync + 'static,
+    {
+        self.add_subscription(
+            pattern,
+            None,
+            SubscribeLimits::NONE,
+            Box::new(on_change),
+            Some(Box::new(on_held)),
+        )
+        .await
     }
 
     /// Subscribe with a replay cursor, for at-least-once delivery of the
@@ -109,6 +146,7 @@ impl Clasp {
             Some(cursor),
             SubscribeLimits::NONE,
             Box::new(callback),
+            None,
         )
         .await
     }
@@ -157,7 +195,42 @@ impl Clasp {
     where
         F: Fn(Value, &str) + Send + Sync + 'static,
     {
-        self.add_subscription(pattern, None, limits, Box::new(callback))
+        self.add_subscription(pattern, None, limits, Box::new(callback), None)
             .await
+    }
+
+    async fn add_subscription(
+        &self,
+        pattern: &str,
+        cursor: Option<AtomicU64>,
+        limits: SubscribeLimits,
+        callback: SubscriptionCallback,
+        held: Option<SubscriptionCallback>,
+    ) -> Result<u32> {
+        let id = self.next_request_id();
+        let resume = cursor.as_ref().map(|c| c.load(Ordering::SeqCst));
+        self.subscriptions.insert(
+            id,
+            ClientSubscription {
+                pattern: pattern.to_string(),
+                callback,
+                held,
+                cursor,
+                since: AtomicU64::new(u64::MAX),
+                limits,
+            },
+        );
+
+        let msg = Message::Subscribe(SubscribeMessage {
+            id,
+            pattern: pattern.to_string(),
+            types: vec![],
+            options: Some(limits.options(resume)),
+        });
+
+        self.send_message(&msg).await?;
+
+        debug!("Subscribed to {} (id: {})", pattern, id);
+        Ok(id)
     }
 }

@@ -31,6 +31,7 @@ use crate::p2p;
 #[cfg(feature = "p2p")]
 use clasp_core::{P2PConfig, P2P_SIGNAL_PREFIX};
 
+mod announce;
 mod dial;
 pub use dial::Dialer;
 mod fresh;
@@ -59,6 +60,9 @@ const CURSOR_UNKNOWN: u64 = u64::MAX;
 struct ClientSubscription {
     pattern: String,
     callback: SubscriptionCallback,
+    /// Where values the router already held go (the snapshot after a
+    /// SUBSCRIBE or a reconnect), when not to `callback`.
+    held: Option<SubscriptionCallback>,
     /// For a resumable subscription, the highest log sequence it has been
     /// given, or `CURSOR_UNKNOWN`. `None` for a plain subscription.
     cursor: Option<AtomicU64>,
@@ -466,39 +470,6 @@ impl Clasp {
         self.next_id.fetch_add(1, Ordering::SeqCst)
     }
 
-    async fn add_subscription(
-        &self,
-        pattern: &str,
-        cursor: Option<AtomicU64>,
-        limits: SubscribeLimits,
-        callback: SubscriptionCallback,
-    ) -> Result<u32> {
-        let id = self.next_request_id();
-        let resume = cursor.as_ref().map(|c| c.load(Ordering::SeqCst));
-        self.subscriptions.insert(
-            id,
-            ClientSubscription {
-                pattern: pattern.to_string(),
-                callback,
-                cursor,
-                since: AtomicU64::new(u64::MAX),
-                limits,
-            },
-        );
-
-        let msg = Message::Subscribe(SubscribeMessage {
-            id,
-            pattern: pattern.to_string(),
-            types: vec![],
-            options: Some(limits.options(resume)),
-        });
-
-        self.send_message(&msg).await?;
-
-        debug!("Subscribed to {} (id: {})", pattern, id);
-        Ok(id)
-    }
-
     /// Unsubscribe
     pub async fn unsubscribe(&self, id: u32) -> Result<()> {
         self.subscriptions.map.remove(&id);
@@ -828,7 +799,8 @@ fn handle_message(
                         continue;
                     }
                     if spelling::matches(&sub.pattern, &param.address) {
-                        (sub.callback)(param.value.clone(), &param.address);
+                        let callback = sub.held.as_ref().unwrap_or(&sub.callback);
+                        callback(param.value.clone(), &param.address);
                     }
                 }
             }
