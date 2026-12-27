@@ -60,5 +60,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 tokio-test = "0.4"
+enip = { path = "../../crates/enip", features = ["server"] }
 tempfile = "3"
 assert_matches = "1.5"

@@ -1706,6 +1706,7 @@ dependencies = [
  "clasp-bridge",
  "clasp-core",
  "clasp-industrial",
+ "enip",
  "futures",
  "serde",
  "serde_json",

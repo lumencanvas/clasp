@@ -224,6 +224,10 @@ async fn ready_lists_the_protocols_built_in() {
         ("modbus", cfg!(feature = "modbus")),
         ("modbus-rtu", cfg!(feature = "modbus-rtu")),
         ("opcua", cfg!(feature = "opcua")),
+        ("s7", cfg!(feature = "s7")),
+        ("logix", cfg!(feature = "logix")),
+        ("sparkplug", cfg!(feature = "sparkplug")),
+        ("sparkplug-edge", cfg!(feature = "sparkplug")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)
@@ -303,6 +307,34 @@ async fn midi_ports_are_listed_with_the_request_id() {
     assert!(response["data"]["outputs"].is_array());
 
     harness.shutdown().await.expect("Shutdown should succeed");
+}
+
+/// A browse answers by its request id, with what the device holds.
+#[cfg(feature = "logix")]
+#[tokio::test]
+async fn a_device_is_looked_through_with_the_request_id() {
+    let plc = enip::server::Controller::new();
+    plc.add("Speed", enip::Value::Real(12.5)).unwrap();
+    let server = enip::server::Server::bind("127.0.0.1:0", plc)
+        .await
+        .unwrap();
+    let addr = server.local_addr().unwrap();
+    let task = tokio::spawn(server.run());
+    let mut harness = ServiceHarness::start().await.expect("Service should start");
+
+    let request = serde_json::json!({
+        "type": "browse", "request_id": "b1", "protocol": "logix", "addr": addr.to_string(),
+    });
+    let response = harness
+        .request(&request.to_string())
+        .await
+        .expect("Browsing should answer");
+    assert_eq!(response["type"], "ok", "{response}");
+    assert_eq!(response["request_id"], "b1");
+    assert_eq!(response["data"]["found"][0]["source"], "Speed");
+
+    harness.shutdown().await.expect("Shutdown should succeed");
+    task.abort();
 }
 
 #[tokio::test]

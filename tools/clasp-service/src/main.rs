@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, RwLock};
 use tracing::{debug, error, info};
 use uuid::Uuid;
 
+mod browse;
 mod midi_ports;
 mod output;
 mod release;
@@ -56,6 +57,20 @@ enum Request {
     ListMidiPorts {
         #[serde(default)]
         request_id: Option<String>,
+    },
+    /// Look through an industrial device for points (OPC UA, Logix).
+    /// Answered on its own, by `request_id`, when the look is done.
+    #[serde(rename = "browse")]
+    Browse {
+        #[serde(default)]
+        request_id: Option<String>,
+        protocol: String,
+        addr: String,
+        #[serde(default)]
+        options: Option<serde_json::Value>,
+        /// Where to look: a node id, a tag; the device's top when absent.
+        #[serde(default)]
+        at: Option<String>,
     },
     #[serde(rename = "ping")]
     Ping,
@@ -650,6 +665,24 @@ async fn main() -> Result<()> {
                 debug!("Received: {}", trimmed);
 
                 let (response, is_shutdown) = match serde_json::from_str::<Request>(trimmed) {
+                    Ok(Request::Browse {
+                        request_id,
+                        protocol,
+                        addr,
+                        options,
+                        at,
+                    }) => {
+                        let ask = browse::Ask {
+                            request_id,
+                            protocol,
+                            addr,
+                            options,
+                            at,
+                        };
+                        let events = lines.clone();
+                        tokio::spawn(async move { events.write(&browse::answer(ask).await).await });
+                        continue;
+                    }
                     Ok(request) => {
                         let is_shutdown = matches!(request, Request::Shutdown);
                         (handle_request(&service, request).await, is_shutdown)
@@ -727,6 +760,7 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
                 .unwrap_or_else(|_| serde_json::json!({ "inputs": [], "outputs": [] })),
             request_id,
         },
+        Request::Browse { .. } => unreachable!("browse is answered on its own"),
         Request::Ping => Response::ok(serde_json::json!({"pong": true})),
         Request::Shutdown => Response::ok(serde_json::json!({"shutdown": true})),
     }
