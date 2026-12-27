@@ -119,6 +119,9 @@ impl<M: Memory + ?Sized> Sources for M {
         kind: Option<Kind>,
         access: Access,
     ) -> Result<Option<Kind>, String> {
+        if kind == Some(Kind::String(0)) {
+            return Err("a string here needs a length in bytes".into());
+        }
         let location = self.locate(&point.source, kind.unwrap_or(Kind::Bool))?;
         let kind = match kind {
             Some(kind) => kind,

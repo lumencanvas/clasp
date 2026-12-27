@@ -105,6 +105,10 @@ fn mistakes_are_refused_with_the_point_named() {
     )
     .contains("more than one read"));
     assert!(
+        refused(json!({"points": [{"name": "a", "source": "w:0", "type": "string"}]}))
+            .contains("needs a length")
+    );
+    assert!(
         refused(json!({"namespace": "/a/*", "points": [{"name": "a", "source": "w:0"}]}))
             .contains("namespace")
     );

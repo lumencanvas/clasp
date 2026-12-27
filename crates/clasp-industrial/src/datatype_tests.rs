@@ -133,7 +133,8 @@ fn type_names_from_plc_tools_are_taken() {
     assert_eq!(Kind::parse("dint", None), Ok(Kind::Int32));
     assert_eq!(Kind::parse("Word", None), Ok(Kind::Uint16));
     assert_eq!(Kind::parse("string", Some(10)), Ok(Kind::String(10)));
-    assert!(Kind::parse("string", None).is_err());
+    // A typed protocol needs no length; register devices refuse String(0).
+    assert_eq!(Kind::parse("string", None), Ok(Kind::String(0)));
     assert!(Kind::parse("complex", None).is_err());
     assert!(Order::parse("ACBD").is_err());
 }

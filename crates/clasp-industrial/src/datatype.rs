@@ -23,7 +23,8 @@ pub enum Kind {
     Bcd16,
     /// Eight decimal digits across two words.
     Bcd32,
-    /// Text of this many bytes, ended early by a zero byte.
+    /// Text of this many bytes, ended early by a zero byte. 0 when no
+    /// length was given: a typed protocol's text, as long as it is.
     String(u16),
 }
 
@@ -31,7 +32,7 @@ impl Kind {
     /// The kind a type name names. Besides the plain names, the IEC 61131
     /// ones PLC tools export are taken: `int` (16 bits), `uint`, `dint`,
     /// `udint`, `lint`, `ulint`, `word`, `dword`, `lword`, `real`, `lreal`.
-    /// A string needs `length`, in bytes.
+    /// A string takes `length`, in bytes, which register devices need.
     pub fn parse(name: &str, length: Option<u16>) -> Result<Kind, String> {
         let kind = match name.trim().to_ascii_lowercase().as_str() {
             "bool" | "boolean" | "bit" => Kind::Bool,
@@ -45,10 +46,7 @@ impl Kind {
             "float64" | "f64" | "double" | "lreal" => Kind::Float64,
             "bcd16" | "bcd" => Kind::Bcd16,
             "bcd32" => Kind::Bcd32,
-            "string" | "str" | "text" => match length {
-                Some(n) if n > 0 => Kind::String(n),
-                _ => return Err("a string needs a length in bytes".into()),
-            },
+            "string" | "str" | "text" => Kind::String(length.unwrap_or(0)),
             other => return Err(format!("{other:?} is not a type this gateway reads")),
         };
         Ok(kind)
