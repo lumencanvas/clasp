@@ -41,6 +41,10 @@ srad-app = { version = "0.4", optional = true }
 srad-client = { version = "0.4", optional = true }
 srad-types = { version = "0.4", optional = true }
 
+[[example]]
+name = "sparkplug_sim"
+required-features = ["sparkplug"]
+
 [dev-dependencies]
 tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "tcp-server"] }
 ua = { package = "async-opcua", version = "0.20.1", default-features = false, features = ["client", "server"] }
