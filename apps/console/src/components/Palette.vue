@@ -55,8 +55,10 @@ watch(text, (q) => {
 
 const hits = computed<Hit[]>(() => {
   const q = text.value.trim().toLowerCase()
+  // Hyphens count as spaces, so "allowed host" finds --console-allowed-host.
+  const words = (t: string) => t.toLowerCase().replace(/[-_]+/g, ' ').trim()
   const match = (...fields: (string | null | undefined)[]) =>
-    !q || fields.some((f) => f?.toLowerCase().includes(q))
+    !q || fields.some((f) => f != null && (f.toLowerCase().includes(q) || words(f).includes(words(q))))
   const out: Hit[] = []
   for (const p of pages()) {
     if (match(p.label, p.words)) out.push({ kind: 'Page', label: p.label, detail: p.to, to: p.to })

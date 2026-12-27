@@ -1,1 +1,0 @@
-import{B as e,X as t,z as n}from"./index-R4yVYrbF.js";function r(r,i){let a=t(null),o=t(``),s;async function c(){try{a.value=await r(),o.value=``}catch(e){o.value=e.message}}function l(){document.visibilityState===`visible`&&c()}return n(()=>{c(),s=window.setInterval(l,i)}),e(()=>window.clearInterval(s)),{data:a,error:o,reload:c}}export{r as t};
