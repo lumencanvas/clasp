@@ -62,10 +62,19 @@ pub trait HostBridges: Send + Sync + 'static {
         clasp_bridge_host::devices()
     }
 
+    /// Put back into `bridge` the secret options it shows as kept, from
+    /// the host's own copy of the bridge with its id, so it can be checked
+    /// as it would be saved. The default has no copy and refuses them.
+    fn keep_secrets(&self, bridge: &mut HostedBridge) -> Result<(), String> {
+        bridge.keep_secrets_from(None)
+    }
+
     /// What `bridge` would open, or why it could not run, and whether the
     /// address it listens on is taken now. Nothing stays open: the address
     /// is tried and let go.
     fn check(&self, bridge: &HostedBridge) -> Result<BridgeCheck, String> {
+        let mut bridge = bridge.clone();
+        self.keep_secrets(&mut bridge)?;
         bridge.check().map_err(|e| e.to_string())?;
         let reach = bridge.reach();
         let Some(listens) = reach.listens.clone() else {

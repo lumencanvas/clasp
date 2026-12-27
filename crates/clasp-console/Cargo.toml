@@ -39,6 +39,6 @@ libc = "0.2"
 
 [dev-dependencies]
 # A protocol to check bridges against.
-clasp-bridge-host = { workspace = true, features = ["osc"] }
+clasp-bridge-host = { workspace = true, features = ["osc", "mqtt"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

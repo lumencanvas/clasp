@@ -43,6 +43,11 @@ impl HostBridges for Kept {
         Ok(())
     }
 
+    fn keep_secrets(&self, bridge: &mut HostedBridge) -> Result<(), String> {
+        let bridges = self.bridges.lock().unwrap();
+        bridge.keep_secrets_from(bridges.iter().find(|b| b.id == bridge.id))
+    }
+
     fn remove(&self, id: &str) -> Result<bool, String> {
         let mut bridges = self.bridges.lock().unwrap();
         let before = bridges.len();
@@ -103,7 +108,16 @@ async fn an_admin_changes_bridges_secrets_stay_hidden_and_an_operator_restarts()
     assert_eq!(shown["options"]["password"], clasp_bridge_host::kept());
     assert!(!view.body.to_string().contains("hunter2"));
 
-    // Saving what the page showed keeps the password.
+    // Checking and saving what the page showed keeps the password.
+    let check = rig
+        .call(
+            "POST",
+            "/api/bridge-check",
+            Some(&admin),
+            Some(json!({ "bridge": shown })),
+        )
+        .await;
+    assert_eq!(check.status, StatusCode::OK, "{}", check.body);
     let again = json!({ "bridge": shown });
     let saved = rig
         .call("POST", "/api/bridges/broker", Some(&admin), Some(again))

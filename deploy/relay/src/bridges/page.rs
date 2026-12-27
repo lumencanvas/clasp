@@ -38,6 +38,11 @@ impl HostBridges for Page {
         })
     }
 
+    fn keep_secrets(&self, bridge: &mut HostedBridge) -> Result<(), String> {
+        let set = self.0.bridges();
+        bridge.keep_secrets_from(set.iter().find(|b| b.id == bridge.id))
+    }
+
     fn remove(&self, id: &str) -> Result<bool, String> {
         if !self.0.bridges().iter().any(|b| b.id == id) {
             return Ok(false);
