@@ -27,6 +27,9 @@ mod history;
 #[path = "http_cluster_tests.rs"]
 mod cluster;
 
+#[path = "http_diagnostics_tests.rs"]
+mod diagnostics;
+
 struct Rig {
     console: Console,
     app: axum::Router,

@@ -60,6 +60,15 @@ impl Window {
             _ => None,
         }
     }
+
+    /// How long it covers.
+    pub(crate) fn seconds(self) -> u64 {
+        match self {
+            Self::Hour => 3600,
+            Self::Day => 86_400,
+            Self::Week => 604_800,
+        }
+    }
 }
 
 struct Ring {
@@ -243,10 +252,11 @@ pub(crate) fn spawn(state: Weak<crate::State>) {
         loop {
             tick.tick().await;
             let Some(state) = state.upgrade() else { return };
-            let sample =
-                state
-                    .history
-                    .read(&state.router, crate::files::now(), SAMPLE_EVERY.as_secs());
+            let now = crate::files::now();
+            let sample = state
+                .history
+                .read(&state.router, now, SAMPLE_EVERY.as_secs());
+            state.refused.read(&state.router.refusals(), now);
             if primed {
                 state.history.record(sample);
             }

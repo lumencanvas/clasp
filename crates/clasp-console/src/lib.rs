@@ -39,8 +39,10 @@ pub mod accounts;
 pub mod actions;
 pub mod audit;
 pub mod bridges_host;
+mod checks;
 pub mod config;
 pub mod config_host;
+pub mod diagnostics_host;
 pub mod federation_host;
 mod files;
 mod history;
@@ -51,6 +53,8 @@ pub mod keys;
 pub mod password;
 mod process;
 pub mod reach;
+mod redact;
+mod refused;
 mod secret;
 pub mod setup;
 mod signins;
@@ -66,6 +70,7 @@ pub use actions::Action;
 pub use bridges_host::{BridgeCheck, BridgeView, HostBridges};
 pub use config::{ConsoleConfig, DEFAULT_BIND};
 pub use config_host::{Change, Changes, Checked, HostConfig, Outcome};
+pub use diagnostics_host::{Check, CheckState, HostDiagnostics, LogLevel, LogLine};
 pub use federation_host::{HostFederation, LeafLink};
 pub use history_host::{
     Answer, HistoryEntry, HistoryFacts, HistoryPage, HistoryQuery, HostHistory, StateAt,
@@ -86,6 +91,8 @@ pub(crate) struct State {
     pub(crate) host: RwLock<HostInfo>,
     pub(crate) accounts: Accounts,
     pub(crate) history: history::History,
+    /// Refusals by code and minute, sampled with the history.
+    pub(crate) refused: refused::Refused,
     /// Taps open, by the person who opened them.
     pub(crate) taps: std::sync::Mutex<std::collections::HashMap<String, usize>>,
     /// The keys the console makes, when the host checks them (see
@@ -100,6 +107,7 @@ pub(crate) struct State {
     pub(crate) bridges: RwLock<Option<Arc<dyn HostBridges>>>,
     pub(crate) record: RwLock<Option<Arc<dyn HostHistory>>>,
     pub(crate) federation: RwLock<Option<Arc<dyn HostFederation>>>,
+    pub(crate) diagnostics: RwLock<Option<Arc<dyn HostDiagnostics>>>,
     setup_token: RwLock<Option<String>>,
     /// Held while the console runs, so a password reset from the command
     /// line cannot be overwritten by it (see `files::hold`).
@@ -142,6 +150,7 @@ impl Console {
                 host: RwLock::new(host),
                 accounts,
                 history: history::History::default(),
+                refused: Default::default(),
                 taps: Default::default(),
                 keys: RwLock::new(None),
                 rules_file: RwLock::new(None),
@@ -150,6 +159,7 @@ impl Console {
                 bridges: RwLock::new(None),
                 record: RwLock::new(None),
                 federation: RwLock::new(None),
+                diagnostics: RwLock::new(None),
                 setup_token: RwLock::new(token),
                 _held: held,
             }),
@@ -206,6 +216,12 @@ impl Console {
     /// Show how `host`'s link to its federation hub is doing.
     pub fn use_federation(&self, host: Arc<dyn HostFederation>) {
         *self.state.federation.write().unwrap() = Some(host);
+    }
+
+    /// Run `host`'s health checks on the Diagnostics page, and show its
+    /// log level, metrics and recent warnings.
+    pub fn use_diagnostics(&self, host: Arc<dyn HostDiagnostics>) {
+        *self.state.diagnostics.write().unwrap() = Some(host);
     }
 
     /// Write down the sign-ins in effect, for the console's next start on

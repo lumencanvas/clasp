@@ -33,10 +33,12 @@ pub enum Action {
     Configure,
     /// Stop a bridge the host runs and start it again.
     RestartBridges,
+    /// Change what the host logs until it restarts.
+    SetLogLevel,
 }
 
 impl Action {
-    pub const ALL: [Action; 12] = [
+    pub const ALL: [Action; 13] = [
         Action::View,
         Action::Tap,
         Action::Write,
@@ -49,6 +51,7 @@ impl Action {
         Action::ManagePeople,
         Action::Configure,
         Action::RestartBridges,
+        Action::SetLogLevel,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -65,6 +68,7 @@ impl Action {
             Action::ManagePeople => "manage_people",
             Action::Configure => "configure",
             Action::RestartBridges => "restart_bridges",
+            Action::SetLogLevel => "set_log_level",
         }
     }
 
@@ -79,7 +83,8 @@ impl Action {
             | Action::EditRules
             | Action::Export
             | Action::SeeChanges
-            | Action::RestartBridges => Role::Operator,
+            | Action::RestartBridges
+            | Action::SetLogLevel => Role::Operator,
             Action::ManagePeople | Action::Configure => Role::Admin,
         }
     }

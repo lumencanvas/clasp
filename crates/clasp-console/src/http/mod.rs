@@ -5,9 +5,11 @@ mod address_api;
 mod assets;
 mod auth;
 mod bridges_api;
+mod bundle;
 mod changes;
 mod cluster_api;
 mod config_api;
+mod diagnostics_api;
 mod history_api;
 pub(crate) use config_api::CARRY;
 mod guard;
@@ -144,6 +146,11 @@ pub(crate) fn routes(state: Shared) -> axum::Router {
         .route("/history", get(history_api::facts))
         .route("/cluster", get(cluster_api::cluster))
         .route("/federation", get(cluster_api::federation))
+        .route("/diagnostics", get(diagnostics_api::diagnostics))
+        .route("/diagnostics/checks", get(diagnostics_api::checks))
+        .route("/log-level", post(diagnostics_api::set_log_level))
+        .route("/metrics", get(diagnostics_api::metrics))
+        .route("/support-bundle", get(bundle::bundle))
         .route("/history/search", get(history_api::search))
         .route("/history/at", get(history_api::state_at))
         .route("/rules", get(rules_list).post(rules_put))
