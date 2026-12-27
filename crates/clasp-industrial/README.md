@@ -12,10 +12,12 @@ Protocols in this release:
 | `modbus` | `modbus` (default) | Modbus TCP, or RTU frames over TCP for serial gateways |
 | `modbus-rtu` | `modbus-rtu` | Modbus RTU on a serial port |
 | `opcua` | `opcua` | An OPC UA server's nodes, through subscriptions |
+| `sparkplug` | `sparkplug` | The edge nodes on a Sparkplug B MQTT broker, as a host application |
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
-OpenSSL).
+OpenSSL), Sparkplug on [srad](https://crates.io/crates/srad) over
+[rumqttc](https://crates.io/crates/rumqttc).
 
 ## Quick start
 
@@ -177,6 +179,42 @@ print!("{}", clasp_industrial::points_csv(&found.found));
 
 The library's own log is kept quiet, as what it says comes back as
 statuses; a `RUST_LOG` naming `opcua` lets it speak.
+
+## Sparkplug B
+
+A Sparkplug gateway has no points: it is a host application on an MQTT
+broker, and every metric of every edge node and device it hears becomes a
+param at `<namespace>/<group>/<node>[/<device>]/<metric>`, announced from
+the birth with its type, unit, range, description and access. The address
+is the broker (`host`, `host:port`, or `mqtts://host`).
+
+```rust
+let bridge = clasp_industrial::create_bridge(BridgeSpec {
+    id: "plant".into(),
+    protocol: "sparkplug".into(),
+    addr: "10.0.0.9:1883".into(),
+    options: Some(json!({ "group": "Plant1" })),
+    ..Default::default()
+})?;
+```
+
+A death or a lost broker marks the node's metrics `offline` in `_quality`;
+a Quality property that is uncertain is noted there with the value set, and
+one that is bad or stale keeps the value back. A node heard without its
+birth is asked to rebirth. With `writes` on, a SET goes to the node as an
+NCMD or DCMD with the birth's alias and data type; a refused write, or one
+the node does not answer with data within 5 seconds, puts the value back.
+`_status` adds `nodes` and `devices` online.
+
+Options: `group` (one or a list; all when left out), `host_id`
+(`clasp-<id>`), `writes` (false), `rebirth` (true), `username`, `password`,
+`client_id`, `keep_alive` (30) and `tls_ca`.
+
+`clasp_industrial::sparkplug::mqtt` is srad's transport on rumqttc's MQTT
+3.1.1 client, for brokers such as Ignition's MQTT Distributor that do not
+speak MQTT 5; it serves edge nodes built with `srad-eon` as well as hosts.
+`examples/sparkplug_sim.rs` is an edge node, with a broker of its own when
+given `--broker`.
 
 ## Adding a protocol
 

@@ -13,14 +13,17 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | Modbus TCP, and RTU frames over TCP for serial gateways | `modbus` | [Modbus](modbus.md) |
 | Modbus RTU on a serial port | `modbus-rtu` | [Modbus](modbus.md#modbus-rtu) |
 | OPC UA, from an OPC UA server in a PLC, a SCADA system or a gateway product | `opcua` | [OPC UA](opcua.md) |
+| Sparkplug B, from the edge nodes on an MQTT broker (Ignition, Opto 22, PLC gateways) | `sparkplug` | [Sparkplug B](sparkplug.md) |
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 
-- `clasp bridge -b modbus` or `-b opcua` on any machine that reaches the device and the router.
+- `clasp bridge -b modbus`, `-b opcua` or `-b sparkplug` on any machine that reaches the device and the router.
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 
 The Bridge app's forms do not offer them yet.
+
+Sparkplug is the exception to the points below: its edge nodes announce their metrics themselves, and every one of them becomes a param. See [Sparkplug B](sparkplug.md).
 
 ## Points
 

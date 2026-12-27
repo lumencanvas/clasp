@@ -70,6 +70,7 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [Industrial Gateways](../protocols/industrial.md): PLC points as params, polling, status and safe writes
 - [Modbus Gateway](../protocols/modbus.md): Modbus TCP and RTU sources and options
 - [OPC UA Gateway](../protocols/opcua.md): OPC UA node ids, subscriptions, security and options
+- [Sparkplug B Gateway](../protocols/sparkplug.md): Sparkplug addresses, births and deaths, quality, writes and options
 
 ## Next Steps
 
