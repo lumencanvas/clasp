@@ -252,7 +252,7 @@ fn all() -> Vec<ProtocolInfo> {
             "broker",
             false,
             "/sparkplug",
-            vec![
+            broker_options(vec![
                 opt(
                     "group",
                     "list",
@@ -273,16 +273,28 @@ fn all() -> Vec<ProtocolInfo> {
                     "flag",
                     "Ask a node to rebirth when the gateway has missed something (on)",
                 ),
-                opt("username", "text", "The broker user"),
-                secret("password", "The broker password"),
-                opt("client_id", "text", "Its client id at the broker"),
-                opt("keep_alive", "number", "Seconds between keep-alives (30)"),
+            ]),
+        ),
+        info(
+            "sparkplug-edge",
+            "Sparkplug B edge node",
+            "broker",
+            false,
+            "/edge",
+            broker_options(vec![
+                opt("group", "text", "The Sparkplug group id (CLASP)"),
+                opt("node", "text", "The edge node id (the bridge's id)"),
                 opt(
-                    "tls_ca",
+                    "primary_host",
                     "text",
-                    "A PEM file of the CAs to trust for an mqtts:// broker",
+                    "A host to wait for before the node is born",
                 ),
-            ],
+                opt(
+                    "writes",
+                    "flag",
+                    "Let a host's commands write the params (off until turned on)",
+                ),
+            ]),
         ),
         info(
             "socketio",
@@ -297,6 +309,22 @@ fn all() -> Vec<ProtocolInfo> {
             ],
         ),
     ]
+}
+
+/// `options`, then what a bridge on an MQTT broker takes.
+fn broker_options(mut options: Vec<OptionInfo>) -> Vec<OptionInfo> {
+    options.extend([
+        opt("username", "text", "The broker user"),
+        secret("password", "The broker password"),
+        opt("client_id", "text", "Its client id at the broker"),
+        opt("keep_alive", "number", "Seconds between keep-alives (30)"),
+        opt(
+            "tls_ca",
+            "text",
+            "A PEM file of the CAs to trust for an mqtts:// broker",
+        ),
+    ]);
+    options
 }
 
 /// What every Modbus bridge takes, then `more`.
@@ -424,6 +452,7 @@ mod tests {
             "modbus-rtu",
             "opcua",
             "sparkplug",
+            "sparkplug-edge",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }

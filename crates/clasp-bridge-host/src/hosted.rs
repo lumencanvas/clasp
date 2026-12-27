@@ -48,7 +48,7 @@ pub fn default_addr(protocol: &str) -> Option<&'static str> {
         "midi" => "default",
         "artnet" => "0.0.0.0:6454",
         "sacn" => "",
-        "mqtt" | "sparkplug" => "localhost:1883",
+        "mqtt" | "sparkplug" | "sparkplug-edge" => "localhost:1883",
         // Clients of these two can write to the router with the bridge's
         // scopes, so they listen on this machine only unless told otherwise.
         "websocket" => "127.0.0.1:8080",
