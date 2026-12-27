@@ -41,6 +41,7 @@ pub mod point;
 pub mod s7;
 #[cfg(feature = "sparkplug")]
 pub mod sparkplug;
+pub mod studio;
 pub mod tia;
 
 pub use bridge::IndustrialBridge;

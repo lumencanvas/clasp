@@ -6,7 +6,8 @@
 //! `access`, `group`, `arm`, `description`. Fields may be quoted, with `""`
 //! for a quote inside. Commas, semicolons or tabs separate fields,
 //! whichever the header uses most. Empty rows and rows starting with `#`
-//! are skipped. A TIA Portal tag table is taken too: see [`crate::tia`].
+//! are skipped. A TIA Portal tag table is taken too (see [`crate::tia`]),
+//! and a Studio 5000 tag export (see [`crate::studio`]).
 
 use crate::point::{DeadbandConfig, PointConfig, ScaleConfig};
 
@@ -38,7 +39,11 @@ pub fn points_from_csv(text: &str) -> Result<Vec<PointConfig>, String> {
         .into_iter()
         .max_by_key(|d| first.matches(*d).count())
         .unwrap_or(',');
-    let mut rows = records(text, delimiter)?.into_iter();
+    let records = records(text, delimiter)?;
+    if let Some(points) = crate::studio::points(&records) {
+        return points;
+    }
+    let mut rows = records.into_iter();
     let Some((_, header)) = rows.next() else {
         return Err("the CSV is empty".into());
     };
