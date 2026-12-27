@@ -135,12 +135,13 @@ export const KIND_NAMES: Record<string, string> = {
   opcua: 'OPC UA server',
   s7: 'Siemens S7 PLC',
   logix: 'Allen-Bradley Logix controller',
+  bacnet: 'BACnet device',
   sparkplug: 'Sparkplug B broker',
   clasp: 'CLASP router',
 }
 
 /** The industrial protocols: a device read on a schedule, written only with its writes on. */
-export const INDUSTRIAL: readonly Protocol[] = ['modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'sparkplug']
+export const INDUSTRIAL: readonly Protocol[] = ['modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'bacnet', 'sparkplug']
 
 export function isIndustrial(protocol: string | undefined): boolean {
   return INDUSTRIAL.includes(protocol as Protocol)

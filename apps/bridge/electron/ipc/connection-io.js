@@ -19,6 +19,7 @@ const DEFAULT_NAMESPACES = {
   opcua: '/opcua',
   s7: '/s7',
   logix: '/logix',
+  bacnet: '/bacnet',
   sparkplug: '/sparkplug',
 };
 

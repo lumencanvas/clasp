@@ -5,7 +5,7 @@ import type { Connection, Protocol } from '../../lib/types'
 import type { Category } from '../../lib/catalog'
 import { categoryOf } from '../../lib/catalog'
 import { KIND_NAMES, isIndustrial, namespaceFor, receives, sends, type Side } from '../../lib/patch-model'
-import { KINDS, deviceNoun, hasPoints, planPointJacks, type Kind } from '../../lib/industrial'
+import { KINDS, browses, deviceNoun, hasPoints, planPointJacks, type Kind } from '../../lib/industrial'
 import { namespaceOf } from '../../lib/signal-address'
 import { useConnections } from '../../composables/useConnections'
 import { usePatch } from '../../composables/usePatch'
@@ -42,6 +42,7 @@ const FORMS: Record<Protocol, Component> = {
   opcua: markRaw(IndustrialForm),
   s7: markRaw(IndustrialForm),
   logix: markRaw(IndustrialForm),
+  bacnet: markRaw(IndustrialForm),
   sparkplug: markRaw(IndustrialForm),
 }
 
@@ -121,7 +122,7 @@ async function save() {
   }
   // A gateway reads only its points: with none it would not start.
   if (industrial.value && hasPoints(protocol.value) && !(config.value.points ?? []).some((p: { name?: string; source?: string }) => p.name && p.source)) {
-    notify(`Give it at least one point to read: ${protocol.value === 'opcua' || protocol.value === 'logix' ? `browse the ${deviceNoun(protocol.value)}, paste a tag list or add one` : 'paste a tag list or add one'}.`, 'error')
+    notify(`Give it at least one point to read: ${browses(protocol.value) ? `browse the ${deviceNoun(protocol.value)}, paste a tag list or add one` : 'paste a tag list or add one'}.`, 'error')
     return
   }
   busy.value = true

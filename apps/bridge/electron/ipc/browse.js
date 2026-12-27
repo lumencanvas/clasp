@@ -8,12 +8,12 @@ const { bridgeSpec } = require('./bridge-spec');
 const { browseOnService } = require('./bridge-service');
 
 /** The devices that can be looked through. */
-const BROWSES = ['opcua', 'logix'];
+const BROWSES = ['opcua', 'logix', 'bacnet'];
 
 /** The browse request for `connection` (the form's values) at `at`. */
 function browseRequest(connection, at) {
   const type = connection.type || connection.protocol;
-  if (!BROWSES.includes(type)) throw new Error('Only an OPC UA server or a Logix controller can be looked through');
+  if (!BROWSES.includes(type)) throw new Error('Only an OPC UA server, a Logix controller or a BACnet device can be looked through');
   const { source, source_addr, config } = bridgeSpec(connection).request;
   return { protocol: source, addr: source_addr, options: config, at };
 }

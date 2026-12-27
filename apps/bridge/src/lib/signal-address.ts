@@ -18,6 +18,7 @@ export const defaultNamespaces: Record<string, string> = {
   opcua: '/opcua',
   s7: '/s7',
   logix: '/logix',
+  bacnet: '/bacnet',
   sparkplug: '/sparkplug',
 }
 

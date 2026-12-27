@@ -21,8 +21,13 @@ describe('browseRequest', () => {
     })
   })
 
+  it('looks through a BACnet device at its address and port', () => {
+    const form = { type: 'bacnet', host: '10.0.0.40', port: 47809, points: [] }
+    expect(browseRequest(form, 'AV1')).toMatchObject({ protocol: 'bacnet', addr: '10.0.0.40:47809', at: 'AV1' })
+  })
+
   it('refuses a device that cannot be looked through, or has no address', () => {
-    expect(() => browseRequest({ type: 's7', host: '10.0.0.7' })).toThrow(/OPC UA server or a Logix/)
+    expect(() => browseRequest({ type: 's7', host: '10.0.0.7' })).toThrow(/OPC UA server, a Logix controller or a BACnet/)
     expect(() => browseRequest({ type: 'opcua' })).toThrow(/address/)
   })
 })

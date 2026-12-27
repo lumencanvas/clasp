@@ -38,6 +38,23 @@ describe('industrial connections', () => {
     expect(log).toBe('S7 10.0.0.7, 3 points, writes on')
   })
 
+  it('give a BACnet device its priority and changes of value', () => {
+    const { request, log } = bridgeSpec({
+      type: 'bacnet',
+      name: 'AHU 1',
+      host: '10.0.0.40',
+      port: 47809,
+      namespace: '/bacnet/ahu-1',
+      device: { device_id: 1001, priority: 8, cov: true },
+      points: [{ name: 'setpoint', source: 'AV1', access: 'readwrite' }],
+      writes: true,
+    })
+    expect(request.source).toBe('bacnet')
+    expect(request.source_addr).toBe('10.0.0.40:47809')
+    expect(request.config).toMatchObject({ device_id: 1001, priority: 8, cov: true, writes: true })
+    expect(log).toBe('BACnet 10.0.0.40:47809, 1 point, writes on')
+  })
+
   it('keep writes off unless they are turned on', () => {
     expect(bridgeSpec(press).request.config.writes).toBe(false)
   })

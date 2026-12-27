@@ -4,7 +4,7 @@
 // when the connection's writes are on.
 
 /** The industrial protocols, as the service names them. */
-const INDUSTRIAL = ['modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'sparkplug'];
+const INDUSTRIAL = ['modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'bacnet', 'sparkplug'];
 
 /** What the log calls each. */
 const NAMES = {
@@ -13,6 +13,7 @@ const NAMES = {
   opcua: 'OPC UA',
   s7: 'S7',
   logix: 'Logix',
+  bacnet: 'BACnet',
   sparkplug: 'Sparkplug B',
 };
 
@@ -68,7 +69,8 @@ function industrialSpec(config) {
   const type = config.type || config.protocol;
   const addr = deviceAddr(config);
   const options = industrialOptions(config);
-  const count = options.points ? `, ${options.points.length} points` : '';
+  const n = options.points?.length;
+  const count = options.points ? `, ${n} ${n === 1 ? 'point' : 'points'}` : '';
   return { addr, options, port: null, log: `${NAMES[type]} ${addr}${count}${options.writes ? ', writes on' : ''}` };
 }
 

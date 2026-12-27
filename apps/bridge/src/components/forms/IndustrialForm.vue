@@ -22,7 +22,7 @@ const serial = computed(() => protocol.value === 'modbus-rtu')
 const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
 
-const PORTS: Record<string, number> = { modbus: 502, s7: 102, logix: 44818, sparkplug: 1883 }
+const PORTS: Record<string, number> = { modbus: 502, s7: 102, logix: 44818, bacnet: 47808, sparkplug: 1883 }
 
 function update(field: string, value: any) {
   emit('update:modelValue', { ...props.modelValue, [field]: value })
@@ -129,6 +129,26 @@ const writesSaid = computed(() =>
       <input id="ind-lslot" class="input" inputmode="numeric" placeholder="0" :value="shown('slot')" @input="setDevice('slot', ($event.target as HTMLInputElement).value, true)" />
       <p class="form-hint">The controller's slot in the chassis: 0 for a CompactLogix. A route through modules, or a Micro800, is under More settings.</p>
     </div>
+    <template v-else-if="protocol === 'bacnet'">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="ind-devid">Device instance</label>
+          <input id="ind-devid" class="input" inputmode="numeric" placeholder="optional" :value="shown('device_id')" @input="setDevice('device_id', ($event.target as HTMLInputElement).value, true)" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ind-prio">Write priority</label>
+          <input id="ind-prio" class="input" inputmode="numeric" placeholder="16" :value="shown('priority')" @input="setDevice('priority', ($event.target as HTMLInputElement).value, true)" />
+        </div>
+      </div>
+      <p class="form-hint below">Writes command a present value at this priority, 1 highest to 16 lowest. Sending nothing (null) gives the priority back. The instance, if given, is checked when it connects.</p>
+      <div class="writes cov">
+        <div>
+          <b>Changes of value</b>
+          <small>The device sends each change, instead of being read every {{ modelValue.intervalMs || 1000 }} ms. Only present values.</small>
+        </div>
+        <button type="button" class="pb-switch" role="switch" :aria-checked="modelValue.device?.cov === true" aria-label="Changes of value" @click="setDevice('cov', modelValue.device?.cov === true ? undefined : true)" />
+      </div>
+    </template>
     <div v-else-if="modbus" class="form-group">
       <label class="form-label" for="ind-unit">Unit id</label>
       <input id="ind-unit" class="input" inputmode="numeric" placeholder="1" :value="shown('unit')" @input="setDevice('unit', ($event.target as HTMLInputElement).value, true)" />
@@ -180,6 +200,11 @@ const writesSaid = computed(() =>
       <div class="form-group">
         <label class="form-label" for="ind-ns">Address prefix</label>
         <input id="ind-ns" class="input" :placeholder="`/${protocol === 'modbus-rtu' ? 'modbus' : protocol}`" :value="modelValue.namespace ?? ''" @input="update('namespace', ($event.target as HTMLInputElement).value)" />
+      </div>
+      <div v-if="protocol === 'bacnet'" class="form-group">
+        <label class="form-label" for="ind-lport">Local port</label>
+        <input id="ind-lport" class="input" inputmode="numeric" placeholder="any" :value="shown('local_port')" @input="setDevice('local_port', ($event.target as HTMLInputElement).value, true)" />
+        <p class="form-hint">47808 for a device that answers only to that port. Only one program on this computer can have it.</p>
       </div>
       <template v-if="protocol === 'logix'">
         <div class="form-group">

@@ -1,5 +1,5 @@
 // Industrial devices in the patchbay: a PLC, a meter, an OPC UA server, a
-// Sparkplug broker. Each runs as a clasp-industrial gateway in the bridge
+// building controller, a Sparkplug broker. Each runs as a clasp-industrial gateway in the bridge
 // service: its points are params under the device's namespace, read on a
 // schedule, and written only with its writes on. Each point is a jack, so
 // cables run to and from it as soon as it is set up.
@@ -40,6 +40,11 @@ export const KINDS: Kind[] = [
     preset: {},
   },
   {
+    protocol: 'bacnet', title: 'BACnet device', tech: 'BACnet/IP, port 47808',
+    blurb: 'Building controllers, air handlers, VAV boxes and meters, by object.',
+    preset: {},
+  },
+  {
     protocol: 'sparkplug', title: 'Sparkplug B broker', tech: 'Sparkplug B on MQTT',
     blurb: "Edge nodes on an MQTT broker: their metrics come in by name, no point list needed.",
     preset: { host: 'localhost', port: 1883 },
@@ -59,7 +64,7 @@ export function deviceNoun(protocol: string): string {
 
 /** Whether the device can be looked through for points. */
 export function browses(protocol: string): boolean {
-  return protocol === 'opcua' || protocol === 'logix'
+  return protocol === 'opcua' || protocol === 'logix' || protocol === 'bacnet'
 }
 
 /** Whether the gateway takes a point list (a Sparkplug host learns its metrics). */
@@ -147,7 +152,10 @@ export interface GatewayStatus {
   state: string
   error?: string | null
   points?: number
+  /** Points not read. */
   bad?: number
+  /** Points read, but whose values are in doubt, by name. */
+  doubtful?: string[]
   last_write?: { point: string; ok: boolean; why?: string | null }
 }
 
@@ -183,11 +191,18 @@ export function gatewaySays(s: GatewayStatus | undefined, protocol: string): {
       }
     case 'up': {
       const bad = s.bad ?? 0
+      const doubtful = s.doubtful?.length ?? 0
+      const of = s.points ? ` of ${s.points}` : ''
+      const inDoubt = doubtful ? `${doubtful} ${doubtful === 1 ? 'value is' : 'values are'} in doubt.` : ''
       if (bad > 0) {
-        const of = s.points ? ` of ${s.points}` : ''
-        return { cls: 'warn', text: `${bad}${of} points not read`, note: refused ?? `${bad}${of} points are not read: the ${noun} refused them. Hover a point for why.` }
+        const notRead = `${bad}${of} ${bad === 1 && !of ? 'point is' : 'points are'} not read.`
+        return { cls: 'warn', text: `${bad}${of} points not read`, note: refused ?? [notRead, inDoubt, 'Hover one for why.'].filter(Boolean).join(' ') }
       }
-      return { cls: 'live', text: s.points ? `Reading ${s.points} points` : 'Working', note: refused }
+      return {
+        cls: 'live',
+        text: s.points ? `Reading ${s.points} points` : 'Working',
+        note: refused ?? (inDoubt ? `${inDoubt} Hover one for why.` : undefined),
+      }
     }
     default:
       return null

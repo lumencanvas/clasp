@@ -43,13 +43,18 @@ const gateway = computed(() => {
   return gatewaySays(statusOf(c.id), props.device.protocol)
 })
 
-/** Why a point's jack is not read, from its gateway; null when it is. */
-function badPoint(jack: Jack): string | null {
+/**
+ * What a point's gateway says of it: why it is not read, or why its value
+ * (shown) is in doubt. Null when it is good.
+ */
+function pointQuality(jack: Jack): { why: string; doubt: boolean } | null {
   const c = props.device.connection
   if (!gateway.value || !c?.points) return null
   const ns = namespaceOf(props.device.protocol as any, c.namespace)
   const p = c.points.find((x) => `${ns}${pointPath(x)}` === jack.endpoint.address)
-  return p ? qualityOf(c.id, p.name) ?? null : null
+  const why = p ? qualityOf(c.id, p.name) : undefined
+  if (!p || !why) return null
+  return { why, doubt: statusOf(c.id)?.doubtful?.includes(p.name) ?? false }
 }
 
 const icon = computed(() => {
@@ -152,8 +157,8 @@ function portState(jack: Jack) {
           <span class="jname">{{ jack.name }}</span>
           <span v-if="mode === 'pro'" class="addr">{{ endpointLabel(jack.endpoint) }}</span>
         </button>
-        <span v-if="badPoint(jack)" class="pb-readout bad" :title="badPoint(jack)!">not read</span>
-        <span v-else class="pb-readout">{{ readout(value(jack)?.value, jack.unit) }}</span>
+        <span v-if="pointQuality(jack) && !pointQuality(jack)!.doubt" class="pb-readout bad" :title="pointQuality(jack)!.why">not read</span>
+        <span v-else class="pb-readout" :class="{ doubt: pointQuality(jack) }" :title="pointQuality(jack)?.why">{{ readout(value(jack)?.value, jack.unit) }}</span>
         <button
           class="port"
           :data-port="`${side}:${key(jack)}`"
@@ -287,4 +292,5 @@ header {
 .note { margin: 0 var(--sp3) var(--sp3); padding: var(--sp2) var(--sp3); border-radius: var(--r-ctl); background: var(--amber-wash); color: var(--ink); font: 500 12px/1.4 var(--font-body); }
 .pb-dot.warn { background: var(--amber); }
 .pb-readout.bad { color: var(--ember); cursor: help; }
+.pb-readout.doubt { text-decoration: underline dotted var(--amber); text-underline-offset: 3px; cursor: help; }
 </style>

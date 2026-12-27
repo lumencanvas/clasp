@@ -78,6 +78,11 @@ describe('gatewaySays', () => {
     })
     expect(gatewaySays({ state: 'up', points: 12, bad: 0 }, 'opcua')).toEqual({ cls: 'live', text: 'Reading 12 points', note: undefined })
     expect(gatewaySays({ state: 'up', points: 12, bad: 2 }, 'modbus')).toMatchObject({ cls: 'warn', text: '2 of 12 points not read' })
+    expect(gatewaySays({ state: 'up', points: 12, bad: 2, doubtful: ['spare'] }, 'bacnet')?.note)
+      .toBe('2 of 12 points are not read. 1 value is in doubt. Hover one for why.')
+    expect(gatewaySays({ state: 'up', points: 12, bad: 0, doubtful: ['a', 'b'] }, 'opcua')).toEqual({
+      cls: 'live', text: 'Reading 12 points', note: '2 values are in doubt. Hover one for why.',
+    })
     expect(gatewaySays({ state: 'up', points: 3, bad: 0, last_write: { point: 'setpoint', ok: false, why: 'over 250' } }, 's7')?.note)
       .toBe('A write to setpoint was refused: over 250')
   })
