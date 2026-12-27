@@ -131,9 +131,10 @@ impl Hosting {
 /// Most bridges one relay keeps.
 const MOST_BRIDGES: usize = 64;
 
-/// Check the bridges that are new or changed, and that ids stay unique. A
-/// bridge that was already there is not checked again, so one this build
-/// cannot run does not hold up changes to the others.
+/// Check the bridges that are new or changed, and that ids stay unique and
+/// no two gateways share a namespace. A bridge that was already there is
+/// not checked again, so one this build cannot run does not hold up
+/// changes to the others.
 fn check_changed(before: &[HostedBridge], after: &[HostedBridge]) -> Result<(), String> {
     if after.len() > MOST_BRIDGES {
         return Err(format!("A relay runs at most {MOST_BRIDGES} bridges."));
@@ -145,6 +146,9 @@ fn check_changed(before: &[HostedBridge], after: &[HostedBridge]) -> Result<(), 
         }
         if !before.contains(bridge) {
             bridge.check().map_err(|e| e.to_string())?;
+            if let Some(why) = clasp_bridge_host::namespace_taken(bridge, after) {
+                return Err(why);
+            }
         }
     }
     Ok(())
@@ -169,5 +173,28 @@ mod tests {
         assert!(check_changed(&[], &twice)
             .unwrap_err()
             .contains("Two bridges"));
+    }
+
+    #[test]
+    fn two_gateways_may_not_share_a_namespace() {
+        let gateway = |id: &str, protocol: &str, ns: &str| -> HostedBridge {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "protocol": protocol, "addr": "127.0.0.1:1102",
+                "options": {"namespace": ns, "points": [{"name": "temp", "source": "DB1.DBD0", "type": "real"}]}
+            }))
+            .unwrap()
+        };
+        let line1 = gateway("line1", "s7", "/plant/line1");
+        let before = vec![line1.clone()];
+        let err = check_changed(
+            &before,
+            &[line1.clone(), gateway("plc", "s7", "/plant/line1")],
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("bridge line1 publishes in /plant/line1"),
+            "{err}"
+        );
+        assert!(check_changed(&before, &[line1, gateway("plc", "s7", "/plant/s7")]).is_ok());
     }
 }

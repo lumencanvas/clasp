@@ -78,11 +78,15 @@ pub trait HostBridges: Send + Sync + 'static {
         let mut bridge = bridge.clone();
         self.keep_secrets(&mut bridge)?;
         bridge.check().map_err(|e| e.to_string())?;
+        let all = self.list();
+        let others: Vec<HostedBridge> = all.iter().map(|b| b.settings.clone()).collect();
+        if let Some(why) = clasp_bridge_host::namespace_taken(&bridge, &others) {
+            return Err(why);
+        }
         let reach = bridge.reach();
         let Some(listens) = reach.listens.clone() else {
             return Ok(BridgeCheck { reach, taken: None });
         };
-        let all = self.list();
         // Running already on this address, it holds the port itself.
         let mine = all
             .iter()
