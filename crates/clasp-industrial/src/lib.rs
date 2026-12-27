@@ -37,7 +37,7 @@ pub mod opcua;
 pub mod point;
 
 pub use bridge::IndustrialBridge;
-pub use browse::{browse, browses, Browsed, Found};
+pub use browse::{browse, browses, points_csv, Browsed, Found};
 pub use config::Device;
 pub use csv::points_from_csv;
 pub use datatype::{Kind, Order};
