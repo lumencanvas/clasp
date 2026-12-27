@@ -403,19 +403,22 @@ impl Server {
         self
     }
 
-    /// Answer clients until the task is dropped.
+    /// Answer clients until the task is dropped, which drops their
+    /// sessions too, as a controller that goes away does.
     pub async fn run(self) {
+        let mut sessions = tokio::task::JoinSet::new();
         loop {
             let Ok((stream, _)) = self.listener.accept().await else {
                 continue;
             };
+            while sessions.try_join_next().is_some() {}
             let _ = stream.set_nodelay(true);
             let session = Session {
                 controller: self.controller.clone(),
                 conduct: self.conduct,
                 open: Vec::new(),
             };
-            tokio::spawn(session.serve(stream));
+            sessions.spawn(session.serve(stream));
         }
     }
 }
