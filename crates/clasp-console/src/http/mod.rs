@@ -212,19 +212,20 @@ async fn rules_list(_: guard::Caller) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "available": false, "file": null, "rules": [] }))
 }
 
+/// Signed in or not, as on a build with rules: only the answer differs.
 #[cfg(not(feature = "rules"))]
-async fn rules_put() -> ApiError {
+async fn rules_put(_: guard::Caller) -> ApiError {
+    no_rules()
+}
+
+#[cfg(not(feature = "rules"))]
+use rules_put as rules_enabled;
+#[cfg(not(feature = "rules"))]
+use rules_put as rules_remove;
+
+#[cfg(not(feature = "rules"))]
+fn no_rules() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "This build has no rules engine.")
-}
-
-#[cfg(not(feature = "rules"))]
-async fn rules_enabled() -> ApiError {
-    rules_put().await
-}
-
-#[cfg(not(feature = "rules"))]
-async fn rules_remove() -> ApiError {
-    rules_put().await
 }
 
 #[cfg(test)]

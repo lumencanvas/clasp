@@ -48,8 +48,8 @@ fn writes(rule: &Rule) -> impl Iterator<Item = &str> {
 }
 
 /// What may surprise someone about `rule` among `all`: the engine never
-/// starts a rule from another rule's write (only an interval rule's), so
-/// a rule watching what another writes does not fire from it.
+/// starts a rule from another rule's write, an interval rule's included,
+/// so a rule watching what another writes does not fire from it.
 fn notes(rule: &Rule, all: &[Rule]) -> Vec<String> {
     let watched = match &rule.trigger {
         Trigger::OnChange { pattern } | Trigger::OnEvent { pattern } => pattern.as_str(),
@@ -61,7 +61,7 @@ fn notes(rule: &Rule, all: &[Rule]) -> Vec<String> {
     };
     let mut out = Vec::new();
     for other in all {
-        if other.id == rule.id || matches!(other.trigger, Trigger::OnInterval { .. }) {
+        if other.id == rule.id {
             continue;
         }
         if let Some(address) = writes(other).find(|a| pattern.matches(a)) {
@@ -99,31 +99,46 @@ fn rules_error(e: clasp_rules::RulesError) -> ApiError {
     }
 }
 
+/// One write of the rules file at a time, each of the rules as they are
+/// when it starts, so the last write holds the last change.
+static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Write every rule to the host's rules file, if it named one.
 async fn keep(state: &Shared) -> Result<(), ApiError> {
     let Some(path) = state.rules_file.read().unwrap().clone() else {
         return Ok(());
     };
-    let rules: Vec<Rule> = state.router.rules().into_iter().map(|r| r.rule).collect();
-    let text = render_rules_file(&rules);
-    blocking(move || write_beside(&path, text.as_bytes()))
-        .await?
-        .map_err(|e| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("The change is live but the rules file could not be written: {e}"),
-            )
-        })
+    let router = state.router.clone();
+    blocking(move || {
+        let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let rules: Vec<Rule> = router.rules().into_iter().map(|r| r.rule).collect();
+        write_beside(&path, render_rules_file(&rules).as_bytes())
+    })
+    .await?
+    .map_err(|e| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("The change is live but the rules file could not be written: {e}"),
+        )
+    })
 }
 
-/// Replace `path` in one step, keeping its permissions.
+/// Replace `path` in one step, keeping its permissions. Where that cannot
+/// be done (a folder the relay may not write, or a file mounted on its own
+/// into a container, which cannot be renamed over), write it in place.
 fn write_beside(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let temp = path.with_extension("console-tmp");
-    std::fs::write(&temp, contents)?;
-    if let Ok(meta) = std::fs::metadata(path) {
-        std::fs::set_permissions(&temp, meta.permissions())?;
+    let swapped = std::fs::write(&temp, contents).and_then(|()| {
+        if let Ok(meta) = std::fs::metadata(path) {
+            std::fs::set_permissions(&temp, meta.permissions())?;
+        }
+        std::fs::rename(&temp, path)
+    });
+    if swapped.is_ok() {
+        return Ok(());
     }
-    std::fs::rename(&temp, path)
+    let _ = std::fs::remove_file(&temp);
+    std::fs::write(path, contents)
 }
 
 pub(crate) async fn list(State(state): State<Shared>, _: Caller) -> ApiResult<RulesBody> {
@@ -161,7 +176,7 @@ pub(crate) async fn put(
     let replaced = state.router.put_rule(rule.clone()).map_err(rules_error)?;
     let all: Vec<Rule> = state.router.rules().into_iter().map(|r| r.rule).collect();
     let shown = body(&rule, &all, 0, None);
-    keep(&state).await?;
+    // Audited before the file is written: the change is live either way.
     state.accounts.audit.record(
         &caller.user.name,
         if replaced { "change-rule" } else { "add-rule" },
@@ -169,6 +184,7 @@ pub(crate) async fn put(
         Some(shown.rule.to_string().chars().take(300).collect()),
         Some(caller.ip.to_string()),
     );
+    keep(&state).await?;
     let status = if replaced {
         StatusCode::OK
     } else {
@@ -193,7 +209,6 @@ pub(crate) async fn enabled(
         .router
         .set_rule_enabled(&id, body.enabled)
         .map_err(rules_error)?;
-    keep(&state).await?;
     state.accounts.audit.record(
         &caller.user.name,
         if body.enabled {
@@ -205,6 +220,7 @@ pub(crate) async fn enabled(
         None,
         Some(caller.ip.to_string()),
     );
+    keep(&state).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -215,7 +231,6 @@ pub(crate) async fn remove(
 ) -> Result<StatusCode, ApiError> {
     caller.may(Action::EditRules)?;
     state.router.remove_rule(&id).map_err(rules_error)?;
-    keep(&state).await?;
     state.accounts.audit.record(
         &caller.user.name,
         "remove-rule",
@@ -223,5 +238,6 @@ pub(crate) async fn remove(
         None,
         Some(caller.ip.to_string()),
     );
+    keep(&state).await?;
     Ok(StatusCode::NO_CONTENT)
 }

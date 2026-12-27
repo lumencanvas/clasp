@@ -26,8 +26,9 @@ const FILE: &str = "keys.json";
 pub struct Key {
     /// Short and stable: the first 12 hex digits of the digest.
     pub id: String,
-    /// What it is for, such as "Lighting desk". The router shows it as the
-    /// session's subject.
+    /// What it is for, such as "Lighting desk". Shown beside the session;
+    /// the session's subject is `ckey:` and the id, so a label cannot take
+    /// on someone else's identity in write rules.
     pub label: String,
     pub scopes: Vec<String>,
     pub created_at: u64,
@@ -53,6 +54,9 @@ impl Key {
 pub struct Keys {
     path: PathBuf,
     keys: RwLock<Vec<Key>>,
+    /// One change at a time: held across the file write, so that the lock
+    /// every new connection reads is not.
+    changing: std::sync::Mutex<()>,
 }
 
 /// The digest a key is found by.
@@ -74,6 +78,7 @@ impl Keys {
         Ok(Self {
             path,
             keys: RwLock::new(keys),
+            changing: std::sync::Mutex::new(()),
         })
     }
 
@@ -121,23 +126,23 @@ impl Keys {
             revoked_by: None,
             digest,
         };
-        let mut keys = self.keys.write().unwrap();
-        if keys.len() >= KEYS_MAX {
+        let _one = self.change();
+        let mut next = self.keys.read().unwrap().clone();
+        if next.len() >= KEYS_MAX {
             return Err(format!(
                 "{KEYS_MAX} keys are kept already. Forget revoked ones first."
             ));
         }
-        let mut next = keys.clone();
         next.push(key.clone());
         self.save(&next)?;
-        *keys = next;
+        *self.keys.write().unwrap() = next;
         Ok((token, key))
     }
 
     /// Stop a key working. Returns it as it now is.
     pub fn revoke(&self, id: &str, by: &str) -> Result<Key, String> {
-        let mut keys = self.keys.write().unwrap();
-        let mut next = keys.clone();
+        let _one = self.change();
+        let mut next = self.keys.read().unwrap().clone();
         let key = next
             .iter_mut()
             .find(|k| k.id == id)
@@ -148,26 +153,41 @@ impl Keys {
         }
         let key = key.clone();
         self.save(&next)?;
-        *keys = next;
+        *self.keys.write().unwrap() = next;
         Ok(key)
     }
 
     /// Drop a key that no longer works from the list.
     pub fn forget(&self, id: &str) -> Result<Key, String> {
         let now = files::now();
-        let mut keys = self.keys.write().unwrap();
-        let at = keys
+        let _one = self.change();
+        let mut next = self.keys.read().unwrap().clone();
+        let at = next
             .iter()
             .position(|k| k.id == id)
             .ok_or("There is no such key.")?;
-        if keys[at].live(now) {
+        if next[at].live(now) {
             return Err("Revoke the key before forgetting it.".into());
         }
-        let mut next = keys.clone();
         let key = next.remove(at);
         self.save(&next)?;
-        *keys = next;
+        *self.keys.write().unwrap() = next;
         Ok(key)
+    }
+
+    fn change(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What a session's subject names, if it is one of these keys.
+    pub fn label_of(&self, subject: &str) -> Option<String> {
+        let id = subject.strip_prefix("ckey:")?;
+        self.keys
+            .read()
+            .unwrap()
+            .iter()
+            .find(|k| k.id == id)
+            .map(|k| k.label.clone())
     }
 
     /// The digest of a key by id, to find the sessions that hold it.
@@ -203,7 +223,7 @@ impl TokenValidator for Keys {
             .filter_map(|s| Scope::parse(s).ok())
             .collect();
         let mut info = TokenInfo::new(format!("ckey:{}", key.id), scopes);
-        info.subject = Some(key.label.clone());
+        info.subject = Some(format!("ckey:{}", key.id));
         info.expires_at = key
             .expires_at
             .map(|at| UNIX_EPOCH + Duration::from_secs(at));
@@ -244,7 +264,11 @@ mod tests {
         let ValidationResult::Valid(info) = keys.validate(&token) else {
             panic!("a new key is valid")
         };
-        assert_eq!(info.subject.as_deref(), Some("Lighting desk"));
+        assert_eq!(info.subject, Some(format!("ckey:{}", key.id)));
+        assert_eq!(
+            keys.label_of(info.subject.as_deref().unwrap()).as_deref(),
+            Some("Lighting desk")
+        );
         assert_eq!(info.scopes.len(), 1);
 
         let reopened = Keys::open(&at).unwrap();

@@ -128,6 +128,8 @@ pub(crate) struct SessionBody {
     name: String,
     features: Vec<String>,
     subject: Option<String>,
+    /// The console key it connected with, by its label.
+    key_label: Option<String>,
     authenticated: bool,
     scopes: Vec<String>,
     transport: Option<&'static str>,
@@ -159,6 +161,7 @@ impl From<SessionInfo> for SessionBody {
             name: info.name,
             features: info.features,
             subject: info.subject,
+            key_label: None,
             authenticated: info.authenticated,
             scopes: info.scopes,
             transport: info.peer.map(|p| p.transport),
@@ -177,6 +180,15 @@ impl From<SessionInfo> for SessionBody {
     }
 }
 
+/// The body for a session, with the label of the console key it holds.
+fn labelled(state: &Shared, info: SessionInfo) -> SessionBody {
+    let mut body = SessionBody::from(info);
+    if let (Some(subject), Some(keys)) = (&body.subject, state.keys.read().unwrap().as_ref()) {
+        body.key_label = keys.label_of(subject);
+    }
+    body
+}
+
 pub(crate) async fn sessions(
     State(state): State<Shared>,
     _: Caller,
@@ -186,7 +198,7 @@ pub(crate) async fn sessions(
             .router
             .sessions()
             .into_iter()
-            .map(Into::into)
+            .map(|info| labelled(&state, info))
             .collect(),
     ))
 }
@@ -229,7 +241,7 @@ pub(crate) async fn session(
         .session(&id)
         .ok_or_else(|| ApiError::not_found("client"))?;
     Ok(Json(SessionDetail {
-        session: info.into(),
+        session: labelled(&state, info),
         subscription_list: state
             .router
             .subscriptions_of(&id)
@@ -285,6 +297,9 @@ pub(crate) struct ParamsQuery {
     pattern: String,
     #[serde(default = "page")]
     limit: usize,
+    /// Only addresses that start with this text.
+    #[serde(default)]
+    starts_with: String,
 }
 
 fn everything() -> String {
@@ -350,7 +365,11 @@ pub(crate) async fn params(
 ) -> ApiResult<ParamsBody> {
     let (params, total) = state
         .router
-        .params(&query.pattern, query.limit.clamp(1, 5000))
+        .params_starting(
+            &query.pattern,
+            &query.starts_with,
+            query.limit.clamp(1, 5000),
+        )
         .map_err(admin_error)?;
     Ok(Json(ParamsBody {
         params: params.into_iter().map(Into::into).collect(),
