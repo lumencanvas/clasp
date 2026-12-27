@@ -27,6 +27,7 @@ industrial = ["dep:clasp-industrial"]
 modbus = ["industrial", "clasp-industrial/modbus"]
 modbus-rtu = ["modbus", "clasp-industrial/modbus-rtu"]
 opcua = ["industrial", "clasp-industrial/opcua"]
+s7 = ["industrial", "clasp-industrial/s7"]
 sparkplug = ["industrial", "clasp-industrial/sparkplug"]
 
 [dependencies]

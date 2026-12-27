@@ -246,6 +246,7 @@ fn all() -> Vec<ProtocolInfo> {
             ]),
         ),
         info("opcua", "OPC UA", "url", false, "/opcua", opcua_options()),
+        info("s7", "Siemens S7", "device", false, "/s7", s7_options()),
         info(
             "sparkplug",
             "Sparkplug B",
@@ -372,6 +373,60 @@ fn modbus_options(more: Vec<OptionInfo>) -> Vec<OptionInfo> {
     options
 }
 
+/// What an S7 bridge takes.
+fn s7_options() -> Vec<OptionInfo> {
+    vec![
+        opt(
+            "points",
+            "points",
+            "The PLC's points: name, S7 address (DB1.DBD4, M0.1), type and more",
+        ),
+        opt("rack", "number", "The CPU's rack (0)"),
+        opt(
+            "slot",
+            "number",
+            "The CPU's slot (1 for an S7-1200 or S7-1500, 2 for an S7-300)",
+        ),
+        choice(
+            "connection",
+            &["pg", "op", "basic"],
+            "What the PLC takes the connection for (pg)",
+        ),
+        opt(
+            "local_tsap",
+            "text",
+            "In place of rack and slot, for a LOGO! or S7-200: this end's TSAP (01.00)",
+        ),
+        opt("remote_tsap", "text", "The PLC's TSAP (02.00)"),
+        opt(
+            "interval_ms",
+            "number",
+            "How often points are read, in ms (1000)",
+        ),
+        opt(
+            "groups",
+            "json",
+            "More poll groups, such as {\"fast\": 100}",
+        ),
+        opt(
+            "writes",
+            "flag",
+            "Let writes reach the PLC (off until turned on)",
+        ),
+        opt(
+            "timeout_ms",
+            "number",
+            "How long to wait for an answer (3000)",
+        ),
+        opt(
+            "max_gap",
+            "number",
+            "Unread bytes allowed inside one read (0)",
+        ),
+        opt("max_block", "number", "The most bytes one read takes (222)"),
+    ]
+}
+
 /// What an OPC UA bridge takes.
 fn opcua_options() -> Vec<OptionInfo> {
     vec![
@@ -451,6 +506,7 @@ mod tests {
             "modbus",
             "modbus-rtu",
             "opcua",
+            "s7",
             "sparkplug",
             "sparkplug-edge",
         ] {
