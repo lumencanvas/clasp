@@ -31,6 +31,8 @@
 //! The `server` feature adds a small PLC in memory ([`server::Server`])
 //! to test against.
 
+#![forbid(unsafe_code)]
+
 mod address;
 mod area;
 mod client;
