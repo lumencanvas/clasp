@@ -227,7 +227,7 @@ fn an_opcua_server_listens_here_and_says_what_it_lets_in() {
     // This machine only, unless told otherwise.
     assert_eq!(reach.listens.as_deref(), Some("tcp 127.0.0.1:4840"));
     assert!(!reach.every_interface && !reach.clients_write);
-    assert_eq!(reach.files.as_deref(), Some("pki/opcua-server"));
+    assert_eq!(reach.files.as_deref(), Some("pki/opcua-server/scada"));
     let open = server(json!({"namespace": "/plant", "writes": true}));
     assert!(open.reach().clients_write);
     // It serves a namespace it is given, and never in the open with a password.

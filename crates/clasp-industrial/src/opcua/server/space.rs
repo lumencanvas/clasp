@@ -18,12 +18,14 @@
 use clasp_core::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{error::TrySendError, Sender};
+use tracing::warn;
 use ua::nodes::{AccessLevel, NodeType, VariableBuilder};
 use ua::server::node_manager::memory::SimpleNodeManager;
 use ua::server::SubscriptionCache;
 use ua::types::{
-    DataTypeId, DataValue, NodeId, NumericRange, QualifiedName, StatusCode, VariableTypeId, Variant,
+    DataTypeId, DataValue, DateTime, NodeId, NumericRange, QualifiedName, StatusCode,
+    VariableTypeId, Variant,
 };
 
 use crate::opcua::value::from_variant;
@@ -47,6 +49,18 @@ struct Gateway {
 struct Var {
     kind: Option<Kind>,
     value: Value,
+    /// When the value last changed: its source timestamp, which a change
+    /// of status alone keeps.
+    at: DateTime,
+}
+
+/// What a client's write comes to, for the bridge.
+#[derive(Debug, PartialEq)]
+pub(super) enum Wrote {
+    /// A value for the router.
+    Value(String, Value),
+    /// A write refused, and why.
+    Refused(String, String),
 }
 
 /// The served params.
@@ -63,7 +77,7 @@ pub(super) struct Space {
     quality: HashMap<String, String>,
     /// Gateways by the namespace their `_status` is in.
     gateways: HashMap<String, Gateway>,
-    wrote: UnboundedSender<(String, Value)>,
+    wrote: Sender<Wrote>,
 }
 
 impl Space {
@@ -73,7 +87,7 @@ impl Space {
         ns: u16,
         namespace: &str,
         writes: bool,
-        wrote: UnboundedSender<(String, Value)>,
+        wrote: Sender<Wrote>,
     ) -> Space {
         let mut space = Space {
             manager,
@@ -108,10 +122,11 @@ impl Space {
         self.publish(changed);
     }
 
-    /// A client's write that reached the router: the variable holds it.
+    /// A client's write that reached the router: the variable holds it,
+    /// widened as a value from the router would widen it.
     pub fn written(&mut self, address: &str, value: Value) {
-        if let Some(var) = self.vars.get_mut(address) {
-            var.value = value;
+        if self.vars.contains_key(address) {
+            self.variable(address, value);
             self.publish(vec![address.to_string()]);
         }
     }
@@ -154,8 +169,19 @@ impl Space {
 
     /// A gateway's `_status`: the points under it that change status.
     fn gateway(&mut self, prefix: String, status: &Value) -> Vec<String> {
+        let under = format!("{prefix}/");
+        let points = |vars: &HashMap<String, Var>| {
+            vars.keys()
+                .filter(|a| a.starts_with(&under))
+                .cloned()
+                .collect()
+        };
         let Value::Map(map) = status else {
-            return Vec::new();
+            // Cleared: its points no longer go by it.
+            return match self.gateways.remove(&prefix) {
+                Some(_) => points(&self.vars),
+                None => Vec::new(),
+            };
         };
         let up = matches!(map.get("state"), Some(Value::String(s)) if s == "up");
         let doubtful = match map.get("doubtful") {
@@ -165,18 +191,16 @@ impl Space {
                 .collect(),
             _ => HashSet::new(),
         };
+        // A gateway first heard of is news even when down: its points
+        // may have been served before its status came.
+        let known = self.gateways.contains_key(&prefix);
         let g = self.gateways.entry(prefix.clone()).or_default();
-        if g.up == up && g.doubtful == doubtful {
+        if known && g.up == up && g.doubtful == doubtful {
             return Vec::new();
         }
         g.up = up;
         g.doubtful = doubtful;
-        let under = format!("{prefix}/");
-        self.vars
-            .keys()
-            .filter(|a| a.starts_with(&under))
-            .cloned()
-            .collect()
+        points(&self.vars)
     }
 
     /// The status a point is served with.
@@ -220,6 +244,9 @@ impl Space {
                 (Some(k), Some(w)) => Some(k.with(w)),
                 (k, w) => k.or(w),
             };
+            if var.value != value {
+                var.at = DateTime::now();
+            }
             var.value = value;
             if kind != var.kind {
                 var.kind = kind;
@@ -232,6 +259,22 @@ impl Space {
         let name = address.rsplit('/').next().unwrap_or(address).to_string();
         let id = self.id(address);
         let (data_type, rank) = data_type(wanted);
+        // Its shape and callback first: a writable node without them
+        // would take a write itself, never sending it to the router.
+        self.vars.insert(
+            address.to_string(),
+            Var {
+                kind: wanted,
+                value,
+                at: DateTime::now(),
+            },
+        );
+        self.note_shape(address);
+        if self.writes {
+            self.manager
+                .inner()
+                .add_write_callback(id.clone(), self.on_write(address.to_string()));
+        }
         {
             let space = self.manager.address_space();
             let mut space = space.write();
@@ -246,21 +289,10 @@ impl Space {
             if self.writes {
                 builder = builder.writable();
             }
-            builder.insert(&mut *space);
+            if !builder.insert(&mut *space) {
+                warn!("{address}: a node with its id is served already");
+            }
         }
-        if self.writes {
-            self.manager
-                .inner()
-                .add_write_callback(id, self.on_write(address.to_string()));
-        }
-        self.vars.insert(
-            address.to_string(),
-            Var {
-                kind: wanted,
-                value,
-            },
-        );
-        self.note_shape(address);
     }
 
     fn note_shape(&self, address: &str) {
@@ -270,7 +302,9 @@ impl Space {
         let mut shapes = self.shapes.lock().unwrap_or_else(|e| e.into_inner());
         match var.kind {
             Some(kind) => {
-                let json = kind == Kind::Text && !matches!(var.value, Value::String(_));
+                // Text that held a map or a list; a null says nothing.
+                let json =
+                    kind == Kind::Text && !matches!(var.value, Value::String(_) | Value::Null);
                 let json = json || shapes.get(address).is_some_and(|s| s.json);
                 shapes.insert(address.to_string(), Shape { kind, json });
             }
@@ -327,18 +361,26 @@ impl Space {
             .iter()
             .filter_map(|address| {
                 let var = self.vars.get(address)?;
-                let mut data = DataValue::new_now(to_variant(var.kind, &var.value));
-                data.status = Some(self.status(address));
+                let data = DataValue {
+                    value: Some(to_variant(var.kind, &var.value)),
+                    status: Some(self.status(address)),
+                    source_timestamp: Some(var.at),
+                    source_picoseconds: None,
+                    server_timestamp: Some(DateTime::now()),
+                    server_picoseconds: None,
+                };
                 Some((self.id(address), data))
             })
             .collect();
         if updates.is_empty() {
             return;
         }
-        let _ = self.manager.set_values(
+        if let Err(e) = self.manager.set_values(
             &self.subscriptions,
             updates.iter().map(|(id, data)| (id, None, data.clone())),
-        );
+        ) {
+            warn!("{}: serving values: {e}", self.namespace);
+        }
     }
 
     /// The callback a client's write to `address` comes through: checked,
@@ -350,8 +392,16 @@ impl Space {
         let shapes = Arc::clone(&self.shapes);
         let wrote = self.wrote.clone();
         move |data, range| {
+            let refuse = |status: StatusCode, why: &str| {
+                // Counted when there is room; the client is told anyway.
+                let _ = wrote.try_send(Wrote::Refused(address.clone(), why.to_string()));
+                status
+            };
             if !matches!(range, NumericRange::None) {
-                return StatusCode::BadIndexRangeInvalid;
+                return refuse(
+                    StatusCode::BadIndexRangeInvalid,
+                    "a part of a value is not written",
+                );
             }
             let shape = shapes
                 .lock()
@@ -360,23 +410,45 @@ impl Space {
                 .copied();
             let value = match written(shape, data.value.as_ref()) {
                 Ok(value) => value,
-                Err(status) => return status,
+                Err((status, why)) => return refuse(status, why),
             };
-            if wrote.send((address.clone(), value)).is_err() {
-                return StatusCode::BadServerHalted;
+            match wrote.try_send(Wrote::Value(address.clone(), value)) {
+                Ok(()) => StatusCode::Good,
+                Err(TrySendError::Full(_)) => StatusCode::BadResourceUnavailable,
+                Err(TrySendError::Closed(_)) => StatusCode::BadServerHalted,
             }
-            StatusCode::Good
         }
     }
 }
 
-/// The CLASP value a client's write gives a variable of `shape`.
-fn written(shape: Option<Shape>, variant: Option<&Variant>) -> Result<Value, StatusCode> {
-    let variant = variant.ok_or(StatusCode::BadTypeMismatch)?;
-    let value = from_variant(variant).map_err(|_| StatusCode::BadTypeMismatch)?;
+/// The CLASP value a client's write gives a variable of `shape`, or the
+/// status it is refused with and why.
+fn written(
+    shape: Option<Shape>,
+    variant: Option<&Variant>,
+) -> Result<Value, (StatusCode, &'static str)> {
+    const MISMATCH: (StatusCode, &str) = (StatusCode::BadTypeMismatch, "not a value of its type");
+    let variant = variant.ok_or(MISMATCH)?;
+    let value = from_variant(variant).map_err(|_| MISMATCH)?;
+    if matches!(value, Value::Null) {
+        return Err((
+            StatusCode::BadTypeMismatch,
+            "a client does not clear a param",
+        ));
+    }
+    // The server checks the element type, not whether it is a list.
+    if let Some(shape) = shape {
+        let list = matches!(
+            shape.kind,
+            Kind::Ints | Kind::Floats | Kind::Bools | Kind::Texts
+        );
+        if list != matches!(variant, Variant::Array(_)) {
+            return Err(MISMATCH);
+        }
+    }
     match (shape, value) {
         (Some(Shape { json: true, .. }), Value::String(text)) => {
-            serde_json::from_str(&text).map_err(|_| StatusCode::BadTypeMismatch)
+            serde_json::from_str(&text).map_err(|_| MISMATCH)
         }
         (
             Some(Shape {

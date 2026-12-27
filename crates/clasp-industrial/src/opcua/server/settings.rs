@@ -85,8 +85,12 @@ struct Options {
 }
 
 impl ServerSettings {
-    /// The settings for a server listening at `addr`.
-    pub fn from_options(addr: &str, options: &serde_json::Value) -> Result<ServerSettings, String> {
+    /// The settings for server `name` listening at `addr`.
+    pub fn from_options(
+        name: &str,
+        addr: &str,
+        options: &serde_json::Value,
+    ) -> Result<ServerSettings, String> {
         let options = match options {
             serde_json::Value::Null => serde_json::json!({}),
             other => other.clone(),
@@ -120,6 +124,13 @@ impl ServerSettings {
             _ => host.clone(),
         };
         let namespace_uri = match o.namespace_uri.map(|u| u.trim().to_string()) {
+            // OPC UA's own namespace is its core nodes': nothing of ours
+            // would be served there.
+            Some(u) if u.trim_end_matches('/') == "http://opcfoundation.org/UA" => {
+                return Err(
+                    "namespace_uri is OPC UA's own: give one of yours, such as urn:plant".into(),
+                )
+            }
             Some(u) if !u.is_empty() => u,
             _ => "urn:clasp".to_string(),
         };
@@ -137,7 +148,11 @@ impl ServerSettings {
             security,
             user,
             trust_clients: o.trust_clients.unwrap_or(false),
-            pki_dir: PathBuf::from(o.pki_dir.unwrap_or_else(|| "pki/opcua-server".into())),
+            // Its own: the certificate in it names this server.
+            pki_dir: match o.pki_dir.map(|d| d.trim().to_string()) {
+                Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+                _ => PathBuf::from("pki/opcua-server").join(name),
+            },
             writes: o.writes.unwrap_or(false),
         })
     }
@@ -204,7 +219,7 @@ mod tests {
     use serde_json::json;
 
     fn settings(addr: &str, options: serde_json::Value) -> Result<ServerSettings, String> {
-        ServerSettings::from_options(addr, &options)
+        ServerSettings::from_options("scada", addr, &options)
     }
 
     #[test]
@@ -252,7 +267,13 @@ mod tests {
         assert_eq!(s.security, Security::None);
         assert_eq!(s.user, None);
         assert!(!s.trust_clients && !s.writes);
-        assert_eq!(s.pki_dir, PathBuf::from("pki/opcua-server"));
+        assert_eq!(s.pki_dir, PathBuf::from("pki/opcua-server/scada"));
+        let e = settings(
+            "127.0.0.1",
+            json!({"namespace": "/p", "namespace_uri": "http://opcfoundation.org/UA/"}),
+        )
+        .unwrap_err();
+        assert!(e.contains("OPC UA's own"), "{e}");
     }
 
     #[test]

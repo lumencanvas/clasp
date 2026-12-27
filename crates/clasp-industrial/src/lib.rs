@@ -255,8 +255,9 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
         }
         #[cfg(feature = "opcua-server")]
         "opcua-server" => {
-            let settings = opcua::server::ServerSettings::from_options(&spec.addr, &options)
-                .map_err(BridgeError::Mapping)?;
+            let settings =
+                opcua::server::ServerSettings::from_options(&spec.id, &spec.addr, &options)
+                    .map_err(BridgeError::Mapping)?;
             Ok(Box::new(opcua::server::OpcUaServer::new(name, settings)))
         }
         #[cfg(feature = "sparkplug")]

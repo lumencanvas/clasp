@@ -81,7 +81,7 @@ fn a_clients_write_as_a_clasp_value() {
         )])))
     );
     assert_eq!(
-        written(shape(Kind::Text, true), Some(&Variant::from("on"))),
+        written(shape(Kind::Text, true), Some(&Variant::from("on"))).map_err(|e| e.0),
         Err(StatusCode::BadTypeMismatch)
     );
     // A whole number to a param that holds one is one.
@@ -94,7 +94,35 @@ fn a_clients_write_as_a_clasp_value() {
         Ok(Value::Float(4.5))
     );
     assert_eq!(
-        written(shape(Kind::Int, false), None),
+        written(shape(Kind::Int, false), None).map_err(|e| e.0),
         Err(StatusCode::BadTypeMismatch)
     );
+}
+
+#[test]
+fn a_write_keeps_to_the_variables_shape() {
+    let shape = |kind| Some(Shape { kind, json: false });
+    let refused = |shape, v: Variant| written(shape, Some(&v)).map_err(|e| e.0);
+    // A list to a scalar, or a scalar to a list: the server checks only
+    // the element type.
+    assert_eq!(
+        refused(shape(Kind::Float), Variant::from(vec![1.0f64, 2.0])),
+        Err(StatusCode::BadTypeMismatch)
+    );
+    assert_eq!(
+        refused(shape(Kind::Floats), Variant::Double(1.0)),
+        Err(StatusCode::BadTypeMismatch)
+    );
+    assert_eq!(
+        refused(shape(Kind::Floats), Variant::from(vec![1.0f64])),
+        Ok(Value::Array(vec![Value::Float(1.0)]))
+    );
+    // A client does not clear a param.
+    let why = written(shape(Kind::Float), Some(&Variant::Empty))
+        .unwrap_err()
+        .1;
+    assert!(why.contains("clear"), "{why}");
+    assert!(written(None, Some(&Variant::Empty)).is_err());
+    // Untyped yet: whatever it is given.
+    assert_eq!(refused(None, Variant::Double(5.0)), Ok(Value::Float(5.0)));
 }

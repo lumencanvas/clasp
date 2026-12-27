@@ -478,7 +478,7 @@ fn opcua_server_options() -> Vec<OptionInfo> {
         opt(
             "pki_dir",
             "text",
-            "Where its certificate and the clients' are kept (pki/opcua-server)",
+            "Where its certificate and the clients' are kept (pki/opcua-server/<id>)",
         ),
         opt(
             "namespace_uri",

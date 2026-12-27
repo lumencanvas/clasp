@@ -135,10 +135,20 @@ async fn params_are_served_with_their_quality_and_take_writes() {
         ("/plant/press/spare", Value::Float(0.0)),
         ("/plant/press/gone", Value::Float(5.0)),
         ("/plant/press/ok", Value::Float(7.0)),
+        ("/plant/mixer/speed", Value::Float(40.0)),
         ("/elsewhere/temp", Value::Float(1.0)),
     ] {
         server.send(set(address, value)).await.unwrap();
     }
+    // A gateway that is down from the first, its status after its points.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    server
+        .send(set(
+            "/plant/mixer/_status",
+            Value::Map(HashMap::from([("state".to_string(), text("down"))])),
+        ))
+        .await
+        .unwrap();
     server
         .send(set(
             "/plant/press/_status",
@@ -159,6 +169,7 @@ async fn params_are_served_with_their_quality_and_take_writes() {
         { "name": "spare", "source": node("/plant/press/spare") },
         { "name": "gone", "source": node("/plant/press/gone") },
         { "name": "ok", "source": node("/plant/press/ok") },
+        { "name": "mixer", "source": node("/plant/mixer/speed") },
         { "name": "elsewhere", "source": node("/elsewhere/temp") },
         { "name": "status", "source": node("/plant/press/_status") },
     ]);
@@ -181,8 +192,14 @@ async fn params_are_served_with_their_quality_and_take_writes() {
             && s.get("/seen/_quality/gone").is_some()
             && s.get("/seen/_quality/spare").is_some()
             && s.get("/seen/_quality/elsewhere").is_some()
+            && s.get("/seen/_quality/mixer").is_some()
     })
     .await;
+    assert_eq!(seen.get("/seen/mixer"), Some(&Value::Float(40.0)));
+    assert_eq!(
+        seen.get("/seen/_quality/mixer"),
+        Some(&text("UncertainLastUsableValue"))
+    );
     assert_eq!(seen.get("/seen/run"), Some(&Value::Bool(true)));
     // Every number a Double.
     assert_eq!(seen.get("/seen/setpoint"), Some(&Value::Float(500.0)));
@@ -258,7 +275,7 @@ async fn params_are_served_with_their_quality_and_take_writes() {
             s.status(SERVED, "writes") == Some(Value::Int(3))
         })
         .await;
-    assert_eq!(router.status(SERVED, "points"), Some(Value::Int(8)));
+    assert_eq!(router.status(SERVED, "points"), Some(Value::Int(9)));
     // Its status is its own, never in place of a gateway's.
     assert_eq!(router.get("/plant/_status"), None);
     assert_eq!(router.get("/plant/press/_status"), None);
@@ -384,6 +401,26 @@ async fn encrypted_with_a_user_and_nobody_else() {
             }),
         )
     };
+    // Anonymous, and in the open: no endpoint takes it.
+    let mut open = bridge(
+        "opcua",
+        "client",
+        format!("opc.tcp://127.0.0.1:{port}/"),
+        json!({
+            "namespace": "/seen",
+            "points": [{ "name": "temp", "source": node("/plant/temp") }],
+            "pki_dir": pki.path().join("open"),
+        }),
+    );
+    let mut turned_away = Seen::new(open.start().await.unwrap());
+    turned_away
+        .until("the open client turned away", |s| {
+            s.status("/seen", "state") == Some(text("down"))
+        })
+        .await;
+    assert_eq!(turned_away.get("/seen/temp"), None);
+    open.stop().await.unwrap();
+
     let mut wrong = client("not-it", "wrong");
     let mut refused = Seen::new(wrong.start().await.unwrap());
     refused
@@ -403,5 +440,43 @@ async fn encrypted_with_a_user_and_nobody_else() {
     })
     .await;
     right.stop().await.unwrap();
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn served_on_ipv6() {
+    let Ok(probe) = std::net::TcpListener::bind("[::1]:0") else {
+        return; // No IPv6 here.
+    };
+    let port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let pki = tempfile::tempdir().unwrap();
+    let mut server = bridge(
+        "opcua-server",
+        "scada",
+        format!("[::1]:{port}"),
+        json!({ "namespace": "/plant", "pki_dir": pki.path().join("server") }),
+    );
+    let _router = Seen::new(server.start().await.unwrap());
+    server
+        .send(set("/plant/temp", Value::Float(21.5)))
+        .await
+        .unwrap();
+    let mut client = bridge(
+        "opcua",
+        "client",
+        format!("opc.tcp://[::1]:{port}/"),
+        json!({
+            "namespace": "/seen",
+            "points": [{ "name": "temp", "source": node("/plant/temp") }],
+            "pki_dir": pki.path().join("client"),
+        }),
+    );
+    let mut seen = Seen::new(client.start().await.unwrap());
+    seen.until("the value over IPv6", |s| {
+        s.get("/seen/temp") == Some(&Value::Float(21.5))
+    })
+    .await;
+    client.stop().await.unwrap();
     server.stop().await.unwrap();
 }

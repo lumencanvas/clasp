@@ -29,7 +29,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc::{self, UnboundedReceiver};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 use ua::server::diagnostics::NamespaceMetadata;
@@ -41,7 +41,7 @@ use ua::server::{
 pub use settings::{Security, ServerSettings, OPTIONS, PORT};
 
 use crate::engine::status::{served_status, Status};
-use space::Space;
+use space::{Space, Wrote};
 
 /// The token id of the one user.
 const USER: &str = "user";
@@ -52,6 +52,8 @@ pub struct OpcUaServer {
     settings: Arc<ServerSettings>,
     values: Option<mpsc::Sender<(String, Value)>>,
     task: Option<JoinHandle<()>>,
+    /// To stop the server should its task not end in time.
+    handle: Option<ServerHandle>,
 }
 
 impl OpcUaServer {
@@ -66,6 +68,7 @@ impl OpcUaServer {
             settings: Arc::new(settings),
             values: None,
             task: None,
+            handle: None,
         }
     }
 
@@ -84,11 +87,17 @@ fn build(
     } else {
         ANONYMOUS_USER_TOKEN_ID.to_string()
     }];
+    // The host goes into the endpoints' URLs, where IPv6 takes brackets.
+    let host = if settings.endpoint_host.contains(':') {
+        format!("[{}]", settings.endpoint_host)
+    } else {
+        settings.endpoint_host.clone()
+    };
     let mut builder = ServerBuilder::new()
         .application_name(format!("CLASP {name}"))
         .application_uri(format!("urn:clasp:opcua-server:{name}"))
         .product_uri("urn:clasp")
-        .host(settings.endpoint_host.clone())
+        .host(host)
         .port(settings.port)
         .pki_dir(&settings.pki_dir)
         .create_sample_keypair(true)
@@ -146,7 +155,9 @@ impl Bridge for OpcUaServer {
         let ns = handle
             .get_namespace_index(&settings.namespace_uri)
             .ok_or_else(|| BridgeError::Other("the server has no namespace".into()))?;
-        let (wrote, wrote_inbox) = mpsc::unbounded_channel();
+        // Bounded: a client writing faster than the router takes it is
+        // told the server is busy.
+        let (wrote, wrote_inbox) = mpsc::channel(1024);
         let space = Space::new(
             manager,
             Arc::clone(handle.subscriptions()),
@@ -162,6 +173,15 @@ impl Bridge for OpcUaServer {
             settings.namespace,
             settings.url()
         );
+        if settings.writes && settings.user.is_none() && !loopback(&settings.host) {
+            warn!(
+                "{}: any client that reaches {} may write the params under {}",
+                self.config.name,
+                settings.url(),
+                settings.namespace
+            );
+        }
+        self.handle = Some(handle.clone());
         let (events, receiver) = mpsc::channel(256);
         let (values, inbox) = mpsc::channel(1024);
         let mut status = Status::new(target(&settings), 0);
@@ -187,11 +207,17 @@ impl Bridge for OpcUaServer {
 
     async fn stop(&mut self) -> Result<()> {
         self.values = None;
+        let handle = self.handle.take();
         if let Some(mut task) = self.task.take() {
             if tokio::time::timeout(Duration::from_secs(6), &mut task)
                 .await
                 .is_err()
             {
+                // The task owns the server: stop it as well, or it would
+                // keep the port and go on serving what it last had.
+                if let Some(handle) = &handle {
+                    handle.cancel();
+                }
                 task.abort();
             }
         }
@@ -241,6 +267,14 @@ fn collect(message: Message, out: &mut Vec<(String, Value)>) {
     }
 }
 
+/// Whether `host` is this computer only.
+fn loopback(host: &str) -> bool {
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 fn target(settings: &ServerSettings) -> String {
     format!("opcua server {} at {}", settings.namespace, settings.url())
 }
@@ -261,12 +295,11 @@ impl Serve {
     async fn run(
         mut self,
         mut inbox: mpsc::Receiver<(String, Value)>,
-        mut wrote: UnboundedReceiver<(String, Value)>,
+        mut wrote: mpsc::Receiver<Wrote>,
         mut server: JoinHandle<std::result::Result<(), String>>,
         handle: ServerHandle,
     ) {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
-        let mut serving = true;
         self.flush().await;
         loop {
             tokio::select! {
@@ -282,9 +315,17 @@ impl Serve {
                     }
                     None => break,
                 },
-                Some((address, value)) = wrote.recv() => self.wrote(address, value),
-                ended = &mut server, if serving => {
-                    serving = false;
+                Some(wrote) = wrote.recv() => match wrote {
+                    Wrote::Value(address, value) => self.wrote(address, value),
+                    Wrote::Refused(address, why) => {
+                        let name = self.name(&address);
+                        debug!("{}: refused a client's write to {name}: {why}", self.status.target);
+                        self.status.wrote(&name, &Value::Null, Some(why));
+                    }
+                },
+                ended = &mut server => {
+                    // Ended by itself: the bridge ends with it, so its host
+                    // starts it again.
                     let why = match ended {
                         Ok(Ok(())) => "the server stopped".to_string(),
                         Ok(Err(e)) => e,
@@ -292,16 +333,17 @@ impl Serve {
                     };
                     warn!("{}: {why}", self.status.target);
                     self.status.set("down", Some(why));
+                    self.flush().await;
+                    return;
                 }
                 _ = tick.tick() => {}
             }
             self.flush().await;
         }
         handle.cancel();
-        if serving
-            && tokio::time::timeout(Duration::from_secs(3), &mut server)
-                .await
-                .is_err()
+        if tokio::time::timeout(Duration::from_secs(3), &mut server)
+            .await
+            .is_err()
         {
             server.abort();
         }
@@ -309,13 +351,18 @@ impl Serve {
         self.flush().await;
     }
 
+    /// A param's address under the namespace.
+    fn name(&self, address: &str) -> String {
+        address
+            .strip_prefix(self.settings.namespace.as_str())
+            .unwrap_or(address)
+            .trim_start_matches('/')
+            .to_string()
+    }
+
     /// A client's write, checked by the server: to the router, and held.
     fn wrote(&mut self, address: String, value: Value) {
-        let name = address
-            .strip_prefix(self.settings.namespace.as_str())
-            .unwrap_or(&address)
-            .trim_start_matches('/')
-            .to_string();
+        let name = self.name(&address);
         info!("{}: a client wrote {name} = {value:?}", self.status.target);
         self.status.wrote(&name, &value, None);
         self.space.written(&address, value.clone());

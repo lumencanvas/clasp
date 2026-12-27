@@ -216,7 +216,10 @@ impl HostedBridge {
             },
             "opcua-server" => Reach {
                 clients_write: self.options.get("writes").and_then(Value::as_bool) == Some(true),
-                files: Some(option("pki_dir").unwrap_or("pki/opcua-server").to_string()),
+                files: Some(match option("pki_dir").map(str::trim) {
+                    Some(dir) if !dir.is_empty() => dir.to_string(),
+                    _ => format!("pki/opcua-server/{}", self.id),
+                }),
                 ..listen("tcp")
             },
             "opcua" => {
