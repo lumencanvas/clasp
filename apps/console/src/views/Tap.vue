@@ -15,7 +15,7 @@ const KEEP = 500
 const TYPES = ['param', 'event', 'stream', 'gesture', 'timeline'] as const
 
 const route = useRoute()
-const patterns = ref('/**')
+const patterns = ref(typeof route.query.patterns === 'string' ? route.query.patterns : '/**')
 // Only what one client wrote: from the Clients page, or picked here.
 const writer = ref(typeof route.query.writer === 'string' ? route.query.writer : '')
 const names = ref(new Map<string, string>())

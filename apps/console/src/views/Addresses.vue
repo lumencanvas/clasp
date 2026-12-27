@@ -10,7 +10,8 @@ const LIMIT = 2000
 const route = useRoute()
 // Opened on one address (from search): show its parent, select it.
 const opened = typeof route.query.at === 'string' ? route.query.at : ''
-const prefix = ref(opened ? opened.slice(0, opened.lastIndexOf('/')) : '')
+// Or on a part of the address space (from the Bridges page).
+const prefix = ref(typeof route.query.prefix === 'string' ? route.query.prefix : opened ? opened.slice(0, opened.lastIndexOf('/')) : '')
 const filter = ref('')
 const params = shallowRef<Param[]>([])
 const total = ref(0)

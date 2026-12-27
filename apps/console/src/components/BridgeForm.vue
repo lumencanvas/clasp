@@ -1,0 +1,256 @@
+<script setup lang="ts">
+// Add or change one bridge: the protocol, where it listens or connects,
+// where it sends, and its options. What it would open is checked by the
+// relay as you go, with the same checks a save makes.
+import { computed, onMounted, ref, watch } from 'vue'
+import { api } from '../lib/api'
+import { KEPT, freshId, isKept, reachLines, type Checked, type Devices, type HostedBridge, type OptionInfo, type ProtocolInfo } from '../lib/bridges'
+
+const props = defineProps<{ bridge: HostedBridge; isNew: boolean; protocols: ProtocolInfo[]; taken: string[]; addresses: string[] }>()
+const emit = defineEmits<{ save: [bridge: HostedBridge]; cancel: [] }>()
+
+const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
+const draft = ref<HostedBridge>({ addr: '', output: '', ...copy(props.bridge) })
+if (!draft.value.options) draft.value.options = {}
+const options = computed(() => draft.value.options as Record<string, unknown>)
+
+const protocol = computed(() => props.protocols.find((p) => p.name === draft.value.protocol))
+const devices = ref<Devices | null>(null)
+const reach = ref<Checked | null>(null)
+const problem = ref('')
+const checking = ref(false)
+
+function pick(name: string) {
+  const taken = props.taken
+  const wasDefault = !draft.value.id || /^[a-z]+-\d+$/.test(draft.value.id)
+  draft.value = { id: wasDefault ? freshId(name, taken) : draft.value.id, label: draft.value.label, protocol: name, addr: '', output: '', options: {} }
+}
+
+/** Addresses offered for a bind address: every interface, this machine only, each interface. */
+const bindChoices = computed(() => {
+  if (protocol.value?.addr_kind !== 'bind') return []
+  const port = (protocol.value?.default_addr ?? '').split(':').pop() || ''
+  if (!port) return []
+  return ['0.0.0.0', '127.0.0.1', ...props.addresses.filter((a) => a !== '127.0.0.1' && !a.includes(':'))].map((a) => `${a}:${port}`)
+})
+
+const needsDevices = computed(() => {
+  const p = protocol.value
+  return !!p && (p.addr_kind === 'serial' || p.addr_kind === 'midi' || (p.takes_output && p.name === 'midi'))
+})
+
+async function loadDevices() {
+  try {
+    devices.value = await api.get<Devices>('/bridge-devices')
+  } catch {
+    devices.value = { serial_ports: [], midi_inputs: [], midi_outputs: [] }
+  }
+}
+onMounted(() => needsDevices.value && loadDevices())
+
+const usbPorts = computed(() => (devices.value?.serial_ports ?? []).filter((p) => p.usb))
+const otherPorts = computed(() => (devices.value?.serial_ports ?? []).filter((p) => !p.usb))
+/** A serial bridge with no port picked yet: nothing to check. */
+const needsPort = computed(() => protocol.value?.addr_kind === 'serial' && !draft.value.addr?.trim())
+watch(needsDevices, (n) => n && !devices.value && loadDevices())
+
+/** The bridge as it would be saved: empty fields left out. */
+function cleaned(): HostedBridge {
+  const b = copy(draft.value)
+  const opts: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(b.options ?? {})) {
+    if (v === '' || v === undefined || v === null || (Array.isArray(v) && !v.length)) continue
+    opts[k] = v
+  }
+  const out: HostedBridge = { id: b.id.trim(), protocol: b.protocol }
+  if (b.label?.trim()) out.label = b.label.trim()
+  if (b.addr?.trim()) out.addr = b.addr.trim()
+  if (b.output?.trim() && protocol.value?.takes_output) out.output = b.output.trim()
+  if (Object.keys(opts).length) out.options = opts
+  if (b.enabled === false) out.enabled = false
+  return out
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined
+watch(
+  draft,
+  () => {
+    clearTimeout(timer)
+    timer = setTimeout(check, 400)
+  },
+  { deep: true, immediate: true },
+)
+
+async function check() {
+  if (!draft.value.protocol || !draft.value.id) return
+  if (needsPort.value) {
+    reach.value = null
+    problem.value = ''
+    return
+  }
+  checking.value = true
+  try {
+    reach.value = await api.post<Checked>('/bridge-check', { bridge: cleaned() })
+    problem.value = ''
+  } catch (e) {
+    reach.value = null
+    problem.value = (e as Error).message
+  } finally {
+    checking.value = false
+  }
+}
+
+function setOption(o: OptionInfo, raw: string) {
+  const opts = options.value
+  if (raw === '') {
+    // An emptied secret field keeps the secret the relay has.
+    if (o.secret && isKept(props.bridge.options?.[o.key])) opts[o.key] = KEPT
+    else delete opts[o.key]
+    return
+  }
+  if (o.kind === 'number') opts[o.key] = Number.isFinite(Number(raw)) ? Number(raw) : raw
+  else if (o.kind === 'flag') opts[o.key] = raw === 'on'
+  else if (o.kind === 'list') {
+    const parts = raw.split(',').map((s) => s.trim()).filter(Boolean)
+    opts[o.key] = parts.every((p) => /^-?\d+$/.test(p)) ? parts.map(Number) : parts
+  } else if (o.key === 'auth') {
+    try {
+      opts[o.key] = JSON.parse(raw)
+    } catch {
+      opts[o.key] = raw
+    }
+  } else opts[o.key] = raw
+}
+
+function shown(o: OptionInfo): string {
+  const v = options.value[o.key]
+  if (v === undefined || v === null || isKept(v)) return ''
+  if (o.kind === 'flag') return v ? 'on' : 'off'
+  if (Array.isArray(v)) return v.join(', ')
+  return typeof v === 'object' ? JSON.stringify(v) : String(v)
+}
+
+const idTaken = computed(() => props.isNew && props.taken.includes(draft.value.id.trim()))
+const lines = computed(() => (reach.value ? reachLines(reach.value) : []))
+
+function submit() {
+  if (idTaken.value) return
+  emit('save', cleaned())
+}
+</script>
+
+<template>
+  <form class="card stack" style="gap: 14px" @submit.prevent="submit">
+    <span class="lbl">{{ isNew ? 'New bridge' : `Change ${bridge.id}` }}</span>
+
+    <div v-if="isNew" class="stack" style="gap: 6px">
+      <span class="dim" style="font-size: 12px">Protocol</span>
+      <div class="row" style="gap: 6px; flex-wrap: wrap">
+        <button v-for="p in protocols" :key="p.name" type="button" class="btn sm" :aria-pressed="draft.protocol === p.name" :class="{ p: draft.protocol === p.name }" @click="pick(p.name)">{{ p.title }}</button>
+      </div>
+    </div>
+    <p v-else class="dim m" style="margin: 0">{{ protocol?.title ?? draft.protocol }}</p>
+
+    <template v-if="protocol">
+      <div class="grid">
+        <label class="stack" style="gap: 4px">
+          <span class="dim" style="font-size: 12px">Id</span>
+          <input v-model="draft.id" class="in m" required :readonly="!isNew" pattern="[a-z0-9_\-]{1,40}" title="1 to 40 of a-z, 0-9, - and _" spellcheck="false" />
+          <span v-if="idTaken" class="error" style="font-size: 12px">There is already a bridge {{ draft.id }}.</span>
+        </label>
+        <label class="stack" style="gap: 4px">
+          <span class="dim" style="font-size: 12px">What it is for</span>
+          <input v-model="draft.label" class="in" maxlength="80" placeholder="Lighting desk" />
+        </label>
+      </div>
+
+      <label class="stack" style="gap: 4px">
+        <span class="dim" style="font-size: 12px">
+          {{ protocol.addr_kind === 'bind' ? 'Listen on' : protocol.addr_kind === 'broker' ? 'Broker' : protocol.addr_kind === 'url' ? 'Server URL' : protocol.addr_kind === 'serial' ? 'Serial port' : 'MIDI input' }}
+        </span>
+        <template v-if="protocol.addr_kind === 'serial'">
+          <div class="row" style="gap: 6px">
+            <select v-model="draft.addr" class="in m" style="flex: 1" aria-label="Serial port">
+              <option value="" disabled>Pick the port the interface is on</option>
+              <optgroup v-if="usbPorts.length" label="USB">
+                <option v-for="d in usbPorts" :key="d.path" :value="d.path">{{ d.path }}: {{ d.usb }}</option>
+              </optgroup>
+              <optgroup v-if="otherPorts.length" label="Other ports">
+                <option v-for="d in otherPorts" :key="d.path" :value="d.path">{{ d.path }}</option>
+              </optgroup>
+              <option v-if="draft.addr && devices && !devices.serial_ports.some((d) => d.path === draft.addr)" :value="draft.addr">{{ draft.addr }} (not found now)</option>
+            </select>
+            <button type="button" class="btn sm" @click="loadDevices">Look again</button>
+          </div>
+          <span v-if="devices && !usbPorts.length" class="dim" style="font-size: 12px">No USB serial port found on this machine. Plug the interface in and look again, or type its path below.</span>
+          <input v-model="draft.addr" class="in m" placeholder="/dev/ttyUSB0" spellcheck="false" aria-label="Serial port path" />
+        </template>
+        <template v-else-if="protocol.addr_kind === 'midi'">
+          <div class="row" style="gap: 6px">
+            <select v-model="draft.addr" class="in m" style="flex: 1" aria-label="MIDI input">
+              <option value="">The first MIDI port</option>
+              <option v-for="d in devices?.midi_inputs" :key="d" :value="d">{{ d }}</option>
+              <option v-if="draft.addr && devices && !devices.midi_inputs.includes(draft.addr)" :value="draft.addr">{{ draft.addr }} (not found now)</option>
+            </select>
+            <button type="button" class="btn sm" @click="loadDevices">Look again</button>
+          </div>
+          <span v-if="devices && !devices.midi_inputs.length" class="dim" style="font-size: 12px">No MIDI input found on this machine. Plug it in and look again.</span>
+        </template>
+        <template v-else>
+          <input v-model="draft.addr" class="in m" :placeholder="protocol.default_addr ?? ''" spellcheck="false" :list="bindChoices.length ? `binds-${protocol.name}` : undefined" />
+          <datalist v-if="bindChoices.length" :id="`binds-${protocol.name}`"><option v-for="b in bindChoices" :key="b" :value="b" /></datalist>
+          <span v-if="protocol.addr_kind === 'bind'" class="dim" style="font-size: 12px">0.0.0.0 takes packets from the whole network; 127.0.0.1 from this machine only. Left empty: {{ protocol.default_addr }}.</span>
+        </template>
+      </label>
+
+      <label v-if="protocol.takes_output" class="stack" style="gap: 4px">
+        <span class="dim" style="font-size: 12px">{{ protocol.name === 'midi' ? 'MIDI output' : 'Send to' }}</span>
+        <select v-if="protocol.name === 'midi'" v-model="draft.output" class="in m">
+          <option value="">Nowhere: input only</option>
+          <option v-for="d in devices?.midi_outputs" :key="d" :value="d">{{ d }}</option>
+        </select>
+        <input v-else v-model="draft.output" class="in m" :placeholder="protocol.name === 'artnet' ? '10.0.0.40:6454' : '10.0.0.20:8000'" spellcheck="false" />
+        <span class="dim" style="font-size: 12px">Where what the router has under its namespace goes out. Left empty, it only receives.</span>
+      </label>
+
+      <div class="grid">
+        <label v-for="o in protocol.options" :key="o.key" class="stack" style="gap: 4px">
+          <span class="dim" style="font-size: 12px">{{ o.key.replace(/_/g, ' ') }}</span>
+          <select v-if="o.kind === 'choice' || o.kind === 'flag'" class="in m" :value="shown(o)" @change="setOption(o, ($event.target as HTMLSelectElement).value)">
+            <option value="">default</option>
+            <option v-for="c in o.kind === 'flag' ? ['on', 'off'] : o.choices" :key="c" :value="c">{{ c }}</option>
+          </select>
+          <template v-else-if="o.secret">
+            <input class="in m" type="password" autocomplete="new-password" :value="typeof options[o.key] === 'string' ? options[o.key] : ''" :placeholder="isKept(options[o.key]) ? 'kept: type to replace it' : 'not set'" @input="setOption(o, ($event.target as HTMLInputElement).value)" />
+            <button v-if="options[o.key] !== undefined" type="button" class="btn sm" style="align-self: flex-start" @click="delete options[o.key]">Remove it</button>
+          </template>
+          <input v-else class="in m" :value="shown(o)" :inputmode="o.kind === 'number' ? 'numeric' : undefined" :placeholder="o.key === 'namespace' ? protocol.namespace : o.kind === 'list' ? 'a, b' : ''" spellcheck="false" @change="setOption(o, ($event.target as HTMLInputElement).value)" />
+          <span class="dim" style="font-size: 11px">{{ o.help }}</span>
+        </label>
+      </div>
+
+      <div class="stack" style="gap: 4px" aria-live="polite">
+        <span class="lbl">What it opens</span>
+        <p v-if="problem" class="error" style="margin: 0">{{ problem }}</p>
+        <template v-else-if="reach">
+          <span v-for="l in lines" :key="l" class="m" style="font-size: 12px">{{ l }}</span>
+          <span v-if="reach.taken" class="warnline" style="font-size: 12px">{{ reach.taken }}. If saved, it starts once the address is free.</span>
+          <span v-if="reach.clients_write" class="row warnline" style="gap: 6px; font-size: 12px">Its clients write to the router as this bridge, under its namespace{{ reach.every_interface ? ', from anywhere on the network' : '' }}.</span>
+        </template>
+        <span v-else-if="needsPort" class="dim" style="font-size: 12px">Pick the port the interface is on.</span>
+        <span v-else-if="checking" class="dim" style="font-size: 12px">Checking...</span>
+      </div>
+
+      <label class="row" style="gap: 6px; font-size: 13px"><input type="checkbox" :checked="draft.enabled !== false" @change="draft.enabled = ($event.target as HTMLInputElement).checked" /> Run it</label>
+    </template>
+
+    <div class="row" style="gap: 8px">
+      <button class="btn p" type="submit" :disabled="!protocol || !!problem || idTaken || needsPort">{{ isNew ? 'Add bridge' : 'Save' }}</button>
+      <button class="btn" type="button" @click="emit('cancel')">Cancel</button>
+    </div>
+  </form>
+</template>
+
+<style scoped>
+.warnline { color: var(--warn, inherit); }
+</style>
