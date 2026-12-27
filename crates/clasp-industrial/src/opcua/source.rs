@@ -59,6 +59,7 @@ impl Sources for OpcUaSources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ua::types::Identifier;
 
     #[test]
     fn node_ids_parse_by_index_or_uri() {
@@ -73,6 +74,11 @@ mod tests {
         let by_uri = parse("nsu=urn:plant:line1;s=Temp").unwrap();
         assert_eq!(by_uri.uri.as_deref(), Some("urn:plant:line1"));
         assert_eq!(by_uri.node, NodeId::new(0, "Temp"));
+        let guid = parse("ns=4;g=72962b91-fa75-4ae6-8d28-b404dc7daf63").unwrap();
+        assert_eq!(guid.node.namespace, 4);
+        assert!(matches!(guid.node.identifier, Identifier::Guid(_)));
+        let opaque = parse("ns=1;b=M/RbKBsRVkePCePcx24oRA==").unwrap();
+        assert!(matches!(opaque.node.identifier, Identifier::ByteString(_)));
         assert!(parse("Line1.Temp").unwrap_err().contains("ns=2;s="));
         assert!(parse("ns=x;s=Temp").is_err());
     }
