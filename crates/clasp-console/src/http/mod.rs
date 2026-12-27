@@ -146,6 +146,7 @@ pub(crate) fn routes(state: Shared) -> axum::Router {
         .route("/bridges/{id}/remove", post(bridges_api::remove))
         .route("/bridges/{id}/restart", post(bridges_api::restart))
         .route("/bridge-check", post(bridges_api::check))
+        .route("/bridge-browse", post(bridges_api::browse))
         .route("/bridge-devices", get(bridges_api::devices))
         .route("/history", get(history_api::facts))
         .route("/cluster", get(cluster_api::cluster))

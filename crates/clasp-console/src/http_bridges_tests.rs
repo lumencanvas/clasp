@@ -173,6 +173,7 @@ async fn an_admin_changes_bridges_secrets_stay_hidden_and_an_operator_restarts()
         ("/api/bridges/broker", Some(mqtt(json!("p")))),
         ("/api/bridges/broker/remove", None),
         ("/api/bridge-check", Some(mqtt(json!("p")))),
+        ("/api/bridge-browse", Some(mqtt(json!("p")))),
     ] {
         let refused = rig.call("POST", path, Some(&otto), body).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
@@ -298,4 +299,74 @@ async fn a_check_says_who_holds_the_port() {
     // Free.
     let open = check("lights", free.to_string()).await;
     assert!(open.get("taken").is_none(), "{open}");
+}
+
+/// A host whose device answers a look with what it was asked.
+struct Looking;
+
+impl HostBridges for Looking {
+    fn file(&self) -> Option<String> {
+        None
+    }
+    fn list(&self) -> Vec<BridgeView> {
+        Vec::new()
+    }
+    fn save(&self, _: HostedBridge) -> Result<(), String> {
+        Ok(())
+    }
+    fn remove(&self, _: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn restart(&self, _: &str) -> bool {
+        false
+    }
+    fn browse(
+        &self,
+        bridge: &HostedBridge,
+        at: Option<String>,
+    ) -> crate::history_host::Answer<Json> {
+        let addr = bridge.addr.clone();
+        Box::pin(async move { Ok(json!({"at": at, "addr": addr, "found": [], "more": false})) })
+    }
+}
+
+#[tokio::test]
+async fn an_admin_looks_through_a_device() {
+    let rig = rig("bridges-browse");
+    let body = json!({
+        "bridge": {"id": "line", "protocol": "opcua", "addr": "10.0.0.7"},
+        "at": "nsu=urn:plant;s=Line1",
+    });
+    // Without a host there is nothing to look through.
+    let admin = rig.admin().await;
+    let none = rig
+        .call(
+            "POST",
+            "/api/bridge-browse",
+            Some(&admin),
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+
+    rig.console.use_bridges(Arc::new(Looking));
+    let looked = rig
+        .call("POST", "/api/bridge-browse", Some(&admin), Some(body))
+        .await;
+    assert_eq!(looked.status, StatusCode::OK, "{}", looked.body);
+    assert_eq!(looked.body["at"], "nsu=urn:plant;s=Line1");
+    assert_eq!(looked.body["addr"], "10.0.0.7");
+
+    // The default host refuses a protocol whose device says nothing.
+    rig.console.use_bridges(Arc::new(Kept::default()));
+    let osc = json!({"bridge": {"id": "desk", "protocol": "osc"}});
+    let said = rig
+        .call("POST", "/api/bridge-browse", Some(&admin), Some(osc))
+        .await;
+    assert_eq!(said.status, StatusCode::BAD_REQUEST);
+    assert!(
+        said.body.to_string().contains("cannot look through"),
+        "{}",
+        said.body
+    );
 }

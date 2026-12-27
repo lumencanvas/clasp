@@ -97,6 +97,29 @@ pub(crate) async fn check(
         .map_err(ApiError::bad)
 }
 
+#[derive(Deserialize)]
+pub(crate) struct BrowseBody {
+    bridge: HostedBridge,
+    /// Where to look, as a source; the device's top when left out.
+    at: Option<String>,
+}
+
+/// Look through the device a bridge (saved or still being made) connects
+/// to, for points to pick. The relay connects out to the device, so only
+/// those who may change bridges may ask.
+pub(crate) async fn browse(
+    State(state): State<Shared>,
+    caller: Caller,
+    Json(body): Json<BrowseBody>,
+) -> ApiResult<serde_json::Value> {
+    caller.may(Action::Configure)?;
+    let host = host(&state)?;
+    host.browse(&body.bridge, body.at)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad)
+}
+
 pub(crate) async fn save(
     State(state): State<Shared>,
     caller: Caller,

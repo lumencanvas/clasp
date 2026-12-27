@@ -5,6 +5,8 @@
 use clasp_bridge_host::{BridgeStatus, Devices, HostedBridge, Phase, ProtocolInfo, Reach};
 use serde::Serialize;
 
+use crate::history_host::Answer;
+
 /// One bridge as the console shows it.
 #[derive(Clone, Debug, Serialize)]
 pub struct BridgeView {
@@ -99,5 +101,19 @@ pub trait HostBridges: Send + Sync + 'static {
                 .or_else(|| clasp_bridge_host::port_taken(&reach))
         };
         Ok(BridgeCheck { reach, taken })
+    }
+
+    /// Look through the device `bridge` connects to for points, at `at`
+    /// (a source; the device's top when `None`), as the bridge would
+    /// connect: secret options shown as kept are filled in from the
+    /// host's copy first. The answer is `clasp_industrial::Browsed` as
+    /// JSON.
+    fn browse(&self, bridge: &HostedBridge, at: Option<String>) -> Answer<serde_json::Value> {
+        let mut bridge = bridge.clone();
+        let kept = self.keep_secrets(&mut bridge);
+        Box::pin(async move {
+            kept?;
+            clasp_bridge_host::browse(&bridge, at.as_deref()).await
+        })
     }
 }
