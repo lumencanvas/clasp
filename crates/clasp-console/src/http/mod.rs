@@ -7,6 +7,7 @@ mod auth;
 mod bridges_api;
 mod changes;
 mod config_api;
+mod history_api;
 pub(crate) use config_api::CARRY;
 mod guard;
 mod keys_api;
@@ -139,6 +140,9 @@ pub(crate) fn routes(state: Shared) -> axum::Router {
         .route("/bridges/{id}/restart", post(bridges_api::restart))
         .route("/bridge-check", post(bridges_api::check))
         .route("/bridge-devices", get(bridges_api::devices))
+        .route("/history", get(history_api::facts))
+        .route("/history/search", get(history_api::search))
+        .route("/history/at", get(history_api::state_at))
         .route("/rules", get(rules_list).post(rules_put))
         .route("/rules/{id}/enabled", post(rules_enabled))
         .route("/rules/{id}", axum::routing::delete(rules_remove))

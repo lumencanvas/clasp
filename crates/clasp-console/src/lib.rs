@@ -43,6 +43,7 @@ pub mod config;
 pub mod config_host;
 mod files;
 mod history;
+pub mod history_host;
 pub mod host;
 mod http;
 pub mod keys;
@@ -64,6 +65,9 @@ pub use actions::Action;
 pub use bridges_host::{BridgeCheck, BridgeView, HostBridges};
 pub use config::{ConsoleConfig, DEFAULT_BIND};
 pub use config_host::{Change, Changes, Checked, HostConfig, Outcome};
+pub use history_host::{
+    Answer, HistoryEntry, HistoryFacts, HistoryPage, HistoryQuery, HostHistory, StateAt,
+};
 pub use host::{Feature, HostInfo, Lens, Listener, Note, Setting};
 pub use keys::Keys;
 pub use users::Role;
@@ -92,6 +96,7 @@ pub(crate) struct State {
     /// The host's settings, when the console may change them.
     pub(crate) config_host: RwLock<Option<Arc<dyn HostConfig>>>,
     pub(crate) bridges: RwLock<Option<Arc<dyn HostBridges>>>,
+    pub(crate) record: RwLock<Option<Arc<dyn HostHistory>>>,
     setup_token: RwLock<Option<String>>,
     /// Held while the console runs, so a password reset from the command
     /// line cannot be overwritten by it (see `files::hold`).
@@ -140,6 +145,7 @@ impl Console {
                 lenses: RwLock::new(Vec::new()),
                 config_host: RwLock::new(None),
                 bridges: RwLock::new(None),
+                record: RwLock::new(None),
                 setup_token: RwLock::new(token),
                 _held: held,
             }),
@@ -186,6 +192,11 @@ impl Console {
     /// Manage the bridges `host` runs from the Bridges page.
     pub fn use_bridges(&self, host: Arc<dyn HostBridges>) {
         *self.state.bridges.write().unwrap() = Some(host);
+    }
+
+    /// Search the record of writes `host` keeps, on the Replay and history page.
+    pub fn use_history(&self, host: Arc<dyn HostHistory>) {
+        *self.state.record.write().unwrap() = Some(host);
     }
 
     /// Write down the sign-ins in effect, for the console's next start on

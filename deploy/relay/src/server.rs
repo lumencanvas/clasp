@@ -114,6 +114,8 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
         console_keys,
         #[cfg(feature = "bridges")]
         bridges.clone(),
+        #[cfg(feature = "journal")]
+        journal.clone(),
     )?;
     #[cfg(not(feature = "console"))]
     if config.console.console {
