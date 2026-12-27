@@ -48,6 +48,8 @@ pub(super) fn capabilities(c: &RelayConfig) -> Vec<String> {
             "federation",
             cfg!(feature = "federation") && c.federation_hub.is_some(),
         ),
+        // Takes federation leaves: any relay built with federation.
+        ("federation_hub", cfg!(feature = "federation")),
         ("cluster", cfg!(feature = "nats") && c.nats_url.is_some()),
         ("tls", c.cert.is_some()),
         (
@@ -73,7 +75,12 @@ mod tests {
     #[test]
     fn a_default_relay_lists_only_websocket() {
         let caps = capabilities(&RelayConfig::default());
-        assert_eq!(caps, ["websocket"]);
+        let mut expected = vec!["websocket"];
+        if cfg!(feature = "federation") {
+            // Any relay built with federation takes leaves.
+            expected.push("federation_hub");
+        }
+        assert_eq!(caps, expected);
     }
 
     #[test]

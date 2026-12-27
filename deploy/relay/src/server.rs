@@ -106,6 +106,10 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
     let (multi_config, protocols) = protocols::multi_protocol_config(&config)?;
     protocols::log_banner(&config, &router, &protocols);
     persist::log_config(&config);
+    // The leaf link starts before the console, which shows how it is doing.
+    #[cfg(feature = "federation")]
+    #[cfg_attr(not(feature = "console"), allow(unused_variables))]
+    let federation_link = tasks::spawn_federation_leaf(&router, &config);
     #[cfg(feature = "console")]
     crate::console::start(
         &config,
@@ -116,6 +120,8 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
         bridges.clone(),
         #[cfg(feature = "journal")]
         journal.clone(),
+        #[cfg(feature = "federation")]
+        federation_link,
     )?;
     #[cfg(not(feature = "console"))]
     if config.console.console {
@@ -145,8 +151,6 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
     #[cfg(feature = "rules")]
     interval_rules::spawn(&router, &state);
     persist::spawn_interval_writes(&state, &config);
-    #[cfg(feature = "federation")]
-    tasks::spawn_federation_leaf(&router, &config);
     #[cfg(feature = "nats")]
     tasks::spawn_slow_consumer_log(&nats_bus);
 

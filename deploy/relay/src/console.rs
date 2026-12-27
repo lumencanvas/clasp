@@ -1,6 +1,8 @@
 //! The CLASP Console beside the relay, when `--console` is given.
 
 mod capabilities;
+#[cfg(feature = "federation")]
+mod federation;
 #[cfg(feature = "journal")]
 mod history;
 mod host;
@@ -58,6 +60,9 @@ pub fn start(
     keys: Option<Arc<clasp_console::Keys>>,
     #[cfg(feature = "bridges")] bridges: Option<Arc<crate::bridges::Hosting>>,
     #[cfg(feature = "journal")] journal: Option<Arc<dyn clasp_journal::Journal>>,
+    #[cfg(feature = "federation")] federation_link: Option<
+        Arc<crate::federation_status::LinkStatus>,
+    >,
 ) -> Result<()> {
     let args = &config.console;
     if !args.console {
@@ -96,6 +101,10 @@ pub fn start(
     #[cfg(feature = "journal")]
     if let Some(journal) = journal {
         console.use_history(Arc::new(history::Record::new(journal, config)));
+    }
+    #[cfg(feature = "federation")]
+    if let Some(link) = federation_link {
+        console.use_federation(Arc::new(federation::Link(link)));
     }
     // The binary's settings, changed from the console and applied by a
     // restart. A relay embedded as a library shows its settings only.

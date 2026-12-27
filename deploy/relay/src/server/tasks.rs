@@ -11,12 +11,14 @@ use clasp_router::Router;
 #[cfg(feature = "federation")]
 use crate::config::RelayConfig;
 
-/// Join the federation hub as a leaf, if `--federation-hub` is set.
+/// Join the federation hub as a leaf, if `--federation-hub` is set, and
+/// return how the link is doing.
 #[cfg(feature = "federation")]
-pub(super) fn spawn_federation_leaf(router: &Router, config: &RelayConfig) {
-    let Some(ref hub_url) = config.federation_hub else {
-        return;
-    };
+pub(super) fn spawn_federation_leaf(
+    router: &Router,
+    config: &RelayConfig,
+) -> Option<std::sync::Arc<crate::federation_status::LinkStatus>> {
+    let hub_url = config.federation_hub.as_ref()?;
     let fed_config = clasp_federation::FederationConfig {
         mode: clasp_federation::FederationMode::Leaf {
             hub_endpoint: hub_url.clone(),
@@ -34,6 +36,12 @@ pub(super) fn spawn_federation_leaf(router: &Router, config: &RelayConfig) {
         auth_token: config.federation_token.clone(),
         ..Default::default()
     };
+    let status = crate::federation_status::LinkStatus::new(
+        hub_url,
+        &fed_config.router_id,
+        &fed_config.owned_namespaces,
+        fed_config.auth_token.is_some(),
+    );
     let fed_deliverer = router.deliverer();
     tracing::info!(
         "Federation: leaf mode, hub={}, id={}, namespaces={:?}",
@@ -41,9 +49,11 @@ pub(super) fn spawn_federation_leaf(router: &Router, config: &RelayConfig) {
         fed_config.router_id,
         fed_config.owned_namespaces
     );
+    let link = std::sync::Arc::clone(&status);
     tokio::spawn(async move {
-        crate::federation::run_federation_leaf(fed_config, fed_deliverer).await;
+        crate::federation::run_federation_leaf(fed_config, fed_deliverer, link).await;
     });
+    Some(status)
 }
 
 /// How often the slow-consumer counter of the signal bus is checked.

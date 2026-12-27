@@ -47,6 +47,8 @@ pub mod cpsk;
 pub mod crypto;
 #[cfg(feature = "federation")]
 pub mod federation;
+#[cfg(feature = "federation")]
+pub mod federation_status;
 pub mod health;
 pub mod http_serve;
 #[cfg(feature = "metrics")]

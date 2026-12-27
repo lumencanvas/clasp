@@ -41,6 +41,7 @@ pub mod audit;
 pub mod bridges_host;
 pub mod config;
 pub mod config_host;
+pub mod federation_host;
 mod files;
 mod history;
 pub mod history_host;
@@ -65,6 +66,7 @@ pub use actions::Action;
 pub use bridges_host::{BridgeCheck, BridgeView, HostBridges};
 pub use config::{ConsoleConfig, DEFAULT_BIND};
 pub use config_host::{Change, Changes, Checked, HostConfig, Outcome};
+pub use federation_host::{HostFederation, LeafLink};
 pub use history_host::{
     Answer, HistoryEntry, HistoryFacts, HistoryPage, HistoryQuery, HostHistory, StateAt,
 };
@@ -97,6 +99,7 @@ pub(crate) struct State {
     pub(crate) config_host: RwLock<Option<Arc<dyn HostConfig>>>,
     pub(crate) bridges: RwLock<Option<Arc<dyn HostBridges>>>,
     pub(crate) record: RwLock<Option<Arc<dyn HostHistory>>>,
+    pub(crate) federation: RwLock<Option<Arc<dyn HostFederation>>>,
     setup_token: RwLock<Option<String>>,
     /// Held while the console runs, so a password reset from the command
     /// line cannot be overwritten by it (see `files::hold`).
@@ -146,6 +149,7 @@ impl Console {
                 config_host: RwLock::new(None),
                 bridges: RwLock::new(None),
                 record: RwLock::new(None),
+                federation: RwLock::new(None),
                 setup_token: RwLock::new(token),
                 _held: held,
             }),
@@ -197,6 +201,11 @@ impl Console {
     /// Search the record of writes `host` keeps, on the Replay and history page.
     pub fn use_history(&self, host: Arc<dyn HostHistory>) {
         *self.state.record.write().unwrap() = Some(host);
+    }
+
+    /// Show how `host`'s link to its federation hub is doing.
+    pub fn use_federation(&self, host: Arc<dyn HostFederation>) {
+        *self.state.federation.write().unwrap() = Some(host);
     }
 
     /// Write down the sign-ins in effect, for the console's next start on
