@@ -256,6 +256,14 @@ fn all() -> Vec<ProtocolInfo> {
             logix_options(),
         ),
         info(
+            "ads",
+            "Beckhoff TwinCAT (ADS)",
+            "device",
+            false,
+            "/ads",
+            ads_options(),
+        ),
+        info(
             "bacnet",
             "BACnet/IP",
             "device",
@@ -589,6 +597,52 @@ fn logix_options() -> Vec<OptionInfo> {
     ]
 }
 
+/// What an ADS bridge takes.
+fn ads_options() -> Vec<OptionInfo> {
+    vec![
+        opt(
+            "points",
+            "points",
+            "The PLC's points: name and symbol (MAIN.fTemp, GVL.aSpeeds[2], MAIN.stMotor.fAmps), or 0x4020:10 with a type",
+        ),
+        opt(
+            "ams_net_id",
+            "text",
+            "This computer's AMS NetId, as the PLC's route for it says (its address and .1.1)",
+        ),
+        opt(
+            "target_net_id",
+            "text",
+            "The PLC's AMS NetId (asked of the PLC, else its address and .1.1)",
+        ),
+        opt(
+            "ams_port",
+            "number",
+            "The runtime's AMS port (851, the first TwinCAT 3 PLC; 801 for TwinCAT 2)",
+        ),
+        opt(
+            "interval_ms",
+            "number",
+            "How often points are read, in ms (1000)",
+        ),
+        opt(
+            "groups",
+            "json",
+            "More poll groups, such as {\"fast\": 100}",
+        ),
+        opt(
+            "writes",
+            "flag",
+            "Let writes reach the PLC (off until turned on)",
+        ),
+        opt(
+            "timeout_ms",
+            "number",
+            "How long to wait for an answer (3000)",
+        ),
+    ]
+}
+
 /// What an OPC UA bridge takes.
 fn opcua_options() -> Vec<OptionInfo> {
     vec![
@@ -670,6 +724,7 @@ mod tests {
             "opcua",
             "s7",
             "logix",
+            "ads",
             "bacnet",
             "sparkplug",
             "sparkplug-edge",

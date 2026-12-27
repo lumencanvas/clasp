@@ -30,6 +30,7 @@ opcua = ["industrial", "clasp-industrial/opcua"]
 opcua-server = ["opcua", "clasp-industrial/opcua-server"]
 s7 = ["industrial", "clasp-industrial/s7"]
 logix = ["industrial", "clasp-industrial/logix"]
+ads = ["industrial", "clasp-industrial/ads"]
 bacnet = ["industrial", "clasp-industrial/bacnet"]
 sparkplug = ["industrial", "clasp-industrial/sparkplug"]
 

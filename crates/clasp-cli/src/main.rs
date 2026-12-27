@@ -68,7 +68,7 @@ enum Commands {
     Bridge {
         /// Protocol: osc, midi, artnet, sacn, dmx, mqtt, websocket, http,
         /// socketio, modbus, modbus-rtu, opcua, opcua-server, s7, logix,
-        /// bacnet, sparkplug, sparkplug-edge
+        /// ads, bacnet, sparkplug, sparkplug-edge
         #[arg(short, long, env = "CLASP_BRIDGE_PROTOCOL")]
         bridge_type: String,
 
@@ -109,8 +109,9 @@ enum Commands {
         options_json: Option<String>,
 
         /// Look through the device for points instead of running (OPC UA,
-        /// Logix, BACnet): what is under NODE (a node, a tag, Program:Name,
-        /// an object), or the top. Nothing is sent to the router.
+        /// Logix, ADS, BACnet): what is under NODE (a node, a tag,
+        /// Program:Name, MAIN, an object), or the top. Nothing is sent to
+        /// the router.
         #[arg(long, value_name = "NODE", num_args = 0..=1, default_missing_value = "")]
         browse: Option<String>,
 
