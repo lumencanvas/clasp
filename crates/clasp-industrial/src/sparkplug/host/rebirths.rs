@@ -8,87 +8,93 @@
 //! that asks for a rebirth because DATA names a metric it does not know
 //! would ask again every few seconds, for good.
 //!
-//! So such a birth comes after a death of the node's own bdSeq, made here:
-//! srad-app takes the node as dead, then born, and reads the birth whole.
+//! So srad-app is handed such a birth with another bdSeq, which it takes
+//! as a new session and reads whole, and the node's death later with that
+//! same bdSeq, so the two still match. Nothing goes offline on the way.
 
 use async_trait::async_trait;
-use srad_client::{Event, EventLoop, LastWill, Message, MessageKind, MessagePayload, NodeMessage};
-use srad_types::payload::{Message as _, Metric, Payload};
+use srad_client::{Event, EventLoop, LastWill, MessageKind, MessagePayload, NodeMessage};
+use srad_types::payload::{metric, Message as _, Payload};
 use std::collections::HashMap;
 
-/// The host's event loop, with a death put before each birth that repeats
-/// a node's session.
+/// A node's session as the node gave it and as srad-app was told it.
+struct Session {
+    /// The bdSeq in the node's births.
+    real: u64,
+    /// The bdSeq srad-app has.
+    given: u64,
+    /// The time of the last birth srad-app took.
+    born: u64,
+}
+
+/// The host's event loop, with births that repeat a node's session given
+/// a bdSeq of their own.
 pub(super) struct Rebirths<E> {
     inner: E,
-    /// The birth to hand over after the death made for it.
-    waiting: Option<Event>,
-    /// Each node's bdSeq and birth time, from its last birth; gone at its
-    /// death.
-    sessions: HashMap<(String, String), (u64, u64)>,
+    sessions: HashMap<(String, String), Session>,
 }
 
 impl<E> Rebirths<E> {
     pub fn new(inner: E) -> Rebirths<E> {
         Rebirths {
             inner,
-            waiting: None,
             sessions: HashMap::new(),
         }
     }
 
-    fn sort(&mut self, node: NodeMessage) -> Event {
+    fn sort(&mut self, mut node: NodeMessage) -> NodeMessage {
         let key = (node.group_id.clone(), node.node_id.clone());
         match node.message.kind {
-            MessageKind::Death => {
-                self.sessions.remove(&key);
-            }
             MessageKind::Birth => {
-                if let Some((bdseq, at)) = birth_of(&node.message.payload) {
-                    let session = bdseq_value(&bdseq.value);
-                    let again = match self.sessions.get(&key) {
-                        // srad-app passes over a birth no later than the
-                        // last one, so it gets no death either.
-                        Some(&(last, born)) if last == session => {
-                            if at <= born {
-                                return Event::Node(node);
+                let Some(mut payload) = decoded(&mut node.message.payload) else {
+                    return node;
+                };
+                if let (Some(real), Some(at)) = (bdseq(&payload), payload.timestamp) {
+                    match self.sessions.get_mut(&key) {
+                        Some(session) if session.real == real => {
+                            // srad-app passes over a birth no later than the
+                            // last one: leave that be.
+                            if at > session.born && real <= 255 {
+                                session.given = (session.given + 128) % 256;
+                                session.born = at;
+                                set_bdseq(&mut payload, session.given);
                             }
-                            true
                         }
-                        _ => false,
-                    };
-                    self.sessions.insert(key, (session, at));
-                    if again {
-                        let death = Event::Node(NodeMessage {
-                            group_id: node.group_id.clone(),
-                            node_id: node.node_id.clone(),
-                            message: Message {
-                                kind: MessageKind::Death,
-                                payload: Payload {
-                                    metrics: vec![bdseq],
-                                    ..Payload::default()
-                                }
-                                .into(),
-                            },
-                        });
-                        self.waiting = Some(Event::Node(node));
-                        return death;
+                        _ => {
+                            let session = Session {
+                                real,
+                                given: real,
+                                born: at,
+                            };
+                            self.sessions.insert(key, session);
+                        }
                     }
                 }
+                node.message.payload = MessagePayload::Decoded(payload);
+            }
+            MessageKind::Death => {
+                let Some(session) = self.sessions.remove(&key) else {
+                    return node;
+                };
+                let Some(mut payload) = decoded(&mut node.message.payload) else {
+                    return node;
+                };
+                if bdseq(&payload) == Some(session.real) {
+                    set_bdseq(&mut payload, session.given);
+                }
+                node.message.payload = MessagePayload::Decoded(payload);
             }
             _ => {}
         }
-        Event::Node(node)
+        node
     }
 }
 
 #[async_trait]
 impl<E: EventLoop + Send> EventLoop for Rebirths<E> {
     async fn poll(&mut self) -> Event {
-        if let Some(event) = self.waiting.take() {
-            return event;
-        }
         match self.inner.poll().await {
-            Event::Node(node) => self.sort(node),
+            Event::Node(node) => Event::Node(self.sort(node)),
             other => other,
         }
     }
@@ -98,37 +104,43 @@ impl<E: EventLoop + Send> EventLoop for Rebirths<E> {
     }
 }
 
-/// The bdSeq metric of a birth, and its time.
-fn birth_of(payload: &MessagePayload) -> Option<(Metric, u64)> {
-    let decoded;
-    let payload = match payload {
-        MessagePayload::Decoded(payload) => payload,
-        MessagePayload::Encoded(bytes) => {
-            decoded = Payload::decode(bytes.clone()).ok()?;
-            &decoded
-        }
-    };
-    let bdseq = payload
-        .metrics
-        .iter()
-        .find(|m| m.name.as_deref() == Some(srad_types::constants::BDSEQ))
-        .cloned()?;
-    Some((bdseq, payload.timestamp?))
+/// The payload, decoded; none when it does not decode (srad-app then
+/// says why, from the bytes left in place).
+fn decoded(payload: &mut MessagePayload) -> Option<Payload> {
+    match payload {
+        MessagePayload::Decoded(payload) => Some(std::mem::take(payload)),
+        MessagePayload::Encoded(bytes) => Payload::decode(bytes.clone()).ok(),
+    }
 }
 
-fn bdseq_value(value: &Option<srad_types::payload::metric::Value>) -> u64 {
-    use srad_types::payload::metric::Value;
-    match value {
-        Some(Value::LongValue(v)) => *v,
-        Some(Value::IntValue(v)) => u64::from(*v),
-        _ => u64::MAX,
+fn bdseq(payload: &Payload) -> Option<u64> {
+    let metric = payload
+        .metrics
+        .iter()
+        .find(|m| m.name.as_deref() == Some(srad_types::constants::BDSEQ))?;
+    match metric.value {
+        Some(metric::Value::LongValue(v)) => Some(v),
+        Some(metric::Value::IntValue(v)) => Some(u64::from(v)),
+        _ => None,
+    }
+}
+
+fn set_bdseq(payload: &mut Payload, value: u64) {
+    for metric in &mut payload.metrics {
+        if metric.name.as_deref() == Some(srad_types::constants::BDSEQ) {
+            metric.value = Some(match metric.value {
+                Some(metric::Value::IntValue(_)) => metric::Value::IntValue(value as u32),
+                _ => metric::Value::LongValue(value),
+            });
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use srad_types::payload::metric::Value;
+    use srad_client::Message;
+    use srad_types::payload::Metric;
 
     struct Script(Vec<Event>);
 
@@ -143,7 +155,7 @@ mod tests {
     fn message(kind: MessageKind, bdseq: u64, at: u64) -> Event {
         let metric = Metric {
             name: Some("bdSeq".into()),
-            value: Some(Value::LongValue(bdseq)),
+            value: Some(metric::Value::LongValue(bdseq)),
             ..Metric::default()
         };
         Event::Node(NodeMessage {
@@ -165,35 +177,40 @@ mod tests {
         })
     }
 
-    fn kind(event: &Event) -> &MessageKind {
-        match event {
-            Event::Node(node) => &node.message.kind,
-            other => panic!("{other:?}"),
-        }
+    /// What srad-app is handed: the kind and bdSeq.
+    async fn next(events: &mut Rebirths<Script>) -> (MessageKind, Option<u64>) {
+        let Event::Node(node) = events.poll().await else {
+            panic!("not a node's");
+        };
+        let payload = node.message.payload.decode().unwrap();
+        (node.message.kind, bdseq(&payload))
     }
 
     #[tokio::test]
-    async fn a_birth_that_repeats_a_session_comes_after_a_death() {
+    async fn a_birth_that_repeats_a_session_is_handed_over_as_a_new_one() {
         let mut events = Rebirths::new(Script(vec![
             message(MessageKind::Birth, 3, 100),
             message(MessageKind::Birth, 3, 100),
             message(MessageKind::Birth, 3, 200),
-            message(MessageKind::Death, 3, 300),
-            message(MessageKind::Birth, 4, 400),
+            message(MessageKind::Birth, 3, 300),
+            message(MessageKind::Death, 3, 400),
+            message(MessageKind::Birth, 4, 500),
+            message(MessageKind::Death, 4, 600),
         ]));
-        assert_eq!(kind(&events.poll().await), &MessageKind::Birth);
+        assert_eq!(next(&mut events).await, (MessageKind::Birth, Some(3)));
         assert_eq!(
-            kind(&events.poll().await),
-            &MessageKind::Birth,
-            "no later than the last: srad-app passes over it, with no death"
+            next(&mut events).await,
+            (MessageKind::Birth, Some(3)),
+            "no later than the last: srad-app passes over it"
         );
-        assert_eq!(kind(&events.poll().await), &MessageKind::Death, "made");
-        assert_eq!(kind(&events.poll().await), &MessageKind::Birth);
-        assert_eq!(kind(&events.poll().await), &MessageKind::Death, "sent");
+        assert_eq!(next(&mut events).await, (MessageKind::Birth, Some(131)));
+        assert_eq!(next(&mut events).await, (MessageKind::Birth, Some(3)));
         assert_eq!(
-            kind(&events.poll().await),
-            &MessageKind::Birth,
-            "a new session needs none"
+            next(&mut events).await,
+            (MessageKind::Death, Some(3)),
+            "the death matches what srad-app was handed last"
         );
+        assert_eq!(next(&mut events).await, (MessageKind::Birth, Some(4)));
+        assert_eq!(next(&mut events).await, (MessageKind::Death, Some(4)));
     }
 }

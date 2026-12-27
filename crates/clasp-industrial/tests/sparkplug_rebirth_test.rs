@@ -110,13 +110,9 @@ async fn a_node_born_again_in_its_session_brings_its_new_metrics() {
     })
     .await;
     assert_eq!(seen.status("nodes"), Some(Value::Int(1)));
-    assert!(
-        matches!(
-            seen.get("/plant/_quality/Plant/Line1/Temp"),
-            None | Some(Value::Null)
-        ),
-        "online"
-    );
+    // Nothing went offline on the way.
+    assert_eq!(seen.get("/plant/_quality/Plant/Line1/Temp"), None);
+    assert_eq!(seen.get("/plant/_quality/Plant/Line1/Pump1/Speed"), None);
 
     node.task.abort();
     gateway.stop().await.unwrap();
