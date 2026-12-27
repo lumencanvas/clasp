@@ -140,6 +140,7 @@ pub(crate) async fn change_password(
     SignedIn(caller): SignedIn,
     Json(body): Json<PasswordBody>,
 ) -> Result<StatusCode, ApiError> {
+    caller.person()?;
     let shared = state.clone();
     blocking(move || {
         shared

@@ -98,6 +98,21 @@ The audit log below the people lists what was done through the console, newest f
 
 With sign-in on (`--auth-port`), **Access** makes keys for clients: a label, one or more scopes such as `write:/lights/**`, and an expiry. The key is shown once; the console keeps only its hash, in `keys.json` in its data folder. The relay accepts these keys beside its other tokens, so a client connects with one at once. Revoking a key also disconnects every client holding it. A key no longer in use can then be forgotten.
 
+## Keys for Scripts
+
+A script calls the console's own API, the one its pages use, with a key made under **Keys for scripts** on **People and audit**. An admin names the key, picks the role it acts with (viewer, operator or admin) and how long it works (30 days, 90 days, a year, or until revoked). The key, starting `clasp_ck_`, is shown once; the console keeps its SHA-256 hash in `api-keys.json` in its data folder, with when and from where it was last used.
+
+```bash
+curl -H "Authorization: Bearer $CLASP_CONSOLE_KEY" http://127.0.0.1:7380/api/overview
+
+curl -H "Authorization: Bearer $CLASP_CONSOLE_KEY" \
+  -H "content-type: application/json" \
+  -d '{"address": "/show/scene", "value": 2}' \
+  http://127.0.0.1:7380/api/params
+```
+
+A script needs neither a cookie nor the console's own request header. A key acts as a person with its role would, and each change it makes is in the audit log as its label and id. A key never adds or changes people or makes, lists or revokes keys. Revoking a key stops it at once; removing the person who made a key revokes it too. The signal tap's **Same thing from code** shows each value set or event sent from the page as the call a script makes.
+
 ## Automations
 
 With a rules file (`--rules rules.json`; a file holding `{"rules": []}` is enough), **Automations** lists each rule in plain words with how often it fired and when it last did. Operators turn rules on and off, add, edit and remove them, with a form or as JSON. A change is live at once and written back to the rules file in the [documented format](../reference/rules-schema.md), so it outlasts a restart. Interval rules follow the change within a second.
@@ -199,6 +214,7 @@ Stop the relay first: while it runs, the command refuses, since the running cons
 - A value set from the console reaches subscribers like any client's write, with the writer `console:<name>`. A disconnected client receives error 503 with the reason given, and may reconnect unless its token is revoked.
 - The signal tap sees everything on the server, regardless of client scopes. Give the console only to people who may see all traffic. Eight taps can be open at once, two per person; a page that stops reading is cut off after 10 seconds, and an open tap does not keep an idle sign-in alive.
 - Client keys are stored as SHA-256 hashes; the key itself is shown once, when it is made. Making, revoking and forgetting a key are audited.
+- Keys for scripts (`clasp_ck_`) are stored as SHA-256 hashes and shown once. Only an admin signed in as a person makes or revokes them; a request carrying one skips the console's same-origin checks, since a browser never adds the header itself.
 - A rule change rewrites the rules file in one step, keeping its permissions. Rules are checked as the rules file is: an action names one address, never a pattern.
 - Only admins change settings or restart the relay. Each change is audited by flag and value, and a secret's value never reaches the audit log or the page: it is shown as set or not.
 - Only admins add, change and remove bridges, since a bridge opens ports and devices on the machine. Each change is audited with the bridge's settings, secrets left out; the bridges file is readable by its owner only. A WebSocket or HTTP bridge lets its own clients write to the router as the bridge, under its namespace: it listens on this machine only unless its address says otherwise, and the page says when it takes them from the whole network.

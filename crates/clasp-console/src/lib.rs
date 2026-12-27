@@ -37,6 +37,7 @@
 
 pub mod accounts;
 pub mod actions;
+pub mod api_keys;
 pub mod audit;
 pub mod bridges_host;
 mod checks;
@@ -90,6 +91,8 @@ pub(crate) struct State {
     pub(crate) router: RouterAdmin,
     pub(crate) host: RwLock<HostInfo>,
     pub(crate) accounts: Accounts,
+    /// Keys scripts call the console's API with.
+    pub(crate) api_keys: api_keys::ApiKeys,
     pub(crate) history: history::History,
     /// Refusals by code and minute, sampled with the history.
     pub(crate) refused: refused::Refused,
@@ -129,6 +132,7 @@ impl Console {
             )
         })?;
         let accounts = Accounts::open(&config.data_dir)?;
+        let api_keys = api_keys::ApiKeys::open(&config.data_dir)?;
         // People signed in before a restart from the console stay signed in.
         accounts
             .signins
@@ -149,6 +153,7 @@ impl Console {
                 router,
                 host: RwLock::new(host),
                 accounts,
+                api_keys,
                 history: history::History::default(),
                 refused: Default::default(),
                 taps: Default::default(),

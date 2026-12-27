@@ -61,6 +61,7 @@ pub(crate) async fn add(
     Json(body): Json<AddBody>,
 ) -> Result<StatusCode, ApiError> {
     caller.may(Action::ManagePeople)?;
+    caller.person()?;
     let role = role(&body.role)?;
     blocking(move || {
         state
@@ -86,6 +87,7 @@ pub(crate) async fn change(
     Json(body): Json<ChangeBody>,
 ) -> Result<StatusCode, ApiError> {
     caller.may(Action::ManagePeople)?;
+    caller.person()?;
     let change = PersonChange {
         role: body.role.as_deref().map(role).transpose()?,
         rename: body.rename.map(|n| n.trim().to_string()),
@@ -102,6 +104,19 @@ pub(crate) async fn remove(
     Path(name): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     caller.may(Action::ManagePeople)?;
+    caller.person()?;
     state.accounts.remove(&caller.user.name, &name)?;
+    // The keys they made for scripts go with them.
+    let shared = state.clone();
+    let gone = blocking(move || shared.api_keys.revoke_made_by(&name)).await?;
+    for key in gone {
+        state.accounts.audit.record(
+            &caller.user.name,
+            "revoke-api-key",
+            &key.label,
+            Some(format!("{}, with {}", key.id, key.created_by)),
+            Some(caller.ip.to_string()),
+        );
+    }
     Ok(StatusCode::NO_CONTENT)
 }

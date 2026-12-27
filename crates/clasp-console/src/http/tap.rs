@@ -94,7 +94,7 @@ pub(crate) async fn upgrade(
         .await;
     let tap = opened.map_err(|error| ApiError::bad(error.to_string()))?;
     Ok(ws.on_upgrade(move |socket| async move {
-        run(socket, tap, &state, &caller.token).await;
+        run(socket, tap, &state, &caller).await;
         drop(slot);
     }))
 }
@@ -201,7 +201,7 @@ fn items(message: Message, out: &mut Vec<Item>) {
     }
 }
 
-async fn run(mut socket: WebSocket, mut tap: Tap, state: &Shared, token: &str) {
+async fn run(mut socket: WebSocket, mut tap: Tap, state: &Shared, caller: &Caller) {
     let mut pending: Vec<Item> = Vec::new();
     let mut skipped = 0usize;
     let mut tick = tokio::time::interval(BATCH_EVERY);
@@ -229,7 +229,7 @@ async fn run(mut socket: WebSocket, mut tap: Tap, state: &Shared, token: &str) {
                 ticks += 1;
                 // Checked without counting as activity: an open tap does not
                 // keep a sign-in from ending when its page goes idle.
-                if ticks % 50 == 0 && state.accounts.still_signed_in(token).is_none() {
+                if ticks % 50 == 0 && !caller.still_valid(state) {
                     let _ = tokio::time::timeout(SEND_LIMIT, socket.send(WsMessage::Close(None))).await;
                     break;
                 }

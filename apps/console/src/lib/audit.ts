@@ -12,6 +12,7 @@ const DID: Record<string, string> = {
   'add-rule': 'added the rule', 'change-rule': 'changed the rule', 'enable-rule': 'turned on the rule', 'disable-rule': 'turned off the rule', 'remove-rule': 'removed the rule',
   'add-bridge': 'added', 'change-bridge': 'changed', 'remove-bridge': 'removed', 'restart-bridge': 'restarted',
   'change-settings': 'changed', 'keep-settings': 'kept the change to', 'undo-settings': 'undid the change to', restart: 'restarted the relay from',
+  'mint-api-key': 'made a script key for', 'revoke-api-key': 'revoked the script key for',
   'set-log-level': 'changed the log level to', 'support-bundle': 'downloaded a support bundle for', 'export-audit': 'saved the audit log:',
 }
 

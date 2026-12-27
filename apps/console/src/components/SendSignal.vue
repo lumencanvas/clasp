@@ -5,7 +5,7 @@ import { computed, ref } from 'vue'
 import { api } from '../lib/api'
 import { wsUrl } from '../lib/reach'
 import { code, languages, type Language, type Send } from '../lib/sendcode'
-import { has } from '../lib/session'
+import { allows, has } from '../lib/session'
 
 const kind = ref<'set' | 'publish'>('set')
 const address = ref('')
@@ -40,7 +40,8 @@ async function send() {
       const r = await api.post<{ reached: number }>('/publish', { address: a, value })
       note.value = r.reached === 1 ? 'Sent to 1 client here.' : `Sent to ${r.reached} clients here.`
     }
-    last.value = { kind: kind.value, address: a, value, url: wsUrl(), token: has('auth') }
+    const revision = kind.value === 'set' && ifRevision.value.trim() ? Number(ifRevision.value) : undefined
+    last.value = { kind: kind.value, address: a, value, url: wsUrl(), token: has('auth'), ifRevision: revision }
   } catch (e) {
     error.value = (e as Error).message
   }
@@ -79,6 +80,7 @@ const lines = computed(() => (last.value ? code(lang.value, last.value) : ''))
         <button v-for="l in languages" :key="l" type="button" class="btn sm" :aria-pressed="lang === l" @click="lang = l">{{ l }}</button>
       </div>
       <pre class="m code">{{ lines }}</pre>
+      <span v-if="lang === 'Console API'" class="dim" style="font-size: 12px">The call this page made, from a script: make it a key on <RouterLink to="/people">People</RouterLink><template v-if="!allows('manage_people')"> (an admin does)</template>.</span>
     </div>
   </form>
 </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import ApiKeysPanel from '../components/ApiKeysPanel.vue'
 import AuditPanel from '../components/AuditPanel.vue'
 import Confirm from '../components/Confirm.vue'
 import PasswordField from '../components/PasswordField.vue'
@@ -83,7 +84,7 @@ function reset(p: Person) {
                 <div v-if="!p.you" class="row" style="gap: 6px; justify-content: flex-end">
                   <button class="btn sm" @click="resetting = resetting === p.name ? null : p.name">New password</button>
                   <button class="btn sm" @click="setLock(p, !p.locked)">{{ p.locked ? 'Unlock' : 'Lock' }}</button>
-                  <Confirm label="Remove" confirm="Remove" danger small @yes="remove(p)" />
+                  <Confirm label="Remove" confirm="Remove, with their script keys" danger small @yes="remove(p)" />
                 </div>
                 <form v-if="resetting === p.name" class="stack" style="gap: 8px; margin-top: 10px" @submit.prevent="reset(p)">
                   <PasswordField v-model="resetTo" label="Their new password" />
@@ -112,6 +113,8 @@ function reset(p: Person) {
         <button class="btn p" type="submit">Add</button>
       </form>
     </div>
+
+    <ApiKeysPanel @changed="audit?.reload()" />
 
     <AuditPanel ref="audit" />
   </div>

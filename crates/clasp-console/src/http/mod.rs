@@ -2,6 +2,7 @@
 //! the signal tap, and the web UI for everything else.
 
 mod address_api;
+mod api_keys_api;
 mod assets;
 mod audit_api;
 mod auth;
@@ -165,6 +166,14 @@ pub(crate) fn routes(state: Shared) -> axum::Router {
         .route(
             "/people/{name}",
             axum::routing::patch(people::change).delete(people::remove),
+        )
+        .route(
+            "/api-keys",
+            get(api_keys_api::list).post(api_keys_api::mint),
+        )
+        .route(
+            "/api-keys/{id}",
+            axum::routing::delete(api_keys_api::revoke),
         )
         .route("/audit", get(audit_api::audit))
         .route("/audit/export", get(audit_api::export))

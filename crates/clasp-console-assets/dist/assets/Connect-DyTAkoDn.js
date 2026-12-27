@@ -1,4 +1,4 @@
-import{$,A,E as it,G,H as i,I,L,N,P,R as e,T as ee,V as te,W,X,Z,d,g,it as h,j,k,m as ne,q as re,t,tt as b,y}from"./index-Ci7FfhQB.js";import{a,i as ie,n as ae,o as oe,r}from"./reach-EUWp1Wj8.js";var C=e=>e.trim().toLowerCase().replace(/[^a-z0-9_-]+/g,`-`).replace(/^-+|-+$/g,``)||`my-thing`,w=[{id:`js`,title:`JavaScript or TypeScript`,via:`Node, Deno, Bun or a bundler`,install:()=>`npm install @clasp-to/core`,code:e=>`import { ClaspBuilder } from '@clasp-to/core'
+import{$,A,E as it,G,H as i,I,L,N,P,R as e,T as ee,V as te,W,X,Z,d,g,it as h,j,k,m as ne,q as re,t,tt as b,y}from"./index-BTMlisQ3.js";import{a,i as ie,n as ae,o as oe,r}from"./reach-B72HsgN4.js";var C=e=>e.trim().toLowerCase().replace(/[^a-z0-9_-]+/g,`-`).replace(/^-+|-+$/g,``)||`my-thing`,w=[{id:`js`,title:`JavaScript or TypeScript`,via:`Node, Deno, Bun or a bundler`,install:()=>`npm install @clasp-to/core`,code:e=>`import { ClaspBuilder } from '@clasp-to/core'
 
 const clasp = await new ClaspBuilder('${e.url}')
   .withName('${e.name}')${e.token?`

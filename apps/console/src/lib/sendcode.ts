@@ -1,8 +1,10 @@
 // The signal just sent from the console, as the lines a program would use
 // to send the same thing. The address and value are the ones sent; the
-// relay address is where the page found the WebSocket listener.
+// relay address is where the page found the WebSocket listener. "Console
+// API" is the call this page made, as a script with a key for scripts
+// (People) makes it.
 
-export type Send = { kind: 'set' | 'publish'; address: string; value: unknown; url: string; token: boolean }
+export type Send = { kind: 'set' | 'publish'; address: string; value: unknown; url: string; token: boolean; ifRevision?: number }
 
 const json = (v: unknown) => JSON.stringify(v)
 const q = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
@@ -23,7 +25,7 @@ function rust(v: unknown): string {
   return `serde_json::json!(${json(v)})`
 }
 
-export const languages = ['JavaScript', 'Python', 'Rust', 'CLI'] as const
+export const languages = ['JavaScript', 'Python', 'Rust', 'CLI', 'Console API'] as const
 export type Language = (typeof languages)[number]
 
 export function code(lang: Language, s: Send): string {
@@ -52,6 +54,15 @@ asyncio.run(main())`
     .connect()
     .await?;
 clasp.${set ? 'set' : 'emit'}(${json(s.address)}, ${rust(s.value)}).await?;`
+    case 'Console API': {
+      const body: Record<string, unknown> = { address: s.address, value: s.value }
+      if (set && s.ifRevision !== undefined) body.if_revision = s.ifRevision
+      const data = JSON.stringify(body).replace(/'/g, "'\\''")
+      return `curl -H "Authorization: Bearer $CLASP_CONSOLE_KEY" \\
+  -H "content-type: application/json" \\
+  -d '${data}' \\
+  ${window.location.origin}/api/${set ? 'params' : 'publish'}`
+    }
     case 'CLI': {
       const value = json(s.value).replace(/'/g, "'\\''")
       return `${s.token ? 'CLASP_TOKEN=... ' : ''}clasp pub -s ${s.url} ${s.address} '${value}'${set ? '' : ' --event'}`
