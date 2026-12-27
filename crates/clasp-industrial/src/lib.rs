@@ -39,6 +39,7 @@ pub mod point;
 pub mod s7;
 #[cfg(feature = "sparkplug")]
 pub mod sparkplug;
+pub mod tia;
 
 pub use bridge::IndustrialBridge;
 pub use browse::{browse, browses, points_csv, Browsed, Found};

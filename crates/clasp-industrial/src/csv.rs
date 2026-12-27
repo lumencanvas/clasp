@@ -4,8 +4,9 @@
 //! rest are optional and may come in any order: `address`, `type`,
 //! `length`, `order`, `gain`, `offset`, `deadband`, `unit`, `min`, `max`,
 //! `access`, `group`, `arm`, `description`. Fields may be quoted, with `""`
-//! for a quote inside. Commas or semicolons separate fields, whichever the
-//! header uses. Empty rows and rows starting with `#` are skipped.
+//! for a quote inside. Commas, semicolons or tabs separate fields,
+//! whichever the header uses most. Empty rows and rows starting with `#`
+//! are skipped. A TIA Portal tag table is taken too: see [`crate::tia`].
 
 use crate::point::{DeadbandConfig, PointConfig, ScaleConfig};
 
@@ -32,11 +33,11 @@ const COLUMNS: &[&str] = &[
 pub fn points_from_csv(text: &str) -> Result<Vec<PointConfig>, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    let delimiter = if first.matches(';').count() > first.matches(',').count() {
-        ';'
-    } else {
-        ','
-    };
+    // On a tie the last wins: a comma, as before tabs were taken.
+    let delimiter = ['\t', ';', ',']
+        .into_iter()
+        .max_by_key(|d| first.matches(*d).count())
+        .unwrap_or(',');
     let mut rows = records(text, delimiter)?.into_iter();
     let Some((_, header)) = rows.next() else {
         return Err("the CSV is empty".into());
@@ -45,6 +46,9 @@ pub fn points_from_csv(text: &str) -> Result<Vec<PointConfig>, String> {
         .iter()
         .map(|h| h.trim().to_ascii_lowercase())
         .collect();
+    let tia = crate::tia::columns(&header);
+    let from_tia = tia.is_some();
+    let header = tia.unwrap_or(header);
     if let Some(unknown) = header
         .iter()
         .find(|h| !h.is_empty() && !COLUMNS.contains(&h.as_str()))
@@ -99,7 +103,7 @@ pub fn points_from_csv(text: &str) -> Result<Vec<PointConfig>, String> {
                     .map_err(|_| format!("row {row}: length {f:?} is not a whole number"))
             })
             .transpose()?;
-        points.push(PointConfig {
+        let mut point = PointConfig {
             name: text("name").ok_or_else(|| format!("row {row}: no name"))?,
             address: text("address"),
             source: text("source").ok_or_else(|| format!("row {row}: no source"))?,
@@ -117,7 +121,11 @@ pub fn points_from_csv(text: &str) -> Result<Vec<PointConfig>, String> {
             group: text("group"),
             arm: number("arm")?,
             description: text("description"),
-        });
+        };
+        if from_tia {
+            crate::tia::tidy(&mut point);
+        }
+        points.push(point);
     }
     Ok(points)
 }
