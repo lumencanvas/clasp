@@ -128,6 +128,24 @@ fn a_float_that_is_not_a_number_is_not_a_value() {
 }
 
 #[test]
+fn a_float32_past_the_largest_is_not_written_as_infinity() {
+    let e = Kind::Float32
+        .encode(&Value::Float(1e39), Order::BIG_ENDIAN)
+        .unwrap_err();
+    assert!(e.contains("expects a number"), "{e}");
+    assert!(Kind::Float32
+        .encode(&Value::Float(-1e39), Order::BIG_ENDIAN)
+        .is_err());
+    assert!(Kind::Float32
+        .encode(&Value::Float(f64::from(f32::MAX)), Order::BIG_ENDIAN)
+        .is_ok());
+    // A float64 takes it.
+    assert!(Kind::Float64
+        .encode(&Value::Float(1e39), Order::BIG_ENDIAN)
+        .is_ok());
+}
+
+#[test]
 fn type_names_from_plc_tools_are_taken() {
     assert_eq!(Kind::parse("REAL", None), Ok(Kind::Float32));
     assert_eq!(Kind::parse("dint", None), Ok(Kind::Int32));

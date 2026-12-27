@@ -164,7 +164,18 @@ impl Kind {
             Kind::Uint64 => (int(value, 0, u64::MAX as i128)? as u64)
                 .to_be_bytes()
                 .to_vec(),
-            Kind::Float32 => (number(value)? as f32).to_be_bytes().to_vec(),
+            Kind::Float32 => {
+                // Past the largest float32 it would be written as infinity.
+                let n = number(value)?;
+                if n.abs() > f64::from(f32::MAX) {
+                    return Err(format!(
+                        "expects a number from {} to {}",
+                        f32::MIN,
+                        f32::MAX
+                    ));
+                }
+                (n as f32).to_be_bytes().to_vec()
+            }
             Kind::Float64 => number(value)?.to_be_bytes().to_vec(),
             Kind::Bcd16 => to_bcd(int(value, 0, 9_999)? as u32, 2),
             Kind::Bcd32 => to_bcd(int(value, 0, 99_999_999)? as u32, 4),
