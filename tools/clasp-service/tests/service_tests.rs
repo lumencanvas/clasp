@@ -223,6 +223,7 @@ async fn ready_lists_the_protocols_built_in() {
         ("http", cfg!(feature = "http")),
         ("modbus", cfg!(feature = "modbus")),
         ("modbus-rtu", cfg!(feature = "modbus-rtu")),
+        ("opcua", cfg!(feature = "opcua")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)

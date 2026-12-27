@@ -220,14 +220,14 @@ impl BridgeService {
             target_addr: target_addr.clone(),
             options: extra_config.clone(),
         };
-        // Industrial protocols (Modbus) come from clasp-industrial.
-        #[cfg(feature = "modbus")]
+        // Industrial protocols (Modbus, OPC UA) come from clasp-industrial.
+        #[cfg(feature = "industrial")]
         let bridge = if clasp_industrial::handles(&spec.protocol) {
             clasp_industrial::create_bridge(spec)?
         } else {
             clasp_bridge::create_bridge(spec)?
         };
-        #[cfg(not(feature = "modbus"))]
+        #[cfg(not(feature = "industrial"))]
         let bridge = clasp_bridge::create_bridge(spec)?;
 
         // Start the bridge
@@ -619,7 +619,7 @@ async fn main() -> Result<()> {
             protocols: {
                 #[allow(unused_mut)]
                 let mut names = clasp_bridge::factory::protocols();
-                #[cfg(feature = "modbus")]
+                #[cfg(feature = "industrial")]
                 names.extend(clasp_industrial::protocols());
                 names
             },
