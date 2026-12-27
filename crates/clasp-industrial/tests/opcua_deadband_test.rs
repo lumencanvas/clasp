@@ -52,16 +52,27 @@ async fn the_server_keeps_the_deadband() {
     };
     assert_eq!(good(&first, 0), Some(Value::Float(21.5)), "{first:?}");
     // Text with a deadband still reads.
-    assert_eq!(good(&first, 1), Some(Value::String("press-1".into())), "{first:?}");
+    assert_eq!(
+        good(&first, 1),
+        Some(Value::String("press-1".into())),
+        "{first:?}"
+    );
 
     plant.set("Temp", DataValue::new_now(21.9f32));
     let small = changes(&mut driver, Duration::from_millis(800)).await;
-    assert!(small.is_empty(), "a change under the deadband was sent: {small:?}");
+    assert!(
+        small.is_empty(),
+        "a change under the deadband was sent: {small:?}"
+    );
     plant.set("Temp", DataValue::new_now(23.0f32));
     plant.set("Name", DataValue::new_now("press-2"));
     let big = changes(&mut driver, Duration::from_millis(800)).await;
     assert_eq!(good(&big, 0), Some(Value::Float(23.0)), "{big:?}");
-    assert_eq!(good(&big, 1), Some(Value::String("press-2".into())), "{big:?}");
+    assert_eq!(
+        good(&big, 1),
+        Some(Value::String("press-2".into())),
+        "{big:?}"
+    );
 
     driver.disconnect().await;
     plant.stop().await;

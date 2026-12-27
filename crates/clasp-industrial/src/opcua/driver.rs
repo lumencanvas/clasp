@@ -309,7 +309,7 @@ fn raw_deadband(point: &crate::point::Point) -> Option<f64> {
         return None;
     }
     let gain = point.scale.as_ref().map_or(1.0, |s| s.gain.abs());
-    (gain > 0.0 && gain.is_finite()).then(|| point.deadband / gain)
+    (gain > 0.0 && gain.is_finite()).then_some(point.deadband / gain)
 }
 
 /// Statuses a server answers a deadband it will not keep with.
