@@ -19,6 +19,8 @@
 //! Hosts (the bridge service, `clasp bridge`, a relay hosting bridges) ask
 //! [`handles`] and [`create_bridge`] before `clasp_bridge::create_bridge`.
 
+#[cfg(feature = "ads")]
+pub mod ads;
 pub mod announce;
 #[cfg(feature = "bacnet")]
 pub mod bacnet;
@@ -67,6 +69,7 @@ const ALL: &[&str] = &[
     "opcua-server",
     "s7",
     "logix",
+    "ads",
     "bacnet",
     "sparkplug",
     "sparkplug-edge",
@@ -86,6 +89,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("opcua-server", cfg!(feature = "opcua-server")),
         ("s7", cfg!(feature = "s7")),
         ("logix", cfg!(feature = "logix")),
+        ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),
         ("sparkplug", cfg!(feature = "sparkplug")),
         ("sparkplug-edge", cfg!(feature = "sparkplug")),
@@ -131,6 +135,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     if protocol == "logix" {
         names.extend(logix::OPTIONS);
     }
+    #[cfg(feature = "ads")]
+    if protocol == "ads" {
+        names.extend(ads::OPTIONS);
+    }
     #[cfg(feature = "bacnet")]
     if protocol == "bacnet" {
         names.extend(bacnet::OPTIONS);
@@ -142,8 +150,8 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
 /// Build (but do not start) the gateway `spec` describes. `spec.addr` is
 /// the device: `host:port` for Modbus TCP, a serial port for RTU, the
 /// endpoint URL for OPC UA, the PLC for S7, the device in front of the
-/// controller for Logix, the BACnet/IP device for BACnet, the MQTT broker
-/// for Sparkplug.
+/// controller for Logix, the PLC's AMS router for ADS, the BACnet/IP device
+/// for BACnet, the MQTT broker for Sparkplug.
 pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> {
     let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
     let protocol = ALL
@@ -223,6 +231,20 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
                 .map_err(BridgeError::Mapping)?;
             let make: bridge::MakeDriver = Box::new(move |device| {
                 Ok(Box::new(logix::LogixDriver::new(settings.clone(), device)?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "ads")]
+        "ads" => {
+            let settings =
+                ads::Settings::from_options(&spec.addr, &options).map_err(BridgeError::Mapping)?;
+            let device = Device::build(&options, &ads::AdsSources, ads::OPTIONS, "/ads")
+                .map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                Ok(Box::new(ads::AdsDriver::new(settings.clone(), device)?))
             });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(

@@ -7,9 +7,9 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
-keywords = ["modbus", "opcua", "s7", "logix", "sparkplug"]
+keywords = ["modbus", "opcua", "s7", "bacnet", "twincat"]
 categories = ["network-programming", "hardware-support"]
-description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA, Siemens S7, Allen-Bradley Logix, Sparkplug B)"
+description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA client and server, Siemens S7, Allen-Bradley Logix, Beckhoff ADS, BACnet/IP, Sparkplug B)"
 readme = "README.md"
 
 [features]
@@ -26,6 +26,8 @@ opcua-server = ["opcua", "ua/server"]
 s7 = ["dep:s7comm"]
 # Allen-Bradley Logix controllers over EtherNet/IP.
 logix = ["dep:enip"]
+# Beckhoff TwinCAT PLCs over ADS.
+ads = ["dep:ads"]
 # BACnet/IP devices, read by ReadPropertyMultiple or changes of value.
 bacnet = ["dep:bacnet-client", "dep:bacnet-transport", "dep:bacnet-types", "dep:bacnet-encoding", "dep:bytes"]
 # Sparkplug B host application: the edge nodes on an MQTT broker.
@@ -56,6 +58,7 @@ srad-app = { version = "0.4", optional = true }
 srad-client = { version = "0.4", optional = true }
 srad-eon = { version = "0.6", optional = true }
 srad-types = { version = "0.4", optional = true }
+ads = { version = "0.4.4", optional = true }
 
 [[example]]
 name = "s7_sim"
@@ -68,6 +71,10 @@ required-features = ["logix"]
 [[example]]
 name = "sparkplug_sim"
 required-features = ["sparkplug"]
+
+[[example]]
+name = "ads_sim"
+required-features = ["ads"]
 
 [[example]]
 name = "bacnet_sim"
