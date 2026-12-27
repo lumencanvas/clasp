@@ -88,9 +88,9 @@ The device types every value, so a point's `type` may be left out. An analog obj
 
 ## Writes and Priorities
 
-A present value is commanded at a priority, 1 the highest and 16 the lowest. The gateway writes at `priority` (16 when left out): a scheduler or an operator at a higher priority wins over it, and it wins over anything lower. A write of null gives the priority back (relinquishes it), so the object goes back to the next command, or to its relinquish default when none is left. Other properties are written without a priority.
+A present value is commanded at a priority, 1 the highest and 16 the lowest. The gateway writes at `priority` (16 when left out): a scheduler or an operator at a higher priority wins over it, and it wins over anything lower. A set of null gives the priority back (relinquishes it), so the object goes back to the next command, or to its relinquish default when none is left; a point with `scale` refuses null, as it takes only numbers. An event or stream with no value, or a null one, writes nothing: only a set relinquishes. Other properties are written without a priority.
 
-A write goes in the object's own type: a real for an analog object, enumerated for a binary one, unsigned for a multistate one. An input's present value is the field's, and the device refuses a write to it; the gateway says why, "the device does not let it be written".
+A write goes in the object's own type: a real for an analog object, enumerated for a binary one, unsigned for a multistate one. An input's present value is the field's, and the device refuses a write to it (unless the input is out of service); the gateway says why, "the device does not let it be written". A number past the largest a REAL holds is refused rather than written as infinity, and NaN is never taken as true. A device that sends NaN or infinity for a reading (a sensor with nothing to say often does) makes that point bad, "the device sent no number".
 
 ## Status Flags and Quality
 
@@ -107,7 +107,9 @@ A bad point keeps its last value and says why in `_quality`. A value in doubt is
 
 ## Changes of Value
 
-With `cov=true`, the gateway subscribes to each object (SubscribeCOV) instead of reading it every `interval_ms`, and the device sends each change. A subscription lasts `cov_lifetime_s` (300 seconds) and is renewed at half that, so a device that restarts is subscribed again within the lifetime. A device that refuses an object's subscription makes that object's points bad, with the device's reason, and the rest keep coming. With COV on, every point must be an object's present value; read other properties with COV off.
+With `cov=true`, the gateway subscribes to each object (SubscribeCOV) instead of reading it every `interval_ms`, and the device sends each change. A subscription lasts `cov_lifetime_s` (300 seconds) and is renewed at half that, so a device that restarts is subscribed again within the lifetime. A device that refuses an object's subscription makes that object's points bad, with the device's reason, and the rest keep coming; it is asked again at each renewal. Many devices have room for only so many subscriptions from one client (64 is common): past that they refuse with "no space", and those points stay bad until `cov` is off or fewer points are read.
+
+A device that sends changes is asked nothing between renewals, so the gateway asks it its name every ten seconds: one that goes away is down within that. After a write, the point is read back: a device sends no change for a write a higher priority overrides, so the router shows what the object holds, not what was written. A gateway that falls behind the device's notifications reads every point afresh, and stays connected. With COV on, every point must be an object's present value; read other properties with COV off.
 
 ## How It Reads
 
