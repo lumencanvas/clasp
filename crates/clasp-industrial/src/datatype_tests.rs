@@ -151,3 +151,17 @@ fn a_float32_reads_as_its_shortest_decimal() {
         Ok(Value::Float(22.1))
     );
 }
+
+#[test]
+fn a_byte_is_one_byte_signed_or_not() {
+    let be = Order::BIG_ENDIAN;
+    assert_eq!(Kind::parse("byte", None), Ok(Kind::Uint8));
+    assert_eq!(Kind::parse("SINT", None), Ok(Kind::Int8));
+    assert_eq!(Kind::Uint8.bytes(), 1);
+    assert_eq!(Kind::Int8.decode(&[0xFE], be), Ok(Value::Int(-2)));
+    assert_eq!(Kind::Uint8.decode(&[0xFE], be), Ok(Value::Int(254)));
+    assert_eq!(Kind::Int8.encode(&Value::Int(-2), be), Ok(vec![0xFE]));
+    assert_eq!(Kind::Uint8.encode(&Value::Int(254), be), Ok(vec![0xFE]));
+    assert!(Kind::Uint8.encode(&Value::Int(256), be).is_err());
+    assert!(Kind::Int8.encode(&Value::Int(128), be).is_err());
+}

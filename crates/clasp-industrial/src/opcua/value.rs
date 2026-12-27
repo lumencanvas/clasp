@@ -103,6 +103,8 @@ fn write_type(data_type: Option<&NodeId>, seen: Option<u32>, kind: Option<Kind>)
     declared.or(seen).or_else(|| {
         Some(match kind? {
             Kind::Bool => 1,
+            Kind::Int8 => 2,
+            Kind::Uint8 => 3,
             Kind::Int16 => 4,
             Kind::Uint16 => 5,
             Kind::Int32 => 6,

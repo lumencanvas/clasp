@@ -11,6 +11,8 @@ use clasp_core::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Bool,
+    Int8,
+    Uint8,
     Int16,
     Uint16,
     Int32,
@@ -30,12 +32,15 @@ pub enum Kind {
 
 impl Kind {
     /// The kind a type name names. Besides the plain names, the IEC 61131
-    /// ones PLC tools export are taken: `int` (16 bits), `uint`, `dint`,
-    /// `udint`, `lint`, `ulint`, `word`, `dword`, `lword`, `real`, `lreal`.
+    /// ones PLC tools export are taken: `sint` (8 bits), `usint`, `byte`,
+    /// `int` (16 bits), `uint`, `dint`, `udint`, `lint`, `ulint`, `word`,
+    /// `dword`, `lword`, `real`, `lreal`.
     /// A string takes `length`, in bytes, which register devices need.
     pub fn parse(name: &str, length: Option<u16>) -> Result<Kind, String> {
         let kind = match name.trim().to_ascii_lowercase().as_str() {
             "bool" | "boolean" | "bit" => Kind::Bool,
+            "int8" | "i8" | "sint" => Kind::Int8,
+            "uint8" | "u8" | "usint" | "byte" => Kind::Uint8,
             "int16" | "i16" | "int" | "short" => Kind::Int16,
             "uint16" | "u16" | "uint" | "word" | "ushort" => Kind::Uint16,
             "int32" | "i32" | "dint" | "long" => Kind::Int32,
@@ -56,6 +61,8 @@ impl Kind {
     pub fn name(&self) -> &'static str {
         match self {
             Kind::Bool => "bool",
+            Kind::Int8 => "int8",
+            Kind::Uint8 => "uint8",
             Kind::Int16 => "int16",
             Kind::Uint16 => "uint16",
             Kind::Int32 => "int32",
@@ -73,7 +80,7 @@ impl Kind {
     /// How many bytes it takes; a bool takes one bit, counted here as 1.
     pub fn bytes(&self) -> u32 {
         match self {
-            Kind::Bool => 1,
+            Kind::Bool | Kind::Int8 | Kind::Uint8 => 1,
             Kind::Int16 | Kind::Uint16 | Kind::Bcd16 => 2,
             Kind::Int32 | Kind::Uint32 | Kind::Float32 | Kind::Bcd32 => 4,
             Kind::Int64 | Kind::Uint64 | Kind::Float64 => 8,
@@ -104,6 +111,8 @@ impl Kind {
         let b = bytes.as_slice();
         let value = match self {
             Kind::Bool => Value::Bool(b.iter().any(|x| *x != 0)),
+            Kind::Int8 => Value::Int(i8::from_be_bytes(take(b)) as i64),
+            Kind::Uint8 => Value::Int(i64::from(b.first().copied().unwrap_or(0))),
             Kind::Int16 => Value::Int(i16::from_be_bytes(take(b)) as i64),
             Kind::Uint16 => Value::Int(u16::from_be_bytes(take(b)) as i64),
             Kind::Int32 => Value::Int(i32::from_be_bytes(take(b)) as i64),
@@ -135,6 +144,8 @@ impl Kind {
     pub fn encode(&self, value: &Value, order: Order) -> Result<Vec<u8>, String> {
         let big: Vec<u8> = match self {
             Kind::Bool => vec![u8::from(truthy(value)?)],
+            Kind::Int8 => vec![int(value, i8::MIN as i128, i8::MAX as i128)? as i8 as u8],
+            Kind::Uint8 => vec![int(value, 0, u8::MAX as i128)? as u8],
             Kind::Int16 => (int(value, i16::MIN as i128, i16::MAX as i128)? as i16)
                 .to_be_bytes()
                 .to_vec(),

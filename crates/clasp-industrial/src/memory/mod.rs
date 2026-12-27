@@ -10,8 +10,9 @@ pub mod plan;
 pub use driver::MemoryDriver;
 
 use async_trait::async_trait;
+use clasp_core::Value;
 
-use crate::datatype::Kind;
+use crate::datatype::{Kind, Order};
 use crate::driver::{DriverError, Sources};
 use crate::point::{Access, PointConfig};
 
@@ -47,17 +48,18 @@ pub enum Unit {
     /// Each unit is a bit (Modbus coils): a read gives one byte, 0 or 1,
     /// for each.
     Bit,
-    /// Each unit is this many bytes (2 for Modbus registers).
+    /// Each unit is this many bytes (2 for Modbus registers, 1 for S7).
     Bytes(u8),
 }
 
 impl AreaInfo {
-    /// How many units a value of `kind` takes here.
-    pub fn units(&self, kind: Kind, bit: Option<u8>) -> u32 {
+    /// How many units a value `size` bytes long (see [`Memory::size`])
+    /// takes here.
+    pub fn units(&self, size: u32, bit: Option<u8>) -> u32 {
         match self.unit {
             Unit::Bit => 1,
             Unit::Bytes(_) if bit.is_some() => 1,
-            Unit::Bytes(n) => kind.bytes().div_ceil(u32::from(n)).max(1),
+            Unit::Bytes(n) => size.div_ceil(u32::from(n)).max(1),
         }
     }
 
@@ -68,6 +70,14 @@ impl AreaInfo {
             Unit::Bytes(n) => units as usize * usize::from(n),
         }
     }
+}
+
+/// One read: `count` units of `area` from `start`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub area: u32,
+    pub start: u32,
+    pub count: u32,
 }
 
 /// What to write.
@@ -106,7 +116,43 @@ pub trait Memory: Send + 'static {
     /// for each, 0 or 1; otherwise the bytes as the device sends them.
     async fn read(&mut self, area: u32, start: u32, count: u32) -> Result<Vec<u8>, DriverError>;
 
+    /// Read each span, as [`read`](Self::read) does, in as few requests as
+    /// the protocol allows. A span the device refuses fails alone, with a
+    /// [`DriverError::Device`]; a link that fails fails the whole call.
+    /// One read after another unless the protocol does better.
+    async fn read_many(
+        &mut self,
+        spans: &[Span],
+    ) -> Result<Vec<Result<Vec<u8>, DriverError>>, DriverError> {
+        let mut out = Vec::with_capacity(spans.len());
+        for span in spans {
+            match self.read(span.area, span.start, span.count).await {
+                Err(DriverError::Link(why)) => return Err(DriverError::Link(why)),
+                result => out.push(result),
+            }
+        }
+        Ok(out)
+    }
+
     async fn write(&mut self, at: &Location, data: Written<'_>) -> Result<(), DriverError>;
+
+    /// How many bytes a value of `kind` takes in this protocol's memory:
+    /// [`Kind::bytes`] unless it lays a kind out its own way (an S7 STRING
+    /// has two bytes of lengths before its characters).
+    fn size(&self, kind: Kind) -> u32 {
+        kind.bytes()
+    }
+
+    /// The value in `raw`, [`size`](Self::size) bytes long.
+    fn decode(&self, kind: Kind, raw: &[u8], order: Order) -> Result<Value, String> {
+        kind.decode(raw, order)
+    }
+
+    /// The bytes to write for `value`, and how many units past the point's
+    /// start they go, for a layout with parts a write must leave alone.
+    fn encode(&self, kind: Kind, value: &Value, order: Order) -> Result<(u32, Vec<u8>), String> {
+        Ok((0, kind.encode(value, order)?))
+    }
 }
 
 /// A memory protocol checks a point by placing it: the source must parse,
@@ -135,7 +181,7 @@ impl<M: Memory + ?Sized> Sources for M {
         if access.writable() && !area.writable {
             return Err(format!("{} cannot be written", area.name));
         }
-        if area.units(kind, location.bit) > area.max_units {
+        if area.units(self.size(kind), location.bit) > area.max_units {
             return Err(format!(
                 "a {} this long is more than one read of {} takes",
                 kind.name(),

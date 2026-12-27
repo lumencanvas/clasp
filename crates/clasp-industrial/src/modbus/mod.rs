@@ -242,13 +242,19 @@ impl Memory for ModbusDriver {
         if (s.table.is_bits() || s.bit.is_some()) && kind != Kind::Bool {
             return Err(format!("{source} holds a bool, not a {}", kind.name()));
         }
+        if matches!(kind, Kind::Int8 | Kind::Uint8) {
+            return Err(format!(
+                "{source} is a 16-bit register: give int16 or uint16, not {}",
+                kind.name()
+            ));
+        }
         let unit = s.unit.unwrap_or(self.settings.unit);
         let location = Location {
             area: Self::area_of(unit, s.table),
             offset: u32::from(s.address),
             bit: s.bit,
         };
-        let units = self.area(location.area).units(kind, s.bit);
+        let units = self.area(location.area).units(kind.bytes(), s.bit);
         if location.offset + units > 65_536 {
             return Err(format!(
                 "a {} at {source} runs past the last register",
@@ -498,6 +504,10 @@ mod tests {
         assert_eq!(driver.area(here.area).name, "holding registers");
         assert!(driver.locate("00001", Kind::Int16).is_err());
         assert!(driver.locate("465536", Kind::Float32).is_err());
+        assert!(
+            driver.locate("40001", Kind::Uint8).is_err(),
+            "a register is 16 bits"
+        );
         assert_eq!(
             driver.default_kind(&driver.locate("10001", Kind::Bool).unwrap()),
             Kind::Bool
