@@ -38,6 +38,7 @@
 pub mod accounts;
 pub mod actions;
 pub mod audit;
+pub mod bridges_host;
 pub mod config;
 pub mod config_host;
 mod files;
@@ -60,6 +61,7 @@ use clasp_router::RouterAdmin;
 
 pub use accounts::{reset_password, AccountError, Accounts, PersonChange};
 pub use actions::Action;
+pub use bridges_host::{BridgeCheck, BridgeView, HostBridges};
 pub use config::{ConsoleConfig, DEFAULT_BIND};
 pub use config_host::{Change, Changes, Checked, HostConfig, Outcome};
 pub use host::{Feature, HostInfo, Lens, Listener, Note, Setting};
@@ -89,6 +91,7 @@ pub(crate) struct State {
     pub(crate) lenses: RwLock<Vec<Lens>>,
     /// The host's settings, when the console may change them.
     pub(crate) config_host: RwLock<Option<Arc<dyn HostConfig>>>,
+    pub(crate) bridges: RwLock<Option<Arc<dyn HostBridges>>>,
     setup_token: RwLock<Option<String>>,
     /// Held while the console runs, so a password reset from the command
     /// line cannot be overwritten by it (see `files::hold`).
@@ -136,6 +139,7 @@ impl Console {
                 rules_file: RwLock::new(None),
                 lenses: RwLock::new(Vec::new()),
                 config_host: RwLock::new(None),
+                bridges: RwLock::new(None),
                 setup_token: RwLock::new(token),
                 _held: held,
             }),
@@ -177,6 +181,11 @@ impl Console {
     /// the settings page shows them only.
     pub fn use_config(&self, host: Arc<dyn HostConfig>) {
         *self.state.config_host.write().unwrap() = Some(host);
+    }
+
+    /// Manage the bridges `host` runs from the Bridges page.
+    pub fn use_bridges(&self, host: Arc<dyn HostBridges>) {
+        *self.state.bridges.write().unwrap() = Some(host);
     }
 
     /// Write down the sign-ins in effect, for the console's next start on

@@ -14,6 +14,7 @@ categories = ["web-programming", "network-programming"]
 [dependencies]
 clasp-core = { workspace = true }
 clasp-router = { workspace = true }
+clasp-bridge-host = { workspace = true }
 clasp-console-assets = { workspace = true }
 axum = { version = "0.8", features = ["ws"] }
 tokio = { workspace = true }
@@ -37,5 +38,7 @@ rules = ["clasp-router/rules", "dep:clasp-rules"]
 libc = "0.2"
 
 [dev-dependencies]
+# A protocol to check bridges against.
+clasp-bridge-host = { workspace = true, features = ["osc"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

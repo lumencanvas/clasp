@@ -4,6 +4,7 @@
 mod address_api;
 mod assets;
 mod auth;
+mod bridges_api;
 mod changes;
 mod config_api;
 pub(crate) use config_api::CARRY;
@@ -132,6 +133,12 @@ pub(crate) fn routes(state: Shared) -> axum::Router {
         .route("/config/keep", post(config_api::keep))
         .route("/config/undo", post(config_api::undo))
         .route("/restart", post(config_api::restart))
+        .route("/bridges", get(bridges_api::list))
+        .route("/bridges/{id}", post(bridges_api::save))
+        .route("/bridges/{id}/remove", post(bridges_api::remove))
+        .route("/bridges/{id}/restart", post(bridges_api::restart))
+        .route("/bridge-check", post(bridges_api::check))
+        .route("/bridge-devices", get(bridges_api::devices))
         .route("/rules", get(rules_list).post(rules_put))
         .route("/rules/{id}/enabled", post(rules_enabled))
         .route("/rules/{id}", axum::routing::delete(rules_remove))

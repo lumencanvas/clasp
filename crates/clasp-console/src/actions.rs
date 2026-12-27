@@ -28,12 +28,15 @@ pub enum Action {
     SeeChanges,
     /// Add and change people, read the audit log.
     ManagePeople,
-    /// Change the host's settings and restart it.
+    /// Change the host's settings and restart it; add, change and remove
+    /// the bridges it runs.
     Configure,
+    /// Stop a bridge the host runs and start it again.
+    RestartBridges,
 }
 
 impl Action {
-    pub const ALL: [Action; 11] = [
+    pub const ALL: [Action; 12] = [
         Action::View,
         Action::Tap,
         Action::Write,
@@ -45,6 +48,7 @@ impl Action {
         Action::SeeChanges,
         Action::ManagePeople,
         Action::Configure,
+        Action::RestartBridges,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -60,6 +64,7 @@ impl Action {
             Action::SeeChanges => "see_changes",
             Action::ManagePeople => "manage_people",
             Action::Configure => "configure",
+            Action::RestartBridges => "restart_bridges",
         }
     }
 
@@ -73,7 +78,8 @@ impl Action {
             | Action::Mint
             | Action::EditRules
             | Action::Export
-            | Action::SeeChanges => Role::Operator,
+            | Action::SeeChanges
+            | Action::RestartBridges => Role::Operator,
             Action::ManagePeople | Action::Configure => Role::Admin,
         }
     }
