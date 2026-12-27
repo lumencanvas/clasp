@@ -18,6 +18,7 @@ const recipes = computed(() => RECIPES.filter((r) => r.side === props.side))
 function why(c: Category): string | null {
   if (c.later) return c.later
   if (c.protocol && !protocolAvailable(c.protocol)) return 'This build of the Bridge does not include it.'
+  if (c.kinds && !c.kinds.some((k) => protocolAvailable(k.protocol))) return 'This build of the Bridge does not include it.'
   return null
 }
 </script>

@@ -1,0 +1,195 @@
+// Industrial devices in the patchbay: a PLC, a meter, an OPC UA server, a
+// Sparkplug broker. Each runs as a clasp-industrial gateway in the bridge
+// service: its points are params under the device's namespace, read on a
+// schedule, and written only with its writes on. Each point is a jack, so
+// cables run to and from it as soon as it is set up.
+
+import type { Connection, IndustrialProtocol } from './types'
+import type { DeviceJacks, Jack, Side } from './patch-model'
+import { endpointOn } from './patch-model'
+import type { PointConfig } from './points'
+
+/** One kind of industrial device, as the setup sheet offers it. */
+export interface Kind {
+  protocol: IndustrialProtocol
+  title: string
+  blurb: string
+  tech: string
+  preset: Partial<Connection>
+}
+
+export const KINDS: Kind[] = [
+  {
+    protocol: 's7', title: 'Siemens S7 PLC', tech: 'S7 over the network, port 102',
+    blurb: 'S7-1200, S7-1500, S7-300 and S7-400, by data block and memory address.',
+    preset: { device: { rack: 0, slot: 1 } },
+  },
+  {
+    protocol: 'logix', title: 'Allen-Bradley controller', tech: 'EtherNet/IP, port 44818',
+    blurb: 'ControlLogix, CompactLogix and Micro800, by tag name.',
+    preset: {},
+  },
+  {
+    protocol: 'modbus', title: 'Modbus device', tech: 'Modbus TCP or RTU',
+    blurb: 'Meters, drives, sensors and PLCs, on the network or on a serial line.',
+    preset: { device: { unit: 1 } },
+  },
+  {
+    protocol: 'opcua', title: 'OPC UA server', tech: 'OPC UA',
+    blurb: "Kepware, Ignition, or a PLC's own server, by node.",
+    preset: {},
+  },
+  {
+    protocol: 'sparkplug', title: 'Sparkplug B broker', tech: 'Sparkplug B on MQTT',
+    blurb: "Edge nodes on an MQTT broker: their metrics come in by name, no point list needed.",
+    preset: { host: 'localhost', port: 1883 },
+  },
+]
+
+/** What the device is called in a sentence: "the PLC", "the server". */
+export function deviceNoun(protocol: string): string {
+  switch (protocol) {
+    case 's7': return 'PLC'
+    case 'logix': return 'controller'
+    case 'opcua': return 'server'
+    case 'sparkplug': return 'broker'
+    default: return 'device'
+  }
+}
+
+/** Whether the device can be looked through for points. */
+export function browses(protocol: string): boolean {
+  return protocol === 'opcua' || protocol === 'logix'
+}
+
+/** Whether the gateway takes a point list (a Sparkplug host learns its metrics). */
+export function hasPoints(protocol: string): boolean {
+  return protocol !== 'sparkplug'
+}
+
+function access(p: PointConfig): string {
+  return String(p.access ?? 'read').trim().toLowerCase()
+}
+
+export function readable(p: PointConfig): boolean {
+  return !['write', 'w', 'wo', 'writeonly'].includes(access(p))
+}
+
+export function writable(p: PointConfig): boolean {
+  return ['write', 'w', 'wo', 'writeonly', 'readwrite', 'rw', 'read-write', 'read_write'].includes(access(p))
+}
+
+/** A point's address under the namespace: its address, else its name. */
+export function pointPath(p: PointConfig): string {
+  return `/${String(p.address || p.name).replace(/^\/+/, '')}`
+}
+
+/**
+ * The jacks a device's points make: each readable point an input, and
+ * each writable one an output. A point's range is the jack's, so a cable
+ * scales to it; with none, a switch is 0 to 1 and a number 0 to 100.
+ */
+export function pointJacks(c: Partial<Connection>): { inputs: Omit<Jack, 'id'>[]; outputs: Omit<Jack, 'id'>[] } {
+  const inputs: Omit<Jack, 'id'>[] = []
+  const outputs: Omit<Jack, 'id'>[] = []
+  for (const p of c.points ?? []) {
+    if (!p.name) continue
+    const [min, max] = p.range ?? (p.type === 'bool' ? [0, 1] : [0, 100])
+    const jack = { name: p.name, type: 'value' as const, min, max, unit: p.unit ?? '' }
+    const at = { address: pointPath(p) }
+    if (readable(p)) inputs.push({ ...jack, endpoint: endpointOn(c, 'in', at) })
+    if (writable(p)) outputs.push({ ...jack, endpoint: endpointOn(c, 'out', at) })
+  }
+  return { inputs, outputs }
+}
+
+export interface JackPlan {
+  add: { side: Side; jack: Omit<Jack, 'id'> }[]
+  update: { side: Side; id: string; change: Partial<Omit<Jack, 'id'>> }[]
+  remove: { side: Side; id: string }[]
+}
+
+/**
+ * How a device's jacks follow its points when it is saved: a new point
+ * gets a jack, a point removed loses its own, and a point whose name,
+ * range or unit changed takes its jack along. Jacks added by hand, at
+ * addresses no point had, are left as they are.
+ */
+export function planPointJacks(have: DeviceJacks, before: Partial<Connection> | undefined, after: Partial<Connection>): JackPlan {
+  const plan: JackPlan = { add: [], update: [], remove: [] }
+  const was = before ? pointJacks(before) : { inputs: [], outputs: [] }
+  const now = pointJacks(after)
+  for (const side of ['in', 'out'] as Side[]) {
+    const key = side === 'in' ? 'inputs' : 'outputs'
+    const existing = new Map(have[key].map((j) => [j.endpoint.address, j]))
+    const old = new Map(was[key].map((j) => [j.endpoint.address, j]))
+    const wanted = new Map(now[key].map((j) => [j.endpoint.address, j]))
+    for (const [address, jack] of wanted) {
+      const there = existing.get(address)
+      if (!there) {
+        plan.add.push({ side, jack })
+        continue
+      }
+      const prior = old.get(address)
+      const changed = prior && (prior.name !== jack.name || prior.min !== jack.min || prior.max !== jack.max || prior.unit !== jack.unit)
+      if (changed) plan.update.push({ side, id: there.id, change: { name: jack.name, min: jack.min, max: jack.max, unit: jack.unit } })
+    }
+    for (const address of old.keys()) {
+      const there = existing.get(address)
+      if (there && !wanted.has(address)) plan.remove.push({ side, id: there.id })
+    }
+  }
+  return plan
+}
+
+/** What a gateway publishes about itself at `<namespace>/_status`. */
+export interface GatewayStatus {
+  state: string
+  error?: string | null
+  points?: number
+  bad?: number
+  last_write?: { point: string; ok: boolean; why?: string | null }
+}
+
+/** A `_status` value, when `v` is one. */
+export function readStatus(v: unknown): GatewayStatus | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const s = v as Record<string, any>
+  return typeof s.state === 'string' ? (s as GatewayStatus) : null
+}
+
+/**
+ * What a device card says of a running gateway: its dot and words, the
+ * problem to show on its face when the device is down, and a note for
+ * bad points or a refused write. Null while it has said nothing.
+ */
+export function gatewaySays(s: GatewayStatus | undefined, protocol: string): {
+  cls: string
+  text: string
+  problem?: { title: string; hint: string }
+  note?: string
+} | null {
+  if (!s) return null
+  const noun = deviceNoun(protocol)
+  const refused = s.last_write && !s.last_write.ok ? `A write to ${s.last_write.point} was refused${s.last_write.why ? `: ${s.last_write.why}` : ''}` : undefined
+  switch (s.state) {
+    case 'connecting':
+      return { cls: 'busy', text: `Connecting to the ${noun}` }
+    case 'down':
+      return {
+        cls: 'bad',
+        text: `The ${noun} does not answer`,
+        problem: { title: `The ${noun} does not answer`, hint: s.error || `Check its address, and that this computer can reach the ${noun}.` },
+      }
+    case 'up': {
+      const bad = s.bad ?? 0
+      if (bad > 0) {
+        const of = s.points ? ` of ${s.points}` : ''
+        return { cls: 'warn', text: `${bad}${of} points not read`, note: refused ?? `${bad}${of} points are not read: the ${noun} refused them. Hover a point for why.` }
+      }
+      return { cls: 'live', text: s.points ? `Reading ${s.points} points` : 'Working', note: refused }
+    }
+    default:
+      return null
+  }
+}

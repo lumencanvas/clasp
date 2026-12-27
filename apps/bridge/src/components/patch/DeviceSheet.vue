@@ -4,13 +4,15 @@ import { computed, markRaw, ref, type Component } from 'vue'
 import type { Connection, Protocol } from '../../lib/types'
 import type { Category } from '../../lib/catalog'
 import { categoryOf } from '../../lib/catalog'
-import { KIND_NAMES, namespaceFor, receives, sends, type Side } from '../../lib/patch-model'
+import { KIND_NAMES, isIndustrial, namespaceFor, receives, sends, type Side } from '../../lib/patch-model'
+import { KINDS, deviceNoun, hasPoints, planPointJacks, type Kind } from '../../lib/industrial'
 import { namespaceOf } from '../../lib/signal-address'
 import { useConnections } from '../../composables/useConnections'
 import { usePatch } from '../../composables/usePatch'
 import { useStudio } from '../../composables/useStudio'
 import { useNotifications } from '../../composables/useNotifications'
 import { useUi } from '../../composables/useUi'
+import { useGateways } from '../../composables/useGateways'
 import OscForm from '../forms/OscForm.vue'
 import MidiForm from '../forms/MidiForm.vue'
 import MqttForm from '../forms/MqttForm.vue'
@@ -20,8 +22,10 @@ import HttpForm from '../forms/HttpForm.vue'
 import ArtNetForm from '../forms/ArtNetForm.vue'
 import SacnForm from '../forms/SacnForm.vue'
 import DmxForm from '../forms/DmxForm.vue'
+import IndustrialForm from '../forms/IndustrialForm.vue'
 import Sheet from './Sheet.vue'
 import ReachBox from './ReachBox.vue'
+import KindChooser from './KindChooser.vue'
 
 const FORMS: Record<Protocol, Component> = {
   osc: markRaw(OscForm),
@@ -33,25 +37,44 @@ const FORMS: Record<Protocol, Component> = {
   artnet: markRaw(ArtNetForm),
   sacn: markRaw(SacnForm),
   dmx: markRaw(DmxForm),
+  modbus: markRaw(IndustrialForm),
+  'modbus-rtu': markRaw(IndustrialForm),
+  opcua: markRaw(IndustrialForm),
+  s7: markRaw(IndustrialForm),
+  logix: markRaw(IndustrialForm),
+  sparkplug: markRaw(IndustrialForm),
 }
 
 const props = defineProps<{ side: Side; category?: Category; connection?: Connection }>()
 const emit = defineEmits<{ done: [id: string | null]; close: [] }>()
 
 const { connections, add, edit, remove, restart } = useConnections()
-const { forgetDevice, cables, placeNew, placeOn, isOn } = usePatch()
+const { forgetDevice, cables, placeNew, placeOn, isOn, state, addJack, updateJack, removeJack, together } = usePatch()
 const { studio } = useStudio()
 const { notify } = useNotifications()
 const { mode } = useUi()
+const gateways = useGateways()
 
 const editing = computed(() => !!props.connection)
-const protocol = computed<Protocol>(() => (props.connection?.protocol || props.connection?.type || props.category?.protocol) as Protocol)
-const kind = computed(() =>
-  props.category?.title ?? (props.connection ? categoryOf(props.connection, props.side)?.title : '') ?? KIND_NAMES[protocol.value]
-)
-
 const name = ref(props.connection?.name ?? '')
 const config = ref<Record<string, any>>(props.connection ? { ...props.connection } : { ...(props.category?.preset ?? {}) })
+// The form can change it: a Modbus device on the network or a serial line.
+const protocol = computed<Protocol>(() => (config.value.protocol || config.value.type || props.category?.protocol) as Protocol)
+const industrial = computed(() => isIndustrial(protocol.value))
+// A category of several protocols asks what the device is first.
+const choosing = computed(() => !protocol.value && !!props.category?.kinds)
+const chosen = computed(() => KINDS.find((k) => k.protocol === (protocol.value === 'modbus-rtu' ? 'modbus' : protocol.value)))
+const kind = computed(() =>
+  (industrial.value ? chosen.value?.title : undefined)
+  ?? props.category?.title ?? (props.connection ? categoryOf(props.connection, props.side)?.title : '') ?? KIND_NAMES[protocol.value]
+)
+
+function choose(k: Kind) {
+  config.value = { ...k.preset, protocol: k.protocol, type: k.protocol }
+}
+
+/** Modbus on the network and on a serial line share /modbus. */
+const family = (p: string) => (p === 'modbus-rtu' ? 'modbus' : p)
 const busy = ref(false)
 const confirmRemove = ref(false)
 
@@ -73,6 +96,7 @@ const placeholder = computed(() => {
   if (props.category?.id === 'visuals') return 'Resolume'
   if (props.category?.id?.startsWith('lights')) return 'Stage lights'
   if (props.category?.id === 'sensor') return 'Greenhouse sensors'
+  if (industrial.value) return protocol.value === 'opcua' ? 'Plant SCADA' : protocol.value === 'sparkplug' ? 'Plant broker' : protocol.value.startsWith('modbus') ? 'Power meter' : 'Line 1 PLC'
   return props.category?.title ?? 'Name'
 })
 
@@ -95,10 +119,15 @@ async function save() {
     notify('Start the Studio first: it carries every signal.', 'error')
     return
   }
+  // A gateway reads only its points: with none it would not start.
+  if (industrial.value && hasPoints(protocol.value) && !(config.value.points ?? []).some((p: { name?: string; source?: string }) => p.name && p.source)) {
+    notify(`Give it at least one point to read: ${protocol.value === 'opcua' || protocol.value === 'logix' ? `browse the ${deviceNoun(protocol.value)}, paste a tag list or add one` : 'paste a tag list or add one'}.`, 'error')
+    return
+  }
   busy.value = true
   const finalName = name.value.trim() || placeholder.value.replace(/\.\.\.$/, '')
   const taken = (connections.value as Connection[])
-    .filter((c) => c.id !== props.connection?.id && (c.protocol || c.type) === protocol.value)
+    .filter((c) => c.id !== props.connection?.id && family(c.protocol || c.type) === family(protocol.value))
     .map((c) => namespaceOf(protocol.value, c.namespace))
   const next: Partial<Connection> = {
     ...config.value,
@@ -114,11 +143,18 @@ async function save() {
   let ok: boolean
   if (editing.value) {
     edit(props.connection!.id)
+    gateways.forget(props.connection!.id)
     ok = await add({ ...next, id: props.connection!.id })
+    if (ok && industrial.value) followPoints(props.connection!.id, props.connection, next)
   } else {
     const id = Date.now().toString()
     placeNew(id, props.side)
     ok = await add({ ...next, id })
+    if (ok && industrial.value) {
+      followPoints(id, undefined, next)
+      // Writes turned on while adding it: it takes cables, so it shows there.
+      if (props.side === 'in' && next.writes) placeOn(id, 'out', true)
+    }
     if (ok) notify(`Added ${finalName}`, 'success')
     busy.value = false
     emit('done', ok ? id : null)
@@ -132,6 +168,17 @@ async function save() {
   emit('done', ok ? props.connection!.id : null)
 }
 
+/** An industrial device's jacks follow its points: see planPointJacks. */
+function followPoints(id: string, before: Partial<Connection> | undefined, after: Partial<Connection>) {
+  const plan = planPointJacks(state.value.jacks[id] ?? { inputs: [], outputs: [] }, before, after)
+  if (!plan.add.length && !plan.update.length && !plan.remove.length) return
+  together(() => {
+    for (const r of plan.remove) removeJack(id, r.side, r.id)
+    for (const u of plan.update) updateJack(id, u.side, u.id, u.change)
+    for (const a of plan.add) addJack(id, a.side, a.jack)
+  })
+}
+
 async function removeDevice() {
   if (!confirmRemove.value) {
     confirmRemove.value = true
@@ -140,6 +187,7 @@ async function removeDevice() {
   const c = props.connection!
   await remove(c.id)
   forgetDevice(c.id)
+  gateways.forget(c.id)
   notify(`Removed ${c.name}${cableCount.value ? ` and its ${cableCount.value} cables` : ''}`, 'success')
   emit('done', null)
 }
@@ -148,10 +196,12 @@ async function removeDevice() {
 <template>
   <Sheet
     :title="editing ? connection!.name : `Set up: ${kind}`"
-    :subtitle="editing ? `${kind}, ${KIND_NAMES[protocol] ?? protocol}` : 'Name it the way you would say it out loud.'"
+    :subtitle="editing ? `${kind}, ${KIND_NAMES[protocol] ?? protocol}` : choosing ? 'What is it?' : 'Name it the way you would say it out loud.'"
+    :wide="industrial"
     @close="emit('close')"
   >
-    <form id="device-form" class="form" @submit.prevent="save">
+    <KindChooser v-if="choosing" :kinds="category!.kinds!" @choose="choose" />
+    <form v-else id="device-form" class="form" @submit.prevent="save">
       <label class="pb-label" for="device-name">Name</label>
       <input id="device-name" v-model="name" class="pb-input prose" :placeholder="placeholder" autocomplete="off" />
       <p v-if="connection?.error" class="problem">{{ connection.error }}</p>
@@ -175,8 +225,10 @@ async function removeDevice() {
         <button type="button" class="pb-btn quiet" :disabled="busy" @click="restart(connection!.id)">Restart</button>
         <span class="grow" />
       </template>
+      <button v-if="!editing && category?.kinds && !choosing" type="button" class="pb-btn quiet" @click="config = { ...(category.preset ?? {}) }">Back</button>
+      <span v-if="!editing && category?.kinds" class="grow" />
       <button type="button" class="pb-btn" @click="emit('close')">Cancel</button>
-      <button type="submit" form="device-form" class="pb-btn primary" :disabled="busy">
+      <button v-if="!choosing" type="submit" form="device-form" class="pb-btn primary" :disabled="busy">
         {{ busy ? 'Starting' : editing ? 'Save' : 'Add it' }}
       </button>
     </template>

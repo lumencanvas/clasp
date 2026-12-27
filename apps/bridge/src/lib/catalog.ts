@@ -4,6 +4,7 @@
 
 import type { Connection, Protocol } from './types'
 import type { Side } from './patch-model'
+import { KINDS, type Kind } from './industrial'
 
 export type Icon =
   | 'keys' | 'tablet' | 'desk' | 'sensor' | 'globe' | 'hook' | 'studio' | 'factory'
@@ -20,6 +21,8 @@ export interface Category {
   /** No protocol: the Studio or the test signals. */
   protocol?: Protocol
   preset?: Partial<Connection>
+  /** For a category of several protocols: the setup sheet asks which first. */
+  kinds?: Kind[]
   /** Not yet possible: shown, not chosen. */
   later?: string
 }
@@ -68,9 +71,9 @@ export const CATEGORIES: Category[] = [
     title: 'Test signals', blurb: 'A slow wave, a fast wave and a beat, to try a patch with no gear.',
   },
   {
-    id: 'industrial-in', side: 'in', icon: 'factory', tech: 'Modbus, OPC UA, Sparkplug B',
-    title: 'PLC or industrial gear', blurb: 'Read tags from PLCs and SCADA systems.',
-    later: 'Next on the roadmap. Today, a gateway that publishes plain MQTT values (Node-RED, Kepware, Ignition) comes in as a Sensor or smart device.',
+    id: 'industrial-in', side: 'in', icon: 'factory', tech: 'S7, Logix, Modbus, OPC UA, Sparkplug B',
+    title: 'PLC or industrial gear', blurb: 'Read tags from PLCs, meters, drives and SCADA servers.',
+    kinds: KINDS,
   },
 
   {
@@ -113,15 +116,16 @@ export const CATEGORIES: Category[] = [
     title: 'Something on the Studio', blurb: 'Set an address that apps on this Studio read.',
   },
   {
-    id: 'industrial-out', side: 'out', icon: 'factory', tech: 'Modbus, OPC UA',
-    title: 'PLC or industrial gear', blurb: 'Write setpoints and coils.',
-    later: 'Next on the roadmap. Today, a gateway that takes plain MQTT values can write them: send to it as a Smart device or broker.',
+    id: 'industrial-out', side: 'out', icon: 'factory', tech: 'S7, Logix, Modbus, OPC UA, Sparkplug B',
+    title: 'PLC or industrial gear', blurb: 'Write setpoints, run flags and coils.',
+    // Set up to be written: only points made readwrite take values.
+    kinds: KINDS.map((k) => ({ ...k, preset: { ...k.preset, writes: true } })),
   },
 ]
 
 /** The category a connection most likely came from, for its card icon. */
 export function categoryOf(c: Pick<Connection, 'protocol' | 'type' | 'mode'>, side: Side): Category | undefined {
   const protocol = c.protocol || c.type
-  const matches = CATEGORIES.filter((k) => k.protocol === protocol)
+  const matches = CATEGORIES.filter((k) => k.protocol === protocol || k.kinds?.some((x) => x.protocol === protocol))
   return matches.find((k) => k.side === side) ?? matches[0]
 }

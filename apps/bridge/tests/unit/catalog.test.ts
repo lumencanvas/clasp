@@ -2,7 +2,7 @@
 // one computer with every other, nothing but the show protocols listens
 // beyond this computer, and every recipe cable reaches its device.
 import { describe, expect, it } from 'vitest'
-import { CATEGORIES } from '../../src/lib/catalog'
+import { CATEGORIES, categoryOf } from '../../src/lib/catalog'
 import { RECIPES } from '../../src/lib/recipes'
 import { endpointOn, namespaceFor, receives, sends } from '../../src/lib/patch-model'
 import { createRouteEngine } from '../../src/lib/route-engine'
@@ -79,5 +79,24 @@ describe.each(RECIPES.map((r) => [r.id, r] as const))('recipe %s', (_id, recipe)
       expect(outputs.map((x) => x.address)).toEqual([target.address])
       expect(target.address!.startsWith(`${(to as any).namespace}/`)).toBe(true)
     }
+  })
+})
+
+describe('the industrial categories', () => {
+  it('ask what the device is, and put it on the side they are for', () => {
+    for (const k of CATEGORIES.filter((c) => c.kinds)) {
+      expect(k.later, k.id).toBeUndefined()
+      for (const kind of k.kinds!) {
+        const d = { id: 'x', type: kind.protocol, protocol: kind.protocol, host: '10.0.0.7', ...kind.preset } as any
+        expect(k.side === 'in' ? sends(d) : receives(d), `${k.id} ${kind.protocol}`).toBe(true)
+        expect(categoryOf(d, k.side)?.id).toBe(k.id)
+      }
+    }
+    expect(CATEGORIES.filter((c) => c.kinds).map((c) => c.side).sort()).toEqual(['in', 'out'])
+  })
+
+  it('come in read only, unless picked to be written', () => {
+    const into = CATEGORIES.find((c) => c.id === 'industrial-in')!
+    for (const kind of into.kinds!) expect(receives({ protocol: kind.protocol, ...kind.preset } as any)).toBe(false)
   })
 })

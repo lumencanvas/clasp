@@ -1,0 +1,287 @@
+<script setup lang="ts">
+// The points of an industrial device: one row a point, each a param under
+// the device's namespace and a jack on its card. A tag list from PLC
+// software or a spreadsheet comes in as CSV (a TIA Portal tag table and a
+// Studio 5000 tag export read as they are), and a device that describes
+// itself (an OPC UA server, a Logix controller) can be looked through for
+// points to add.
+import { computed, ref } from 'vue'
+import { pointFrom, type Found } from '../../lib/browse'
+import { browses, deviceNoun } from '../../lib/industrial'
+import { ACCESS, ORDERS, TYPES, pointsFromCsv, pointsToCsv, type PointConfig } from '../../lib/points'
+import type { Connection } from '../../lib/types'
+import { useNotifications } from '../../composables/useNotifications'
+import PointBrowser from './PointBrowser.vue'
+
+const props = defineProps<{ modelValue: PointConfig[] | undefined; connection: Partial<Connection> }>()
+const emit = defineEmits<{ 'update:modelValue': [points: PointConfig[]] }>()
+
+const points = computed(() => props.modelValue ?? [])
+const protocol = computed(() => String(props.connection.protocol || props.connection.type))
+const noun = computed(() => deviceNoun(protocol.value))
+// OPC UA and Logix values come typed from the device, and S7 ones in the
+// CPU's byte order: only Modbus takes a byte order.
+const typed = computed(() => ['opcua', 'logix'].includes(protocol.value))
+const modbus = computed(() => protocol.value.startsWith('modbus'))
+const canBrowse = computed(() => browses(protocol.value))
+const hasAddress = computed(() => !!String(props.connection.host ?? '').trim())
+
+const HINTS: Record<string, { source: string; example: string; csv: string }> = {
+  s7: {
+    source: 'An S7 address as STEP 7 writes it: DB1.DBD4, DB1.DBX0.1 for a bit, MW10, IW2. W for an int, D for a real or dint, B for a byte.',
+    example: 'DB1.DBD0',
+    csv: 'name,source,type,unit\ntemp,DB1.DBD0,float32,C',
+  },
+  logix: {
+    source: "A tag's name as Studio 5000 writes it: Line_Speed, Pump.Amps, Recipe[3], Program:MainProgram.Step, Status.3 for one bit.",
+    example: 'Line_Speed',
+    csv: 'name,source,unit\nspeed,Line_Speed,m/min',
+  },
+  opcua: {
+    source: 'A node id: ns=2;s=Line1.Temp, i=2258, or nsu=urn:plant;s=Temp.',
+    example: 'ns=2;s=Temp',
+    csv: 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C',
+  },
+  modbus: {
+    source: 'A register: 40001, hr:0, coil:5, 40001.3 for one bit, 40001@2 for unit 2.',
+    example: '40001',
+    csv: 'name,source,type,unit\ntemp,40001,float32,C',
+  },
+}
+const hint = computed(() => HINTS[modbus.value ? 'modbus' : protocol.value] ?? HINTS.modbus)
+
+const open = ref<number | null>(null)
+const pasting = ref(false)
+const browsing = ref(false)
+const csv = ref('')
+const csvProblem = ref('')
+const replace = ref(true)
+const sources = computed(() => points.value.map((p) => p.source))
+
+function set(next: PointConfig[]) {
+  emit('update:modelValue', next)
+}
+
+function update(i: number, change: (p: PointConfig) => void) {
+  const next = points.value.map((p) => ({ ...p }))
+  change(next[i])
+  set(next)
+}
+
+/** Set field `key` of point `i`, leaving it out when emptied. */
+function field(i: number, key: keyof PointConfig, raw: string, numeric = false) {
+  update(i, (p) => {
+    const rec = p as unknown as Record<string, unknown>
+    if (raw.trim() === '') delete rec[key]
+    else rec[key] = numeric && Number.isFinite(Number(raw)) ? Number(raw) : raw.trim()
+  })
+}
+
+function setRange(i: number, end: 0 | 1, raw: string) {
+  update(i, (p) => {
+    const r: [number | undefined, number | undefined] = [p.range?.[0], p.range?.[1]]
+    r[end] = raw.trim() === '' || !Number.isFinite(Number(raw)) ? undefined : Number(raw)
+    if (r[0] === undefined && r[1] === undefined) delete p.range
+    else p.range = [r[0] ?? 0, r[1] ?? 0]
+  })
+}
+
+function scaleOf(p: PointConfig): { gain?: number; offset?: number } | null {
+  return p.scale && !('raw' in p.scale) ? p.scale : null
+}
+
+function setScale(i: number, key: 'gain' | 'offset', raw: string) {
+  update(i, (p) => {
+    const s = { ...(scaleOf(p) ?? {}) }
+    if (raw.trim() === '' || !Number.isFinite(Number(raw))) delete s[key]
+    else s[key] = Number(raw)
+    if (s.gain === undefined && s.offset === undefined) delete p.scale
+    else p.scale = s
+  })
+}
+
+function add() {
+  const taken = new Set(points.value.map((p) => p.name))
+  let n = points.value.length + 1
+  while (taken.has(`point${n}`)) n++
+  set([...points.value, { name: `point${n}`, source: '' }])
+  open.value = null
+}
+
+function remove(i: number) {
+  set(points.value.filter((_, j) => j !== i))
+  open.value = null
+}
+
+function addFound(found: Found[]) {
+  const taken = new Set(points.value.map((p) => p.name))
+  set([...points.value, ...found.map((f) => pointFrom(f, taken))])
+}
+
+function readCsv() {
+  try {
+    const read = pointsFromCsv(csv.value)
+    set(replace.value ? read : [...points.value, ...read])
+    csvProblem.value = ''
+    csv.value = ''
+    pasting.value = false
+  } catch (e) {
+    csvProblem.value = (e as Error).message
+  }
+}
+
+async function loadFile(e: Event) {
+  const file = (e.target as HTMLInputElement).files?.[0]
+  if (file) csv.value = await file.text()
+}
+
+async function saveCsv() {
+  const api = window.clasp
+  const { notify } = useNotifications()
+  if (!api) return
+  const result = await api.showSaveDialog({ title: 'Save the points', defaultPath: 'points.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] })
+  if (result.canceled || !result.filePath) return
+  const written = await api.writeFile(result.filePath, pointsToCsv(points.value))
+  if (written.success) notify(`Saved ${points.value.length} points`, 'success')
+  else notify(`The points were not saved: ${written.error}`, 'error')
+}
+
+const num = (v: number | undefined) => (v === undefined ? '' : String(v))
+</script>
+
+<template>
+  <div class="points">
+    <div class="head">
+      <div>
+        <b>Points</b>
+        <small>Each one a value under the device's address, and a jack on its card. {{ hint.source }}<template v-if="typed"> Type is optional: the {{ noun }} says it.</template></small>
+      </div>
+      <div class="tools">
+        <button
+          v-if="canBrowse" type="button" class="pb-btn small" :disabled="!hasAddress"
+          :title="hasAddress ? '' : `Give the ${noun}'s address first`" :aria-expanded="browsing" @click="browsing = !browsing"
+        >Browse the {{ noun }}</button>
+        <button type="button" class="pb-btn small" :aria-expanded="pasting" @click="pasting = !pasting">{{ pasting ? 'Close' : 'Paste CSV' }}</button>
+        <button v-if="points.length" type="button" class="pb-btn quiet small" @click="saveCsv">Save as CSV</button>
+      </div>
+    </div>
+
+    <PointBrowser v-if="browsing && hasAddress" :connection="connection" :have="sources" @add="addFound" @close="browsing = false" />
+
+    <div v-if="pasting" class="paste">
+      <small>
+        The first row names the columns: name, source, and any of address, type, length, order, gain, offset, deadband, unit, min, max, access, description. Commas, semicolons or tabs.
+        <template v-if="protocol === 's7'"> A TIA Portal tag table reads as it is.</template>
+        <template v-if="protocol === 'logix'"> A Studio 5000 tag export reads as it is: structures and arrays are left out, so browse for their members.</template>
+      </small>
+      <textarea v-model="csv" class="pb-textarea" rows="5" spellcheck="false" aria-label="Points as CSV" :placeholder="hint.csv" />
+      <div class="tools">
+        <label class="pb-btn small file">Load a file<input type="file" accept=".csv,.txt,text/csv,text/plain" hidden @change="loadFile" /></label>
+        <label class="check"><input v-model="replace" type="checkbox" /> Replace the points here</label>
+        <button type="button" class="pb-btn primary small" :disabled="!csv.trim()" @click="readCsv">Read it</button>
+      </div>
+      <p v-if="csvProblem" class="problem">{{ csvProblem }}</p>
+    </div>
+
+    <div v-if="points.length" class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col" class="w-name">Name</th><th scope="col" class="w-src">Source</th><th scope="col" class="w-type">Type</th>
+            <th scope="col" class="w-acc">Access</th><th scope="col" class="w-num">Min</th><th scope="col" class="w-num">Max</th><th scope="col" class="w-unit">Unit</th><th scope="col" />
+          </tr>
+        </thead>
+        <tbody>
+          <template v-for="(p, i) in points" :key="i">
+            <tr>
+              <td><input class="cell" :value="p.name" aria-label="Name" spellcheck="false" @change="field(i, 'name', ($event.target as HTMLInputElement).value)" /></td>
+              <td><input class="cell" :value="p.source" aria-label="Source" :placeholder="hint.example" spellcheck="false" @change="field(i, 'source', ($event.target as HTMLInputElement).value)" /></td>
+              <td>
+                <select class="cell" :value="p.type ?? ''" aria-label="Type" @change="field(i, 'type', ($event.target as HTMLSelectElement).value)">
+                  <option value="">{{ typed ? `the ${noun}'s` : 'auto' }}</option>
+                  <option v-if="p.type && !TYPES.includes(p.type)" :value="p.type">{{ p.type }}</option>
+                  <option v-for="t in TYPES" :key="t" :value="t">{{ t }}</option>
+                </select>
+              </td>
+              <td>
+                <select class="cell" :value="p.access ?? ''" aria-label="Access" @change="field(i, 'access', ($event.target as HTMLSelectElement).value)">
+                  <option value="">read</option>
+                  <option v-for="a in ACCESS.slice(1)" :key="a" :value="a">{{ a }}</option>
+                </select>
+              </td>
+              <td><input class="cell" :value="num(p.range?.[0])" aria-label="Lowest value" inputmode="decimal" @change="setRange(i, 0, ($event.target as HTMLInputElement).value)" /></td>
+              <td><input class="cell" :value="num(p.range?.[1])" aria-label="Highest value" inputmode="decimal" @change="setRange(i, 1, ($event.target as HTMLInputElement).value)" /></td>
+              <td><input class="cell" :value="p.unit ?? ''" aria-label="Unit" @change="field(i, 'unit', ($event.target as HTMLInputElement).value)" /></td>
+              <td class="end">
+                <button type="button" class="pb-btn quiet small" :aria-expanded="open === i" :aria-label="`More about ${p.name}`" @click="open = open === i ? null : i">More</button>
+                <button type="button" class="pb-btn quiet small" :aria-label="`Remove ${p.name}`" @click="remove(i)">Remove</button>
+              </td>
+            </tr>
+            <tr v-if="open === i" class="more">
+              <td colspan="8">
+                <div class="fields">
+                  <label><span>Address under the device</span><input class="cell" :value="p.address ?? ''" :placeholder="p.name" spellcheck="false" @change="field(i, 'address', ($event.target as HTMLInputElement).value)" /></label>
+                  <label v-if="modbus"><span>Byte order</span>
+                    <select class="cell" :value="p.order ?? ''" @change="field(i, 'order', ($event.target as HTMLSelectElement).value)">
+                      <option value="">ABCD</option>
+                      <option v-for="o in ORDERS.slice(1)" :key="o" :value="o">{{ o }}</option>
+                    </select>
+                  </label>
+                  <label v-if="p.type === 'string' && !typed"><span>{{ protocol === 's7' ? 'Characters' : 'Length in bytes' }}</span><input class="cell" :value="num(p.length)" inputmode="numeric" @change="field(i, 'length', ($event.target as HTMLInputElement).value, true)" /></label>
+                  <label><span>Gain</span><input class="cell" :value="num(scaleOf(p)?.gain)" placeholder="1" inputmode="decimal" @change="setScale(i, 'gain', ($event.target as HTMLInputElement).value)" /></label>
+                  <label><span>Offset</span><input class="cell" :value="num(scaleOf(p)?.offset)" placeholder="0" inputmode="decimal" @change="setScale(i, 'offset', ($event.target as HTMLInputElement).value)" /></label>
+                  <label><span>Ignore changes under</span><input class="cell" :value="p.deadband === undefined ? '' : String(p.deadband)" placeholder="0" @change="field(i, 'deadband', ($event.target as HTMLInputElement).value, true)" /></label>
+                  <label class="wide"><span>Description</span><input class="cell" :value="p.description ?? ''" @change="field(i, 'description', ($event.target as HTMLInputElement).value)" /></label>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+    <p v-else class="empty">No points yet. {{ canBrowse ? `Browse the ${noun}, add one,` : 'Add one,' }} or paste a tag list.</p>
+    <div class="tools">
+      <button type="button" class="pb-btn small" @click="add">Add a point</button>
+      <small v-if="points.length">A range lets a cable scale to the point: a fader's travel becomes 0 to 250 for a setpoint of 0 to 250.</small>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.points { display: flex; flex-direction: column; gap: var(--sp2); }
+.head { display: flex; gap: var(--sp3); align-items: flex-start; }
+.head > div:first-child { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.head b { font: 700 13px/1.3 var(--font-body); color: var(--ink); }
+small { font: 500 12px/1.4 var(--font-body); color: var(--pencil); }
+.tools { display: flex; align-items: center; gap: var(--sp2); flex-wrap: wrap; }
+.file { cursor: pointer; }
+.check { display: flex; align-items: center; gap: var(--sp1); font: 500 12px/1 var(--font-body); color: var(--graphite); }
+.paste { display: flex; flex-direction: column; gap: var(--sp2); padding: var(--sp3); border: 1.5px solid var(--rule); border-radius: var(--r-ctl); background: var(--paper); }
+.scroll { overflow-x: auto; border: 1.5px solid var(--rule); border-radius: var(--r-ctl); background: var(--leaf); }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; min-width: 640px; }
+th { padding: 5px 6px; text-align: left; background: var(--leaf-shade); font: 700 11px/1.3 var(--font-body); color: var(--graphite); }
+td { padding: 3px 4px; border-top: 1px solid var(--seam); vertical-align: middle; }
+.w-name { width: 18%; }
+.w-src { width: 22%; }
+.w-type { width: 13%; }
+.w-acc { width: 13%; }
+.w-num { width: 8%; }
+.w-unit { width: 8%; }
+.cell {
+  width: 100%; min-width: 0; height: 28px; padding: 0 6px;
+  border: 1.5px solid transparent; border-radius: var(--r-sm);
+  background: transparent; color: var(--ink); font: 500 12px/1 var(--font-code);
+}
+.cell:hover { border-color: var(--seam); }
+.cell:focus { outline: none; border-color: var(--verdigris); background: var(--leaf); box-shadow: 0 0 0 3px var(--verdigris-wash); }
+select.cell { padding-right: 0; }
+.end { white-space: nowrap; text-align: right; }
+.more td { background: var(--paper); }
+.fields { display: flex; flex-wrap: wrap; gap: var(--sp2) var(--sp3); padding: var(--sp2); }
+.fields label { display: flex; flex-direction: column; gap: 2px; width: 120px; }
+.fields label.wide { flex: 1; min-width: 200px; }
+.fields span { font: 600 11px/1.3 var(--font-body); color: var(--graphite); }
+.fields .cell { border-color: var(--rule); background: var(--leaf); }
+.empty { margin: 0; padding: var(--sp3); border: 1.5px dashed var(--rule); border-radius: var(--r-ctl); font: 500 13px/1.4 var(--font-body); color: var(--pencil); }
+.problem { margin: 0; padding: var(--sp2) var(--sp3); border-radius: var(--r-ctl); background: var(--ember-wash); color: var(--ember); font: 600 13px/1.4 var(--font-body); }
+</style>
