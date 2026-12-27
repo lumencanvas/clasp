@@ -59,6 +59,7 @@ pub mod lens;
 pub mod journal_api;
 #[cfg(feature = "journal")]
 pub mod journal_retention;
+pub mod log_control;
 pub mod logging;
 #[cfg(feature = "console")]
 pub mod managed;

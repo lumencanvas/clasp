@@ -17,9 +17,19 @@ const FANOUT: &[f64] = &[
     50000.0,
 ];
 
+static HANDLE: std::sync::OnceLock<PrometheusHandle> = std::sync::OnceLock::new();
+
 /// Install the recorder for this process.
 pub fn install() -> anyhow::Result<PrometheusHandle> {
-    Ok(builder()?.install_recorder()?)
+    let handle = builder()?.install_recorder()?;
+    let _ = HANDLE.set(handle.clone());
+    Ok(handle)
+}
+
+/// The recorder's handle, once [`install`] ran: for the console's raw
+/// metrics.
+pub fn handle() -> Option<PrometheusHandle> {
+    HANDLE.get().cloned()
 }
 
 fn builder() -> Result<PrometheusBuilder, BuildError> {

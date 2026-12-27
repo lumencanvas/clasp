@@ -1,6 +1,9 @@
 //! The CLASP Console beside the relay, when `--console` is given.
 
 mod capabilities;
+#[cfg(any(feature = "websocket", feature = "quic"))]
+mod certificate;
+mod diagnostics;
 #[cfg(feature = "federation")]
 mod federation;
 #[cfg(feature = "journal")]
@@ -92,6 +95,7 @@ pub fn start(
     if let Some(path) = &config.rules {
         console.use_rules_file(path.clone());
     }
+    console.use_diagnostics(Arc::new(diagnostics::Relay::new(config)));
     #[cfg(feature = "lens")]
     console.use_lenses(lenses::lenses(config));
     #[cfg(feature = "bridges")]
