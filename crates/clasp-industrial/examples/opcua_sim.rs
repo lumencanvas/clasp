@@ -16,17 +16,23 @@
 //! - `Door`, a Boolean open every other 15 s;
 //! - `Mode`, the String `auto`;
 //! - `Run`, a writable Boolean, on at start;
-//! - `SP`, a writable UInt16 setpoint, 500 at start.
+//! - `SP`, a writable UInt16 setpoint, 500 at start;
+//! - `Motor`, an object holding `Speed`, a Double near `SP` while `Run`
+//!   is on.
 //!
-//! Sources are then `nsu=urn:clasp:sim;s=Temp` and so on.
+//! `Temp` and `Level` carry their unit and range (EngineeringUnits and
+//! EURange), as analog items do on a real server, so looking through the
+//! server for points fills them in. Sources are then
+//! `nsu=urn:clasp:sim;s=Temp` and so on.
 
 use std::time::{Duration, Instant};
-use ua::nodes::{NodeType, Variable, VariableBuilder};
+use ua::nodes::{NodeType, ObjectBuilder, Variable, VariableBuilder};
 use ua::server::diagnostics::NamespaceMetadata;
 use ua::server::node_manager::memory::{simple_node_manager, SimpleNodeManager};
 use ua::server::{ServerBuilder, ServerEndpoint, ANONYMOUS_USER_TOKEN_ID};
 use ua::types::{
-    DataEncoding, DataTypeId, DataValue, NodeId, NumericRange, TimestampsToReturn, Variant,
+    DataEncoding, DataTypeId, DataValue, EUInformation, ExtensionObject, LocalizedText, NodeId,
+    NumericRange, ObjectTypeId, Range, TimestampsToReturn, VariableTypeId, Variant,
 };
 
 const NS: &str = "urn:clasp:sim";
@@ -94,6 +100,45 @@ async fn main() {
             .writable()
             .organized_by(line.clone())
             .insert(&mut *space);
+        // A unit and range on the analog values, as properties.
+        for (name, unit, low, high) in [("Temp", "\u{b0}C", 0.0, 50.0), ("Level", "%", 0.0, 100.0)]
+        {
+            VariableBuilder::new(&id(&format!("{name}.EURange")), "EURange", "EURange")
+                .value(Variant::ExtensionObject(ExtensionObject::from_message(
+                    Range { low, high },
+                )))
+                .data_type(DataTypeId::Range)
+                .property_of(id(name))
+                .has_type_definition(VariableTypeId::PropertyType)
+                .insert(&mut *space);
+            VariableBuilder::new(
+                &id(&format!("{name}.EngineeringUnits")),
+                "EngineeringUnits",
+                "EngineeringUnits",
+            )
+            .value(Variant::ExtensionObject(ExtensionObject::from_message(
+                EUInformation {
+                    namespace_uri: "http://www.opcfoundation.org/UA/units/un/cefact".into(),
+                    unit_id: -1,
+                    display_name: LocalizedText::new("", unit),
+                    description: LocalizedText::null(),
+                },
+            )))
+            .data_type(DataTypeId::EUInformation)
+            .property_of(id(name))
+            .has_type_definition(VariableTypeId::PropertyType)
+            .insert(&mut *space);
+        }
+        ObjectBuilder::new(&id("Motor"), "Motor", "Motor")
+            .organized_by(line.clone())
+            .has_type_definition(ObjectTypeId::BaseObjectType)
+            .insert(&mut *space);
+        VariableBuilder::new(&id("Speed"), "Speed", "Speed")
+            .value(0.0f64)
+            .data_type(DataTypeId::Double)
+            .component_of(id("Motor"))
+            .has_type_definition(VariableTypeId::BaseDataVariableType)
+            .insert(&mut *space);
     }
     println!("OPC UA simulator on opc.tcp://{host}:{port}/, namespace {NS}");
 
@@ -143,6 +188,15 @@ async fn main() {
                     ),
                     (id("Running"), Variant::Boolean(run)),
                     (id("Door"), Variant::Boolean((t as u64 / 15) % 2 == 1)),
+                    // The motor runs near its setpoint while Run is on.
+                    (
+                        id("Speed"),
+                        Variant::Double(if run {
+                            (f64::from(sp) + 3.0 * (t * 1.7).sin()).round()
+                        } else {
+                            0.0
+                        }),
+                    ),
                 ];
                 let _ = manager.set_values(
                     handle.subscriptions(),
