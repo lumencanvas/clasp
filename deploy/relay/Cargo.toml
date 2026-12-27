@@ -78,7 +78,8 @@ presence-redis = ["nats", "dep:clasp-presence", "clasp-presence/redis"]
 console = ["dep:clasp-console"]
 # Protocol bridges the relay runs against itself (--bridges, or the
 # console's Bridges page): OSC, Art-Net, sACN, DMX over USB serial, MQTT,
-# WebSocket, HTTP and Socket.IO. None need a system library.
+# WebSocket, HTTP, Socket.IO and Modbus (TCP, and RTU on a serial port).
+# None need a system library.
 bridges = [
     "dep:clasp-bridge-host",
     "dep:clasp-client",
@@ -90,6 +91,7 @@ bridges = [
     "clasp-bridge-host/websocket",
     "clasp-bridge-host/http",
     "clasp-bridge-host/socketio",
+    "clasp-bridge-host/modbus-rtu",
 ]
 # MIDI bridges too. On Linux this needs ALSA (libasound2-dev to build).
 bridges-midi = ["bridges", "clasp-bridge-host/midi"]
