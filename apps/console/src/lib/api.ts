@@ -96,6 +96,8 @@ export interface Session {
   name: string
   features: string[]
   subject: string | null
+  /** The label of the console key it connected with. */
+  key_label: string | null
   authenticated: boolean
   scopes: string[]
   transport: string | null
@@ -159,4 +161,9 @@ export interface AuditEntry {
   target: string
   detail?: string
   ip?: string
+}
+
+/** What to call a client: its key's label, its token's subject, or its name. */
+export function who(s: Pick<Session, 'key_label' | 'subject' | 'name'>): string {
+  return s.key_label ?? s.subject ?? s.name
 }

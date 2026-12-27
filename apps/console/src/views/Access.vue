@@ -30,15 +30,18 @@ const made = ref<{ token: string; key: Key } | null>(null)
 const mintError = ref('')
 const copied = ref(false)
 const note = ref('')
+const failed = ref('')
 
 // How many values each scope's pattern covers today, looked up as typed.
 const covers = ref<Record<number, number | null>>({})
 let timer: number | undefined
+let looked = 0
 watch(
   () => rows.map((r) => r.pattern),
   () => {
     window.clearTimeout(timer)
     timer = window.setTimeout(async () => {
+      const mine = ++looked
       const next: Record<number, number | null> = {}
       await Promise.all(
         rows.map(async (r, i) => {
@@ -51,7 +54,7 @@ watch(
           }
         }),
       )
-      covers.value = next
+      if (mine === looked) covers.value = next
     }, 300)
   },
   { immediate: true },
@@ -84,22 +87,25 @@ async function copy() {
 
 async function revoke(k: Key) {
   note.value = ''
+  failed.value = ''
   try {
     const r = await api.post<{ closed: number }>(`/keys/${k.id}/revoke`, {})
     note.value = `${k.label} no longer works.${r.closed ? ` ${r.closed} connection${r.closed > 1 ? 's' : ''} using it ${r.closed > 1 ? 'were' : 'was'} closed.` : ''}`
-    await reload()
   } catch (e) {
-    note.value = (e as Error).message
+    failed.value = (e as Error).message
   }
+  await reload()
 }
 
 async function forget(k: Key) {
+  note.value = ''
+  failed.value = ''
   try {
     await api.del(`/keys/${k.id}`)
-    await reload()
   } catch (e) {
-    note.value = (e as Error).message
+    failed.value = (e as Error).message
   }
+  await reload()
 }
 
 function state(k: Key) {
@@ -138,6 +144,7 @@ const signIn = computed(() => (app.host?.settings ?? []).filter((s) => s.section
     </div>
 
     <p v-if="error" class="banner bad" role="alert">{{ error }}</p>
+    <p v-if="failed" class="banner bad" role="alert">{{ failed }}</p>
     <p v-if="note" class="banner ok" role="status">{{ note }}</p>
 
     <div v-if="made" class="card stack" style="gap: 10px; box-shadow: 4px 4px 0 var(--sh)">

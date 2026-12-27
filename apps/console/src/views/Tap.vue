@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import CheckAs from '../components/CheckAs.vue'
 import Icon from '../components/Icon.vue'
 import SendSignal from '../components/SendSignal.vue'
-import { api, type Session } from '../lib/api'
+import { api, who as nameOf, type Session } from '../lib/api'
 import { clock, count, value } from '../lib/format'
 import { allows } from '../lib/session'
 
@@ -22,7 +22,7 @@ const names = ref(new Map<string, string>())
 onMounted(async () => {
   try {
     const list = await api.get<Session[]>('/sessions')
-    names.value = new Map(list.map((x) => [x.id, x.subject ?? x.name]))
+    names.value = new Map(list.map((x) => [x.id, nameOf(x)]))
   } catch {
     // Names are a courtesy; ids still show.
   }
@@ -80,7 +80,11 @@ function start() {
 }
 
 function stop() {
-  socket?.close(1000)
+  if (socket) {
+    // A closing socket's events must not touch the next tap's status.
+    socket.onopen = socket.onclose = socket.onmessage = null
+    socket.close(1000)
+  }
   socket = null
   window.clearInterval(rateTimer)
   if (status.value !== 'idle') status.value = 'closed'
@@ -193,5 +197,4 @@ const kind = (item: Item) => item.s ?? (item.k === 'set' ? 'param' : 'event')
 
 <style scoped>
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; }
-.link { background: none; border: 0; padding: 0; font: inherit; color: var(--teal); text-decoration: underline; cursor: pointer; }
 </style>

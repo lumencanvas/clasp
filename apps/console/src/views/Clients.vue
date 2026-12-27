@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Confirm from '../components/Confirm.vue'
-import { api, type Session, type SessionDetail } from '../lib/api'
+import { api, who, type Session, type SessionDetail } from '../lib/api'
 import { count, date, duration, rate, speaks } from '../lib/format'
 import { usePoll } from '../lib/poll'
 import { allows, app, can } from '../lib/session'
@@ -62,7 +62,7 @@ const rows = computed(() => {
   return visible.value.filter((s) => {
     if (transport.value !== 'all' && (s.transport ?? 'other') !== transport.value) return false
     if (!q) return true
-    return [s.name, s.subject ?? '', s.address ?? '', s.id, ...s.scopes].some((t) => t.toLowerCase().includes(q))
+    return [s.name, s.subject ?? '', s.key_label ?? '', s.address ?? '', s.id, ...s.scopes].some((t) => t.toLowerCase().includes(q))
   }).sort((a, b) => {
     if (order.value === 'queue') return (b.queued ?? 0) - (a.queued ?? 0) || b.dropped - a.dropped
     if (order.value === 'busy') {
@@ -77,10 +77,10 @@ function exportCsv() {
   const cell = (v: string | number | null) => {
     // Names come from clients: keep a spreadsheet from reading one as a formula.
     const t = typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v ?? '')
-    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
+    return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
   }
-  const head = ['id', 'name', 'subject', 'transport', 'address', 'subscriptions', 'connected_s', 'idle_s', 'frames_in', 'frames_out', 'queued', 'dropped', 'scopes', 'token_expires_at']
-  const lines = rows.value.map((s) => [s.id, s.name, s.subject, s.transport, s.address, s.subscriptions, s.connected_s, s.idle_s, s.frames_in, s.frames_out, s.queued, s.dropped, s.scopes.join(' '), s.token_expires_at].map(cell).join(','))
+  const head = ['id', 'name', 'subject', 'key', 'transport', 'address', 'subscriptions', 'connected_s', 'idle_s', 'frames_in', 'frames_out', 'queued', 'dropped', 'scopes', 'token_expires_at']
+  const lines = rows.value.map((s) => [s.id, s.name, s.subject, s.key_label, s.transport, s.address, s.subscriptions, s.connected_s, s.idle_s, s.frames_in, s.frames_out, s.queued, s.dropped, s.scopes.join(' '), s.token_expires_at].map(cell).join(','))
   const blob = new Blob([[head.join(','), ...lines].join('\n') + '\n'], { type: 'text/csv' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
@@ -99,21 +99,32 @@ async function loadDetail(id: string) {
   }
 }
 
-watch(picked, (id) => {
-  reason.value = ''
-  if (id) {
-    notice.value = ''
-    void loadDetail(id)
-  } else {
-    detail.value = null
-  }
-})
+watch(
+  picked,
+  (id) => {
+    reason.value = ''
+    if (id) {
+      notice.value = ''
+      void loadDetail(id)
+    } else {
+      detail.value = null
+    }
+  },
+  { immediate: true },
+)
+// A link to another client while this page is open changes only the query.
+watch(
+  () => route.query.id,
+  (id) => {
+    if (typeof id === 'string' && id !== picked.value) picked.value = id
+  },
+)
 
 async function disconnect() {
   if (!detail.value) return
   try {
     await api.post(`/sessions/${encodeURIComponent(detail.value.id)}/disconnect`, { reason: reason.value })
-    notice.value = `${detail.value.subject ?? detail.value.name} was disconnected. It may reconnect unless its token is revoked.`
+    notice.value = `${who(detail.value)} was disconnected. It may reconnect unless its token is revoked.`
     picked.value = null
     await reload()
   } catch (e) {
@@ -182,8 +193,8 @@ function expires(at: number | null): string {
             <tr v-for="s in rows.slice(0, shown)" :key="s.id" class="pick" :aria-selected="picked === s.id" tabindex="0" @click="picked = s.id" @keydown.enter="picked = s.id">
               <td>
                 <div class="stack" style="gap: 1px">
-                  <span style="font-weight: 700">{{ s.subject ?? s.name }}</span>
-                  <span class="m dim" style="font-size: 11px">{{ s.subject ? s.name : s.authenticated ? 'signed in' : 'no token' }}<template v-if="s.token_expires_at"> . {{ left(s.token_expires_at) }}</template></span>
+                  <span style="font-weight: 700">{{ who(s) }}</span>
+                  <span class="m dim" style="font-size: 11px">{{ s.key_label ? `${s.name} . console key` : s.subject ? s.name : s.authenticated ? 'signed in' : 'no token' }}<template v-if="s.token_expires_at"> . {{ left(s.token_expires_at) }}</template></span>
                 </div>
               </td>
               <td>{{ speaks(s.transport) }}</td>
@@ -211,7 +222,7 @@ function expires(at: number | null): string {
         <p v-if="detailError" class="error">{{ detailError }}</p>
         <template v-if="detail">
           <div class="stack" style="gap: 2px">
-            <span class="h" style="font-size: 22px; text-transform: none">{{ detail.subject ?? detail.name }}</span>
+            <span class="h" style="font-size: 22px; text-transform: none">{{ who(detail) }}</span>
             <span class="m dim" style="font-size: 12px">{{ detail.name }} . {{ speaks(detail.transport) }} {{ detail.address ?? '' }}</span>
           </div>
           <div class="stack" style="gap: 6px">

@@ -3,7 +3,7 @@
 // so, and for a write with a value, do the app's write rules let it
 // through? Asked of the router without sending anything.
 import { onMounted, ref, shallowRef } from 'vue'
-import { api, type Session } from '../lib/api'
+import { api, who, type Session } from '../lib/api'
 
 const sessions = shallowRef<Session[]>([])
 const session = ref('')
@@ -53,7 +53,7 @@ const verbs = { read: 'receive', set: 'set', publish: 'publish to' }
     <label class="field">
       <span class="lbl">Client</span>
       <select v-model="session" class="in" required>
-        <option v-for="s in sessions" :key="s.id" :value="s.id">{{ s.subject ?? s.name }} ({{ s.transport ?? 'other' }})</option>
+        <option v-for="s in sessions" :key="s.id" :value="s.id">{{ who(s) }} ({{ s.transport ?? 'other' }})</option>
       </select>
     </label>
     <div class="seg" role="group" aria-label="Action">

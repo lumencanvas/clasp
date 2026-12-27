@@ -182,7 +182,7 @@ const words: Record<string, string> = {
         <span v-if="shortHistory" class="dim" style="font-size: 12px">{{ shortHistory }}</span>
       </div>
       <TrafficChart v-if="data.history.length > 1" :samples="data.history" :label="`Messages in and out a second over ${chosen.words}`" />
-      <span v-else class="dim">{{ win === '1h' ? 'The first points arrive within ten seconds of the console starting.' : `The first point for this window arrives once the console has run for ${win === '24h' ? 'a minute' : 'ten minutes'}.` }}</span>
+      <span v-else class="dim">{{ win === '1h' ? 'The first points arrive within ten seconds of the console starting.' : `The chart for this window starts once the console has run for ${win === '24h' ? 'two minutes' : 'twenty minutes'}.` }}</span>
     </div>
 
     <div v-if="data" class="cols">

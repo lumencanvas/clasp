@@ -23,6 +23,7 @@ const editing = ref<{ rule: Rule; isNew: boolean } | null>(null)
 const patching = ref(false)
 const saveError = ref('')
 const note = ref('')
+const failed = ref('')
 const filter = ref('')
 
 const rows = computed(() => {
@@ -36,11 +37,12 @@ const mayEdit = computed(() => allows('edit_rules'))
 function open(rule: Rule | null) {
   patching.value = false
   saveError.value = ''
-  editing.value = rule ? { rule: structuredClone(rule), isNew: false } : { rule: blank(), isNew: true }
+  editing.value = rule ? { rule: JSON.parse(JSON.stringify(rule)), isNew: false } : { rule: blank(), isNew: true }
 }
 
 async function save(rule: Rule) {
   saveError.value = ''
+  failed.value = ''
   if (editing.value?.isNew && taken.value.includes(rule.id)) {
     saveError.value = `There is already a rule ${rule.id}. Pick another id, or edit that one.`
     return
@@ -57,23 +59,27 @@ async function save(rule: Rule) {
 }
 
 async function setEnabled(row: Row, enabled: boolean) {
+  note.value = ''
+  failed.value = ''
   try {
     await api.post(`/rules/${encodeURIComponent(row.id)}/enabled`, { enabled })
-    await reload()
   } catch (e) {
-    note.value = (e as Error).message
+    failed.value = (e as Error).message
   }
+  await reload()
 }
 
 async function remove(row: Row) {
+  note.value = ''
+  failed.value = ''
   try {
     await api.del(`/rules/${encodeURIComponent(row.id)}`)
     if (editing.value?.rule.id === row.id) editing.value = null
     note.value = `Removed ${row.id}.`
-    await reload()
   } catch (e) {
-    note.value = (e as Error).message
+    failed.value = (e as Error).message
   }
+  await reload()
 }
 
 function fired(row: Row): string {
@@ -125,6 +131,7 @@ function download() {
         <input v-model="filter" class="in" style="flex: 1 1 200px; max-width: 320px" placeholder="Find a rule" aria-label="Find a rule" />
         <button class="btn" :disabled="!data.rules.length" @click="download">Download rules file</button>
       </div>
+      <p v-if="failed" class="banner bad" role="alert">{{ failed }}</p>
       <p v-if="note" class="banner ok" role="status">{{ note }}</p>
       <p v-if="saveError" class="error">{{ saveError }}</p>
 

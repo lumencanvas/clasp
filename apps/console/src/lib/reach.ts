@@ -29,9 +29,15 @@ export function hosts(): string[] {
   if (bound !== '0.0.0.0' && bound !== '::') return [bound]
   const reach = app.host?.reach
   const out: string[] = []
-  if (reach?.host_name) out.push(reach.host_name.includes('.') ? reach.host_name : `${reach.host_name}.local`)
+  // The name this page was opened by is known to reach this machine; the
+  // machine's own addresses next; its .local name last, since it needs
+  // mDNS on the network, which nothing here has checked.
+  const page = location.hostname
+  if (page && page !== 'localhost' && page !== '127.0.0.1' && page !== '[::1]') out.push(page)
   for (const a of reach?.addresses ?? []) out.push(a.includes(':') ? `[${a}]` : a)
-  return out.length ? out : ['127.0.0.1']
+  if (reach?.host_name) out.push(reach.host_name.includes('.') ? reach.host_name : `${reach.host_name}.local`)
+  const unique = [...new Set(out)]
+  return unique.length ? unique : ['127.0.0.1']
 }
 
 /** The WebSocket URL for `host` (the best one if none is given). */

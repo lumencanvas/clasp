@@ -45,6 +45,14 @@ watch(
   },
   { immediate: true },
 )
+// A value that arrives after the panel opened (looked up on its own) fills
+// the draft, if nothing was typed yet.
+watch(
+  () => props.param,
+  (p, was) => {
+    if (p && !was && draft.value === '') draft.value = JSON.stringify(p.value)
+  },
+)
 watch(
   () => props.param?.revision,
   () => {
@@ -76,7 +84,7 @@ async function write(v: unknown, done: string) {
   note.value = ''
   try {
     const r = await api.post<{ revision: number }>('/params', { address: props.address, value: v })
-    note.value = `${done} Revision ${r.revision}; every subscriber received it.`
+    note.value = `${done} Revision ${r.revision}; sent to its subscribers.`
     emit('changed')
   } catch (e) {
     error.value = (e as Error).message
@@ -120,7 +128,7 @@ function save() {
       <div v-if="seen.length > 1" class="stack" style="gap: 4px">
         <span class="lbl">Seen since you opened it</span>
         <Spark v-if="numbers.length > 1" :values="numbers" :label="`${address} since you opened it`" />
-        <span class="dim" style="font-size: 12px">{{ seen.length }} revisions in {{ ago(seen[0].at).replace(' ago', '') }}. Changes between refreshes are not shown.</span>
+        <span class="dim" style="font-size: 12px">{{ seen.length }} revisions{{ ago(seen[0].at) === 'just now' ? ' just now' : ` in ${ago(seen[0].at).replace(' ago', '')}` }}. Changes between refreshes are not shown.</span>
       </div>
     </template>
     <span v-else class="dim">Nothing is held here. Setting it creates it.</span>

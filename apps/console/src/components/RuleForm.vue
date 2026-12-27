@@ -7,30 +7,64 @@ import { opNames, sentence, type Rule, type RuleAction, type Trigger } from '../
 const props = defineProps<{ rule: Rule; isNew: boolean }>()
 const emit = defineEmits<{ save: [rule: Rule]; cancel: [] }>()
 
-const draft = ref<Rule>(structuredClone(props.rule))
+// A plain copy: structuredClone refuses Vue's reactive proxies.
+const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
+
+const draft = ref<Rule>(copy(props.rule))
 const asJson = ref(false)
 const text = ref('')
 const jsonError = ref('')
 watch(
   () => props.rule,
   (r) => {
-    draft.value = structuredClone(r)
+    draft.value = copy(r)
     text.value = JSON.stringify(r, null, 2)
   },
   { immediate: true },
 )
-watch(asJson, (on) => {
-  if (on) text.value = JSON.stringify(draft.value, null, 2)
-  else {
-    try {
-      draft.value = JSON.parse(text.value)
-      jsonError.value = ''
-    } catch (e) {
-      jsonError.value = (e as Error).message
-      asJson.value = true
-    }
+
+/** The JSON as a rule the form can show, or why not. */
+function fromText(): Rule | string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text.value)
+  } catch (e) {
+    return (e as Error).message
   }
-})
+  const r = parsed as Partial<Rule> | null
+  if (!r || typeof r !== 'object') return 'A rule is a JSON object.'
+  if (!r.trigger || typeof r.trigger !== 'object' || typeof r.trigger.type !== 'string') return 'The rule needs a trigger with a type.'
+  if (!Array.isArray(r.actions) || r.actions.length === 0) return 'The rule needs at least one action.'
+  return r as Rule
+}
+
+function toggleJson() {
+  if (!asJson.value) {
+    text.value = JSON.stringify(draft.value, null, 2)
+    jsonError.value = ''
+    asJson.value = true
+    return
+  }
+  const r = fromText()
+  if (typeof r === 'string') {
+    jsonError.value = `${r} Fix it, or keep editing as JSON.`
+    return
+  }
+  draft.value = r
+  jsonError.value = ''
+  asJson.value = false
+}
+
+/** A number field's value, or nothing when it is left empty. */
+function num(e: Event): number | undefined {
+  const v = (e.target as HTMLInputElement).value
+  return v === '' ? undefined : Number(v)
+}
+
+function setLine(which: 'above' | 'below', e: Event) {
+  const t = draft.value.trigger
+  if (t.type === 'on_threshold') t[which] = num(e)
+}
 
 const triggerType = computed({
   get: () => draft.value.trigger.type,
@@ -79,7 +113,7 @@ function save() {
     }
     return
   }
-  const r = structuredClone(draft.value)
+  const r = copy(draft.value)
   if (!r.conditions?.length) delete r.conditions
   if (!r.cooldown) delete r.cooldown
   if (!r.name) delete r.name
@@ -91,7 +125,7 @@ function save() {
   <form class="card stack" style="gap: 12px; box-shadow: 4px 4px 0 var(--sh)" @submit.prevent="save">
     <div class="row" style="justify-content: space-between">
       <span class="lbl">{{ isNew ? 'New rule' : `Edit ${rule.id}` }}</span>
-      <label class="row m" style="gap: 6px; font-size: 12px"><input v-model="asJson" type="checkbox" /> Edit as JSON</label>
+      <label class="row m" style="gap: 6px; font-size: 12px"><input :checked="asJson" type="checkbox" @change.prevent="toggleJson(); ($event.target as HTMLInputElement).checked = asJson" /> Edit as JSON</label>
     </div>
 
     <template v-if="asJson">
@@ -124,8 +158,8 @@ function save() {
         <template v-if="draft.trigger.type === 'on_threshold'">
           <input v-model="draft.trigger.address" class="in m" placeholder="/sensors/temperature" aria-label="Address" spellcheck="false" />
           <div class="row" style="gap: 8px">
-            <label class="field"><span class="lbl">Over</span><input v-model.number="draft.trigger.above" type="number" step="any" class="in" /></label>
-            <label class="field"><span class="lbl">Under</span><input v-model.number="draft.trigger.below" type="number" step="any" class="in" /></label>
+            <label class="field"><span class="lbl">Over</span><input :value="draft.trigger.above ?? ''" type="number" step="any" class="in" placeholder="none" @input="setLine('above', $event)" /></label>
+            <label class="field"><span class="lbl">Under</span><input :value="draft.trigger.below ?? ''" type="number" step="any" class="in" placeholder="none" @input="setLine('below', $event)" /></label>
           </div>
         </template>
         <label v-if="draft.trigger.type === 'on_interval'" class="field"><span class="lbl">Seconds</span><input v-model.number="draft.trigger.seconds" type="number" min="1" class="in" /></label>
@@ -177,7 +211,7 @@ function save() {
 
       <label class="field" style="max-width: 220px">
         <span class="lbl">At most once every (seconds, optional)</span>
-        <input v-model.number="draft.cooldown" type="number" min="0" step="any" class="in" />
+        <input :value="draft.cooldown ?? ''" type="number" min="0" step="any" class="in" @input="draft.cooldown = num($event)" />
       </label>
     </template>
 

@@ -13,10 +13,13 @@ const doors = computed(() =>
     .map((l) => `${l.name} ${l.address}`),
 )
 
+// A journal kept only in memory (--journal-memory) is lost on restart.
+const onDisk = computed(() => has('persist') || has('journal_disk'))
+
 const facts = computed(() => [
   { k: 'Listening at', v: ws.value?.address ?? 'WebSocket is off', n: local.value ? 'this machine only' : 'every network this machine is on' },
   { k: 'Sign-in', v: has('auth') ? 'On' : 'Off', n: has('auth') ? 'every client needs a token' : 'anyone who reaches it may read and write' },
-  { k: 'Values', v: has('persist') || has('journal') ? 'Kept on disk' : 'In memory', n: has('persist') || has('journal') ? 'they survive a restart' : 'a restart forgets them' },
+  { k: 'Values', v: onDisk.value ? 'Kept on disk' : 'In memory', n: onDisk.value ? 'they survive a restart' : 'a restart forgets them' },
   { k: 'Ways in', v: String(doors.value.length), n: doors.value.join(', ') },
 ])
 
@@ -27,7 +30,7 @@ const next = computed(() => {
   if (!has('auth') && !local.value) {
     out.push({ t: 'Turn on sign-in', why: 'Before this relay leaves the bench, so only clients with a token get in.', flag: '--auth-port 7350', b: 'How' })
   }
-  if (!has('persist') && !has('journal')) {
+  if (!onDisk.value) {
     out.push({ t: 'Keep values on disk', why: 'So a restart brings every value back.', flag: '--persist /var/lib/clasp/state.bin', b: 'How' })
   }
   return out

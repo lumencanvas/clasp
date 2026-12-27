@@ -99,13 +99,13 @@ function again() {
 
     <section class="card stack" style="gap: 14px">
       <span class="lbl">What do you have?</span>
-      <div class="kinds" role="radiogroup" aria-label="What you are connecting">
+      <div class="kinds" role="group" aria-label="What you are connecting">
         <button
           v-for="k in kinds"
           :key="k.id"
+          type="button"
           class="kind"
-          role="radio"
-          :aria-checked="pick === k.id"
+          :aria-pressed="pick === k.id"
           @click="pick = k.id"
         >
           <strong>{{ k.title }}</strong>
@@ -188,8 +188,8 @@ function again() {
 }
 .kind span { font-size: 12px; }
 .kind:hover { background: var(--warm); }
-.kind[aria-checked='true'] { background: var(--ink); color: var(--paper); box-shadow: 3px 3px 0 var(--teal); }
-.kind[aria-checked='true'] .dim { color: var(--hair); }
+.kind[aria-pressed='true'] { background: var(--ink); color: var(--paper); box-shadow: 3px 3px 0 var(--teal); }
+.kind[aria-pressed='true'] .dim { color: var(--hair); }
 .two { grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); align-items: start; }
 pre.block { margin: 0; padding: 12px; white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
 .pulse { display: inline-block; width: 9px; height: 9px; background: var(--teal); margin-right: 6px; animation: pulse 1.2s steps(2) infinite; }

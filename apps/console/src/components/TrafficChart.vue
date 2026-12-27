@@ -30,7 +30,11 @@ const paths = computed(() =>
     d: props.samples.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[s.key]).toFixed(1)}`).join(' '),
   })),
 )
-const time = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+// Over more than a day the day goes with the time, or both ends could read
+// the same.
+const long = computed(() => props.samples.length > 1 && props.samples[props.samples.length - 1].at - props.samples[0].at > 20 * 3600)
+const time = (at: number) =>
+  new Date(at * 1000).toLocaleString([], long.value ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
 const ends = computed(() => (props.samples.length ? [time(props.samples[0].at), time(props.samples[props.samples.length - 1].at)] : []))
 
 const hover = ref<number | null>(null)

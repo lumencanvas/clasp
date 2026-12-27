@@ -45,11 +45,11 @@ watch(text, (q) => {
   at.value = 0
   const mine = ++lookup
   if (!q.startsWith('/')) { params.value = []; return }
-  // Ask for everything under the last full segment, keep what starts with
-  // the text, so "/lum" finds "/lumen/...".
+  // Everything under the last full segment that starts with the text, so
+  // "/lum" finds "/lumen/...".
   const parent = q.slice(0, q.lastIndexOf('/') + 1)
-  api.get<{ params: Param[] }>(`/params?pattern=${encodeURIComponent(`${parent}**`)}&limit=200`)
-    .then((body) => { if (mine === lookup) params.value = body.params.filter((x) => x.address.startsWith(q)).slice(0, 8) })
+  api.get<{ params: Param[] }>(`/params?pattern=${encodeURIComponent(`${parent}**`)}&starts_with=${encodeURIComponent(q)}&limit=8`)
+    .then((body) => { if (mine === lookup) params.value = body.params })
     .catch(() => { if (mine === lookup) params.value = [] })
 })
 

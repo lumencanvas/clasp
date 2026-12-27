@@ -69,6 +69,9 @@ a:hover { color: var(--teal); }
 .btn.danger { color: var(--bad); border-color: var(--bad); }
 .btn.danger.p { background: var(--bad); color: var(--paper); box-shadow: 3px 3px 0 var(--sh); }
 .btn.sm { min-height: 32px; padding: 0 10px; font-size: 11px; }
+/* A button that reads as a link, for small actions inside text. */
+.link { background: none; border: 0; padding: 0; font: inherit; color: var(--teal); text-decoration: underline; cursor: pointer; }
+.link.dim { color: var(--dim); }
 .seg { display: inline-flex; border: 1.5px solid var(--line); }
 .seg .btn { border: 0; }
 .seg .btn + .btn { border-left: 1.5px solid var(--line); }

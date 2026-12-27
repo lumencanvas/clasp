@@ -20,7 +20,20 @@ const loading = ref(false)
 const address = ref(opened)
 const view = ref<'values' | 'patterns'>('values')
 const fresh = ref('')
-const picked = computed(() => params.value.find((p) => p.address === address.value) ?? null)
+// The address open on the right, looked up on its own when it is past the
+// values loaded for the list.
+const alone = shallowRef<Param | null>(null)
+const picked = computed(
+  () => params.value.find((p) => p.address === address.value) ?? (alone.value?.address === address.value ? alone.value : null),
+)
+async function loadAlone(at: string) {
+  try {
+    const body = await api.get<{ params: Param[] }>(`/params?pattern=${encodeURIComponent(at)}&limit=1`)
+    if (address.value === at) alone.value = body.params[0] ?? null
+  } catch {
+    if (address.value === at) alone.value = null
+  }
+}
 
 const patterns = shallowRef<{ pattern: string; holders: number }[]>([])
 const patternTotal = ref(0)
@@ -35,18 +48,25 @@ async function loadPatterns() {
 }
 watch(view, (v) => v === 'patterns' && loadPatterns())
 
+// Only the newest request's answer is shown: a poll that was out when the
+// prefix changed is dropped when it lands.
+let asked = 0
 async function load() {
+  const mine = ++asked
   loading.value = true
   try {
     const pattern = prefix.value ? `${prefix.value}/**` : '/**'
     const body = await api.get<{ params: Param[]; total: number }>(`/params?pattern=${encodeURIComponent(pattern)}&limit=${LIMIT}`)
+    if (mine !== asked) return
     params.value = body.params
     total.value = body.total
     error.value = ''
+    const at = address.value
+    if (at && !body.params.some((p) => p.address === at)) void loadAlone(at)
   } catch (e) {
-    error.value = (e as Error).message
+    if (mine === asked) error.value = (e as Error).message
   } finally {
-    loading.value = false
+    if (mine === asked) loading.value = false
   }
 }
 
@@ -87,6 +107,10 @@ const rows = computed(() => {
 function pick(p: Param) {
   address.value = p.address
 }
+
+watch(address, (at) => {
+  if (at && !params.value.some((p) => p.address === at)) void loadAlone(at)
+}, { immediate: true })
 
 function openFresh() {
   const a = fresh.value.trim()
