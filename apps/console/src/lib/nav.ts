@@ -33,6 +33,7 @@ export const groups: Group[] = [
     label: 'Operate',
     pages: [
       { to: '/access', label: 'Access', icon: 'key', words: 'keys tokens scopes sign in revoke mint', capability: 'auth' },
+      { to: '/app-rules', label: 'App rules', icon: 'shield', words: 'app config write rules visibility redact scopes who may try a write permissions owner', capability: 'app_config' },
       { to: '/automations', label: 'Automations', icon: 'flow', words: 'rules patch lenses trigger automation learn', capability: 'rules' },
       { to: '/doors', label: 'Ways in', icon: 'door', words: 'protocols ports listeners doors mqtt osc quic websocket tls reach topic land' },
       { to: '/bridges', label: 'Bridges', icon: 'bridge', words: 'osc artnet sacn dmx mqtt midi serial usb protocol devices', capability: 'bridges' },

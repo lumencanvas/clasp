@@ -11,6 +11,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/tap', component: () => import('./views/Tap.vue'), meta: { title: 'Signal tap' } },
   { path: '/connect', component: () => import('./views/Connect.vue'), meta: { title: 'Connect something' } },
   { path: '/access', component: () => import('./views/Access.vue'), meta: { title: 'Access' } },
+  { path: '/app-rules', component: () => import('./views/AppRules.vue'), meta: { title: 'App rules' } },
   { path: '/automations', component: () => import('./views/Automations.vue'), meta: { title: 'Automations' } },
   { path: '/bridges', component: () => import('./views/Bridges.vue'), meta: { title: 'Bridges' } },
   { path: '/doors', component: () => import('./views/Doors.vue'), meta: { title: 'Ways in' } },

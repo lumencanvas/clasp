@@ -11,7 +11,7 @@ const DID: Record<string, string> = {
   'mint-key': 'made a key for', 'revoke-key': 'revoked the key for', 'forget-key': 'forgot the key for',
   'add-rule': 'added the rule', 'change-rule': 'changed the rule', 'enable-rule': 'turned on the rule', 'disable-rule': 'turned off the rule', 'remove-rule': 'removed the rule',
   'add-bridge': 'added', 'change-bridge': 'changed', 'remove-bridge': 'removed', 'restart-bridge': 'restarted',
-  'change-settings': 'changed', 'keep-settings': 'kept the change to', 'undo-settings': 'undid the change to', restart: 'restarted the relay from',
+  'change-settings': 'changed', 'change-app-config': 'gave a new app config to', 'keep-settings': 'kept the change to', 'undo-settings': 'undid the change to', restart: 'restarted the relay from',
   'mint-api-key': 'made a script key for', 'revoke-api-key': 'revoked the script key for',
   'set-log-level': 'changed the log level to', 'support-bundle': 'downloaded a support bundle for', 'export-audit': 'saved the audit log:',
 }
@@ -26,7 +26,7 @@ const KIND: Record<string, string> = {
   'set-password': 'set a password', 'reset-password': 'reset a password', lock: 'locked a person', unlock: 'unlocked a person',
   set: 'set a value', disconnect: 'disconnected a client',
   'add-bridge': 'added a bridge', 'change-bridge': 'changed a bridge', 'remove-bridge': 'removed a bridge', 'restart-bridge': 'restarted a bridge',
-  'change-settings': 'changed the settings', 'keep-settings': 'kept a settings change', 'undo-settings': 'undid a settings change',
+  'change-settings': 'changed the settings', 'change-app-config': 'gave a new app config', 'keep-settings': 'kept a settings change', 'undo-settings': 'undid a settings change',
 }
 
 /**

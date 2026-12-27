@@ -18,6 +18,8 @@ clasp-relay --app-config config/myapp.json
 
 Without `--app-config` the relay uses the one `*.json` file in `/etc/clasp/`, or else `./config/`, if that folder holds exactly one, as 4.5 did, and logs a warning. Finding it this way is deprecated: pass `--app-config`.
 
+On a relay with the [console](../deployment/console.md#app-rules), **App rules** shows the app config in words and tries a write as a user against the values held now, check by check.
+
 ## Structure
 
 An app config file has five top-level sections:

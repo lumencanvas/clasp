@@ -23,6 +23,7 @@ const paths: Record<string, string> = {
   search: 'M8.5 3a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM12.5 12.5 17 17',
   copy: 'M7 7h10v10H7zM3 13V3h10',
   key: 'M7 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10 10h8M15 10v3M18 10v2',
+  shield: 'M10 2l7 3v5c0 4-3 7-7 8-4-1-7-4-7-8V5zM7 10l2 2 4-4',
   flow: 'M3 5h5v4H3zM12 11h5v4h-5zM8 7h2a2 2 0 0 1 2 2v4',
   bridge: 'M2 14h16M4 14v-3a6 6 0 0 1 12 0v3M7 14V9M13 14V9M10 14V7',
   gauge: 'M3 14a7 7 0 1 1 14 0M10 14l3-5M3 17h14',

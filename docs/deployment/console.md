@@ -13,6 +13,7 @@ The CLASP Console is a web page served by the relay or router itself. It shows:
 - the address space: every value held, by address, who listens to it and who may change it, with a form to set one;
 - a live signal tap that names who wrote each value, a form to set a value or publish an event, and Check as, which asks whether a client may read or write an address;
 - keys for clients, made and revoked in the console (see [Keys for Clients](#keys-for-clients));
+- the application's own rules from its app config, in words, with a way to try a write as a user (see [App Rules](#app-rules));
 - the rules the relay runs, which can be changed live (see [Automations](#automations));
 - the protocol bridges the relay runs itself, such as OSC, Art-Net, DMX and MQTT, with what each opens on the machine and how it is doing (see [Bridges](#bridges));
 - the server's listeners, the features built in and turned on, and every setting in effect, with secrets hidden, which an admin can change (see [Settings](#settings));
@@ -133,6 +134,16 @@ curl -H "Authorization: Bearer $CLASP_CONSOLE_KEY" \
 ```
 
 A script needs neither a cookie nor the console's own request header. A key acts as a person with its role would, and each change it makes is in the audit log as its label and id. A key never adds or changes people or makes, lists or revokes keys. Revoking a key stops it at once; removing the person who made a key revokes it too. The signal tap's **Same thing from code** shows each value set or event sent from the page as the call a script makes.
+
+## App Rules
+
+With an app config (`--app-config app.json`, see [App Config](../server/app-config.md)), **App rules** shows it in words: the scopes each user's token gets, the write rules in the order they are tried with their checks, which values each client sees and which fields are taken out before it receives them, and the sign-in limits. Warnings about the file, such as a `**` before the last segment of a path, are shown at the top.
+
+**Try a write** asks whether a user may set a value at an address, against the values held now, without writing anything: whether a scope of their token allows it, which write rule decides, and how each of its checks decided, naming the state it read. The page also shows what the writer would be told: when a check refuses on state the writer may not see, only that the rules refused it. Anyone who may use the tap may try a write; a developer only inside their namespaces.
+
+![App rules: a write tried as bob, refused by rule 3 because the room's creatorId is not bob, beside the scopes his token would get](../images/console/app-rules.webp)
+
+An admin replaces the app config with **Replace**: edit it or load a file, **Check** it with the relay's own reader, then save it. A file the relay could not use is not saved. The relay reads the file when it starts, so a saved file is used from the next restart; until then the page says the file differs from what is in force. Saving is in the audit log. **Download** saves what is in force, every default filled in.
 
 ## Automations
 
