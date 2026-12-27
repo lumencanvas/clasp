@@ -101,7 +101,8 @@ pub(crate) struct Offender {
 pub(crate) struct RefusedHelloBody {
     name: String,
     transport: Option<&'static str>,
-    address: Option<String>,
+    /// The address it connected from.
+    from: Option<String>,
     #[serde(flatten)]
     told: Told,
 }
@@ -205,7 +206,7 @@ fn refused(state: &Shared, sessions: Vec<SessionInfo>, window: Window) -> Refuse
         .map(|h| RefusedHelloBody {
             name: h.name,
             transport: h.peer.map(|p| p.transport),
-            address: h.peer.and_then(|p| p.addr).map(|a| a.ip().to_string()),
+            from: h.peer.and_then(|p| p.addr).map(|a| a.ip().to_string()),
             told: h.refusal.into(),
         })
         .collect();

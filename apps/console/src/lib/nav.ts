@@ -36,6 +36,7 @@ export const groups: Group[] = [
       { to: '/automations', label: 'Automations', icon: 'flow', words: 'rules patch lenses trigger automation learn', capability: 'rules' },
       { to: '/doors', label: 'Ways in', icon: 'door', words: 'protocols ports listeners doors mqtt osc quic websocket tls reach topic land' },
       { to: '/bridges', label: 'Bridges', icon: 'bridge', words: 'osc artnet sacn dmx mqtt midi serial usb protocol devices', capability: 'bridges' },
+      { to: '/diagnostics', label: 'Diagnostics', icon: 'gauge', words: 'health checks problems slow behind dropped refused errors log level warnings metrics prometheus support bundle certificate disk' },
       { to: '/settings', label: 'Settings', icon: 'settings', words: 'configuration flags command line' },
     ],
   },

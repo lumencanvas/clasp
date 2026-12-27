@@ -17,6 +17,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/history', component: () => import('./views/History.vue'), meta: { title: 'History' } },
   { path: '/cluster', component: () => import('./views/Cluster.vue'), meta: { title: 'Cluster' } },
   { path: '/federation', component: () => import('./views/Federation.vue'), meta: { title: 'Federation' } },
+  { path: '/diagnostics', component: () => import('./views/Diagnostics.vue'), meta: { title: 'Diagnostics' } },
   { path: '/settings', component: () => import('./views/Settings.vue'), meta: { title: 'Settings' } },
   { path: '/people', component: () => import('./views/People.vue'), meta: { title: 'People and audit', role: 'admin' } },
   { path: '/:rest(.*)*', redirect: '/' },

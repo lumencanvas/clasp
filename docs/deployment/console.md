@@ -87,7 +87,7 @@ Admins add people from **People and audit**. A new person gets a first password 
 | Role | May |
 |------|-----|
 | viewer | See every page and use the signal tap |
-| operator | Also set values, publish events, disconnect clients, make and revoke client keys, change rules, restart bridges, export lists, and see recent changes |
+| operator | Also set values, publish events, disconnect clients, make and revoke client keys, change rules, restart bridges, change the log level, export lists and the support bundle, and see recent changes |
 | admin | Also add, change and remove people, read the audit log, make keys with an admin scope, change settings, and add, change and remove bridges |
 
 The console always keeps at least one admin who can sign in.
@@ -143,6 +143,19 @@ On a relay built with bridges, **Bridges** lists the protocol bridges the relay 
 An admin adds a bridge by picking a protocol and filling in its address, output and options. Serial and MIDI ports on the machine are listed to pick from, USB serial ports first with what each device says it is, and listening addresses are offered for every interface, this machine only, or one interface. As the form changes, the relay checks the bridge with the checks a save makes, says what it would open, and says whether the port it would listen on is taken now, naming the bridge that holds it if one does. A bridge is live once saved, and kept in the bridges file. Admins also turn bridges off and on, change and remove them; turning one off or removing it gives its port or device back at once. Operators restart a bridge.
 
 A bridge's password or token is never sent to the page: it shows as kept, and saving the bridge keeps it unless a new one is typed.
+
+## Diagnostics
+
+**Diagnostics** answers what an operator on call asks first.
+
+- **Is it healthy** runs checks when the page opens and on **Run all**: does each TCP listener take a connection, do clients need a token, are MQTT or OSC open without one, is the console reachable over plain HTTP from the network, when does the `--cert` certificate end (it warns from 21 days), can the relay write the folders of its snapshot, journal, rules, registry, bridges and console data and is there room on those disks, is the log keeping up, is there room for more clients, does every client keep up, were clients refused at sign-in in the last hour, and, where they are on, the cluster bus and the federation link. Each says what it found and, when something needs doing, what to do, with a link to the setting.
+- **Who is falling behind** lists the clients with messages waiting or dropped, what they lost by signal type, and lets operators disconnect one. When a client's queue is full a value waiting for an address is replaced by the newer one, an event is refused (1,000 in 10 seconds disconnects the client so it starts again from the current values), and a stream, gesture or timeline frame pushes out the oldest one waiting.
+- **What clients are told no** counts every ERROR the relay answered a CLASP client with, by code, in the last hour, day or week and since the relay started, with what the newest of each said; the connected clients refused most and what they were last told; and the newest 50 refused sign-ins with the name the client gave and where it came from, since such a client never shows on **Clients**. MQTT and OSC clients are answered in their own protocols and are not counted.
+- **Log level** changes what the relay logs until it restarts, spelled as `RUST_LOG` is, with presets and a way back to the level it started with. Operators may change it; each change is in the audit log.
+- **Warnings and errors lately** shows the newest 200 the relay logged, with tokens and passwords taken out.
+- **Raw metrics** shows the Prometheus counters when the relay records them (`--metrics-port`).
+
+**Support bundle** downloads one JSON file to send to someone helping: the version, every setting with secrets hidden, the checks, the clients behind or refused (with their names and addresses), the warnings, the last hour's samples and the metrics. Look through it before sending it on. Making one is in the audit log.
 
 ## Settings
 

@@ -118,6 +118,7 @@ const words: Record<string, string> = {
   publish: 'published an event', 'mint-key': 'made a key for', 'revoke-key': 'revoked the key for', 'forget-key': 'forgot the key for',
   'add-rule': 'added the rule', 'change-rule': 'changed the rule', 'enable-rule': 'turned on the rule', 'disable-rule': 'turned off the rule',
   'remove-rule': 'removed the rule',
+  'set-log-level': 'changed the log level to', 'support-bundle': 'downloaded a support bundle for',
 }
 </script>
 
@@ -187,7 +188,10 @@ const words: Record<string, string> = {
 
     <div v-if="data" class="cols">
       <section class="card stack">
-        <span class="lbl">Needs you</span>
+        <div class="row" style="justify-content: space-between">
+          <span class="lbl">Needs you</span>
+          <RouterLink class="dim" style="font-size: 12px" to="/diagnostics">Run the health checks</RouterLink>
+        </div>
         <span v-if="!needs.length" class="dim">Nothing right now.</span>
         <div v-for="n in needs" :key="n.title" class="row item">
           <span class="pill" :class="n.level">{{ n.level === 'bad' ? 'Act' : 'Check' }}</span>

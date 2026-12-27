@@ -134,7 +134,10 @@ pub const DISK_FULL_BYTES: u64 = 100 * 1024 * 1024;
 /// file be made there, and is there room. `flag` is the setting that
 /// names it.
 pub fn folder_checks(id: &str, what: &str, folder: &Path, flag: &str) -> Vec<Check> {
-    let shown = folder.display().to_string();
+    let shown = std::fs::canonicalize(folder)
+        .unwrap_or_else(|_| folder.to_path_buf())
+        .display()
+        .to_string();
     let writable = match probe_write(folder) {
         Ok(()) => Check::new(
             format!("{id}-writable"),
