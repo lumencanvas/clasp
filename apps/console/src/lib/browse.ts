@@ -1,11 +1,11 @@
-// Looking through a device for points (an OPC UA server's nodes): what
-// the relay's POST /api/bridge-browse answers, as clasp_industrial::Browsed,
-// and how a node found becomes a point.
+// Looking through a device for points (an OPC UA server's nodes, a Logix
+// controller's tags): what the relay's POST /api/bridge-browse answers, as
+// clasp_industrial::Browsed, and how a variable found becomes a point.
 
 import type { PointConfig } from './points'
 
 export interface Found {
-  /** The point's source: a node id, by namespace URI outside namespace 0. */
+  /** The point's source: a node id, by namespace URI outside namespace 0; a tag's name. */
   source: string
   name: string
   label?: string

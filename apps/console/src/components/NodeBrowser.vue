@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// Look through the device a bridge connects to (an OPC UA server) and
-// pick points from what it holds, instead of typing node ids. The relay
+// Look through the device a bridge connects to (an OPC UA server, a Logix
+// controller) and pick points from what it holds, instead of typing node
+// ids or tag names. The relay
 // connects out with the bridge's settings as they are in the form, so a
 // wrong URL or password shows here before anything is saved.
 import { computed, onMounted, ref } from 'vue'
@@ -8,14 +9,15 @@ import { api } from '../lib/api'
 import { accessWords, ordered, shownValue, type Browsed, type Found } from '../lib/browse'
 import type { HostedBridge } from '../lib/bridges'
 
-const props = defineProps<{ bridge: HostedBridge; have: string[] }>()
+// `device` is what it is called: server (OPC UA) or controller (Logix).
+const props = withDefaults(defineProps<{ bridge: HostedBridge; have: string[]; device?: string }>(), { device: 'server' })
 const emit = defineEmits<{ add: [found: Found[]]; close: [] }>()
 
 interface Step {
   at?: string
   label: string
 }
-const trail = ref<Step[]>([{ label: 'Objects' }])
+const trail = ref<Step[]>([{ label: props.device === 'controller' ? 'Controller' : 'Objects' }])
 const result = ref<Browsed | null>(null)
 const problem = ref('')
 const looking = ref(false)
@@ -73,7 +75,7 @@ onMounted(() => look())
 <template>
   <div class="card stack" style="gap: 10px; padding: 12px">
     <div class="row" style="justify-content: space-between; gap: 8px; flex-wrap: wrap">
-      <nav class="row crumbs" aria-label="Where on the server" style="gap: 4px; flex-wrap: wrap">
+      <nav class="row crumbs" aria-label="Where on the device" style="gap: 4px; flex-wrap: wrap">
         <template v-for="(s, i) in trail" :key="i">
           <span v-if="i" class="dim">/</span>
           <button v-if="i < trail.length - 1" type="button" class="btn sm" @click="back(i)">{{ s.label }}</button>
@@ -123,7 +125,7 @@ onMounted(() => look())
       <span v-if="result.more" class="dim" style="font-size: 12px">There is more here than the first 1000 shown.</span>
       <div class="row" style="gap: 8px; flex-wrap: wrap">
         <button type="button" class="btn sm p" :disabled="!picked.size" @click="add">Add {{ picked.size || '' }} point{{ picked.size === 1 ? '' : 's' }}</button>
-        <span class="dim" style="font-size: 12px">Points are added read only, with the unit and range the server gives. Make one readwrite in the table to write to it.</span>
+        <span class="dim" style="font-size: 12px">Points are added read only{{ device === 'server' ? ', with the unit and range the server gives' : '' }}. Make one readwrite in the table to write to it.</span>
       </div>
     </template>
   </div>

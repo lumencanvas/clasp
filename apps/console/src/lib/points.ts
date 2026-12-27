@@ -1,6 +1,9 @@
-// Points of an industrial bridge (Modbus, OPC UA, S7): the shape
+// Points of an industrial bridge (Modbus, OPC UA, S7, Logix): the shape
 // clasp-industrial reads, and CSV in and out, with the same columns as its
-// points_csv. A TIA Portal tag table reads as points too, as it does there.
+// points_csv. A TIA Portal tag table and a Studio 5000 tag export read as
+// points too, as they do there.
+
+import { pointName } from './browse'
 
 export interface PointConfig {
   name: string
@@ -68,6 +71,8 @@ function records(text: string): string[][] {
 export function pointsFromCsv(text: string): PointConfig[] {
   const rows = records(text.replace(/^\uFEFF/, ''))
   if (!rows.length) throw new Error('the CSV is empty')
+  const exported = studioPoints(rows)
+  if (exported) return exported
   const tia = tiaColumns(rows[0].map((h) => h.trim().toLowerCase()))
   const header = tia ?? rows[0].map((h) => h.trim().toLowerCase())
   const unknown = header.find((h) => h && !COLUMNS.includes(h))
@@ -119,6 +124,48 @@ export function pointsFromCsv(text: string): PointConfig[] {
     const arm = num('arm')
     if (arm !== undefined) p.arm = arm
     if (tia) tidy(p)
+    points.push(p)
+  })
+  return points
+}
+
+/** The points of a Studio 5000 tag export (remark rows, a version row,
+ * then TYPE, SCOPE, NAME, DESCRIPTION, DATATYPE, ...), or null when the
+ * rows are not one: each TAG of a value and each ALIAS, named after the
+ * tag (its program's in front), with the tag's name as its source.
+ * Structures, arrays and tags with no External Access are left out. Row
+ * numbers in errors count from the first row, as the gateway's do. */
+function studioPoints(rows: string[][]): PointConfig[] | null {
+  const preamble = (r: string[]) =>
+    r[0]?.trim().toLowerCase() === 'remark' || (r.slice(1).every((f) => !f.trim()) && r[0]?.trim() !== '' && Number.isFinite(Number(r[0])))
+  const start = rows.findIndex((r) => !preamble(r))
+  if (start < 0) return null
+  const header = rows[start].map((h) => h.trim().toLowerCase())
+  const at = (c: string) => header.indexOf(c)
+  if ([at('type'), at('scope'), at('name'), at('datatype')].some((i) => i < 0)) return null
+  const taken = new Set<string>()
+  const points: PointConfig[] = []
+  rows.slice(start + 1).forEach((fields, i) => {
+    const get = (c: string) => (at(c) >= 0 ? (fields[at(c)] ?? '').trim() : '')
+    const kind = get('type').toUpperCase()
+    if (kind !== 'TAG' && kind !== 'ALIAS') return
+    const tag = get('name')
+    if (!tag) throw new Error(`row ${start + i + 2}: a tag with no name`)
+    if (/externalaccess:=none/.test(get('attributes').replace(/\s+/g, '').toLowerCase())) return
+    const dataType = get('datatype').toLowerCase()
+    let type: string | undefined
+    if (dataType === 'string' || (kind === 'ALIAS' && !dataType)) type = undefined
+    else if (dataType === 'bool') type = 'bool'
+    else if (IEC[dataType]) type = IEC[dataType]
+    else return
+    const scope = get('scope')
+    const p: PointConfig = {
+      name: pointName(scope ? `${scope}.${tag}` : tag, taken),
+      source: scope ? `Program:${scope}.${tag}` : tag,
+    }
+    if (type) p.type = type
+    const said = get('description').replace(/\$N/gi, ' ').trim()
+    if (said) p.description = said
     points.push(p)
   })
   return points
