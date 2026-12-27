@@ -4,10 +4,20 @@
 // schedule, and written only with its writes on. Each point is a jack, so
 // cables run to and from it as soon as it is set up.
 
-import type { Connection, IndustrialProtocol } from './types'
+import type { Connection, IndustrialProtocol, Signal } from './types'
 import type { DeviceJacks, Jack, Side } from './patch-model'
-import { endpointOn } from './patch-model'
+import { endpointOn, isIndustrial } from './patch-model'
 import type { PointConfig } from './points'
+
+/**
+ * What a signal's cables send. A value the router held from before (the
+ * Studio restarting, a router reconnecting) is not a request to write it,
+ * so it reaches no industrial device: a setpoint saved before a restart
+ * would undo what an operator set on the PLC since.
+ */
+export function toSend<T extends { protocol: string }>(signal: Signal, outputs: T[]): T[] {
+  return signal.held ? outputs.filter((o) => !isIndustrial(o.protocol)) : outputs
+}
 
 /** One kind of industrial device, as the setup sheet offers it. */
 export interface Kind {

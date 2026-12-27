@@ -6,6 +6,7 @@ import { useNotifications } from './useNotifications'
 import { useRouters } from './useRouters'
 import { useStudio } from './useStudio'
 import { createRouteEngine } from '../lib/route-engine'
+import { toSend } from '../lib/industrial'
 import { settled } from '../lib/shape'
 import { evaluate } from '../lib/expression'
 
@@ -162,8 +163,9 @@ function via(signal: Signal): string | undefined {
 
 function run(signal: Signal, list: readonly SignalRoute[]) {
   const { connections } = useConnections()
-  const { outputs, problems } = engine.process(signal, list, connections.value as any)
-  for (const { route, message } of problems) showProblem(route, message)
+  const processed = engine.process(signal, list, connections.value as any)
+  for (const { route, message } of processed.problems) showProblem(route, message)
+  const outputs = toSend(signal, processed.outputs)
   if (!outputs.length) return
   for (const listener of outputListeners) listener(outputs)
   for (const output of outputs) {

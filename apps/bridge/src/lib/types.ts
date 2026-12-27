@@ -316,6 +316,8 @@ export interface Signal {
   serverAddress?: string
   bridgeId?: string
   forwarded?: boolean
+  /** A value the router held from before, not one that just changed. */
+  held?: boolean
   originalProtocol?: string
   channel?: number
   note?: number

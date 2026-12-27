@@ -400,6 +400,8 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
               bridgeId: serverId,
               address: param.address,
               value: param.value,
+              // Held from before: shown, never sent on to a PLC (useRoutes).
+              held: true,
               protocol: 'clasp',
               serverName: serverInfo?.config?.name || 'CLASP Server',
               serverPort: serverInfo?.port,
