@@ -40,6 +40,13 @@ export const groups: Group[] = [
     ],
   },
   {
+    label: 'Grow',
+    pages: [
+      { to: '/cluster', label: 'Cluster', icon: 'cluster', words: 'pods nats scale size capacity servers sizing bus' },
+      { to: '/federation', label: 'Federation', icon: 'globe', words: 'sites hub leaf link federate namespaces', capability: 'federation_hub' },
+    ],
+  },
+  {
     label: 'Team',
     pages: [{ to: '/people', label: 'People and audit', icon: 'people', words: 'users roles audit log', action: 'manage_people' }],
   },

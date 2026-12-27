@@ -18,6 +18,8 @@ const paths: Record<string, string> = {
   plug: 'M7 2v4M13 2v4M5 6h10v4a5 5 0 0 1-10 0zM10 15v3',
   door: 'M5 18V3h10v15M3 18h14M12 10v1',
   history: 'M3 10a7 7 0 1 0 2-4.9M3 3v3h3M10 6v4l3 2',
+  cluster: 'M3 3h5v5H3zM12 3h5v5h-5zM7.5 12h5v5h-5zM8 5.5h4M5.5 8l3 4M14.5 8l-3 4',
+  globe: 'M10 3a7 7 0 1 0 0 14a7 7 0 1 0 0-14M3 10h14M10 3c-3 3.5-3 10.5 0 14M10 3c3 3.5 3 10.5 0 14',
   search: 'M8.5 3a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM12.5 12.5 17 17',
   copy: 'M7 7h10v10H7zM3 13V3h10',
   key: 'M7 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10 10h8M15 10v3M18 10v2',

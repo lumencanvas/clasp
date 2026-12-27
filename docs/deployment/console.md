@@ -119,6 +119,18 @@ On a relay that keeps a journal (`--journal <file>` or `--journal-memory`), **Hi
 
 One search reads at most 200,000 entries. When it stops there, the page says how far back it read; narrow the time or the pattern to go further. An address last written before the record began, or before what was read, has no past value to show. Seeing history shows every value written, so it needs the same role as the signal tap.
 
+## Cluster
+
+**Cluster** shows this pod. On a cluster (`--nats-url`) it adds whether the pod is connected to NATS, how often it reconnected, what it lost by falling behind or while NATS was away, the other pods it hears (each pod beats every 3 seconds and one silent for 10 is taken as gone), the cluster settings in force, and what the test cluster measured when a NATS server was killed or a pod was cut off. On a relay on its own it shows the clients now and the busiest minute, and when a cluster is worth it.
+
+**What size of server** takes the clients expected and the messages each receives a second, and names the smallest server that holds them, from [Capacity and Sizing](capacity.md). Each figure says whether it was measured or estimated.
+
+## Federation
+
+On a relay built with federation, **Federation** shows both ends of a link. A leaf (`--federation-hub`) shows its link to the hub: connected, connecting, trying again (why, and when the next try is) or stopped, the namespaces each side declared, and what it has received. A hub lists the sites linked to it now, with their namespaces and where they connect from.
+
+**Link a site** makes a key that lets one site receive only its namespaces (`federation:` and `read:` scopes, revoked on **Access** to unlink the site) and gives the command the site's relay starts with. On a relay that checks no tokens it gives the command alone, and says that any relay that reaches it can link. See [Federation](../server/federation.md).
+
 ## Bridges
 
 On a relay built with bridges, **Bridges** lists the protocol bridges the relay runs (see [Run by the Relay](../protocols/README.md#run-by-the-relay)). For each it shows:
