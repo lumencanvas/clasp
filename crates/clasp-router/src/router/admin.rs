@@ -157,6 +157,7 @@ pub struct RouterAdmin {
     deliverer: Deliverer,
     transforms: Option<Arc<dyn SignalTransform>>,
     write_validator: Option<Arc<dyn super::WriteValidator>>,
+    event_log: Option<Arc<crate::event_log::EventLog>>,
     #[cfg(feature = "rules")]
     rules: Option<Arc<parking_lot::Mutex<clasp_rules::RulesEngine>>>,
     name: String,
@@ -178,6 +179,7 @@ impl Router {
             deliverer: self.deliverer(),
             transforms: self.transforms.clone(),
             write_validator: self.write_validator.clone(),
+            event_log: self.event_log.clone(),
             #[cfg(feature = "rules")]
             rules: self.rules_engine().cloned(),
             name: self.config.name.clone(),
@@ -188,14 +190,27 @@ impl Router {
     }
 }
 
+/// A console tap, which holds a session but is no client.
+fn tap(session: &Session) -> bool {
+    session.features.iter().any(|f| f == TAP_FEATURE)
+}
+
 impl RouterAdmin {
+    pub(crate) fn is_tap(&self, id: &SessionId) -> bool {
+        self.sessions.get(id).is_some_and(|s| tap(s.value()))
+    }
+
     /// Counts for an overview of this pod.
     pub fn stats(&self) -> RouterStats {
         RouterStats {
             name: self.name.clone(),
             pod_id: self.pod_id.clone(),
             security_mode: self.security_mode,
-            sessions: self.sessions.len(),
+            sessions: self
+                .sessions
+                .iter()
+                .filter(|entry| !tap(entry.value()))
+                .count(),
             max_sessions: self.max_sessions,
             subscriptions: self.subscriptions.len(),
             params: self.state.len(),
@@ -258,8 +273,20 @@ impl RouterAdmin {
         pattern: &str,
         limit: usize,
     ) -> Result<(Vec<ParamInfo>, usize), AdminError> {
+        self.params_starting(pattern, "", limit)
+    }
+
+    /// [`params`](Self::params), of the addresses that start with `prefix`
+    /// (text, not segments: "/lum" finds "/lumen/a").
+    pub fn params_starting(
+        &self,
+        pattern: &str,
+        prefix: &str,
+        limit: usize,
+    ) -> Result<(Vec<ParamInfo>, usize), AdminError> {
         Address::parse(pattern).map_err(|e| AdminError::InvalidAddress(e.to_string()))?;
         let mut matched = self.state.get_matching(pattern);
+        matched.retain(|(address, _)| address.starts_with(prefix));
         let total = matched.len();
         matched.sort_by(|a, b| a.0.cmp(&b.0));
         let params = matched
@@ -301,7 +328,7 @@ impl RouterAdmin {
             subscriptions: session.subscriptions().len(),
             dropped: session.total_drops(),
             token_expires_at: session.token_expires_at(),
-            internal: session.features.iter().any(|f| f == TAP_FEATURE),
+            internal: tap(session),
             frames_in: session.outbox.frames().0,
             frames_out: session.outbox.frames().1,
             queued: session.outbox.queued().map(|q| (q.messages, q.bytes)),

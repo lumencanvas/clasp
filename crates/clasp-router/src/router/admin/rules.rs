@@ -75,7 +75,11 @@ impl RouterAdmin {
     }
 }
 
-/// The addresses a rule names, checked as a client's would be.
+/// The longest interval a rule may run on.
+const MOST_INTERVAL_SECS: u64 = 366 * 24 * 60 * 60;
+
+/// The addresses a rule names, checked as a client's would be, and its
+/// numbers.
 fn check(rule: &Rule) -> Result<(), RulesError> {
     let pattern = |p: &str| {
         clasp_core::Address::parse(p)
@@ -95,10 +99,10 @@ fn check(rule: &Rule) -> Result<(), RulesError> {
     match &rule.trigger {
         Trigger::OnChange { pattern: p } | Trigger::OnEvent { pattern: p } => pattern(p)?,
         Trigger::OnThreshold { address, .. } => concrete(address)?,
-        Trigger::OnInterval { seconds } if *seconds == 0 => {
-            return Err(RulesError::InvalidRule(
-                "an interval is at least 1 second".into(),
-            ))
+        Trigger::OnInterval { seconds } if !(1..=MOST_INTERVAL_SECS).contains(seconds) => {
+            return Err(RulesError::InvalidRule(format!(
+                "an interval is from 1 second to {MOST_INTERVAL_SECS} (a year)"
+            )))
         }
         Trigger::OnInterval { .. } => {}
     }
@@ -107,6 +111,14 @@ fn check(rule: &Rule) -> Result<(), RulesError> {
     }
     for action in &rule.actions {
         match action {
+            RuleAction::SetFromTrigger {
+                transform: clasp_rules::Transform::Clamp { min, max },
+                ..
+            } if !(min.is_finite() && max.is_finite() && min <= max) => {
+                return Err(RulesError::InvalidRule(format!(
+                    "clamp needs min at most max, got {min} and {max}"
+                )))
+            }
             RuleAction::Set { address, .. }
             | RuleAction::Publish { address, .. }
             | RuleAction::SetFromTrigger { address, .. } => concrete(address)?,

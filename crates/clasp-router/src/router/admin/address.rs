@@ -142,7 +142,8 @@ impl RouterAdmin {
     /// how many different patterns there are.
     pub fn patterns(&self, limit: usize) -> (Vec<PatternCount>, usize) {
         let mut counts: HashMap<String, usize> = HashMap::new();
-        for pattern in self.subscriptions.patterns() {
+        // The console's own taps are not clients.
+        for pattern in self.subscriptions.patterns(|id| self.is_tap(id)) {
             *counts.entry(pattern).or_default() += 1;
         }
         let total = counts.len();

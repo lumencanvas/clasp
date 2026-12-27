@@ -4,6 +4,7 @@
 use clasp_core::{codec, Address, Message, PublishMessage, SetMessage, SignalType, Value};
 
 use super::{AdminError, RouterAdmin};
+use crate::delivery::Published;
 use crate::session::SessionId;
 use crate::write_path::{self, WriteRefused};
 
@@ -44,6 +45,8 @@ impl RouterAdmin {
         codec::encode(&Message::Set(set.clone()))
             .map_err(|e| AdminError::TooLarge(e.to_string()))?;
         let writer: SessionId = format!("console:{actor}");
+        // On a cluster, the revision is checked against the shared copy.
+        write_path::read_for_condition(&set, &self.state, &self.bus).await;
         let bus = Some(self.bus.as_ref());
         match write_path::write_param(&set, &writer, None, bus, &self.deliverer).await {
             Ok((revision, frame)) => {
@@ -55,10 +58,10 @@ impl RouterAdmin {
         }
     }
 
-    /// Publish an event at `address` as `console:<actor>`: delivered to
-    /// subscribers here and on other pods, journaled and run through the
-    /// rules, as a client's PUBLISH. Returns how many sessions on this pod
-    /// it was delivered to.
+    /// Publish an event at `address` as `console:<actor>`: logged where the
+    /// event log keeps the address, delivered to subscribers here and on
+    /// other pods, journaled and run through the rules, as a client's
+    /// PUBLISH. Returns how many sessions on this pod subscribe to it.
     pub async fn publish(
         &self,
         address: &str,
@@ -79,17 +82,27 @@ impl RouterAdmin {
             timeline: None,
         });
         let frame = codec::encode(&message).map_err(|e| AdminError::TooLarge(e.to_string()))?;
-        let subscribers = self
-            .subscriptions
-            .find_subscribers(address, Some(SignalType::Event));
-        self.deliverer.fanout(&message, &frame, &subscribers, None);
-        if self.bus.is_active() {
-            self.bus.publish(address, frame).await;
-        }
-        let writer: SessionId = format!("console:{actor}");
         let Message::Publish(publish) = &message else {
             unreachable!()
         };
+        let writer: SessionId = format!("console:{actor}");
+        let subscribers = self
+            .subscriptions
+            .find_subscribers(address, Some(SignalType::Event))
+            .len();
+        match self
+            .deliverer
+            .publish(self.event_log.as_ref(), publish, &message, &frame, &writer)
+            .await
+        {
+            Published::Local if self.bus.is_active() => self.bus.publish(address, frame).await,
+            Published::Local | Published::Shared => {}
+            Published::LogUnavailable => {
+                return Err(AdminError::Unavailable(
+                    "the event log is unavailable; the event was not delivered".into(),
+                ))
+            }
+        }
         #[cfg(feature = "journal")]
         self.state
             .journal_publish(address, SignalType::Event, publish.value.as_ref(), &writer);
@@ -103,8 +116,6 @@ impl RouterAdmin {
                 Some(self.bus.as_ref()),
             )
             .await;
-        #[cfg(not(any(feature = "journal", feature = "rules")))]
-        let _ = (publish, writer);
-        Ok(subscribers.len())
+        Ok(subscribers)
     }
 }
