@@ -185,12 +185,12 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `can`, `j1939`, `canopen`, `mbus`, `sparkplug`, `sparkplug-edge`, `zigbee2mqtt`, `zwave-js-ui`, `chirpstack`, `ttn`, `mtconnect` |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `can`, `j1939`, `canopen`, `mbus`, `sparkplug`, `sparkplug-edge`, `zigbee2mqtt`, `zwave-js-ui`, `chirpstack`, `ttn`, `mtconnect`, `opcua-pubsub` |
 | `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, device, MIDI port or serial port (table below) |
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
 | `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one. `--help` does not print the variable's value. |
-| `--browse [NODE]` | off | OPC UA, Logix, ADS, BACnet, M-Bus and CANopen: look through the device under `NODE` (a node id; a tag, structure or `Program:Name`; a TwinCAT program, list or symbol such as `MAIN`; a BACnet object; `search`, or a meter, on an M-Bus; a node, `5`, on a CANopen network; the top when left out) and print what is there instead of running. Never connects to the router. See [Finding Points](../protocols/opcua.md#finding-points), [Finding the Tags](../protocols/logix.md#finding-the-tags), [Finding the Symbols](../protocols/ads.md#finding-the-symbols), [BACnet/IP](../protocols/bacnet.md#quick-start) and [Searching](../protocols/mbus.md#searching) an M-Bus, and [CANopen](../protocols/canopen.md#quick-start). |
+| `--browse [NODE]` | off | OPC UA, Logix, ADS, BACnet, M-Bus and CANopen: look through the device under `NODE` (a node id; a tag, structure or `Program:Name`; a TwinCAT program, list or symbol such as `MAIN`; a BACnet object; `search`, or a meter, on an M-Bus; a node, `5`, on a CANopen network; the top when left out) and print what is there instead of running. Never connects to the router. See [Finding Points](../protocols/opcua.md#finding-points), [Finding the Tags](../protocols/logix.md#finding-the-tags), [Finding the Symbols](../protocols/ads.md#finding-the-symbols), [BACnet/IP](../protocols/bacnet.md#quick-start) and [Searching](../protocols/mbus.md#searching) an M-Bus, and [CANopen](../protocols/canopen.md#quick-start). OPC UA PubSub: listen for `browse_ms` (5 s) and list the publishers heard, a publisher's data sets (`2234`), or a data set's fields (`2234/Boiler`); see [OPC UA PubSub](../protocols/opcua-pubsub.md#quick-start). |
 | `--as-csv` | off | With `--browse`, print the variables found as a points CSV, for `-o points_csv=@points.csv` |
 | `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. JSON arrays, objects, `true`, `false` and plain numbers (`3`, `[1,2]`) are taken as JSON; anything else is a string (`007` stays a string). A value starting with `@` is read from the file it names (`-o points=@points.json`), and taken the same way; `@@` starts a value that begins with `@`. |
 
@@ -228,6 +228,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `chirpstack` | `/lorawan` | The MQTT broker of ChirpStack's MQTT integration | `application` (every one), `stale_minutes`, `writes` (false, for downlinks), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [LoRaWAN](../protocols/lorawan.md). |
 | `ttn` | `/ttn` | The cluster's MQTT server (`mqtts://eu1.cloud.thethings.network`) | `username` (`<app id>@ttn`), `password` (an API key), `application` (the username), `stale_minutes`, `writes` (false, for downlinks), `client_id`, `keep_alive` (30), `tls_ca`. See [LoRaWAN](../protocols/lorawan.md). |
 | `mtconnect` | `/mtconnect` | The agent, a URL or `host:port` (port 5000), required | `devices` (all), `paths` (false), `agent` (false), `interval_ms` (1000), `count` (1000), `timeout_ms` (5000). Read only. See [MTConnect](../protocols/mtconnect.md). |
+| `opcua-pubsub` | `/pubsub` | Where publishers send: `opc.udp://239.0.0.1:4840` (a group, joined on every network), `opc.udp://0.0.0.0:4840` (this machine), or a broker, `mqtt://` or `mqtts://` | `interface` (UDP), `topics` (`opcua/#`, broker), `publishers` (all), `datasets`, `discovery` (true), `stale_ms`, `browse_ms` (5000), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. Read only. See [OPC UA PubSub](../protocols/opcua-pubsub.md). |
 
 ```bash
 # OSC from a mixer into the router
@@ -304,6 +305,9 @@ clasp bridge -b ttn -a mqtts://eu1.cloud.thethings.network -o username=farm-sens
 
 # The machine tools behind an MTConnect agent as /shop/<machine>/*
 clasp bridge -b mtconnect -a http://10.0.0.20:5000 -o namespace=/shop
+
+# OPC UA PubSub data sets sent to a multicast group, as /line2/<publisher>/<data set>/*
+clasp bridge -b opcua-pubsub -a opc.udp://239.0.0.1:4840 -o namespace=/line2
 ```
 
 The router may echo a write back to the client that made it; the bridge does not send a value it just received back out through its protocol.

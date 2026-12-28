@@ -34,12 +34,14 @@ Protocols in this release:
 | `chirpstack` | `mqtt-profiles` | LoRaWAN devices' uplinks from ChirpStack's MQTT integration |
 | `ttn` | `mqtt-profiles` | LoRaWAN devices' uplinks from The Things Stack (The Things Network) |
 | `mtconnect` | `mtconnect` | The machine tools behind an MTConnect agent, read only |
+| `opcua-pubsub` | `opcua-pubsub` | OPC UA PubSub data sets, UADP on UDP multicast or UADP and JSON on an MQTT broker, read only |
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
 OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm), MELSEC on
-[melsec](https://crates.io/crates/melsec), FINS on [fins](https://crates.io/crates/fins) and Logix on
-[enip](https://crates.io/crates/enip) (all from this repository), ADS on
+[melsec](https://crates.io/crates/melsec), FINS on [fins](https://crates.io/crates/fins), Logix on
+[enip](https://crates.io/crates/enip), MTConnect on [mtconnect](https://crates.io/crates/mtconnect) and PubSub on
+[opcua-pubsub](https://crates.io/crates/opcua-pubsub) (all from this repository), ADS on
 [ads](https://crates.io/crates/ads), BACnet on
 [bacnet-client](https://crates.io/crates/bacnet-client), KNX on [knust](https://crates.io/crates/knust), IEC 104 on [iec60870](https://crates.io/crates/iec60870), CAN on [can-dbc](https://crates.io/crates/can-dbc) and [socketcan](https://crates.io/crates/socketcan), Sparkplug on [srad](https://crates.io/crates/srad) over
 [rumqttc](https://crates.io/crates/rumqttc), and the MQTT profiles on
@@ -329,6 +331,29 @@ and `active` count. UNAVAILABLE keeps the last value with the quality
 `paths`, `agent` (bring in the agent's own device), `count` (1000),
 `timeout_ms` (5000). The address is a URL or `host:port` (5000), and may
 name one device.
+
+## OPC UA PubSub
+
+`opcua-pubsub` (`/pubsub`) subscribes to the data sets publishers send:
+UADP datagrams to a UDP address (`opc.udp://239.0.0.1:4840`, a multicast
+group joined on every IPv4 network, or `interface` only; or one of this
+host's, `0.0.0.0:4840`), or UADP and JSON on an MQTT broker (`mqtt://`,
+`mqtts://`, `topics` `opcua/#`). A field is
+`<namespace>/<publisher>/<data set>/<field>`, the data set by its
+metadata's name (else its writer's, else its writer id). Metadata names,
+types and gives units to the fields and is needed for RawData: over UDP
+the gateway asks a publisher for it when it hears a writer it does not
+know, and holds that writer's values up to two seconds for the answer
+(`discovery`); on a broker it comes as `ua-metadata`; `datasets` gives it
+for publishers that send none. A bad status keeps the last value with
+the status's name as quality; an uncertain one is in doubt. A data set
+silent for three times its interval (at least a second, or `stale_ms`) is
+in doubt until heard again. Sequence numbers count lost and late
+messages in `_status`, with `messages`, `undecodable` and `unsupported`
+(secured or chunked); events go out as events. `--browse` listens for
+`browse_ms` (5000). Writes are refused and put back. Options:
+`publishers`, `username`, `password`, `client_id`, `keep_alive`,
+`tls_ca`.
 
 ## Siemens S7
 

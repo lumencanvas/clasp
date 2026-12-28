@@ -1,12 +1,12 @@
 ---
 title: Protocol Bridges
-description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Mitsubishi MELSEC, Omron FINS, Allen-Bradley Logix, Beckhoff TwinCAT (ADS), BACnet/IP, KNX, IEC 60870-5-104, CAN (with DBC files), J1939, CANopen, M-Bus meters, Sparkplug B, Zigbee2MQTT, Z-Wave JS UI, LoRaWAN and MTConnect to CLASP
+description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Mitsubishi MELSEC, Omron FINS, Allen-Bradley Logix, Beckhoff TwinCAT (ADS), BACnet/IP, KNX, IEC 60870-5-104, CAN (with DBC files), J1939, CANopen, M-Bus meters, Sparkplug B, Zigbee2MQTT, Z-Wave JS UI, LoRaWAN, MTConnect and OPC UA PubSub to CLASP
 order: 1
 ---
 
 # Protocol Bridges
 
-CLASP bridges external protocols to its signals. Devices speaking OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, WebSocket or Socket.IO can participate in the same signal routing graph without modification, and [industrial gateways](industrial.md) bring in PLCs, meters, drives and building controllers, the Zigbee, Z-Wave and LoRaWAN devices that Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack put on a broker, and the machine tools behind an MTConnect agent. A lighting desk sending Art-Net, a synthesizer sending MIDI, and a web dashboard using WebSocket all share the same address space and see each other's state.
+CLASP bridges external protocols to its signals. Devices speaking OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, WebSocket or Socket.IO can participate in the same signal routing graph without modification, and [industrial gateways](industrial.md) bring in PLCs, meters, drives and building controllers, the Zigbee, Z-Wave and LoRaWAN devices that Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack put on a broker, the machine tools behind an MTConnect agent, and the data sets OPC UA PubSub publishers send. A lighting desk sending Art-Net, a synthesizer sending MIDI, and a web dashboard using WebSocket all share the same address space and see each other's state.
 
 ## How Bridging Works
 
@@ -141,6 +141,7 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | ChirpStack | the decoded field `temperature` of the device `basement` in the application `sensors` | `/lorawan/sensors/basement/temperature` |
 | The Things Stack | the decoded field `temperature` of the device `basement` | `/ttn/basement/temperature` |
 | MTConnect | data item `Xact` of the device `VMC-3Axis` | `/mtconnect/VMC-3Axis/Xact` |
+| OPC UA PubSub | field `Temperature` of data set `Boiler` from publisher 2234 | `/pubsub/2234/Boiler/Temperature` |
 
 These are the default namespaces. Every bridge can use another: `-o namespace=/stage` with `clasp bridge`, the Namespace field in the Bridge app (Socket.IO has none there), or the bridge's config from Rust. Give two bridges of one protocol different namespaces (for example `/stage` and `/foh`), so that each sends only its own addresses. A relay refuses a second industrial gateway in a namespace one already has. The relay's embedded MQTT and OSC adapters take `--mqtt-namespace` and `--osc-namespace`.
 
@@ -184,6 +185,7 @@ Each protocol's native message types map to CLASP signal types:
 | Z-Wave JS UI | a value update | Param (a SET) |
 | Z-Wave JS UI | a stateless value (a scene button, a notification event) | Event |
 | MTConnect | an observation the agent holds | Param (a SET); one ask's go together in a bundle |
+| OPC UA PubSub | a data set message's fields; an event data set | Param (a SET), one message's fields together in a bundle; an Event at the data set's address |
 | ChirpStack, The Things Stack | an uplink | Param (a SET) for each decoded field and radio point; an uplink's go together in a bundle |
 
 For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and Art-Net, whether an integer or a float. sACN keeps its own rule: an integer is a level, and a float is a fraction of full (0.5 is 127, 1.0 is 255). See each page.
@@ -220,8 +222,9 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | Z-Wave JS UI | MQTT 3.1.1, as for Sparkplug B | [Z-Wave JS UI Gateway](zwave-js-ui.md) |
 | ChirpStack and The Things Stack (LoRaWAN) | MQTT 3.1.1, as for Sparkplug B | [LoRaWAN Gateways](lorawan.md) |
 | MTConnect | HTTP or HTTPS to the agent, port 5000 unless set | [MTConnect Gateway](mtconnect.md) |
+| OPC UA PubSub | UADP on UDP (a multicast group joined, or unicast), port 4840 unless set; UADP or JSON on an MQTT broker | [OPC UA PubSub Gateway](opcua-pubsub.md) |
 
-These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `can` for CAN, J1939 and CANopen, `mbus`, `sparkplug` for both Sparkplug bridges, and `mqtt-profiles` for Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack, and `mtconnect`). `clasp bridge` and the Bridge app's service are built with all of them.
+These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `can` for CAN, J1939 and CANopen, `mbus`, `sparkplug` for both Sparkplug bridges, and `mqtt-profiles` for Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack, `mtconnect`, and `opcua-pubsub`). `clasp bridge` and the Bridge app's service are built with all of them.
 
 ## Next Steps
 

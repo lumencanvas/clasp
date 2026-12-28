@@ -74,6 +74,7 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [Mitsubishi MELSEC Gateway](../protocols/melsec.md): devices and types, opening a port for MC protocol in GX Works, and options
 - [Omron FINS Gateway](../protocols/fins.md): addresses and types, node numbers, FINS/TCP, and options
 - [MTConnect Gateway](../protocols/mtconnect.md): machine tools through their agent, data items as params, conditions, and options
+- [OPC UA PubSub Gateway](../protocols/opcua-pubsub.md): data sets on UDP multicast or an MQTT broker, metadata, quality, and options
 - [KNX Gateway](../protocols/knx.md): group addresses and datapoint types, ETS imports, tunnelling and routing, and options
 - [CAN Gateway](../protocols/can.md): DBC signals, slcan adapters, serial servers and SocketCAN, writes, and options
 - [J1939 Gateway](../protocols/j1939.md): parameter groups from any node, trouble codes, VIN, nodes, requests, writes, and options
