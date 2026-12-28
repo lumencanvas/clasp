@@ -3,8 +3,13 @@
 
 #[cfg(feature = "iec61850")]
 pub fn points(scl: &str, ied: Option<&str>) -> Result<serde_json::Value, String> {
-    let points = clasp_industrial::iec61850::scl_points(scl, ied)?;
-    Ok(serde_json::json!({ "points": points }))
+    let read = clasp_industrial::iec61850::read_scl(scl, ied)?;
+    // The IED's addressing from the file, as the gateway's options.
+    let mut options = serde_json::Map::new();
+    if let Some(address) = &read.address {
+        clasp_industrial::iec61850::addressing_options(address, &mut options);
+    }
+    Ok(serde_json::json!({ "points": read.points, "options": options }))
 }
 
 #[cfg(not(feature = "iec61850"))]
