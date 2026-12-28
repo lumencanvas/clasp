@@ -11,6 +11,7 @@ members = [
     "crates/enip",
     "crates/melsec",
     "crates/fins",
+    "crates/mtconnect",
     "crates/clasp-router",
     "crates/clasp-client",
     "crates/clasp-embedded",
