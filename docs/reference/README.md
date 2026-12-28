@@ -75,6 +75,7 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [Omron FINS Gateway](../protocols/fins.md): addresses and types, node numbers, FINS/TCP, and options
 - [MTConnect Gateway](../protocols/mtconnect.md): machine tools through their agent, data items as params, conditions, and options
 - [KNX Gateway](../protocols/knx.md): group addresses and datapoint types, ETS imports, tunnelling and routing, and options
+- [CAN Gateway](../protocols/can.md): DBC signals, slcan adapters, serial servers and SocketCAN, writes, and options
 - [IEC 104 Gateway](../protocols/iec104.md): information objects and their quality, commands with select before operate, interrogations, and options
 - [Allen-Bradley Logix Gateway](../protocols/logix.md): tag names, slots and routes, browsing, Studio 5000 tag exports and options
 - [BACnet/IP Gateway](../protocols/bacnet.md): objects and properties, priorities, status flags, changes of value, browsing and options

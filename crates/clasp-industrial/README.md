@@ -20,6 +20,7 @@ Protocols in this release:
 | `fins` | `fins` | Omron CS1, CJ1, CJ2, CP1, CP2, NJ and NX PLCs over FINS/UDP and FINS/TCP |
 | `knx` | `knx` | A KNX bus by group address, through a KNXnet/IP interface (tunnelling, UDP or TCP) or router |
 | `iec104` | `iec104` | An IEC 60870-5-104 outstation by information object address, as a controlling station |
+| `can` | `can` | A CAN bus by DBC signal, through an slcan adapter (serial or TCP) or SocketCAN on Linux |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
 | `ads` | `ads` | Beckhoff TwinCAT 2 and TwinCAT 3 PLCs' symbols over ADS |
 | `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
@@ -37,7 +38,7 @@ OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm), MELSEC on
 [melsec](https://crates.io/crates/melsec), FINS on [fins](https://crates.io/crates/fins) and Logix on
 [enip](https://crates.io/crates/enip) (all from this repository), ADS on
 [ads](https://crates.io/crates/ads), BACnet on
-[bacnet-client](https://crates.io/crates/bacnet-client), KNX on [knust](https://crates.io/crates/knust), IEC 104 on [iec60870](https://crates.io/crates/iec60870), Sparkplug on [srad](https://crates.io/crates/srad) over
+[bacnet-client](https://crates.io/crates/bacnet-client), KNX on [knust](https://crates.io/crates/knust), IEC 104 on [iec60870](https://crates.io/crates/iec60870), CAN on [can-dbc](https://crates.io/crates/can-dbc) and [socketcan](https://crates.io/crates/socketcan), Sparkplug on [srad](https://crates.io/crates/srad) over
 [rumqttc](https://crates.io/crates/rumqttc), and the MQTT profiles on
 rumqttc alone.
 
@@ -102,7 +103,7 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/can`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -408,6 +409,24 @@ uncertain. A written point names its command after the address:
 `host` or `host:port` (2404). Options: `common_address` (1),
 `interrogate` (true), `interrogation_s`, `counter_interrogation_s`,
 `timeout_ms` (10000).
+
+## CAN
+
+Sources are signals of the DBC file given as `dbc` (`EngineData.EngineSpeed`,
+or `0x100.EngineSpeed`), or written out as a DBC writes them
+(`0x123 8|16@1- (0.1,0)`); with a DBC file and no points, every signal
+is one, at `message/signal`. Values are raw bits times factor plus
+offset: one plain bit a bool, named values (`VAL_`) their name, whole
+factors whole numbers, else numbers; multiplexed signals come only from
+frames with their multiplexer value. The gateway listens to the bus (it
+pushes, with no polling), and a message not heard for three times its
+DBC cycle time makes its signals uncertain (`stale_ms`). A write sends
+the message once, as last heard with the signal replaced, and publishes
+it, since the bus does not echo it. The address is an slcan adapter's
+serial port, `tcp://host:port` for one behind a serial server, or a
+SocketCAN interface (`can0`, Linux only). Options: `bitrate` (500000),
+`listen_only`, `serial_baud` (115200), `timeout_ms` (2000). Classic CAN
+only; CAN FD is not yet.
 
 ## Allen-Bradley Logix
 
