@@ -504,23 +504,39 @@ async fn test_websocket_server_startup() {
 #[tokio::test]
 async fn test_websocket_server_diagnostics() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
-    let port = find_available_port().await;
 
-    // Create WebSocket server
-    let request = format!(
-        r#"{{"type":"create_bridge","id":"ws-diag","source":"websocket","source_addr":"127.0.0.1:{}","target":"clasp","target_addr":"localhost:7330","config":{{"mode":"server"}}}}"#,
-        port
-    );
-    harness.request(&request).await.expect("Create should work");
-
-    // Wait for server to start
-    wait_for_port(port, Duration::from_secs(2)).await;
-
-    // Get diagnostics
-    let diag = harness
-        .request(r#"{"type":"get_diagnostics","bridge_id":"ws-diag"}"#)
-        .await
-        .expect("Diagnostics should work");
+    // A free port found here is given back before the bridge binds it, so a
+    // test running beside this one can take it first: then the bridge
+    // cannot listen, and the port answers for the other test. Wait for the
+    // bridge's own status, and try another port if it never runs.
+    let mut diag = serde_json::Value::Null;
+    for _ in 0..3 {
+        let port = find_available_port().await;
+        let request = format!(
+            r#"{{"type":"create_bridge","id":"ws-diag","source":"websocket","source_addr":"127.0.0.1:{}","target":"clasp","target_addr":"localhost:7330","config":{{"mode":"server"}}}}"#,
+            port
+        );
+        harness.request(&request).await.expect("Create should work");
+        wait_for_port(port, Duration::from_secs(2)).await;
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            diag = harness
+                .request(r#"{"type":"get_diagnostics","bridge_id":"ws-diag"}"#)
+                .await
+                .expect("Diagnostics should work");
+            if diag["data"]["status"] == "running" || std::time::Instant::now() > until {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if diag["data"]["status"] == "running" {
+            break;
+        }
+        harness
+            .request(r#"{"type":"delete_bridge","id":"ws-diag"}"#)
+            .await
+            .expect("Delete should work");
+    }
 
     assert_eq!(diag["type"], "ok");
     assert_eq!(diag["data"]["id"], "ws-diag");
