@@ -262,6 +262,7 @@ fn all() -> Vec<ProtocolInfo> {
         knx::info_knx(),
         iec104::info_iec104(),
         can::info_can(),
+        can::info_j1939(),
         info(
             "logix",
             "Allen-Bradley Logix",
@@ -756,6 +757,7 @@ mod tests {
             "knx",
             "iec104",
             "can",
+            "j1939",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }

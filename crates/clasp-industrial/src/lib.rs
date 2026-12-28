@@ -93,6 +93,7 @@ const ALL: &[&str] = &[
     "knx",
     "iec104",
     "can",
+    "j1939",
     "sparkplug",
     "sparkplug-edge",
     "zigbee2mqtt",
@@ -121,6 +122,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("knx", cfg!(feature = "knx")),
         ("iec104", cfg!(feature = "iec104")),
         ("can", cfg!(feature = "can")),
+        ("j1939", cfg!(feature = "can")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),
@@ -212,6 +214,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     if protocol == "can" {
         names.extend(can::OPTIONS);
     }
+    #[cfg(feature = "can")]
+    if protocol == "j1939" {
+        names.extend(can::J1939_OPTIONS);
+    }
     let _ = protocol;
     names
 }
@@ -220,6 +226,7 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
 fn feature(protocol: &str) -> &str {
     match protocol {
         "sparkplug-edge" => "sparkplug",
+        "j1939" => "can",
         "zigbee2mqtt" | "zwave-js-ui" | "chirpstack" | "ttn" => "mqtt-profiles",
         other => other,
     }
@@ -385,18 +392,30 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
             )))
         }
         #[cfg(feature = "can")]
-        "can" => {
-            let settings =
-                can::Settings::from_options(&spec.addr, &options).map_err(BridgeError::Mapping)?;
-            let options = can::with_dbc_points(&options, settings.dbc.as_deref());
-            let sources = can::CanSources {
-                dbc: settings.dbc.clone(),
+        "can" | "j1939" => {
+            let (settings, names, ns) = if protocol == "j1939" {
+                (
+                    can::Settings::j1939_from_options(&spec.addr, &options),
+                    can::J1939_OPTIONS,
+                    "/j1939",
+                )
+            } else {
+                (
+                    can::Settings::from_options(&spec.addr, &options),
+                    can::OPTIONS,
+                    "/can",
+                )
             };
-            let mut device = Device::build(&options, &sources, can::OPTIONS, "/can")
-                .map_err(BridgeError::Mapping)?;
+            let settings = settings.map_err(BridgeError::Mapping)?;
+            let options = can::with_default_points(&options, &settings);
+            let sources = can::CanSources {
+                settings: settings.clone(),
+            };
+            let mut device =
+                Device::build(&options, &sources, names, ns).map_err(BridgeError::Mapping)?;
             for point in &mut device.points {
                 if point.unit.is_none() {
-                    point.unit = can::unit_of(&point.source, settings.dbc.as_deref());
+                    point.unit = can::unit_of(&point.source, &settings);
                 }
             }
             let make: bridge::MakeDriver = Box::new(move |device| {

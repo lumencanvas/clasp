@@ -17,6 +17,19 @@ pub const OPTIONS: &[&str] = &[
     "timeout_ms",
 ];
 
+/// The options a J1939 gateway takes besides the common ones: the CAN
+/// ones, the address it sends from and how often it asks again.
+pub const J1939_OPTIONS: &[&str] = &[
+    "dbc",
+    "bitrate",
+    "serial_baud",
+    "listen_only",
+    "stale_ms",
+    "timeout_ms",
+    "address",
+    "request_s",
+];
+
 /// Where the bus is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Interface {
@@ -45,6 +58,18 @@ pub struct Settings {
     pub stale: Option<Duration>,
     pub stale_off: bool,
     pub timeout: Duration,
+    /// Set for a J1939 bus.
+    pub j1939: Option<J1939>,
+}
+
+/// How a J1939 gateway takes part in the bus.
+#[derive(Clone, Debug)]
+pub struct J1939 {
+    /// The source address its requests and writes are sent from. It does
+    /// not claim it, so no node on the bus may use it.
+    pub address: u8,
+    /// How often a point's `request` and DM2 are asked for again.
+    pub request_every: Duration,
 }
 
 #[derive(Deserialize)]
@@ -55,13 +80,25 @@ struct Given {
     listen_only: Option<bool>,
     stale_ms: Option<u64>,
     timeout_ms: Option<u64>,
+    address: Option<Json>,
+    request_s: Option<u64>,
 }
 
 impl Settings {
     pub fn from_options(addr: &str, options: &Json) -> Result<Settings, String> {
+        Settings::read(addr, options, false)
+    }
+
+    /// The settings of a J1939 gateway.
+    pub fn j1939_from_options(addr: &str, options: &Json) -> Result<Settings, String> {
+        Settings::read(addr, options, true)
+    }
+
+    fn read(addr: &str, options: &Json, j1939: bool) -> Result<Settings, String> {
+        let names = if j1939 { J1939_OPTIONS } else { OPTIONS };
         let mut own = serde_json::Map::new();
         if let Json::Object(map) = options {
-            for key in OPTIONS {
+            for key in names {
                 if let Some(v) = map.get(*key) {
                     own.insert(key.to_string(), v.clone());
                 }
@@ -73,12 +110,28 @@ impl Settings {
             Some(text) if !text.is_empty() => Some(Arc::new(Database::parse(text)?)),
             _ => None,
         };
-        let bitrate = g.bitrate.unwrap_or(500_000);
+        // J1939 buses run at 250 kbit/s, or 500 (J1939-14).
+        let bitrate = g.bitrate.unwrap_or(if j1939 { 250_000 } else { 500_000 });
         let interface = interface(addr)?;
         if !matches!(interface, Interface::Socket(_)) {
             super::slcan::bitrate_code(bitrate)?;
         }
+        let j1939 = if j1939 {
+            let address = match &g.address {
+                None => super::j1939::SERVICE_TOOL,
+                Some(Json::Number(n)) => super::j1939::address(&n.to_string())?,
+                Some(Json::String(s)) => super::j1939::address(s)?,
+                Some(other) => return Err(format!("address: {other} is not a source address")),
+            };
+            Some(J1939 {
+                address,
+                request_every: Duration::from_secs(g.request_s.unwrap_or(10).clamp(1, 3600)),
+            })
+        } else {
+            None
+        };
         Ok(Settings {
+            j1939,
             interface,
             dbc,
             bitrate,
@@ -94,13 +147,14 @@ impl Settings {
     }
 
     pub fn describe(&self) -> String {
+        let bus = if self.j1939.is_some() { "j1939" } else { "can" };
         match &self.interface {
-            Interface::Socket(name) => format!("can {name}"),
+            Interface::Socket(name) => format!("{bus} {name}"),
             Interface::Serial(path) => {
-                format!("can slcan {path} at {} kbit/s", self.bitrate / 1000)
+                format!("{bus} slcan {path} at {} kbit/s", self.bitrate / 1000)
             }
             Interface::Tcp(addr) => {
-                format!("can slcan tcp://{addr} at {} kbit/s", self.bitrate / 1000)
+                format!("{bus} slcan tcp://{addr} at {} kbit/s", self.bitrate / 1000)
             }
         }
     }

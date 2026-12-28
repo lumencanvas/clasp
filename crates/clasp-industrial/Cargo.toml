@@ -115,6 +115,10 @@ name = "can_sim"
 required-features = ["can"]
 
 [[example]]
+name = "j1939_sim"
+required-features = ["can"]
+
+[[example]]
 name = "zigbee2mqtt_sim"
 required-features = ["mqtt-profiles"]
 

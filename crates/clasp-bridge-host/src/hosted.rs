@@ -210,11 +210,13 @@ impl HostedBridge {
                 ..Reach::default()
             },
             // An slcan adapter behind a TCP serial server is connected to.
-            "can" if addr.starts_with("tcp://") || addr.starts_with("slcan+tcp://") => Reach {
-                connects: Some(addr),
-                ..Reach::default()
-            },
-            "can" => Reach {
+            "can" | "j1939" if addr.starts_with("tcp://") || addr.starts_with("slcan+tcp://") => {
+                Reach {
+                    connects: Some(addr),
+                    ..Reach::default()
+                }
+            }
+            "can" | "j1939" => Reach {
                 device: Some(addr),
                 ..Reach::default()
             },
