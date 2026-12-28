@@ -37,9 +37,12 @@ const knx = computed(() => props.protocol === 'knx')
 const iec104 = computed(() => props.protocol === 'iec104')
 // A CAN signal's layout and byte order are the DBC file's.
 const can = computed(() => props.protocol === 'can')
-const ordered = computed(() => !typed.value && !s7.value && !melsec.value && !fins.value && !knx.value && !iec104.value && !can.value)
+const j1939 = computed(() => props.protocol === 'j1939')
+const ordered = computed(() => !typed.value && !s7.value && !melsec.value && !fins.value && !knx.value && !iec104.value && !can.value && !j1939.value)
 const sourceHint = computed(() =>
-  can.value
+  j1939.value
+    ? "a signal of the DBC file, EEC1.EngineSpeed, heard from any node, or from one: EEC1.EngineSpeed from 0. Add request for a message sent only when asked, such as engine hours; the gateway asks every so often. A parameter group written out: 61444 24|16@1+ (0.125,0). Or one the gateway reads itself: DM1 (active trouble codes and lamps, by node), DM2 (previous ones), VIN, nodes (each node's NAME). A value the node sends as not available is bad, not a number."
+    : can.value
     ? 'a signal of the DBC file, Message.Signal (EngineData.EngineSpeed, or 0x100.EngineSpeed by its frame), or one written out as a DBC does: 0x123 8|16@1- (0.1,0) is 16 bits from bit 8, Intel order, signed, a tenth a step. With a DBC file and no points, every signal is one. A write sends the message once, with its other signals as last heard.'
     : iec104.value
     ? "an information object address, 4001, or 2/4001 under another station's common address. Its type is the station's: a single or double point is on or off, a measurement a number, a counter a whole number. A point that is written names its command after the address: 5001 single, 5002 double, 5003 step, 6001 float, scaled or normalized, bits; add sbo to select before operate, as most breakers ask."
@@ -61,9 +64,9 @@ const sourceHint = computed(() =>
       ? 'an S7 address as STEP 7 writes it: DB1.DBD4, DB1.DBX0.1 for a bit, MW10, IW2, PQW256 (only written), T5. Its size letter fits the type: W for an int, D for a real or dint, B for a byte, and for a string the byte it starts at.'
       : '40001, hr:0, coil:5, 40001.3 for one bit, 40001@2 for unit 2.',
 )
-const sourceExample = computed(() => (can.value ? 'EngineData.EngineSpeed' : iec104.value ? '4001' : knx.value ? '1/2/3 9.001' : bacnet.value ? 'AV3' : ads.value ? 'MAIN.fTemp' : logix.value ? 'Line_Speed' : typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : melsec.value || fins.value ? 'D100' : '40001'))
+const sourceExample = computed(() => (j1939.value ? 'EEC1.EngineSpeed from 0' : can.value ? 'EngineData.EngineSpeed' : iec104.value ? '4001' : knx.value ? '1/2/3 9.001' : bacnet.value ? 'AV3' : ads.value ? 'MAIN.fTemp' : logix.value ? 'Line_Speed' : typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : melsec.value || fins.value ? 'D100' : '40001'))
 const csvExample = computed(() =>
-  can.value ? 'name,source,access\nrpm,EngineData.EngineSpeed,read\ngear,EngineData.Gear,readwrite' : iec104.value ? 'name,source,access\nbreaker,100,read\ntrip,5000 single sbo,write' : knx.value ? 'name,source,access\nlamp,1/1/1 1.001,readwrite\ntemp,3/0/1 9.001,read' : bacnet.value ? 'name,source,unit\nsetpoint,AV3,C' : ads.value ? 'name,source,unit\ntemp,MAIN.fTemp,C' : logix.value ? 'name,source,unit\nspeed,Line_Speed,m/min' : typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : melsec.value || fins.value ? 'name,source,type,unit\ntemp,D100,float32,C' : 'name,source,type,unit\ntemp,40001,float32,C',
+  j1939.value ? 'name,source,access\nrpm,EEC1.EngineSpeed from 0,read\nhours,HOURS.EngineTotalHours from 0 request,read\nfaults,DM1,read' : can.value ? 'name,source,access\nrpm,EngineData.EngineSpeed,read\ngear,EngineData.Gear,readwrite' : iec104.value ? 'name,source,access\nbreaker,100,read\ntrip,5000 single sbo,write' : knx.value ? 'name,source,access\nlamp,1/1/1 1.001,readwrite\ntemp,3/0/1 9.001,read' : bacnet.value ? 'name,source,unit\nsetpoint,AV3,C' : ads.value ? 'name,source,unit\ntemp,MAIN.fTemp,C' : logix.value ? 'name,source,unit\nspeed,Line_Speed,m/min' : typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : melsec.value || fins.value ? 'name,source,type,unit\ntemp,D100,float32,C' : 'name,source,type,unit\ntemp,40001,float32,C',
 )
 const columns = computed(() => (ordered.value ? 12 : 11))
 const flagged = computed(() => namedPoint(props.problem))

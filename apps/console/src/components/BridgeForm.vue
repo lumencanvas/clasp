@@ -244,7 +244,8 @@ function submit() {
             <button type="button" class="btn sm" @click="loadDevices">Look again</button>
           </div>
           <span v-if="devices && !usbPorts.length" class="dim" style="font-size: 12px">No USB serial port found on this machine. Plug the interface in and look again, or type its path below.</span>
-          <input v-model="draft.addr" class="in m" :placeholder="protocol.name === 'can' ? '/dev/ttyACM0, can0 or tcp://10.0.0.5:4001' : '/dev/ttyUSB0'" spellcheck="false" aria-label="Serial port path" />
+          <input v-model="draft.addr" class="in m" :placeholder="protocol.name === 'can' || protocol.name === 'j1939' ? '/dev/ttyACM0, can0 or tcp://10.0.0.5:4001' : '/dev/ttyUSB0'" spellcheck="false" aria-label="Serial port path" />
+          <span v-if="protocol.name === 'j1939'" class="dim" style="font-size: 12px">An slcan adapter's serial port, set to the bit rate below (250 kbit/s unless the vehicle is J1939-14 at 500); a SocketCAN interface such as can0 on Linux; or tcp://host:port for an adapter behind a serial server. A J1939 DBC file gives the signals; without one, the gateway still reads every node's trouble codes (DM1). Requests and writes go from address 249 unless told: pick one no node uses.</span>
           <span v-if="protocol.name === 'can'" class="dim" style="font-size: 12px">An slcan adapter's serial port (CANable, USBtin, CANUSB and the like), set to the bit rate below; a SocketCAN interface such as can0 on Linux, whose bit rate is set with ip link; or tcp://host:port for an adapter behind a serial server such as ser2net. Give the bus's DBC file below: every signal in it becomes a point.</span>
         </template>
         <template v-else-if="protocol.addr_kind === 'midi'">
