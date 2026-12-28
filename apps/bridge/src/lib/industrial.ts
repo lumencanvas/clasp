@@ -15,10 +15,21 @@ import type { PointConfig } from './points'
  * What a signal's cables send. A value the router held from before (the
  * Studio restarting, a router reconnecting) is not a request to write it,
  * so it reaches no industrial device: a setpoint saved before a restart
- * would undo what an operator set on the PLC since.
+ * would undo what an operator set on the PLC since. `industrial` holds the
+ * gateways' namespaces, so a cable into the router at one of their
+ * addresses is held back as well.
  */
-export function toSend<T extends { protocol: string }>(signal: Signal, outputs: T[]): T[] {
-  return signal.held ? outputs.filter((o) => !isIndustrial(o.protocol)) : outputs
+export function toSend<T extends { protocol: string; address?: string }>(
+  signal: Signal,
+  outputs: T[],
+  industrial: readonly string[] = []
+): T[] {
+  if (!signal.held) return outputs
+  // A CLASP target under a gateway's namespace is a write to it too.
+  const intoGateway = (o: T) =>
+    o.protocol === 'clasp' &&
+    industrial.some((ns) => o.address === ns || (o.address ?? '').startsWith(`${ns}/`))
+  return outputs.filter((o) => !isIndustrial(o.protocol) && !intoGateway(o))
 }
 
 /** One kind of industrial device, as the setup sheet offers it. */

@@ -48,3 +48,18 @@ describe('an industrial device from a file', () => {
     expect(missingSecrets(file.devices[0])).toEqual(['password'])
   })
 })
+
+describe('options a file never sets', () => {
+  it('leaves out files and bus commands, and says so', () => {
+    const bay = {
+      id: 'b1', protocol: 'iec61850', type: 'iec61850', name: 'Bay', host: '10.0.0.9',
+      device: { files: '/', files_to: '/Users/x/Library/LaunchAgents', capture: '/tmp/a.pcap', logs: ['LD/LLN0$LG$l'] },
+    }
+    const bus = { id: 'c1', protocol: 'canopen', type: 'canopen', name: 'Drives', host: 'can0', device: { start: true, sync_ms: 10 } }
+    const d = readDevice(bay)!
+    expect(d.device).toEqual({ logs: ['LD/LLN0$LG$l'] })
+    expect(readDevice(bus)!.device).toEqual({})
+    const parsed = parsePatchFile(JSON.stringify({ patch: 1, devices: [bay, bus] })) as any
+    expect(parsed.leftOut).toEqual(['Bay: files', 'Bay: files_to', 'Bay: capture', 'Drives: start', 'Drives: sync_ms'])
+  })
+})

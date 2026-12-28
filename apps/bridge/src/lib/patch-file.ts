@@ -6,7 +6,7 @@
 import type { Connection, SignalRoute } from './types'
 import type { DeviceJacks, Side } from './patch-model'
 import { readDevice, readJacks, readRoute } from './patch-check'
-import { hadWrites, withoutDeviceSecrets } from './industrial-check'
+import { hadWrites, localOptionsGiven, withoutDeviceSecrets } from './industrial-check'
 import { isIndustrial } from './patch-model'
 
 export const PATCH_VERSION = 1
@@ -28,6 +28,8 @@ export interface PatchFile {
   refused?: number
   /** Industrial devices whose writes the file had on: reading turns them off. */
   writesOff?: string[]
+  /** Options a file never sets, by device: `Bay: files_to`. */
+  leftOut?: string[]
   cables: SignalRoute[]
   routes: SignalRoute[]
 }
@@ -87,6 +89,10 @@ export function parsePatchFile(text: string): PatchFile | { error: string } {
   const writesOff = list(data.devices)
     .filter((d: any) => hadWrites(d) && devices.some((k) => k.id === d.id && isIndustrial(k.protocol)))
     .map((d: any) => devices.find((k) => k.id === d.id)!.name as string)
+  const leftOut = list(data.devices).flatMap((d: any) => {
+    const kept = devices.find((k) => k.id === d?.id && isIndustrial(k.protocol))
+    return kept ? localOptionsGiven(d).map((k) => `${kept.name}: ${k}`) : []
+  })
   return {
     patch: data.patch,
     app: String(data.app ?? ''),
@@ -94,6 +100,7 @@ export function parsePatchFile(text: string): PatchFile | { error: string } {
     devices,
     refused,
     ...(writesOff.length ? { writesOff } : {}),
+    ...(leftOut.length ? { leftOut } : {}),
     extras: list(data.extras).filter((e: any) => e && typeof e.id === 'string' && (e.side === 'in' || e.side === 'out')),
     names: readNames(data.names),
     jacks: readJacks(data.jacks),

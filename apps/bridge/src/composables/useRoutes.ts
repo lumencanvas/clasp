@@ -7,6 +7,8 @@ import { useRouters } from './useRouters'
 import { useStudio } from './useStudio'
 import { createRouteEngine } from '../lib/route-engine'
 import { toSend } from '../lib/industrial'
+import { isIndustrial } from '../lib/patch-model'
+import { namespaceOf } from '../lib/signal-address'
 import { settled } from '../lib/shape'
 import { evaluate } from '../lib/expression'
 
@@ -165,7 +167,12 @@ function run(signal: Signal, list: readonly SignalRoute[]) {
   const { connections } = useConnections()
   const processed = engine.process(signal, list, connections.value as any)
   for (const { route, message } of processed.problems) showProblem(route, message)
-  const outputs = toSend(signal, processed.outputs)
+  const industrial = signal.held
+    ? (connections.value as any[])
+        .filter((c) => isIndustrial(c.protocol || c.type))
+        .map((c) => namespaceOf((c.protocol || c.type) as any, c.namespace))
+    : []
+  const outputs = toSend(signal, processed.outputs, industrial)
   if (!outputs.length) return
   for (const listener of outputListeners) listener(outputs)
   for (const output of outputs) {

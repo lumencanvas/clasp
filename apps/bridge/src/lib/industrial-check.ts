@@ -24,6 +24,14 @@ export const DEVICE_SECRETS = ['password'] as const
  */
 const NOT_FROM_FILES = ['trust', 'trust_clients', 'pki_dir', 'tls_ca', 'namespace', 'points', 'interval_ms', 'writes']
 
+/**
+ * Gateway options a file never sets that a person here enters again:
+ * files on this computer (where an IED's files are saved, a capture to
+ * play) and commands put on a bus (CANopen's NMT start and SYNC), which a
+ * file from anyone must not turn on with writes off.
+ */
+export const LOCAL_OPTIONS = ['files', 'files_to', 'capture', 'start', 'sync_ms'] as const
+
 const POINT_TEXT = ['address', 'type', 'order', 'unit', 'access', 'group', 'description'] as const
 const POINT_NUMBERS = ['length', 'arm'] as const
 const MOST_POINTS = 10000
@@ -53,7 +61,13 @@ function readOptions(v: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (!isObject(v)) return out
   for (const [k, value] of Object.entries(v)) {
-    if (k === '__proto__' || (DEVICE_SECRETS as readonly string[]).includes(k) || NOT_FROM_FILES.includes(k)) continue
+    if (
+      k === '__proto__' ||
+      (DEVICE_SECRETS as readonly string[]).includes(k) ||
+      NOT_FROM_FILES.includes(k) ||
+      (LOCAL_OPTIONS as readonly string[]).includes(k)
+    )
+      continue
     if (isText(value) || isNumber(value) || typeof value === 'boolean') out[k] = value
     else if (Array.isArray(value) && value.every(isText)) out[k] = value
     else if (isObject(value) && Object.values(value).every(isNumber)) out[k] = { ...value }
@@ -69,6 +83,12 @@ export function readIndustrial(d: Record<string, any>, out: Record<string, unkno
   if (isNumber(d.intervalMs) && d.intervalMs > 0) out.intervalMs = d.intervalMs
   if (d.device !== undefined) out.device = readOptions(d.device)
   out.writes = false
+}
+
+/** The options of `LOCAL_OPTIONS` the file gave `d`, which reading left out. */
+export function localOptionsGiven(d: unknown): string[] {
+  if (!isObject(d) || !isObject(d.device)) return []
+  return LOCAL_OPTIONS.filter((k) => d.device[k] !== undefined && d.device[k] !== false && d.device[k] !== '')
 }
 
 /** Whether the file had writes on for `d`, which reading turned off. */

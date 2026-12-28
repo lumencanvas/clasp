@@ -59,3 +59,27 @@ export function fileCablesOff(
   })
   return { routes: out, off }
 }
+
+/**
+ * The devices of `brought` that are not industrial but whose namespace is
+ * a gateway's, or holds or sits in one: of `here` or of the file. What
+ * such a device receives is set on the router at the gateway's addresses,
+ * which the gateway writes to its device, so a file could write to a PLC
+ * through an OSC port anyone can reach. They are not started.
+ */
+export function devicesIntoGateways(
+  brought: Partial<Connection>[],
+  here: readonly Partial<Connection>[]
+): Partial<Connection>[] {
+  const ids = new Set(brought.map((d) => d.id))
+  const gateways = [...here.filter((c) => !ids.has(c.id)), ...brought]
+    .filter((c) => isIndustrial(protocolOf(c)))
+    .map((c) => namespaceOf(protocolOf(c) as any, c.namespace))
+    .filter(Boolean)
+  return brought.filter((d) => {
+    const protocol = protocolOf(d)
+    if (isIndustrial(protocol)) return false
+    const ns = namespaceOf(protocol as any, d.namespace)
+    return !!ns && gateways.some((g) => within(g, ns) || within(ns, g))
+  })
+}

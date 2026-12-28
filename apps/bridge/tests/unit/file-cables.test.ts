@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fileCablesOff } from '../../src/lib/file-cables'
+import { devicesIntoGateways, fileCablesOff } from '../../src/lib/file-cables'
 import { targetAddress } from '../../src/lib/route-engine'
 import type { SignalRoute } from '../../src/lib/types'
 
@@ -62,5 +62,20 @@ describe('a cable to an industrial device', () => {
   })
   it('reaches a point under a device', () => {
     expect(targetAddress(cable({ protocol: 's7', address: '/s7/press/speed' }), signal, here)).toEqual({ address: '/s7/press/speed' })
+  })
+})
+
+describe('devices from a file', () => {
+  it('are not started when their addresses are a PLC\'s', () => {
+    const file = [
+      { id: 'o1', protocol: 'osc', type: 'osc', name: 'Into the press', namespace: '/s7/press' },
+      { id: 'o2', protocol: 'osc', type: 'osc', name: 'Above them all', namespace: '/s7' },
+      { id: 'o3', protocol: 'osc', type: 'osc', name: 'Into mine', namespace: '/s7/mine/sp' },
+      { id: 'o4', protocol: 'osc', type: 'osc', name: 'Its own', namespace: '/osc/pad' },
+      { id: 'o5', protocol: 'osc', type: 'osc', name: 'Near', namespace: '/s7/pressure' },
+      ...brought,
+    ] as any[]
+    const names = devicesIntoGateways(file, here).map((d) => d.name)
+    expect(names).toEqual(['Into the press', 'Above them all', 'Into mine'])
   })
 })

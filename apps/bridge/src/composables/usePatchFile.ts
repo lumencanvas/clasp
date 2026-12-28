@@ -2,7 +2,7 @@
 
 import type { Connection, SignalRoute } from '../lib/types'
 import { missingSecrets, parsePatchFile, toPatchFile, type PatchFile } from '../lib/patch-file'
-import { fileCablesOff } from '../lib/file-cables'
+import { devicesIntoGateways, fileCablesOff } from '../lib/file-cables'
 import { usePatch } from './usePatch'
 import { useConnections } from './useConnections'
 import { useRoutes } from './useRoutes'
@@ -44,10 +44,12 @@ async function applyPatch(file: PatchFile, from = 'the patch') {
   const { connections, add, edit } = useConnections()
   const { studio } = useStudio()
   let started = 0
-  const secrets: string[] = []
+  const secrets: string[] = [...(file.leftOut ?? [])]
   // Judged against the devices here before the file's replace any.
   const cables = fileCablesOff([...file.cables, ...file.routes], file.devices, connections.value as Connection[])
+  const clashing = devicesIntoGateways(file.devices, connections.value as Connection[])
   for (const d of file.devices) {
+    if (clashing.includes(d)) continue
     const here = (connections.value as Connection[]).find((c) => c.id === d.id)
     if (here) edit(here.id)
     const ok = await add({ ...d, routerId: studio.value?.id })
@@ -62,10 +64,11 @@ async function applyPatch(file: PatchFile, from = 'the patch') {
   notify(
     `Opened ${from}: ${started} of ${count(file.devices.length, 'device')} started, ${count(file.cables.length, 'cable')}.` +
       (refused ? ` ${count(refused, 'device')} left out: a file can add devices, not routers or relays.` : '') +
+      (clashing.length ? ` Not started: ${clashing.map((d) => d.name).join(', ')}, whose addresses are a PLC's: what ${clashing.length === 1 ? 'it receives' : 'they receive'} would be written to it. Give ${clashing.length === 1 ? 'it' : 'each'} another address prefix to use ${clashing.length === 1 ? 'it' : 'them'}.` : '') +
       (secrets.length ? ` Enter again: ${secrets.join(', ')}.` : '') +
       (file.writesOff?.length ? ` Writes are off on ${file.writesOff.join(', ')}: a file never turns them on, so turn them on in each to write.` : '') +
       (cables.off ? ` ${count(cables.off, 'cable')} into devices already here ${cables.off === 1 ? 'is' : 'are'} bypassed: a file never writes to a PLC it did not bring, so turn ${cables.off === 1 ? 'it' : 'them'} back on to use ${cables.off === 1 ? 'it' : 'them'}.` : ''),
-    started === file.devices.length && !refused && !file.writesOff?.length && !cables.off ? 'success' : 'warning'
+    started === file.devices.length && !refused && !clashing.length && !file.writesOff?.length && !cables.off ? 'success' : 'warning'
   )
 }
 
