@@ -1,6 +1,6 @@
 //! IEC 61850 IEDs over MMS, as a client.
 
-use super::{choice, info, opt, OptionInfo, ProtocolInfo};
+use super::{choice, info, opt, secret, OptionInfo, ProtocolInfo};
 
 /// The IEC 61850 gateway, described.
 pub(super) fn info_iec61850() -> ProtocolInfo {
@@ -69,10 +69,51 @@ fn options() -> Vec<OptionInfo> {
             ],
             "Where a control says it comes from, which the IED checks against the bay's local or remote switch (remote)",
         ),
+        choice(
+            "check",
+            &["interlock", "synchrocheck", "both", "none"],
+            "The checks a control asks the IED to make before it operates (interlock)",
+        ),
+        opt(
+            "operate_timeout_ms",
+            "number",
+            "How long an operation under enhanced security may take to end, a motor driven switch's travel among it (30000)",
+        ),
+        opt(
+            "setting_group",
+            "number",
+            "The setting group a write of a grouped setting (SG or SE) edits; the one in force unless given",
+        ),
         opt(
             "timeout_ms",
             "number",
             "How long to wait for an answer (5000)",
+        ),
+        secret("password", "The IED's ACSE password, for an IED that asks for one"),
+        opt(
+            "psel",
+            "text",
+            "The IED's presentation selector, in hex (00000001), where it is not empty; an SCL file gives it",
+        ),
+        opt(
+            "ssel",
+            "text",
+            "The IED's session selector, in hex (0001), where it is not empty",
+        ),
+        opt(
+            "tsel",
+            "text",
+            "The IED's transport selector, in hex (0001 unless given)",
+        ),
+        opt(
+            "ap_title",
+            "text",
+            "The IED's AP title, such as 1.1.1.999.1, for an IED that checks it",
+        ),
+        opt(
+            "ae_qualifier",
+            "number",
+            "The IED's AE qualifier, such as 12, for an IED that checks it",
         ),
     ]
 }
