@@ -27,6 +27,7 @@ Protocols in this release:
 | `zwave-js-ui` | `mqtt-profiles` | The Z-Wave nodes of Z-Wave JS UI's MQTT gateway, through its API |
 | `chirpstack` | `mqtt-profiles` | LoRaWAN devices' uplinks from ChirpStack's MQTT integration |
 | `ttn` | `mqtt-profiles` | LoRaWAN devices' uplinks from The Things Stack (The Things Network) |
+| `mtconnect` | `mtconnect` | The machine tools behind an MTConnect agent, read only |
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
@@ -306,6 +307,22 @@ or the broker, the software or the device is offline; one the device does
 not answer within 10 seconds is put back too. `_status` adds `devices` and
 `offline`. `examples/zigbee2mqtt_sim.rs` is a Zigbee2MQTT to try it on.
 Tested so far against simulated peers only.
+
+## MTConnect
+
+`mtconnect` (`/mtconnect`) reads an agent's probe and brings in every data
+item of its devices, at `<namespace>/<device>/<name>` (its id when it has
+no name; under its components' names with `paths`). It reads the current
+state, then asks for every observation since the last every
+`interval_ms`, reading the current state again if it fell behind the
+agent's buffer and the probe again when the agent restarts. Samples are
+numbers, events text (counts and overrides numbers), data sets and
+tables maps, and a condition a map of its worst `level`, `code`, `text`
+and `active` count. UNAVAILABLE keeps the last value with the quality
+`unavailable`. Writes are refused and put back. Options: `devices`,
+`paths`, `agent` (bring in the agent's own device), `count` (1000),
+`timeout_ms` (5000). The address is a URL or `host:port` (5000), and may
+name one device.
 
 ## Siemens S7
 

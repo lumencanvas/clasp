@@ -185,7 +185,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `sparkplug`, `sparkplug-edge`, `zigbee2mqtt`, `zwave-js-ui`, `chirpstack`, `ttn` |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `sparkplug`, `sparkplug-edge`, `zigbee2mqtt`, `zwave-js-ui`, `chirpstack`, `ttn`, `mtconnect` |
 | `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, device, MIDI port or serial port (table below) |
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
@@ -221,6 +221,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `zwave-js-ui` | `/zwave` | The MQTT broker Z-Wave JS UI's gateway publishes to | `prefix` (`zwave`), `gateway_name` (learned), `writes` (false), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Z-Wave JS UI](../protocols/zwave-js-ui.md). |
 | `chirpstack` | `/lorawan` | The MQTT broker of ChirpStack's MQTT integration | `application` (every one), `stale_minutes`, `writes` (false, for downlinks), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [LoRaWAN](../protocols/lorawan.md). |
 | `ttn` | `/ttn` | The cluster's MQTT server (`mqtts://eu1.cloud.thethings.network`) | `username` (`<app id>@ttn`), `password` (an API key), `application` (the username), `stale_minutes`, `writes` (false, for downlinks), `client_id`, `keep_alive` (30), `tls_ca`. See [LoRaWAN](../protocols/lorawan.md). |
+| `mtconnect` | `/mtconnect` | The agent, a URL or `host:port` (port 5000), required | `devices` (all), `paths` (false), `agent` (false), `interval_ms` (1000), `count` (1000), `timeout_ms` (5000). Read only. See [MTConnect](../protocols/mtconnect.md). |
 
 ```bash
 # OSC from a mixer into the router
@@ -273,6 +274,9 @@ clasp bridge -b zigbee2mqtt -a 10.0.0.9:1883 -o writes=true
 
 # A Things Network application's devices as /ttn/<device>/*, the API key read from a file
 clasp bridge -b ttn -a mqtts://eu1.cloud.thethings.network -o username=farm-sensors@ttn -o password=@ttn-key.txt
+
+# The machine tools behind an MTConnect agent as /shop/<machine>/*
+clasp bridge -b mtconnect -a http://10.0.0.20:5000 -o namespace=/shop
 ```
 
 The router may echo a write back to the client that made it; the bridge does not send a value it just received back out through its protocol.

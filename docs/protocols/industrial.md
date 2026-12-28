@@ -25,16 +25,17 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | Zigbee devices and groups, from Zigbee2MQTT on an MQTT broker | `zigbee2mqtt` | [Zigbee2MQTT](zigbee2mqtt.md) |
 | Z-Wave nodes, from Z-Wave JS UI's MQTT gateway | `zwave-js-ui` | [Z-Wave JS UI](zwave-js-ui.md) |
 | LoRaWAN devices, from ChirpStack's MQTT integration or The Things Stack | `chirpstack`, `ttn` | [LoRaWAN](lorawan.md) |
+| CNC machine tools, through their MTConnect agent (read only) | `mtconnect` | [MTConnect](mtconnect.md) |
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 
-- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b melsec`, `-b fins`, `-b logix`, `-b ads`, `-b bacnet`, `-b sparkplug`, `-b zigbee2mqtt`, `-b zwave-js-ui`, `-b chirpstack` or `-b ttn` on any machine that reaches the device and the router.
+- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b melsec`, `-b fins`, `-b logix`, `-b ads`, `-b bacnet`, `-b sparkplug`, `-b zigbee2mqtt`, `-b zwave-js-ui`, `-b chirpstack`, `-b ttn` or `-b mtconnect` on any machine that reaches the device and the router.
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 
 - The Bridge app: **Add input** or **Add output**, then **PLC or industrial gear**, or **Zigbee, Z-Wave or LoRaWAN**. See [In the Bridge App](#in-the-bridge-app).
 
-The gateways on an MQTT broker are the exception to the points below. Sparkplug edge nodes announce their metrics themselves, Zigbee2MQTT and Z-Wave JS UI list their devices with what each reports, and a LoRaWAN server passes on each device's decoded uplinks, so every one of those becomes a param with no list to give. Their status, quality and writes work as here, with `devices` and `offline` counts in `_status`. See [Sparkplug B](sparkplug.md), [Zigbee2MQTT](zigbee2mqtt.md), [Z-Wave JS UI](zwave-js-ui.md) and [LoRaWAN](lorawan.md).
+The gateways on an MQTT broker are the exception to the points below. Sparkplug edge nodes announce their metrics themselves, Zigbee2MQTT and Z-Wave JS UI list their devices with what each reports, and a LoRaWAN server passes on each device's decoded uplinks, so every one of those becomes a param with no list to give. Their status, quality and writes work as here, with `devices` and `offline` counts in `_status`. See [Sparkplug B](sparkplug.md), [Zigbee2MQTT](zigbee2mqtt.md), [Z-Wave JS UI](zwave-js-ui.md) and [LoRaWAN](lorawan.md). So is an MTConnect agent, which describes every data item of its machines: see [MTConnect](mtconnect.md).
 
 ## Points
 
