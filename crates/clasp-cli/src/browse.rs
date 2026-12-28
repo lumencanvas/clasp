@@ -1,6 +1,7 @@
 //! `clasp bridge --browse`: look through a device for points (an OPC UA
 //! server's nodes, a Logix controller's tags, a BACnet device's objects,
-//! the meters on an M-Bus and their records) and print what is there, or
+//! the meters on an M-Bus and their records, the nodes on a CANopen bus
+//! and their objects) and print what is there, or
 //! the variables as a points CSV. Connects to the device only, never to
 //! the router.
 
@@ -13,7 +14,7 @@ use colored::Colorize;
 pub async fn run(spec: &BridgeSpec, at: &str, as_csv: bool) -> Result<()> {
     if !industrial::browses(&spec.protocol) {
         bail!(
-            "the {} bridge cannot look through its device; OPC UA, Logix, ADS, BACnet and M-Bus can",
+            "the {} bridge cannot look through its device; OPC UA, Logix, ADS, BACnet, M-Bus and CANopen can",
             spec.protocol
         );
     }
@@ -25,7 +26,12 @@ pub async fn run(spec: &BridgeSpec, at: &str, as_csv: bool) -> Result<()> {
         print!("{}", industrial::points_csv(&browsed.found));
         return Ok(());
     }
-    println!("{} {}", "Under".dimmed(), browsed.at.cyan());
+    let at = if browsed.at.is_empty() {
+        "the top"
+    } else {
+        browsed.at.as_str()
+    };
+    println!("{} {}", "Under".dimmed(), at.cyan());
     if browsed.found.is_empty() {
         println!("  nothing here");
     }

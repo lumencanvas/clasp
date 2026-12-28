@@ -210,7 +210,7 @@ impl HostedBridge {
                 ..Reach::default()
             },
             // An slcan adapter or an M-Bus gateway on TCP is connected to.
-            "can" | "j1939" | "mbus"
+            "can" | "j1939" | "canopen" | "mbus"
                 if addr.starts_with("tcp://") || addr.starts_with("slcan+tcp://") =>
             {
                 Reach {
@@ -218,7 +218,7 @@ impl HostedBridge {
                     ..Reach::default()
                 }
             }
-            "can" | "j1939" | "mbus" => Reach {
+            "can" | "j1939" | "canopen" | "mbus" => Reach {
                 device: Some(addr),
                 ..Reach::default()
             },

@@ -13,6 +13,7 @@
 //! from any source address, long ones are put back together, and the
 //! gateway reads trouble codes, the VIN and the nodes on the bus itself.
 
+pub mod canopen;
 mod dbc;
 pub mod j1939;
 mod link;

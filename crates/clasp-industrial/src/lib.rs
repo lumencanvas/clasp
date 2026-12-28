@@ -96,6 +96,7 @@ const ALL: &[&str] = &[
     "iec104",
     "can",
     "j1939",
+    "canopen",
     "mbus",
     "sparkplug",
     "sparkplug-edge",
@@ -126,6 +127,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("iec104", cfg!(feature = "iec104")),
         ("can", cfg!(feature = "can")),
         ("j1939", cfg!(feature = "can")),
+        ("canopen", cfg!(feature = "can")),
         ("mbus", cfg!(feature = "mbus")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
@@ -222,6 +224,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     if protocol == "j1939" {
         names.extend(can::J1939_OPTIONS);
     }
+    #[cfg(feature = "can")]
+    if protocol == "canopen" {
+        names.extend(can::canopen::OPTIONS);
+    }
     #[cfg(feature = "mbus")]
     if protocol == "mbus" {
         names.extend(mbus::OPTIONS);
@@ -234,7 +240,7 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
 fn feature(protocol: &str) -> &str {
     match protocol {
         "sparkplug-edge" => "sparkplug",
-        "j1939" => "can",
+        "j1939" | "canopen" => "can",
         "zigbee2mqtt" | "zwave-js-ui" | "chirpstack" | "ttn" => "mqtt-profiles",
         other => other,
     }
@@ -429,6 +435,26 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
             }
             let make: bridge::MakeDriver = Box::new(move |device| {
                 Ok(Box::new(can::CanDriver::new(settings.clone(), device)?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "can")]
+        "canopen" => {
+            let settings = can::canopen::Settings::from_options(&spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            let sources = can::canopen::CanopenSources {
+                settings: settings.clone(),
+            };
+            let device = Device::build(&options, &sources, can::canopen::OPTIONS, "/canopen")
+                .map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                Ok(Box::new(can::canopen::CanopenDriver::new(
+                    settings.clone(),
+                    device,
+                )?))
             });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(

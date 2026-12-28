@@ -8,6 +8,7 @@ use crate::hosted::default_addr;
 use serde::Serialize;
 
 mod can;
+mod canopen;
 mod fins;
 mod iec104;
 mod knx;
@@ -264,6 +265,7 @@ fn all() -> Vec<ProtocolInfo> {
         iec104::info_iec104(),
         can::info_can(),
         can::info_j1939(),
+        canopen::info_canopen(),
         mbus::info_mbus(),
         info(
             "logix",
@@ -760,6 +762,7 @@ mod tests {
             "iec104",
             "can",
             "j1939",
+            "canopen",
             "mbus",
         ] {
             assert!(names.contains(&name), "{name} is not described");

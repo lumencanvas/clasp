@@ -32,6 +32,7 @@ const GATEWAYS: &[&str] = &[
     "iec104",
     "can",
     "j1939",
+    "canopen",
     "mbus",
 ];
 

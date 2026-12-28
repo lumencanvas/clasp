@@ -122,6 +122,10 @@ name = "j1939_sim"
 required-features = ["can"]
 
 [[example]]
+name = "canopen_sim"
+required-features = ["can"]
+
+[[example]]
 name = "mbus_sim"
 required-features = ["mbus"]
 
