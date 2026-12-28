@@ -5,7 +5,7 @@ import { ago } from './format'
 
 export interface OptionInfo {
   key: string
-  kind: 'text' | 'number' | 'flag' | 'list' | 'choice' | 'json' | 'points'
+  kind: 'text' | 'number' | 'flag' | 'list' | 'choice' | 'json' | 'file' | 'points'
   choices?: string[]
   help: string
   secret?: boolean

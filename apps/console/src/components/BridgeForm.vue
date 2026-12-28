@@ -148,7 +148,31 @@ const browseWith = computed<HostedBridge | null | undefined>(() => {
 })
 
 /** Options in the grid; a table of points gets its own editor below. */
-const gridOptions = computed(() => (protocol.value?.options ?? []).filter((o) => o.kind !== 'points'))
+const gridOptions = computed(() => (protocol.value?.options ?? []).filter((o) => o.kind !== 'points' && o.kind !== 'file'))
+/** Long text, such as a DBC file: pasted, or loaded from a file. */
+const fileOptions = computed(() => (protocol.value?.options ?? []).filter((o) => o.kind === 'file'))
+
+async function loadFile(o: OptionInfo, event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (file) setOption(o, await file.text())
+  input.value = ''
+}
+
+function fileText(o: OptionInfo): string {
+  const text = options.value[o.key]
+  return typeof text === 'string' ? text : ''
+}
+
+/** How much a file option holds, in a few words. */
+function fileSaid(o: OptionInfo): string {
+  const text = options.value[o.key]
+  if (typeof text !== 'string' || !text.trim()) return 'Nothing yet.'
+  const lines = text.split('\n').length
+  const messages = (text.match(/^BO_ /gm) ?? []).length
+  const signals = (text.match(/^\s+SG_ /gm) ?? []).length
+  return o.key === 'dbc' ? `${messages} messages, ${signals} signals, ${lines} lines.` : `${lines} lines.`
+}
 const pointOptions = computed(() => (protocol.value?.options ?? []).filter((o) => o.kind === 'points'))
 /** Poll groups named in the options, for the points table. */
 const groupNames = computed(() => {
@@ -220,7 +244,8 @@ function submit() {
             <button type="button" class="btn sm" @click="loadDevices">Look again</button>
           </div>
           <span v-if="devices && !usbPorts.length" class="dim" style="font-size: 12px">No USB serial port found on this machine. Plug the interface in and look again, or type its path below.</span>
-          <input v-model="draft.addr" class="in m" placeholder="/dev/ttyUSB0" spellcheck="false" aria-label="Serial port path" />
+          <input v-model="draft.addr" class="in m" :placeholder="protocol.name === 'can' ? '/dev/ttyACM0, can0 or tcp://10.0.0.5:4001' : '/dev/ttyUSB0'" spellcheck="false" aria-label="Serial port path" />
+          <span v-if="protocol.name === 'can'" class="dim" style="font-size: 12px">An slcan adapter's serial port (CANable, USBtin, CANUSB and the like), set to the bit rate below; a SocketCAN interface such as can0 on Linux, whose bit rate is set with ip link; or tcp://host:port for an adapter behind a serial server such as ser2net. Give the bus's DBC file below: every signal in it becomes a point.</span>
         </template>
         <template v-else-if="protocol.addr_kind === 'midi'">
           <div class="row" style="gap: 6px">
@@ -286,6 +311,17 @@ function submit() {
       <p v-if="pointOptions.length && options.writes === true" class="warnline" style="margin: 0; font-size: 12px">Writes reach the device: a point marked write or readwrite takes what a client sets, within its range. Leave this off to only read.</p>
 
       <p v-if="openWrites" class="warnline" style="margin: 0; font-size: 12px">Any OPC UA client that reaches this port may write every param under the namespace, signed in as nobody. Set a username and password (with security encrypt), or listen on 127.0.0.1 only.</p>
+
+      <div v-for="o in fileOptions" :key="o.key" class="stack" style="gap: 4px">
+        <div class="row" style="gap: 8px; align-items: baseline">
+          <span class="dim" style="font-size: 12px">{{ o.key === 'dbc' ? 'DBC file' : o.key.replace(/_/g, ' ') }}</span>
+          <label class="btn sm">Load a file<input type="file" :accept="o.key === 'dbc' ? '.dbc,.txt' : undefined" style="display: none" @change="loadFile(o, $event)" /></label>
+          <button v-if="options[o.key] !== undefined" type="button" class="btn sm" @click="delete options[o.key]">Remove it</button>
+          <span class="dim" style="font-size: 12px">{{ fileSaid(o) }}</span>
+        </div>
+        <textarea class="in m" rows="5" spellcheck="false" :value="fileText(o)" :placeholder="o.key === 'dbc' ? 'BO_ 256 EngineData: 8 ECU ...' : ''" @change="setOption(o, ($event.target as HTMLTextAreaElement).value)" />
+        <span class="dim" style="font-size: 11px">{{ o.help }}</span>
+      </div>
 
       <PointsEditor v-for="o in pointOptions" :key="o.key" :model-value="options[o.key] as PointConfig[] | undefined" :problem="problem" :groups="groupNames" :protocol="protocol.name" :browse="browseWith" @update:model-value="options[o.key] = $event" />
 
