@@ -37,7 +37,7 @@ Protocols in this release:
 | `mtconnect` | `mtconnect` | The machine tools behind an MTConnect agent, read only |
 | `opcua-pubsub` | `opcua-pubsub` | OPC UA PubSub data sets, UADP on UDP multicast or UADP and JSON on an MQTT broker, read only |
 
-The crate needs Rust 1.89, and 1.95 with `bacnet` (its crates need it).
+The crate needs Rust 1.89, 1.90 with `iec61850` and 1.95 with `bacnet` (their crates need it).
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no

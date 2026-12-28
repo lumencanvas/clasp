@@ -36,6 +36,7 @@ mtconnect = ["industrial", "clasp-industrial/mtconnect"]
 opcua-pubsub = ["industrial", "clasp-industrial/opcua-pubsub"]
 knx = ["industrial", "clasp-industrial/knx"]
 iec104 = ["industrial", "clasp-industrial/iec104"]
+# Needs Rust 1.90.
 iec61850 = ["industrial", "clasp-industrial/iec61850"]
 can = ["industrial", "clasp-industrial/can"]
 mbus = ["industrial", "clasp-industrial/mbus"]

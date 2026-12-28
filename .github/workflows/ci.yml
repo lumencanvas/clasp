@@ -67,13 +67,17 @@ jobs:
       - name: Check the workspace
         run: cargo check --workspace --exclude clasp-cli --exclude clasp-service --locked
 
-      # iec61850-kit says 1.90 but builds with 1.89 at the version pinned.
-      - name: Check the IEC 61850 gateway
-        run: cargo check -p clasp-industrial --features iec61850 --locked
-
       - name: Check the relay
         working-directory: deploy/relay
         run: cargo check --locked
+
+      # iec61850-kit needs 1.90; the libraries keep 1.89 without it.
+      - name: Check the IEC 61850 gateway with 1.90
+        env:
+          RUSTUP_TOOLCHAIN: "1.90"
+        run: |
+          rustup toolchain install 1.90 --profile minimal
+          cargo check -p clasp-industrial --features iec61850 --locked
 
       - name: Install Rust 1.95
         run: rustup toolchain install 1.95 --profile minimal

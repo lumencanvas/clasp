@@ -62,7 +62,7 @@ of `clasp-industrial`: `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`,
 `melsec`, `fins`, `mtconnect`, `opcua-pubsub`, `knx`, `iec104`, `iec61850`,
 `can` (CAN, J1939 and CANopen), `mbus`, `logix`, `ads`, `bacnet`,
 `sparkplug` and `mqtt-profiles`. None are on by default. The crate needs
-Rust 1.89, and 1.95 with `bacnet`.
+Rust 1.89, 1.90 with `iec61850` and 1.95 with `bacnet`.
 `protocols()` lists the protocols a build has, with what each takes, for a
 form that builds a bridge; `devices()` lists the serial and MIDI ports a
 bridge could use.

@@ -43,7 +43,7 @@ logix = ["dep:enip"]
 # Beckhoff TwinCAT PLCs over ADS.
 ads = ["dep:ads"]
 # IEC 61850 IEDs (protection relays, bay controllers) over MMS: reads,
-# reports, settings and controls.
+# reports, settings and controls. Needs Rust 1.90.
 iec61850 = ["dep:iec61850-kit"]
 # BACnet/IP devices, read by ReadPropertyMultiple or changes of value.
 bacnet = ["dep:bacnet-client", "dep:bacnet-transport", "dep:bacnet-types", "dep:bacnet-encoding", "dep:bytes"]
