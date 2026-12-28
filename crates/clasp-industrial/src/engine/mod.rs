@@ -242,6 +242,7 @@ impl Engine {
 
     /// Send what is queued, and the status if it is due.
     async fn flush(&mut self) {
+        self.status.counters = self.driver.counters();
         if let Some(status) = self.status.due(Instant::now()) {
             self.pending.push((self.device.status_address(), status));
         }

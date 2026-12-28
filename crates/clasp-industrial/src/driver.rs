@@ -89,6 +89,12 @@ pub trait Driver: Send + 'static {
         std::future::pending().await
     }
 
+    /// What the driver counts beside polls and writes (messages lost or
+    /// refused on the way), which rides along in the status.
+    fn counters(&self) -> Vec<(&'static str, Value)> {
+        Vec::new()
+    }
+
     /// Write `raw`, checked against the point's range and unscaled, to
     /// point `index`. A value the point cannot hold is a
     /// [`DriverError::Device`], refused as if the device refused it.
