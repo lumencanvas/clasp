@@ -57,7 +57,8 @@ When the agent says a data item is `UNAVAILABLE` (the machine is off, or its ada
 | Option | Default | Meaning |
 |---|---|---|
 | `namespace` | `/mtconnect` | Where the machines live |
-| `interval_ms` | 1000 | How often the agent is asked what changed (100 or more) |
+| `interval_ms` | 1000 | How often the agent is asked what changed (100 or more); streamed, the most often it sends |
+| `stream` | false | Have the agent send what changed as it changes, on one request, instead of being asked every interval |
 | `devices` | all | The devices brought in, by name: `"VMC-3Axis"` or a list |
 | `paths` | false | Put each data item under its components' names |
 | `agent` | false | Bring in the agent's own device too, which reports on its adapters |
@@ -66,6 +67,8 @@ When the agent says a data item is `UNAVAILABLE` (the machine is off, or its ada
 
 The gateway reads the agent's current state once, then every `interval_ms` asks for every observation since the last one, so a value that changes and changes back between two asks still comes through. If the gateway falls so far behind that the agent no longer holds what it missed, it reads the current state again. When the agent restarts, it reads the probe again, so machines added or changed come in.
 
+With `stream`, the gateway asks once and the agent keeps the request open, sending what changed as it changes, at most every `interval_ms`, and an empty document every 10 seconds when nothing does. That is one request instead of one every interval, and a change comes as soon as the agent next looks. An agent that sends nothing for 10 seconds and `timeout_ms` together is taken as gone. An agent that answers with one document instead of a stream (or a proxy that holds the stream back) is asked every interval as before, with a line in the log saying so. An overrun or a restart is handled as when asking, and the stream starts again from there.
+
 ## When Something Is Wrong
 
 - **`_status` says `down`: cannot connect**: nothing answers at the address. Check the agent's address and port (5000 unless set), and that a browser shows `/probe` from the same machine.
@@ -73,3 +76,4 @@ The gateway reads the agent's current state once, then every `interval_ms` asks 
 - **No machines, only `_status`**: `devices` names a device the agent does not have, or only the agent's own device is there (bring it in with `agent`).
 - **Every value is null or `unavailable`**: the agent runs, but its adapter is not connected to the machine, or the machine is off. The agent's own device (with `agent`) shows its adapters' connection status.
 - **A write is refused**: MTConnect is read only.
+- **With `stream` on, the log says "the agent does not stream"**: the agent, or a proxy in front of it, answered the streaming request with one document. The gateway asks every interval instead; values still come through.

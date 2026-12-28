@@ -328,7 +328,9 @@ numbers, events text (counts and overrides numbers), data sets and
 tables maps, and a condition a map of its worst `level`, `code`, `text`
 and `active` count. UNAVAILABLE keeps the last value with the quality
 `unavailable`. Writes are refused and put back. Options: `devices`,
-`paths`, `agent` (bring in the agent's own device), `count` (1000),
+`paths`, `agent` (bring in the agent's own device), `stream` (the agent
+sends what changed on one request, at most every `interval_ms`, with a
+heartbeat; asked as before when it does not stream), `count` (1000),
 `timeout_ms` (5000). The address is a URL or `host:port` (5000), and may
 name one device.
 
