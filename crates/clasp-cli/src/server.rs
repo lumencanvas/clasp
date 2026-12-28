@@ -1,4 +1,5 @@
-//! CLASP Server implementation for CLI
+//! `clasp server`: a debug listener that prints what clients send. It is
+//! not a router; `clasp-relay` is.
 
 use anyhow::Result;
 use colored::Colorize;
@@ -12,12 +13,13 @@ pub async fn run_server(
     shutdown_rx: &mut mpsc::Receiver<()>,
 ) -> Result<()> {
     println!(
-        "{} Starting {} server on {}:{}",
+        "{} Starting a {} debug listener on {}:{}",
         "CLASP".cyan().bold(),
         protocol.green(),
         bind,
         port
     );
+    println!("  It prints what clients send and routes nothing: for a router, run clasp-relay.");
 
     match protocol {
         "quic" => run_quic_server(bind, port, shutdown_rx).await,
@@ -177,8 +179,8 @@ async fn run_ws_server(bind: &str, port: u16, shutdown_rx: &mut mpsc::Receiver<(
         bind,
         port
     );
-    println!("  Protocol:  CLASP over WebSocket");
-    println!("  Format:    JSON");
+    println!("  Protocol:  JSON over WebSocket, as the WebSocket bridge takes it");
+    println!("  CLASP clients (the SDKs, clasp pub, clasp sub) need clasp-relay instead");
     println!("  Press Ctrl+C to stop");
 
     loop {

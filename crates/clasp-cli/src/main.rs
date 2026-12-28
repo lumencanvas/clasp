@@ -49,7 +49,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Start a CLASP server
+    /// Print what clients send: a debug listener, not a router (run clasp-relay for one)
     Server {
         /// Protocol to serve (quic, tcp, websocket)
         #[arg(short, long, default_value = "quic")]
