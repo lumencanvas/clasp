@@ -22,6 +22,11 @@ fn options() -> Vec<OptionInfo> {
             "How often the agent is asked what changed, in ms (1000)",
         ),
         opt(
+            "stream",
+            "flag",
+            "Have the agent send what changed as it changes, at most every interval, on one request (off)",
+        ),
+        opt(
             "devices",
             "json",
             "The devices brought in, by name, such as [\"VMC-3Axis\"] (all)",
