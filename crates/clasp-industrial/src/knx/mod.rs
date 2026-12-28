@@ -131,6 +131,22 @@ struct Listener {
     to: mpsc::UnboundedSender<Heard>,
 }
 
+/// Why a write did not go out: a telegram the interface refused or could
+/// not take is that write's failure; only a connection gone is the link's,
+/// so one refused write does not cut off every point.
+fn sent_failed(address: impl std::fmt::Display, e: &knust::KnxError) -> DriverError {
+    use knust::error::TransportError as T;
+    use knust::KnxError as K;
+    let why = format!("{address}: {e}");
+    match e {
+        K::Transport(T::NegativeConfirmation | T::QueueFull)
+        | K::Device(_)
+        | K::Protocol(_)
+        | K::Address(_) => DriverError::Device(why),
+        _ => DriverError::Link(why),
+    }
+}
+
 #[async_trait]
 impl TelegramCallbackFn for Listener {
     async fn call(&self, telegram: &Telegram) {
@@ -287,7 +303,7 @@ impl Driver for KnxDriver {
         self.knx()?
             .send_telegram_confirmed(&telegram)
             .await
-            .map_err(|e| DriverError::Link(format!("{address}: {e}")))?;
+            .map_err(|e| sent_failed(address, &e))?;
         let mut wrote = Vec::new();
         let echo = Telegram {
             telegram_type: TelegramType::GroupValueWrite,
