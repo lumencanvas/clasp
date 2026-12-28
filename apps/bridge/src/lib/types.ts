@@ -3,7 +3,7 @@ import type { PointConfig } from './points'
 import type { Browsed } from './browse'
 // Protocol types
 /** The industrial gateways' protocols, from clasp-industrial. */
-export type IndustrialProtocol = 'modbus' | 'modbus-rtu' | 'opcua' | 's7' | 'melsec' | 'fins' | 'knx' | 'iec104' | 'iec61850' | 'can' | 'j1939' | 'canopen' | 'mbus' | 'logix' | 'ads' | 'bacnet' | 'sparkplug'
+export type IndustrialProtocol = 'modbus' | 'modbus-rtu' | 'opcua' | 's7' | 'melsec' | 'fins' | 'knx' | 'iec104' | 'iec61850' | 'iec61850-goose' | 'can' | 'j1939' | 'canopen' | 'mbus' | 'logix' | 'ads' | 'bacnet' | 'sparkplug'
   | 'zigbee2mqtt' | 'zwave-js-ui' | 'chirpstack' | 'ttn' | 'mtconnect' | 'opcua-pubsub'
 export type Protocol = 'osc' | 'midi' | 'artnet' | 'sacn' | 'dmx' | 'mqtt' | 'websocket' | 'socketio' | 'http' | IndustrialProtocol
 export type RouterProtocol = 'clasp'
@@ -464,7 +464,7 @@ export interface ClaspAPI {
   sendTestSignalBatch: (signals: any[]) => Promise<any>
   routeSignal: (signal: { sourceId?: string; protocol: AnyProtocol; address: string; value: any }) => Promise<{ success: boolean; error?: string }>
   browseDevice?: (connection: Partial<Connection>, at?: string) => Promise<{ success: true; data: Browsed } | { success: false; error: string }>
-  sclPoints?: (scl: string, ied?: string) => Promise<{ success: true; points: PointConfig[]; options?: Record<string, string> } | { success: false; error: string }>
+  sclPoints?: (scl: string, ied?: string, protocol?: 'iec61850' | 'iec61850-goose') => Promise<{ success: true; points: PointConfig[]; options?: Record<string, unknown> } | { success: false; error: string }>
   startLearnMode: (target: string) => Promise<void>
   stopLearnMode: () => Promise<void>
   getAppVersion: () => Promise<string>

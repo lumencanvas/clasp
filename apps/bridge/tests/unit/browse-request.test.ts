@@ -43,8 +43,15 @@ describe('browseRequest', () => {
     expect(browseRequest(form, 'BAY1LD0')).toMatchObject({ protocol: 'iec61850', addr: '10.0.0.31:102', at: 'BAY1LD0' })
   })
 
+  it('listens for GOOSE on an interface, or in a capture file', () => {
+    const form = { type: 'iec61850-goose', host: 'eth1', points: [{ name: 'x', source: 'LD0/LLN0$GO$gcbTrip[0]' }] }
+    expect(browseRequest(form, 'LD0/LLN0$GO$gcbTrip')).toMatchObject({ protocol: 'iec61850-goose', addr: 'eth1', at: 'LD0/LLN0$GO$gcbTrip' })
+    const capture = browseRequest({ type: 'iec61850-goose', host: 'eth1', device: { capture: '/tmp/station.pcap' } }, '')
+    expect(capture).toMatchObject({ addr: '', options: { capture: '/tmp/station.pcap' } })
+  })
+
   it('refuses a device that cannot be looked through, or has no address', () => {
-    expect(() => browseRequest({ type: 's7', host: '10.0.0.7' })).toThrow(/OPC UA server, a Logix controller, a TwinCAT PLC, a BACnet device, an M-Bus, a CANopen network or an IEC 61850 IED/)
+    expect(() => browseRequest({ type: 's7', host: '10.0.0.7' })).toThrow(/OPC UA server, a Logix controller, a TwinCAT PLC, a BACnet device, an M-Bus, a CANopen network, an IEC 61850 IED or a station bus's GOOSE/)
     expect(() => browseRequest({ type: 'opcua' })).toThrow(/address/)
   })
 })

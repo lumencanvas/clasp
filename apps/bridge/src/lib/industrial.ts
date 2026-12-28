@@ -82,6 +82,11 @@ export const KINDS: Kind[] = [
     preset: { port: 102 },
   },
   {
+    protocol: 'iec61850-goose', title: 'IEC 61850 GOOSE', tech: 'Ethernet multicast on the station bus',
+    blurb: "Trips, breaker positions and measurements as protection relays send them, within milliseconds, with quality: from the station's SCD file, read only.",
+    preset: {},
+  },
+  {
     protocol: 'can', title: 'CAN bus', tech: 'slcan adapter or SocketCAN, with a DBC file',
     blurb: 'Vehicles, test benches, machines and battery systems: every signal of a DBC file.',
     preset: { device: { bitrate: 500000 } },
@@ -172,6 +177,7 @@ export function deviceNoun(protocol: string): string {
       return 'bus'
     case 'canopen':
     case 'opcua-pubsub':
+    case 'iec61850-goose':
       return 'network'
     case 'mtconnect': return 'agent'
     case 'sparkplug':
@@ -186,7 +192,7 @@ export function deviceNoun(protocol: string): string {
 
 /** Whether the device can be looked through for points. */
 export function browses(protocol: string): boolean {
-  return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet' || protocol === 'mbus' || protocol === 'canopen' || protocol === 'iec61850'
+  return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet' || protocol === 'mbus' || protocol === 'canopen' || protocol === 'iec61850' || protocol === 'iec61850-goose'
 }
 
 /** The gateways that learn their points: from the broker, an MTConnect agent's probe, or what PubSub publishers send. */

@@ -46,6 +46,7 @@ const FORMS: Record<Protocol, Component> = {
   knx: markRaw(IndustrialForm),
   iec104: markRaw(IndustrialForm),
   iec61850: markRaw(IndustrialForm),
+  'iec61850-goose': markRaw(IndustrialForm),
   can: markRaw(IndustrialForm),
   j1939: markRaw(IndustrialForm),
   canopen: markRaw(IndustrialForm),
@@ -125,6 +126,7 @@ const placeholder = computed(() => {
     if (p === 'knx') return 'House lighting'
     if (p === 'iec104') return 'Substation 4'
     if (p === 'iec61850') return 'Feeder bay 3'
+    if (p === 'iec61850-goose') return 'Station bus'
     if (p === 'can') return 'Test bench'
     if (p === 'j1939') return 'Truck'
     if (p === 'canopen') return 'Packaging line I/O'

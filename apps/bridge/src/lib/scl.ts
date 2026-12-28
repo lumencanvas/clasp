@@ -1,5 +1,6 @@
 // Points from an IED's SCL file, which the bridge service reads as the
-// IEC 61850 gateway does (crates/clasp-industrial/src/iec61850/scl.rs).
+// IEC 61850 gateway does (crates/clasp-industrial/src/iec61850/scl.rs), or
+// the GOOSE gateway (goose/scl.rs).
 
 import type { PointConfig } from './points'
 
@@ -37,4 +38,22 @@ export function addressingFrom(device: Record<string, unknown>, options: Record<
     if ((given === undefined || given === '') && typeof value === 'string' && value) next[key] = value
   }
   return next
+}
+
+type Stream = Record<string, unknown>
+
+/**
+ * GOOSE streams' addresses: the file's, each replaced by one already given
+ * for its control block (as the gateway merges them), then those given
+ * that the file does not have.
+ */
+export function mergeGooseStreams(current: unknown, fresh: unknown): Stream[] {
+  const list = (v: unknown): Stream[] =>
+    Array.isArray(v) ? v.filter((s): s is Stream => !!s && typeof s === 'object' && typeof (s as Stream).gocb === 'string') : []
+  const given = list(current)
+  const from = list(fresh)
+  const by = new Map(given.map((s) => [String(s.gocb), s]))
+  const merged = from.map((s) => by.get(String(s.gocb)) ?? s)
+  const have = new Set(from.map((s) => String(s.gocb)))
+  return [...merged, ...given.filter((s) => !have.has(String(s.gocb)))]
 }

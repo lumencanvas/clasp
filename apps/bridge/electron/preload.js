@@ -38,7 +38,7 @@ const api = {
   routeSignal: (signal) => ipcRenderer.invoke('route-signal', signal),
   // What an industrial device holds at `at`, as the form's settings reach it
   browseDevice: (connection, at) => ipcRenderer.invoke('browse-device', { connection, at }),
-  sclPoints: (scl, ied) => ipcRenderer.invoke('scl-points', { scl, ied }),
+  sclPoints: (scl, ied, protocol) => ipcRenderer.invoke('scl-points', { scl, ied, protocol }),
 
   // Learn mode
   startLearnMode: (target) => ipcRenderer.invoke('start-learn-mode', target),

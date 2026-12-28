@@ -22,6 +22,7 @@ export const defaultNamespaces: Record<string, string> = {
   knx: '/knx',
   iec104: '/iec104',
   iec61850: '/iec61850',
+  'iec61850-goose': '/goose',
   can: '/can',
   j1939: '/j1939',
   canopen: '/canopen',

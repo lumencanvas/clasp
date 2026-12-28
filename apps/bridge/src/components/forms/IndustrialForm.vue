@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // An industrial device: a Siemens S7 or Allen-Bradley PLC, a Modbus or
-// BACnet device, an OPC UA server, OPC UA PubSub publishers, or a broker that Sparkplug B, Zigbee2MQTT,
+// BACnet device, an OPC UA server, OPC UA PubSub publishers, a substation's GOOSE, or a broker that Sparkplug B, Zigbee2MQTT,
 // Z-Wave JS UI or a LoRaWAN server publishes to. Where it is, the few
 // settings its protocol needs, how often it is read, whether cables may
 // write to it, and its points. The rest of the gateway's options (see
@@ -18,6 +18,7 @@ import PointsTable from './PointsTable.vue'
 import CanopenSettings from './CanopenSettings.vue'
 import PubSubSettings from './PubSubSettings.vue'
 import Iec61850Settings from './Iec61850Settings.vue'
+import GooseSettings from './GooseSettings.vue'
 
 const props = defineProps<{ modelValue: Connection }>()
 const emit = defineEmits<{ 'update:modelValue': [value: Connection] }>()
@@ -50,8 +51,10 @@ const mtconnect = computed(() => protocol.value === 'mtconnect')
 /** OPC UA PubSub: heard on UDP or a broker; the broker's login is the form's. */
 const pubsub = computed(() => protocol.value === 'opcua-pubsub')
 const pubsubBroker = computed(() => pubsub.value && props.modelValue.pubsubVia === 'broker')
-/** The device sends by itself (KNX, IEC 104, CAN): nothing is read on a schedule. */
-const pushes = computed(() => protocol.value === 'knx' || protocol.value === 'iec104' || can.value)
+/** IEC 61850 GOOSE: heard on a network interface, or played from a capture file; only read. */
+const goose = computed(() => protocol.value === 'iec61850-goose')
+/** The device sends by itself (KNX, IEC 104, CAN, GOOSE): nothing is read on a schedule. */
+const pushes = computed(() => protocol.value === 'knx' || protocol.value === 'iec104' || can.value || goose.value)
 const lorawan = computed(() => protocol.value === 'chirpstack' || protocol.value === 'ttn')
 const ttn = computed(() => protocol.value === 'ttn')
 /** The Things Network's clusters, by where the application is. */
@@ -250,6 +253,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </div>
     </template>
     <PubSubSettings v-else-if="pubsub" :connection="modelValue" :device="device" @patch="patch" @set="setDevice" />
+    <GooseSettings v-else-if="goose" :connection="modelValue" :device="device" :points="modelValue.points ?? []" @patch="patch" @set="setDevice" />
     <div v-else class="pair">
       <div class="form-group grow">
         <label class="form-label" for="ind-host">{{ addressLabel }}</label>
@@ -465,6 +469,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
     </div>
     <p v-if="mtconnect" class="form-hint">MTConnect only reads: nothing is ever sent to a machine.</p>
     <p v-else-if="pubsub" class="form-hint">PubSub is only heard here: nothing is ever sent to a publisher. Its fields arrive as they are heard; keep the ones you want as jacks by listening.</p>
+    <p v-else-if="goose" class="form-hint">GOOSE is only listened to here: nothing is ever sent on the station bus, where a frame could trip a breaker. Each point comes as its stream changes, within milliseconds of the event.</p>
     <div v-else-if="!mbus" class="writes">
       <div>
         <b>Let cables write to it</b>
@@ -506,6 +511,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         <input id="ind-tapp" class="input" placeholder="the user, such as my-app@ttn" spellcheck="false" :value="shown('application')" @input="setDevice('application', ($event.target as HTMLInputElement).value)" />
       </div>
       <PubSubSettings v-if="pubsub" more :connection="modelValue" :device="device" @patch="patch" @set="setDevice" />
+      <GooseSettings v-if="goose" more :connection="modelValue" :device="device" :points="modelValue.points ?? []" @patch="patch" @set="setDevice" />
       <Iec61850Settings v-if="protocol === 'iec61850'" more :device="device" :points="modelValue.points ?? []" @patch="(d) => update('device', d)" @set="setDevice" @load="patch" />
       <div v-if="broker || pubsubBroker" class="form-group">
         <label class="form-label" for="ind-client">Client id</label>
@@ -679,7 +685,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         </div>
         <p class="form-hint below">Added to every wait for a meter, for converters and gateways that add delay of their own; raise it if a meter answers only now and then. A request without a valid reply is sent again this many times.</p>
       </template>
-      <div v-if="!broker && !mbus && !pubsub" class="form-group">
+      <div v-if="!broker && !mbus && !pubsub && !goose" class="form-group">
         <label class="form-label" for="ind-timeout">Wait for an answer, ms</label>
         <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'iec104' ? '10000' : canBus ? '2000' : protocol === 'opcua' || mtconnect || protocol === 'knx' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
       </div>

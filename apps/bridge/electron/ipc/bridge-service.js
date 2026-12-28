@@ -70,10 +70,10 @@ function browseOnService({ protocol, addr, options, at }) {
 }
 
 /** The points an IED's SCL file gives, as the IEC 61850 gateway makes them. */
-function sclPointsOnService({ scl, ied }) {
+function sclPointsOnService({ scl, ied, protocol }) {
   return signalReplies.request((requestId) => {
     if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
-    sendToBridge({ type: 'scl_points', request_id: requestId, scl, ied: ied || null });
+    sendToBridge({ type: 'scl_points', request_id: requestId, scl, ied: ied || null, protocol: protocol || null });
   });
 }
 

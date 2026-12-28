@@ -1,5 +1,5 @@
 // Industrial devices: a PLC, a meter, an OPC UA server, OPC UA PubSub
-// publishers, or a broker that Sparkplug B, Zigbee2MQTT, Z-Wave JS UI or a
+// publishers, a substation's GOOSE, or a broker that Sparkplug B, Zigbee2MQTT, Z-Wave JS UI or a
 // LoRaWAN server publishes to.
 // The bridge service runs them as clasp-industrial gateways: each point a
 // param under the device's namespace, read on a schedule, and written only
@@ -7,7 +7,7 @@
 
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'iec61850', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'iec61850', 'iec61850-goose', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub',
 ];
 
@@ -22,13 +22,13 @@ const INDUSTRIAL = [
 const LEARNS = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub'];
 
 /** The gateways that only read: a write is refused, so writes stay off. */
-const READ_ONLY = ['mbus', 'mtconnect', 'opcua-pubsub'];
+const READ_ONLY = ['mbus', 'mtconnect', 'opcua-pubsub', 'iec61850-goose'];
 
 /** The gateways that ask on a schedule though they learn their points. */
 const POLLS = ['mtconnect'];
 
 /** The gateways the device sends to by itself: no poll interval. */
-const PUSHES = ['knx', 'iec104', 'can', 'j1939'];
+const PUSHES = ['knx', 'iec104', 'can', 'j1939', 'iec61850-goose'];
 
 /** What the log calls each. */
 const NAMES = {
@@ -41,6 +41,7 @@ const NAMES = {
   knx: 'KNX',
   iec104: 'IEC 104',
   iec61850: 'IEC 61850',
+  'iec61850-goose': 'GOOSE',
   can: 'CAN',
   j1939: 'J1939',
   canopen: 'CANopen',
@@ -72,6 +73,7 @@ function deviceAddr(config) {
   if (type === 'can' || type === 'j1939' || type === 'canopen') return canAddr(config);
   if (type === 'mbus') return mbusAddr(config);
   if (type === 'opcua-pubsub') return pubsubAddr(config);
+  if (type === 'iec61850-goose') return gooseAddr(config);
   if (type === 'modbus-rtu') {
     const port = String(config.serialPort || '').trim();
     if (!port) throw new Error('Pick the serial port the device is on');
@@ -158,6 +160,17 @@ function pubsubAddr(config) {
 }
 
 /**
+ * The network interface GOOSE is heard on, or none when a capture file is
+ * played in its place.
+ */
+function gooseAddr(config) {
+  const iface = String(config.host || '').trim();
+  const capture = String(config.device?.capture || '').trim();
+  if (!iface && !capture) throw new Error('Give the network interface the station bus is on, such as eth0, or a capture file to play');
+  return capture ? '' : iface;
+}
+
+/**
  * The gateway's options from the app's form: the protocol's own settings
  * (`device`, by the gateway's names), the points, writes and the poll
  * interval. A gateway that learns its points (LEARNS) takes neither.
@@ -169,8 +182,8 @@ function industrialOptions(config) {
   delete options.namespace;
   const learns = LEARNS.includes(type);
   if (!learns) options.points = Array.isArray(config.points) ? config.points : [];
-  // M-Bus meters, MTConnect and PubSub are only read: the gateway refuses
-  // a writable point, or writes on.
+  // M-Bus meters, MTConnect, PubSub and GOOSE are only read: the gateway
+  // refuses a writable point, or writes on.
   options.writes = config.writes === true && !READ_ONLY.includes(type);
   if (Number(config.intervalMs) > 0 && !PUSHES.includes(type) && (!learns || POLLS.includes(type))) options.interval_ms = Number(config.intervalMs);
   return options;
@@ -211,6 +224,7 @@ function industrialProblem(config, namespace, address) {
   if ((config.type || config.protocol) === 'mtconnect') return `"${name}" only reads: MTConnect takes no writes`;
   if ((config.type || config.protocol) === 'mbus') return `"${name}" only reads: M-Bus meters are read only here`;
   if ((config.type || config.protocol) === 'opcua-pubsub') return `"${name}" only reads: a PubSub publisher takes nothing from a subscriber`;
+  if ((config.type || config.protocol) === 'iec61850-goose') return `"${name}" only reads: GOOSE is listened to here, never sent`;
   if (config.writes !== true) return `"${name}" only reads: turn its writes on to send to it`;
   // What it learned is not known here: the gateway refuses a write to a
   // point that is only read, and its _status says so.

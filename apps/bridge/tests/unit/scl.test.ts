@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addressingFrom, mergeSclPoints, sclSaid } from '../../src/lib/scl'
+import { addressingFrom, mergeGooseStreams, mergeSclPoints, sclSaid } from '../../src/lib/scl'
 
 describe('mergeSclPoints', () => {
   it("keeps a point's own settings and the points the file lacks", () => {
@@ -29,5 +29,21 @@ describe('addressingFrom', () => {
       reports: ['A/LLN0$BR$b'],
     })
     expect(addressingFrom({ a: 1 }, undefined)).toEqual({ a: 1 })
+  })
+})
+
+describe('mergeGooseStreams', () => {
+  it("takes the file's streams, keeping each one given and those the file lacks", () => {
+    const given = [
+      { gocb: 'BAY1LD0/LLN0$GO$gcbTrip', mac: '01-0C-CD-01-00-09', appid: '0009', conf_rev: 2 },
+      { gocb: 'BAY9LD0/LLN0$GO$gcbOld', mac: '01-0C-CD-01-00-99', appid: '0099' },
+    ]
+    const fresh = [
+      { gocb: 'BAY1LD0/LLN0$GO$gcbTrip', mac: '01-0C-CD-01-00-01', appid: '0001', conf_rev: 1 },
+      { gocb: 'BAY2LD0/LLN0$GO$gcbMeas', mac: '01-0C-CD-01-00-02', appid: '0002', conf_rev: 3 },
+    ]
+    expect(mergeGooseStreams(given, fresh)).toEqual([given[0], fresh[1], given[1]])
+    expect(mergeGooseStreams(undefined, fresh)).toEqual(fresh)
+    expect(mergeGooseStreams('not a list', [{ mac: 'no gocb' }])).toEqual([])
   })
 })

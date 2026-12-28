@@ -215,6 +215,23 @@ describe('industrial connections', () => {
     expect(sendsHeldValues({ type: 'opcua-pubsub' })).toBe(false)
   })
 
+  it('listen to GOOSE on an interface or a capture, with points and never writes', () => {
+    const points = [{ name: 'breaker', source: 'BAY1LD0/LLN0$GO$gcbTrip[1]q[2]' }]
+    const { request } = bridgeSpec({ type: 'iec61850-goose', host: 'eth1', writes: true, intervalMs: 500, points, device: { simulation: true } })
+    expect(request.source).toBe('iec61850-goose')
+    expect(request.source_addr).toBe('eth1')
+    // It is sent to: no poll interval, and writes stay off.
+    expect(request.config).not.toHaveProperty('interval_ms')
+    expect(request.config).toMatchObject({ writes: false, points, simulation: true })
+    // A capture is played in place of the interface.
+    expect(bridgeSpec({ type: 'iec61850-goose', host: 'eth1', device: { capture: 'station.pcap' } }).request.source_addr).toBe('')
+    expect(() => bridgeSpec({ type: 'iec61850-goose' })).toThrow(/network interface/)
+    expect(addressProblem({ type: 'iec61850-goose', writes: true, points }, '/goose/breaker')).toMatch(/never sent/)
+    expect(APP_INDUSTRIAL).toContain('iec61850-goose')
+    expect(INDUSTRIAL).toContain('iec61850-goose')
+    expect(sendsHeldValues({ type: 'iec61850-goose' })).toBe(false)
+  })
+
   it('are read always, and written only with writes on', () => {
     expect(directionOf(press)).toEqual({ input: true, output: false })
     expect(directionOf({ ...press, writes: true })).toEqual({ input: true, output: true })

@@ -139,6 +139,7 @@ export const KIND_NAMES: Record<string, string> = {
   knx: 'KNX bus',
   iec104: 'IEC 104 outstation',
   iec61850: 'IEC 61850 IED',
+  'iec61850-goose': 'IEC 61850 GOOSE',
   can: 'CAN bus',
   j1939: 'J1939 bus',
   canopen: 'CANopen network',
@@ -159,11 +160,12 @@ export const KIND_NAMES: Record<string, string> = {
 /**
  * The gateways of clasp-industrial: a PLC, a meter, a building controller,
  * a broker that Sparkplug B, Zigbee2MQTT, Z-Wave JS UI or a LoRaWAN
- * server publishes to, an MTConnect agent, or OPC UA PubSub publishers.
+ * server publishes to, an MTConnect agent, OPC UA PubSub publishers, or a
+ * substation's GOOSE.
  * Each is read always, and written only with its writes on.
  */
 export const INDUSTRIAL: readonly Protocol[] = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'iec61850', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'iec61850', 'iec61850-goose', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub',
 ]
 

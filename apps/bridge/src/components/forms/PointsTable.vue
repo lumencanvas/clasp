@@ -23,15 +23,17 @@ const noun = computed(() => deviceNoun(protocol.value))
 // ones from the datapoint type), and S7
 // and MELSEC and Omron ones in the CPU's byte order: only Modbus takes a
 // byte order.
-const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx', 'iec104', 'iec61850', 'can', 'j1939', 'canopen', 'mbus'].includes(protocol.value))
-// An M-Bus meter is only read.
-const readOnly = computed(() => protocol.value === 'mbus')
+const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx', 'iec104', 'iec61850', 'iec61850-goose', 'can', 'j1939', 'canopen', 'mbus'].includes(protocol.value))
+// An M-Bus meter, and GOOSE, are only read.
+const readOnly = computed(() => protocol.value === 'mbus' || protocol.value === 'iec61850-goose')
 const modbus = computed(() => protocol.value.startsWith('modbus'))
 const canBrowse = computed(() => browses(protocol.value))
 // An M-Bus on a level converter is at its serial port.
 const hasAddress = computed(() => {
   const c = props.connection
   const onSerial = (protocol.value === 'mbus' && c.mbusVia !== 'tcp') || (protocol.value === 'canopen' && (c.canVia ?? 'serial') === 'serial')
+  // GOOSE can be looked for in a capture file, with no interface.
+  if (protocol.value === 'iec61850-goose' && String(c.device?.capture ?? '').trim()) return true
   return !!String((onSerial ? c.serialPort : c.host) ?? '').trim()
 })
 
@@ -95,6 +97,11 @@ const HINTS: Record<string, { source: string; example: string; csv: string }> = 
     source: 'An object reference and its functional constraint: LD0/MMXU1.TotW.mag.f[MX], LD0/XCBR1.Pos.stVal[ST] (0 to 3: intermediate, off, on, bad), LD0/PTOC1.StrVal.setMag.f[SP] for a setting; or the MMS name the IED lists. A whole data object, LD0/MMXU1.TotW[MX], reads as a map. LD0/CSWI1.Pos[CO] with access write is a control.',
     example: 'LD0/MMXU1.TotW.mag.f[MX]',
     csv: 'name,source,access,unit\npower,LD0/MMXU1.TotW.mag.f[MX],read,W\nbreaker,LD0/XCBR1.Pos.stVal[ST],read,\nclose,LD0/CSWI1.Pos[CO],write,',
+  },
+  'iec61850-goose': {
+    source: 'A member of the data set a GOOSE control block sends, by its place: LD0/LLN0$GO$gcbTrip[0] for the first, [0.1] for a part of a structured member, with q[2] after it for the member holding its quality. Loading the station\'s SCD names every member; listening shows the streams heard.',
+    example: 'LD0/LLN0$GO$gcbTrip[1]q[2]',
+    csv: 'name,source\ntrip,LD0/LLN0$GO$gcbTrip[0.0]q[0.1]\nbreaker,LD0/LLN0$GO$gcbTrip[1]q[2]',
   },
   bacnet: {
     source: 'An object as building tools write it: AV3, analog-value:3, BO1, and a property after a dot (AI1.units), else its present value.',
@@ -223,7 +230,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
       <div class="tools">
         <button
           v-if="canBrowse" type="button" class="pb-btn small" :disabled="!hasAddress"
-          :title="hasAddress ? '' : protocol === 'mbus' ? 'Give the serial port or gateway first' : protocol === 'canopen' ? 'Give the adapter first' : `Give the ${noun}'s address first`" :aria-expanded="browsing" @click="browsing = !browsing"
+          :title="hasAddress ? '' : protocol === 'mbus' ? 'Give the serial port or gateway first' : protocol === 'canopen' ? 'Give the adapter first' : protocol === 'iec61850-goose' ? 'Give the interface or a capture file first' : `Give the ${noun}'s address first`" :aria-expanded="browsing" @click="browsing = !browsing"
         >Browse the {{ noun }}</button>
         <button type="button" class="pb-btn small" :aria-expanded="pasting" @click="pasting = !pasting">{{ pasting ? 'Close' : 'Paste CSV' }}</button>
         <button v-if="points.length" type="button" class="pb-btn quiet small" @click="saveCsv">Save as CSV</button>
@@ -268,7 +275,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
                 </select>
               </td>
               <td>
-                <select class="cell" :value="accessOf(p.access)" aria-label="Access" :disabled="readOnly && accessOf(p.access) === ''" :title="readOnly ? 'M-Bus meters are only read' : undefined" @change="field(i, 'access', ($event.target as HTMLSelectElement).value)">
+                <select class="cell" :value="accessOf(p.access)" aria-label="Access" :disabled="readOnly && accessOf(p.access) === ''" :title="readOnly ? (protocol === 'iec61850-goose' ? 'GOOSE is only listened to' : 'M-Bus meters are only read') : undefined" @change="field(i, 'access', ($event.target as HTMLSelectElement).value)">
                   <option value="">read</option>
                   <option v-if="!['', ...ACCESS].includes(accessOf(p.access))" :value="accessOf(p.access)">{{ p.access }}</option>
                   <option v-for="a in ACCESS.slice(1)" :key="a" :value="a">{{ a }}</option>
