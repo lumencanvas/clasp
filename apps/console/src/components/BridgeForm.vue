@@ -234,7 +234,7 @@ function submit() {
           <span v-if="devices && !devices.midi_inputs.length" class="dim" style="font-size: 12px">No MIDI input found on this machine. Plug it in and look again.</span>
         </template>
         <template v-else>
-          <input v-model="draft.addr" class="in m" :placeholder="protocol.default_addr ?? (protocol.addr_kind === 'device' ? '10.0.0.5' : protocol.name === 'opcua' ? 'opc.tcp://10.0.0.5:4840' : '')" spellcheck="false" :list="bindChoices.length ? `binds-${protocol.name}` : undefined" />
+          <input v-model="draft.addr" class="in m" :placeholder="protocol.default_addr ?? (protocol.addr_kind === 'device' ? '10.0.0.5' : protocol.name === 'opcua' ? 'opc.tcp://10.0.0.5:4840' : protocol.name === 'mtconnect' ? 'http://10.0.0.20:5000' : '')" spellcheck="false" :list="bindChoices.length ? `binds-${protocol.name}` : undefined" />
           <datalist v-if="bindChoices.length" :id="`binds-${protocol.name}`"><option v-for="b in bindChoices" :key="b" :value="b" /></datalist>
           <span v-if="protocol.addr_kind === 'bind'" class="dim" style="font-size: 12px">0.0.0.0 takes packets from the whole network; 127.0.0.1 from this machine only. Left empty: {{ protocol.default_addr }}.</span>
           <span v-if="protocol.addr_kind === 'device'" class="dim" style="font-size: 12px">The device's host or IP address, with :port if it is not the protocol's own (502 for Modbus, 102 for S7, 9600 for FINS, 44818 for EtherNet/IP, 48898 for ADS). MELSEC has no standard port: give the one its Ethernet settings open for MC protocol, such as :5000.</span>
@@ -251,6 +251,7 @@ function submit() {
           <span v-if="protocol.name === 'zigbee2mqtt'" class="dim" style="font-size: 12px">The MQTT broker Zigbee2MQTT publishes to: host or host:port (1883), mqtts://host for TLS. Devices and groups, with their types, units and ranges, come from its device list; a button's action is an event. Mains powered devices not heard from are asked for their state once.</span>
           <span v-if="protocol.name === 'zwave-js-ui'" class="dim" style="font-size: 12px">The MQTT broker Z-Wave JS UI's gateway publishes to, as its MQTT settings say. Nodes and their values come from its MQTT API, with ValueID or named topics; a write goes through the API, whose answer says whether the node took it.</span>
           <span v-if="protocol.name === 'chirpstack'" class="dim" style="font-size: 12px">The MQTT broker ChirpStack's MQTT integration publishes to, sending JSON (its default). Each uplink's decoded fields, from the device profile's codec, become points beside the radio's view under lorawan/.</span>
+          <span v-if="protocol.name === 'mtconnect'" class="dim" style="font-size: 12px">The MTConnect agent's URL, such as http://10.0.0.20:5000 (http:// and port 5000 are added when left out), the one whose /probe page shows XML. Every machine it has comes in with each data item learned; a path after the host reads one device. Read only.</span>
           <span v-if="protocol.name === 'ttn'" class="dim" style="font-size: 12px">The cluster's MQTT server, such as mqtts://eu1.cloud.thethings.network (nam1 or au1 elsewhere). The username is the application's (my-app@ttn) and the password an API key from its MQTT integration page.</span>
         </template>
       </label>
