@@ -6,7 +6,7 @@
 
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect',
 ];
 
@@ -37,6 +37,7 @@ const NAMES = {
   iec104: 'IEC 104',
   can: 'CAN',
   j1939: 'J1939',
+  mbus: 'M-Bus',
   logix: 'Logix',
   ads: 'ADS',
   bacnet: 'BACnet',
@@ -61,6 +62,7 @@ function isIndustrial(type) {
 function deviceAddr(config) {
   const type = config.type || config.protocol;
   if (type === 'can' || type === 'j1939') return canAddr(config);
+  if (type === 'mbus') return mbusAddr(config);
   if (type === 'modbus-rtu') {
     const port = String(config.serialPort || '').trim();
     if (!port) throw new Error('Pick the serial port the device is on');
@@ -113,6 +115,23 @@ function canAddr(config) {
 }
 
 /**
+ * An M-Bus: a level converter's serial port, or an M-Bus gateway or serial
+ * server on TCP (`mbusVia`).
+ */
+function mbusAddr(config) {
+  if (config.mbusVia === 'tcp') {
+    const host = String(config.host || '').trim().replace(/^tcp:\/\//, '');
+    if (!host) throw new Error("Give the M-Bus gateway's address");
+    if (/:\d+$/.test(host)) return `tcp://${host}`;
+    if (!config.port) throw new Error("Give the M-Bus gateway's port, as its settings say");
+    return `tcp://${host}:${config.port}`;
+  }
+  const port = String(config.serialPort || '').trim();
+  if (!port) throw new Error("Pick the M-Bus level converter's serial port");
+  return port;
+}
+
+/**
  * The gateway's options from the app's form: the protocol's own settings
  * (`device`, by the gateway's names), the points, writes and the poll
  * interval. A gateway that learns its points (LEARNS) takes neither.
@@ -124,7 +143,8 @@ function industrialOptions(config) {
   delete options.namespace;
   const learns = LEARNS.includes(type);
   if (!learns) options.points = Array.isArray(config.points) ? config.points : [];
-  options.writes = config.writes === true;
+  // M-Bus meters are only read: the gateway refuses a writable point.
+  options.writes = config.writes === true && type !== 'mbus';
   if (Number(config.intervalMs) > 0 && !PUSHES.includes(type) && (!learns || POLLS.includes(type))) options.interval_ms = Number(config.intervalMs);
   return options;
 }
@@ -162,6 +182,7 @@ function pointAddress(namespace, point) {
 function industrialProblem(config, namespace, address) {
   const name = config.name || NAMES[config.type || config.protocol];
   if ((config.type || config.protocol) === 'mtconnect') return `"${name}" only reads: MTConnect takes no writes`;
+  if ((config.type || config.protocol) === 'mbus') return `"${name}" only reads: M-Bus meters are read only here`;
   if (config.writes !== true) return `"${name}" only reads: turn its writes on to send to it`;
   // What it learned is not known here: the gateway refuses a write to a
   // point that is only read, and its _status says so.

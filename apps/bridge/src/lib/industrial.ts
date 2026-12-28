@@ -87,6 +87,11 @@ export const KINDS: Kind[] = [
     preset: { device: { bitrate: 250000 }, points: [{ name: 'dm1', source: 'DM1', address: 'dm1' }] },
   },
   {
+    protocol: 'mbus', title: 'M-Bus meters', tech: 'level converter or M-Bus gateway, 2400 baud',
+    blurb: 'Heat, water, gas and electricity meters on a wired M-Bus: energy, volume, flow and temperatures by name, in one unit each.',
+    preset: { intervalMs: 60000 },
+  },
+  {
     protocol: 'bacnet', title: 'BACnet device', tech: 'BACnet/IP, port 47808',
     blurb: 'Building controllers, air handlers, VAV boxes and meters, by object.',
     preset: {},
@@ -147,6 +152,7 @@ export function deviceNoun(protocol: string): string {
     case 'iec104': return 'station'
     case 'can':
     case 'j1939':
+    case 'mbus':
       return 'bus'
     case 'mtconnect': return 'agent'
     case 'sparkplug':
@@ -161,7 +167,7 @@ export function deviceNoun(protocol: string): string {
 
 /** Whether the device can be looked through for points. */
 export function browses(protocol: string): boolean {
-  return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet'
+  return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet' || protocol === 'mbus'
 }
 
 /** The gateways that learn their points: from the broker, or an MTConnect agent's probe. */

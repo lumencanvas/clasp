@@ -26,8 +26,15 @@ describe('browseRequest', () => {
     expect(browseRequest(form, 'AV1')).toMatchObject({ protocol: 'bacnet', addr: '10.0.0.40:47809', at: 'AV1' })
   })
 
+  it('looks through an M-Bus at its level converter or gateway', () => {
+    const form = { type: 'mbus', serialPort: '/dev/ttyUSB0', points: [] }
+    expect(browseRequest(form, 'search')).toMatchObject({ protocol: 'mbus', addr: '/dev/ttyUSB0', at: 'search' })
+    const gateway = { type: 'mbus', mbusVia: 'tcp', host: '10.0.0.5', port: 10001 }
+    expect(browseRequest(gateway, '12345678')).toMatchObject({ addr: 'tcp://10.0.0.5:10001', at: '12345678' })
+  })
+
   it('refuses a device that cannot be looked through, or has no address', () => {
-    expect(() => browseRequest({ type: 's7', host: '10.0.0.7' })).toThrow(/OPC UA server, a Logix controller or a BACnet/)
+    expect(() => browseRequest({ type: 's7', host: '10.0.0.7' })).toThrow(/OPC UA server, a Logix controller, a TwinCAT PLC, a BACnet device or an M-Bus/)
     expect(() => browseRequest({ type: 'opcua' })).toThrow(/address/)
   })
 })

@@ -17,7 +17,7 @@ interface Step {
 }
 const protocol = computed(() => String(props.connection.protocol || props.connection.type))
 const noun = computed(() => deviceNoun(protocol.value))
-const trail = ref<Step[]>([{ label: protocol.value === 'logix' ? 'Controller' : protocol.value === 'ads' ? 'PLC' : 'Objects' }])
+const trail = ref<Step[]>([{ label: protocol.value === 'logix' ? 'Controller' : protocol.value === 'ads' ? 'PLC' : protocol.value === 'mbus' ? 'Bus' : 'Objects' }])
 const result = ref<Browsed | null>(null)
 const problem = ref('')
 const looking = ref(false)
@@ -126,7 +126,7 @@ onMounted(() => look())
       <p v-if="result.more" class="note">There is more here than the first 1000 shown.</p>
       <div class="bar">
         <button type="button" class="pb-btn primary small" :disabled="!picked.size" @click="add">Add {{ picked.size || '' }} point{{ picked.size === 1 ? '' : 's' }}</button>
-        <span class="note">Added read only. Make one readwrite to send to it.</span>
+        <span class="note">{{ protocol === 'mbus' ? 'Added read only, in the unit the gateway gives the quantity: change it in the table for another.' : 'Added read only. Make one readwrite to send to it.' }}</span>
       </div>
     </template>
   </div>

@@ -132,6 +132,19 @@ describe('industrial connections', () => {
     expect(bridgeSpec({ type: 'j1939', serialPort: '/dev/ttyACM0' }).request.source_addr).toBe('/dev/ttyACM0')
   })
 
+  it('reach an M-Bus through a level converter or a gateway, and never write to it', () => {
+    const points = [{ name: 'heat', source: '5 energy', access: 'readwrite' }]
+    const { request } = bridgeSpec({ type: 'mbus', serialPort: '/dev/ttyUSB0', intervalMs: 60000, writes: true, device: { baud: 9600 }, points })
+    expect(request.source).toBe('mbus')
+    expect(request.source_addr).toBe('/dev/ttyUSB0')
+    expect(request.config).toMatchObject({ baud: 9600, interval_ms: 60000, writes: false, points: [{ source: '5 energy' }] })
+    expect(bridgeSpec({ type: 'mbus', mbusVia: 'tcp', host: '10.0.0.5', port: 10001 }).request.source_addr).toBe('tcp://10.0.0.5:10001')
+    expect(bridgeSpec({ type: 'mbus', mbusVia: 'tcp', host: 'tcp://10.0.0.5:4003' }).request.source_addr).toBe('tcp://10.0.0.5:4003')
+    expect(() => bridgeSpec({ type: 'mbus', mbusVia: 'tcp', host: '10.0.0.5' })).toThrow(/port/)
+    expect(() => bridgeSpec({ type: 'mbus' })).toThrow(/serial port/)
+    expect(addressProblem({ type: 'mbus', writes: true, points }, '/mbus/heat')).toMatch(/only reads/)
+  })
+
   it('read an MTConnect agent on a schedule, with no points and no writes', () => {
     const { request } = bridgeSpec({ type: 'mtconnect', host: 'http://10.0.0.20', port: 5000, intervalMs: 500, points: [], device: { devices: ['VMC'] } })
     expect(request.source_addr).toBe('http://10.0.0.20:5000')

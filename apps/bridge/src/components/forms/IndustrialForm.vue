@@ -26,7 +26,10 @@ const serial = computed(() => protocol.value === 'modbus-rtu')
 const can = computed(() => protocol.value === 'can' || protocol.value === 'j1939')
 const j1939 = computed(() => protocol.value === 'j1939')
 const canVia = computed<string>(() => props.modelValue.canVia ?? 'serial')
-const onSerial = computed(() => serial.value || (can.value && canVia.value === 'serial'))
+/** An M-Bus, through a level converter on a serial port or a gateway on TCP; its meters are only read. */
+const mbus = computed(() => protocol.value === 'mbus')
+const mbusVia = computed<string>(() => props.modelValue.mbusVia ?? 'serial')
+const onSerial = computed(() => serial.value || (can.value && canVia.value === 'serial') || (mbus.value && mbusVia.value === 'serial'))
 const CAN_RATES = [10, 20, 50, 100, 125, 250, 500, 800, 1000]
 const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
@@ -88,6 +91,7 @@ const addressLabel = computed(() => {
     case 'can':
     case 'j1939':
       return canVia.value === 'socketcan' ? 'The interface' : "The serial server's address"
+    case 'mbus': return "The gateway's address"
     case 'knx': return device.value.connection === 'routing' ? "This computer's address on that network (optional)" : "The interface's address"
     default: return broker.value ? "The broker's address" : `The ${noun.value}'s address`
   }
@@ -194,6 +198,15 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       <p class="form-hint">{{ canVia === 'socketcan' ? 'A CAN interface Linux already has up, such as can0; its bit rate is set with ip link.' : canVia === 'tcp' ? 'An slcan adapter on a serial server such as ser2net, in raw TCP mode.' : 'An slcan adapter: CANable, USBtin, CANUSB and the like. It is set to the bit rate below.' }}</p>
     </div>
 
+    <div v-if="mbus" class="form-group">
+      <label class="form-label">Through</label>
+      <div class="pb-seg" role="radiogroup" aria-label="Through">
+        <button type="button" role="radio" :class="{ on: mbusVia === 'serial' }" :aria-checked="mbusVia === 'serial'" @click="update('mbusVia', undefined)">A level converter</button>
+        <button type="button" role="radio" :class="{ on: mbusVia === 'tcp' }" :aria-checked="mbusVia === 'tcp'" @click="update('mbusVia', 'tcp')">A gateway on the network</button>
+      </div>
+      <p class="form-hint">{{ mbusVia === 'tcp' ? 'An M-Bus gateway or a serial server such as ser2net, in raw TCP mode, with the converter behind it. The port is in its settings.' : 'A USB or serial M-Bus level converter, which powers the bus. It is set to even parity at the speed below.' }} A bus has one master: while this runs, other software cannot read the meters.</p>
+    </div>
+
     <template v-if="onSerial">
       <div class="form-group">
         <label class="form-label" for="ind-serial">Serial port</label>
@@ -201,6 +214,12 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         <datalist id="ind-serial-ports">
           <option v-for="p in serialPorts" :key="p.path" :value="p.path">{{ p.name }}</option>
         </datalist>
+      </div>
+      <div v-if="mbus" class="form-group">
+        <label class="form-label" for="ind-mbaud">Speed</label>
+        <select id="ind-mbaud" class="select" :value="String(device.baud ?? 2400)" @change="setDevice('baud', ($event.target as HTMLSelectElement).value === '2400' ? undefined : ($event.target as HTMLSelectElement).value, true)">
+          <option value="300">300 baud</option><option value="2400">2400 baud (most meters)</option><option value="9600">9600 baud</option>
+        </select>
       </div>
       <div v-if="serial" class="pair">
         <div class="form-group">
@@ -221,9 +240,9 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         <input id="ind-host" class="input" :placeholder="addressExample" spellcheck="false" :list="ttn ? 'ind-clusters' : undefined" :value="modelValue.host ?? ''" @input="update('host', ($event.target as HTMLInputElement).value.trim())" />
         <datalist v-if="ttn" id="ind-clusters"><option v-for="c in CLUSTERS" :key="c" :value="c" /></datalist>
       </div>
-      <div v-if="PORTS[protocol] || (can && canVia === 'tcp')" class="form-group port">
+      <div v-if="PORTS[protocol] || (can && canVia === 'tcp') || mbus" class="form-group port">
         <label class="form-label" for="ind-port">Port</label>
-        <input id="ind-port" class="input" inputmode="numeric" :placeholder="can ? '4001' : String(PORTS[protocol])" :value="modelValue.port ?? ''" @input="update('port', Number(($event.target as HTMLInputElement).value) || undefined)" />
+        <input id="ind-port" class="input" inputmode="numeric" :placeholder="can ? '4001' : mbus ? '10001' : String(PORTS[protocol])" :value="modelValue.port ?? ''" @input="update('port', Number(($event.target as HTMLInputElement).value) || undefined)" />
       </div>
     </div>
 
@@ -407,11 +426,12 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
 
     <div v-if="(hasPoints(protocol) || mtconnect) && !pushes" class="form-group">
       <label class="form-label" for="ind-interval">{{ protocol === 'opcua' ? 'Changes at most every' : mtconnect ? 'Ask what changed every' : 'Read every' }}, ms</label>
-      <input id="ind-interval" class="input" inputmode="numeric" placeholder="1000" :value="modelValue.intervalMs ?? ''" @input="update('intervalMs', Number(($event.target as HTMLInputElement).value) || undefined)" />
+      <input id="ind-interval" class="input" inputmode="numeric" :placeholder="mbus ? '60000' : '1000'" :value="modelValue.intervalMs ?? ''" @input="update('intervalMs', Number(($event.target as HTMLInputElement).value) || undefined)" />
     </div>
 
+    <p v-if="mbus" class="form-hint">Each meter is read in turn, a second or so each at 2400 baud. A battery meter allows only so many reads a day: once a minute or slower suits most. Meters are only read here: nothing is ever sent to one.</p>
     <p v-if="mtconnect" class="form-hint">MTConnect only reads: nothing is ever sent to a machine.</p>
-    <div v-else class="writes">
+    <div v-else-if="!mbus" class="writes">
       <div>
         <b>Let cables write to it</b>
         <small>{{ writesSaid }}</small>
@@ -609,7 +629,20 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
           </select>
         </div>
       </template>
-      <div v-if="!broker" class="form-group">
+      <template v-if="mbus">
+        <div class="pair">
+          <div class="form-group">
+            <label class="form-label" for="ind-slack">Extra wait for a reply, ms</label>
+            <input id="ind-slack" class="input" inputmode="numeric" :placeholder="mbusVia === 'tcp' ? '300' : '50'" :value="shown('slack_ms')" @input="setDevice('slack_ms', ($event.target as HTMLInputElement).value, true)" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ind-retries">Tries again</label>
+            <input id="ind-retries" class="input" inputmode="numeric" placeholder="2" :value="shown('retries')" @input="setDevice('retries', ($event.target as HTMLInputElement).value, true)" />
+          </div>
+        </div>
+        <p class="form-hint below">Added to every wait for a meter, for converters and gateways that add delay of their own; raise it if a meter answers only now and then. A request without a valid reply is sent again this many times.</p>
+      </template>
+      <div v-if="!broker && !mbus" class="form-group">
         <label class="form-label" for="ind-timeout">Wait for an answer, ms</label>
         <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'iec104' ? '10000' : can ? '2000' : protocol === 'opcua' || mtconnect || protocol === 'knx' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
       </div>
