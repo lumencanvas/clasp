@@ -95,6 +95,12 @@ pub trait Driver: Send + 'static {
         Vec::new()
     }
 
+    /// Events to send (an IED's log entries), each at an address under
+    /// the namespace, such as `_log/lcb01`: taken at every flush.
+    fn events(&mut self) -> Vec<(String, Value)> {
+        Vec::new()
+    }
+
     /// Write `raw`, checked against the point's range and unscaled, to
     /// point `index`. A value the point cannot hold is a
     /// [`DriverError::Device`], refused as if the device refused it.

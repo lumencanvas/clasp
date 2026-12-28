@@ -13,7 +13,7 @@ pub(crate) mod status;
 mod writes;
 
 use clasp_bridge::BridgeEvent;
-use clasp_core::{BundleMessage, Message, SetMessage, Value};
+use clasp_core::{BundleMessage, Message, PublishMessage, SetMessage, SignalType, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -259,6 +259,20 @@ impl Engine {
                 })
             })
             .collect();
+        for (at, value) in self.driver.events() {
+            sets.push(Message::Publish(PublishMessage {
+                address: format!("{}/{}", self.device.namespace, at.trim_start_matches('/')),
+                signal: Some(SignalType::Event),
+                value: Some(value),
+                payload: None,
+                samples: None,
+                rate: None,
+                id: None,
+                phase: None,
+                timestamp: None,
+                timeline: None,
+            }));
+        }
         let message = match sets.len() {
             0 => return,
             1 => sets.remove(0),
