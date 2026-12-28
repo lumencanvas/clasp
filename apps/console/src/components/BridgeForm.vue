@@ -18,6 +18,13 @@ if (!draft.value.options) draft.value.options = {}
 const options = computed(() => draft.value.options as Record<string, unknown>)
 
 const protocol = computed(() => props.protocols.find((p) => p.name === draft.value.protocol))
+// A kept secret is kept only for the protocol, address and output it was
+// given for: the relay asks for it again once one of them changes.
+const moved = computed(() => {
+  const was = props.bridge
+  const same = (a?: string | null, b?: string | null) => (a ?? '').trim() === (b ?? '').trim()
+  return !props.isNew && (draft.value.protocol !== was.protocol || !same(draft.value.addr, was.addr) || !same(draft.value.output, was.output))
+})
 const devices = ref<Devices | null>(null)
 const reach = ref<Checked | null>(null)
 const problem = ref('')
@@ -321,7 +328,7 @@ function submit() {
             <option v-for="c in o.kind === 'flag' ? ['on', 'off'] : o.choices" :key="c" :value="c">{{ c }}</option>
           </select>
           <template v-else-if="o.secret">
-            <input class="in m" type="password" autocomplete="new-password" :value="typeof options[o.key] === 'string' ? options[o.key] : ''" :placeholder="isKept(options[o.key]) ? 'kept: type to replace it' : 'not set'" @input="setOption(o, ($event.target as HTMLInputElement).value)" />
+            <input class="in m" type="password" autocomplete="new-password" :value="typeof options[o.key] === 'string' ? options[o.key] : ''" :placeholder="isKept(options[o.key]) ? (moved ? 'type it again: the bridge points elsewhere now' : 'kept: type to replace it') : 'not set'" @input="setOption(o, ($event.target as HTMLInputElement).value)" />
             <button v-if="options[o.key] !== undefined" type="button" class="btn sm" style="align-self: flex-start" @click="delete options[o.key]">Remove it</button>
           </template>
           <input v-else class="in m" :value="shown(o)" :inputmode="o.kind === 'number' ? 'numeric' : undefined" :placeholder="o.key === 'namespace' ? protocol.namespace : o.kind === 'list' ? 'a, b' : o.kind === 'json' ? '{}' : ''" spellcheck="false" @change="setOption(o, ($event.target as HTMLInputElement).value)" />

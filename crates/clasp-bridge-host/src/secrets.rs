@@ -3,7 +3,10 @@
 //! A host shows each secret option (a password, a token) as [`kept`]: the
 //! value is not sent. An edit that still has the marker keeps the value the
 //! host has; one with a new value replaces it; leaving the option out
-//! removes it.
+//! removes it. A secret is kept only for the place it was given for: an
+//! edit that changes the protocol, the address or the output must give it
+//! again, or anyone who may edit a bridge could point it at a machine of
+//! their own and have the host send the password there.
 
 use crate::hosted::{is_secret_option, HostedBridge};
 use serde_json::{json, Value};
@@ -32,13 +35,24 @@ impl HostedBridge {
     /// Put back the secrets an edit kept, from `old`, the bridge as the
     /// host has it. An error names a kept option `old` has no value for.
     pub fn keep_secrets_from(&mut self, old: Option<&HostedBridge>) -> Result<(), String> {
+        let same_place = old.is_some_and(|o| {
+            o.protocol == self.protocol
+                && o.address().ok() == self.address().ok()
+                && o.output.as_deref().map(str::trim) == self.output.as_deref().map(str::trim)
+        });
+        let id = self.id.clone();
         for (key, value) in self.options.iter_mut() {
             if !is_kept(value) {
                 continue;
             }
             match old.and_then(|o| o.options.get(key)) {
+                Some(_) if is_secret_option(key) && !same_place => {
+                    return Err(format!(
+                        "{id}: its protocol, address or output changed, so give {key} again"
+                    ))
+                }
                 Some(was) if is_secret_option(key) => *value = was.clone(),
-                _ => return Err(format!("{}: give a value for {key}", self.id)),
+                _ => return Err(format!("{id}: give a value for {key}")),
             }
         }
         Ok(())
@@ -72,6 +86,25 @@ mod tests {
             new.keep_secrets_from(None).is_err(),
             "nothing to keep for a new bridge"
         );
+
+        // Pointed elsewhere, the password is not kept.
+        for change in [
+            json!({"addr": "evil.example:1883"}),
+            json!({"protocol": "sparkplug"}),
+            json!({"output": "evil.example:9000"}),
+        ] {
+            let mut moved = serde_json::to_value(&shown).unwrap();
+            for (k, v) in change.as_object().unwrap() {
+                moved[k] = v.clone();
+            }
+            let mut moved: HostedBridge = serde_json::from_value(moved).unwrap();
+            let why = moved.keep_secrets_from(Some(&old)).unwrap_err();
+            assert!(why.contains("give password again"), "{why}");
+        }
+        // The default address given in full is the same place.
+        let mut same = shown.clone();
+        same.addr = old.address().ok();
+        same.keep_secrets_from(Some(&old)).unwrap();
 
         // A marker on an option that is not secret is not taken from old.
         let mut odd = shown;
