@@ -3,6 +3,8 @@
 //! and the connection is made again, the other hears of it at once, and
 //! deleting its old notifications takes nothing of the new ones.
 
+#![cfg(feature = "ads")]
+
 mod ads_support;
 
 use ads_support::device::Plc;
