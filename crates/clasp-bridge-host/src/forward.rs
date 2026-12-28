@@ -84,7 +84,8 @@ async fn run(
 
     let echoes = Arc::new(Echoes::default());
     let (to_bridge, mut from_router) = mpsc::channel::<Outgoing>(1024);
-    let callback = |held: bool| queue(&echoes, &to_bridge, activity, held);
+    let overflow = Arc::new(Overflow::default());
+    let callback = |held: bool| queue(&echoes, &to_bridge, &overflow, activity, held);
     let subscribed = if bridge.sends_held_values() {
         client.subscribe(&pattern, callback(false)).await
     } else {
@@ -141,17 +142,14 @@ async fn run(
                 }
             },
             Some(out) = from_router.recv() => {
-                match bridge.send(out.into_message()).await {
-                    Ok(()) => activity.delivered(),
-                    Err(e) => {
-                        if output_warned {
-                            debug!("bridge output: {}", e);
-                        } else {
-                            warn!("bridge output: {} (further output errors are logged at debug)", e);
-                            output_warned = true;
-                        }
-                        activity.output_error(e.to_string());
-                    }
+                let sent = bridge.send(out.into_message()).await;
+                deliver(sent, activity, &mut output_warned);
+            }
+            // What waited past a full queue, once the queue is through.
+            _ = overflow.ready.notified(), if from_router.is_empty() => {
+                for out in overflow.take() {
+                    let sent = bridge.send(out.into_message()).await;
+                    deliver(sent, activity, &mut output_warned);
                 }
             }
             _ = check.tick(), if how.give_up_after.is_some() => {
@@ -166,6 +164,67 @@ async fn run(
             }
             _ = &mut shutdown => return Ok(()),
         }
+    }
+}
+
+fn deliver(sent: clasp_bridge::Result<()>, activity: &Activity, warned: &mut bool) {
+    match sent {
+        Ok(()) => activity.delivered(),
+        Err(e) => {
+            if *warned {
+                debug!("bridge output: {}", e);
+            } else {
+                warn!(
+                    "bridge output: {} (further output errors are logged at debug)",
+                    e
+                );
+                *warned = true;
+            }
+            activity.output_error(e.to_string());
+        }
+    }
+}
+
+/// What the router delivered while the queue to the bridge was full: the
+/// newest value of each address, in the order the addresses came. A
+/// slider dragged past a slow device ends at its last value, never one
+/// before it, and the router never shows a value the device was not
+/// sent. Once anything waits here, everything after it does too, so no
+/// value overtakes a newer one.
+#[derive(Default)]
+struct Overflow {
+    waiting: parking_lot::Mutex<(
+        std::collections::VecDeque<String>,
+        std::collections::HashMap<String, Outgoing>,
+    )>,
+    ready: tokio::sync::Notify,
+}
+
+impl Overflow {
+    /// Keep `out`; true when it took the place of an older value.
+    fn keep(&self, out: Outgoing) -> bool {
+        let mut waiting = self.waiting.lock();
+        let (order, by_address) = &mut *waiting;
+        if !by_address.contains_key(&out.address) {
+            order.push_back(out.address.clone());
+        }
+        let replaced = by_address.insert(out.address.clone(), out).is_some();
+        drop(waiting);
+        self.ready.notify_one();
+        replaced
+    }
+
+    fn is_empty(&self) -> bool {
+        self.waiting.lock().0.is_empty()
+    }
+
+    fn take(&self) -> Vec<Outgoing> {
+        let mut waiting = self.waiting.lock();
+        let (order, by_address) = &mut *waiting;
+        order
+            .drain(..)
+            .filter_map(|address| by_address.remove(&address))
+            .collect()
     }
 }
 
@@ -214,11 +273,13 @@ impl Outgoing {
 fn queue(
     echoes: &Arc<Echoes>,
     to_bridge: &mpsc::Sender<Outgoing>,
+    overflow: &Arc<Overflow>,
     activity: &Arc<Activity>,
     held: bool,
 ) -> impl Fn(Value, &str) + Send + Sync + 'static {
     let echoes = Arc::clone(echoes);
     let to_bridge = to_bridge.clone();
+    let overflow = Arc::clone(overflow);
     let activity = Arc::clone(activity);
     move |value, address| {
         if !held && echoes.is_echo(address, &value) {
@@ -229,9 +290,23 @@ fn queue(
             value,
             held,
         };
-        if to_bridge.try_send(out).is_err() {
-            activity.dropped();
-            debug!("bridge output queue full; dropped {}", address);
+        if !overflow.is_empty() {
+            if overflow.keep(out) {
+                activity.dropped();
+            }
+            return;
+        }
+        match to_bridge.try_send(out) {
+            Ok(()) => {}
+            // The newest value of each address waits; one it replaces is
+            // counted as dropped.
+            Err(mpsc::error::TrySendError::Full(out)) => {
+                debug!("bridge output queue full; {} waits", address);
+                if overflow.keep(out) {
+                    activity.dropped();
+                }
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
         }
     }
 }

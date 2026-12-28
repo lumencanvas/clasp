@@ -243,13 +243,43 @@ fn a_held_value_does_not_use_up_the_record_of_a_value_sent() {
     let echoes = Arc::new(Echoes::default());
     let activity = Arc::new(Activity::default());
     let (to_bridge, mut from_router) = mpsc::channel(8);
+    let overflow = Arc::new(Overflow::default());
     echoes.sent("/s7/run", &Value::Bool(true));
-    queue(&echoes, &to_bridge, &activity, true)(Value::Bool(true), "/s7/run");
-    queue(&echoes, &to_bridge, &activity, false)(Value::Bool(true), "/s7/run");
+    queue(&echoes, &to_bridge, &overflow, &activity, true)(Value::Bool(true), "/s7/run");
+    queue(&echoes, &to_bridge, &overflow, &activity, false)(Value::Bool(true), "/s7/run");
     let held = from_router.try_recv().unwrap();
     assert!(held.held, "the snapshot reaches the bridge as held");
     assert!(
         from_router.try_recv().is_err(),
         "the SET coming back is the bridge's own, not a write"
+    );
+}
+
+#[test]
+fn a_full_queue_keeps_the_newest_value_of_each_address() {
+    let echoes = Arc::new(Echoes::default());
+    let activity = Arc::new(Activity::default());
+    let (to_bridge, mut from_router) = mpsc::channel(1);
+    let overflow = Arc::new(Overflow::default());
+    let send = queue(&echoes, &to_bridge, &overflow, &activity, false);
+    for n in 0..5 {
+        send(Value::Int(n), "/plc/speed");
+    }
+    send(Value::Int(9), "/plc/valve");
+    // While anything waits, nothing overtakes it through the queue.
+    let _ = from_router.try_recv().unwrap();
+    send(Value::Int(7), "/plc/speed");
+    assert!(from_router.try_recv().is_err());
+    let waiting: Vec<(String, Value)> = overflow
+        .take()
+        .into_iter()
+        .map(|o| (o.address, o.value))
+        .collect();
+    assert_eq!(
+        waiting,
+        vec![
+            ("/plc/speed".to_string(), Value::Int(7)),
+            ("/plc/valve".to_string(), Value::Int(9)),
+        ]
     );
 }
