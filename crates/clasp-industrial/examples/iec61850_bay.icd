@@ -4,7 +4,7 @@
      groups), a breaker operated directly and a
      disconnector operated by select before operate with enhanced security,
      an unbuffered report of the measurements and a buffered one of the
-     switch positions and the trip. -->
+     switch positions and the trip, and a log of the same. -->
 <SCL xmlns="http://www.iec.ch/61850/2003/SCL" version="2007" revision="B" release="4">
   <Header id="bay"/>
   <IED name="BAY1"><AccessPoint name="P1"><Server><LDevice inst="LD0">
@@ -27,6 +27,10 @@
         <TrgOps dchg="true" qchg="true" gi="true"/>
         <OptFields seqNum="true" dataSet="true" reasonCode="true" entryID="true"/>
       </ReportControl>
+      <LogControl name="lcbEvents" datSet="dsStatus" logName="Events" logEna="true" reasonCode="true">
+        <TrgOps dchg="true" qchg="true"/>
+      </LogControl>
+      <Log name="Events"/>
     </LN0>
     <LN lnClass="MMXU" inst="1" prefix="" lnType="MMXU_T"/>
     <LN lnClass="PTRC" inst="1" prefix="" lnType="PTRC_T"/>

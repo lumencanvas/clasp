@@ -1,5 +1,6 @@
 //! What a test of the IEC 61850 gateway has seen of its bridge: each
-//! address's last value and every value it was given, and the errors.
+//! address's last value and every value it was given (an event's
+//! too), and the errors.
 
 #![allow(dead_code)]
 
@@ -32,12 +33,21 @@ impl Seen {
                         other => vec![other],
                     };
                     for message in messages {
-                        if let Message::Set(set) = message {
-                            self.history
-                                .entry(set.address.clone())
-                                .or_default()
-                                .push(set.value.clone());
-                            self.values.insert(set.address, set.value);
+                        match message {
+                            Message::Set(set) => {
+                                self.history
+                                    .entry(set.address.clone())
+                                    .or_default()
+                                    .push(set.value.clone());
+                                self.values.insert(set.address, set.value);
+                            }
+                            // An event is kept in the history only.
+                            Message::Publish(p) => {
+                                if let Some(value) = p.value {
+                                    self.history.entry(p.address).or_default().push(value);
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }

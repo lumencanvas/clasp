@@ -29,6 +29,13 @@
 //! (`clasp`), `origin` (`remote`; `station`, `bay`, `maintenance`, or
 //! `automatic-` one of the first three) and `timeout_ms` (5000).
 //!
+//! With `logs`, log control blocks (`IED1LD0/LLN0$LG$lcb01`), each entry
+//! the IED logs is sent as an event at `_log/<block>` with its time, its
+//! reason and the values it recorded, read after the last entry seen, so
+//! what was logged while the gateway was away comes when it is back. The
+//! first time only what is logged from then on, or the whole log with
+//! `log_from` oldest.
+//!
 //! With `scl`, the text of the IED's SCL file (ICD, IID, CID or SCD), and
 //! no points, the points are every member of the file's data sets and
 //! every controllable object with its state, with units and descriptions
@@ -39,6 +46,7 @@ mod browse;
 #[cfg(feature = "iec61850-goose")]
 pub mod goose;
 mod link;
+mod logs;
 mod model;
 mod scl;
 mod settings;
@@ -127,6 +135,12 @@ pub struct Iec61850Driver {
     last: Vec<(Option<Value>, Option<Quality>)>,
     /// The last entry heard from each buffered block.
     entries: HashMap<String, Vec<u8>>,
+    /// The log control blocks followed, and where each was left.
+    logs: Vec<logs::Followed>,
+    /// Log entries to send as events.
+    events: Vec<(String, Value)>,
+    /// Log entries read since starting.
+    log_entries: u64,
 }
 
 impl Iec61850Driver {
@@ -154,6 +168,11 @@ impl Iec61850Driver {
         }
         let (to, heard) = mpsc::unbounded_channel();
         let n = wanted.len();
+        let logs = settings
+            .logs
+            .iter()
+            .map(|l| logs::Followed::new(l))
+            .collect();
         Ok(Iec61850Driver {
             settings,
             wanted,
@@ -167,6 +186,9 @@ impl Iec61850Driver {
             heard_once: vec![false; n],
             last: vec![(None, None); n],
             entries: HashMap::new(),
+            logs,
+            events: Vec::new(),
+            log_entries: 0,
         })
     }
 
@@ -174,6 +196,29 @@ impl Iec61850Driver {
         self.link
             .as_ref()
             .ok_or_else(|| DriverError::Link("not connected".into()))
+    }
+
+    /// Read the logs after their last entries, on the IED's thread.
+    async fn read_logs(&mut self) -> Result<(), DriverError> {
+        if self.logs.is_empty() {
+            return Ok(());
+        }
+        // A copy goes to the thread, so where each log was left stays if
+        // the thread is gone.
+        let mut followed = self.logs.clone();
+        let oldest = self.settings.logs_from_oldest;
+        let (followed, read) = self
+            .link()?
+            .run(move |conn| {
+                let read = logs::read(conn, &mut followed, oldest);
+                (followed, read)
+            })
+            .await?;
+        self.logs = followed;
+        let read = read?;
+        self.log_entries += read.entries;
+        self.events.extend(read.events);
+        Ok(())
     }
 
     /// Take what learning found.
@@ -346,7 +391,11 @@ impl Driver for Iec61850Driver {
             link.run(|conn| conn.listening = true).await?;
         }
         self.link = Some(link);
-        Ok(())
+        // Each log's block is read again; where it was left stays.
+        for f in &mut self.logs {
+            f.again();
+        }
+        self.read_logs().await
     }
 
     async fn disconnect(&mut self) {
@@ -359,6 +408,9 @@ impl Driver for Iec61850Driver {
         group: usize,
         out: &mut Vec<(usize, Reading)>,
     ) -> Result<(), DriverError> {
+        if group == 0 {
+            self.read_logs().await?;
+        }
         let mut points = Vec::new();
         for &i in self.groups.get(group).map_or(&[][..], Vec::as_slice) {
             if self.reported[i] && self.heard_once[i] {
@@ -426,6 +478,17 @@ impl Driver for Iec61850Driver {
                 None => std::future::pending::<()>().await,
             }
         }
+    }
+
+    fn counters(&self) -> Vec<(&'static str, Value)> {
+        if self.logs.is_empty() {
+            return Vec::new();
+        }
+        vec![("log_entries", Value::Int(self.log_entries as i64))]
+    }
+
+    fn events(&mut self) -> Vec<(String, Value)> {
+        std::mem::take(&mut self.events)
     }
 
     async fn write(&mut self, index: usize, raw: &Value) -> Result<(), DriverError> {

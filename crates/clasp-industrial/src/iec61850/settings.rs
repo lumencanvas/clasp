@@ -1,6 +1,6 @@
 //! What an IEC 61850 bridge's options say: where the IED is and how it is
-//! addressed, which report control blocks to take, and how a control and
-//! a setting are written.
+//! addressed, which report and log control blocks to take, and how a
+//! control and a setting are written.
 
 use super::association::Addressing;
 use iec61850_kit::client::{Check, OriginCategory};
@@ -11,6 +11,8 @@ use std::time::Duration;
 /// The options an IEC 61850 bridge reads.
 pub const OPTIONS: &[&str] = &[
     "reports",
+    "logs",
+    "log_from",
     "originator",
     "origin",
     "check",
@@ -47,6 +49,12 @@ pub struct Settings {
     /// The report control blocks to enable, whose data sets' points then
     /// come by report.
     pub reports: Vec<Rcb>,
+    /// The log control blocks whose entries are read and sent as events,
+    /// by MMS name: `IED1LD0/LLN0$LG$lcb01`.
+    pub logs: Vec<String>,
+    /// Read each log from its oldest entry the first time, not only what
+    /// it logs from then on.
+    pub logs_from_oldest: bool,
     /// The `orIdent` of a control the gateway sends.
     pub originator: String,
     /// Its `orCat`: where it says the control comes from, which the IED
@@ -68,6 +76,8 @@ pub struct Settings {
 #[derive(Deserialize)]
 struct Given {
     reports: Option<Vec<String>>,
+    logs: Option<Vec<String>>,
+    log_from: Option<String>,
     originator: Option<String>,
     origin: Option<String>,
     check: Option<String>,
@@ -79,41 +89,58 @@ struct Given {
 impl Rcb {
     /// `IED1LD0/LLN0$BR$brcb01`, or `IED1LD0/LLN0.brcb01[BR]`.
     pub fn parse(text: &str) -> Result<Rcb, String> {
-        let text = text.trim();
-        let wrong = || {
-            format!(
-                "report {text:?}: name a report control block as IED1LD0/LLN0$RP$urcb01, \
-                 or IED1LD0/LLN0.urcb01[RP] (BR for a buffered one)"
-            )
-        };
-        let (reference, fc) = match text.strip_suffix(']').and_then(|t| t.rsplit_once('[')) {
-            Some((reference, fc)) => {
-                let fc = Fc::parse(fc.trim()).ok_or_else(wrong)?;
-                let parsed = ObjectReference::parse(reference.trim()).map_err(|_| wrong())?;
-                if parsed.fc.is_some() {
-                    return Err(wrong());
-                }
-                let (domain, item) = parsed.to_mms(fc);
-                (format!("{domain}/{item}"), fc)
-            }
-            None => {
-                let parsed = ObjectReference::parse(text).map_err(|_| wrong())?;
-                (text.to_string(), parsed.fc.ok_or_else(wrong)?)
-            }
-        };
-        if !matches!(fc, Fc::RP | Fc::BR) {
-            return Err(wrong());
-        }
-        // The block itself, under its node: LD/LN$RP$name.
-        if reference.split('$').count() != 3 {
-            return Err(wrong());
-        }
+        let wrong = format!(
+            "report {:?}: name a report control block as IED1LD0/LLN0$RP$urcb01, \
+             or IED1LD0/LLN0.urcb01[RP] (BR for a buffered one)",
+            text.trim()
+        );
+        let (reference, fc) = block(text, &[Fc::RP, Fc::BR], &wrong)?;
         Ok(Rcb { reference, fc })
     }
 
     pub fn buffered(&self) -> bool {
         self.fc == Fc::BR
     }
+}
+
+/// A log control block's MMS name, from `IED1LD0/LLN0$LG$lcb01` or
+/// `IED1LD0/LLN0.lcb01[LG]`.
+pub fn lcb(text: &str) -> Result<String, String> {
+    let wrong = format!(
+        "log {:?}: name a log control block as IED1LD0/LLN0$LG$lcb01, or IED1LD0/LLN0.lcb01[LG]",
+        text.trim()
+    );
+    Ok(block(text, &[Fc::LG], &wrong)?.0)
+}
+
+/// A control block's MMS name and constraint, which must be one of
+/// `allowed`; `wrong` says what to give otherwise.
+fn block(text: &str, allowed: &[Fc], wrong: &str) -> Result<(String, Fc), String> {
+    let text = text.trim();
+    let wrong = || wrong.to_string();
+    let (reference, fc) = match text.strip_suffix(']').and_then(|t| t.rsplit_once('[')) {
+        Some((reference, fc)) => {
+            let fc = Fc::parse(fc.trim()).ok_or_else(wrong)?;
+            let parsed = ObjectReference::parse(reference.trim()).map_err(|_| wrong())?;
+            if parsed.fc.is_some() {
+                return Err(wrong());
+            }
+            let (domain, item) = parsed.to_mms(fc);
+            (format!("{domain}/{item}"), fc)
+        }
+        None => {
+            let parsed = ObjectReference::parse(text).map_err(|_| wrong())?;
+            (text.to_string(), parsed.fc.ok_or_else(wrong)?)
+        }
+    };
+    if !allowed.contains(&fc) {
+        return Err(wrong());
+    }
+    // The block itself, under its node: LD/LN$RP$name.
+    if reference.split('$').count() != 3 {
+        return Err(wrong());
+    }
+    Ok((reference, fc))
 }
 
 impl Settings {
@@ -151,6 +178,19 @@ impl Settings {
             }
             reports.push(rcb);
         }
+        let mut logs = Vec::new();
+        for text in g.logs.unwrap_or_default() {
+            let block = lcb(&text)?;
+            if logs.contains(&block) {
+                return Err(format!("log {block} is given twice"));
+            }
+            logs.push(block);
+        }
+        let logs_from_oldest = match g.log_from.as_deref().map(str::trim) {
+            None | Some("now") => false,
+            Some("oldest") => true,
+            Some(other) => return Err(format!("log_from {other:?} is now or oldest")),
+        };
         let originator = g.originator.unwrap_or_else(|| "clasp".into());
         if originator.len() > 64 || !originator.is_ascii() {
             return Err("originator is at most 64 plain characters".into());
@@ -193,6 +233,8 @@ impl Settings {
         Ok(Settings {
             addr,
             reports,
+            logs,
+            logs_from_oldest,
             originator,
             origin,
             check,
@@ -284,5 +326,34 @@ mod tests {
         assert!(Settings::from_options("x", &json!({"check": "all"})).is_err());
         assert!(Settings::from_options("x", &json!({"setting_group": 0})).is_err());
         assert!(Settings::from_options("x", &json!({"tsel": "1"})).is_err());
+    }
+
+    #[test]
+    fn a_log_is_a_log_control_block() {
+        let s = Settings::from_options(
+            "x",
+            &json!({"logs": ["IED1LD0/LLN0$LG$lcbEvents", "IED1LD0/LLN0.lcbTrips[LG]"], "log_from": "oldest"}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.logs,
+            ["IED1LD0/LLN0$LG$lcbEvents", "IED1LD0/LLN0$LG$lcbTrips"]
+        );
+        assert!(s.logs_from_oldest);
+        assert!(
+            !Settings::from_options("x", &json!({}))
+                .unwrap()
+                .logs_from_oldest
+        );
+        for bad in ["IED1LD0/LLN0$BR$brcb01", "IED1LD0/LLN0.lcb", "lcb"] {
+            let e = Settings::from_options("x", &json!({ "logs": [bad] })).unwrap_err();
+            assert!(e.contains("log control block"), "{bad}: {e}");
+        }
+        let twice = json!({"logs": ["A/LLN0$LG$l", "A/LLN0.l[LG]"]});
+        assert!(Settings::from_options("x", &twice)
+            .unwrap_err()
+            .contains("twice"));
+        let e = Settings::from_options("x", &json!({"log_from": "yesterday"})).unwrap_err();
+        assert!(e.contains("now or oldest"), "{e}");
     }
 }
