@@ -10,16 +10,18 @@ import { accessWords, ordered, shownValue, type Browsed, type Found } from '../l
 import type { HostedBridge } from '../lib/bridges'
 
 // `device` is what it is called: server (OPC UA), controller (Logix),
-// bus (M-Bus, whose meters are found with a search) or network (CANopen,
-// whose nodes are found by asking each node id).
-const props = withDefaults(defineProps<{ bridge: HostedBridge; have: string[]; device?: string }>(), { device: 'server' })
+// bus (M-Bus, whose meters are found with a search), network (CANopen,
+// whose nodes are found by asking each node id) or publishers (OPC UA
+// PubSub, heard for a few seconds). Without `pick` it only shows what is
+// there: a PubSub gateway has no points, it brings in all it hears.
+const props = withDefaults(defineProps<{ bridge: HostedBridge; have: string[]; device?: string; pick?: boolean }>(), { device: 'server', pick: true })
 const emit = defineEmits<{ add: [found: Found[]]; close: [] }>()
 
 interface Step {
   at?: string
   label: string
 }
-const trail = ref<Step[]>([{ label: props.device === 'controller' ? 'Controller' : props.device === 'bus' ? 'Bus' : props.device === 'network' ? 'Network' : 'Objects' }])
+const trail = ref<Step[]>([{ label: props.device === 'controller' ? 'Controller' : props.device === 'bus' ? 'Bus' : props.device === 'network' ? 'Network' : props.device === 'publishers' ? 'Heard' : 'Objects' }])
 const result = ref<Browsed | null>(null)
 const problem = ref('')
 const looking = ref(false)
@@ -91,20 +93,20 @@ onMounted(() => look())
     </div>
 
     <p v-if="problem" class="error" style="margin: 0">{{ problem }}</p>
-    <span v-else-if="looking" class="dim" style="font-size: 12px">Looking...</span>
+    <span v-else-if="looking" class="dim" style="font-size: 12px">{{ device === 'publishers' ? 'Listening...' : 'Looking...' }}</span>
     <template v-else-if="result">
-      <span v-if="!found.length" class="dim" style="font-size: 12px">Nothing here.</span>
+      <span v-if="!found.length" class="dim" style="font-size: 12px">{{ device === 'publishers' ? 'Nothing heard. Is a publisher sending to this address, and does the firewall let UDP in?' : 'Nothing here.' }}</span>
       <div v-else style="overflow-x: auto; max-height: 420px; overflow-y: auto">
         <table class="t nodes">
           <thead>
             <tr>
-              <th scope="col" style="width: 28px"><input type="checkbox" :checked="all" :disabled="!variables.length" aria-label="Pick every variable here" @change="toggleAll" /></th>
+              <th v-if="pick" scope="col" style="width: 28px"><input type="checkbox" :checked="all" :disabled="!variables.length" aria-label="Pick every variable here" @change="toggleAll" /></th>
               <th scope="col">Name</th><th scope="col">Type</th><th scope="col">Value now</th><th scope="col">Unit</th><th scope="col">Range</th><th scope="col">Access</th><th scope="col" />
             </tr>
           </thead>
           <tbody>
             <tr v-for="f in found" :key="f.source" :aria-selected="picked.has(f.source)">
-              <td>
+              <td v-if="pick">
                 <input v-if="f.class === 'variable'" type="checkbox" :checked="picked.has(f.source) || have.has(f.source)" :disabled="have.has(f.source)" :aria-label="`Pick ${f.name}`" @change="toggle(f)" />
               </td>
               <td :title="f.description ?? f.source">
@@ -125,7 +127,8 @@ onMounted(() => look())
         </table>
       </div>
       <span v-if="result.more" class="dim" style="font-size: 12px">There is more here than the first 1000 shown.</span>
-      <div class="row" style="gap: 8px; flex-wrap: wrap">
+      <span v-if="!pick" class="dim" style="font-size: 12px">Every field heard is brought in as it is here, under the namespace, read only.</span>
+      <div v-else class="row" style="gap: 8px; flex-wrap: wrap">
         <button type="button" class="btn sm p" :disabled="!picked.size" @click="add">Add {{ picked.size || '' }} point{{ picked.size === 1 ? '' : 's' }}</button>
         <span class="dim" style="font-size: 12px">{{ device === 'bus' ? 'Points are added read only, with the unit the gateway gives the quantity: change it in the table for another.' : `Points are added read only${device === 'server' ? ', with the unit and range the server gives' : ''}. Make one readwrite in the table to write to it.` }}</span>
       </div>

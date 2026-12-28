@@ -6,6 +6,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../lib/api'
 import { KEPT, freshId, isKept, reachLines, type Checked, type Devices, type HostedBridge, type OptionInfo, type ProtocolInfo } from '../lib/bridges'
 import type { PointConfig } from '../lib/points'
+import NodeBrowser from './NodeBrowser.vue'
 import PointsEditor from './PointsEditor.vue'
 
 const props = defineProps<{ bridge: HostedBridge; isNew: boolean; protocols: ProtocolInfo[]; taken: string[]; addresses: string[] }>()
@@ -174,6 +175,9 @@ function fileSaid(o: OptionInfo): string {
   return o.key === 'dbc' ? `${messages} messages, ${signals} signals, ${lines} lines.` : `${lines} lines.`
 }
 const pointOptions = computed(() => (protocol.value?.options ?? []).filter((o) => o.kind === 'points'))
+/** A gateway that browses but has no points (OPC UA PubSub) listens instead. */
+const listens = computed(() => browseWith.value !== undefined && !pointOptions.value.length)
+const listening = ref(false)
 /** Poll groups named in the options, for the points table. */
 const groupNames = computed(() => {
   const g = options.value.groups
@@ -281,6 +285,7 @@ function submit() {
           <span v-if="protocol.name === 'chirpstack'" class="dim" style="font-size: 12px">The MQTT broker ChirpStack's MQTT integration publishes to, sending JSON (its default). Each uplink's decoded fields, from the device profile's codec, become points beside the radio's view under lorawan/.</span>
           <span v-if="protocol.name === 'knx'" class="dim" style="font-size: 12px">The KNX IP interface's address, port 3671 unless given; over TCP if the interface offers it (newer ones do), which notices a lost link at once. For routing, this computer's network address on the KNX IP router's network, or empty for the default. An interface takes only a few tunnels: close ETS's if it says none is free.</span>
           <span v-if="protocol.name === 'iec104'" class="dim" style="font-size: 12px">The outstation's (RTU's or gateway's) address, port 2404 unless given. Its common address, if not 1, goes under common address below. The station is asked for all its values once connected and then sends changes by itself; counters are read when connected, and every so often if asked. Most stations accept only masters they are set up for: ask for this computer's address to be added.</span>
+          <span v-if="protocol.name === 'opcua-pubsub'" class="dim" style="font-size: 12px">Where the publishers send: a UDP multicast group such as opc.udp://239.0.0.1:4840 (joined on every interface unless one is given below), a unicast address of this machine such as opc.udp://0.0.0.0:4840, or a broker, mqtt://host or mqtts://host, for UADP or JSON on the topics below. Every data set heard comes in, named by its metadata: over UDP the gateway asks a publisher for it; a publisher that sends none can have it given under datasets. Read only.</span>
           <span v-if="protocol.name === 'mtconnect'" class="dim" style="font-size: 12px">The MTConnect agent's URL, such as http://10.0.0.20:5000 (http:// and port 5000 are added when left out), the one whose /probe page shows XML. Every machine it has comes in with each data item learned; a path after the host reads one device. Read only.</span>
           <span v-if="protocol.name === 'ttn'" class="dim" style="font-size: 12px">The cluster's MQTT server, such as mqtts://eu1.cloud.thethings.network (nam1 or au1 elsewhere). The username is the application's (my-app@ttn) and the password an API key from its MQTT integration page.</span>
         </template>
@@ -324,6 +329,14 @@ function submit() {
         </div>
         <textarea class="in m" rows="5" spellcheck="false" :value="fileText(o)" :placeholder="o.key === 'dbc' ? 'BO_ 256 EngineData: 8 ECU ...' : ''" @change="setOption(o, ($event.target as HTMLTextAreaElement).value)" />
         <span class="dim" style="font-size: 11px">{{ o.help }}</span>
+      </div>
+
+      <div v-if="listens" class="stack" style="gap: 6px">
+        <div class="row" style="gap: 8px; align-items: center; flex-wrap: wrap">
+          <button type="button" class="btn sm" :disabled="!browseWith" :aria-expanded="listening" @click="listening = !listening">Listen for publishers</button>
+          <span class="dim" style="font-size: 12px">{{ browseWith ? 'Hears what is sent here for a few seconds (browse ms), with the settings as they are above, before anything is saved.' : 'Give the address first.' }}</span>
+        </div>
+        <NodeBrowser v-if="listening && browseWith" :bridge="browseWith" :have="[]" device="publishers" :pick="false" @close="listening = false" />
       </div>
 
       <PointsEditor v-for="o in pointOptions" :key="o.key" :model-value="options[o.key] as PointConfig[] | undefined" :problem="problem" :groups="groupNames" :protocol="protocol.name" :browse="browseWith" @update:model-value="options[o.key] = $event" />
