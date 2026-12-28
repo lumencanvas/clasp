@@ -231,6 +231,7 @@ async fn ready_lists_the_protocols_built_in() {
         ("mtconnect", cfg!(feature = "mtconnect")),
         ("knx", cfg!(feature = "knx")),
         ("iec104", cfg!(feature = "iec104")),
+        ("iec61850", cfg!(feature = "iec61850")),
         ("can", cfg!(feature = "can")),
         ("j1939", cfg!(feature = "can")),
         ("canopen", cfg!(feature = "can")),
