@@ -456,14 +456,20 @@ test and the other details are uncertain. Each poll group is one read;
 with `reports`, those report control blocks are enabled and
 interrogated, and the points their data sets carry come by report (a
 buffered block resumes after the last entry heard). Settings (`SP`,
-`SE`, `SV`, `CF`, `DC`, `BL`) are written as the type the IED gave; a
-point under `CO`, `IED1LD0/CSWI1.Pos[CO]`, is a control, operated as its
-`ctlModel` says, with `originator` and `origin` (`remote` unless set).
+`SG`, `SE`, `SV`, `CF`, `DC`, `BL`) are written as the type the IED
+gave; a grouped one (`SG`, `SE`) is edited and confirmed in the group in
+force, or in `setting_group`. A point under `CO`,
+`IED1LD0/CSWI1.Pos[CO]`, is a control, operated as its `ctlModel` says,
+with `originator` and `origin` (`remote` unless set), asking the IED to
+check interlocking (`check`).
 With `scl`, the IED's SCL file (ICD, IID, CID or SCD), and no points,
 the points are the members of the file's data sets and its controllable
 objects with their states (`ied` names the IED in a file of several).
 The address is the IED, `host` or `host:port` (102). Options: `reports`,
-`scl`, `ied`, `originator` (`clasp`), `origin`, `timeout_ms` (5000).
+`scl`, `ied`, `originator` (`clasp`), `origin`, `check` (`interlock`),
+`operate_timeout_ms` (30000), `setting_group`, `timeout_ms` (5000), and
+for an IED that wants them `password`, `psel`, `ssel`, `tsel`,
+`ap_title` and `ae_qualifier` (taken from `scl` when not given).
 
 ## CAN
 
