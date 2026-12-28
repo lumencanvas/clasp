@@ -12,6 +12,7 @@ import { namespaceOf } from '../../lib/signal-address'
 import type { PointConfig } from '../../lib/points'
 import { LEARNS, deviceNoun, hasPoints } from '../../lib/industrial'
 import { useDevices } from '../../composables/useDevices'
+import { dbcPoints, mergeDbcPoints } from '../../lib/dbc'
 import CollapsibleSection from '../shared/CollapsibleSection.vue'
 import PointsTable from './PointsTable.vue'
 
@@ -21,6 +22,11 @@ const emit = defineEmits<{ 'update:modelValue': [value: Connection] }>()
 const protocol = computed(() => String(props.modelValue.protocol || props.modelValue.type))
 const noun = computed(() => deviceNoun(protocol.value))
 const serial = computed(() => protocol.value === 'modbus-rtu')
+/** A CAN bus, and how it is reached: an slcan adapter on a serial port, SocketCAN, or an adapter behind a TCP serial server. */
+const can = computed(() => protocol.value === 'can')
+const canVia = computed<string>(() => props.modelValue.canVia ?? 'serial')
+const onSerial = computed(() => serial.value || (can.value && canVia.value === 'serial'))
+const CAN_RATES = [10, 20, 50, 100, 125, 250, 500, 800, 1000]
 const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
 
@@ -78,12 +84,13 @@ const addressLabel = computed(() => {
     case 'opcua': return "The server's URL"
     case 'ttn': return "The cluster's MQTT server"
     case 'mtconnect': return "The agent's address"
+    case 'can': return canVia.value === 'socketcan' ? 'The interface' : "The serial server's address"
     case 'knx': return device.value.connection === 'routing' ? "This computer's address on that network (optional)" : "The interface's address"
     default: return broker.value ? "The broker's address" : `The ${noun.value}'s address`
   }
 })
 const addressExample = computed(() =>
-  protocol.value === 'opcua' ? 'opc.tcp://10.0.0.7:4840' : mtconnect.value ? 'http://10.0.0.20' : ttn.value ? CLUSTERS[0] : broker.value ? 'localhost' : '10.0.0.7',
+  can.value && canVia.value === 'socketcan' ? 'can0' : protocol.value === 'opcua' ? 'opc.tcp://10.0.0.7:4840' : mtconnect.value ? 'http://10.0.0.20' : ttn.value ? CLUSTERS[0] : broker.value ? 'localhost' : '10.0.0.7',
 )
 
 /** Each profile's own words on its broker. */
@@ -120,6 +127,32 @@ const writesSaid = computed(() => {
   }
 })
 
+/** A DBC file, loaded: kept for the gateway, and its signals as the points. */
+async function loadDbc(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  dbcProblem.value = ''
+  const text = await file.text()
+  try {
+    const points = mergeDbcPoints(props.modelValue.points ?? [], dbcPoints(text))
+    emit('update:modelValue', { ...props.modelValue, device: { ...device.value, dbc: text }, points })
+    dbcName.value = file.name
+  } catch (e) {
+    dbcProblem.value = e instanceof Error ? e.message : String(e)
+  }
+}
+const dbcName = ref('')
+const dbcProblem = ref('')
+const dbcSaid = computed(() => {
+  const text = device.value.dbc
+  if (typeof text !== 'string' || !text.trim()) return 'None yet: load the bus\'s DBC file, or write the signals out in the points below.'
+  const messages = (text.match(/^BO_ /gm) ?? []).length
+  const signals = (text.match(/^\s+SG_ /gm) ?? []).length
+  return `${dbcName.value ? dbcName.value + ': ' : ''}${messages} messages, ${signals} signals.`
+})
+
 /** How each way onto a KNX bus behaves. */
 const knxSaid = computed(() => {
   switch (device.value.connection) {
@@ -143,7 +176,17 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </div>
     </div>
 
-    <template v-if="serial">
+    <div v-if="can" class="form-group">
+      <label class="form-label">Through</label>
+      <div class="pb-seg" role="radiogroup" aria-label="Through">
+        <button type="button" role="radio" :class="{ on: canVia === 'serial' }" :aria-checked="canVia === 'serial'" @click="update('canVia', undefined)">A USB or serial adapter</button>
+        <button type="button" role="radio" :class="{ on: canVia === 'socketcan' }" :aria-checked="canVia === 'socketcan'" @click="update('canVia', 'socketcan')">SocketCAN (Linux)</button>
+        <button type="button" role="radio" :class="{ on: canVia === 'tcp' }" :aria-checked="canVia === 'tcp'" @click="update('canVia', 'tcp')">A serial server</button>
+      </div>
+      <p class="form-hint">{{ canVia === 'socketcan' ? 'A CAN interface Linux already has up, such as can0; its bit rate is set with ip link.' : canVia === 'tcp' ? 'An slcan adapter on a serial server such as ser2net, in raw TCP mode.' : 'An slcan adapter: CANable, USBtin, CANUSB and the like. It is set to the bit rate below.' }}</p>
+    </div>
+
+    <template v-if="onSerial">
       <div class="form-group">
         <label class="form-label" for="ind-serial">Serial port</label>
         <input id="ind-serial" class="input" list="ind-serial-ports" placeholder="/dev/ttyUSB0" :value="modelValue.serialPort ?? ''" @input="update('serialPort', ($event.target as HTMLInputElement).value)" />
@@ -151,7 +194,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
           <option v-for="p in serialPorts" :key="p.path" :value="p.path">{{ p.name }}</option>
         </datalist>
       </div>
-      <div class="pair">
+      <div v-if="serial" class="pair">
         <div class="form-group">
           <label class="form-label" for="ind-baud">Speed, bits a second</label>
           <input id="ind-baud" class="input" inputmode="numeric" placeholder="19200" :value="shown('baud')" @input="setDevice('baud', ($event.target as HTMLInputElement).value, true)" />
@@ -170,13 +213,31 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         <input id="ind-host" class="input" :placeholder="addressExample" spellcheck="false" :list="ttn ? 'ind-clusters' : undefined" :value="modelValue.host ?? ''" @input="update('host', ($event.target as HTMLInputElement).value.trim())" />
         <datalist v-if="ttn" id="ind-clusters"><option v-for="c in CLUSTERS" :key="c" :value="c" /></datalist>
       </div>
-      <div v-if="PORTS[protocol]" class="form-group port">
+      <div v-if="PORTS[protocol] || (can && canVia === 'tcp')" class="form-group port">
         <label class="form-label" for="ind-port">Port</label>
-        <input id="ind-port" class="input" inputmode="numeric" :placeholder="String(PORTS[protocol])" :value="modelValue.port ?? ''" @input="update('port', Number(($event.target as HTMLInputElement).value) || undefined)" />
+        <input id="ind-port" class="input" inputmode="numeric" :placeholder="can ? '4001' : String(PORTS[protocol])" :value="modelValue.port ?? ''" @input="update('port', Number(($event.target as HTMLInputElement).value) || undefined)" />
       </div>
     </div>
 
     <p v-if="brokerSaid" class="form-hint below">{{ brokerSaid }}</p>
+
+    <template v-if="can">
+      <div v-if="canVia !== 'socketcan'" class="form-group">
+        <label class="form-label" for="ind-bitrate">Bit rate</label>
+        <select id="ind-bitrate" class="select" :value="String(device.bitrate ?? 500000)" @change="setDevice('bitrate', ($event.target as HTMLSelectElement).value, true)">
+          <option v-for="k in CAN_RATES" :key="k" :value="String(k * 1000)">{{ k >= 1000 ? '1 Mbit/s' : `${k} kbit/s` }}</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">DBC file</label>
+        <div style="display: flex; gap: 8px">
+          <label class="pb-btn small">Load a DBC file<input type="file" accept=".dbc,.txt" style="display: none" @change="loadDbc" /></label>
+          <button v-if="device.dbc" type="button" class="pb-btn small" @click="setDevice('dbc', undefined)">Forget it</button>
+        </div>
+        <p class="form-hint">{{ dbcSaid }} Loading it puts every signal in the points; a write sends its message once, with the message's other signals as last heard.</p>
+        <p v-if="dbcProblem" class="form-hint" style="color: var(--color-error)">{{ dbcProblem }}</p>
+      </div>
+    </template>
 
     <div v-if="protocol === 's7'" class="pair">
       <div class="form-group">
@@ -425,6 +486,26 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
           <p class="form-hint">The address routing sends as, free in the ETS project. A tunnel is given one by its interface.</p>
         </div>
       </template>
+      <template v-if="can">
+        <div v-if="canVia !== 'socketcan'" class="writes">
+          <div>
+            <b>Listen only</b>
+            <small>The adapter sends nothing on the bus, not even the acknowledgements other nodes need. For a bus with other nodes on it only.</small>
+          </div>
+          <button type="button" class="pb-switch" role="switch" :aria-checked="device.listen_only === true" aria-label="Listen only" @click="setDevice('listen_only', device.listen_only === true ? undefined : true)" />
+        </div>
+        <div class="pair">
+          <div class="form-group">
+            <label class="form-label" for="ind-stale">Uncertain after, ms unheard</label>
+            <input id="ind-stale" class="input" inputmode="numeric" placeholder="3 cycles" :value="shown('stale_ms')" @input="setDevice('stale_ms', ($event.target as HTMLInputElement).value, true)" />
+          </div>
+          <div v-if="canVia === 'serial'" class="form-group">
+            <label class="form-label" for="ind-cbaud">Serial speed</label>
+            <input id="ind-cbaud" class="input" inputmode="numeric" placeholder="115200" :value="shown('serial_baud')" @input="setDevice('serial_baud', ($event.target as HTMLInputElement).value, true)" />
+          </div>
+        </div>
+        <p class="form-hint below">A message not heard for three times its DBC cycle time makes its signals uncertain; 0 never. The serial speed matters only for adapters that are not USB.</p>
+      </template>
       <template v-if="protocol === 'iec104'">
         <div class="writes">
           <div>
@@ -511,7 +592,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </template>
       <div v-if="!broker" class="form-group">
         <label class="form-label" for="ind-timeout">Wait for an answer, ms</label>
-        <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'iec104' ? '10000' : protocol === 'opcua' || mtconnect || protocol === 'knx' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
+        <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'iec104' ? '10000' : can ? '2000' : protocol === 'opcua' || mtconnect || protocol === 'knx' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
       </div>
     </CollapsibleSection>
   </div>

@@ -111,6 +111,18 @@ describe('industrial connections', () => {
     expect(bridgeSpec({ type: 'knx', host: '10.0.0.40', intervalMs: 500 }).request.config.interval_ms).toBeUndefined()
   })
 
+  it('reach a CAN bus through an adapter, SocketCAN or a serial server, with the DBC file', () => {
+    const dbc = 'BO_ 256 EngineData: 8 ECU\n SG_ EngineSpeed : 0|16@1+ (0.25,0) [0|16383.75] "rpm" Gateway\n'
+    const { request } = bridgeSpec({ type: 'can', serialPort: '/dev/ttyACM0', intervalMs: 500, device: { dbc, bitrate: 250000 }, points: [{ name: 'rpm', source: 'EngineData.EngineSpeed' }] })
+    expect(request.source_addr).toBe('/dev/ttyACM0')
+    expect(request.config).toMatchObject({ dbc, bitrate: 250000, points: [{ name: 'rpm' }] })
+    expect(request.config.interval_ms).toBeUndefined()
+    expect(bridgeSpec({ type: 'can', canVia: 'socketcan', host: 'can0' }).request.source_addr).toBe('socketcan:can0')
+    expect(bridgeSpec({ type: 'can', canVia: 'tcp', host: '10.0.0.5', port: 4001 }).request.source_addr).toBe('tcp://10.0.0.5:4001')
+    expect(() => bridgeSpec({ type: 'can' })).toThrow(/serial port/)
+    expect(() => bridgeSpec({ type: 'can', canVia: 'tcp', host: '10.0.0.5' })).toThrow(/port/)
+  })
+
   it('read an MTConnect agent on a schedule, with no points and no writes', () => {
     const { request } = bridgeSpec({ type: 'mtconnect', host: 'http://10.0.0.20', port: 5000, intervalMs: 500, points: [], device: { devices: ['VMC'] } })
     expect(request.source_addr).toBe('http://10.0.0.20:5000')

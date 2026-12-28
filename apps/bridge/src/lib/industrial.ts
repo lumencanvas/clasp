@@ -77,6 +77,11 @@ export const KINDS: Kind[] = [
     preset: { port: 2404 },
   },
   {
+    protocol: 'can', title: 'CAN bus', tech: 'slcan adapter or SocketCAN, with a DBC file',
+    blurb: 'Vehicles, test benches, machines and battery systems: every signal of a DBC file.',
+    preset: { device: { bitrate: 500000 } },
+  },
+  {
     protocol: 'bacnet', title: 'BACnet device', tech: 'BACnet/IP, port 47808',
     blurb: 'Building controllers, air handlers, VAV boxes and meters, by object.',
     preset: {},
@@ -135,6 +140,7 @@ export function deviceNoun(protocol: string): string {
     case 'opcua': return 'server'
     case 'knx': return 'interface'
     case 'iec104': return 'station'
+    case 'can': return 'bus'
     case 'mtconnect': return 'agent'
     case 'sparkplug':
     case 'zigbee2mqtt':

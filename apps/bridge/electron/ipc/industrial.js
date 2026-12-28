@@ -6,7 +6,7 @@
 
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect',
 ];
 
@@ -23,7 +23,7 @@ const LEARNS = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 
 const POLLS = ['mtconnect'];
 
 /** The gateways the device sends to by itself: no poll interval. */
-const PUSHES = ['knx', 'iec104'];
+const PUSHES = ['knx', 'iec104', 'can'];
 
 /** What the log calls each. */
 const NAMES = {
@@ -35,6 +35,7 @@ const NAMES = {
   fins: 'Omron FINS',
   knx: 'KNX',
   iec104: 'IEC 104',
+  can: 'CAN',
   logix: 'Logix',
   ads: 'ADS',
   bacnet: 'BACnet',
@@ -58,6 +59,7 @@ function isIndustrial(type) {
  */
 function deviceAddr(config) {
   const type = config.type || config.protocol;
+  if (type === 'can') return canAddr(config);
   if (type === 'modbus-rtu') {
     const port = String(config.serialPort || '').trim();
     if (!port) throw new Error('Pick the serial port the device is on');
@@ -86,6 +88,27 @@ function deviceAddr(config) {
     throw new Error('Give the port the PLC opens for MC protocol (SLMP) in its Ethernet settings, such as 5000');
   }
   return host;
+}
+
+/**
+ * A CAN bus's interface: an slcan adapter's serial port, a SocketCAN
+ * interface, or an adapter behind a TCP serial server (`canVia`).
+ */
+function canAddr(config) {
+  const via = config.canVia || 'serial';
+  const host = String(config.host || '').trim();
+  if (via === 'socketcan') {
+    if (!host) throw new Error('Give the SocketCAN interface, such as can0');
+    return `socketcan:${host}`;
+  }
+  if (via === 'tcp') {
+    if (!host) throw new Error("Give the serial server's address");
+    if (!config.port) throw new Error("Give the serial server's port");
+    return `tcp://${host}:${config.port}`;
+  }
+  const port = String(config.serialPort || '').trim();
+  if (!port) throw new Error("Pick the CAN adapter's serial port");
+  return port;
 }
 
 /**

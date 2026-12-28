@@ -22,6 +22,7 @@ const DEFAULT_NAMESPACES = {
   fins: '/fins',
   knx: '/knx',
   iec104: '/iec104',
+  can: '/can',
   logix: '/logix',
   ads: '/ads',
   bacnet: '/bacnet',
