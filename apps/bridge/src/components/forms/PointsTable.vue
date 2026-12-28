@@ -20,7 +20,8 @@ const points = computed(() => props.modelValue ?? [])
 const protocol = computed(() => String(props.connection.protocol || props.connection.type))
 const noun = computed(() => deviceNoun(protocol.value))
 // OPC UA, Logix, ADS and BACnet values come typed from the device, and S7
-// and MELSEC ones in the CPU's byte order: only Modbus takes a byte order.
+// and MELSEC and Omron ones in the CPU's byte order: only Modbus takes a
+// byte order.
 const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet'].includes(protocol.value))
 const modbus = computed(() => protocol.value.startsWith('modbus'))
 const canBrowse = computed(() => browses(protocol.value))
@@ -34,6 +35,11 @@ const HINTS: Record<string, { source: string; example: string; csv: string }> = 
   },
   melsec: {
     source: 'A device as GX Works writes it: D100, M0, X1F (hex), ZR1200, D100.F for one bit of a word. A 32-bit value takes two words, low word first.',
+    example: 'D100',
+    csv: 'name,source,type,unit\ntemp,D100,float32,C',
+  },
+  fins: {
+    source: 'An address as CX-Programmer writes it: D100, W10.03 for one bit, 0.01, H5, E0_100, T5 or C3 (as a bool, its flag). A 32-bit value takes two words, low word first.',
     example: 'D100',
     csv: 'name,source,type,unit\ntemp,D100,float32,C',
   },

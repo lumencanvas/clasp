@@ -25,7 +25,7 @@ const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
 
 const PORTS: Record<string, number> = {
-  modbus: 502, s7: 102, melsec: 5000, logix: 44818, ads: 48898, bacnet: 47808,
+  modbus: 502, s7: 102, melsec: 5000, fins: 9600, logix: 44818, ads: 48898, bacnet: 47808,
   sparkplug: 1883, zigbee2mqtt: 1883, 'zwave-js-ui': 1883, chirpstack: 1883,
 }
 /** On a broker: a Sparkplug host or one of the MQTT profiles. */
@@ -181,6 +181,22 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </div>
       <p class="form-hint below">The port and code are the ones the PLC's Ethernet settings open for SLMP (MC protocol): there is no standard port. A PLC set for the other code does not answer. On a Q or L CPU, enable online change there for writes. X and Y are octal on an iQ-F, as GX Works3 shows them.</p>
     </template>
+    <template v-else-if="protocol === 'fins'">
+      <div class="pair">
+        <div class="form-group">
+          <label class="form-label" for="ind-ftransport">Transport</label>
+          <select id="ind-ftransport" class="select" :value="shown('transport') || 'udp'" @change="setDevice('transport', ($event.target as HTMLSelectElement).value === 'udp' ? '' : ($event.target as HTMLSelectElement).value)">
+            <option value="udp">FINS/UDP</option>
+            <option value="tcp">FINS/TCP</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ind-fnode">PLC's node number</label>
+          <input id="ind-fnode" class="input" inputmode="numeric" placeholder="from its IP address" :value="shown('node')" @input="setDevice('node', ($event.target as HTMLInputElement).value, true)" />
+        </div>
+      </div>
+      <p class="form-hint below">Over UDP the PLC's FINS node is the last number of its IP address unless given; a frame to the wrong node goes unanswered. FINS/TCP must be turned on for the port, and then gives the node numbers itself. Writes need the CPU in MONITOR or RUN.</p>
+    </template>
     <div v-else-if="protocol === 'logix'" class="form-group">
       <label class="form-label" for="ind-lslot">Slot</label>
       <input id="ind-lslot" class="input" inputmode="numeric" placeholder="0" :value="shown('slot')" @input="setDevice('slot', ($event.target as HTMLInputElement).value, true)" />
@@ -334,6 +350,18 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
             <option value="connected">connected (falls back by itself)</option>
             <option value="unconnected">unconnected</option>
           </select>
+        </div>
+      </template>
+      <template v-if="protocol === 'fins'">
+        <div class="pair">
+          <div class="form-group">
+            <label class="form-label" for="ind-flocal">This computer's node number</label>
+            <input id="ind-flocal" class="input" inputmode="numeric" placeholder="from its IP address" :value="shown('local_node')" @input="setDevice('local_node', ($event.target as HTMLInputElement).value, true)" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ind-fnetwork">Network</label>
+            <input id="ind-fnetwork" class="input" inputmode="numeric" placeholder="0" :value="shown('network')" @input="setDevice('network', ($event.target as HTMLInputElement).value, true)" />
+          </div>
         </div>
       </template>
       <template v-if="protocol === 'melsec'">

@@ -19,6 +19,7 @@ const DEFAULT_NAMESPACES = {
   opcua: '/opcua',
   s7: '/s7',
   melsec: '/melsec',
+  fins: '/fins',
   logix: '/logix',
   ads: '/ads',
   bacnet: '/bacnet',

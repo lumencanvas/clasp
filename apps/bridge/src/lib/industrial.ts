@@ -42,6 +42,11 @@ export const KINDS: Kind[] = [
     preset: {},
   },
   {
+    protocol: 'fins', title: 'Omron PLC', tech: 'FINS over UDP or TCP, port 9600',
+    blurb: 'CJ2, CP1, CS1, NJ and NX, by memory address: D100, W10.03, E0_100.',
+    preset: {},
+  },
+  {
     protocol: 'logix', title: 'Allen-Bradley controller', tech: 'EtherNet/IP, port 44818',
     blurb: 'ControlLogix, CompactLogix and Micro800, by tag name.',
     preset: {},
@@ -109,6 +114,7 @@ export function deviceNoun(protocol: string): string {
   switch (protocol) {
     case 's7': return 'PLC'
     case 'melsec': return 'PLC'
+    case 'fins': return 'PLC'
     case 'logix': return 'controller'
     case 'ads': return 'PLC'
     case 'opcua': return 'server'

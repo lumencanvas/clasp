@@ -88,6 +88,8 @@ describe('industrial connections', () => {
     expect(() => bridgeSpec({ type: 'melsec', host: '10.0.0.9' })).toThrow(/port the PLC opens/)
     expect(bridgeSpec({ type: 'melsec', host: '10.0.0.9', port: 5000 }).request.source_addr).toBe('10.0.0.9:5000')
     expect(bridgeSpec({ type: 'melsec', host: '10.0.0.9:5002' }).request.source_addr).toBe('10.0.0.9:5002')
+    // FINS takes its standard port when none is given.
+    expect(bridgeSpec({ type: 'fins', host: '10.0.0.9' }).request.source_addr).toBe('10.0.0.9')
   })
 
   it('are read always, and written only with writes on', () => {

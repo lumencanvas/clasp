@@ -6,7 +6,7 @@
 
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn',
 ];
 
@@ -25,6 +25,7 @@ const NAMES = {
   opcua: 'OPC UA',
   s7: 'S7',
   melsec: 'MELSEC',
+  fins: 'Omron FINS',
   logix: 'Logix',
   ads: 'ADS',
   bacnet: 'BACnet',

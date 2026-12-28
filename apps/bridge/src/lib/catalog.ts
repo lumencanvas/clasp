@@ -71,7 +71,7 @@ export const CATEGORIES: Category[] = [
     title: 'Test signals', blurb: 'A slow wave, a fast wave and a beat, to try a patch with no gear.',
   },
   {
-    id: 'industrial-in', side: 'in', icon: 'factory', tech: 'S7, MELSEC, Logix, ADS, Modbus, OPC UA, BACnet, Sparkplug B',
+    id: 'industrial-in', side: 'in', icon: 'factory', tech: 'S7, MELSEC, FINS, Logix, ADS, Modbus, OPC UA, BACnet, Sparkplug B',
     title: 'PLC or industrial gear', blurb: 'Read tags from PLCs, meters, building controllers and SCADA servers.',
     kinds: KINDS,
   },
@@ -121,7 +121,7 @@ export const CATEGORIES: Category[] = [
     title: 'Something on the Studio', blurb: 'Set an address that apps on this Studio read.',
   },
   {
-    id: 'industrial-out', side: 'out', icon: 'factory', tech: 'S7, MELSEC, Logix, ADS, Modbus, OPC UA, BACnet, Sparkplug B',
+    id: 'industrial-out', side: 'out', icon: 'factory', tech: 'S7, MELSEC, FINS, Logix, ADS, Modbus, OPC UA, BACnet, Sparkplug B',
     title: 'PLC or industrial gear', blurb: 'Write setpoints, run flags and coils.',
     // Set up to be written: only points made readwrite take values.
     kinds: KINDS.map((k) => ({ ...k, preset: { ...k.preset, writes: true } })),
