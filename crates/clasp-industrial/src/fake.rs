@@ -23,6 +23,8 @@ pub(crate) struct FakeDevice {
     /// The link is down: connects and reads fail.
     pub down: AtomicBool,
     pub reads: AtomicU32,
+    /// How long a connect takes, in milliseconds.
+    pub connect_ms: AtomicU32,
     pub writes: Mutex<Vec<(Location, Vec<u8>)>>,
 }
 
@@ -103,6 +105,10 @@ impl Memory for FakeDriver {
     }
 
     async fn connect(&mut self) -> Result<(), DriverError> {
+        let wait = self.device.connect_ms.load(Ordering::SeqCst);
+        if wait > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(u64::from(wait))).await;
+        }
         if self.device.down.load(Ordering::SeqCst) {
             return Err(DriverError::Link("refused".into()));
         }

@@ -5,7 +5,7 @@ use clasp_bridge::{Bridge, BridgeConfig, BridgeError, BridgeEvent, Result};
 use clasp_core::{Message, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -108,6 +108,7 @@ impl Bridge for IndustrialBridge {
                 self.command(Command::Write {
                     address: set.address,
                     value: set.value,
+                    at: Instant::now(),
                 })
                 .await
             }
@@ -119,6 +120,7 @@ impl Bridge for IndustrialBridge {
                     self.command(Command::Write {
                         address: publish.address,
                         value,
+                        at: Instant::now(),
                     })
                     .await
                 }

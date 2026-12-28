@@ -219,8 +219,14 @@ pub fn to_metric(datatype: DataType, value: &Value) -> Result<MetricValue, Strin
         DataType::UInt16 => MetricValue::from(fits(int()?, 0, u16::MAX.into())? as u16),
         DataType::UInt32 => MetricValue::from(fits(int()?, 0, u32::MAX.into())? as u32),
         DataType::UInt64 => MetricValue::from(fits(int()?, 0, i64::MAX)? as u64),
-        DataType::Float => MetricValue::from(float()? as f32),
-        DataType::Double => MetricValue::from(float()?),
+        DataType::Float => MetricValue::from(crate::datatype::float32(float()?)?),
+        DataType::Double => {
+            let f = float()?;
+            if !f.is_finite() {
+                return Err("expects a number, not NaN or infinity".into());
+            }
+            MetricValue::from(f)
+        }
         DataType::Boolean => MetricValue::from(match value {
             Value::Bool(b) => *b,
             Value::Int(0) => false,

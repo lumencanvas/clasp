@@ -168,7 +168,7 @@ pub(super) fn to_mms(spec: &TypeSpec, value: &Value) -> Result<Mms, String> {
             if *format_width > 32 {
                 Mms::Float64(f)
             } else {
-                Mms::Float32(f as f32)
+                Mms::Float32(crate::datatype::float32(f)?)
             }
         }
         TypeSpec::VisibleString(most) | TypeSpec::MmsString(most) => {

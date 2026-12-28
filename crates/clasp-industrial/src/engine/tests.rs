@@ -365,3 +365,78 @@ async fn a_lost_link_is_down_refuses_writes_and_comes_back() {
     assert_eq!(run.links, vec![true, false, true]);
     assert!(device.writes.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_nan_or_a_value_outside_the_range_is_never_written() {
+    let device = Arc::new(FakeDevice::default());
+    device.word(4, 0, 40);
+    let mut run = start(
+        json!({"interval_ms": 1000, "writes": true, "points": [
+            {"name": "sp", "source": "w:0", "access": "rw", "range": [20, 80]},
+            {"name": "arm_me", "source": "w:1", "access": "rw", "arm": 5}
+        ]}),
+        Arc::clone(&device),
+    )
+    .await;
+    assert!(run.until(|r| r.at("/dev/sp").is_some()).await);
+    for bad in [
+        Value::Float(f64::NAN),
+        Value::Float(f64::INFINITY),
+        Value::Bool(false),
+        Value::String("95".into()),
+        Value::String("hot".into()),
+    ] {
+        run.write("/dev/sp", bad).await;
+    }
+    // A NaN does not arm.
+    run.write("/dev/_arm/arm_me", Value::Float(f64::NAN)).await;
+    run.write("/dev/arm_me", Value::Int(3)).await;
+    // Refusals of one point close together are said once, then counted.
+    let said = |r: &Run, what: &str| r.errors.iter().any(|e| e.contains(what));
+    assert!(
+        run.until(|r| said(r, "NaN") && said(r, "4 more times") && said(r, "arm it first"))
+            .await,
+        "{:?}",
+        run.errors
+    );
+    assert!(said(&run, "from 20 to 80"), "{:?}", run.errors);
+    assert!(device.writes.lock().unwrap().is_empty());
+    // A number in range goes.
+    run.write("/dev/sp", Value::Int(60)).await;
+    assert!(
+        run.until(|_| !device.writes.lock().unwrap().is_empty())
+            .await
+    );
+    run.bridge.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_write_that_waited_too_long_for_the_device_is_refused() {
+    let device = Arc::new(FakeDevice::default());
+    device.word(4, 0, 40);
+    device.connect_ms.store(
+        super::writes::LATE.as_millis() as u32 + 1500,
+        Ordering::SeqCst,
+    );
+    let mut run = start(
+        json!({"interval_ms": 1000, "writes": true, "points": [
+            {"name": "sp", "source": "w:0", "access": "rw"}
+        ]}),
+        Arc::clone(&device),
+    )
+    .await;
+    // Sent while the device is still connecting.
+    run.write("/dev/sp", Value::Int(55)).await;
+    // The connect takes longer than one wait of `until`.
+    let mut refused = false;
+    for _ in 0..3 {
+        if run.until(|r| !r.errors.is_empty()).await {
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused);
+    assert!(run.errors[0].contains("not sent late"), "{:?}", run.errors);
+    assert!(device.writes.lock().unwrap().is_empty());
+    run.bridge.stop().await.unwrap();
+}

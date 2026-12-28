@@ -201,7 +201,9 @@ pub fn encode(value: &Value, ty: DataType) -> Result<Vec<u8>, String> {
             let size = usize::from(b).div_ceil(8);
             (v as u64).to_le_bytes()[..size].to_vec()
         }
-        DataType::Real32 => (number(value)? as f32).to_le_bytes().to_vec(),
+        DataType::Real32 => crate::datatype::float32(number(value)?)?
+            .to_le_bytes()
+            .to_vec(),
         DataType::Real64 => number(value)?.to_le_bytes().to_vec(),
         DataType::Text => match value {
             Value::String(s) => s.as_bytes().to_vec(),

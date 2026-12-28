@@ -5,6 +5,11 @@
 //! the point takes. Anything else is refused, said in the log, counted in
 //! the status, and the device's value put back where the write landed (see
 //! [`super::put_back`]).
+//!
+//! A write that waited longer than [`LATE`] for the device (a connect, a
+//! slow poll, a file being downloaded) is refused, not applied late: a
+//! breaker an operator meant to close a minute ago may not be one they
+//! still mean to close. An arm counts from when it was sent.
 
 use clasp_core::Value;
 use std::time::Instant;
@@ -13,17 +18,35 @@ use tracing::info;
 use super::Engine;
 use crate::driver::DriverError;
 
+/// How long a write may wait for the device before it is refused.
+pub(crate) const LATE: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl Engine {
-    pub(super) async fn write(&mut self, address: &str, value: Value) -> Result<(), DriverError> {
+    pub(super) async fn write(
+        &mut self,
+        address: &str,
+        value: Value,
+        at: Instant,
+    ) -> Result<(), DriverError> {
         if let Some(&index) = self.by_arm.get(address) {
-            let arming =
-                matches!(value, Value::Bool(true)) || value.as_f64().is_some_and(|n| n != 0.0);
-            self.armed[index] = arming.then(Instant::now);
+            let arming = matches!(value, Value::Bool(true))
+                || value.as_f64().is_some_and(|n| n.is_finite() && n != 0.0);
+            self.armed[index] = arming.then_some(at);
             return Ok(());
         }
         let Some(&index) = self.by_address.get(address) else {
             return Ok(());
         };
+        let waited = at.elapsed();
+        if waited > LATE {
+            let why = format!(
+                "it waited {:.1} s for the device, longer than {} s, so it was not sent late",
+                waited.as_secs_f64(),
+                LATE.as_secs()
+            );
+            self.refused(index, value, why).await;
+            return Ok(());
+        }
         let raw = match self.check(index, &value) {
             Ok(raw) => raw,
             Err(why) => {

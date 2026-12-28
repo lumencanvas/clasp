@@ -214,9 +214,24 @@ impl Point {
     /// The raw value to write for `value`, refusing one outside the
     /// point's range or of the wrong type.
     pub fn to_raw(&self, value: &Value) -> Result<Value, String> {
-        if let (Some((low, high)), Some(n)) = (self.range, value.as_f64()) {
-            if n < low || n > high {
-                return Err(format!("expects a value from {low} to {high}"));
+        // Never written: no device takes them as meant, and a NaN reads as
+        // true where a value is a switch.
+        if let Value::Float(f) = value {
+            if !f.is_finite() {
+                return Err("expects a number, not NaN or infinity".into());
+            }
+        }
+        if let Some((low, high)) = self.range {
+            // A range is a number's: true and false count as 1 and 0, text
+            // must be a number.
+            let n = match value {
+                Value::Bool(b) => Some(f64::from(u8::from(*b))),
+                Value::String(s) => s.trim().parse::<f64>().ok().filter(|n| n.is_finite()),
+                other => other.as_f64(),
+            };
+            match n {
+                Some(n) if n >= low && n <= high => {}
+                _ => return Err(format!("expects a value from {low} to {high}")),
             }
         }
         match &self.scale {

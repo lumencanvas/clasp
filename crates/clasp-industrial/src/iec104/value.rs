@@ -108,6 +108,7 @@ pub fn command(kind: CommandKind, value: &Value) -> Result<Command, String> {
     let on = || match value {
         Value::Bool(b) => Ok(*b),
         Value::Int(i) => Ok(*i != 0),
+        Value::Float(f) if f.is_nan() => Err("NaN is not on or off".into()),
         Value::Float(f) => Ok(*f != 0.0),
         Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
             "on" | "true" | "close" | "closed" | "1" => Ok(true),

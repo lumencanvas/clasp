@@ -27,8 +27,12 @@ use status::Status;
 /// What the bridge hands the engine.
 #[derive(Debug)]
 pub(crate) enum Command {
-    /// Someone set or sent a value under the namespace.
-    Write { address: String, value: Value },
+    /// Someone set or sent a value under the namespace, at `at`.
+    Write {
+        address: String,
+        value: Value,
+        at: Instant,
+    },
     /// The router held this value from before.
     Held { address: String, value: Value },
 }
@@ -214,10 +218,13 @@ impl Engine {
             };
             match woke {
                 Woke::Stopped => return false,
-                Woke::Command(Command::Write { address, value }) => {
+                Woke::Command(Command::Write { address, value, .. }) => {
                     self.refuse_unconnected(&address, value).await
                 }
-                Woke::Command(Command::Held { .. }) | Woke::Poll(_) | Woke::Pushed(_) => {}
+                // A quality reason the router kept is still taken, so a
+                // good read once back clears it.
+                Woke::Command(Command::Held { address, value }) => self.held(&address, &value),
+                Woke::Poll(_) | Woke::Pushed(_) => {}
                 Woke::PutBack => self.put_back_owed().await,
                 Woke::Retry => return true,
             }
@@ -227,7 +234,7 @@ impl Engine {
 
     async fn command(&mut self, command: Command) -> Result<(), DriverError> {
         match command {
-            Command::Write { address, value } => self.write(&address, value).await,
+            Command::Write { address, value, at } => self.write(&address, value, at).await,
             Command::Held { address, value } => {
                 self.held(&address, &value);
                 Ok(())

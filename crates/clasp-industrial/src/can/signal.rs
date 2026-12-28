@@ -148,7 +148,7 @@ impl Layout {
         let raw = (value - self.offset) / self.factor;
         if self.float {
             return Ok(if self.size == 32 {
-                u64::from((raw as f32).to_bits())
+                u64::from(crate::datatype::float32(raw)?.to_bits())
             } else {
                 raw.to_bits()
             });
