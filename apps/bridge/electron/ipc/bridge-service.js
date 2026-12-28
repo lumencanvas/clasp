@@ -69,6 +69,14 @@ function browseOnService({ protocol, addr, options, at }) {
   }, BROWSE_TIMEOUT_MS);
 }
 
+/** The points an IED's SCL file gives, as the IEC 61850 gateway makes them. */
+function sclPointsOnService({ scl, ied }) {
+  return signalReplies.request((requestId) => {
+    if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
+    sendToBridge({ type: 'scl_points', request_id: requestId, scl, ied: ied || null });
+  });
+}
+
 function handleBridgeMessage(message) {
   if (signalReplies.handle(message)) return;
   const mainWindow = getMainWindow();
@@ -284,6 +292,7 @@ module.exports = {
   sendSignalToBridge,
   listMidiPortsFromService,
   browseOnService,
+  sclPointsOnService,
   handleBridgeMessage,
   startBridgeService,
   stopBridgeService,

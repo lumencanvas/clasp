@@ -346,7 +346,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       <input id="ind-ica" class="input" inputmode="numeric" placeholder="1" :value="shown('common_address')" @input="setDevice('common_address', ($event.target as HTMLInputElement).value, true)" />
       <p class="form-hint">The station's address, as its configuration says; a point can name another, 2/4001. Most stations take commands only from masters they are set up for: ask for this computer's address to be added.</p>
     </div>
-    <Iec61850Settings v-else-if="protocol === 'iec61850'" :device="device" @patch="(d) => update('device', d)" @set="setDevice" />
+    <Iec61850Settings v-else-if="protocol === 'iec61850'" :device="device" :points="modelValue.points ?? []" @patch="(d) => update('device', d)" @set="setDevice" @points="(p) => update('points', p)" />
     <div v-else-if="protocol === 'logix'" class="form-group">
       <label class="form-label" for="ind-lslot">Slot</label>
       <input id="ind-lslot" class="input" inputmode="numeric" placeholder="0" :value="shown('slot')" @input="setDevice('slot', ($event.target as HTMLInputElement).value, true)" />

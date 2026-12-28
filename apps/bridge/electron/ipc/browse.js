@@ -5,7 +5,7 @@
 
 const { ipcMain } = require('electron');
 const { bridgeSpec } = require('./bridge-spec');
-const { browseOnService } = require('./bridge-service');
+const { browseOnService, sclPointsOnService } = require('./bridge-service');
 
 /** The devices that can be looked through. */
 const BROWSES = ['opcua', 'logix', 'ads', 'bacnet', 'mbus', 'canopen', 'iec61850'];
@@ -24,6 +24,15 @@ function registerBrowseHandler() {
   ipcMain.handle('browse-device', async (_event, { connection, at }) => {
     try {
       return { success: true, data: await browseOnService(browseRequest(connection, at)) };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  });
+  // An IED's SCL file, read by the service into points.
+  ipcMain.handle('scl-points', async (_event, { scl, ied }) => {
+    try {
+      const data = await sclPointsOnService({ scl: String(scl ?? ''), ied: ied ? String(ied) : null });
+      return { success: true, points: data.points ?? [] };
     } catch (e) {
       return { success: false, error: e.message };
     }

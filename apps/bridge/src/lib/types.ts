@@ -464,6 +464,7 @@ export interface ClaspAPI {
   sendTestSignalBatch: (signals: any[]) => Promise<any>
   routeSignal: (signal: { sourceId?: string; protocol: AnyProtocol; address: string; value: any }) => Promise<{ success: boolean; error?: string }>
   browseDevice?: (connection: Partial<Connection>, at?: string) => Promise<{ success: true; data: Browsed } | { success: false; error: string }>
+  sclPoints?: (scl: string, ied?: string) => Promise<{ success: true; points: PointConfig[] } | { success: false; error: string }>
   startLearnMode: (target: string) => Promise<void>
   stopLearnMode: () => Promise<void>
   getAppVersion: () => Promise<string>

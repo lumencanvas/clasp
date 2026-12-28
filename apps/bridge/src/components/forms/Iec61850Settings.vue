@@ -1,13 +1,45 @@
 <script setup lang="ts">
-// IEC 61850's own settings, for the industrial form: the report control
-// blocks to enable (their data sets' points then come on change, the rest
-// are read every interval), and who and where a control says it comes
-// from, which the IED checks against the bay's local or remote switch.
-const props = defineProps<{ device: Record<string, unknown> }>()
+// IEC 61850's own settings, for the industrial form: points from the
+// IED's SCL file, the report control blocks to enable (their data sets'
+// points then come on change, the rest are read every interval), and who
+// and where a control says it comes from, which the IED checks against
+// the bay's local or remote switch.
+import { ref } from 'vue'
+import type { PointConfig } from '../../lib/points'
+import { mergeSclPoints, sclSaid } from '../../lib/scl'
+
+const props = defineProps<{ device: Record<string, unknown>; points: PointConfig[] }>()
 const emit = defineEmits<{
   patch: [device: Record<string, unknown>]
   set: [key: string, value: string | number | boolean | undefined, numeric?: boolean]
+  points: [points: PointConfig[]]
 }>()
+
+const ied = ref('')
+const said = ref('')
+const problem = ref('')
+
+/** An SCL file, read by the bridge service into the points table. */
+async function loadScl(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  said.value = ''
+  problem.value = ''
+  const read = window.clasp?.sclPoints
+  if (!read) {
+    problem.value = 'Reading an SCL file needs the desktop app.'
+    return
+  }
+  const answer = await read(await file.text(), ied.value.trim() || undefined)
+  if (!answer.success) {
+    problem.value = answer.error
+    return
+  }
+  emit('points', mergeSclPoints(props.points, answer.points))
+  said.value = sclSaid(file.name, answer.points)
+}
 
 const shown = (key: string) => (props.device[key] === undefined ? '' : String(props.device[key]))
 
@@ -28,6 +60,18 @@ const ORIGINS = ['remote', 'station', 'bay', 'maintenance', 'automatic-remote', 
 </script>
 
 <template>
+  <div class="pair">
+    <div class="form-group">
+      <label class="form-label">SCL file</label>
+      <label class="pb-btn small">Load an SCL file<input type="file" accept=".icd,.cid,.iid,.scd,.xml" style="display: none" @change="loadScl" /></label>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="ind-ied">IED in the file</label>
+      <input id="ind-ied" v-model="ied" class="input" placeholder="only one" spellcheck="false" />
+    </div>
+  </div>
+  <p class="form-hint below">{{ said }} Loading the IED's ICD, CID or SCD puts its data sets' members and its controls, with their states, in the points; points already there keep what you set. Name the IED when the file has several.</p>
+  <p v-if="problem" class="form-hint" style="color: var(--color-error)">{{ problem }}</p>
   <div class="form-group">
     <label class="form-label" for="ind-reports">Reports</label>
     <textarea id="ind-reports" class="input" rows="2" spellcheck="false" placeholder="LD0/LLN0$BR$brcb01" :value="reportsText()" @change="setReports(($event.target as HTMLTextAreaElement).value)" />
