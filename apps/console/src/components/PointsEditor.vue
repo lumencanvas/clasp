@@ -26,11 +26,12 @@ const typed = computed(() => props.protocol === 'opcua' || logix.value || ads.va
 // What the device is called: an OPC UA server, a Logix controller, a
 // TwinCAT PLC, a BACnet device.
 const device = computed(() => (logix.value ? 'controller' : ads.value ? 'PLC' : bacnet.value ? 'device' : 'server'))
-// S7 values are big endian, as S7 CPUs hold them, and MELSEC values low
-// word first, as its CPUs hold them: no byte order either.
+// S7 values are big endian, as S7 CPUs hold them, and MELSEC and Omron
+// values low word first, as their CPUs hold them: no byte order either.
 const s7 = computed(() => props.protocol === 's7')
 const melsec = computed(() => props.protocol === 'melsec')
-const ordered = computed(() => !typed.value && !s7.value && !melsec.value)
+const fins = computed(() => props.protocol === 'fins')
+const ordered = computed(() => !typed.value && !s7.value && !melsec.value && !fins.value)
 const sourceHint = computed(() =>
   bacnet.value
     ? 'an object, as building tools write it: AV3, analog-value:3, BO1; a property after a dot, AI1.units, else its present value. An analog value is a number, a binary one on or off, a multi-state one its state from 1.'
@@ -40,15 +41,17 @@ const sourceHint = computed(() =>
     ? "a tag's name as Studio 5000 writes it: Line_Speed, Pump.Amps for a member, Recipe[3] for an element, Program:MainProgram.Step for a program's tag, Status.3 for one bit. Type is optional: the controller says it."
     : typed.value
     ? 'a node id: ns=2;s=Line1.Temp, i=2258, or nsu=urn:plant;s=Temp to name the namespace by URI. Type is optional: the server says it.'
+    : fins.value
+    ? 'an address as CX-Programmer writes it: D100, W10.03 for one bit, 0.01 for a CIO bit, H5, A448, E0_100 for an extended memory bank, T5 or C3 for a timer or counter (a bool for its flag). A word is a 16-bit type, or a 32-bit one across two words, low word first.'
     : melsec.value
     ? 'a device as GX Works writes it: D100, M0, X1F (hex), ZR1200, TN5, D100.F for one bit of a word. A bit device is a bool; a word device a 16-bit type, or a 32-bit one across two words, low word first. A string runs two characters to a word.'
     : s7.value
       ? 'an S7 address as STEP 7 writes it: DB1.DBD4, DB1.DBX0.1 for a bit, MW10, IW2, PQW256 (only written), T5. Its size letter fits the type: W for an int, D for a real or dint, B for a byte, and for a string the byte it starts at.'
       : '40001, hr:0, coil:5, 40001.3 for one bit, 40001@2 for unit 2.',
 )
-const sourceExample = computed(() => (bacnet.value ? 'AV3' : ads.value ? 'MAIN.fTemp' : logix.value ? 'Line_Speed' : typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : melsec.value ? 'D100' : '40001'))
+const sourceExample = computed(() => (bacnet.value ? 'AV3' : ads.value ? 'MAIN.fTemp' : logix.value ? 'Line_Speed' : typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : melsec.value || fins.value ? 'D100' : '40001'))
 const csvExample = computed(() =>
-  bacnet.value ? 'name,source,unit\nsetpoint,AV3,C' : ads.value ? 'name,source,unit\ntemp,MAIN.fTemp,C' : logix.value ? 'name,source,unit\nspeed,Line_Speed,m/min' : typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : melsec.value ? 'name,source,type,unit\ntemp,D100,float32,C' : 'name,source,type,unit\ntemp,40001,float32,C',
+  bacnet.value ? 'name,source,unit\nsetpoint,AV3,C' : ads.value ? 'name,source,unit\ntemp,MAIN.fTemp,C' : logix.value ? 'name,source,unit\nspeed,Line_Speed,m/min' : typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : melsec.value || fins.value ? 'name,source,type,unit\ntemp,D100,float32,C' : 'name,source,type,unit\ntemp,40001,float32,C',
 )
 const columns = computed(() => (ordered.value ? 12 : 11))
 const flagged = computed(() => namedPoint(props.problem))
