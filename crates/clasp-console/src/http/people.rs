@@ -100,15 +100,48 @@ pub(crate) async fn change(
 ) -> Result<StatusCode, ApiError> {
     caller.may(Action::ManagePeople)?;
     caller.person()?;
+    let new_role = body.role.as_deref().map(role).transpose()?;
+    let rename = body.rename.map(|n| n.trim().to_string());
     let change = PersonChange {
-        role: body.role.as_deref().map(role).transpose()?,
-        rename: body.rename.map(|n| n.trim().to_string()),
+        role: new_role,
+        rename: rename.clone(),
         password: body.password,
         locked: body.locked,
         namespaces: body.namespaces,
     };
-    blocking(move || state.accounts.change(&caller.user.name, &name, change)).await??;
+    let (shared, by, was) = (state.clone(), caller.user.name.clone(), name.clone());
+    blocking(move || shared.accounts.change(&by, &was, change)).await??;
+    let now = rename
+        .filter(|n| *n != name)
+        .unwrap_or_else(|| name.clone());
+    if now != name {
+        let (shared, was, now) = (state.clone(), name.clone(), now.clone());
+        blocking(move || shared.api_keys.rename_maker(&was, &now))
+            .await?
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    }
+    // Only an admin makes keys, and a key keeps the role it was made with:
+    // once its maker is no longer an admin, their keys go, or one made the
+    // day before would keep the power they lost.
+    if new_role.is_some_and(|r| r != Role::Admin) {
+        revoke_keys_of(&state, &caller, &now).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn revoke_keys_of(state: &Shared, caller: &Caller, name: &str) -> Result<(), ApiError> {
+    let (shared, name) = (state.clone(), name.to_string());
+    let gone = blocking(move || shared.api_keys.revoke_made_by(&name)).await?;
+    for key in gone {
+        state.accounts.audit.record(
+            &caller.user.name,
+            "revoke-api-key",
+            &key.label,
+            Some(format!("{}, with {}", key.id, key.created_by)),
+            Some(caller.ip.to_string()),
+        );
+    }
+    Ok(())
 }
 
 pub(crate) async fn remove(
@@ -120,16 +153,6 @@ pub(crate) async fn remove(
     caller.person()?;
     state.accounts.remove(&caller.user.name, &name)?;
     // The keys they made for scripts go with them.
-    let shared = state.clone();
-    let gone = blocking(move || shared.api_keys.revoke_made_by(&name)).await?;
-    for key in gone {
-        state.accounts.audit.record(
-            &caller.user.name,
-            "revoke-api-key",
-            &key.label,
-            Some(format!("{}, with {}", key.id, key.created_by)),
-            Some(caller.ip.to_string()),
-        );
-    }
+    revoke_keys_of(&state, &caller, &name).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -182,3 +182,61 @@ async fn removing_a_person_revokes_the_keys_they_made() {
         StatusCode::OK
     );
 }
+
+#[tokio::test]
+async fn keys_follow_their_maker_through_a_rename_and_go_when_they_are_demoted() {
+    let rig = rig("api-keys-demoted");
+    let admin = rig.admin().await;
+    let added = rig
+        .call(
+            "POST",
+            "/api/people",
+            Some(&admin),
+            Some(json!({"name": "otto", "role": "admin", "password": OTHER})),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let otto = rig.login("otto", OTHER).await;
+    let changed = rig
+        .call(
+            "POST",
+            "/api/password",
+            Some(&otto),
+            Some(json!({"current": OTHER, "new": "amber canyon wool drift"})),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::NO_CONTENT);
+    let (ottos, _) = mint(&rig, &otto, "otto's script", "admin").await;
+    let overview = |key: String| {
+        let rig = &rig;
+        async move {
+            scripted(rig, "GET", "/api/overview", &key, None)
+                .await
+                .status
+        }
+    };
+
+    let renamed = rig
+        .call(
+            "PATCH",
+            "/api/people/otto",
+            Some(&admin),
+            Some(json!({"rename": "otto2"})),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::NO_CONTENT, "{}", renamed.body);
+    assert_eq!(overview(ottos.clone()).await, StatusCode::OK);
+    let keys = rig.call("GET", "/api/api-keys", Some(&admin), None).await;
+    assert_eq!(keys.body[0]["created_by"], "otto2", "{}", keys.body);
+
+    let demoted = rig
+        .call(
+            "PATCH",
+            "/api/people/otto2",
+            Some(&admin),
+            Some(json!({"role": "viewer"})),
+        )
+        .await;
+    assert_eq!(demoted.status, StatusCode::NO_CONTENT, "{}", demoted.body);
+    assert_eq!(overview(ottos).await, StatusCode::UNAUTHORIZED);
+}

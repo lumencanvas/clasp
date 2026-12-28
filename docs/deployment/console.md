@@ -122,7 +122,7 @@ With sign-in on (`--auth-port`), **Access** makes keys for clients: a label, one
 
 ## Keys for Scripts
 
-A script calls the console's own API, the one its pages use, with a key made under **Keys for scripts** on **People and audit**. An admin names the key, picks the role it acts with (viewer, operator or admin) and how long it works (30 days, 90 days, a year, or until revoked). The key, starting `clasp_ck_`, is shown once; the console keeps its SHA-256 hash in `api-keys.json` in its data folder, with when and from where it was last used.
+A script calls the console's own API, the one its pages use, with a key made under **Keys for scripts** on **People and audit**. An admin names the key, picks the role it acts with (viewer, operator or admin) and how long it works (30 days, 90 days, a year, or until revoked). The key, starting `clasp_ck_`, is shown once; the console keeps its SHA-256 hash in `api-keys.json` in its data folder, with when and from where it was last used. A key goes when the admin who made it is removed or stops being an admin, and stays theirs when they are renamed.
 
 ```bash
 curl -H "Authorization: Bearer $CLASP_CONSOLE_KEY" http://127.0.0.1:7380/api/overview

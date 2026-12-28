@@ -156,6 +156,23 @@ impl ApiKeys {
         gone
     }
 
+    /// The keys `person` made are theirs under `name` now, so they still
+    /// go when that person is removed.
+    pub fn rename_maker(&self, person: &str, name: &str) -> Result<(), String> {
+        let _one = self.change();
+        let mut next = self.keys.read().unwrap().clone();
+        let mut any = false;
+        for key in next.iter_mut().filter(|k| k.created_by == person) {
+            key.created_by = name.to_string();
+            any = true;
+        }
+        if any {
+            self.save(&next)?;
+            *self.keys.write().unwrap() = next;
+        }
+        Ok(())
+    }
+
     /// The live key a token is, if it is one.
     pub fn find(&self, token: &str, now: u64) -> Option<ApiKey> {
         if !token.starts_with(PREFIX) {
