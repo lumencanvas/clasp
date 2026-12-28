@@ -153,12 +153,14 @@ pub async fn browse(settings: &Settings, at: Option<&str>) -> std::result::Resul
         }
     }
     let _ = gateway.stop().await;
+    let mut waiting = 0;
     if let Some(Value::Map(status)) = values.get(&format!("{}/_status", settings.namespace)) {
         if let Some(Value::String(e)) = status.get("error") {
             if signals.is_empty() {
                 return Err(e.clone());
             }
         }
+        waiting = status.get("waiting").and_then(Value::as_i64).unwrap_or(0);
     }
     let at = at.map(|a| a.trim_matches('/')).filter(|a| !a.is_empty());
     let prefix = format!("{}/", settings.namespace);
@@ -229,6 +231,18 @@ pub async fn browse(settings: &Settings, at: Option<&str>) -> std::result::Resul
             };
             f.description = Some(format!("{n} {what}{}", if n == 1 { "" } else { "s" }));
         }
+    }
+    // RawData heard, but its metadata not yet: say so, not "nothing".
+    if found.is_empty() && waiting > 0 {
+        let what = if waiting == 1 {
+            "1 data set heard waits for its metadata".to_string()
+        } else {
+            format!("{waiting} data sets heard wait for their metadata")
+        };
+        return Err(format!(
+            "{what}, sent as RawData: give it under datasets, or listen longer \
+             (browse_ms) for the publisher to announce it"
+        ));
     }
     let more = found.len() > MOST_FOUND;
     found.truncate(MOST_FOUND);

@@ -339,3 +339,63 @@ async fn json_and_uadp_from_a_broker() {
     gw.stop().await.unwrap();
     broker.stop();
 }
+
+fn listening(port: u16, options: Json) -> clasp_industrial::pubsub::Settings {
+    clasp_industrial::pubsub::Settings::from_options(
+        "browse",
+        &format!("opc.udp://127.0.0.1:{port}"),
+        &options,
+    )
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browse_lists_publishers_then_data_sets_then_fields() {
+    let port = free_port();
+    let settings = listening(port, json!({"namespace": "/ps", "browse_ms": 1500}));
+    let stop = publish(port, true, true);
+    let top = clasp_industrial::pubsub::browse(&settings, None)
+        .await
+        .unwrap();
+    assert_eq!(top.found.len(), 1, "{:?}", top.found);
+    assert_eq!(top.found[0].source, "2234");
+    assert_eq!(top.found[0].class, "folder");
+    assert_eq!(top.found[0].description.as_deref(), Some("1 data set"));
+    let sets = clasp_industrial::pubsub::browse(&settings, Some("2234"))
+        .await
+        .unwrap();
+    assert_eq!(sets.found[0].source, "2234/Boiler");
+    assert_eq!(sets.found[0].description.as_deref(), Some("3 fields"));
+    let fields = clasp_industrial::pubsub::browse(&settings, Some("2234/Boiler"))
+        .await
+        .unwrap();
+    let temp = fields
+        .found
+        .iter()
+        .find(|f| f.name == "Temperature")
+        .expect("Temperature");
+    assert_eq!(temp.class, "variable");
+    assert_eq!(temp.data_type.as_deref(), Some("f64"));
+    assert!(!temp.writable);
+    assert!(matches!(temp.value, Some(Value::Float(_))));
+    stop.send(()).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browse_says_when_raw_data_waits_for_metadata() {
+    let port = free_port();
+    let settings = listening(
+        port,
+        json!({"namespace": "/ps", "browse_ms": 800, "discovery": false}),
+    );
+    let stop = publish(port, true, false);
+    let said = clasp_industrial::pubsub::browse(&settings, None)
+        .await
+        .unwrap_err();
+    assert!(
+        said.contains("1 data set heard waits for its metadata"),
+        "{said}"
+    );
+    assert!(said.contains("datasets"), "{said}");
+    stop.send(()).unwrap();
+}
