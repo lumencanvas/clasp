@@ -20,6 +20,7 @@ const DEFAULT_NAMESPACES = {
   s7: '/s7',
   melsec: '/melsec',
   fins: '/fins',
+  knx: '/knx',
   logix: '/logix',
   ads: '/ads',
   bacnet: '/bacnet',

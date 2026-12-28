@@ -25,7 +25,7 @@ const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
 
 const PORTS: Record<string, number> = {
-  modbus: 502, s7: 102, melsec: 5000, fins: 9600, logix: 44818, ads: 48898, bacnet: 47808,
+  modbus: 502, s7: 102, melsec: 5000, fins: 9600, knx: 3671, logix: 44818, ads: 48898, bacnet: 47808,
   sparkplug: 1883, zigbee2mqtt: 1883, 'zwave-js-ui': 1883, chirpstack: 1883, mtconnect: 5000,
 }
 /** On a broker: a Sparkplug host or one of the MQTT profiles. */
@@ -76,6 +76,7 @@ const addressLabel = computed(() => {
     case 'opcua': return "The server's URL"
     case 'ttn': return "The cluster's MQTT server"
     case 'mtconnect': return "The agent's address"
+    case 'knx': return device.value.connection === 'routing' ? "This computer's address on that network (optional)" : "The interface's address"
     default: return broker.value ? "The broker's address" : `The ${noun.value}'s address`
   }
 })
@@ -114,6 +115,15 @@ const writesSaid = computed(() => {
     case 'ttn':
       return "A value sent to a device's lorawan/downlink is queued as its next downlink: bytes, hex, or a port and data. Off: nothing is sent."
     default: return `Points you make readwrite take values from cables and go to the ${noun.value}. Off: nothing is ever written to it.`
+  }
+})
+
+/** How each way onto a KNX bus behaves. */
+const knxSaid = computed(() => {
+  switch (device.value.connection) {
+    case 'tcp': return 'Newer interfaces take tunnels over TCP, which notices a lost link at once. An interface takes only a few tunnels: close one in ETS if it says none is free.'
+    case 'routing': return "Every telegram on the KNX IP routers' multicast group. Leave the address empty, or give this computer's address on that network. Writes go out as the individual address under More settings."
+    default: return 'The interface gives this gateway its own address on the bus. A lost link is noticed by the heartbeat, within two minutes; a write notices sooner. An interface takes only a few tunnels: close one in ETS if it says none is free.'
   }
 })
 
@@ -212,6 +222,17 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         </div>
       </div>
       <p class="form-hint below">Over UDP the PLC's FINS node is the last number of its IP address unless given; a frame to the wrong node goes unanswered. FINS/TCP must be turned on for the port, and then gives the node numbers itself. Writes need the CPU in MONITOR or RUN.</p>
+    </template>
+    <template v-else-if="protocol === 'knx'">
+      <div class="form-group">
+        <label class="form-label" for="ind-kconn">Through</label>
+        <select id="ind-kconn" class="select" :value="shown('connection') || 'tunnel'" @change="setDevice('connection', ($event.target as HTMLSelectElement).value === 'tunnel' ? '' : ($event.target as HTMLSelectElement).value)">
+          <option value="tunnel">An IP interface (tunnelling)</option>
+          <option value="tcp">An IP interface, over TCP</option>
+          <option value="routing">IP routing (multicast)</option>
+        </select>
+      </div>
+      <p class="form-hint below">{{ knxSaid }}</p>
     </template>
     <div v-else-if="protocol === 'logix'" class="form-group">
       <label class="form-label" for="ind-lslot">Slot</label>
@@ -383,6 +404,20 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
           </select>
         </div>
       </template>
+      <template v-if="protocol === 'knx'">
+        <div class="writes">
+          <div>
+            <b>Ask for values at the start</b>
+            <small>Each readable group address is asked for its value once connected, a few each second. Off: values come as the bus sends them.</small>
+          </div>
+          <button type="button" class="pb-switch" role="switch" :aria-checked="device.read_on_start !== false" aria-label="Ask for values at the start" @click="setDevice('read_on_start', device.read_on_start === false ? undefined : false)" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ind-kia">Individual address</label>
+          <input id="ind-kia" class="input" placeholder="15.15.250" spellcheck="false" :value="shown('individual_address')" @input="setDevice('individual_address', ($event.target as HTMLInputElement).value)" />
+          <p class="form-hint">The address routing sends as, free in the ETS project. A tunnel is given one by its interface.</p>
+        </div>
+      </template>
       <template v-if="protocol === 'fins'">
         <div class="pair">
           <div class="form-group">
@@ -449,7 +484,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </template>
       <div v-if="!broker" class="form-group">
         <label class="form-label" for="ind-timeout">Wait for an answer, ms</label>
-        <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'opcua' || mtconnect ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
+        <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'opcua' || mtconnect || protocol === 'knx' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
       </div>
     </CollapsibleSection>
   </div>

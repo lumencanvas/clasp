@@ -67,6 +67,11 @@ export const KINDS: Kind[] = [
     preset: {},
   },
   {
+    protocol: 'knx', title: 'KNX bus', tech: 'KNXnet/IP, port 3671',
+    blurb: 'Lights, blinds, heating and sensors by group address, through an IP interface or router.',
+    preset: { port: 3671 },
+  },
+  {
     protocol: 'bacnet', title: 'BACnet device', tech: 'BACnet/IP, port 47808',
     blurb: 'Building controllers, air handlers, VAV boxes and meters, by object.',
     preset: {},
@@ -123,6 +128,7 @@ export function deviceNoun(protocol: string): string {
     case 'logix': return 'controller'
     case 'ads': return 'PLC'
     case 'opcua': return 'server'
+    case 'knx': return 'interface'
     case 'mtconnect': return 'agent'
     case 'sparkplug':
     case 'zigbee2mqtt':

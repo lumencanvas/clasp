@@ -19,10 +19,11 @@ const emit = defineEmits<{ 'update:modelValue': [points: PointConfig[]] }>()
 const points = computed(() => props.modelValue ?? [])
 const protocol = computed(() => String(props.connection.protocol || props.connection.type))
 const noun = computed(() => deviceNoun(protocol.value))
-// OPC UA, Logix, ADS and BACnet values come typed from the device, and S7
+// OPC UA, Logix, ADS and BACnet values come typed from the device (KNX
+// ones from the datapoint type), and S7
 // and MELSEC and Omron ones in the CPU's byte order: only Modbus takes a
 // byte order.
-const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet'].includes(protocol.value))
+const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx'].includes(protocol.value))
 const modbus = computed(() => protocol.value.startsWith('modbus'))
 const canBrowse = computed(() => browses(protocol.value))
 const hasAddress = computed(() => !!String(props.connection.host ?? '').trim())
@@ -52,6 +53,11 @@ const HINTS: Record<string, { source: string; example: string; csv: string }> = 
     source: 'A symbol as TwinCAT writes it: MAIN.fTemp, GVL.aSpeeds[2], MAIN.stMotor.fAmps. Or an index group and offset, 0x4020:10, with a type.',
     example: 'MAIN.fTemp',
     csv: 'name,source,unit\ntemp,MAIN.fTemp,C',
+  },
+  knx: {
+    source: 'A group address and its datapoint type, as ETS shows them: 1/2/3 9.001 or 1/2/3 DPST-9-1. A switch may leave the type off as a bool. Paste an ETS group address export to take them all.',
+    example: '1/2/3 9.001',
+    csv: 'name,source,access\nlamp,1/1/1 1.001,readwrite\ntemp,3/0/1 9.001,read',
   },
   bacnet: {
     source: 'An object as building tools write it: AV3, analog-value:3, BO1, and a property after a dot (AI1.units), else its present value.',
@@ -175,7 +181,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
     <div class="head">
       <div>
         <b>Points</b>
-        <small>Each one a value under the device's address, and a jack on its card. {{ hint.source }}<template v-if="typed"> Type is optional: the {{ noun }} says it.</template></small>
+        <small>Each one a value under the device's address, and a jack on its card. {{ hint.source }}<template v-if="typed"> Type is optional: the {{ protocol === 'knx' ? 'datapoint type' : noun }} says it.</template></small>
       </div>
       <div class="tools">
         <button

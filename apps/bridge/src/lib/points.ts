@@ -1,10 +1,11 @@
 // Points of an industrial device (Modbus, OPC UA, S7, Logix, ADS): the shape
 // clasp-industrial reads, and CSV in and out, with the same columns as its
-// points_csv. A TIA Portal tag table and a Studio 5000 tag export read as
-// points too, as they do there. The same as the console's
+// points_csv. A TIA Portal tag table, a Studio 5000 tag export and an ETS group
+// address export (ets.ts) read as points too, as they do there. The same as the console's
 // apps/console/src/lib/points.ts: change both together.
 
 import { pointName } from './browse'
+import { etsPoints } from './ets'
 
 export interface PointConfig {
   name: string
@@ -103,6 +104,8 @@ export function pointsFromCsv(text: string): PointConfig[] {
   if (!rows.length) throw new Error('the CSV is empty')
   const exported = studioPoints(rows)
   if (exported) return exported
+  const knx = etsPoints(rows)
+  if (knx) return knx
   const tia = tiaColumns(rows[0].map((h) => h.trim().toLowerCase()))
   const header = tia ?? rows[0].map((h) => h.trim().toLowerCase())
   const unknown = header.find((h) => h && !COLUMNS.includes(h))

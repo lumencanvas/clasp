@@ -92,6 +92,15 @@ describe('industrial connections', () => {
     expect(bridgeSpec({ type: 'fins', host: '10.0.0.9' }).request.source_addr).toBe('10.0.0.9')
   })
 
+  it('reach a KNX bus through an interface, or by routing with no address', () => {
+    const { request } = bridgeSpec({ type: 'knx', host: '10.0.0.40', port: 3671, points: [{ name: 'lamp', source: '1/1/1 1.001', access: 'readwrite' }], writes: true })
+    expect(request.source_addr).toBe('10.0.0.40:3671')
+    expect(request.config).toMatchObject({ writes: true, points: [{ name: 'lamp', source: '1/1/1 1.001' }] })
+    expect(bridgeSpec({ type: 'knx', device: { connection: 'routing' } }).request.source_addr).toBe('')
+    expect(bridgeSpec({ type: 'knx', host: '192.168.1.5', port: 3671, device: { connection: 'routing' } }).request.source_addr).toBe('192.168.1.5')
+    expect(() => bridgeSpec({ type: 'knx' })).toThrow(/KNX IP interface/)
+  })
+
   it('read an MTConnect agent on a schedule, with no points and no writes', () => {
     const { request } = bridgeSpec({ type: 'mtconnect', host: 'http://10.0.0.20', port: 5000, intervalMs: 500, points: [], device: { devices: ['VMC'] } })
     expect(request.source_addr).toBe('http://10.0.0.20:5000')

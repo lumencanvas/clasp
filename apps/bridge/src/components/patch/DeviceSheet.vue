@@ -43,6 +43,7 @@ const FORMS: Record<Protocol, Component> = {
   s7: markRaw(IndustrialForm),
   melsec: markRaw(IndustrialForm),
   fins: markRaw(IndustrialForm),
+  knx: markRaw(IndustrialForm),
   logix: markRaw(IndustrialForm),
   ads: markRaw(IndustrialForm),
   bacnet: markRaw(IndustrialForm),
@@ -113,6 +114,7 @@ const placeholder = computed(() => {
     if (p === 'zwave-js-ui') return 'Z-Wave house'
     if (p === 'chirpstack' || p === 'ttn') return 'Field sensors'
     if (p === 'mtconnect') return 'Machine shop'
+    if (p === 'knx') return 'House lighting'
     if (p === 'bacnet') return 'Rooftop unit 2'
     if (p.startsWith('modbus')) return 'Power meter'
     return 'Line 1 PLC'

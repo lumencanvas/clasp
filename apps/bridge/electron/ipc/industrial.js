@@ -6,7 +6,7 @@
 
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect',
 ];
 
@@ -30,6 +30,7 @@ const NAMES = {
   s7: 'S7',
   melsec: 'MELSEC',
   fins: 'Omron FINS',
+  knx: 'KNX',
   logix: 'Logix',
   ads: 'ADS',
   bacnet: 'BACnet',
@@ -62,6 +63,9 @@ function deviceAddr(config) {
   if (!host) {
     if (type === 'opcua') throw new Error("Give the server's address, such as opc.tcp://10.0.0.7:4840");
     if (type === 'mtconnect') throw new Error("Give the agent's address, such as http://10.0.0.20:5000");
+    if (type === 'knx' && config.device?.connection !== 'routing') throw new Error("Give the KNX IP interface's address, such as 10.0.0.40");
+    // Routing needs no interface: the multicast group is on every network.
+    if (type === 'knx' && config.device?.connection === 'routing') return '';
     throw new Error(LEARNS.includes(type) ? "Give the broker's address" : "Give the device's address");
   }
   if (type === 'mtconnect') {
@@ -69,6 +73,8 @@ function deviceAddr(config) {
     const [, at, rest] = host.match(/^((?:https?:\/\/)?[^/]+)(.*)$/);
     return config.port && !/:\d+$/.test(at) ? `${at}:${config.port}${rest}` : host;
   }
+  // Routing takes this computer's interface, with no port.
+  if (type === 'knx' && config.device?.connection === 'routing') return host;
   if (config.port) return `${host}:${config.port}`;
   // MC protocol has no standard port: the PLC's Ethernet settings open one.
   if (type === 'melsec' && !/:\d+$/.test(host)) {
