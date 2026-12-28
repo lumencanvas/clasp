@@ -51,6 +51,7 @@ const FORMS: Record<Protocol, Component> = {
   'zwave-js-ui': markRaw(IndustrialForm),
   chirpstack: markRaw(IndustrialForm),
   ttn: markRaw(IndustrialForm),
+  mtconnect: markRaw(IndustrialForm),
 }
 
 const props = defineProps<{ side: Side; category?: Category; connection?: Connection }>()
@@ -111,6 +112,7 @@ const placeholder = computed(() => {
     if (p === 'zigbee2mqtt') return 'Zigbee house'
     if (p === 'zwave-js-ui') return 'Z-Wave house'
     if (p === 'chirpstack' || p === 'ttn') return 'Field sensors'
+    if (p === 'mtconnect') return 'Machine shop'
     if (p === 'bacnet') return 'Rooftop unit 2'
     if (p.startsWith('modbus')) return 'Power meter'
     return 'Line 1 PLC'

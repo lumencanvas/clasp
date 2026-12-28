@@ -7,16 +7,20 @@
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
   'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'logix', 'ads', 'bacnet', 'sparkplug',
-  'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn',
+  'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect',
 ];
 
 /**
  * The gateways that learn their points from what is on the broker: a
  * Sparkplug host from its edge nodes' births, the others from Zigbee2MQTT's
  * device list, Z-Wave JS UI's nodes, or the uplinks a LoRaWAN server passes
- * on. They take no point list or poll interval.
+ * on, and an MTConnect agent from its machines' device model. They take no
+ * point list, and those on a broker no poll interval.
  */
-const LEARNS = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn'];
+const LEARNS = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect'];
+
+/** The gateways that ask on a schedule though they learn their points. */
+const POLLS = ['mtconnect'];
 
 /** What the log calls each. */
 const NAMES = {
@@ -34,6 +38,7 @@ const NAMES = {
   'zwave-js-ui': 'Z-Wave JS UI',
   chirpstack: 'ChirpStack',
   ttn: 'The Things Stack',
+  mtconnect: 'MTConnect',
 };
 
 /** Whether `type` is an industrial protocol. */
@@ -56,7 +61,13 @@ function deviceAddr(config) {
   const host = String(config.host || '').trim();
   if (!host) {
     if (type === 'opcua') throw new Error("Give the server's address, such as opc.tcp://10.0.0.7:4840");
+    if (type === 'mtconnect') throw new Error("Give the agent's address, such as http://10.0.0.20:5000");
     throw new Error(LEARNS.includes(type) ? "Give the broker's address" : "Give the device's address");
+  }
+  if (type === 'mtconnect') {
+    // A URL may name a device after the host: the port goes before it.
+    const [, at, rest] = host.match(/^((?:https?:\/\/)?[^/]+)(.*)$/);
+    return config.port && !/:\d+$/.test(at) ? `${at}:${config.port}${rest}` : host;
   }
   if (config.port) return `${host}:${config.port}`;
   // MC protocol has no standard port: the PLC's Ethernet settings open one.
@@ -79,7 +90,7 @@ function industrialOptions(config) {
   const learns = LEARNS.includes(type);
   if (!learns) options.points = Array.isArray(config.points) ? config.points : [];
   options.writes = config.writes === true;
-  if (Number(config.intervalMs) > 0 && !learns) options.interval_ms = Number(config.intervalMs);
+  if (Number(config.intervalMs) > 0 && (!learns || POLLS.includes(type))) options.interval_ms = Number(config.intervalMs);
   return options;
 }
 
@@ -115,6 +126,7 @@ function pointAddress(namespace, point) {
  */
 function industrialProblem(config, namespace, address) {
   const name = config.name || NAMES[config.type || config.protocol];
+  if ((config.type || config.protocol) === 'mtconnect') return `"${name}" only reads: MTConnect takes no writes`;
   if (config.writes !== true) return `"${name}" only reads: turn its writes on to send to it`;
   // What it learned is not known here: the gateway refuses a write to a
   // point that is only read, and its _status says so.

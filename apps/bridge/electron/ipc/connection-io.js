@@ -28,6 +28,7 @@ const DEFAULT_NAMESPACES = {
   'zwave-js-ui': '/zwave',
   chirpstack: '/lorawan',
   ttn: '/ttn',
+  mtconnect: '/mtconnect',
 };
 
 function typeOf(config) {

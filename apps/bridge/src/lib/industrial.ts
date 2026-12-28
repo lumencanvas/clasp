@@ -76,6 +76,11 @@ export const KINDS: Kind[] = [
     blurb: "Edge nodes on an MQTT broker: their metrics come in by name, no point list needed.",
     preset: { host: 'localhost', port: 1883 },
   },
+  {
+    protocol: 'mtconnect', title: 'CNC machines (MTConnect)', tech: 'MTConnect agent, HTTP port 5000',
+    blurb: "Mills, lathes and their alarms through the machine's agent: every data item learned, read only.",
+    preset: { port: 5000 },
+  },
 ]
 
 /**
@@ -118,6 +123,7 @@ export function deviceNoun(protocol: string): string {
     case 'logix': return 'controller'
     case 'ads': return 'PLC'
     case 'opcua': return 'server'
+    case 'mtconnect': return 'agent'
     case 'sparkplug':
     case 'zigbee2mqtt':
     case 'zwave-js-ui':
@@ -133,8 +139,8 @@ export function browses(protocol: string): boolean {
   return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet'
 }
 
-/** The gateways that learn their points from the broker. */
-export const LEARNS: readonly string[] = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn']
+/** The gateways that learn their points: from the broker, or an MTConnect agent's probe. */
+export const LEARNS: readonly string[] = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect']
 
 /** Whether the gateway takes a point list (one on a broker learns its points). */
 export function hasPoints(protocol: string): boolean {

@@ -92,6 +92,18 @@ describe('industrial connections', () => {
     expect(bridgeSpec({ type: 'fins', host: '10.0.0.9' }).request.source_addr).toBe('10.0.0.9')
   })
 
+  it('read an MTConnect agent on a schedule, with no points and no writes', () => {
+    const { request } = bridgeSpec({ type: 'mtconnect', host: 'http://10.0.0.20', port: 5000, intervalMs: 500, points: [], device: { devices: ['VMC'] } })
+    expect(request.source_addr).toBe('http://10.0.0.20:5000')
+    expect(request.config).not.toHaveProperty('points')
+    expect(request.config).toMatchObject({ interval_ms: 500, writes: false, devices: ['VMC'] })
+    // A URL naming a device takes the port before the device.
+    expect(bridgeSpec({ type: 'mtconnect', host: 'agent/VMC', port: 5000 }).request.source_addr).toBe('agent:5000/VMC')
+    expect(bridgeSpec({ type: 'mtconnect', host: 'agent:5001', port: 5000 }).request.source_addr).toBe('agent:5001')
+    expect(() => bridgeSpec({ type: 'mtconnect' })).toThrow(/agent's address/)
+    expect(addressProblem({ type: 'mtconnect', writes: true }, '/mtconnect/VMC/Xact')).toMatch(/only reads/)
+  })
+
   it('are read always, and written only with writes on', () => {
     expect(directionOf(press)).toEqual({ input: true, output: false })
     expect(directionOf({ ...press, writes: true })).toEqual({ input: true, output: true })

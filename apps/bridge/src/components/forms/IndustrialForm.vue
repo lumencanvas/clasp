@@ -26,10 +26,11 @@ const device = computed<Record<string, unknown>>(() => props.modelValue.device ?
 
 const PORTS: Record<string, number> = {
   modbus: 502, s7: 102, melsec: 5000, fins: 9600, logix: 44818, ads: 48898, bacnet: 47808,
-  sparkplug: 1883, zigbee2mqtt: 1883, 'zwave-js-ui': 1883, chirpstack: 1883,
+  sparkplug: 1883, zigbee2mqtt: 1883, 'zwave-js-ui': 1883, chirpstack: 1883, mtconnect: 5000,
 }
 /** On a broker: a Sparkplug host or one of the MQTT profiles. */
-const broker = computed(() => LEARNS.includes(protocol.value))
+const broker = computed(() => LEARNS.includes(protocol.value) && protocol.value !== 'mtconnect')
+const mtconnect = computed(() => protocol.value === 'mtconnect')
 const lorawan = computed(() => protocol.value === 'chirpstack' || protocol.value === 'ttn')
 const ttn = computed(() => protocol.value === 'ttn')
 /** The Things Network's clusters, by where the application is. */
@@ -49,6 +50,19 @@ function setDevice(key: string, raw: string | number | boolean | undefined, nume
   update('device', next)
 }
 
+/** The devices option as typed: names with commas between. */
+const machines = computed(() => {
+  const d = device.value.devices
+  return Array.isArray(d) ? d.join(', ') : typeof d === 'string' ? d : ''
+})
+function setMachines(text: string) {
+  const names = text.split(',').map((n) => n.trim()).filter(Boolean)
+  const next = { ...device.value }
+  if (names.length) next.devices = names
+  else delete next.devices
+  update('device', next)
+}
+
 const shown = (key: string) => (device.value[key] === undefined ? '' : String(device.value[key]))
 
 /** Modbus on the network or on a serial line: two gateways under one name. */
@@ -61,11 +75,12 @@ const addressLabel = computed(() => {
   switch (protocol.value) {
     case 'opcua': return "The server's URL"
     case 'ttn': return "The cluster's MQTT server"
+    case 'mtconnect': return "The agent's address"
     default: return broker.value ? "The broker's address" : `The ${noun.value}'s address`
   }
 })
 const addressExample = computed(() =>
-  protocol.value === 'opcua' ? 'opc.tcp://10.0.0.7:4840' : ttn.value ? CLUSTERS[0] : broker.value ? 'localhost' : '10.0.0.7',
+  protocol.value === 'opcua' ? 'opc.tcp://10.0.0.7:4840' : mtconnect.value ? 'http://10.0.0.20' : ttn.value ? CLUSTERS[0] : broker.value ? 'localhost' : '10.0.0.7',
 )
 
 /** Each profile's own words on its broker. */
@@ -74,6 +89,7 @@ const brokerSaid = computed(() => {
     case 'zigbee2mqtt': return "As Zigbee2MQTT's configuration says under mqtt. Its devices and groups arrive from its device list, each by its friendly name; keep the ones you want as jacks by listening."
     case 'zwave-js-ui': return "As Z-Wave JS UI's MQTT settings say. Its nodes and values arrive through its MQTT API, by location and name."
     case 'chirpstack': return "The broker of ChirpStack's MQTT integration, sending JSON. Each device's decoded fields arrive with its next uplink, under application/device."
+    case 'mtconnect': return "The agent the machine's builder ships, or MTConnect's own in front of an adapter: the one whose /probe page shows XML in a browser. Every machine it has comes in, each data item at its name, with conditions as level, code and text."
     case 'ttn': return 'The cluster your application is on: eu1, nam1 or au1, or your own deployment. TLS on 8883 unless the address says another port.'
     default: return ''
   }
@@ -292,12 +308,13 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       <p class="form-hint">A sensor that sends every 15 minutes is in doubt after 40 or so: its values are kept, marked uncertain.</p>
     </div>
 
-    <div v-if="hasPoints(protocol)" class="form-group">
-      <label class="form-label" for="ind-interval">{{ protocol === 'opcua' ? 'Changes at most every' : 'Read every' }}, ms</label>
+    <div v-if="hasPoints(protocol) || mtconnect" class="form-group">
+      <label class="form-label" for="ind-interval">{{ protocol === 'opcua' ? 'Changes at most every' : mtconnect ? 'Ask what changed every' : 'Read every' }}, ms</label>
       <input id="ind-interval" class="input" inputmode="numeric" placeholder="1000" :value="modelValue.intervalMs ?? ''" @input="update('intervalMs', Number(($event.target as HTMLInputElement).value) || undefined)" />
     </div>
 
-    <div class="writes">
+    <p v-if="mtconnect" class="form-hint">MTConnect only reads: nothing is ever sent to a machine.</p>
+    <div v-else class="writes">
       <div>
         <b>Let cables write to it</b>
         <small>{{ writesSaid }}</small>
@@ -319,6 +336,20 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         </div>
         <button type="button" class="pb-switch" role="switch" :aria-checked="readOnStart" aria-label="Ask for state at the start" @click="setDevice('read_on_start', readOnStart ? false : undefined)" />
       </div>
+      <template v-if="mtconnect">
+        <div class="form-group">
+          <label class="form-label" for="ind-mdev">Machines</label>
+          <input id="ind-mdev" class="input" placeholder="every one" spellcheck="false" :value="machines" @input="setMachines(($event.target as HTMLInputElement).value)" />
+          <p class="form-hint">The device names the agent gives, with commas between: only these come in.</p>
+        </div>
+        <div class="writes">
+          <div>
+            <b>Group by component</b>
+            <small>Each data item under its components' names, such as base/X/Xact, as the agent's model nests them.</small>
+          </div>
+          <button type="button" class="pb-switch" role="switch" :aria-checked="device.paths === true" aria-label="Group by component" @click="setDevice('paths', device.paths === true ? undefined : true)" />
+        </div>
+      </template>
       <div v-if="ttn" class="form-group">
         <label class="form-label" for="ind-tapp">Application, as its topics name it</label>
         <input id="ind-tapp" class="input" placeholder="the user, such as my-app@ttn" spellcheck="false" :value="shown('application')" @input="setDevice('application', ($event.target as HTMLInputElement).value)" />
@@ -418,7 +449,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </template>
       <div v-if="!broker" class="form-group">
         <label class="form-label" for="ind-timeout">Wait for an answer, ms</label>
-        <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'opcua' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
+        <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'opcua' || mtconnect ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
       </div>
     </CollapsibleSection>
   </div>

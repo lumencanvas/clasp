@@ -25,6 +25,7 @@ export const protocolNames: Record<AnyProtocol, string> = {
   'zwave-js-ui': 'Z-Wave',
   chirpstack: 'ChirpStack',
   ttn: 'TTN',
+  mtconnect: 'MTConnect',
 }
 
 export const protocolHints: Record<Protocol, string> = {
@@ -51,6 +52,7 @@ export const protocolHints: Record<Protocol, string> = {
   'zwave-js-ui': 'Z-Wave JS UI - its nodes and values as points, written with writes on',
   chirpstack: 'ChirpStack - LoRaWAN uplinks as points, downlinks with writes on',
   ttn: 'The Things Stack - LoRaWAN uplinks as points, downlinks with writes on',
+  mtconnect: 'MTConnect agent - every machine tool data item learned, read only',
 }
 
 // Protocol badge CSS class mapping (matches global.css .device-protocol-badge.X)
@@ -79,15 +81,16 @@ export const protocolBadgeClass: Record<AnyProtocol, string> = {
   'zwave-js-ui': 'industrial',
   chirpstack: 'industrial',
   ttn: 'industrial',
+  mtconnect: 'industrial',
 }
 
 // Protocols that are "source" types in flow diagram (left side)
-export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio', 'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn']
+export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio', 'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect']
 // Protocols that are "target" types in flow diagram (right side)
 export const targetProtocols: Protocol[] = ['artnet', 'dmx', 'sacn']
 
 // All protocol types available for connections
-export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx', 'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn']
+export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx', 'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect']
 
 export const transformTypes: { value: TransformType; label: string }[] = [
   { value: 'direct', label: 'Direct (pass-through)' },

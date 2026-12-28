@@ -4,7 +4,7 @@ import type { Browsed } from './browse'
 // Protocol types
 /** The industrial gateways' protocols, from clasp-industrial. */
 export type IndustrialProtocol = 'modbus' | 'modbus-rtu' | 'opcua' | 's7' | 'melsec' | 'fins' | 'logix' | 'ads' | 'bacnet' | 'sparkplug'
-  | 'zigbee2mqtt' | 'zwave-js-ui' | 'chirpstack' | 'ttn'
+  | 'zigbee2mqtt' | 'zwave-js-ui' | 'chirpstack' | 'ttn' | 'mtconnect'
 export type Protocol = 'osc' | 'midi' | 'artnet' | 'sacn' | 'dmx' | 'mqtt' | 'websocket' | 'socketio' | 'http' | IndustrialProtocol
 export type RouterProtocol = 'clasp'
 export type AnyProtocol = Protocol | RouterProtocol

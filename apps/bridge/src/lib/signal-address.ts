@@ -27,6 +27,7 @@ export const defaultNamespaces: Record<string, string> = {
   'zwave-js-ui': '/zwave',
   chirpstack: '/lorawan',
   ttn: '/ttn',
+  mtconnect: '/mtconnect',
 }
 
 export function namespaceOf(protocol: AnyProtocol, configured?: string): string {
