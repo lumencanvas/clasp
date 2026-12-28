@@ -40,7 +40,7 @@ Add MQTT bridge support for QoS 2 messages
 
 ### Prerequisites
 
-- Rust 1.89+ (install via [rustup](https://rustup.rs))
+- Rust 1.95+ (install via [rustup](https://rustup.rs)); the library crates keep 1.89
 - Node.js 22+ (for the web and desktop apps)
 - Platform dependencies:
   - **Linux**: `sudo apt install libasound2-dev libudev-dev pkg-config`

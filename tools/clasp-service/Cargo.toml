@@ -2,7 +2,9 @@
 name = "clasp-service"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# The BACnet bridge's crates (bacnet-client 0.16) need 1.95.
+rust-version = "1.95"
+
 license.workspace = true
 publish = false
 description = "CLASP Bridge Service for Electron IPC"

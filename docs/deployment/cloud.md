@@ -47,7 +47,7 @@ cargo build --release --features full
 cp target/release/clasp-relay /usr/local/bin/
 ```
 
-The relay needs Rust 1.89 or later (rustup installs the current stable release).
+The relay needs Rust 1.89 or later, and 1.95 with the `bridges` or `full` feature (rustup installs the current stable release).
 
 Alternatively, install the published release from crates.io. It does not include changes that are in the repository but not yet published:
 

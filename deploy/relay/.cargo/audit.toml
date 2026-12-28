@@ -6,6 +6,15 @@ ignore = [
     # backend, which is built only with the nightly `simd` backend. CLASP
     # builds the default (serial and AVX2) backends.
     "RUSTSEC-2026-0620",
+
+    # rustls-webpki 0.102, with the `bridges` feature. rumqttc 0.25 links
+    # it only for an error type; certificates are verified by rustls 0.23
+    # with rustls-webpki 0.103, which has these fixes.
+    "RUSTSEC-2026-0049",
+    "RUSTSEC-2026-0098",
+    "RUSTSEC-2026-0099",
+    "RUSTSEC-2026-0104",
+    "RUSTSEC-2026-0382",
 ]
 # Unmaintained and unsound notices stay warnings; CI fails on
 # vulnerabilities only.

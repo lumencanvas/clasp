@@ -2,7 +2,10 @@
 name = "clasp-cli"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# The BACnet bridge's crates (bacnet-client 0.16) need 1.95; the library
+# crates need 1.89.
+rust-version = "1.95"
+
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true

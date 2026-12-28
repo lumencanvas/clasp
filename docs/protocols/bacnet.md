@@ -8,7 +8,7 @@ order: 18
 
 Read a BACnet/IP device's objects as CLASP params, and command the ones you allow. The gateway speaks BACnet/IP on UDP port 47808, as building controllers, air handlers, VAV boxes, chillers, meters and lighting panels answer it. Points are objects by type and instance (`AV3`, `BO1`), and the device says each one's type. How points, polling, status and writes work is the same for every industrial protocol and is described in [Industrial Gateways](industrial.md); this page covers what is particular to BACnet.
 
-The protocol itself comes from [`bacnet-client`](https://crates.io/crates/bacnet-client), a pure Rust BACnet stack (MIT).
+The protocol itself comes from [`bacnet-client`](https://crates.io/crates/bacnet-client), a pure Rust BACnet stack (MIT). It needs Rust 1.95, so building the CLI, the bridge service or the relay's bridges from source does too.
 
 **Tested so far against a simulated device only.** The gateway is tested against a device run in memory by the same BACnet stack, and against the simulator below. It has not yet been run against a physical controller. Try it on a device that is not running a building first, with `writes` off, and report what you find.
 

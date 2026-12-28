@@ -191,7 +191,7 @@ Percentages are messages delivered. CLASP was the only one to deliver everything
 
 ## Build from source
 
-You need Rust 1.89 or later, and Node.js 22 for the web and desktop apps. Linux also needs `libasound2-dev` and `libudev-dev`.
+You need Rust 1.95 or later (the library crates need 1.89; the CLI and the bridge service need 1.95 for BACnet), and Node.js 22 for the web and desktop apps. Linux also needs `libasound2-dev` and `libudev-dev`.
 
 ```bash
 git clone https://github.com/lumencanvas/clasp.git

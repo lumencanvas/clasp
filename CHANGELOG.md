@@ -97,6 +97,7 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 
 ### Changed
 
+- Building needs Rust 1.95 for anything with the BACnet bridge, whose crates (bacnet-client 0.16) need it: `clasp-cli` and the bridge service now say 1.95, and so do the relay's `bridges` and `full` features and both Docker images. The library crates, `clasp-industrial` without `bacnet`, and the relay's default build keep 1.89.
 - Industrial gateways: a gateway that does not poll (a Sparkplug host or edge node, the OPC UA server, the MQTT profiles) leaves `polls`, `poll_ms` and `overruns` out of its `_status`, where they were always 0.
 - Industrial gateways: a `float32` reads as its shortest decimal, so 22.1 on the device is 22.1 on the router, not 22.100000381469727.
 - Industrial gateways: a `string` point needs a `length` only on register devices such as Modbus.

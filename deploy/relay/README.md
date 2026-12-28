@@ -34,7 +34,8 @@ cargo run --release --features full
 
 `deploy/relay` is its own Cargo workspace and builds against the crates in this
 repository through `[patch.crates-io]`. The relay needs Rust 1.89
-or later (its SQLite library, rusqlite 0.44, requires it).
+or later (its SQLite library, rusqlite 0.44, requires it), and 1.95 with the
+`bridges` feature, which `full` includes (the BACnet bridge's crates).
 
 ### Option 3: DigitalOcean App Platform
 
