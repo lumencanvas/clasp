@@ -645,6 +645,11 @@ fn ads_options() -> Vec<OptionInfo> {
             "The runtime's AMS port (851, the first TwinCAT 3 PLC; 801 for TwinCAT 2)",
         ),
         opt(
+            "notify",
+            "flag",
+            "Have the PLC send each change, looking every poll interval, instead of reading the points",
+        ),
+        opt(
             "interval_ms",
             "number",
             "How often points are read, in ms (1000)",
