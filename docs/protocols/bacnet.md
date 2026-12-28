@@ -94,7 +94,7 @@ A write goes in the object's own type: a real for an analog object, enumerated f
 
 ## Status Flags and Quality
 
-With `status_flags` on (the default), each present value is read with its object's Status_Flags, and they say how far to trust it:
+With `status_flags` on (the default), the present value of each analog, binary and multistate object is read with its object's Status_Flags, polled or sent by COV alike, and they say how far to trust it:
 
 | Flag | The point |
 |---|---|

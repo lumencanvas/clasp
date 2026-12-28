@@ -179,10 +179,7 @@ impl BacnetDriver {
                 property_identifier: source.property,
                 property_array_index: source.index,
             }];
-            if self.settings.status_flags
-                && source.is_present_value()
-                && source::family(source.object.object_type()) != source::Family::Other
-            {
+            if self.settings.status_flags && source.flagged() {
                 wanted.push(PropertyReference {
                     property_identifier: PropertyIdentifier::STATUS_FLAGS,
                     property_array_index: None,

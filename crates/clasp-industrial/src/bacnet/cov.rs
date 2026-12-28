@@ -218,8 +218,10 @@ impl BacnetDriver {
                 Ok(value) => {
                     spot.seen = Some(value.clone());
                     let reading = value::reading(value, &spot.source, spot.kind);
-                    match (&flags, self.settings.status_flags) {
-                        (Some(flags), true) => value::judged(reading, flags),
+                    match &flags {
+                        Some(flags) if self.settings.status_flags && spot.source.flagged() => {
+                            value::judged(reading, flags)
+                        }
                         _ => reading,
                     }
                 }

@@ -68,6 +68,7 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 
 ### Fixed
 
+- BACnet: with changes of value on, a point of an object other than analog, binary or multistate was judged by its Status_Flags, though the same point polled is not. Both now judge only those objects' present values.
 - `clasp server` said it started a CLASP server, and in WebSocket mode CLASP over WebSocket, though it is a debug listener and its WebSocket mode takes the WebSocket bridge's JSON, which CLASP clients do not speak. Its help and banner now say so, and point to `clasp-relay` for a router.
 - The console's Overview counted bridges by their transport, as `other` for those a relay runs, because no bridge said it was one. A relay's hosted bridges, `clasp bridge` and the Bridge app's connections now send the HELLO feature `bridge`, so they are counted as Bridges.
 - `clasp bridge`: a `password` or `token` of digits only (`-o password=123456`) is text. It was taken as a number, which a bridge refuses.

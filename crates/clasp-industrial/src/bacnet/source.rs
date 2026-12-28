@@ -100,6 +100,13 @@ impl Source {
         self.property == PropertyIdentifier::PRESENT_VALUE && self.index.is_none()
     }
 
+    /// Whether its object's Status_Flags say how good it is: the present
+    /// value of an analog, binary or multistate object. Polled or sent by
+    /// COV, a point is judged the same way.
+    pub fn flagged(&self) -> bool {
+        self.is_present_value() && family(self.object.object_type()) != Family::Other
+    }
+
     /// The kind its value has, where the object's type says it: a present
     /// value of an analog object is a float, of a binary one a bool, of a
     /// multi-state one a whole number.
@@ -260,6 +267,14 @@ mod tests {
         assert_eq!(parsed("AO4.priority-array[8]"), "AO4.priority-array[8]");
         assert_eq!(parsed("AI1.high-limit"), "AI1.high-limit");
         assert_eq!(parsed("device:1001.object-name"), "device:1001.object-name");
+    }
+
+    #[test]
+    fn status_flags_judge_present_values_of_the_usual_objects() {
+        let flagged = |text: &str| Source::parse(text).unwrap().flagged();
+        assert!(flagged("AI1") && flagged("BV2") && flagged("MSV3"));
+        assert!(!flagged("AI1.units"), "a property other than the value");
+        assert!(!flagged("schedule:1"), "an object of another kind");
     }
 
     #[test]
