@@ -11,6 +11,11 @@
 //! bytes as a packet length and wait for that many). A panic in the
 //! client, on something the PLC sent, is caught and taken as a lost
 //! connection.
+//!
+//! Each client's notifications go to the gateways through a
+//! [`Registry`](super::notify::Registry). A new client is a new
+//! generation: notifications added on the one before are gone, and the
+//! gateways add theirs again when they see the generation change.
 
 use ads::{AmsAddr, AmsNetId, Client, Device, Timeouts};
 use std::any::Any;
@@ -18,10 +23,12 @@ use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
+use super::notify::{self, Registry, Subscriber, Wanted};
 use crate::driver::DriverError;
 
 /// The AMS port this computer's requests come from.
@@ -36,6 +43,10 @@ const REQUEST: u16 = 4;
 
 type Job = Box<dyn FnOnce(&mut Conn) + Send>;
 
+/// Notifications added: each a handle or why not, or why none were, and
+/// the client's generation.
+pub(super) type Subscribed = (Result<Vec<Result<u32, String>>, String>, u64);
+
 /// The connection to one PLC, shared by every gateway to it here.
 #[derive(Clone)]
 pub(super) struct Link {
@@ -45,6 +56,8 @@ pub(super) struct Link {
 struct Shared {
     jobs: mpsc::Sender<Job>,
     source: Option<AmsNetId>,
+    /// Which client the worker has: one more each time it connects.
+    generation: Arc<AtomicU64>,
 }
 
 fn links() -> &'static Mutex<HashMap<SocketAddr, Weak<Shared>>> {
@@ -79,12 +92,16 @@ impl Link {
             return Ok(Link { shared });
         }
         let (jobs, inbox) = mpsc::channel::<Job>();
+        let generation = Arc::new(AtomicU64::new(0));
         let conn = Conn {
             addr,
             source,
             timeout,
             client: None,
             asked: None,
+            registry: Registry::default(),
+            generation: Arc::clone(&generation),
+            orphans: Vec::new(),
         };
         std::thread::Builder::new()
             .name(format!("ads {addr}"))
@@ -96,7 +113,11 @@ impl Link {
                 }
             })
             .map_err(|e| format!("starting the ADS thread: {e}"))?;
-        let shared = Arc::new(Shared { jobs, source });
+        let shared = Arc::new(Shared {
+            jobs,
+            source,
+            generation,
+        });
         links.insert(addr, Arc::downgrade(&shared));
         Ok(Link { shared })
     }
@@ -117,9 +138,59 @@ impl Link {
         let job: Job = Box::new(move |conn: &mut Conn| {
             let _ = tx.send(conn.run(target, port, f));
         });
+        self.send(job, rx).await?
+    }
+
+    async fn send<T>(&self, job: Job, rx: oneshot::Receiver<T>) -> Result<T, DriverError> {
         let stopped = || DriverError::Link("the ADS thread stopped".into());
         self.shared.jobs.send(job).map_err(|_| stopped())?;
-        rx.await.map_err(|_| stopped())?
+        rx.await.map_err(|_| stopped())
+    }
+
+    /// The client the worker has now: notifications added on another are
+    /// gone.
+    pub fn generation(&self) -> u64 {
+        self.shared.generation.load(Ordering::SeqCst)
+    }
+
+    /// Add notifications for `wanted` on runtime `port` of `target`, their
+    /// samples to go to `to`.
+    pub async fn subscribe(
+        &self,
+        target: Option<AmsNetId>,
+        port: u16,
+        wanted: Vec<Wanted>,
+        to: Subscriber,
+    ) -> Result<Subscribed, DriverError> {
+        let (tx, rx) = oneshot::channel();
+        let job: Job = Box::new(move |conn: &mut Conn| {
+            let _ = tx.send(conn.subscribe(target, port, &wanted, &to));
+        });
+        self.send(job, rx).await?
+    }
+
+    /// Delete `handles`, added at `generation`, if that client is still
+    /// the one: with another, they went with the one before.
+    pub async fn unsubscribe(
+        &self,
+        target: Option<AmsNetId>,
+        port: u16,
+        handles: Vec<u32>,
+        generation: u64,
+    ) {
+        let (tx, rx) = oneshot::channel();
+        let job: Job = Box::new(move |conn: &mut Conn| {
+            let added = conn.registry.forget(&handles);
+            if conn.client.is_some()
+                && !conn.registry.closed()
+                && conn.generation.load(Ordering::SeqCst) == generation
+                && !added.is_empty()
+            {
+                let _ = conn.run(target, port, |device| notify::delete(device, &added));
+            }
+            let _ = tx.send(());
+        });
+        let _ = self.send(job, rx).await;
     }
 }
 
@@ -132,6 +203,12 @@ struct Conn {
     /// The PLC's NetId as it said over UDP, once asked: None when it did
     /// not answer.
     asked: Option<Option<AmsNetId>>,
+    /// The client's notifications, by handle.
+    registry: Registry,
+    generation: Arc<AtomicU64>,
+    /// Notifications of a client that went, to delete on the next: the PLC
+    /// may keep them while it has not seen the connection close.
+    orphans: Vec<(AmsAddr, Vec<notify::Added>)>,
 }
 
 impl Conn {
@@ -142,6 +219,10 @@ impl Conn {
         f: impl for<'c> FnOnce(Device<'c>) -> ads::Result<T>,
     ) -> Result<T, DriverError> {
         let target = self.target(target)?;
+        if self.client.is_some() && self.registry.closed() {
+            // Its reader saw the connection close.
+            self.lose_client();
+        }
         if self.client.is_none() {
             self.connect(target, port)?;
         }
@@ -153,7 +234,7 @@ impl Conn {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(e)) => Err(self.failed(e, target, port)),
             Err(panic) => {
-                self.client = None;
+                self.lose_client();
                 Err(DriverError::Link(format!(
                     "the ADS client failed on what the PLC sent: {}",
                     panic_text(&panic)
@@ -212,6 +293,22 @@ impl Conn {
         match catch_unwind(move || Client::new(addr, Timeouts::new(timeout), source)) {
             Ok(Ok(client)) => {
                 tracing::debug!("ads {addr}: connected as {me}, to {target} port {port}");
+                let generation = self.generation.load(Ordering::SeqCst) + 1;
+                let registry = Registry::new(generation);
+                if let Err(e) = registry.serve(
+                    client.get_notification_channel(),
+                    format!("ads {addr} notifications"),
+                ) {
+                    tracing::warn!("ads {addr}: no thread for notifications: {e}");
+                }
+                self.registry = registry;
+                self.generation.store(generation, Ordering::SeqCst);
+                // Notifications of the client before, if the PLC kept them.
+                for (to, added) in std::mem::take(&mut self.orphans) {
+                    let _ = catch_unwind(AssertUnwindSafe(|| {
+                        notify::delete(client.device(to), &added)
+                    }));
+                }
                 self.client = Some(client);
                 Ok(())
             }
@@ -221,6 +318,60 @@ impl Conn {
                 panic_text(&panic)
             ))),
         }
+    }
+
+    /// Let the client go, keeping its notifications' handles to delete.
+    fn lose_client(&mut self) {
+        self.client = None;
+        self.orphans.extend(self.registry.drain());
+        // Kept for the next connection only: older ones are long gone.
+        if self.orphans.len() > 1 {
+            self.orphans.drain(..self.orphans.len() - 1);
+        }
+    }
+
+    /// Add notifications, for the first runtime on this connection to ask.
+    fn subscribe(
+        &mut self,
+        target: Option<AmsNetId>,
+        port: u16,
+        wanted: &[Wanted],
+        to: &Subscriber,
+    ) -> Result<Subscribed, DriverError> {
+        // Connected first: a new client brings a new registry.
+        self.run(target, port, |_| Ok(()))?;
+        let from = AmsAddr::new(self.target(target)?, port);
+        if !self.registry.claim(from) {
+            let why = "another runtime on this PLC has the notifications of this connection";
+            return Ok((Err(why.into()), self.generation.load(Ordering::SeqCst)));
+        }
+        let dead = self.registry.dead();
+        if !dead.is_empty() {
+            self.run(target, port, |device| notify::delete(device, &dead))?;
+        }
+        let added = self.run(target, port, |device| notify::add(device, wanted))?;
+        // A run that found the connection closed made another: these are
+        // of that one, its registry new.
+        let generation = self.generation.load(Ordering::SeqCst);
+        self.registry.claim(from);
+        let Some(added) = added else {
+            let why = "the PLC takes no sum commands, which notifications need";
+            return Ok((Err(why.into()), generation));
+        };
+        let taken = added
+            .into_iter()
+            .map(|result| match result {
+                Ok(added) => {
+                    self.registry.take(added, to);
+                    Ok(added.handle)
+                }
+                Err(code) => Err(format!(
+                    "the PLC added no notification: {} ({code:#x})",
+                    ads_message(code)
+                )),
+            })
+            .collect();
+        Ok((Ok(taken), generation))
     }
 
     /// What a failed call means: a refusal of the request, or a
@@ -239,7 +390,7 @@ impl Conn {
             }
             ads::Error::Overflow(_) => DriverError::Device(e.to_string()),
             _ => {
-                self.client = None;
+                self.lose_client();
                 // The route was checked when connecting: not the cause now.
                 let text = e.to_string().replace(" (route set?)", "");
                 DriverError::Link(match e {

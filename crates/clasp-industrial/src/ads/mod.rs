@@ -16,12 +16,18 @@
 //! A write to a symbol goes by a handle the PLC gives for its name, so it
 //! lands where the symbol is now, never where it was.
 //!
+//! With `notify`, the PLC sends each readable point when it changes,
+//! looking every poll group interval, as a device notification; a poll
+//! then reads only the symbol version, and the points the PLC took no
+//! notification for. A new connection, or a new program, adds them again.
+//!
 //! Options, beside the common ones: `ams_net_id`, `target_net_id` (the
 //! PLC's, asked of it over UDP when not given), `ams_port` (851; 801 for
-//! TwinCAT 2) and `timeout_ms` (3000).
+//! TwinCAT 2), `notify` (false) and `timeout_ms` (3000).
 
 mod browse;
 mod link;
+mod notify;
 mod settings;
 mod source;
 mod symbols;
@@ -30,7 +36,10 @@ mod write;
 
 use async_trait::async_trait;
 use clasp_core::Value;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
+use std::time::Duration;
+use tokio::sync::mpsc;
 
 use crate::config::Device;
 use crate::datatype::Kind;
@@ -57,8 +66,53 @@ struct Spot {
     source: Source,
     kind: Option<Kind>,
     readable: bool,
+    /// Its poll group.
+    group: usize,
     /// Where it is, or why it is not anywhere.
     place: Result<Place, String>,
+}
+
+/// The notifications a gateway added, with `notify` on.
+struct Notifying {
+    samples: mpsc::UnboundedReceiver<notify::Heard>,
+    to: notify::Subscriber,
+    /// Each handle's point.
+    points: HashMap<u32, usize>,
+    /// The points with a handle.
+    notified: HashSet<usize>,
+    /// Points with a handle and no sample yet: read until one comes.
+    unheard: HashSet<usize>,
+    /// The client they were added on.
+    generation: u64,
+    /// Added since the points were last looked up.
+    current: bool,
+}
+
+impl Notifying {
+    fn new() -> Notifying {
+        let (to, samples) = mpsc::unbounded_channel();
+        Notifying {
+            samples,
+            to,
+            points: HashMap::new(),
+            notified: HashSet::new(),
+            unheard: HashSet::new(),
+            generation: 0,
+            current: false,
+        }
+    }
+
+    /// Whether point `i` comes by notification, so a poll leaves it out.
+    fn sent(&self, i: usize) -> bool {
+        self.notified.contains(&i) && !self.unheard.contains(&i)
+    }
+
+    /// Every handle, the points with them forgotten.
+    fn drain(&mut self) -> Vec<u32> {
+        self.notified.clear();
+        self.unheard.clear();
+        self.points.drain().map(|(h, _)| h).collect()
+    }
 }
 
 /// A TwinCAT PLC for the gateway.
@@ -74,6 +128,9 @@ pub struct AdsDriver {
     stale: bool,
     /// The PLC takes sum reads.
     sum: bool,
+    /// Each poll group's interval, for how often the PLC looks.
+    intervals: Vec<Duration>,
+    notifying: Option<Notifying>,
 }
 
 impl AdsDriver {
@@ -100,6 +157,7 @@ impl AdsDriver {
                     source,
                     kind: p.kind,
                     readable: p.access.readable(),
+                    group: p.group,
                     place,
                 })
             })
@@ -113,13 +171,15 @@ impl AdsDriver {
             }
         }
         Ok(AdsDriver {
-            settings,
             spots,
             groups,
             link: None,
             version: None,
             stale: true,
             sum: true,
+            intervals: device.groups.iter().map(|g| g.interval).collect(),
+            notifying: settings.notify.then(Notifying::new),
+            settings,
         })
     }
 
@@ -174,6 +234,93 @@ impl AdsDriver {
             };
         }
         self.stale = false;
+        if let Some(n) = self.notifying.as_mut() {
+            n.current = false;
+        }
+        Ok(())
+    }
+
+    /// With `notify`: add a notification for each readable point placed,
+    /// giving back those of before, unless the ones there are current.
+    async fn subscribe(&mut self) -> Result<(), DriverError> {
+        let Some(n) = self.notifying.as_mut() else {
+            return Ok(());
+        };
+        let link = self
+            .link
+            .clone()
+            .ok_or_else(|| DriverError::Link("not connected".into()))?;
+        if n.current && n.generation == link.generation() {
+            return Ok(());
+        }
+        let old = n.drain();
+        let (target, port) = (self.settings.target, self.settings.port);
+        if !old.is_empty() {
+            link.unsubscribe(target, port, old, n.generation).await;
+        }
+        // What came before is of handles deleted, whose numbers the PLC
+        // may give the new ones.
+        while n.samples.try_recv().is_ok() {}
+        let mut wanted = Vec::new();
+        let mut which = Vec::new();
+        for (i, spot) in self.spots.iter().enumerate() {
+            if let (true, Ok(place)) = (spot.readable, &spot.place) {
+                which.push(i);
+                wanted.push(notify::Wanted {
+                    name: match &spot.source {
+                        Source::Symbol(name) => Some(name.clone()),
+                        Source::Raw { .. } => None,
+                    },
+                    group: place.group,
+                    offset: place.offset,
+                    length: place.shape.size(),
+                    cycle: self
+                        .intervals
+                        .get(spot.group)
+                        .copied()
+                        .unwrap_or(Duration::from_secs(1)),
+                });
+            }
+        }
+        let n = self.notifying.as_mut().expect("notifying");
+        let (added, generation) = if wanted.is_empty() {
+            (Ok(Vec::new()), link.generation())
+        } else {
+            link.subscribe(target, port, wanted, n.to.clone()).await?
+        };
+        n.generation = generation;
+        n.current = true;
+        let added = match added {
+            Ok(added) => added,
+            Err(why) => {
+                tracing::warn!("ads {}: {why}: its points are read", self.settings.addr);
+                return Ok(());
+            }
+        };
+        let mut refused = 0;
+        for (i, result) in which.into_iter().zip(added) {
+            match result {
+                Ok(handle) => {
+                    n.points.insert(handle, i);
+                    n.notified.insert(i);
+                    n.unheard.insert(i);
+                }
+                Err(why) => {
+                    refused += 1;
+                    tracing::debug!("ads {}: point {i}: {why}", self.settings.addr);
+                }
+            }
+        }
+        tracing::info!(
+            "ads {}: {} points by notification{}",
+            self.settings.addr,
+            n.points.len(),
+            if refused > 0 {
+                format!(", {refused} read as the PLC took no notification for them")
+            } else {
+                String::new()
+            }
+        );
         Ok(())
     }
 }
@@ -234,11 +381,26 @@ impl Driver for AdsDriver {
             info.minor,
             info.version
         );
-        self.look_up().await
+        self.look_up().await?;
+        self.subscribe().await
     }
 
     async fn disconnect(&mut self) {
-        // The connection stays while another gateway here uses it.
+        // The connection stays while another gateway here uses it: its
+        // notifications go.
+        if let (Some(n), Some(link)) = (self.notifying.as_mut(), self.link.as_ref()) {
+            let handles = n.drain();
+            n.current = false;
+            if !handles.is_empty() {
+                link.unsubscribe(
+                    self.settings.target,
+                    self.settings.port,
+                    handles,
+                    n.generation,
+                )
+                .await;
+            }
+        }
         self.link = None;
         self.stale = true;
     }
@@ -256,9 +418,14 @@ impl Driver for AdsDriver {
             if self.stale {
                 self.look_up().await?;
             }
+            // A new program, or a new connection under another gateway.
+            self.subscribe().await?;
             let mut places = vec![symbols::VERSION];
             let mut read = Vec::new();
             for &i in &indexes {
+                if self.notifying.as_ref().is_some_and(|n| n.sent(i)) {
+                    continue;
+                }
                 if let Ok(place) = &self.spots[i].place {
                     places.push((place.group, place.offset, place.shape.size()));
                     read.push(i);
@@ -291,6 +458,11 @@ impl Driver for AdsDriver {
                     out.push((i, Reading::Bad(why.clone())));
                 }
             }
+            if let Some(n) = self.notifying.as_mut() {
+                for i in &read {
+                    n.unheard.remove(i);
+                }
+            }
             for (i, result) in read.into_iter().zip(results) {
                 let reading = match result {
                     Ok(bytes) => match &self.spots[i].place {
@@ -311,6 +483,46 @@ impl Driver for AdsDriver {
         Err(DriverError::Link(
             "the PLC's program changed twice while being read".into(),
         ))
+    }
+
+    async fn changes(&mut self, out: &mut Vec<(usize, Reading)>) -> Result<(), DriverError> {
+        let Some(n) = self.notifying.as_mut() else {
+            return std::future::pending().await;
+        };
+        // Never closed: the gateway holds a sender.
+        let Some(first) = n.samples.recv().await else {
+            return std::future::pending().await;
+        };
+        let mut heard = vec![first];
+        while let Ok(more) = n.samples.try_recv() {
+            heard.push(more);
+        }
+        let mut closed = false;
+        for heard in heard {
+            let sample = match heard {
+                notify::Heard::Sample(sample) => sample,
+                // The connection these were added on, not an older one.
+                notify::Heard::Closed(generation) => {
+                    closed |= generation == n.generation;
+                    continue;
+                }
+            };
+            let Some(&i) = n.points.get(&sample.handle) else {
+                continue;
+            };
+            if let Ok(place) = &self.spots[i].place {
+                // Bytes of another size are not this point's.
+                if sample.data.len() == place.shape.size() {
+                    n.unheard.remove(&i);
+                    out.push((i, value::reading(place.shape, &sample.data)));
+                }
+            }
+        }
+        if closed {
+            n.current = false;
+            return Err(DriverError::Link("the connection to the PLC closed".into()));
+        }
+        Ok(())
     }
 
     async fn write(&mut self, index: usize, raw: &Value) -> Result<(), DriverError> {

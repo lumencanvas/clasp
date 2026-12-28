@@ -3,15 +3,22 @@
 //! symbols, as TwinCAT does. Like TwinCAT it takes one connection from a
 //! computer, closing the older when a newer comes, closes one from a NetId
 //! it has no route for, and gives a port to a client that asks for one,
-//! as the router on a PLC's own computer does.
+//! as the router on a PLC's own computer does. It sends device
+//! notifications when their bytes change, looking every 20 ms.
 
 #![allow(dead_code)]
 
+#[path = "notes.rs"]
+mod notes;
+
+use notes::{Caller, Notes};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -69,6 +76,7 @@ struct State {
     /// they had served more than one request.
     kicked: usize,
     connections: usize,
+    notes: Notes,
 }
 
 /// The PLC. Dropping it stops it.
@@ -136,6 +144,7 @@ impl Plc {
             next_handle: 0x1000,
             kicked: 0,
             connections: 0,
+            notes: Notes::default(),
         }));
         let plc = Plc {
             addr: listener.local_addr().unwrap(),
@@ -239,10 +248,58 @@ impl Plc {
     pub fn connections(&self) -> usize {
         self.state().connections
     }
+
+    /// Device notifications added and not deleted.
+    pub fn notifications(&self) -> usize {
+        self.state().notes.len()
+    }
+
+    /// How often each notification is looked at, as asked, in 100 ns.
+    pub fn cycles(&self) -> Vec<u32> {
+        self.state().notes.cycles()
+    }
+}
+
+/// A connection's end: its notifications go, and stop being sent.
+struct Gone {
+    state: Arc<Mutex<State>>,
+    conn: usize,
+    sender: JoinHandle<()>,
+}
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        self.sender.abort();
+        self.state.lock().unwrap().notes.close(self.conn);
+    }
+}
+
+/// Send `conn`'s notifications whose bytes changed, every 20 ms.
+async fn send_notes(
+    state: Arc<Mutex<State>>,
+    conn: usize,
+    writer: Arc<tokio::sync::Mutex<OwnedWriteHalf>>,
+) {
+    let mut tick = tokio::time::interval(Duration::from_millis(20));
+    loop {
+        tick.tick().await;
+        let packets = {
+            let mut s = state.lock().unwrap();
+            let mut notes = std::mem::take(&mut s.notes);
+            let packets = notes.due(conn, |g, o, n| s.read(g, o, n));
+            s.notes = notes;
+            packets
+        };
+        for packet in packets {
+            if writer.lock().await.write_all(&packet).await.is_err() {
+                return;
+            }
+        }
+    }
 }
 
 async fn serve(
-    mut socket: TcpStream,
+    socket: TcpStream,
     peer: SocketAddr,
     net_id: [u8; 6],
     port: u16,
@@ -251,7 +308,7 @@ async fn serve(
 ) {
     let close = Arc::new(Notify::new());
     let served = Arc::new(AtomicUsize::new(0));
-    {
+    let conn = {
         let mut s = state.lock().unwrap();
         s.connections += 1;
         if let Some((older, had)) = s.live.insert(peer.ip(), (close.clone(), served.clone())) {
@@ -261,7 +318,15 @@ async fn serve(
             }
             older.notify_one();
         }
-    }
+        s.connections
+    };
+    let (mut socket, writer) = socket.into_split();
+    let writer = Arc::new(tokio::sync::Mutex::new(writer));
+    let _gone = Gone {
+        state: state.clone(),
+        conn,
+        sender: tokio::spawn(send_notes(state.clone(), conn, writer.clone())),
+    };
     loop {
         let mut head = [0u8; 6];
         let read = tokio::select! {
@@ -282,7 +347,7 @@ async fn serve(
                 let mut reply = vec![0, 0x10, 8, 0, 0, 0];
                 reply.extend(net_id);
                 reply.extend(32905u16.to_le_bytes());
-                if socket.write_all(&reply).await.is_err() {
+                if writer.lock().await.write_all(&reply).await.is_err() {
                     break;
                 }
             }
@@ -311,7 +376,12 @@ async fn serve(
         } else if target_port != port {
             (0x6, Vec::new())
         } else {
-            (0, answer(&state, command, data))
+            let caller = Caller {
+                conn,
+                client: ams[8..16].try_into().unwrap(),
+                plc: ams[0..8].try_into().unwrap(),
+            };
+            (0, answer(&state, caller, command, data))
         };
         let mut out = Vec::with_capacity(38 + reply.len());
         out.extend([0, 0]);
@@ -324,7 +394,7 @@ async fn serve(
         out.extend((error as u32).to_le_bytes());
         out.extend(&ams[28..32]); // invoke id
         out.extend(&reply);
-        if socket.write_all(&out).await.is_err() {
+        if writer.lock().await.write_all(&out).await.is_err() {
             break;
         }
     }
@@ -344,7 +414,7 @@ fn word(data: &[u8], at: usize) -> u32 {
 }
 
 /// The reply data to an ADS command: its result first.
-fn answer(state: &Mutex<State>, command: u16, data: &[u8]) -> Vec<u8> {
+fn answer(state: &Mutex<State>, caller: Caller, command: u16, data: &[u8]) -> Vec<u8> {
     let mut state = state.lock().unwrap();
     let with = |result: u32, body: &[u8]| {
         let mut out = result.to_le_bytes().to_vec();
@@ -390,12 +460,30 @@ fn answer(state: &Mutex<State>, command: u16, data: &[u8]) -> Vec<u8> {
         }
         // ReadState: run.
         4 => with(0, &[5, 0, 0, 0]),
+        // AddDeviceNotification
+        6 => {
+            let handle = state.notes.add(caller, data);
+            with(0, &handle.to_le_bytes())
+        }
+        // DeleteDeviceNotification
+        7 => with(state.notes.delete(caller, word(data, 0)), &[]),
         // ReadWrite
         9 => {
             let (group, offset, length) = (word(data, 0), word(data, 4), word(data, 8) as usize);
             let n = word(data, 12) as usize;
             let written = data.get(16..16 + n).unwrap_or_default().to_vec();
-            with_length(state.read_write(group, offset, length, &written))
+            match group {
+                // Notifications added and deleted with sum commands.
+                0xF085 if state.sum => {
+                    with_length(Ok(state.notes.add_many(caller, offset as usize, &written)))
+                }
+                0xF086 if state.sum => with_length(Ok(state.notes.delete_many(
+                    caller,
+                    offset as usize,
+                    &written,
+                ))),
+                _ => with_length(state.read_write(group, offset, length, &written)),
+            }
         }
         _ => with(0x701, &[]),
     }
@@ -410,6 +498,19 @@ impl State {
                 .map(<[u8]>::to_vec)
                 .ok_or(0x703),
             0xF008 => Ok(vec![self.version]),
+            // A value by handle, while the handle is of this program.
+            0xF005 => {
+                let (name, version) = self.handles.get(&offset).cloned().ok_or(0x710u32)?;
+                if version != self.version {
+                    return Err(0x711);
+                }
+                let s = self
+                    .symbols
+                    .iter()
+                    .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    .ok_or(0x710u32)?;
+                self.read(MEMORY, s.offset, length.min(s.size as usize))
+            }
             0xF00F => {
                 let (symbols, types) = (self.upload(), self.types());
                 let mut info = [0u8; 64];
@@ -560,7 +661,24 @@ impl State {
                 heads.extend(body);
                 Ok(heads)
             }
-            0xF080..=0xF083 => Err(0x701),
+            // Sum write: each result.
+            0xF081 if self.sum => {
+                let count = offset as usize;
+                let mut at = 12 * count;
+                let mut out = Vec::new();
+                for i in 0..count {
+                    let (g, o, n) = (
+                        word(written, 12 * i),
+                        word(written, 12 * i + 4),
+                        word(written, 12 * i + 8) as usize,
+                    );
+                    let bytes = written.get(at..at + n).unwrap_or_default().to_vec();
+                    at += n;
+                    out.extend(self.write(g, o, &bytes).err().unwrap_or(0).to_le_bytes());
+                }
+                Ok(out)
+            }
+            0xF080..=0xF086 => Err(0x701),
             _ => Err(0x702),
         }
     }

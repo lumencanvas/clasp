@@ -6,7 +6,13 @@ use serde::Deserialize;
 use std::time::Duration;
 
 /// The options an ADS bridge reads.
-pub const OPTIONS: &[&str] = &["ams_net_id", "target_net_id", "ams_port", "timeout_ms"];
+pub const OPTIONS: &[&str] = &[
+    "ams_net_id",
+    "target_net_id",
+    "ams_port",
+    "notify",
+    "timeout_ms",
+];
 
 /// The TCP port of a TwinCAT AMS router.
 pub const TCP_PORT: u16 = 48898;
@@ -28,6 +34,8 @@ pub struct Settings {
     /// The AMS port of the runtime: 851 for the first TwinCAT 3 PLC, 801
     /// for TwinCAT 2.
     pub port: u16,
+    /// Points come by device notification, sent when they change.
+    pub notify: bool,
     pub timeout: Duration,
 }
 
@@ -36,6 +44,7 @@ struct Given {
     ams_net_id: Option<String>,
     target_net_id: Option<String>,
     ams_port: Option<u16>,
+    notify: Option<bool>,
     timeout_ms: Option<u64>,
 }
 
@@ -89,6 +98,7 @@ impl Settings {
             source: net_id("ams_net_id", g.ams_net_id)?,
             target: net_id("target_net_id", g.target_net_id)?,
             port,
+            notify: g.notify.unwrap_or(false),
             timeout: Duration::from_millis(g.timeout_ms.unwrap_or(3000).clamp(100, 60_000)),
         })
     }
@@ -104,6 +114,7 @@ mod tests {
         let s = Settings::from_options("10.0.0.5", &json!({})).unwrap();
         assert_eq!(s.addr, "10.0.0.5:48898");
         assert_eq!((s.source, s.target, s.port), (None, None, 851));
+        assert!(!s.notify);
         assert_eq!(s.timeout, Duration::from_secs(3));
         let s = Settings::from_options(
             "plc.local:48899",
@@ -111,6 +122,7 @@ mod tests {
                 "ams_net_id": "10.0.0.9.1.1",
                 "target_net_id": "5.12.34.56.1.1",
                 "ams_port": 801,
+                "notify": true,
                 "timeout_ms": 50,
             }),
         )
@@ -119,6 +131,7 @@ mod tests {
         assert_eq!(s.source, Some(AmsNetId::new(10, 0, 0, 9, 1, 1)));
         assert_eq!(s.target, Some(AmsNetId::new(5, 12, 34, 56, 1, 1)));
         assert_eq!(s.port, 801);
+        assert!(s.notify);
         assert_eq!(s.timeout, Duration::from_millis(100));
         assert_eq!(
             Settings::from_options("x", &json!({"ams_net_id": "auto"}))
