@@ -539,12 +539,16 @@ WSTRING UTF-16.
 
 Options: `ams_net_id` (this computer's address and `.1.1`, as the PLC's
 route for it says), `target_net_id` (asked of the PLC over UDP, else its
-address and `.1.1`), `ams_port` (851; 801 for TwinCAT 2) and `timeout_ms`
-(3000). TwinCAT takes one ADS connection from a computer, so every gateway
-in a process to one PLC shares one connection. A probe before connecting
-says plainly when a route, a NetId or the port is wrong. Each poll group
-is one sum read with the symbol version first, and a download looks the
-symbols up again; a write goes by a handle for the symbol's name.
+address and `.1.1`), `ams_port` (851; 801 for TwinCAT 2), `notify` (false)
+and `timeout_ms` (3000). TwinCAT takes one ADS connection from a computer,
+so every gateway in a process to one PLC shares one connection. A probe
+before connecting says plainly when a route, a NetId or the port is wrong.
+Each poll group is one sum read with the symbol version first, and a
+download looks the symbols up again; a write goes by a handle for the
+symbol's name. With `notify`, the PLC sends each point when it changes, as
+a device notification on the symbol's handle, looking every poll group
+interval, and a poll reads only the version; a download or a new
+connection adds them again.
 `ads::browse` lists programs, global lists, members and elements. Tested
 so far against a PLC in memory only. `examples/ads_sim.rs` is a TwinCAT 3
 PLC to try it on.

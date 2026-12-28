@@ -119,6 +119,7 @@ Browsing reads the PLC's whole symbol table, which on a large project takes a mo
 | `ams_net_id` | the computer's IP address with `.1.1` | The gateway's AMS NetId, as the PLC's route for it names it |
 | `target_net_id` | asked of the PLC, else its IP address with `.1.1` | The PLC's AMS NetId |
 | `ams_port` | 851 | The PLC runtime's AMS port: 851 for the first TwinCAT 3 PLC, 801 for TwinCAT 2 |
+| `notify` | false | Have the PLC send each change as a device notification, looking every poll group interval, instead of reading the points (see [Changes as They Happen](#changes-as-they-happen)) |
 | `interval_ms` | 1000 | How often the default group is read |
 | `groups` | none | More poll groups, as `{"fast": 100, "slow": 10000}` |
 | `writes` | false | Let writes reach the PLC |
@@ -134,6 +135,16 @@ Each poll group is one sum request: every point in the group, and the PLC's symb
 
 A write to a symbol checks the symbol version first, and goes by a handle the PLC gives for the symbol's name. So a value always lands where the symbol is now, even after a download no read has seen yet.
 
+## Changes as They Happen
+
+With `notify` on, the gateway adds an ADS device notification for each readable point, and the PLC sends the point's value when it changes. The PLC looks for a change every poll group interval, so a point in a 100 ms group is sent within about 100 ms of changing, and a point that does not change costs nothing on the wire. Each point is read once when its notification is added, so it has a value at once.
+
+A poll then reads only the symbol version, and the points the PLC took no notification for. A symbol's notification goes by a handle for its name, as a write does: after a download it sends nothing, rather than whatever is now where the symbol was, and the next poll sees the new version and adds the notifications again. Keep `interval_ms` short enough for that: it is how soon a download is noticed.
+
+Notifications are added and deleted many at a time, with sum requests. A PLC without sum requests (an older TwinCAT 2) is read as before, with a line in the log saying so. A connection that closes is seen at once, not at the next poll; the new connection adds them again, and the gateway deletes those of the one that went, should the PLC still have them.
+
+Each TwinCAT runtime numbers its own notifications, and what it sends does not say which runtime it came from. So on one connection, the first runtime to have notifications keeps them: a gateway to a second runtime on the same PLC (port 852 beside 851) reads its points instead, and says so in the log.
+
 ## When Something Is Wrong
 
 - **"the PLC closed the connection: it has no route for this computer"**: add the route the message names, on the PLC. The NetId must be the one the gateway uses (`ams_net_id`, or its IP address with `.1.1`) and the address its IP address toward the PLC.
@@ -148,3 +159,4 @@ A write to a symbol checks the symbol version first, and goes by a handle the PL
 - **"the PLC stopped answering"**, now and then: another ADS program on this computer connected to the PLC and TwinCAT closed this one for it. See [One Connection From a Computer](#one-connection-from-a-computer).
 - **Any other refused write**: `_status.last_write.why` says which rule refused it (the point is read only, writes are off, not armed, or out of range) or which type the value did not fit.
 - **`overruns` keeps counting**: reads take longer than the interval. Raise `interval_ms` or move slow points to a slower group.
+- **With `notify` on, the log says "its points are read"**: the PLC takes no sum requests, or another runtime on that PLC has the notifications of the connection. The points still come through, read every interval.
