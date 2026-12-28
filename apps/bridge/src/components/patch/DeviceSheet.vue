@@ -41,6 +41,7 @@ const FORMS: Record<Protocol, Component> = {
   'modbus-rtu': markRaw(IndustrialForm),
   opcua: markRaw(IndustrialForm),
   s7: markRaw(IndustrialForm),
+  melsec: markRaw(IndustrialForm),
   logix: markRaw(IndustrialForm),
   ads: markRaw(IndustrialForm),
   bacnet: markRaw(IndustrialForm),

@@ -25,7 +25,7 @@ const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
 
 const PORTS: Record<string, number> = {
-  modbus: 502, s7: 102, logix: 44818, ads: 48898, bacnet: 47808,
+  modbus: 502, s7: 102, melsec: 5000, logix: 44818, ads: 48898, bacnet: 47808,
   sparkplug: 1883, zigbee2mqtt: 1883, 'zwave-js-ui': 1883, chirpstack: 1883,
 }
 /** On a broker: a Sparkplug host or one of the MQTT profiles. */
@@ -161,6 +161,26 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </div>
     </div>
     <p v-if="protocol === 's7'" class="form-hint below">Slot 1 for an S7-1200 or S7-1500, 2 for an S7-300. On an S7-1200 or S7-1500, allow PUT/GET in the CPU's protection settings, and turn off optimized block access for the data blocks to read.</p>
+    <template v-else-if="protocol === 'melsec'">
+      <div class="pair">
+        <div class="form-group">
+          <label class="form-label" for="ind-series">CPU</label>
+          <select id="ind-series" class="select" :value="shown('series') || 'q'" @change="setDevice('series', ($event.target as HTMLSelectElement).value === 'q' ? '' : ($event.target as HTMLSelectElement).value)">
+            <option value="q">Q or L (or iQ-R in Q mode)</option>
+            <option value="iqr">iQ-R or iQ-L</option>
+            <option value="iqf">iQ-F (FX5)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ind-code">Code</label>
+          <select id="ind-code" class="select" :value="shown('code') || 'binary'" @change="setDevice('code', ($event.target as HTMLSelectElement).value === 'binary' ? '' : ($event.target as HTMLSelectElement).value)">
+            <option value="binary">binary</option>
+            <option value="ascii">ASCII</option>
+          </select>
+        </div>
+      </div>
+      <p class="form-hint below">The port and code are the ones the PLC's Ethernet settings open for SLMP (MC protocol): there is no standard port. A PLC set for the other code does not answer. On a Q or L CPU, enable online change there for writes. X and Y are octal on an iQ-F, as GX Works3 shows them.</p>
+    </template>
     <div v-else-if="protocol === 'logix'" class="form-group">
       <label class="form-label" for="ind-lslot">Slot</label>
       <input id="ind-lslot" class="input" inputmode="numeric" placeholder="0" :value="shown('slot')" @input="setDevice('slot', ($event.target as HTMLInputElement).value, true)" />
@@ -314,6 +334,32 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
             <option value="connected">connected (falls back by itself)</option>
             <option value="unconnected">unconnected</option>
           </select>
+        </div>
+      </template>
+      <template v-if="protocol === 'melsec'">
+        <div class="pair">
+          <div class="form-group">
+            <label class="form-label" for="ind-transport">Transport</label>
+            <select id="ind-transport" class="select" :value="shown('transport') || 'tcp'" @change="setDevice('transport', ($event.target as HTMLSelectElement).value === 'tcp' ? '' : ($event.target as HTMLSelectElement).value)">
+              <option value="tcp">TCP</option><option value="udp">UDP</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ind-frame">Frame</label>
+            <select id="ind-frame" class="select" :value="shown('frame') || '3e'" @change="setDevice('frame', ($event.target as HTMLSelectElement).value === '3e' ? '' : ($event.target as HTMLSelectElement).value)">
+              <option value="3e">3E</option><option value="4e">4E</option>
+            </select>
+          </div>
+        </div>
+        <div class="pair">
+          <div class="form-group">
+            <label class="form-label" for="ind-station">Station, for another one</label>
+            <input id="ind-station" class="input" inputmode="numeric" placeholder="255, this one" :value="shown('station')" @input="setDevice('station', ($event.target as HTMLInputElement).value, true)" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ind-network">Network</label>
+            <input id="ind-network" class="input" inputmode="numeric" placeholder="0" :value="shown('network')" @input="setDevice('network', ($event.target as HTMLInputElement).value, true)" />
+          </div>
         </div>
       </template>
       <template v-if="protocol === 's7'">

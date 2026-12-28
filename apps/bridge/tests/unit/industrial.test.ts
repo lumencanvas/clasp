@@ -84,6 +84,10 @@ describe('industrial connections', () => {
     const ttn = bridgeSpec({ type: 'ttn', host: 'mqtts://eu1.cloud.thethings.network', device: { username: 'farm@ttn' } }).request
     expect(ttn.source_addr).toBe('mqtts://eu1.cloud.thethings.network')
     expect(() => bridgeSpec({ type: 'zigbee2mqtt' })).toThrow(/broker's address/)
+    // MC protocol has no standard port.
+    expect(() => bridgeSpec({ type: 'melsec', host: '10.0.0.9' })).toThrow(/port the PLC opens/)
+    expect(bridgeSpec({ type: 'melsec', host: '10.0.0.9', port: 5000 }).request.source_addr).toBe('10.0.0.9:5000')
+    expect(bridgeSpec({ type: 'melsec', host: '10.0.0.9:5002' }).request.source_addr).toBe('10.0.0.9:5002')
   })
 
   it('are read always, and written only with writes on', () => {

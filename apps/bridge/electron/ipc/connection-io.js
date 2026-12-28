@@ -18,6 +18,7 @@ const DEFAULT_NAMESPACES = {
   'modbus-rtu': '/modbus',
   opcua: '/opcua',
   s7: '/s7',
+  melsec: '/melsec',
   logix: '/logix',
   ads: '/ads',
   bacnet: '/bacnet',

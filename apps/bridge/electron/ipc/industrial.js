@@ -6,7 +6,7 @@
 
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn',
 ];
 
@@ -24,6 +24,7 @@ const NAMES = {
   'modbus-rtu': 'Modbus RTU',
   opcua: 'OPC UA',
   s7: 'S7',
+  melsec: 'MELSEC',
   logix: 'Logix',
   ads: 'ADS',
   bacnet: 'BACnet',
@@ -56,7 +57,12 @@ function deviceAddr(config) {
     if (type === 'opcua') throw new Error("Give the server's address, such as opc.tcp://10.0.0.7:4840");
     throw new Error(LEARNS.includes(type) ? "Give the broker's address" : "Give the device's address");
   }
-  return config.port ? `${host}:${config.port}` : host;
+  if (config.port) return `${host}:${config.port}`;
+  // MC protocol has no standard port: the PLC's Ethernet settings open one.
+  if (type === 'melsec' && !/:\d+$/.test(host)) {
+    throw new Error('Give the port the PLC opens for MC protocol (SLMP) in its Ethernet settings, such as 5000');
+  }
+  return host;
 }
 
 /**

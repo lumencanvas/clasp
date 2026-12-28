@@ -134,6 +134,7 @@ export const KIND_NAMES: Record<string, string> = {
   'modbus-rtu': 'Modbus RTU device',
   opcua: 'OPC UA server',
   s7: 'Siemens S7 PLC',
+  melsec: 'Mitsubishi MELSEC PLC',
   logix: 'Allen-Bradley Logix controller',
   ads: 'Beckhoff TwinCAT PLC',
   bacnet: 'BACnet device',
@@ -152,7 +153,7 @@ export const KIND_NAMES: Record<string, string> = {
  * writes on.
  */
 export const INDUSTRIAL: readonly Protocol[] = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn',
 ]
 

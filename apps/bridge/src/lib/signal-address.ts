@@ -17,6 +17,7 @@ export const defaultNamespaces: Record<string, string> = {
   'modbus-rtu': '/modbus',
   opcua: '/opcua',
   s7: '/s7',
+  melsec: '/melsec',
   logix: '/logix',
   ads: '/ads',
   bacnet: '/bacnet',

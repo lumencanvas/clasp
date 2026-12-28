@@ -37,6 +37,11 @@ export const KINDS: Kind[] = [
     preset: { device: { rack: 0, slot: 1 } },
   },
   {
+    protocol: 'melsec', title: 'Mitsubishi MELSEC PLC', tech: 'MC protocol (SLMP), the port the PLC opens',
+    blurb: 'iQ-R, iQ-F (FX5), Q and L, by device: D100, M0, X1F.',
+    preset: {},
+  },
+  {
     protocol: 'logix', title: 'Allen-Bradley controller', tech: 'EtherNet/IP, port 44818',
     blurb: 'ControlLogix, CompactLogix and Micro800, by tag name.',
     preset: {},
@@ -103,6 +108,7 @@ export const ALL_KINDS: Kind[] = [...KINDS, ...WIRELESS_KINDS]
 export function deviceNoun(protocol: string): string {
   switch (protocol) {
     case 's7': return 'PLC'
+    case 'melsec': return 'PLC'
     case 'logix': return 'controller'
     case 'ads': return 'PLC'
     case 'opcua': return 'server'

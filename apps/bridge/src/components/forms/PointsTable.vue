@@ -20,7 +20,7 @@ const points = computed(() => props.modelValue ?? [])
 const protocol = computed(() => String(props.connection.protocol || props.connection.type))
 const noun = computed(() => deviceNoun(protocol.value))
 // OPC UA, Logix, ADS and BACnet values come typed from the device, and S7
-// ones in the CPU's byte order: only Modbus takes a byte order.
+// and MELSEC ones in the CPU's byte order: only Modbus takes a byte order.
 const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet'].includes(protocol.value))
 const modbus = computed(() => protocol.value.startsWith('modbus'))
 const canBrowse = computed(() => browses(protocol.value))
@@ -31,6 +31,11 @@ const HINTS: Record<string, { source: string; example: string; csv: string }> = 
     source: 'An S7 address as STEP 7 writes it: DB1.DBD4, DB1.DBX0.1 for a bit, MW10, IW2. W for an int, D for a real or dint, B for a byte.',
     example: 'DB1.DBD0',
     csv: 'name,source,type,unit\ntemp,DB1.DBD0,float32,C',
+  },
+  melsec: {
+    source: 'A device as GX Works writes it: D100, M0, X1F (hex), ZR1200, D100.F for one bit of a word. A 32-bit value takes two words, low word first.',
+    example: 'D100',
+    csv: 'name,source,type,unit\ntemp,D100,float32,C',
   },
   logix: {
     source: "A tag's name as Studio 5000 writes it: Line_Speed, Pump.Amps, Recipe[3], Program:MainProgram.Step, Status.3 for one bit.",
