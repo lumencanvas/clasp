@@ -34,6 +34,7 @@ pub fn path(name: &str) -> String {
 }
 
 /// Refuses an id Sparkplug does not allow in a topic.
+#[cfg(feature = "sparkplug")]
 pub fn check_id(what: &str, id: &str) -> Result<(), String> {
     if id.is_empty() || id.contains(['/', '+', '#']) {
         return Err(format!(
@@ -55,6 +56,11 @@ mod tests {
         assert_eq!(path("Inputs/Temp C"), "Inputs/Temp_C");
         assert_eq!(path("Node Control/Rebirth"), "Node_Control/Rebirth");
         assert_eq!(path("/a//b/"), "a/b");
+    }
+
+    #[cfg(feature = "sparkplug")]
+    #[test]
+    fn sparkplug_ids_hold_no_topic_characters() {
         assert!(check_id("group", "Plant1").is_ok());
         assert!(check_id("group", "a/b").is_err());
         assert!(check_id("group", "").is_err());

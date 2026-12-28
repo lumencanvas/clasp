@@ -9,7 +9,7 @@ homepage.workspace = true
 authors.workspace = true
 keywords = ["modbus", "opcua", "s7", "bacnet", "twincat"]
 categories = ["network-programming", "hardware-support"]
-description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA client and server, Siemens S7, Allen-Bradley Logix, Beckhoff ADS, BACnet/IP, Sparkplug B)"
+description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA client and server, Siemens S7, Allen-Bradley Logix, Beckhoff ADS, BACnet/IP, Sparkplug B), and the devices of Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack over MQTT"
 readme = "README.md"
 
 [features]
@@ -32,6 +32,9 @@ ads = ["dep:ads"]
 bacnet = ["dep:bacnet-client", "dep:bacnet-transport", "dep:bacnet-types", "dep:bacnet-encoding", "dep:bytes"]
 # Sparkplug B host application: the edge nodes on an MQTT broker.
 sparkplug = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:srad-app", "dep:srad-client", "dep:srad-eon", "dep:srad-types"]
+# Devices other software puts on an MQTT broker: Zigbee2MQTT, Z-Wave JS UI,
+# ChirpStack and The Things Stack.
+mqtt-profiles = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:base64", "dep:bytes"]
 
 [dependencies]
 clasp-core = { workspace = true }
@@ -59,6 +62,7 @@ srad-client = { version = "0.4", optional = true }
 srad-eon = { version = "0.6", optional = true }
 srad-types = { version = "0.4", optional = true }
 ads = { version = "0.4.4", optional = true }
+base64 = { workspace = true, optional = true }
 
 [[example]]
 name = "s7_sim"

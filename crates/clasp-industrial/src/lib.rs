@@ -38,9 +38,13 @@ pub mod logix;
 pub mod memory;
 #[cfg(feature = "modbus")]
 pub mod modbus;
+#[cfg(any(feature = "sparkplug", feature = "mqtt-profiles"))]
+pub mod mqtt;
 #[cfg(feature = "opcua")]
 pub mod opcua;
 pub mod point;
+#[cfg(feature = "mqtt-profiles")]
+pub mod profiles;
 #[cfg(feature = "s7")]
 pub mod s7;
 #[cfg(any(feature = "sparkplug", feature = "opcua-server"))]
@@ -73,6 +77,10 @@ const ALL: &[&str] = &[
     "bacnet",
     "sparkplug",
     "sparkplug-edge",
+    "zigbee2mqtt",
+    "zwave-js-ui",
+    "chirpstack",
+    "ttn",
 ];
 
 /// Whether `protocol` is one of this crate's, so a host sends it here.
@@ -93,6 +101,10 @@ pub fn protocols() -> Vec<&'static str> {
         ("bacnet", cfg!(feature = "bacnet")),
         ("sparkplug", cfg!(feature = "sparkplug")),
         ("sparkplug-edge", cfg!(feature = "sparkplug")),
+        ("zigbee2mqtt", cfg!(feature = "mqtt-profiles")),
+        ("zwave-js-ui", cfg!(feature = "mqtt-profiles")),
+        ("chirpstack", cfg!(feature = "mqtt-profiles")),
+        ("ttn", cfg!(feature = "mqtt-profiles")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)
@@ -114,6 +126,11 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "opcua-server")]
     if protocol == "opcua-server" {
         return opcua::server::OPTIONS.to_vec();
+    }
+    // A profile's devices come from the software: no points or polling.
+    #[cfg(feature = "mqtt-profiles")]
+    if profiles::PROTOCOLS.contains(&protocol) {
+        return profiles::options(protocol).to_vec();
     }
     #[allow(unused_mut)]
     let mut names = config::COMMON_OPTIONS.to_vec();
@@ -147,11 +164,20 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     names
 }
 
+/// The Cargo feature that builds `protocol` in.
+fn feature(protocol: &str) -> &str {
+    match protocol {
+        "sparkplug-edge" => "sparkplug",
+        "zigbee2mqtt" | "zwave-js-ui" | "chirpstack" | "ttn" => "mqtt-profiles",
+        other => other,
+    }
+}
+
 /// Build (but do not start) the gateway `spec` describes. `spec.addr` is
 /// the device: `host:port` for Modbus TCP, a serial port for RTU, the
 /// endpoint URL for OPC UA, the PLC for S7, the device in front of the
 /// controller for Logix, the PLC's AMS router for ADS, the BACnet/IP device
-/// for BACnet, the MQTT broker for Sparkplug.
+/// for BACnet, the MQTT broker for Sparkplug and the MQTT profiles.
 pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> {
     let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
     let protocol = ALL
@@ -163,7 +189,8 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
         })?;
     if !protocols().contains(&protocol) {
         return Err(BridgeError::Other(format!(
-            "this build has no {protocol} (feature {protocol})"
+            "this build has no {protocol} (feature {})",
+            feature(protocol)
         )));
     }
     let name = if spec.id.is_empty() {
@@ -282,6 +309,11 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
                     .map_err(BridgeError::Mapping)?;
             Ok(Box::new(opcua::server::OpcUaServer::new(name, settings)))
         }
+        #[cfg(feature = "mqtt-profiles")]
+        "zigbee2mqtt" | "zwave-js-ui" | "chirpstack" | "ttn" => Ok(Box::new(
+            profiles::create(name, protocol, &spec.id, &spec.addr, &options)
+                .map_err(BridgeError::Mapping)?,
+        )),
         #[cfg(feature = "sparkplug")]
         "sparkplug-edge" => {
             let settings = sparkplug::EdgeSettings::from_options(&spec.id, &spec.addr, &options)

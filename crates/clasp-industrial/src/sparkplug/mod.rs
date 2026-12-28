@@ -25,7 +25,6 @@
 mod edge;
 mod host;
 pub mod mqtt;
-mod names;
 mod settings;
 mod store;
 mod value;

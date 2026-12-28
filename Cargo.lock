@@ -1763,6 +1763,7 @@ dependencies = [
  "bacnet-server",
  "bacnet-transport",
  "bacnet-types",
+ "base64 0.22.1",
  "bytes",
  "clasp-bridge",
  "clasp-core",
