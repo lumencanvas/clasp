@@ -157,7 +157,7 @@ fn without_payload_header_or_publisher() {
     );
 }
 
-fn meta() -> DataSetMetaData {
+pub(crate) fn meta() -> DataSetMetaData {
     let mut name = FieldMetaData::scalar("name", BuiltinType::String);
     name.max_string_length = 8;
     let mut grid = FieldMetaData::scalar("grid", BuiltinType::Int16);
@@ -360,7 +360,7 @@ fn random_bytes_never_panic() {
 }
 
 #[test]
-fn secured_and_chunked_stop_at_the_header() {
+fn secured_stops_at_the_header() {
     // Version 1 with a publisher and extended flags; security on.
     let mut bytes = vec![0x91, 0x11, 0x05, 0x00, 0x03];
     bytes.extend(7u32.to_le_bytes());
@@ -372,7 +372,4 @@ fn secured_and_chunked_stop_at_the_header() {
     let security = message.security.unwrap();
     assert!(security.signed && security.encrypted);
     assert_eq!(security.token_id, 7);
-    // A chunk.
-    let bytes = [0x81, 0x80, 0x01, 0x00, 0x00];
-    assert_eq!(NetworkMessage::decode(&bytes).unwrap().body, Body::Chunk);
 }

@@ -33,15 +33,18 @@
 //! # Ok::<(), opcua_pubsub::Error>(())
 //! ```
 //!
-//! Secured messages (signed or encrypted with keys from a security key
-//! service) and chunked ones read as far as their header, as
-//! [`Body::Secured`] and [`Body::Chunk`]. Every length a message gives is
+//! A message too large for one datagram goes in chunks:
+//! [`NetworkMessage::split`] makes them and a [`Reassembler`] puts them
+//! back together, in whatever order they come. Secured messages (signed
+//! or encrypted with keys from a security key service) read as far as
+//! their header, as [`Body::Secured`]. Every length a message gives is
 //! checked against what is left of it before anything is kept, so a
 //! stranger's datagram cannot make a reader allocate more than it sent.
 
 #![forbid(unsafe_code)]
 
 mod binary;
+mod chunk;
 mod dataset;
 mod discovery;
 mod error;
@@ -54,6 +57,7 @@ mod time;
 mod types;
 mod variant;
 
+pub use chunk::{Chunk, Chunked, Limits, Reassembler};
 pub use dataset::{raw_fields, DataSetMessage, FieldEncoding, Fields, MessageKind};
 pub use discovery::{information, DiscoveryRequest, DiscoveryResponse};
 pub use error::{Error, Result};
@@ -69,5 +73,7 @@ pub use types::{
 };
 pub use variant::{Array, DataValue, DiagnosticInfo, Variant};
 
+#[cfg(test)]
+mod chunk_tests;
 #[cfg(test)]
 mod tests;

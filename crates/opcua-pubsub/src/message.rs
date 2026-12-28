@@ -5,6 +5,7 @@
 use std::fmt;
 
 use crate::binary::{Reader, Writer};
+use crate::chunk::{Chunk, Chunked};
 use crate::dataset::DataSetMessage;
 use crate::discovery::{DiscoveryRequest, DiscoveryResponse};
 use crate::error::{Error, Result};
@@ -64,9 +65,9 @@ pub enum Body {
     DataSets(Vec<DataSetMessage>),
     DiscoveryRequest(DiscoveryRequest),
     DiscoveryResponse(DiscoveryResponse),
-    /// A part of a message too large for one datagram; this crate does
-    /// not put chunks back together.
-    Chunk,
+    /// A piece of a message too large for one network message; a
+    /// [`Reassembler`](crate::Reassembler) puts the pieces together.
+    Chunk(Chunk),
     /// Signed or encrypted: the payload needs keys from a security key
     /// service, which this crate does not have.
     Secured,
@@ -78,7 +79,8 @@ pub struct NetworkMessage {
     pub publisher_id: Option<PublisherId>,
     pub dataset_class_id: Option<Guid>,
     pub group: Option<GroupHeader>,
-    /// Whether the data set writer ids were sent before the payload.
+    /// Whether the data set writer ids were sent before the payload (for
+    /// a chunk, whether it has a writer id).
     pub payload_header: bool,
     pub timestamp: Option<DateTime>,
     pub picoseconds: Option<u16>,
@@ -116,8 +118,8 @@ impl NetworkMessage {
         self.group.and_then(|g| g.writer_group_id)
     }
 
-    /// Read a network message. A message that is secured or chunked reads
-    /// as far as its header, with [`Body::Secured`] or [`Body::Chunk`].
+    /// Read a network message. A secured one reads as far as its header,
+    /// with [`Body::Secured`]; a chunk reads as [`Body::Chunk`].
     pub fn decode(bytes: &[u8]) -> Result<NetworkMessage> {
         let mut r = Reader::new(bytes);
         let flags = r.u8("the UADP flags")?;
@@ -163,9 +165,14 @@ impl NetworkMessage {
         } else {
             None
         };
-        // Discovery and chunks have no payload header of writer ids.
-        let payload_header = flags & 0x40 != 0 && kind == 0 && !chunk;
-        let writer_ids = if payload_header {
+        // Discovery has no payload header; a chunk's is its writer id.
+        let payload_header = flags & 0x40 != 0 && kind == 0;
+        let chunk_writer = if payload_header && chunk {
+            Some(r.u16()?)
+        } else {
+            None
+        };
+        let writer_ids = if payload_header && !chunk {
             let n = usize::from(r.u8("the payload header")?);
             if n == 0 {
                 return Err(Error::invalid("a payload header names no data set message"));
@@ -202,7 +209,7 @@ impl NetworkMessage {
         let body = if security.is_some() {
             Body::Secured
         } else if chunk {
-            Body::Chunk
+            Body::Chunk(Chunk::read(&mut r, Chunked::of(kind)?, chunk_writer)?)
         } else {
             match kind {
                 0 => Body::DataSets(read_payload(&mut r, &writer_ids)?),
@@ -228,19 +235,32 @@ impl NetworkMessage {
         })
     }
 
-    /// Write the message. Secured and chunked messages cannot be written.
+    /// Write the message. Secured messages cannot be written.
     pub fn encode(&self) -> Result<Vec<u8>> {
         let kind = match &self.body {
             Body::DataSets(_) => 0u8,
             Body::DiscoveryRequest(_) => 1,
             Body::DiscoveryResponse(_) => 2,
-            Body::Chunk | Body::Secured => {
+            Body::Chunk(c) => {
+                if c.writer_id.is_some() && c.of != Chunked::DataSet {
+                    return Err(Error::encode(
+                        "a chunk of a discovery message has no writer id",
+                    ));
+                }
+                c.of.kind()
+            }
+            Body::Secured => {
                 return Err(Error::encode(
-                    "secured and chunked messages are not written by this crate",
+                    "secured messages are not written by this crate",
                 ))
             }
         };
-        let ext2 = u8::from(!self.promoted_fields.is_empty()) << 1 | kind << 2;
+        let chunk = match &self.body {
+            Body::Chunk(c) => Some(c),
+            _ => None,
+        };
+        let ext2 =
+            u8::from(chunk.is_some()) | u8::from(!self.promoted_fields.is_empty()) << 1 | kind << 2;
         let id_type = match &self.publisher_id {
             None | Some(PublisherId::Byte(_)) => 0,
             Some(PublisherId::UInt16(_)) => 1,
@@ -253,7 +273,10 @@ impl NetworkMessage {
             | u8::from(self.timestamp.is_some()) << 5
             | u8::from(self.picoseconds.is_some()) << 6
             | u8::from(ext2 != 0) << 7;
-        let payload_header = self.payload_header && kind == 0;
+        let payload_header = match chunk {
+            Some(c) => c.writer_id.is_some(),
+            None => self.payload_header && kind == 0,
+        };
         let flags = 1
             | u8::from(self.publisher_id.is_some()) << 4
             | u8::from(self.group.is_some()) << 5
@@ -300,7 +323,9 @@ impl NetworkMessage {
             Body::DataSets(messages) => messages.as_slice(),
             _ => &[],
         };
-        if payload_header {
+        if let Some(id) = chunk.and_then(|c| c.writer_id) {
+            w.u16(id);
+        } else if payload_header {
             if messages.is_empty() || messages.len() > MOST_MESSAGES {
                 return Err(Error::encode(format!(
                     "a payload header names 1 to {MOST_MESSAGES} messages, not {}",
@@ -335,7 +360,8 @@ impl NetworkMessage {
             Body::DataSets(messages) => write_payload(&mut w, messages, payload_header)?,
             Body::DiscoveryRequest(request) => request.write(&mut w)?,
             Body::DiscoveryResponse(response) => response.write(&mut w)?,
-            Body::Chunk | Body::Secured => unreachable!("refused above"),
+            Body::Chunk(c) => c.write(&mut w)?,
+            Body::Secured => unreachable!("refused above"),
         }
         Ok(w.out)
     }

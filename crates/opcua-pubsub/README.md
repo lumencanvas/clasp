@@ -8,6 +8,7 @@ PubSub is how OPC UA devices broadcast values: a PLC, a drive or a gateway sends
 - data set messages: key frames, delta frames, events and keep alives, with their sequence numbers, status and configuration versions
 - fields in each of the three encodings: Variant, DataValue (status and source time per field) and RawData (bare values, typed by the data set's metadata, with strings padded to their maximum length and arrays with their dimensions)
 - every built-in type, arrays and matrices, nested Variants and DataValues, DiagnosticInfo
+- chunks: a message too large for one datagram split into chunk messages (`NetworkMessage::split`) and put back together from them in any order (`Reassembler`), within limits on size, count, memory and time, since a chunk can come from anyone
 - discovery: a request for a writer's metadata, and the publisher's DataSetMetaData announcement, with its fields, their types, units and the structure, enumeration and simple type descriptions
 - JSON messages (feature `json`, on by default): fields by name as plain JSON, from any of the forms publishers send: the reversible Variants of version 1.04 (`{"Type":6,"Body":42}`) and 1.05 (`{"UaType":6,"Value":42}`), DataValues with `Status` or `StatusCode`, and plain values; `ua-metadata` messages with each field's unit
 
@@ -65,7 +66,7 @@ for message in decode(payload)? {
 
 ## What it does not do
 
-Signed and encrypted messages need keys from a security key service: they read as far as their header, as `Body::Secured`, with the security header's token id and nonce. Chunked messages (one too large for a datagram) read as `Body::Chunk` and are not put back together. RawData fields of a structure type are refused, since reading them needs the structure's layout.
+Signed and encrypted messages need keys from a security key service: they read as far as their header, as `Body::Secured`, with the security header's token id and nonce. A secured chunk is a secured message here. RawData fields of a structure type are refused, since reading them needs the structure's layout.
 
 Every length a message gives is checked against what is left of it before anything is kept, and nesting is limited, so a stranger's datagram cannot make a reader allocate more than it sent or recurse without end.
 
@@ -75,6 +76,7 @@ Every length a message gives is checked against what is left of it before anythi
 - the OPC Foundation's .NET stack: its fuzzing corpus messages in each field encoding, byte for byte
 - zerodds-opcua-pubsub: 61 messages covering every header option and built-in type round trip through it byte for byte, and in 200,000 mutated messages the two agree on every one both accept, apart from what Part 14 says to ignore (a data set message whose valid bit is off)
 - the JSON samples of open62541's test suite, in both versions' forms
+- chunks: a chunk laid out by hand from Part 14's tables 154, 158 and 159 reads and writes back byte for byte; the layout is the one the .NET stack's chunker writes (read from its source, not run against it)
 
 ## Examples
 

@@ -88,6 +88,14 @@ pub enum DiscoveryResponse {
 }
 
 impl DiscoveryResponse {
+    /// The announcement's sequence number.
+    pub fn sequence(&self) -> u16 {
+        match self {
+            DiscoveryResponse::MetaData { sequence, .. }
+            | DiscoveryResponse::Other { sequence, .. } => *sequence,
+        }
+    }
+
     pub(crate) fn read(r: &mut Reader) -> Result<DiscoveryResponse> {
         let information = r.u8("a discovery response")?;
         let sequence = r.u16()?;
