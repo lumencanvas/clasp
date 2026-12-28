@@ -16,7 +16,7 @@ path = "src/main.rs"
 [features]
 # Every protocol the Bridge app offers. lens (WASM transforms) stays opt-in:
 # it brings a WASM runtime.
-default = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "opcua-pubsub", "knx", "iec104", "iec61850", "can", "mbus", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"]
+default = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "opcua-pubsub", "knx", "iec104", "iec61850", "iec61850-goose", "can", "mbus", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"]
 osc = ["clasp-bridge/osc"]
 midi = ["clasp-bridge/midi"]
 artnet = ["clasp-bridge/artnet"]
@@ -41,6 +41,7 @@ opcua-pubsub = ["industrial", "clasp-industrial/opcua-pubsub"]
 knx = ["industrial", "clasp-industrial/knx"]
 iec104 = ["industrial", "clasp-industrial/iec104"]
 iec61850 = ["industrial", "clasp-industrial/iec61850"]
+iec61850-goose = ["iec61850", "clasp-industrial/iec61850-goose"]
 can = ["industrial", "clasp-industrial/can"]
 mbus = ["industrial", "clasp-industrial/mbus"]
 logix = ["industrial", "clasp-industrial/logix"]
@@ -48,7 +49,7 @@ ads = ["industrial", "clasp-industrial/ads"]
 bacnet = ["industrial", "clasp-industrial/bacnet"]
 sparkplug = ["industrial", "clasp-industrial/sparkplug"]
 mqtt-profiles = ["industrial", "clasp-industrial/mqtt-profiles"]
-full = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "lens", "modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "opcua-pubsub", "knx", "iec104", "iec61850", "can", "mbus", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"]
+full = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "lens", "modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "opcua-pubsub", "knx", "iec104", "iec61850", "iec61850-goose", "can", "mbus", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"]
 
 [dependencies]
 clasp-core = { workspace = true }

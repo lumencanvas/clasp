@@ -77,7 +77,8 @@ enum Request {
         at: Option<String>,
     },
     /// The points an IED's SCL file gives (IEC 61850), for the app's
-    /// points table.
+    /// points table: its MMS points, or with protocol `iec61850-goose` its
+    /// GOOSE data sets' members.
     #[serde(rename = "scl_points")]
     SclPoints {
         #[serde(default)]
@@ -85,6 +86,8 @@ enum Request {
         scl: String,
         #[serde(default)]
         ied: Option<String>,
+        #[serde(default)]
+        protocol: Option<String>,
     },
     #[serde(rename = "ping")]
     Ping,
@@ -772,7 +775,8 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
             request_id,
             scl,
             ied,
-        } => match scl_points::points(&scl, ied.as_deref()) {
+            protocol,
+        } => match scl_points::points(protocol.as_deref(), &scl, ied.as_deref()) {
             Ok(data) => Response::Ok { data, request_id },
             Err(message) => Response::Error {
                 message,

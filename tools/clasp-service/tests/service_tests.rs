@@ -232,6 +232,7 @@ async fn ready_lists_the_protocols_built_in() {
         ("knx", cfg!(feature = "knx")),
         ("iec104", cfg!(feature = "iec104")),
         ("iec61850", cfg!(feature = "iec61850")),
+        ("iec61850-goose", cfg!(feature = "iec61850-goose")),
         ("can", cfg!(feature = "can")),
         ("j1939", cfg!(feature = "can")),
         ("canopen", cfg!(feature = "can")),
