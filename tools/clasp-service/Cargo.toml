@@ -14,7 +14,7 @@ path = "src/main.rs"
 [features]
 # Every protocol the Bridge app offers. lens (WASM transforms) stays opt-in:
 # it brings a WASM runtime.
-default = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"]
+default = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "knx", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"]
 osc = ["clasp-bridge/osc"]
 midi = ["clasp-bridge/midi"]
 artnet = ["clasp-bridge/artnet"]
@@ -35,12 +35,13 @@ s7 = ["industrial", "clasp-industrial/s7"]
 melsec = ["industrial", "clasp-industrial/melsec"]
 fins = ["industrial", "clasp-industrial/fins"]
 mtconnect = ["industrial", "clasp-industrial/mtconnect"]
+knx = ["industrial", "clasp-industrial/knx"]
 logix = ["industrial", "clasp-industrial/logix"]
 ads = ["industrial", "clasp-industrial/ads"]
 bacnet = ["industrial", "clasp-industrial/bacnet"]
 sparkplug = ["industrial", "clasp-industrial/sparkplug"]
 mqtt-profiles = ["industrial", "clasp-industrial/mqtt-profiles"]
-full = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "lens", "modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"]
+full = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http", "lens", "modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "knx", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"]
 
 [dependencies]
 clasp-core = { workspace = true }

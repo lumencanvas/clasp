@@ -8,6 +8,7 @@ use crate::hosted::default_addr;
 use serde::Serialize;
 
 mod fins;
+mod knx;
 mod melsec;
 mod mtconnect;
 mod profiles;
@@ -255,6 +256,7 @@ fn all() -> Vec<ProtocolInfo> {
         melsec::info_melsec(),
         fins::info_fins(),
         mtconnect::info_mtconnect(),
+        knx::info_knx(),
         info(
             "logix",
             "Allen-Bradley Logix",
@@ -746,6 +748,7 @@ mod tests {
             "chirpstack",
             "ttn",
             "mtconnect",
+            "knx",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }

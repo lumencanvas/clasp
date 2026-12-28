@@ -35,6 +35,8 @@ mod engine;
 mod fake;
 #[cfg(feature = "fins")]
 pub mod fins;
+#[cfg(feature = "knx")]
+pub mod knx;
 #[cfg(feature = "logix")]
 pub mod logix;
 #[cfg(feature = "melsec")]
@@ -83,6 +85,7 @@ const ALL: &[&str] = &[
     "logix",
     "ads",
     "bacnet",
+    "knx",
     "sparkplug",
     "sparkplug-edge",
     "zigbee2mqtt",
@@ -108,6 +111,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("melsec", cfg!(feature = "melsec")),
         ("fins", cfg!(feature = "fins")),
         ("mtconnect", cfg!(feature = "mtconnect")),
+        ("knx", cfg!(feature = "knx")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),
@@ -186,6 +190,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "bacnet")]
     if protocol == "bacnet" {
         names.extend(bacnet::OPTIONS);
+    }
+    #[cfg(feature = "knx")]
+    if protocol == "knx" {
+        names.extend(knx::OPTIONS);
     }
     let _ = protocol;
     names
@@ -353,6 +361,26 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
                     settings.clone(),
                     device,
                 )?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "knx")]
+        "knx" => {
+            let settings =
+                knx::Settings::from_options(&spec.addr, &options).map_err(BridgeError::Mapping)?;
+            let mut device = Device::build(&options, &knx::KnxSources, knx::OPTIONS, "/knx")
+                .map_err(BridgeError::Mapping)?;
+            // A point's unit, unless given, is its datapoint type's.
+            for point in &mut device.points {
+                if point.unit.is_none() {
+                    point.unit = knx::unit_of(&point.source);
+                }
+            }
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                Ok(Box::new(knx::KnxDriver::new(settings.clone(), device)?))
             });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(

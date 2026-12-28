@@ -99,6 +99,7 @@ bridges = [
     "clasp-bridge-host/melsec",
     "clasp-bridge-host/fins",
     "clasp-bridge-host/mtconnect",
+    "clasp-bridge-host/knx",
     "clasp-bridge-host/logix",
     "clasp-bridge-host/ads",
     "clasp-bridge-host/bacnet",

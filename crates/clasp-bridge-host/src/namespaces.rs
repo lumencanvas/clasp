@@ -28,6 +28,7 @@ const GATEWAYS: &[&str] = &[
     "chirpstack",
     "ttn",
     "mtconnect",
+    "knx",
 ];
 
 /// The namespace `bridge` publishes in, if it is a gateway.
