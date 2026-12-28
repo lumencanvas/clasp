@@ -19,6 +19,7 @@ Protocols in this release:
 | `melsec` | `melsec` | Mitsubishi MELSEC iQ-R, iQ-F (FX5), Q and L PLCs over the MC protocol (SLMP) |
 | `fins` | `fins` | Omron CS1, CJ1, CJ2, CP1, CP2, NJ and NX PLCs over FINS/UDP and FINS/TCP |
 | `knx` | `knx` | A KNX bus by group address, through a KNXnet/IP interface (tunnelling, UDP or TCP) or router |
+| `iec104` | `iec104` | An IEC 60870-5-104 outstation by information object address, as a controlling station |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
 | `ads` | `ads` | Beckhoff TwinCAT 2 and TwinCAT 3 PLCs' symbols over ADS |
 | `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
@@ -36,7 +37,7 @@ OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm), MELSEC on
 [melsec](https://crates.io/crates/melsec), FINS on [fins](https://crates.io/crates/fins) and Logix on
 [enip](https://crates.io/crates/enip) (all from this repository), ADS on
 [ads](https://crates.io/crates/ads), BACnet on
-[bacnet-client](https://crates.io/crates/bacnet-client), KNX on [knust](https://crates.io/crates/knust), Sparkplug on [srad](https://crates.io/crates/srad) over
+[bacnet-client](https://crates.io/crates/bacnet-client), KNX on [knust](https://crates.io/crates/knust), IEC 104 on [iec60870](https://crates.io/crates/iec60870), Sparkplug on [srad](https://crates.io/crates/srad) over
 [rumqttc](https://crates.io/crates/rumqttc), and the MQTT profiles on
 rumqttc alone.
 
@@ -101,7 +102,7 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -389,6 +390,24 @@ The address is the interface, `host` or `host:port` (3671). Options:
 `connection` (`tunnel`, `tcp` or `routing`; for routing the address is
 this computer's interface, or empty), `individual_address`, `local_ip`,
 `timeout_ms` (5000).
+
+## IEC 104
+
+Sources are information object addresses, `4001`, or `2/4001` under
+another station's common address. The gateway is a controlling station:
+it starts data transfer, asks each station for all its values (a general
+interrogation) and its counters once connected, and then takes what the
+station sends by itself (it pushes, with no polling). Values are typed by
+the station: single and double points a bool, step positions, scaled
+values, bitstrings and counters whole numbers, normalized and float
+measurements numbers. A value's quality descriptor is its quality:
+invalid is bad, not topical, substituted, blocked and overflow are
+uncertain. A written point names its command after the address:
+`5000 single`, `double`, `step`, `float`, `scaled`, `normalized` or
+`bits`, and `sbo` to select before operate. The address is the station,
+`host` or `host:port` (2404). Options: `common_address` (1),
+`interrogate` (true), `interrogation_s`, `counter_interrogation_s`,
+`timeout_ms` (10000).
 
 ## Allen-Bradley Logix
 
