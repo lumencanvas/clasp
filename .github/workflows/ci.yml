@@ -5,6 +5,8 @@ on:
     branches: [main, develop, relay-scaling]
   pull_request:
     branches: [main]
+  # A branch that is not pushed to one of those, run by hand.
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
