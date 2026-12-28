@@ -466,12 +466,16 @@ check interlocking (`check`). With `logs`, log control blocks
 (`IED1LD0/LLN0$LG$lcb01`), each entry the IED logs is sent as an event at
 `_log/<block>` with its time, reason and values, read after the last
 entry seen so what was logged meanwhile arrives after a reconnect
-(`log_from` oldest sends the whole log the first time).
+(`log_from` oldest sends the whole log the first time). With `files`, a
+directory on the IED (`COMTRADE`), each file that appears, a disturbance
+record among them, is sent as an event at `_files` and saved in `files_to`
+when that is given.
 With `scl`, the IED's SCL file (ICD, IID, CID or SCD), and no points,
 the points are the members of the file's data sets and its controllable
 objects with their states (`ied` names the IED in a file of several).
 The address is the IED, `host` or `host:port` (102). Options: `reports`,
-`logs`, `log_from` (`now`), `scl`, `ied`, `originator` (`clasp`), `origin`, `check` (`interlock`),
+`logs`, `log_from` (`now`), `files`, `files_to`, `files_from` (`now`),
+`files_every_ms` (10000), `max_file_mb` (64), `scl`, `ied`, `originator` (`clasp`), `origin`, `check` (`interlock`),
 `operate_timeout_ms` (30000), `setting_group`, `timeout_ms` (5000), and
 for an IED that wants them `password`, `psel`, `ssel`, `tsel`,
 `ap_title` and `ae_qualifier` (taken from `scl` when not given).
