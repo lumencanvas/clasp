@@ -7,7 +7,8 @@
 // clasp-bridge-host's protocols.rs) are under More settings, by the
 // gateway's names.
 import { computed, onMounted, ref } from 'vue'
-import type { Connection } from '../../lib/types'
+import type { Connection, Protocol } from '../../lib/types'
+import { namespaceOf } from '../../lib/signal-address'
 import type { PointConfig } from '../../lib/points'
 import { LEARNS, deviceNoun, hasPoints } from '../../lib/industrial'
 import { useDevices } from '../../composables/useDevices'
@@ -273,7 +274,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
     <CollapsibleSection title="More settings">
       <div class="form-group">
         <label class="form-label" for="ind-ns">Address prefix</label>
-        <input id="ind-ns" class="input" :placeholder="`/${protocol === 'modbus-rtu' ? 'modbus' : protocol}`" :value="modelValue.namespace ?? ''" @input="update('namespace', ($event.target as HTMLInputElement).value)" />
+        <input id="ind-ns" class="input" :placeholder="namespaceOf(protocol as Protocol)" :value="modelValue.namespace ?? ''" @input="update('namespace', ($event.target as HTMLInputElement).value)" />
       </div>
       <div v-if="protocol === 'zigbee2mqtt'" class="writes">
         <div>

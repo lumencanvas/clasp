@@ -5,7 +5,7 @@ import { usePatch } from '../../composables/usePatch'
 import { useUi } from '../../composables/useUi'
 import { categoryOf } from '../../lib/catalog'
 import { KIND_NAMES, endpointLabel, isIndustrial, jackKey, type Jack, type Side } from '../../lib/patch-model'
-import { gatewaySays, pointPath } from '../../lib/industrial'
+import { gatewaySays, qualityKey } from '../../lib/industrial'
 import { namespaceOf } from '../../lib/signal-address'
 import { useGateways } from '../../composables/useGateways'
 import { readout } from '../../lib/readout'
@@ -49,12 +49,12 @@ const gateway = computed(() => {
  */
 function pointQuality(jack: Jack): { why: string; doubt: boolean } | null {
   const c = props.device.connection
-  if (!gateway.value || !c?.points) return null
+  if (!gateway.value || !c) return null
   const ns = namespaceOf(props.device.protocol as any, c.namespace)
-  const p = c.points.find((x) => `${ns}${pointPath(x)}` === jack.endpoint.address)
-  const why = p ? qualityOf(c.id, p.name) : undefined
-  if (!p || !why) return null
-  return { why, doubt: statusOf(c.id)?.doubtful?.includes(p.name) ?? false }
+  const name = qualityKey(c, ns, jack.endpoint.address ?? '')
+  const why = name ? qualityOf(c.id, name) : undefined
+  if (!name || !why) return null
+  return { why, doubt: statusOf(c.id)?.doubtful?.includes(name) ?? false }
 }
 
 const icon = computed(() => {

@@ -148,6 +148,17 @@ export function pointPath(p: PointConfig): string {
 }
 
 /**
+ * What a gateway's `_quality/<key>` and `doubtful` call the point at
+ * `address`: a listed point's name, or for a gateway that learns its
+ * points (a Sparkplug metric, a Zigbee device's property) its address
+ * under the namespace `ns`. None when the address is not one of its points.
+ */
+export function qualityKey(c: Partial<Connection>, ns: string, address: string): string | undefined {
+  if (hasPoints(String(c.protocol || c.type))) return c.points?.find((p) => `${ns}${pointPath(p)}` === address)?.name
+  return address.startsWith(`${ns}/`) ? address.slice(ns.length + 1) : undefined
+}
+
+/**
  * The jacks a device's points make: each readable point an input, and
  * each writable one an output. A point's range is the jack's, so a cable
  * scales to it; with none, a switch is 0 to 1 and a number 0 to 100.

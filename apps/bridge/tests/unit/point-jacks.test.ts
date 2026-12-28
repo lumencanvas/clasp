@@ -68,6 +68,20 @@ describe('planPointJacks', () => {
   })
 })
 
+describe('qualityKey', () => {
+  it("names a point as the gateway's _quality does", async () => {
+    const { qualityKey } = await import('../../src/lib/industrial')
+    const plc = { protocol: 's7', points: [{ name: 'temp', source: 'DB1.DBD0', address: 'line/temp' }] } as any
+    expect(qualityKey(plc, '/s7/press', '/s7/press/line/temp')).toBe('temp')
+    expect(qualityKey(plc, '/s7/press', '/s7/press/other')).toBeUndefined()
+    // A gateway that learns its points knows them by address.
+    const house = { protocol: 'zigbee2mqtt' } as any
+    expect(qualityKey(house, '/zigbee/house', '/zigbee/house/hall/sensor/temperature')).toBe('hall/sensor/temperature')
+    expect(qualityKey(house, '/zigbee/house', '/zigbee/houseboat/x')).toBeUndefined()
+    expect(qualityKey({ protocol: 'sparkplug' } as any, '/sparkplug', '/sparkplug/Plant/Line1/Temp')).toBe('Plant/Line1/Temp')
+  })
+})
+
 describe('gatewaySays', () => {
   it("says what a gateway's status means for its card", async () => {
     const { gatewaySays } = await import('../../src/lib/industrial')
