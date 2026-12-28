@@ -100,6 +100,7 @@ bridges = [
     "clasp-bridge-host/ads",
     "clasp-bridge-host/bacnet",
     "clasp-bridge-host/sparkplug",
+    "clasp-bridge-host/mqtt-profiles",
 ]
 # MIDI bridges too. On Linux this needs ALSA (libasound2-dev to build).
 bridges-midi = ["bridges", "clasp-bridge-host/midi"]

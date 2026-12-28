@@ -33,6 +33,8 @@ logix = ["industrial", "clasp-industrial/logix"]
 ads = ["industrial", "clasp-industrial/ads"]
 bacnet = ["industrial", "clasp-industrial/bacnet"]
 sparkplug = ["industrial", "clasp-industrial/sparkplug"]
+# Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack.
+mqtt-profiles = ["industrial", "clasp-industrial/mqtt-profiles"]
 
 [dependencies]
 clasp-core = { workspace = true }

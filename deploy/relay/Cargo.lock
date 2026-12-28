@@ -1200,6 +1200,7 @@ dependencies = [
  "bacnet-encoding",
  "bacnet-transport",
  "bacnet-types",
+ "base64 0.22.1",
  "bytes",
  "clasp-bridge",
  "clasp-core",

@@ -7,6 +7,8 @@
 use crate::hosted::default_addr;
 use serde::Serialize;
 
+mod profiles;
+
 /// One protocol a host can bridge.
 #[derive(Clone, Debug, Serialize)]
 pub struct ProtocolInfo {
@@ -108,7 +110,7 @@ fn info(
 
 /// Every protocol, built in or not.
 fn all() -> Vec<ProtocolInfo> {
-    vec![
+    let mut all = vec![
         info("osc", "OSC", "bind", true, "/osc", vec![]),
         info("midi", "MIDI", "midi", true, "/midi", vec![]),
         info(
@@ -341,7 +343,9 @@ fn all() -> Vec<ProtocolInfo> {
                 secret("auth", "The auth payload it connects with, as JSON"),
             ],
         ),
-    ]
+    ];
+    all.extend(profiles::infos());
+    all
 }
 
 /// `options`, then what a bridge on an MQTT broker takes.
@@ -729,6 +733,10 @@ mod tests {
             "sparkplug",
             "sparkplug-edge",
             "opcua-server",
+            "zigbee2mqtt",
+            "zwave-js-ui",
+            "chirpstack",
+            "ttn",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }

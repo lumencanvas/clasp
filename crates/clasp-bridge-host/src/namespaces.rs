@@ -1,6 +1,6 @@
 //! Gateways keep to namespaces of their own.
 //!
-//! A gateway (Modbus, OPC UA, S7, a Sparkplug host) publishes its device's
+//! A gateway (Modbus, OPC UA, S7, a Sparkplug host, Zigbee2MQTT) publishes its device's
 //! values under its namespace with its status at `_status`, and takes a
 //! write there as one for the device: one it refuses gets the device's
 //! value put back. Two gateways in one namespace would overwrite each
@@ -21,6 +21,10 @@ const GATEWAYS: &[&str] = &[
     "ads",
     "bacnet",
     "sparkplug",
+    "zigbee2mqtt",
+    "zwave-js-ui",
+    "chirpstack",
+    "ttn",
 ];
 
 /// The namespace `bridge` publishes in, if it is a gateway.
