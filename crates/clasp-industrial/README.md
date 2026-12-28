@@ -459,8 +459,11 @@ buffered block resumes after the last entry heard). Settings (`SP`,
 `SE`, `SV`, `CF`, `DC`, `BL`) are written as the type the IED gave; a
 point under `CO`, `IED1LD0/CSWI1.Pos[CO]`, is a control, operated as its
 `ctlModel` says, with `originator` and `origin` (`remote` unless set).
+With `scl`, the IED's SCL file (ICD, IID, CID or SCD), and no points,
+the points are the members of the file's data sets and its controllable
+objects with their states (`ied` names the IED in a file of several).
 The address is the IED, `host` or `host:port` (102). Options: `reports`,
-`originator` (`clasp`), `origin`, `timeout_ms` (5000).
+`scl`, `ied`, `originator` (`clasp`), `origin`, `timeout_ms` (5000).
 
 ## CAN
 
