@@ -8,7 +8,7 @@ order: 22
 
 Bring in the data sets that OPC UA PubSub publishers send. PubSub (OPC UA Part 14) is how PLCs, drives, edge gateways and controllers built on open62541, the .NET stack and others publish values without a session. They send them to a UDP multicast group as UADP (the binary encoding), or put them on an MQTT broker as UADP or JSON. Many subscribers can listen to one publisher. The gateway takes every data set it hears with no list of points. It names and types each field from the publisher's metadata, and keeps the quality and timestamps each one comes with. PubSub is read only here. Status and quality work as for the other gateways; see [Industrial Gateways](industrial.md).
 
-For OPC UA's client and server model (sessions, browsing an address space, writes), see the [OPC UA Gateway](opcua.md) and the [OPC UA server](opcua-server.md).
+For OPC UA's client and server model (sessions, browsing an address space, writes), see the [OPC UA Gateway](opcua.md) and the [OPC UA server](opcua.md#serving-the-router).
 
 The messages come from the [`opcua-pubsub`](https://crates.io/crates/opcua-pubsub) crate, a Rust library of its own that encodes and decodes UADP and JSON for any program.
 
