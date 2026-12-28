@@ -175,6 +175,8 @@ describe('industrial connections', () => {
     expect(request.source_addr).toBe('http://10.0.0.20:5000')
     expect(request.config).not.toHaveProperty('points')
     expect(request.config).toMatchObject({ interval_ms: 500, writes: false, devices: ['VMC'] })
+    const streamed = bridgeSpec({ type: 'mtconnect', host: 'agent', port: 5000, device: { stream: true } })
+    expect(streamed.request.config).toMatchObject({ stream: true })
     // A URL naming a device takes the port before the device.
     expect(bridgeSpec({ type: 'mtconnect', host: 'agent/VMC', port: 5000 }).request.source_addr).toBe('agent:5000/VMC')
     expect(bridgeSpec({ type: 'mtconnect', host: 'agent:5001', port: 5000 }).request.source_addr).toBe('agent:5001')

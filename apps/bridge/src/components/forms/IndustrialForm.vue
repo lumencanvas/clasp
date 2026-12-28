@@ -454,6 +454,13 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
 
     <p v-if="canopen" class="form-hint">Objects are read with SDO this often; one a PDO carries comes as the node sends it. A node's state comes with its heartbeat, and an emergency as it is sent.</p>
     <p v-if="mbus" class="form-hint">Each meter is read in turn, a second or so each at 2400 baud. A battery meter allows only so many reads a day: once a minute or slower suits most. Meters are only read here: nothing is ever sent to one.</p>
+    <div v-if="mtconnect" class="writes cov">
+      <div>
+        <b>Changes as they happen</b>
+        <small>The agent sends what changed on one request, at most every {{ modelValue.intervalMs || 1000 }} ms, instead of being asked each time. An agent that does not stream is asked as before.</small>
+      </div>
+      <button type="button" class="pb-switch" role="switch" :aria-checked="device.stream === true" aria-label="Changes as they happen" @click="setDevice('stream', device.stream === true ? undefined : true)" />
+    </div>
     <p v-if="mtconnect" class="form-hint">MTConnect only reads: nothing is ever sent to a machine.</p>
     <p v-else-if="pubsub" class="form-hint">PubSub is only heard here: nothing is ever sent to a publisher. Its fields arrive as they are heard; keep the ones you want as jacks by listening.</p>
     <div v-else-if="!mbus" class="writes">
