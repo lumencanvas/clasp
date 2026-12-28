@@ -23,9 +23,14 @@
   <a href="docs/reference/upgrading-to-5.0.md">Upgrading to 5.0</a>
 </p>
 
-CLASP is a server and a set of client libraries for sharing live state between apps and devices. Browsers, Python scripts and Rust programs connect to one relay, write values to addresses such as `/lights/desk/brightness`, and subscribe to the ones they care about. Bridges connect OSC, MIDI, DMX, Art-Net, sACN, MQTT and HTTP to the same addresses.
+CLASP is a server and a set of client libraries for sharing live state between apps and devices. Browsers, Python scripts and Rust programs connect to one relay, write values to addresses such as `/lights/desk/brightness`, and subscribe to the ones they care about. Bridges connect OSC, MIDI, DMX, Art-Net, sACN, MQTT and HTTP to the same addresses, and industrial ones connect PLCs and plant systems: Modbus, OPC UA, Siemens S7, Allen-Bradley, BACnet, IEC 61850 and more.
 
-People use it for stage and installation control, multiplayer web pages, dashboards, and sensors that have to talk to show equipment.
+People use it for stage and installation control, multiplayer web pages, dashboards, and sensors and machines that have to talk to show equipment or to each other.
+
+<p align="center">
+  <img src="site/public/screenshots/patchbay.png" alt="CLASP Bridge: inputs on the left, outputs on the right, cables between them" width="860" />
+</p>
+<p align="center"><em>CLASP Bridge, the desktop patchbay: plug in what sends and what receives, and draw cables.</em></p>
 
 ## Try it
 
@@ -135,6 +140,24 @@ Bridges share addresses, they do not guess what should control what. To make a f
 
 There is also a [desktop app](https://github.com/lumencanvas/clasp/releases/latest), CLASP Bridge, for macOS, Windows and Linux: a patchbay where you plug in what sends and what receives and draw cables between them, with a relay running on the same computer. See the [Bridge guide](docs/getting-started/bridge-app.md). The macOS app is signed and notarized; the Windows and Linux downloads are not signed yet, so Windows will warn you.
 
+<p align="center">
+  <img src="site/public/screenshots/industrial.png" alt="CLASP Bridge editing an OPC UA server's points, beside a Logix PLC, an S7 PLC and a Modbus meter" width="860" />
+</p>
+<p align="center"><em>Industrial devices in the Bridge app: points read from a PLC or server, each a jack to cable from.</em></p>
+
+### Industrial protocols
+
+The same bridges reach factory and building equipment. Each device's points (registers, tags, nodes, data attributes) become addresses under its namespace, with quality and status alongside, and writes go only to the points you mark writable. See [Industrial protocols](docs/protocols/industrial.md) for the list and what each was tested against.
+
+| Family | Protocols |
+|--------|-----------|
+| PLCs | [Modbus](docs/protocols/modbus.md) TCP and RTU, [Siemens S7](docs/protocols/s7.md), [Allen-Bradley Logix](docs/protocols/logix.md), [Beckhoff ADS](docs/protocols/ads.md), [Mitsubishi MELSEC](docs/protocols/melsec.md), [Omron FINS](docs/protocols/fins.md) |
+| Plant and SCADA | [OPC UA](docs/protocols/opcua.md) client and server, [OPC UA PubSub](docs/protocols/opcua-pubsub.md), [Sparkplug B](docs/protocols/sparkplug.md), [MTConnect](docs/protocols/mtconnect.md) |
+| Buildings and meters | [BACnet/IP](docs/protocols/bacnet.md), [KNX](docs/protocols/knx.md), [M-Bus](docs/protocols/mbus.md) |
+| Power | [IEC 61850](docs/protocols/iec61850.md) MMS and [GOOSE](docs/protocols/iec61850-goose.md), [IEC 60870-5-104](docs/protocols/iec104.md) |
+| Vehicles and machines | [CAN with DBC files](docs/protocols/can.md), [J1939](docs/protocols/j1939.md), [CANopen](docs/protocols/canopen.md) |
+| Wireless sensors | [Zigbee2MQTT](docs/protocols/zigbee2mqtt.md), [Z-Wave JS UI](docs/protocols/zwave-js-ui.md), [LoRaWAN](docs/protocols/lorawan.md) through ChirpStack or The Things Network |
+
 ## Run it for real
 
 - **[Deploy a relay](docs/deployment/README.md)** with Docker, on a plain server or from a script for DigitalOcean.
@@ -143,6 +166,11 @@ There is also a [desktop app](https://github.com/lumencanvas/clasp/releases/late
 - **[Keep state](docs/server/persistence.md)** across restarts with a snapshot file or a journal.
 - **[Cluster](docs/deployment/cluster.md)** several relays over NATS, or [federate](docs/server/federation.md) separate sites.
 - **[Console](docs/deployment/console.md)**: a web admin for a relay or router, with clients, values, a live tap and an audit log, behind accounts you set up.
+
+<p align="center">
+  <img src="docs/images/console/overview.webp" alt="The CLASP console overview: clients connected, messages in and out a second, values held, and traffic over the last hour" width="860" />
+</p>
+<p align="center"><em>The console's overview. It also shows clients, the address space, a live signal tap, access, automations, bridges, diagnostics and settings.</em></p>
 - **[DefraDB](DEFRA.md)** as a peer-to-peer database behind the relay.
 
 ## Performance
@@ -167,6 +195,15 @@ Percentages are messages delivered. CLASP was the only one to deliver everything
 **Five relays over NATS** with 10,000 clients deliver everything, with a p99 of 27 ms between relays ([results](tools/clasp-bench/results/2026-12-18-d4/README.md)). When a relay is killed its clients are back on another with a p99 of 2.4 s ([results](tools/clasp-bench/results/2026-12-16-d/README.md)).
 
 [Capacity and Sizing](docs/deployment/capacity.md) helps you estimate your own.
+
+## Built with CLASP
+
+- **[LumenCanvas Studio](https://lumencanvas.studio)**: projection mapping in the browser.
+- **[LATCH](https://latch.design)**: a visual node programming environment for live art, audio-visual pipelines and interactive work.
+- **[Doot](https://doot.games)**: live party games for the big screen, played from everyone's phone.
+- **[HOPPER](https://hopper.games)**: couch multiplayer games on a TV, with phones as controllers.
+
+Built something with it? Open a pull request to add it here.
 
 ## When to use something else
 
