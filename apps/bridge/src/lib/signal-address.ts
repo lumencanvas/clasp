@@ -21,6 +21,10 @@ export const defaultNamespaces: Record<string, string> = {
   ads: '/ads',
   bacnet: '/bacnet',
   sparkplug: '/sparkplug',
+  zigbee2mqtt: '/zigbee',
+  'zwave-js-ui': '/zwave',
+  chirpstack: '/lorawan',
+  ttn: '/ttn',
 }
 
 export function namespaceOf(protocol: AnyProtocol, configured?: string): string {

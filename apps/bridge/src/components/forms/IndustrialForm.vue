@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // An industrial device: a Siemens S7 or Allen-Bradley PLC, a Modbus or
-// BACnet device, an OPC UA server or a Sparkplug B broker. Where it is, the few
+// BACnet device, an OPC UA server, or a broker that Sparkplug B, Zigbee2MQTT,
+// Z-Wave JS UI or a LoRaWAN server publishes to. Where it is, the few
 // settings its protocol needs, how often it is read, whether cables may
 // write to it, and its points. The rest of the gateway's options (see
 // clasp-bridge-host's protocols.rs) are under More settings, by the
@@ -8,7 +9,7 @@
 import { computed, onMounted, ref } from 'vue'
 import type { Connection } from '../../lib/types'
 import type { PointConfig } from '../../lib/points'
-import { deviceNoun, hasPoints } from '../../lib/industrial'
+import { LEARNS, deviceNoun, hasPoints } from '../../lib/industrial'
 import { useDevices } from '../../composables/useDevices'
 import CollapsibleSection from '../shared/CollapsibleSection.vue'
 import PointsTable from './PointsTable.vue'
@@ -22,7 +23,16 @@ const serial = computed(() => protocol.value === 'modbus-rtu')
 const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
 
-const PORTS: Record<string, number> = { modbus: 502, s7: 102, logix: 44818, ads: 48898, bacnet: 47808, sparkplug: 1883 }
+const PORTS: Record<string, number> = {
+  modbus: 502, s7: 102, logix: 44818, ads: 48898, bacnet: 47808,
+  sparkplug: 1883, zigbee2mqtt: 1883, 'zwave-js-ui': 1883, chirpstack: 1883,
+}
+/** On a broker: a Sparkplug host or one of the MQTT profiles. */
+const broker = computed(() => LEARNS.includes(protocol.value))
+const lorawan = computed(() => protocol.value === 'chirpstack' || protocol.value === 'ttn')
+const ttn = computed(() => protocol.value === 'ttn')
+/** The Things Network's clusters, by where the application is. */
+const CLUSTERS = ['eu1', 'nam1', 'au1'].map((c) => `mqtts://${c}.cloud.thethings.network`)
 
 function update(field: string, value: any) {
   emit('update:modelValue', { ...props.modelValue, [field]: value })
@@ -49,11 +59,24 @@ function connectBy(how: 'network' | 'serial') {
 const addressLabel = computed(() => {
   switch (protocol.value) {
     case 'opcua': return "The server's URL"
-    case 'sparkplug': return "The broker's address"
-    default: return `The ${noun.value}'s address`
+    case 'ttn': return "The cluster's MQTT server"
+    default: return broker.value ? "The broker's address" : `The ${noun.value}'s address`
   }
 })
-const addressExample = computed(() => (protocol.value === 'opcua' ? 'opc.tcp://10.0.0.7:4840' : protocol.value === 'sparkplug' ? 'localhost' : '10.0.0.7'))
+const addressExample = computed(() =>
+  protocol.value === 'opcua' ? 'opc.tcp://10.0.0.7:4840' : ttn.value ? CLUSTERS[0] : broker.value ? 'localhost' : '10.0.0.7',
+)
+
+/** Each profile's own words on its broker. */
+const brokerSaid = computed(() => {
+  switch (protocol.value) {
+    case 'zigbee2mqtt': return "As Zigbee2MQTT's configuration says under mqtt. Its devices and groups arrive from its device list, each by its friendly name; keep the ones you want as jacks by listening."
+    case 'zwave-js-ui': return "As Z-Wave JS UI's MQTT settings say. Its nodes and values arrive through its MQTT API, by location and name."
+    case 'chirpstack': return "The broker of ChirpStack's MQTT integration, sending JSON. Each device's decoded fields arrive with its next uplink, under application/device."
+    case 'ttn': return 'The cluster your application is on: eu1, nam1 or au1, or your own deployment. TLS on 8883 unless the address says another port.'
+    default: return ''
+  }
+})
 
 const { listSerialPorts } = useDevices()
 const serialPorts = ref<Array<{ path: string; name: string }>>([])
@@ -65,11 +88,20 @@ onMounted(async () => {
   }
 })
 
-const writesSaid = computed(() =>
-  protocol.value === 'sparkplug'
-    ? 'Values sent to it go to the edge nodes as commands. Off: it is only read.'
-    : `Points you make readwrite take values from cables and go to the ${noun.value}. Off: nothing is ever written to it.`,
-)
+const writesSaid = computed(() => {
+  switch (protocol.value) {
+    case 'sparkplug': return 'Values sent to it go to the edge nodes as commands. Off: it is only read.'
+    case 'zigbee2mqtt': return "Values sent to a device's settable points, such as state or brightness, go to Zigbee2MQTT. Off: nothing is ever set."
+    case 'zwave-js-ui': return "Values sent to a node's writable values go through Z-Wave JS UI, which says whether the node took each. Off: nothing is ever written."
+    case 'chirpstack':
+    case 'ttn':
+      return "A value sent to a device's lorawan/downlink is queued as its next downlink: bytes, hex, or a port and data. Off: nothing is sent."
+    default: return `Points you make readwrite take values from cables and go to the ${noun.value}. Off: nothing is ever written to it.`
+  }
+})
+
+/** Whether Zigbee2MQTT's devices are asked for their state at the start (on unless turned off). */
+const readOnStart = computed(() => device.value.read_on_start !== false)
 </script>
 
 <template>
@@ -106,13 +138,16 @@ const writesSaid = computed(() =>
     <div v-else class="pair">
       <div class="form-group grow">
         <label class="form-label" for="ind-host">{{ addressLabel }}</label>
-        <input id="ind-host" class="input" :placeholder="addressExample" spellcheck="false" :value="modelValue.host ?? ''" @input="update('host', ($event.target as HTMLInputElement).value.trim())" />
+        <input id="ind-host" class="input" :placeholder="addressExample" spellcheck="false" :list="ttn ? 'ind-clusters' : undefined" :value="modelValue.host ?? ''" @input="update('host', ($event.target as HTMLInputElement).value.trim())" />
+        <datalist v-if="ttn" id="ind-clusters"><option v-for="c in CLUSTERS" :key="c" :value="c" /></datalist>
       </div>
       <div v-if="PORTS[protocol]" class="form-group port">
         <label class="form-label" for="ind-port">Port</label>
         <input id="ind-port" class="input" inputmode="numeric" :placeholder="String(PORTS[protocol])" :value="modelValue.port ?? ''" @input="update('port', Number(($event.target as HTMLInputElement).value) || undefined)" />
       </div>
     </div>
+
+    <p v-if="brokerSaid" class="form-hint below">{{ brokerSaid }}</p>
 
     <div v-if="protocol === 's7'" class="pair">
       <div class="form-group">
@@ -179,13 +214,13 @@ const writesSaid = computed(() =>
         <p class="form-hint">With a policy, the server may first need to trust this computer's certificate: its log says when.</p>
       </div>
     </template>
-    <div v-if="protocol === 'opcua' || protocol === 'sparkplug'" class="pair">
+    <div v-if="protocol === 'opcua' || broker" class="pair">
       <div class="form-group">
         <label class="form-label" for="ind-user">User</label>
-        <input id="ind-user" class="input" placeholder="none" autocomplete="off" :value="shown('username')" @input="setDevice('username', ($event.target as HTMLInputElement).value)" />
+        <input id="ind-user" class="input" :placeholder="ttn ? 'my-app@ttn' : 'none'" autocomplete="off" :value="shown('username')" @input="setDevice('username', ($event.target as HTMLInputElement).value)" />
       </div>
       <div class="form-group">
-        <label class="form-label" for="ind-pass">Password</label>
+        <label class="form-label" for="ind-pass">{{ ttn ? 'API key' : 'Password' }}</label>
         <input id="ind-pass" class="input" type="password" autocomplete="new-password" :value="shown('password')" @input="setDevice('password', ($event.target as HTMLInputElement).value)" />
       </div>
     </div>
@@ -193,6 +228,31 @@ const writesSaid = computed(() =>
       <label class="form-label" for="ind-groups">Groups to listen to</label>
       <input id="ind-groups" class="input" placeholder="all of them" :value="Array.isArray(device.group) ? (device.group as string[]).join(', ') : ''" @input="update('device', { ...device, group: ($event.target as HTMLInputElement).value.split(',').map((g) => g.trim()).filter(Boolean) })" />
       <p class="form-hint">Sparkplug group ids, with commas. Each node's metrics arrive by group, node and name, as plant/line1/Speed under the device's prefix.</p>
+    </div>
+    <p v-if="ttn" class="form-hint below">The application's username and an API key, both from its Integrations, MQTT page in the console. The key needs to read application traffic, and to write downlinks for writes.</p>
+    <div v-if="protocol === 'zigbee2mqtt'" class="form-group">
+      <label class="form-label" for="ind-base">Base topic</label>
+      <input id="ind-base" class="input" placeholder="zigbee2mqtt" spellcheck="false" :value="shown('base_topic')" @input="setDevice('base_topic', ($event.target as HTMLInputElement).value)" />
+    </div>
+    <div v-if="protocol === 'zwave-js-ui'" class="pair">
+      <div class="form-group">
+        <label class="form-label" for="ind-prefix">Prefix</label>
+        <input id="ind-prefix" class="input" placeholder="zwave" spellcheck="false" :value="shown('prefix')" @input="setDevice('prefix', ($event.target as HTMLInputElement).value)" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="ind-gwname">Gateway name</label>
+        <input id="ind-gwname" class="input" placeholder="learned" spellcheck="false" :value="shown('gateway_name')" @input="setDevice('gateway_name', ($event.target as HTMLInputElement).value)" />
+      </div>
+    </div>
+    <p v-if="protocol === 'zwave-js-ui'" class="form-hint below">The Prefix and Name in its MQTT settings. The name is learned from its topics when left out.</p>
+    <div v-if="protocol === 'chirpstack'" class="form-group">
+      <label class="form-label" for="ind-app">Application id</label>
+      <input id="ind-app" class="input" placeholder="all of them" spellcheck="false" :value="shown('application')" @input="setDevice('application', ($event.target as HTMLInputElement).value)" />
+    </div>
+    <div v-if="lorawan" class="form-group">
+      <label class="form-label" for="ind-stale">Uncertain after, minutes with no uplink</label>
+      <input id="ind-stale" class="input" inputmode="numeric" placeholder="never" :value="shown('stale_minutes')" @input="setDevice('stale_minutes', ($event.target as HTMLInputElement).value, true)" />
+      <p class="form-hint">A sensor that sends every 15 minutes is in doubt after 40 or so: its values are kept, marked uncertain.</p>
     </div>
 
     <div v-if="hasPoints(protocol)" class="form-group">
@@ -214,6 +274,22 @@ const writesSaid = computed(() =>
       <div class="form-group">
         <label class="form-label" for="ind-ns">Address prefix</label>
         <input id="ind-ns" class="input" :placeholder="`/${protocol === 'modbus-rtu' ? 'modbus' : protocol}`" :value="modelValue.namespace ?? ''" @input="update('namespace', ($event.target as HTMLInputElement).value)" />
+      </div>
+      <div v-if="protocol === 'zigbee2mqtt'" class="writes">
+        <div>
+          <b>Ask for state at the start</b>
+          <small>Mains powered devices not heard from are asked for their state once, a few each second. Battery devices answer only when they wake.</small>
+        </div>
+        <button type="button" class="pb-switch" role="switch" :aria-checked="readOnStart" aria-label="Ask for state at the start" @click="setDevice('read_on_start', readOnStart ? false : undefined)" />
+      </div>
+      <div v-if="ttn" class="form-group">
+        <label class="form-label" for="ind-tapp">Application, as its topics name it</label>
+        <input id="ind-tapp" class="input" placeholder="the user, such as my-app@ttn" spellcheck="false" :value="shown('application')" @input="setDevice('application', ($event.target as HTMLInputElement).value)" />
+      </div>
+      <div v-if="broker" class="form-group">
+        <label class="form-label" for="ind-client">Client id</label>
+        <input id="ind-client" class="input" placeholder="one of its own" spellcheck="false" :value="shown('client_id')" @input="setDevice('client_id', ($event.target as HTMLInputElement).value)" />
+        <p class="form-hint">A broker drops a client when another connects with its id.</p>
       </div>
       <div v-if="protocol === 'bacnet'" class="form-group">
         <label class="form-label" for="ind-lport">Local port</label>
@@ -265,7 +341,7 @@ const writesSaid = computed(() =>
           </select>
         </div>
       </template>
-      <div v-if="protocol !== 'sparkplug'" class="form-group">
+      <div v-if="!broker" class="form-group">
         <label class="form-label" for="ind-timeout">Wait for an answer, ms</label>
         <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'opcua' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
       </div>

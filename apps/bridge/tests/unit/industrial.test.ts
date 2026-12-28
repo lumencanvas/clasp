@@ -73,6 +73,19 @@ describe('industrial connections', () => {
     expect(config).not.toHaveProperty('interval_ms')
   })
 
+  it('give a gateway on a broker no points: it learns them', () => {
+    for (const type of ['zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn']) {
+      const { request } = bridgeSpec({ type, host: 'localhost', port: 1883, points: [{ name: 'x', source: 'y' }], intervalMs: 100, device: { username: 'u' } })
+      expect(request.source_addr).toBe('localhost:1883')
+      expect(request.config).not.toHaveProperty('points')
+      expect(request.config).not.toHaveProperty('interval_ms')
+      expect(request.config).toMatchObject({ username: 'u', writes: false })
+    }
+    const ttn = bridgeSpec({ type: 'ttn', host: 'mqtts://eu1.cloud.thethings.network', device: { username: 'farm@ttn' } }).request
+    expect(ttn.source_addr).toBe('mqtts://eu1.cloud.thethings.network')
+    expect(() => bridgeSpec({ type: 'zigbee2mqtt' })).toThrow(/broker's address/)
+  })
+
   it('are read always, and written only with writes on', () => {
     expect(directionOf(press)).toEqual({ input: true, output: false })
     expect(directionOf({ ...press, writes: true })).toEqual({ input: true, output: true })
@@ -89,6 +102,8 @@ describe('industrial connections', () => {
     expect(addressProblem(on, '/s7/press-1/temp')).toMatch(/read only/)
     expect(addressProblem(on, '/s7/press-1/nothing')).toMatch(/not a point/)
     expect(addressProblem({ type: 'sparkplug', writes: true }, '/sparkplug/plant/line1/speed')).toBeNull()
+    expect(addressProblem({ type: 'zigbee2mqtt', writes: true }, '/zigbee/kitchen/state')).toBeNull()
+    expect(addressProblem({ type: 'zigbee2mqtt', name: 'House' }, '/zigbee/kitchen/state')).toMatch(/turn its writes on/)
   })
 
   it('are never given held values', () => {

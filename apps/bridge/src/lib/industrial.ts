@@ -1,8 +1,10 @@
 // Industrial devices in the patchbay: a PLC, a meter, an OPC UA server, a
-// building controller, a Sparkplug broker. Each runs as a clasp-industrial gateway in the bridge
-// service: its points are params under the device's namespace, read on a
-// schedule, and written only with its writes on. Each point is a jack, so
-// cables run to and from it as soon as it is set up.
+// building controller, or a broker that Sparkplug B, Zigbee2MQTT, Z-Wave JS
+// UI or a LoRaWAN server publishes to. Each runs as a clasp-industrial
+// gateway in the bridge service: its points are params under the device's
+// namespace, read always, and written only with its writes on. A point
+// given in its list is a jack, so cables run to and from it as soon as it
+// is set up; a broker's points are learned, and kept as jacks by listening.
 
 import type { Connection, IndustrialProtocol, Signal } from './types'
 import type { DeviceJacks, Jack, Side } from './patch-model'
@@ -66,6 +68,37 @@ export const KINDS: Kind[] = [
   },
 ]
 
+/**
+ * Devices on a radio network, through the program that runs it and puts
+ * them on an MQTT broker. Each device, group or node is learned with its
+ * points: no point list.
+ */
+export const WIRELESS_KINDS: Kind[] = [
+  {
+    protocol: 'zigbee2mqtt', title: 'Zigbee devices', tech: 'Zigbee2MQTT on MQTT',
+    blurb: 'Sensors, buttons, bulbs, plugs and groups, with their types and ranges.',
+    preset: { host: 'localhost', port: 1883 },
+  },
+  {
+    protocol: 'zwave-js-ui', title: 'Z-Wave devices', tech: 'Z-Wave JS UI on MQTT',
+    blurb: 'Every node and value, with what each write did on the node.',
+    preset: { host: 'localhost', port: 1883 },
+  },
+  {
+    protocol: 'chirpstack', title: 'LoRaWAN on ChirpStack', tech: 'ChirpStack MQTT integration',
+    blurb: "Each uplink's decoded fields and the radio's view, and downlinks.",
+    preset: { host: 'localhost', port: 1883 },
+  },
+  {
+    protocol: 'ttn', title: 'LoRaWAN on The Things Stack', tech: 'The Things Network or Stack, MQTT',
+    blurb: 'An application\'s devices, with an API key from its MQTT integration.',
+    preset: { host: 'mqtts://eu1.cloud.thethings.network' },
+  },
+]
+
+/** Every kind of device the gateways run, as the setup sheet finds one. */
+export const ALL_KINDS: Kind[] = [...KINDS, ...WIRELESS_KINDS]
+
 /** What the device is called in a sentence: "the PLC", "the server". */
 export function deviceNoun(protocol: string): string {
   switch (protocol) {
@@ -73,7 +106,12 @@ export function deviceNoun(protocol: string): string {
     case 'logix': return 'controller'
     case 'ads': return 'PLC'
     case 'opcua': return 'server'
-    case 'sparkplug': return 'broker'
+    case 'sparkplug':
+    case 'zigbee2mqtt':
+    case 'zwave-js-ui':
+    case 'chirpstack':
+    case 'ttn':
+      return 'broker'
     default: return 'device'
   }
 }
@@ -83,9 +121,12 @@ export function browses(protocol: string): boolean {
   return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet'
 }
 
-/** Whether the gateway takes a point list (a Sparkplug host learns its metrics). */
+/** The gateways that learn their points from the broker. */
+export const LEARNS: readonly string[] = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn']
+
+/** Whether the gateway takes a point list (one on a broker learns its points). */
 export function hasPoints(protocol: string): boolean {
-  return protocol !== 'sparkplug'
+  return !LEARNS.includes(protocol)
 }
 
 function access(p: PointConfig): string {
@@ -174,6 +215,10 @@ export interface GatewayStatus {
   /** Points read, but whose values are in doubt, by name. */
   doubtful?: string[]
   last_write?: { point: string; ok: boolean; why?: string | null }
+  /** Devices it knows of, for a gateway on a radio network. */
+  devices?: number
+  /** Of those, the ones offline or not heard from in time. */
+  offline?: number
 }
 
 /** A `_status` value, when `v` is one. */
@@ -207,12 +252,21 @@ export function gatewaySays(s: GatewayStatus | undefined, protocol: string): {
     case 'connecting':
       return { cls: 'busy', text: `Connecting to the ${noun}` }
     case 'down':
+      // The broker answers, and says the program behind it is offline.
+      if (s.error && /says it is offline$/.test(s.error)) {
+        return {
+          cls: 'bad',
+          text: s.error,
+          problem: { title: s.error, hint: 'Check that it is running and has its radio. Its values are kept, marked offline, until it is back.' },
+        }
+      }
       return {
         cls: 'bad',
         text: `The ${noun} does not answer`,
         problem: { title: `The ${noun} does not answer`, hint: s.error || `Check its address, and that this computer can reach the ${noun}.` },
       }
     case 'up': {
+      if (typeof s.devices === 'number') return devicesSay(s, refused)
       const bad = s.bad ?? 0
       const doubtful = s.doubtful?.length ?? 0
       const of = s.points ? ` of ${s.points}` : ''
@@ -232,4 +286,25 @@ export function gatewaySays(s: GatewayStatus | undefined, protocol: string): {
     default:
       return null
   }
+}
+
+/**
+ * A gateway on a radio network counts devices: a device offline makes its
+ * points bad, so the card says which matters, the devices.
+ */
+function devicesSay(s: GatewayStatus, refused: string | undefined): { cls: string; text: string; note?: string } {
+  const devices = s.devices ?? 0
+  const offline = s.offline ?? 0
+  const doubtful = s.doubtful?.length ?? 0
+  const inDoubt = doubtful ? `${doubtful} ${doubtful === 1 ? 'value is' : 'values are'} in doubt. Hover one for why.` : undefined
+  if (!devices) return { cls: 'busy', text: 'Waiting for its devices', note: refused ?? s.error ?? undefined }
+  const counted = `${devices} ${devices === 1 ? 'device' : 'devices'}`
+  if (offline > 0) {
+    return {
+      cls: 'warn',
+      text: `${offline} of ${counted} offline`,
+      note: refused ?? `${offline === 1 ? 'A device is' : `${offline} devices are`} offline or not heard from: ${offline === 1 ? 'its' : 'their'} points are not read.`,
+    }
+  }
+  return { cls: 'live', text: counted, note: refused ?? inDoubt }
 }

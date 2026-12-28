@@ -4,11 +4,11 @@
 
 import type { Connection, Protocol } from './types'
 import type { Side } from './patch-model'
-import { KINDS, type Kind } from './industrial'
+import { KINDS, WIRELESS_KINDS, type Kind } from './industrial'
 
 export type Icon =
   | 'keys' | 'tablet' | 'desk' | 'sensor' | 'globe' | 'hook' | 'studio' | 'factory'
-  | 'bulb' | 'plug' | 'synth' | 'screen' | 'wave' | 'home'
+  | 'bulb' | 'plug' | 'synth' | 'screen' | 'wave' | 'home' | 'mesh'
 
 export interface Category {
   id: string
@@ -49,7 +49,7 @@ export const CATEGORIES: Category[] = [
   },
   {
     id: 'sensor', side: 'in', icon: 'sensor', protocol: 'mqtt', tech: 'MQTT',
-    title: 'Sensor or smart device', blurb: 'ESP32 boards, Home Assistant, Zigbee2MQTT, anything on a broker.',
+    title: 'Sensor or smart device', blurb: 'ESP32 boards, Home Assistant, anything on a broker.',
     preset: { host: 'localhost', port: 1883, topics: ['#'] },
   },
   {
@@ -74,6 +74,11 @@ export const CATEGORIES: Category[] = [
     id: 'industrial-in', side: 'in', icon: 'factory', tech: 'S7, Logix, ADS, Modbus, OPC UA, BACnet, Sparkplug B',
     title: 'PLC or industrial gear', blurb: 'Read tags from PLCs, meters, building controllers and SCADA servers.',
     kinds: KINDS,
+  },
+  {
+    id: 'wireless-in', side: 'in', icon: 'mesh', tech: 'Zigbee2MQTT, Z-Wave JS UI, ChirpStack, The Things Stack',
+    title: 'Zigbee, Z-Wave or LoRaWAN', blurb: 'Every device on the network, learned with its types and ranges.',
+    kinds: WIRELESS_KINDS,
   },
 
   {
@@ -120,6 +125,11 @@ export const CATEGORIES: Category[] = [
     title: 'PLC or industrial gear', blurb: 'Write setpoints, run flags and coils.',
     // Set up to be written: only points made readwrite take values.
     kinds: KINDS.map((k) => ({ ...k, preset: { ...k.preset, writes: true } })),
+  },
+  {
+    id: 'wireless-out', side: 'out', icon: 'mesh', tech: 'Zigbee2MQTT, Z-Wave JS UI, ChirpStack, The Things Stack',
+    title: 'Zigbee, Z-Wave or LoRaWAN', blurb: 'Switch and dim lights, set thermostats, send downlinks.',
+    kinds: WIRELESS_KINDS.map((k) => ({ ...k, preset: { ...k.preset, writes: true } })),
   },
 ]
 

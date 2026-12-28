@@ -92,11 +92,14 @@ describe('the industrial categories', () => {
         expect(categoryOf(d, k.side)?.id).toBe(k.id)
       }
     }
-    expect(CATEGORIES.filter((c) => c.kinds).map((c) => c.side).sort()).toEqual(['in', 'out'])
+    // PLCs and industrial gear; Zigbee, Z-Wave and LoRaWAN.
+    expect(CATEGORIES.filter((c) => c.kinds).map((c) => c.side).sort()).toEqual(['in', 'in', 'out', 'out'])
   })
 
   it('come in read only, unless picked to be written', () => {
-    const into = CATEGORIES.find((c) => c.id === 'industrial-in')!
-    for (const kind of into.kinds!) expect(receives({ protocol: kind.protocol, ...kind.preset } as any)).toBe(false)
+    for (const id of ['industrial-in', 'wireless-in']) {
+      const into = CATEGORIES.find((c) => c.id === id)!
+      for (const kind of into.kinds!) expect(receives({ protocol: kind.protocol, ...kind.preset } as any)).toBe(false)
+    }
   })
 })

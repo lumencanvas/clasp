@@ -86,4 +86,24 @@ describe('gatewaySays', () => {
     expect(gatewaySays({ state: 'up', points: 3, bad: 0, last_write: { point: 'setpoint', ok: false, why: 'over 250' } }, 's7')?.note)
       .toBe('A write to setpoint was refused: over 250')
   })
+
+  it('counts devices for a gateway on a radio network', async () => {
+    const { gatewaySays } = await import('../../src/lib/industrial')
+    expect(gatewaySays({ state: 'up', points: 0, devices: 0, offline: 0 }, 'zigbee2mqtt')).toMatchObject({ cls: 'busy', text: 'Waiting for its devices' })
+    expect(gatewaySays({ state: 'up', points: 40, bad: 0, devices: 9, offline: 0 }, 'zigbee2mqtt')).toEqual({ cls: 'live', text: '9 devices', note: undefined })
+    // A device offline makes its points bad: the card counts the device.
+    expect(gatewaySays({ state: 'up', points: 40, bad: 6, devices: 9, offline: 2 }, 'zwave-js-ui')).toEqual({
+      cls: 'warn', text: '2 of 9 devices offline', note: '2 devices are offline or not heard from: their points are not read.',
+    })
+    expect(gatewaySays({ state: 'up', points: 4, devices: 1, offline: 0, doubtful: ['field/temp'] }, 'ttn')?.note)
+      .toBe('1 value is in doubt. Hover one for why.')
+    expect(gatewaySays({ state: 'up', devices: 3, offline: 0, last_write: { point: 'kitchen/state', ok: false, why: 'the device is offline' } }, 'zigbee2mqtt')?.note)
+      .toBe('A write to kitchen/state was refused: the device is offline')
+    expect(gatewaySays({ state: 'down', error: 'Zigbee2MQTT says it is offline' }, 'zigbee2mqtt')).toMatchObject({
+      cls: 'bad', problem: { title: 'Zigbee2MQTT says it is offline' },
+    })
+    expect(gatewaySays({ state: 'down', error: 'connection refused' }, 'chirpstack')).toMatchObject({
+      problem: { title: 'The broker does not answer', hint: 'connection refused' },
+    })
+  })
 })

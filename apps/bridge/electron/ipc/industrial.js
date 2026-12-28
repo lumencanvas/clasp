@@ -1,10 +1,22 @@
-// Industrial devices: a PLC, a meter, an OPC UA server, a Sparkplug broker.
+// Industrial devices: a PLC, a meter, an OPC UA server, or a broker that
+// Sparkplug B, Zigbee2MQTT, Z-Wave JS UI or a LoRaWAN server publishes to.
 // The bridge service runs them as clasp-industrial gateways: each point a
 // param under the device's namespace, read on a schedule, and written only
 // when the connection's writes are on.
 
 /** The industrial protocols, as the service names them. */
-const INDUSTRIAL = ['modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug'];
+const INDUSTRIAL = [
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn',
+];
+
+/**
+ * The gateways that learn their points from what is on the broker: a
+ * Sparkplug host from its edge nodes' births, the others from Zigbee2MQTT's
+ * device list, Z-Wave JS UI's nodes, or the uplinks a LoRaWAN server passes
+ * on. They take no point list or poll interval.
+ */
+const LEARNS = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn'];
 
 /** What the log calls each. */
 const NAMES = {
@@ -16,6 +28,10 @@ const NAMES = {
   ads: 'ADS',
   bacnet: 'BACnet',
   sparkplug: 'Sparkplug B',
+  zigbee2mqtt: 'Zigbee2MQTT',
+  'zwave-js-ui': 'Z-Wave JS UI',
+  chirpstack: 'ChirpStack',
+  ttn: 'The Things Stack',
 };
 
 /** Whether `type` is an industrial protocol. */
@@ -37,7 +53,8 @@ function deviceAddr(config) {
   }
   const host = String(config.host || '').trim();
   if (!host) {
-    throw new Error(type === 'opcua' ? "Give the server's address, such as opc.tcp://10.0.0.7:4840" : "Give the device's address");
+    if (type === 'opcua') throw new Error("Give the server's address, such as opc.tcp://10.0.0.7:4840");
+    throw new Error(LEARNS.includes(type) ? "Give the broker's address" : "Give the device's address");
   }
   return config.port ? `${host}:${config.port}` : host;
 }
@@ -45,16 +62,17 @@ function deviceAddr(config) {
 /**
  * The gateway's options from the app's form: the protocol's own settings
  * (`device`, by the gateway's names), the points, writes and the poll
- * interval. A Sparkplug host takes no points: its edge nodes say theirs.
+ * interval. A gateway that learns its points (LEARNS) takes neither.
  */
 function industrialOptions(config) {
   const type = config.type || config.protocol;
   const options = { ...(config.device || {}) };
   // The namespace is the form's own field (protocols.js withNamespace).
   delete options.namespace;
-  if (type !== 'sparkplug') options.points = Array.isArray(config.points) ? config.points : [];
+  const learns = LEARNS.includes(type);
+  if (!learns) options.points = Array.isArray(config.points) ? config.points : [];
   options.writes = config.writes === true;
-  if (Number(config.intervalMs) > 0 && type !== 'sparkplug') options.interval_ms = Number(config.intervalMs);
+  if (Number(config.intervalMs) > 0 && !learns) options.interval_ms = Number(config.intervalMs);
   return options;
 }
 
@@ -91,7 +109,9 @@ function pointAddress(namespace, point) {
 function industrialProblem(config, namespace, address) {
   const name = config.name || NAMES[config.type || config.protocol];
   if (config.writes !== true) return `"${name}" only reads: turn its writes on to send to it`;
-  if ((config.type || config.protocol) === 'sparkplug') return null;
+  // What it learned is not known here: the gateway refuses a write to a
+  // point that is only read, and its _status says so.
+  if (LEARNS.includes(config.type || config.protocol)) return null;
   const point = (config.points || []).find((p) => pointAddress(namespace, p) === address);
   if (!point) return `${address} is not a point of "${name}"`;
   const access = String(point.access || 'read').trim().toLowerCase();
@@ -102,5 +122,5 @@ function industrialProblem(config, namespace, address) {
 }
 
 module.exports = {
-  INDUSTRIAL, isIndustrial, sendsHeldValues, industrialSpec, industrialProblem, pointAddress,
+  INDUSTRIAL, LEARNS, isIndustrial, sendsHeldValues, industrialSpec, industrialProblem, pointAddress,
 };

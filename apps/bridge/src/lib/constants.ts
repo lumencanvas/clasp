@@ -19,6 +19,10 @@ export const protocolNames: Record<AnyProtocol, string> = {
   ads: 'ADS',
   bacnet: 'BACnet',
   sparkplug: 'Sparkplug',
+  zigbee2mqtt: 'Zigbee',
+  'zwave-js-ui': 'Z-Wave',
+  chirpstack: 'ChirpStack',
+  ttn: 'TTN',
 }
 
 export const protocolHints: Record<Protocol, string> = {
@@ -39,6 +43,10 @@ export const protocolHints: Record<Protocol, string> = {
   ads: 'Beckhoff TwinCAT PLC over ADS - symbols read as points, written with writes on',
   bacnet: 'BACnet/IP device - objects read as points, commanded at a priority with writes on',
   sparkplug: 'Sparkplug B host - edge node metrics from a broker, commands with writes on',
+  zigbee2mqtt: 'Zigbee2MQTT - its devices and groups as points, set with writes on',
+  'zwave-js-ui': 'Z-Wave JS UI - its nodes and values as points, written with writes on',
+  chirpstack: 'ChirpStack - LoRaWAN uplinks as points, downlinks with writes on',
+  ttn: 'The Things Stack - LoRaWAN uplinks as points, downlinks with writes on',
 }
 
 // Protocol badge CSS class mapping (matches global.css .device-protocol-badge.X)
@@ -61,15 +69,19 @@ export const protocolBadgeClass: Record<AnyProtocol, string> = {
   ads: 'industrial',
   bacnet: 'industrial',
   sparkplug: 'industrial',
+  zigbee2mqtt: 'industrial',
+  'zwave-js-ui': 'industrial',
+  chirpstack: 'industrial',
+  ttn: 'industrial',
 }
 
 // Protocols that are "source" types in flow diagram (left side)
-export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio', 'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug']
+export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio', 'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn']
 // Protocols that are "target" types in flow diagram (right side)
 export const targetProtocols: Protocol[] = ['artnet', 'dmx', 'sacn']
 
 // All protocol types available for connections
-export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx', 'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug']
+export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx', 'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn']
 
 export const transformTypes: { value: TransformType; label: string }[] = [
   { value: 'direct', label: 'Direct (pass-through)' },

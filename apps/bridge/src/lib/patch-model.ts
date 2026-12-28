@@ -138,11 +138,23 @@ export const KIND_NAMES: Record<string, string> = {
   ads: 'Beckhoff TwinCAT PLC',
   bacnet: 'BACnet device',
   sparkplug: 'Sparkplug B broker',
+  zigbee2mqtt: 'Zigbee2MQTT',
+  'zwave-js-ui': 'Z-Wave JS UI',
+  chirpstack: 'ChirpStack',
+  ttn: 'The Things Stack',
   clasp: 'CLASP router',
 }
 
-/** The industrial protocols: a device read on a schedule, written only with its writes on. */
-export const INDUSTRIAL: readonly Protocol[] = ['modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug']
+/**
+ * The gateways of clasp-industrial: a PLC, a meter, a building controller,
+ * or a broker that Sparkplug B, Zigbee2MQTT, Z-Wave JS UI or a LoRaWAN
+ * server publishes to. Each is read always, and written only with its
+ * writes on.
+ */
+export const INDUSTRIAL: readonly Protocol[] = [
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn',
+]
 
 export function isIndustrial(protocol: string | undefined): boolean {
   return INDUSTRIAL.includes(protocol as Protocol)

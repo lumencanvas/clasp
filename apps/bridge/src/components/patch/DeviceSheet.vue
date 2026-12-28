@@ -5,7 +5,7 @@ import type { Connection, Protocol } from '../../lib/types'
 import type { Category } from '../../lib/catalog'
 import { categoryOf } from '../../lib/catalog'
 import { KIND_NAMES, isIndustrial, namespaceFor, receives, sends, type Side } from '../../lib/patch-model'
-import { KINDS, browses, deviceNoun, hasPoints, planPointJacks, type Kind } from '../../lib/industrial'
+import { ALL_KINDS, browses, deviceNoun, hasPoints, planPointJacks, type Kind } from '../../lib/industrial'
 import { namespaceOf } from '../../lib/signal-address'
 import { useConnections } from '../../composables/useConnections'
 import { usePatch } from '../../composables/usePatch'
@@ -45,6 +45,10 @@ const FORMS: Record<Protocol, Component> = {
   ads: markRaw(IndustrialForm),
   bacnet: markRaw(IndustrialForm),
   sparkplug: markRaw(IndustrialForm),
+  zigbee2mqtt: markRaw(IndustrialForm),
+  'zwave-js-ui': markRaw(IndustrialForm),
+  chirpstack: markRaw(IndustrialForm),
+  ttn: markRaw(IndustrialForm),
 }
 
 const props = defineProps<{ side: Side; category?: Category; connection?: Connection }>()
@@ -65,7 +69,7 @@ const protocol = computed<Protocol>(() => (config.value.protocol || config.value
 const industrial = computed(() => isIndustrial(protocol.value))
 // A category of several protocols asks what the device is first.
 const choosing = computed(() => !protocol.value && !!props.category?.kinds)
-const chosen = computed(() => KINDS.find((k) => k.protocol === (protocol.value === 'modbus-rtu' ? 'modbus' : protocol.value)))
+const chosen = computed(() => ALL_KINDS.find((k) => k.protocol === (protocol.value === 'modbus-rtu' ? 'modbus' : protocol.value)))
 const kind = computed(() =>
   (industrial.value ? chosen.value?.title : undefined)
   ?? props.category?.title ?? (props.connection ? categoryOf(props.connection, props.side)?.title : '') ?? KIND_NAMES[protocol.value]
@@ -102,6 +106,9 @@ const placeholder = computed(() => {
     const p = protocol.value
     if (p === 'opcua') return 'Plant SCADA'
     if (p === 'sparkplug') return 'Plant broker'
+    if (p === 'zigbee2mqtt') return 'Zigbee house'
+    if (p === 'zwave-js-ui') return 'Z-Wave house'
+    if (p === 'chirpstack' || p === 'ttn') return 'Field sensors'
     if (p === 'bacnet') return 'Rooftop unit 2'
     if (p.startsWith('modbus')) return 'Power meter'
     return 'Line 1 PLC'

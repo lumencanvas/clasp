@@ -22,6 +22,10 @@ const DEFAULT_NAMESPACES = {
   ads: '/ads',
   bacnet: '/bacnet',
   sparkplug: '/sparkplug',
+  zigbee2mqtt: '/zigbee',
+  'zwave-js-ui': '/zwave',
+  chirpstack: '/lorawan',
+  ttn: '/ttn',
 };
 
 function typeOf(config) {
