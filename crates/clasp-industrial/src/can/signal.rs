@@ -67,6 +67,14 @@ impl Layout {
         out
     }
 
+    /// The bytes a frame needs to hold every bit.
+    pub fn bytes(&self) -> usize {
+        self.positions()
+            .iter()
+            .max()
+            .map_or(0, |p| *p as usize / 8 + 1)
+    }
+
     /// Whether every bit is inside `len` bytes.
     pub fn fits(&self, len: usize) -> bool {
         self.size > 0

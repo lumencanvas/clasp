@@ -340,6 +340,9 @@ impl Driver for CanDriver {
         for seen in self.frames.values_mut() {
             seen.heard = None;
             seen.stale = false;
+            // What a frame held before the bus went away is not what it
+            // holds now: a write must not send it again.
+            seen.data = None;
         }
         let now = Instant::now();
         for ask in &mut self.asks {
@@ -415,6 +418,11 @@ impl Driver for CanDriver {
     }
 
     async fn write(&mut self, index: usize, value: &Value) -> Result<(), DriverError> {
+        if self.settings.listen_only {
+            return Err(DriverError::Device(
+                "the bus is listened to only (listen_only): nothing is sent".into(),
+            ));
+        }
         let point = self.points[index].clone();
         let (Target::Signal(source), Some(id)) = (&point.target, point.send) else {
             return Err(DriverError::Device("it is read only".into()));
@@ -436,8 +444,34 @@ impl Driver for CanDriver {
         } else {
             0
         };
-        let mut data = seen.data.clone().unwrap_or_default();
-        data.resize(source.len.max(data.len()), fill);
+        // The rest of the frame is as last heard, but only for the same
+        // page of a multiplexed message: another page's bits are not this
+        // one's. A frame of the transport protocol is not one to reuse.
+        let same_page = match (
+            source.signal.mux,
+            seen.switch.as_ref(),
+            seen.data.as_deref(),
+        ) {
+            (Mux::When(n), Some(switch), Some(data)) => switch.bits(data) == Some(n),
+            _ => true,
+        };
+        let mut data = match &seen.data {
+            Some(d) if same_page && d.len() <= 8 => d.clone(),
+            _ => Vec::new(),
+        };
+        // As long as the message says, and never shorter than its signal.
+        let size = source
+            .len
+            .max(data.len())
+            .max(source.signal.layout.bytes())
+            .min(8);
+        data.resize(size, fill);
+        if !source.signal.layout.fits(data.len()) {
+            return Err(DriverError::Device(format!(
+                "its signal does not fit its {} byte frame",
+                data.len()
+            )));
+        }
         source.signal.layout.put(&mut data, bits);
         if let (Mux::When(n), Some(switch)) = (source.signal.mux, seen.switch.as_ref()) {
             switch.put(&mut data, n);
