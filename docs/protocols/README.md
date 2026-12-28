@@ -1,6 +1,6 @@
 ---
 title: Protocol Bridges
-description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Mitsubishi MELSEC, Omron FINS, Allen-Bradley Logix, Beckhoff TwinCAT (ADS), BACnet/IP, KNX, IEC 60870-5-104, CAN (with DBC files), J1939, CANopen, M-Bus meters, Sparkplug B, Zigbee2MQTT, Z-Wave JS UI, LoRaWAN, MTConnect and OPC UA PubSub to CLASP
+description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Mitsubishi MELSEC, Omron FINS, Allen-Bradley Logix, Beckhoff TwinCAT (ADS), BACnet/IP, KNX, IEC 60870-5-104, IEC 61850 (MMS and GOOSE), CAN (with DBC files), J1939, CANopen, M-Bus meters, Sparkplug B, Zigbee2MQTT, Z-Wave JS UI, LoRaWAN, MTConnect and OPC UA PubSub to CLASP
 order: 1
 ---
 
@@ -131,6 +131,7 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | KNX | group address `1/1/1 1.001`, named `kitchen` | `/knx/kitchen`, the point's name |
 | IEC 104 | information object `100`, named `breaker` | `/iec104/breaker`, the point's name |
 | IEC 61850 | `LD0/XCBR1.Pos.stVal[ST]`, named `breaker` | `/iec61850/breaker`, the point's name |
+| IEC 61850 GOOSE | member `LD0/LLN0$GO$gcbTrip[1]`, named `breaker` | `/goose/breaker`, the point's name |
 | CAN | DBC signal `EngineData.EngineSpeed` | `/can/enginedata/enginespeed`, its message and its name |
 | J1939 | DBC signal `EEC1.EngineSpeed`, and `DM1` | `/j1939/eec1/enginespeed`, and `/j1939/dm1` with every node's trouble codes |
 | CANopen | object `5 6000.1` of node 5, named `inputs` | `/canopen/inputs`, the point's name |
@@ -175,6 +176,8 @@ Each protocol's native message types map to CLASP signal types:
 | BACnet/IP | a point that changed, or a change of value the device sent | Param (a SET); changes from one poll go together in a bundle |
 | KNX | a group write or answer on the bus | Param (a SET) for each point on that group address |
 | IEC 104 | a spontaneous or interrogated value from the station | Param (a SET) with the station's quality |
+| IEC 61850 | a value read, or sent in a report | Param (a SET) with its data object's quality |
+| IEC 61850 GOOSE | a GOOSE message with a new state | Param (a SET) for each member that changed, with its quality |
 | CAN | a frame on the bus | Param (a SET) for each signal in it |
 | J1939 | a parameter group from any node, put back together if long | Param (a SET) for each signal in it; a map by node for trouble codes |
 | CANopen | an object read with SDO, or a PDO, heartbeat or emergency the node sent | Param (a SET); a node's state from its heartbeat, an emergency as a map |
@@ -215,6 +218,7 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | KNX | KNXnet/IP: tunnelling over UDP or TCP port 3671, or routing on multicast 224.0.23.12 | [KNX Gateway](knx.md), [Industrial Gateways](industrial.md) |
 | IEC 104 | TCP to the outstation, port 2404 | [IEC 104 Gateway](iec104.md), [Industrial Gateways](industrial.md) |
 | IEC 61850 | MMS over TCP to the IED, port 102 | [IEC 61850 Gateway](iec61850.md), [Industrial Gateways](industrial.md) |
+| IEC 61850 GOOSE | Ethernet multicast (EtherType 0x88B8) on the station bus, listened to raw; or a pcap file | [IEC 61850 GOOSE Gateway](iec61850-goose.md), [Industrial Gateways](industrial.md) |
 | CAN | An slcan adapter on a serial port or behind a TCP serial server, or SocketCAN on Linux | [CAN Gateway](can.md), [Industrial Gateways](industrial.md) |
 | J1939 | The same as CAN, at 250 kbit/s | [J1939 Gateway](j1939.md), [Industrial Gateways](industrial.md) |
 | CANopen | The same as CAN, at 125 kbit/s unless set | [CANopen Gateway](canopen.md), [Industrial Gateways](industrial.md) |
@@ -226,7 +230,7 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | MTConnect | HTTP or HTTPS to the agent, port 5000 unless set | [MTConnect Gateway](mtconnect.md) |
 | OPC UA PubSub | UADP on UDP (a multicast group joined, or unicast), port 4840 unless set; UADP or JSON on an MQTT broker | [OPC UA PubSub Gateway](opcua-pubsub.md) |
 
-These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `can` for CAN, J1939 and CANopen, `mbus`, `sparkplug` for both Sparkplug bridges, and `mqtt-profiles` for Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack, `mtconnect`, and `opcua-pubsub`). `clasp bridge` and the Bridge app's service are built with all of them.
+These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `iec61850`, `iec61850-goose`, `can` for CAN, J1939 and CANopen, `mbus`, `sparkplug` for both Sparkplug bridges, and `mqtt-profiles` for Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack, `mtconnect`, and `opcua-pubsub`). `clasp bridge` and the Bridge app's service are built with all of them.
 
 ## Next Steps
 

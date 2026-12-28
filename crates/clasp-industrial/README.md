@@ -21,6 +21,7 @@ Protocols in this release:
 | `knx` | `knx` | A KNX bus by group address, through a KNXnet/IP interface (tunnelling, UDP or TCP) or router |
 | `iec104` | `iec104` | An IEC 60870-5-104 outstation by information object address, as a controlling station |
 | `iec61850` | `iec61850` | An IEC 61850 IED (protection relay, bay controller, meter) over MMS: values with quality by report or read, settings and controls |
+| `iec61850-goose` | `iec61850-goose` | IEC 61850 GOOSE heard on a station bus (or played from a capture file): trips, positions and measurements with quality, read only |
 | `can` | `can` | A CAN bus by DBC signal, through an slcan adapter (serial or TCP) or SocketCAN on Linux |
 | `j1939` | `can` | A J1939 bus by parameter group from any node, with trouble codes (DM1, DM2), the VIN and address claims |
 | `canopen` | `can` | CANopen nodes by object, with SDO, PDOs, heartbeats, emergencies and EDS files, as the network's SDO client |
@@ -37,7 +38,7 @@ Protocols in this release:
 | `mtconnect` | `mtconnect` | The machine tools behind an MTConnect agent, read only |
 | `opcua-pubsub` | `opcua-pubsub` | OPC UA PubSub data sets, UADP on UDP multicast or UADP and JSON on an MQTT broker, read only |
 
-The crate needs Rust 1.89, 1.90 with `iec61850` and 1.95 with `bacnet` (their crates need it).
+The crate needs Rust 1.89, 1.90 with `iec61850` or `iec61850-goose` and 1.95 with `bacnet` (their crates need it).
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
@@ -111,7 +112,7 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/iec61850`, `/can`, `/j1939`, `/canopen`, `/mbus`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/iec61850`, `/goose`, `/can`, `/j1939`, `/canopen`, `/mbus`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -470,6 +471,31 @@ The address is the IED, `host` or `host:port` (102). Options: `reports`,
 `operate_timeout_ms` (30000), `setting_group`, `timeout_ms` (5000), and
 for an IED that wants them `password`, `psel`, `ssel`, `tsel`,
 `ap_title` and `ae_qualifier` (taken from `scl` when not given).
+
+## IEC 61850 GOOSE
+
+A GOOSE subscriber (`iec61850-goose`): the address is the network
+interface the station bus arrives on (`eth0`), which takes root or
+`CAP_NET_RAW` (on macOS, read access to `/dev/bpf*`), or none with
+`capture`, a pcap file played at its recorded pace and again at its end.
+A source is a member of the data set a control block sends, by place:
+`IED1LD0/LLN0$GO$gcbTrip[1]`, `[0.1]` for a part of a structured
+member, and `q[2]` after it for the member holding its quality (invalid
+bad, questionable uncertain). With `scl`, the station's SCD, and no
+points, every GOOSE data set's members are the points, named as the file
+names them (`ied` for one IED's); the file also gives each stream's MAC
+address, APPID and confRev, which `streams` can give by hand
+(`[{"gocb": ..., "mac": "01-0C-CD-01-00-01", "appid": "0001",
+"conf_rev": 1}]`), and a stream given neither is learned from its first
+frame. A stream's points are bad when it goes silent past its time
+allowed to live, when it is unheard `wait_ms` (10000) after starting,
+when its confRev is not the one expected, and while it needs
+commissioning; simulated (test) GOOSE is ignored unless `simulation` is
+on, and then uncertain. `_status` counts frames, changes, missed
+states, replays, expiries, refused and malformed frames, and frames the
+interface dropped. It pushes, with no polling, and never publishes
+GOOSE: every point is read only. `browse` listens for `browse_ms` (5000)
+and lists the streams, their members and parts.
 
 ## CAN
 
