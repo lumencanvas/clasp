@@ -261,6 +261,9 @@ impl Iec61850Driver {
         self.watched = watched;
         let found = found?;
         self.files_found += found.files;
+        if found.more {
+            self.files_checked = None;
+        }
         self.events.extend(found.events);
         Ok(())
     }
@@ -490,13 +493,19 @@ impl Driver for Iec61850Driver {
                 }
             }
             let results = self.read(names).await?;
-            for (&i, (v, q)) in chunk.iter().zip(at) {
-                let q = q
+            for (&i, (v, q_at)) in chunk.iter().zip(at) {
+                let q = q_at
                     .and_then(|q| results.get(q))
                     .and_then(|r| r.as_ref().ok())
                     .and_then(quality);
+                // A point with a quality whose quality could not be read
+                // is not known to be good.
+                let unread = q_at.is_some() && q.is_none();
                 let r = match results.get(v) {
                     Some(Ok(found)) => match from_mms(found, self.known[i].spec.as_ref()) {
+                        Ok(value) if unread => {
+                            Reading::Uncertain(value, "its quality could not be read".into())
+                        }
                         Ok(value) => {
                             self.last[i] = (Some(value.clone()), q);
                             reading(value, q)

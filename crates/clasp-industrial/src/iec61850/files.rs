@@ -17,8 +17,12 @@ use std::time::Duration;
 use super::link::Conn;
 use crate::driver::DriverError;
 
-/// The most files one check downloads: more wait for the next.
-const MOST_FILES: usize = 4;
+/// The most files one listing downloads: the IED's thread waits for a
+/// download, and reports and writes with it, so the rest come at the next
+/// polls, listed again at once.
+const MOST_DOWNLOADS: usize = 1;
+/// The most files one listing says when none is downloaded.
+const MOST_SAID: usize = 64;
 /// Where files are said, under the namespace.
 pub const ADDRESS: &str = "_files";
 
@@ -98,6 +102,8 @@ pub(super) struct Watched {
 pub(super) struct Found {
     pub events: Vec<(String, Value)>,
     pub files: u64,
+    /// New files wait for the next listing, which is due at once.
+    pub more: bool,
 }
 
 /// List the directory and take what is new, on the IED's thread. A lost
@@ -133,7 +139,14 @@ pub(super) fn check(
             watched.seen.insert(entry.name, now);
             continue;
         }
-        if taken == MOST_FILES {
+        if taken
+            == if watch.to.is_some() {
+                MOST_DOWNLOADS
+            } else {
+                MOST_SAID
+            }
+        {
+            found.more = true;
             continue;
         }
         taken += 1;
@@ -152,8 +165,10 @@ pub(super) fn check(
                     );
                 }
                 Err(DriverError::Device(why)) => {
-                    // Tried again at the next check, and said once.
+                    // Said, and tried again only when it changes: a file
+                    // that cannot be saved must not keep the others back.
                     say_once(watched, &entry.name, &why, &mut found);
+                    watched.seen.insert(entry.name, now);
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -184,7 +199,7 @@ fn say_once(watched: &mut Watched, name: &str, why: &str, found: &mut Found) {
 
 /// Download `name` into `to`, whole before it is in place.
 fn save(conn: &mut Conn, watch: &Watch, to: &Path, name: &str) -> Result<PathBuf, DriverError> {
-    let local = local_name(name)
+    let local = local_name(name, watch.directory.as_deref())
         .ok_or_else(|| DriverError::Device(format!("{name:?} cannot be saved by that name")))?;
     let most = watch.most_bytes;
     let path = name.to_string();
@@ -204,11 +219,27 @@ fn save(conn: &mut Conn, watch: &Watch, to: &Path, name: &str) -> Result<PathBuf
     Ok(place)
 }
 
-/// The name a file from the IED is saved by: its last part, with nothing
-/// but letters, digits, `.`, `-` and `_`, never hidden and never `..`.
-pub(super) fn local_name(name: &str) -> Option<String> {
-    let last = name.rsplit(['/', '\\']).next()?;
-    let clean: String = last
+/// The name a file from the IED is saved by: its path under the watched
+/// directory, its parts joined by `_` so files of two directories do not
+/// take each other's place, with nothing but letters, digits, `.`, `-` and
+/// `_`, never hidden and never `..`.
+pub(super) fn local_name(name: &str, directory: Option<&str>) -> Option<String> {
+    let name = name.trim_start_matches('/');
+    let under = directory
+        .and_then(|d| name.strip_prefix(d.trim_matches('/')))
+        .map_or(name, |rest| rest.trim_start_matches(['/', '\\']));
+    if under.ends_with(['/', '\\']) {
+        return None;
+    }
+    let parts: Vec<&str> = under
+        .split(['/', '\\'])
+        .filter(|p| !p.is_empty() && *p != "." && *p != "..")
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let clean: String = parts
+        .join("_")
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
@@ -227,16 +258,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_is_saved_by_its_last_part() {
+    fn a_file_is_saved_by_its_path_under_the_directory() {
+        let c = Some("COMTRADE");
+        let saved = |name: &str, dir: Option<&str>| local_name(name, dir);
         assert_eq!(
-            local_name("COMTRADE/TRIP_0012.cfg").as_deref(),
+            saved("COMTRADE/TRIP_0012.cfg", c).as_deref(),
             Some("TRIP_0012.cfg")
         );
-        assert_eq!(local_name("a\\b\\rec 1.dat").as_deref(), Some("rec_1.dat"));
-        assert_eq!(local_name("../../etc/passwd").as_deref(), Some("passwd"));
-        assert_eq!(local_name("COMTRADE/..").as_deref(), None);
-        assert_eq!(local_name(".hidden").as_deref(), Some("hidden"));
-        assert_eq!(local_name("dir/").as_deref(), None);
+        assert_eq!(saved("COMTRADE/a/x.cfg", c).as_deref(), Some("a_x.cfg"));
+        assert_eq!(saved("A/x.cfg", None).as_deref(), Some("A_x.cfg"));
+        assert_eq!(saved("B/x.cfg", None).as_deref(), Some("B_x.cfg"));
+        assert_eq!(
+            saved("a\\b\\rec 1.dat", None).as_deref(),
+            Some("a_b_rec_1.dat")
+        );
+        assert_eq!(
+            saved("../../etc/passwd", None).as_deref(),
+            Some("etc_passwd")
+        );
+        assert_eq!(saved("COMTRADE/..", c).as_deref(), None);
+        assert_eq!(saved(".hidden", None).as_deref(), Some("hidden"));
+        assert_eq!(saved("dir/", None).as_deref(), None);
     }
 
     #[test]
