@@ -21,6 +21,7 @@ const DEFAULT_NAMESPACES = {
   melsec: '/melsec',
   fins: '/fins',
   knx: '/knx',
+  iec104: '/iec104',
   logix: '/logix',
   ads: '/ads',
   bacnet: '/bacnet',

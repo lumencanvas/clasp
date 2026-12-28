@@ -72,6 +72,11 @@ export const KINDS: Kind[] = [
     preset: { port: 3671 },
   },
   {
+    protocol: 'iec104', title: 'IEC 104 outstation', tech: 'IEC 60870-5-104, port 2404',
+    blurb: 'Substation RTUs and grid gateways: breakers, measurements and counters, by information object.',
+    preset: { port: 2404 },
+  },
+  {
     protocol: 'bacnet', title: 'BACnet device', tech: 'BACnet/IP, port 47808',
     blurb: 'Building controllers, air handlers, VAV boxes and meters, by object.',
     preset: {},
@@ -129,6 +134,7 @@ export function deviceNoun(protocol: string): string {
     case 'ads': return 'PLC'
     case 'opcua': return 'server'
     case 'knx': return 'interface'
+    case 'iec104': return 'station'
     case 'mtconnect': return 'agent'
     case 'sparkplug':
     case 'zigbee2mqtt':

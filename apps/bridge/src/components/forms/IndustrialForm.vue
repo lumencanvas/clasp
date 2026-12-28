@@ -25,12 +25,14 @@ const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
 
 const PORTS: Record<string, number> = {
-  modbus: 502, s7: 102, melsec: 5000, fins: 9600, knx: 3671, logix: 44818, ads: 48898, bacnet: 47808,
+  modbus: 502, s7: 102, melsec: 5000, fins: 9600, knx: 3671, iec104: 2404, logix: 44818, ads: 48898, bacnet: 47808,
   sparkplug: 1883, zigbee2mqtt: 1883, 'zwave-js-ui': 1883, chirpstack: 1883, mtconnect: 5000,
 }
 /** On a broker: a Sparkplug host or one of the MQTT profiles. */
 const broker = computed(() => LEARNS.includes(protocol.value) && protocol.value !== 'mtconnect')
 const mtconnect = computed(() => protocol.value === 'mtconnect')
+/** The device sends by itself (KNX, IEC 104): nothing is read on a schedule. */
+const pushes = computed(() => protocol.value === 'knx' || protocol.value === 'iec104')
 const lorawan = computed(() => protocol.value === 'chirpstack' || protocol.value === 'ttn')
 const ttn = computed(() => protocol.value === 'ttn')
 /** The Things Network's clusters, by where the application is. */
@@ -234,6 +236,11 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </div>
       <p class="form-hint below">{{ knxSaid }}</p>
     </template>
+    <div v-else-if="protocol === 'iec104'" class="form-group">
+      <label class="form-label" for="ind-ica">Common address</label>
+      <input id="ind-ica" class="input" inputmode="numeric" placeholder="1" :value="shown('common_address')" @input="setDevice('common_address', ($event.target as HTMLInputElement).value, true)" />
+      <p class="form-hint">The station's address, as its configuration says; a point can name another, 2/4001. Most stations take commands only from masters they are set up for: ask for this computer's address to be added.</p>
+    </div>
     <div v-else-if="protocol === 'logix'" class="form-group">
       <label class="form-label" for="ind-lslot">Slot</label>
       <input id="ind-lslot" class="input" inputmode="numeric" placeholder="0" :value="shown('slot')" @input="setDevice('slot', ($event.target as HTMLInputElement).value, true)" />
@@ -329,7 +336,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       <p class="form-hint">A sensor that sends every 15 minutes is in doubt after 40 or so: its values are kept, marked uncertain.</p>
     </div>
 
-    <div v-if="hasPoints(protocol) || mtconnect" class="form-group">
+    <div v-if="(hasPoints(protocol) || mtconnect) && !pushes" class="form-group">
       <label class="form-label" for="ind-interval">{{ protocol === 'opcua' ? 'Changes at most every' : mtconnect ? 'Ask what changed every' : 'Read every' }}, ms</label>
       <input id="ind-interval" class="input" inputmode="numeric" placeholder="1000" :value="modelValue.intervalMs ?? ''" @input="update('intervalMs', Number(($event.target as HTMLInputElement).value) || undefined)" />
     </div>
@@ -418,6 +425,26 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
           <p class="form-hint">The address routing sends as, free in the ETS project. A tunnel is given one by its interface.</p>
         </div>
       </template>
+      <template v-if="protocol === 'iec104'">
+        <div class="writes">
+          <div>
+            <b>Ask for all values at the start</b>
+            <small>A general interrogation once connected, and the counters read. Off: values come as the station sends them.</small>
+          </div>
+          <button type="button" class="pb-switch" role="switch" :aria-checked="device.interrogate !== false" aria-label="Ask for all values at the start" @click="setDevice('interrogate', device.interrogate === false ? undefined : false)" />
+        </div>
+        <div class="pair">
+          <div class="form-group">
+            <label class="form-label" for="ind-igi">Ask again every, seconds</label>
+            <input id="ind-igi" class="input" inputmode="numeric" placeholder="never" :value="shown('interrogation_s')" @input="setDevice('interrogation_s', ($event.target as HTMLInputElement).value, true)" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ind-ici">Read counters every, seconds</label>
+            <input id="ind-ici" class="input" inputmode="numeric" placeholder="never" :value="shown('counter_interrogation_s')" @input="setDevice('counter_interrogation_s', ($event.target as HTMLInputElement).value, true)" />
+          </div>
+        </div>
+        <p class="form-hint below">A station sends changes by itself, but counters, such as energy, only when asked.</p>
+      </template>
       <template v-if="protocol === 'fins'">
         <div class="pair">
           <div class="form-group">
@@ -484,7 +511,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </template>
       <div v-if="!broker" class="form-group">
         <label class="form-label" for="ind-timeout">Wait for an answer, ms</label>
-        <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'opcua' || mtconnect || protocol === 'knx' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
+        <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'iec104' ? '10000' : protocol === 'opcua' || mtconnect || protocol === 'knx' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
       </div>
     </CollapsibleSection>
   </div>

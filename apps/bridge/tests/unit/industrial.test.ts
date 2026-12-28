@@ -101,6 +101,16 @@ describe('industrial connections', () => {
     expect(() => bridgeSpec({ type: 'knx' })).toThrow(/KNX IP interface/)
   })
 
+  it('reach an IEC 104 outstation on its port, with commands and no poll interval', () => {
+    const { request } = bridgeSpec({ type: 'iec104', host: '10.0.0.30', port: 2404, intervalMs: 500, writes: true, points: [{ name: 'trip', source: '5000 single sbo', access: 'write' }], device: { common_address: 3 } })
+    expect(request.source_addr).toBe('10.0.0.30:2404')
+    expect(request.config).toMatchObject({ writes: true, common_address: 3, points: [{ name: 'trip', source: '5000 single sbo' }] })
+    expect(request.config.interval_ms).toBeUndefined()
+    expect(() => bridgeSpec({ type: 'iec104' })).toThrow(/outstation/)
+    // KNX telegrams arrive by themselves too.
+    expect(bridgeSpec({ type: 'knx', host: '10.0.0.40', intervalMs: 500 }).request.config.interval_ms).toBeUndefined()
+  })
+
   it('read an MTConnect agent on a schedule, with no points and no writes', () => {
     const { request } = bridgeSpec({ type: 'mtconnect', host: 'http://10.0.0.20', port: 5000, intervalMs: 500, points: [], device: { devices: ['VMC'] } })
     expect(request.source_addr).toBe('http://10.0.0.20:5000')

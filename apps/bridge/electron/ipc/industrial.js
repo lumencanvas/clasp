@@ -6,7 +6,7 @@
 
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect',
 ];
 
@@ -22,6 +22,9 @@ const LEARNS = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 
 /** The gateways that ask on a schedule though they learn their points. */
 const POLLS = ['mtconnect'];
 
+/** The gateways the device sends to by itself: no poll interval. */
+const PUSHES = ['knx', 'iec104'];
+
 /** What the log calls each. */
 const NAMES = {
   modbus: 'Modbus',
@@ -31,6 +34,7 @@ const NAMES = {
   melsec: 'MELSEC',
   fins: 'Omron FINS',
   knx: 'KNX',
+  iec104: 'IEC 104',
   logix: 'Logix',
   ads: 'ADS',
   bacnet: 'BACnet',
@@ -64,6 +68,7 @@ function deviceAddr(config) {
     if (type === 'opcua') throw new Error("Give the server's address, such as opc.tcp://10.0.0.7:4840");
     if (type === 'mtconnect') throw new Error("Give the agent's address, such as http://10.0.0.20:5000");
     if (type === 'knx' && config.device?.connection !== 'routing') throw new Error("Give the KNX IP interface's address, such as 10.0.0.40");
+    if (type === 'iec104') throw new Error("Give the outstation's address, such as 10.0.0.30");
     // Routing needs no interface: the multicast group is on every network.
     if (type === 'knx' && config.device?.connection === 'routing') return '';
     throw new Error(LEARNS.includes(type) ? "Give the broker's address" : "Give the device's address");
@@ -96,7 +101,7 @@ function industrialOptions(config) {
   const learns = LEARNS.includes(type);
   if (!learns) options.points = Array.isArray(config.points) ? config.points : [];
   options.writes = config.writes === true;
-  if (Number(config.intervalMs) > 0 && (!learns || POLLS.includes(type))) options.interval_ms = Number(config.intervalMs);
+  if (Number(config.intervalMs) > 0 && !PUSHES.includes(type) && (!learns || POLLS.includes(type))) options.interval_ms = Number(config.intervalMs);
   return options;
 }
 

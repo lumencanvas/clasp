@@ -20,6 +20,7 @@ export const defaultNamespaces: Record<string, string> = {
   melsec: '/melsec',
   fins: '/fins',
   knx: '/knx',
+  iec104: '/iec104',
   logix: '/logix',
   ads: '/ads',
   bacnet: '/bacnet',

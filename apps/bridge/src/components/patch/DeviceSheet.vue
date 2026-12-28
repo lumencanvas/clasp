@@ -44,6 +44,7 @@ const FORMS: Record<Protocol, Component> = {
   melsec: markRaw(IndustrialForm),
   fins: markRaw(IndustrialForm),
   knx: markRaw(IndustrialForm),
+  iec104: markRaw(IndustrialForm),
   logix: markRaw(IndustrialForm),
   ads: markRaw(IndustrialForm),
   bacnet: markRaw(IndustrialForm),
@@ -115,6 +116,7 @@ const placeholder = computed(() => {
     if (p === 'chirpstack' || p === 'ttn') return 'Field sensors'
     if (p === 'mtconnect') return 'Machine shop'
     if (p === 'knx') return 'House lighting'
+    if (p === 'iec104') return 'Substation 4'
     if (p === 'bacnet') return 'Rooftop unit 2'
     if (p.startsWith('modbus')) return 'Power meter'
     return 'Line 1 PLC'

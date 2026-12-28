@@ -23,7 +23,7 @@ const noun = computed(() => deviceNoun(protocol.value))
 // ones from the datapoint type), and S7
 // and MELSEC and Omron ones in the CPU's byte order: only Modbus takes a
 // byte order.
-const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx'].includes(protocol.value))
+const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx', 'iec104'].includes(protocol.value))
 const modbus = computed(() => protocol.value.startsWith('modbus'))
 const canBrowse = computed(() => browses(protocol.value))
 const hasAddress = computed(() => !!String(props.connection.host ?? '').trim())
@@ -58,6 +58,11 @@ const HINTS: Record<string, { source: string; example: string; csv: string }> = 
     source: 'A group address and its datapoint type, as ETS shows them: 1/2/3 9.001 or 1/2/3 DPST-9-1. A switch may leave the type off as a bool. Paste an ETS group address export to take them all.',
     example: '1/2/3 9.001',
     csv: 'name,source,access\nlamp,1/1/1 1.001,readwrite\ntemp,3/0/1 9.001,read',
+  },
+  iec104: {
+    source: "An information object address, 4001, or 2/4001 under another station's common address. A written point names its command: 5001 single, 5002 double, 5003 step, 6001 float, scaled or normalized; add sbo to select before operate, as most breakers ask.",
+    example: '4001',
+    csv: 'name,source,access\nbreaker,100,read\ntrip,5000 single sbo,write',
   },
   bacnet: {
     source: 'An object as building tools write it: AV3, analog-value:3, BO1, and a property after a dot (AI1.units), else its present value.',
