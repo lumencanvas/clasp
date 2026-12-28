@@ -230,6 +230,7 @@ async fn ready_lists_the_protocols_built_in() {
         ("fins", cfg!(feature = "fins")),
         ("mtconnect", cfg!(feature = "mtconnect")),
         ("knx", cfg!(feature = "knx")),
+        ("iec104", cfg!(feature = "iec104")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),

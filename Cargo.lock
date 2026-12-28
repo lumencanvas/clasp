@@ -1770,6 +1770,7 @@ dependencies = [
  "enip",
  "fins",
  "futures",
+ "iec60870",
  "knust",
  "melsec",
  "mtconnect",
@@ -3787,6 +3788,16 @@ checksum = "3acae9609540aa318d1bc588455225fb2085b9ed0c4f6bd0d9d5bcd86f1a0344"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
+]
+
+[[package]]
+name = "iec60870"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c7dde8f37e1109dd6f6a5abcdf13a6342b8bb9489455c4634d1ef9f0203d45e"
+dependencies = [
+ "futures-core",
+ "tokio",
 ]
 
 [[package]]

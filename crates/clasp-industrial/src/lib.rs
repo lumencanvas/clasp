@@ -36,6 +36,8 @@ pub mod ets;
 mod fake;
 #[cfg(feature = "fins")]
 pub mod fins;
+#[cfg(feature = "iec104")]
+pub mod iec104;
 #[cfg(feature = "knx")]
 pub mod knx;
 #[cfg(feature = "logix")]
@@ -87,6 +89,7 @@ const ALL: &[&str] = &[
     "ads",
     "bacnet",
     "knx",
+    "iec104",
     "sparkplug",
     "sparkplug-edge",
     "zigbee2mqtt",
@@ -113,6 +116,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("fins", cfg!(feature = "fins")),
         ("mtconnect", cfg!(feature = "mtconnect")),
         ("knx", cfg!(feature = "knx")),
+        ("iec104", cfg!(feature = "iec104")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),
@@ -195,6 +199,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "knx")]
     if protocol == "knx" {
         names.extend(knx::OPTIONS);
+    }
+    #[cfg(feature = "iec104")]
+    if protocol == "iec104" {
+        names.extend(iec104::OPTIONS);
     }
     let _ = protocol;
     names
@@ -359,6 +367,24 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
                     .map_err(BridgeError::Mapping)?;
             let make: bridge::MakeDriver = Box::new(move |device| {
                 Ok(Box::new(bacnet::BacnetDriver::new(
+                    settings.clone(),
+                    device,
+                )?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "iec104")]
+        "iec104" => {
+            let settings = iec104::Settings::from_options(&spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            let device =
+                Device::build(&options, &iec104::Iec104Sources, iec104::OPTIONS, "/iec104")
+                    .map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                Ok(Box::new(iec104::Iec104Driver::new(
                     settings.clone(),
                     device,
                 )?))
