@@ -26,6 +26,10 @@ pub struct Hosting {
     path: PathBuf,
     /// The bridges as set, secrets and all. The host is told the latest.
     set: Mutex<Vec<HostedBridge>>,
+    /// Held while the host is told, so two changes in quick succession
+    /// apply one after the other, each with the set as it is when its turn
+    /// comes: the older can never be applied last.
+    applying: tokio::sync::Mutex<()>,
 }
 
 impl Hosting {
@@ -52,6 +56,7 @@ impl Hosting {
             tokens,
             path,
             set: Mutex::new(bridges),
+            applying: tokio::sync::Mutex::new(()),
         });
         if !hosting.set.lock().unwrap().is_empty() {
             tracing::info!(
@@ -84,10 +89,12 @@ impl Hosting {
     }
 
     /// Have the host run the bridges as set now. Changes made in quick
-    /// succession each tell it; whichever applies last has the latest set.
+    /// succession each tell it in turn; the set is read once a turn comes,
+    /// so the last to apply has the latest set.
     fn tell_host(self: &Arc<Self>) {
         let hosting = Arc::clone(self);
         tokio::spawn(async move {
+            let _turn = hosting.applying.lock().await;
             let latest = hosting.bridges();
             hosting.host.apply(latest.clone()).await;
             // A bridge removed or switched off has stopped: its token goes.

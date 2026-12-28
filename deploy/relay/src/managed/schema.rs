@@ -52,6 +52,7 @@ const SECRET: &[&str] = &[
     "--nats-url",
     "--redis-url",
     "--federation-token",
+    "--defra-url",
 ];
 
 /// Flags set only where the relay is started.

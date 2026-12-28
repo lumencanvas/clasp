@@ -174,13 +174,18 @@ pub fn check(
             return (checked, None);
         }
     };
+    // Every secret given is named as one, a value given again unchanged
+    // too: the audit log says what is secret from this, not from what
+    // changed.
+    for name in changes.keys() {
+        if flags.iter().any(|f| f.flag == *name && f.secret) && !checked.secret.contains(name) {
+            checked.secret.push(name.clone());
+        }
+    }
     for name in &proposal.changed {
         let Some(flag) = flags.iter().find(|f| f.flag == *name) else {
             continue;
         };
-        if flag.secret {
-            checked.secret.push(name.clone());
-        }
         if flag.risky {
             checked.risky.push(name.clone());
         }
@@ -396,5 +401,28 @@ mod tests {
         for text in [&checked.command_line, &checked.compose, &checked.systemd] {
             assert!(!text.contains("s3cret-value"), "{text}");
         }
+    }
+
+    /// A secret given again unchanged is still named as one, so the audit
+    /// log does not print it as an ordinary value.
+    #[test]
+    fn a_secret_given_again_unchanged_is_named() {
+        let all = flags(&Cli::command());
+        let mut base = Settings::new();
+        base.insert(
+            "--federation-token".into(),
+            Some(super::super::merge::Held::One("s3cret-value".into())),
+        );
+        let (checked, _) = check(
+            &all,
+            &args(&[]),
+            &base,
+            &Bound::new(),
+            &change(&[(
+                "--federation-token",
+                Change::Set(serde_json::json!("s3cret-value")),
+            )]),
+        );
+        assert_eq!(checked.secret, ["--federation-token"]);
     }
 }
