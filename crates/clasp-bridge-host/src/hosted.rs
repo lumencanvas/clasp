@@ -58,6 +58,7 @@ pub fn default_addr(protocol: &str) -> Option<&'static str> {
         "http" => "127.0.0.1:3000",
         // Anyone who reaches it reads the namespace it serves.
         "opcua-server" => "127.0.0.1:4840",
+        "opcua-pubsub" => "opc.udp://239.0.0.1:4840",
         _ => return None,
     })
 }
@@ -222,6 +223,31 @@ impl HostedBridge {
                 device: Some(addr),
                 ..Reach::default()
             },
+            // PubSub over UDP listens: a group's port it shares with
+            // others there, on every interface.
+            "opcua-pubsub"
+                if !addr.contains("://")
+                    || addr.starts_with("opc.udp://")
+                    || addr.starts_with("udp://") =>
+            {
+                let at = addr
+                    .trim_start_matches("opc.udp://")
+                    .trim_start_matches("udp://")
+                    .to_string();
+                let host = at.rsplit_once(':').map_or(at.as_str(), |(h, _)| h);
+                let group = host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_multicast());
+                Reach {
+                    listens: Some(if group {
+                        format!("multicast {at}")
+                    } else {
+                        format!("udp {at}")
+                    }),
+                    every_interface: group || every_interface(&at),
+                    ..Reach::default()
+                }
+            }
             "websocket" if option("mode") == Some("client") => Reach {
                 connects: Some(addr),
                 ..Reach::default()

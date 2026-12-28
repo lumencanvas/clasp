@@ -6,6 +6,8 @@ use rumqttc::MqttOptions;
 use serde_json::{Map, Value as Json};
 use std::time::Duration;
 
+#[cfg(any(feature = "mqtt-profiles", feature = "opcua-pubsub"))]
+pub(crate) mod link;
 pub(crate) mod names;
 
 /// The largest MQTT packet sent or taken, births included.

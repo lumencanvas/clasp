@@ -244,6 +244,7 @@ async fn ready_lists_the_protocols_built_in() {
         ("zwave-js-ui", cfg!(feature = "mqtt-profiles")),
         ("chirpstack", cfg!(feature = "mqtt-profiles")),
         ("ttn", cfg!(feature = "mqtt-profiles")),
+        ("opcua-pubsub", cfg!(feature = "opcua-pubsub")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)

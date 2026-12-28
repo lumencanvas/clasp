@@ -86,6 +86,20 @@ fn reach_says_what_a_bridge_opens() {
     assert_eq!(mqtt.connects.as_deref(), Some("localhost:1883"));
     let dmx = bridge(json!({"id": "a", "protocol": "dmx", "addr": "/dev/ttyUSB0"})).reach();
     assert_eq!(dmx.device.as_deref(), Some("/dev/ttyUSB0"));
+
+    // A PubSub group shares its port; a unicast address and a broker do not.
+    let group = bridge(json!({"id": "a", "protocol": "opcua-pubsub"})).reach();
+    assert_eq!(group.listens.as_deref(), Some("multicast 239.0.0.1:4840"));
+    assert!(group.every_interface);
+    assert!(crate::clashes::port_taken(&group).is_none());
+    let one =
+        bridge(json!({"id": "a", "protocol": "opcua-pubsub", "addr": "127.0.0.1:4841"})).reach();
+    assert_eq!(one.listens.as_deref(), Some("udp 127.0.0.1:4841"));
+    assert!(!one.every_interface);
+    let broker =
+        bridge(json!({"id": "a", "protocol": "opcua-pubsub", "addr": "mqtt://broker:1883"}))
+            .reach();
+    assert_eq!(broker.connects.as_deref(), Some("mqtt://broker:1883"));
 }
 
 #[test]

@@ -49,6 +49,8 @@ sparkplug = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:srad-app", "dep:srad-clien
 # Devices other software puts on an MQTT broker: Zigbee2MQTT, Z-Wave JS UI,
 # ChirpStack and The Things Stack.
 mqtt-profiles = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:base64", "dep:bytes"]
+# OPC UA PubSub subscriber: data sets sent over UDP multicast or an MQTT broker.
+opcua-pubsub = ["dep:opcua-pubsub", "dep:socket2", "clasp-bridge/mqtt", "dep:rumqttc", "dep:bytes"]
 
 [dependencies]
 clasp-core = { workspace = true }
@@ -68,6 +70,7 @@ enip = { version = "0.1", path = "../enip", optional = true }
 melsec = { version = "0.1", path = "../melsec", optional = true }
 fins = { version = "0.1", path = "../fins", optional = true }
 mtconnect = { version = "0.1", path = "../mtconnect", optional = true }
+opcua-pubsub = { version = "0.1", path = "../opcua-pubsub", optional = true }
 knust = { version = "0.6", optional = true }
 iec60870 = { version = "0.6", optional = true, default-features = false, features = ["std", "cs104", "tokio"] }
 can-dbc = { version = "12", optional = true, default-features = false }
@@ -78,6 +81,7 @@ bacnet-types = { version = "0.16", optional = true }
 bacnet-encoding = { version = "0.16", optional = true }
 bytes = { workspace = true, optional = true }
 rumqttc = { version = "0.25", optional = true }
+socket2 = { workspace = true, optional = true }
 srad-app = { version = "0.4", optional = true }
 srad-client = { version = "0.4", optional = true }
 srad-eon = { version = "0.6", optional = true }

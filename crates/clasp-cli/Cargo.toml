@@ -18,7 +18,7 @@ path = "src/main.rs"
 [dependencies]
 clasp-core = { workspace = true }
 clasp-bridge = { workspace = true, features = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http"] }
-clasp-bridge-host = { workspace = true, features = ["modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "knx", "iec104", "can", "mbus", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"] }
+clasp-bridge-host = { workspace = true, features = ["modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "opcua-pubsub", "knx", "iec104", "can", "mbus", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"] }
 clasp-client = { workspace = true }
 clasp-transport = { workspace = true, features = ["websocket", "udp", "quic"] }
 clasp-caps = { workspace = true, optional = true }

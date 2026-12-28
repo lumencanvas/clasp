@@ -16,6 +16,7 @@ mod mbus;
 mod melsec;
 mod mtconnect;
 mod profiles;
+mod pubsub;
 
 /// One protocol a host can bridge.
 #[derive(Clone, Debug, Serialize)]
@@ -261,6 +262,7 @@ fn all() -> Vec<ProtocolInfo> {
         melsec::info_melsec(),
         fins::info_fins(),
         mtconnect::info_mtconnect(),
+        pubsub::info_pubsub(),
         knx::info_knx(),
         iec104::info_iec104(),
         can::info_can(),
@@ -764,6 +766,7 @@ mod tests {
             "j1939",
             "canopen",
             "mbus",
+            "opcua-pubsub",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }

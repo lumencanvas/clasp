@@ -26,7 +26,6 @@ use std::time::Instant;
 pub mod chirpstack;
 mod gateway;
 mod json;
-mod link;
 mod lorawan;
 mod settings;
 pub mod ttn;

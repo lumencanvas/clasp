@@ -1,9 +1,9 @@
 //! `clasp bridge --browse`: look through a device for points (an OPC UA
 //! server's nodes, a Logix controller's tags, a BACnet device's objects,
 //! the meters on an M-Bus and their records, the nodes on a CANopen bus
-//! and their objects) and print what is there, or
-//! the variables as a points CSV. Connects to the device only, never to
-//! the router.
+//! and their objects, the OPC UA PubSub publishers heard and their data
+//! sets) and print what is there, or the variables as a points CSV.
+//! Connects to the device only, never to the router.
 
 use anyhow::{bail, Result};
 use clasp_bridge::BridgeSpec;
@@ -14,7 +14,7 @@ use colored::Colorize;
 pub async fn run(spec: &BridgeSpec, at: &str, as_csv: bool) -> Result<()> {
     if !industrial::browses(&spec.protocol) {
         bail!(
-            "the {} bridge cannot look through its device; OPC UA, Logix, ADS, BACnet, M-Bus and CANopen can",
+            "the {} bridge cannot look through its device; OPC UA, Logix, ADS, BACnet, M-Bus, CANopen and OPC UA PubSub can",
             spec.protocol
         );
     }
@@ -41,10 +41,13 @@ pub async fn run(spec: &BridgeSpec, at: &str, as_csv: bool) -> Result<()> {
     if browsed.more {
         println!("{}", "  and more: only the first 1000 are shown".yellow());
     }
-    println!(
-        "{}",
-        "Open one with --browse '<source>'; add --as-csv for the variables as points.".dimmed()
-    );
+    // PubSub has no points: what is heard is what it publishes.
+    let hint = if spec.protocol == "opcua-pubsub" {
+        "Open one with --browse '<source>'; every field heard is published, under the namespace."
+    } else {
+        "Open one with --browse '<source>'; add --as-csv for the variables as points."
+    };
+    println!("{}", hint.dimmed());
     Ok(())
 }
 

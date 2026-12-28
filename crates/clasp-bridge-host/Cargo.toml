@@ -32,6 +32,8 @@ s7 = ["industrial", "clasp-industrial/s7"]
 melsec = ["industrial", "clasp-industrial/melsec"]
 fins = ["industrial", "clasp-industrial/fins"]
 mtconnect = ["industrial", "clasp-industrial/mtconnect"]
+# OPC UA PubSub subscribers, over UDP multicast or an MQTT broker.
+opcua-pubsub = ["industrial", "clasp-industrial/opcua-pubsub"]
 knx = ["industrial", "clasp-industrial/knx"]
 iec104 = ["industrial", "clasp-industrial/iec104"]
 can = ["industrial", "clasp-industrial/can"]

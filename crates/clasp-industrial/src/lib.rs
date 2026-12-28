@@ -51,7 +51,11 @@ pub mod melsec;
 pub mod memory;
 #[cfg(feature = "modbus")]
 pub mod modbus;
-#[cfg(any(feature = "sparkplug", feature = "mqtt-profiles"))]
+#[cfg(any(
+    feature = "sparkplug",
+    feature = "mqtt-profiles",
+    feature = "opcua-pubsub"
+))]
 pub mod mqtt;
 #[cfg(feature = "mtconnect")]
 pub mod mtconnect;
@@ -60,6 +64,8 @@ pub mod opcua;
 pub mod point;
 #[cfg(feature = "mqtt-profiles")]
 pub mod profiles;
+#[cfg(feature = "opcua-pubsub")]
+pub mod pubsub;
 #[cfg(feature = "s7")]
 pub mod s7;
 #[cfg(any(feature = "sparkplug", feature = "opcua-server"))]
@@ -105,6 +111,7 @@ const ALL: &[&str] = &[
     "chirpstack",
     "ttn",
     "mtconnect",
+    "opcua-pubsub",
 ];
 
 /// Whether `protocol` is one of this crate's, so a host sends it here.
@@ -138,6 +145,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("zwave-js-ui", cfg!(feature = "mqtt-profiles")),
         ("chirpstack", cfg!(feature = "mqtt-profiles")),
         ("ttn", cfg!(feature = "mqtt-profiles")),
+        ("opcua-pubsub", cfg!(feature = "opcua-pubsub")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)
@@ -164,6 +172,11 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "mtconnect")]
     if protocol == "mtconnect" {
         return mtconnect::OPTIONS.to_vec();
+    }
+    // Publishers describe their data sets: no points or polling.
+    #[cfg(feature = "opcua-pubsub")]
+    if protocol == "opcua-pubsub" {
+        return pubsub::OPTIONS.to_vec();
     }
     // A profile's devices come from the software: no points or polling.
     #[cfg(feature = "mqtt-profiles")]
@@ -251,7 +264,8 @@ fn feature(protocol: &str) -> &str {
 /// endpoint URL for OPC UA, the PLC for S7, the device in front of the
 /// controller for Logix, the PLC's AMS router for ADS, the BACnet/IP device
 /// for BACnet, the level converter's serial port or `tcp://host:port` for
-/// M-Bus, the MQTT broker for Sparkplug and the MQTT profiles.
+/// M-Bus, the MQTT broker for Sparkplug and the MQTT profiles, and the
+/// UDP address (`opc.udp://239.0.0.1:4840`) or broker for OPC UA PubSub.
 pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> {
     let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
     let protocol = ALL
@@ -544,6 +558,12 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
             profiles::create(name, protocol, &spec.id, &spec.addr, &options)
                 .map_err(BridgeError::Mapping)?,
         )),
+        #[cfg(feature = "opcua-pubsub")]
+        "opcua-pubsub" => {
+            let settings = pubsub::Settings::from_options(&spec.id, &spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            Ok(Box::new(pubsub::PubSubGateway::new(name, settings)))
+        }
         #[cfg(feature = "sparkplug")]
         "sparkplug-edge" => {
             let settings = sparkplug::EdgeSettings::from_options(&spec.id, &spec.addr, &options)

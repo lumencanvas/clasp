@@ -24,7 +24,7 @@ pub fn open(
     mut options: MqttOptions,
     broker: String,
 ) -> (AsyncClient, UnboundedReceiver<Incoming>, JoinHandle<()>) {
-    // A clean session each time: a profile subscribes again on each
+    // A clean session each time: a gateway subscribes again on each
     // connection, and nothing is owed from before.
     options.set_clean_session(true);
     let (client, mut events) = AsyncClient::new(options, 256);

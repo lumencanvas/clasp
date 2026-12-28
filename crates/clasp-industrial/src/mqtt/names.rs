@@ -20,6 +20,7 @@ pub fn segment(name: &str) -> String {
 }
 
 /// A metric name as address segments: its `/` folders each one segment.
+#[cfg(any(feature = "sparkplug", feature = "mqtt-profiles"))]
 pub fn path(name: &str) -> String {
     let parts: Vec<String> = name
         .split('/')
@@ -53,6 +54,11 @@ mod tests {
         assert_eq!(segment("Line 3"), "Line_3");
         assert_eq!(segment("Pump*1"), "Pump_1");
         assert_eq!(segment("  "), "_");
+    }
+
+    #[cfg(any(feature = "sparkplug", feature = "mqtt-profiles"))]
+    #[test]
+    fn a_path_is_a_segment_for_each_folder() {
         assert_eq!(path("Inputs/Temp C"), "Inputs/Temp_C");
         assert_eq!(path("Node Control/Rebirth"), "Node_Control/Rebirth");
         assert_eq!(path("/a//b/"), "a/b");

@@ -34,6 +34,7 @@ const GATEWAYS: &[&str] = &[
     "j1939",
     "canopen",
     "mbus",
+    "opcua-pubsub",
 ];
 
 /// The namespace `bridge` publishes in, if it is a gateway.

@@ -1,8 +1,8 @@
 //! Looking through a device for points: what a server says it holds, to
 //! pick points from instead of typing their sources. Only protocols whose
 //! devices describe themselves browse (OPC UA, Logix, ADS, BACnet, an
-//! M-Bus bus, searched for meters, and a CANopen bus, asked for its
-//! nodes); a Modbus device does not.
+//! M-Bus bus, searched for meters, a CANopen bus, asked for its nodes,
+//! and OPC UA PubSub, listened to for a while); a Modbus device does not.
 
 use clasp_bridge::BridgeSpec;
 use clasp_core::Value;
@@ -67,6 +67,7 @@ pub fn browses(protocol: &str) -> bool {
         || (cfg!(feature = "bacnet") && protocol == "bacnet")
         || (cfg!(feature = "mbus") && protocol == "mbus")
         || (cfg!(feature = "can") && protocol == "canopen")
+        || (cfg!(feature = "opcua-pubsub") && protocol == "opcua-pubsub")
 }
 
 /// Look through the device `spec` names, at `at` (a source; the device's
@@ -109,6 +110,11 @@ pub async fn browse(spec: &BridgeSpec, at: Option<&str>) -> Result<Browsed, Stri
     if spec.protocol == "canopen" {
         let settings = crate::can::canopen::Settings::from_options(&spec.addr, &options)?;
         return crate::can::canopen::browse(&settings, at).await;
+    }
+    #[cfg(feature = "opcua-pubsub")]
+    if spec.protocol == "opcua-pubsub" {
+        let settings = crate::pubsub::Settings::from_options(&spec.id, &spec.addr, &options)?;
+        return crate::pubsub::browse(&settings, at).await;
     }
     let _ = (at, options);
     unreachable!("browses() is false without a browsing protocol")

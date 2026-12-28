@@ -62,6 +62,9 @@ pub(crate) struct Status {
     pub last_write: Option<LastWrite>,
     /// More a gateway says about itself (a Sparkplug host's nodes online).
     pub extra: Vec<(&'static str, Value)>,
+    /// What a gateway counts (messages lost in transit), which rides along
+    /// like the poll counters rather than going out at once.
+    pub counters: Vec<(&'static str, Value)>,
     /// Whether it polls: one that is sent changes, or serves them, has no
     /// polls, overruns or poll time to say.
     polled: bool,
@@ -106,6 +109,7 @@ impl Status {
             refused: 0,
             last_write: None,
             extra: Vec::new(),
+            counters: Vec::new(),
             polled: true,
             sent: None,
             sent_key: None,
@@ -117,7 +121,8 @@ impl Status {
         test,
         feature = "sparkplug",
         feature = "opcua-server",
-        feature = "mqtt-profiles"
+        feature = "mqtt-profiles",
+        feature = "opcua-pubsub"
     ))]
     pub fn unpolled(target: String, points: usize) -> Status {
         Status {
@@ -209,7 +214,7 @@ impl Status {
                 Value::Array(self.doubtful.iter().map(|n| text(n)).collect()),
             );
         }
-        for (key, value) in &self.extra {
+        for (key, value) in self.extra.iter().chain(&self.counters) {
             map.insert(key.to_string(), value.clone());
         }
         if let Some(w) = &self.last_write {
@@ -265,5 +270,18 @@ mod tests {
             assert!(!map.contains_key(key), "{key}");
         }
         assert_eq!(map["state"], Value::String("connecting".into()));
+    }
+
+    #[test]
+    fn counters_ride_along_and_do_not_go_out_at_once() {
+        let mut status = Status::unpolled("opcua-pubsub opc.udp://239.0.0.1:4840".into(), 0);
+        let t0 = Instant::now();
+        assert!(status.due(t0).is_some());
+        status.counters = vec![("gaps", Value::Int(3))];
+        assert!(status.due(t0).is_none(), "a count waits");
+        let Some(Value::Map(map)) = status.due(t0 + STATS_EVERY) else {
+            panic!("and goes out with the next");
+        };
+        assert_eq!(map["gaps"], Value::Int(3));
     }
 }
