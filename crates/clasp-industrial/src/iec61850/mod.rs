@@ -36,6 +36,13 @@
 //! first time only what is logged from then on, or the whole log with
 //! `log_from` oldest.
 //!
+//! With `files`, a directory on the IED (`COMTRADE`, or `/` for every
+//! file), each file that appears there, such as the disturbance record a
+//! relay writes when it trips, is said as an event at `_files` with its
+//! name, size and time, and saved in `files_to` on this machine when that
+//! is given. The directory is listed every `files_every_ms` (10000); the
+//! first listing only notes what is there unless `files_from` is oldest.
+//!
 //! With `scl`, the text of the IED's SCL file (ICD, IID, CID or SCD), and
 //! no points, the points are every member of the file's data sets and
 //! every controllable object with its state, with units and descriptions
@@ -43,6 +50,7 @@
 
 mod association;
 mod browse;
+mod files;
 #[cfg(feature = "iec61850-goose")]
 pub mod goose;
 mod link;
@@ -141,6 +149,12 @@ pub struct Iec61850Driver {
     events: Vec<(String, Value)>,
     /// Log entries read since starting.
     log_entries: u64,
+    /// What has been seen of the watched directory.
+    watched: files::Watched,
+    /// When it was last listed.
+    files_checked: Option<std::time::Instant>,
+    /// New files found since starting.
+    files_found: u64,
 }
 
 impl Iec61850Driver {
@@ -189,6 +203,9 @@ impl Iec61850Driver {
             logs,
             events: Vec::new(),
             log_entries: 0,
+            watched: files::Watched::default(),
+            files_checked: None,
+            files_found: 0,
         })
     }
 
@@ -218,6 +235,33 @@ impl Iec61850Driver {
         let read = read?;
         self.log_entries += read.entries;
         self.events.extend(read.events);
+        Ok(())
+    }
+
+    /// List the watched directory when it is due, on the IED's thread.
+    async fn check_files(&mut self) -> Result<(), DriverError> {
+        let Some(watch) = self.settings.files.clone() else {
+            return Ok(());
+        };
+        if self
+            .files_checked
+            .is_some_and(|at| at.elapsed() < watch.every)
+        {
+            return Ok(());
+        }
+        self.files_checked = Some(std::time::Instant::now());
+        let mut watched = self.watched.clone();
+        let (watched, found) = self
+            .link()?
+            .run(move |conn| {
+                let found = files::check(conn, &watch, &mut watched);
+                (watched, found)
+            })
+            .await?;
+        self.watched = watched;
+        let found = found?;
+        self.files_found += found.files;
+        self.events.extend(found.events);
         Ok(())
     }
 
@@ -395,7 +439,9 @@ impl Driver for Iec61850Driver {
         for f in &mut self.logs {
             f.again();
         }
-        self.read_logs().await
+        self.read_logs().await?;
+        self.files_checked = None;
+        self.check_files().await
     }
 
     async fn disconnect(&mut self) {
@@ -410,6 +456,7 @@ impl Driver for Iec61850Driver {
     ) -> Result<(), DriverError> {
         if group == 0 {
             self.read_logs().await?;
+            self.check_files().await?;
         }
         let mut points = Vec::new();
         for &i in self.groups.get(group).map_or(&[][..], Vec::as_slice) {
@@ -481,10 +528,14 @@ impl Driver for Iec61850Driver {
     }
 
     fn counters(&self) -> Vec<(&'static str, Value)> {
-        if self.logs.is_empty() {
-            return Vec::new();
+        let mut out = Vec::new();
+        if !self.logs.is_empty() {
+            out.push(("log_entries", Value::Int(self.log_entries as i64)));
         }
-        vec![("log_entries", Value::Int(self.log_entries as i64))]
+        if self.settings.files.is_some() {
+            out.push(("files", Value::Int(self.files_found as i64)));
+        }
+        out
     }
 
     fn events(&mut self) -> Vec<(String, Value)> {

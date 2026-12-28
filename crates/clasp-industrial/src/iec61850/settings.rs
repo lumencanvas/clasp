@@ -1,8 +1,10 @@
 //! What an IEC 61850 bridge's options say: where the IED is and how it is
-//! addressed, which report and log control blocks to take, and how a
-//! control and a setting are written.
+//! addressed, which report and log control blocks to take, which of its
+//! directories to watch for files, and how a control and a setting are
+//! written.
 
 use super::association::Addressing;
+pub use super::files::Watch;
 use iec61850_kit::client::{Check, OriginCategory};
 use iec61850_kit::common::{Fc, ObjectReference};
 use serde::Deserialize;
@@ -13,6 +15,11 @@ pub const OPTIONS: &[&str] = &[
     "reports",
     "logs",
     "log_from",
+    "files",
+    "files_to",
+    "files_from",
+    "files_every_ms",
+    "max_file_mb",
     "originator",
     "origin",
     "check",
@@ -55,6 +62,8 @@ pub struct Settings {
     /// Read each log from its oldest entry the first time, not only what
     /// it logs from then on.
     pub logs_from_oldest: bool,
+    /// A directory on the IED watched for new files.
+    pub files: Option<Watch>,
     /// The `orIdent` of a control the gateway sends.
     pub originator: String,
     /// Its `orCat`: where it says the control comes from, which the IED
@@ -78,6 +87,11 @@ struct Given {
     reports: Option<Vec<String>>,
     logs: Option<Vec<String>>,
     log_from: Option<String>,
+    files: Option<String>,
+    files_to: Option<String>,
+    files_from: Option<String>,
+    files_every_ms: Option<u64>,
+    max_file_mb: Option<u64>,
     originator: Option<String>,
     origin: Option<String>,
     check: Option<String>,
@@ -191,6 +205,13 @@ impl Settings {
             Some("oldest") => true,
             Some(other) => return Err(format!("log_from {other:?} is now or oldest")),
         };
+        let files = Watch::parse(
+            g.files.as_deref(),
+            g.files_to.as_deref(),
+            g.files_from.as_deref(),
+            g.files_every_ms,
+            g.max_file_mb,
+        )?;
         let originator = g.originator.unwrap_or_else(|| "clasp".into());
         if originator.len() > 64 || !originator.is_ascii() {
             return Err("originator is at most 64 plain characters".into());
@@ -235,6 +256,7 @@ impl Settings {
             reports,
             logs,
             logs_from_oldest,
+            files,
             originator,
             origin,
             check,
