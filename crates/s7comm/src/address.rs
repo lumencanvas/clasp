@@ -77,7 +77,7 @@ impl Address {
         let Some(first) = s.chars().next() else {
             return Err(format!("no address given, {EXAMPLES}"));
         };
-        let rest = &s[1..];
+        let rest = &s[first.len_utf8()..];
         match first {
             'I' | 'E' => placed(text, Area::Inputs, rest),
             'Q' | 'A' => placed(text, Area::Outputs, rest),

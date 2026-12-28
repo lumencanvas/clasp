@@ -96,3 +96,10 @@ fn offsets_stay_within_what_an_item_can_name() {
         "its second byte is past it"
     );
 }
+
+#[test]
+fn a_name_that_is_not_ascii_is_refused_not_a_panic() {
+    for text in ["é1", "ÄW0", "P€W0", "M\u{1F600}"] {
+        assert!(Address::parse(text).is_err(), "{text}");
+    }
+}
