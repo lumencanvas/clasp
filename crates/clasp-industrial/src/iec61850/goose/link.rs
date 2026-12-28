@@ -82,6 +82,9 @@ pub(super) enum Frames {
         next: Option<(u64, Vec<u8>)>,
         first: u64,
         started: std::time::Instant,
+        /// The subscribers' clock when the capture started: each frame
+        /// is heard at this plus its place in the capture.
+        base: Instant,
     },
 }
 
@@ -136,6 +139,7 @@ impl Frames {
                 next,
                 first,
                 started,
+                base,
             } => {
                 if next.is_none() {
                     *next = frames.next();
@@ -151,10 +155,37 @@ impl Frames {
                         return Ok(false);
                     }
                 }
-                if let Some((_, frame)) = next.take() {
-                    take(monotonic_now(), &frame);
+                if let Some((at, frame)) = next.take() {
+                    take(base.plus_nanos(at.saturating_sub(*first)), &frame);
                 }
                 Ok(true)
+            }
+        }
+    }
+
+    /// The subscribers' clock. A capture keeps its own: time passes as it
+    /// plays, but not past the next frame before that frame is heard, so a
+    /// frame played late (a busy machine) does not make its stream look
+    /// silent, while a stream the capture has no frames of still expires.
+    fn now(&mut self) -> Instant {
+        match self {
+            Frames::Wire(_) => monotonic_now(),
+            Frames::Capture {
+                frames,
+                next,
+                first,
+                started,
+                base,
+            } => {
+                if next.is_none() {
+                    *next = frames.next();
+                }
+                let played = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                let real = base.plus_nanos(played);
+                match next {
+                    Some((at, _)) => real.min(base.plus_nanos(at.saturating_sub(*first))),
+                    None => real,
+                }
             }
         }
     }
@@ -175,6 +206,7 @@ fn capture(path: &PathBuf) -> Result<Frames, String> {
         next: None,
         first,
         started: std::time::Instant::now(),
+        base: monotonic_now(),
     })
 }
 
@@ -273,7 +305,7 @@ fn listen(
         if to.is_closed() {
             return;
         }
-        let now = monotonic_now();
+        let now = frames.now();
         let mut wait = LOOK_EVERY;
         for s in &mut streams {
             if let Some(sub) = &mut s.sub {
