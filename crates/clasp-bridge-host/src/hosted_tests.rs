@@ -270,3 +270,22 @@ fn an_opcua_server_listens_here_and_says_what_it_lets_in() {
         None
     );
 }
+
+/// An IEC 61850 bridge that saves the IED's files says where.
+#[test]
+fn an_iec61850_bridge_says_where_it_saves_files() {
+    let bridge = |options: serde_json::Value| HostedBridge {
+        id: "bay".into(),
+        label: None,
+        protocol: "iec61850".into(),
+        addr: Some("10.0.0.9:102".into()),
+        output: None,
+        options: options.as_object().unwrap().clone(),
+        enabled: true,
+    };
+    let only_said = bridge(serde_json::json!({"files": "COMTRADE"}));
+    assert_eq!(only_said.reach().connects.as_deref(), Some("10.0.0.9:102"));
+    assert_eq!(only_said.reach().files, None);
+    let saved = bridge(serde_json::json!({"files": "COMTRADE", "files_to": "records/bay"}));
+    assert_eq!(saved.reach().files.as_deref(), Some("records/bay"));
+}

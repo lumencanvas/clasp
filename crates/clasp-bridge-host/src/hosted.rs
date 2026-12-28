@@ -278,6 +278,15 @@ impl HostedBridge {
                 }),
                 ..listen("tcp")
             },
+            // Files from the IED are saved where files_to says.
+            "iec61850" => Reach {
+                connects: Some(addr),
+                files: option("files_to")
+                    .map(str::trim)
+                    .filter(|d| !d.is_empty())
+                    .map(str::to_string),
+                ..Reach::default()
+            },
             "opcua" => {
                 let secured = option("security_policy")
                     .is_some_and(|p| !p.trim().is_empty() && !p.eq_ignore_ascii_case("none"))

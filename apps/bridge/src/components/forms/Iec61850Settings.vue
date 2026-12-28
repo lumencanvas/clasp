@@ -6,7 +6,8 @@
 // the bay's local or remote switch. With `more`, what goes under More
 // settings: the checks a control asks for, how long an operation may
 // take, the setting group a setting write edits, and how the IED is
-// addressed (its ACSE password and OSI selectors), and the logs read.
+// addressed (its ACSE password and OSI selectors), the logs read and the
+// directory watched for files.
 import { ref } from 'vue'
 import type { PointConfig } from '../../lib/points'
 import { addressingFrom, mergeSclPoints, sclSaid } from '../../lib/scl'
@@ -84,6 +85,30 @@ const SELECTORS = [
         <option value="now">what is logged from now on</option>
         <option value="oldest">its oldest entry</option>
       </select>
+    </div>
+    <div class="pair">
+      <div class="form-group">
+        <label class="form-label" for="ind-files">Watch the IED's directory</label>
+        <input id="ind-files" class="input" spellcheck="false" placeholder="COMTRADE, or / for all" :value="shown('files')" @input="emit('set', 'files', ($event.target as HTMLInputElement).value)" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="ind-filesto">Save its files in</label>
+        <input id="ind-filesto" class="input" spellcheck="false" placeholder="only say them" :value="shown('files_to')" @input="emit('set', 'files_to', ($event.target as HTMLInputElement).value)" />
+      </div>
+    </div>
+    <p class="form-hint">Each file that appears, such as the disturbance record a relay writes when it trips, comes as an event at the address prefix's _files with its name, size and time, and is saved in the folder on this machine when one is given. Files already there are left unless "Take the files" says otherwise.</p>
+    <div class="pair">
+      <div class="form-group">
+        <label class="form-label" for="ind-filesfrom">Take the files</label>
+        <select id="ind-filesfrom" class="select" :value="shown('files_from') || 'now'" @change="emit('set', 'files_from', ($event.target as HTMLSelectElement).value === 'now' ? undefined : ($event.target as HTMLSelectElement).value)">
+          <option value="now">that appear from now on</option>
+          <option value="oldest">already there too</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="ind-filesevery">List it every (ms)</label>
+        <input id="ind-filesevery" class="input" inputmode="numeric" placeholder="10000" :value="shown('files_every_ms')" @input="emit('set', 'files_every_ms', ($event.target as HTMLInputElement).value, true)" />
+      </div>
     </div>
     <div class="pair">
       <div class="form-group">

@@ -47,6 +47,31 @@ fn options() -> Vec<OptionInfo> {
             "Where a log is first read from: what is logged from now on, or the whole log (now)",
         ),
         opt(
+            "files",
+            "text",
+            "A directory on the IED to watch, such as COMTRADE, or / for every file: each file that appears, a disturbance record among them, comes as an event at _files with its name, size and time",
+        ),
+        opt(
+            "files_to",
+            "text",
+            "A directory on the machine running the bridge where new files from the IED are saved; none to only say them",
+        ),
+        choice(
+            "files_from",
+            &["now", "oldest"],
+            "Which files are taken: those that appear from now on, or those already there too (now)",
+        ),
+        opt(
+            "files_every_ms",
+            "number",
+            "How often the IED's directory is listed (10000)",
+        ),
+        opt(
+            "max_file_mb",
+            "number",
+            "The largest file downloaded, in megabytes (64)",
+        ),
+        opt(
             "interval_ms",
             "number",
             "How often the other points are read, in ms (1000)",
