@@ -32,8 +32,8 @@ impl ConfigurationVersion {
     }
 }
 
-/// One field of a data set.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// One field of a data set. Its default is a scalar of no given type.
+#[derive(Debug, Clone, PartialEq)]
 pub struct FieldMetaData {
     pub name: String,
     pub description: LocalizedText,
@@ -51,6 +51,23 @@ pub struct FieldMetaData {
     pub field_id: Guid,
     /// Such as `EngineeringUnits`.
     pub properties: Vec<(QualifiedName, Variant)>,
+}
+
+impl Default for FieldMetaData {
+    fn default() -> FieldMetaData {
+        FieldMetaData {
+            name: String::new(),
+            description: LocalizedText::default(),
+            flags: 0,
+            builtin: 0,
+            data_type: NodeId::default(),
+            value_rank: -1,
+            array_dimensions: Vec::new(),
+            max_string_length: 0,
+            field_id: Guid::default(),
+            properties: Vec::new(),
+        }
+    }
 }
 
 impl FieldMetaData {
