@@ -9,8 +9,9 @@ import { api } from '../lib/api'
 import { accessWords, ordered, shownValue, type Browsed, type Found } from '../lib/browse'
 import type { HostedBridge } from '../lib/bridges'
 
-// `device` is what it is called: server (OPC UA), controller (Logix) or
-// bus (M-Bus, whose meters are found with a search).
+// `device` is what it is called: server (OPC UA), controller (Logix),
+// bus (M-Bus, whose meters are found with a search) or network (CANopen,
+// whose nodes are found by asking each node id).
 const props = withDefaults(defineProps<{ bridge: HostedBridge; have: string[]; device?: string }>(), { device: 'server' })
 const emit = defineEmits<{ add: [found: Found[]]; close: [] }>()
 
@@ -18,7 +19,7 @@ interface Step {
   at?: string
   label: string
 }
-const trail = ref<Step[]>([{ label: props.device === 'controller' ? 'Controller' : props.device === 'bus' ? 'Bus' : 'Objects' }])
+const trail = ref<Step[]>([{ label: props.device === 'controller' ? 'Controller' : props.device === 'bus' ? 'Bus' : props.device === 'network' ? 'Network' : 'Objects' }])
 const result = ref<Browsed | null>(null)
 const problem = ref('')
 const looking = ref(false)
