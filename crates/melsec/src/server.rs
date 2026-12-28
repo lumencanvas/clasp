@@ -23,16 +23,17 @@ struct Memory {
     name: String,
 }
 
-/// A PLC in memory, served until dropped.
+/// A PLC in memory, served until dropped: dropping it closes its
+/// connections too, as a PLC that goes away does.
 pub struct Server {
     addr: SocketAddr,
     memory: Arc<Mutex<Memory>>,
-    tasks: Vec<JoinHandle<()>>,
+    tasks: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        for task in &self.tasks {
+        for task in self.tasks.lock().unwrap().drain(..) {
             task.abort();
         }
     }
@@ -49,10 +50,15 @@ impl Server {
             name: "Q03UDVCPU".into(),
             ..Memory::default()
         }));
+        let tasks = Arc::new(Mutex::new(Vec::new()));
         let m = memory.clone();
+        let t = tasks.clone();
         let tcp_task = tokio::spawn(async move {
             while let Ok((stream, _)) = tcp.accept().await {
-                tokio::spawn(serve_tcp(stream, m.clone(), series));
+                let task = tokio::spawn(serve_tcp(stream, m.clone(), series));
+                let mut t = t.lock().unwrap();
+                t.retain(|task: &JoinHandle<()>| !task.is_finished());
+                t.push(task);
             }
         });
         let m = memory.clone();
@@ -64,10 +70,11 @@ impl Server {
                 }
             }
         });
+        tasks.lock().unwrap().extend([tcp_task, udp_task]);
         Ok(Server {
             addr,
             memory,
-            tasks: vec![tcp_task, udp_task],
+            tasks,
         })
     }
 

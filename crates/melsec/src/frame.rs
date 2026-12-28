@@ -144,6 +144,7 @@ impl<'a> Reader<'a> {
         Reader { code, buf, pos: 0 }
     }
 
+    #[cfg(any(test, feature = "server"))]
     pub fn remaining(&self) -> usize {
         self.buf.len() - self.pos
     }
@@ -184,6 +185,7 @@ impl<'a> Reader<'a> {
         }
     }
 
+    #[cfg(any(test, feature = "server"))]
     pub fn device(&mut self, series: Series) -> Result<(Device, u32), Error> {
         let extended = series.extended();
         let unknown = |what: String| Error::Protocol(format!("{what} is not a device"));
