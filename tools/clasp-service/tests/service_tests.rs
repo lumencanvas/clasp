@@ -228,6 +228,7 @@ async fn ready_lists_the_protocols_built_in() {
         ("s7", cfg!(feature = "s7")),
         ("melsec", cfg!(feature = "melsec")),
         ("fins", cfg!(feature = "fins")),
+        ("mtconnect", cfg!(feature = "mtconnect")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),

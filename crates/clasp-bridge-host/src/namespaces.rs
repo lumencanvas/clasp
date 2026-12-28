@@ -27,6 +27,7 @@ const GATEWAYS: &[&str] = &[
     "zwave-js-ui",
     "chirpstack",
     "ttn",
+    "mtconnect",
 ];
 
 /// The namespace `bridge` publishes in, if it is a gateway.

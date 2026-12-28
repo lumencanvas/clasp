@@ -1771,6 +1771,7 @@ dependencies = [
  "fins",
  "futures",
  "melsec",
+ "mtconnect",
  "rumqttc",
  "s7comm",
  "serde",

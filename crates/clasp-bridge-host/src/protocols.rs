@@ -9,6 +9,7 @@ use serde::Serialize;
 
 mod fins;
 mod melsec;
+mod mtconnect;
 mod profiles;
 
 /// One protocol a host can bridge.
@@ -253,6 +254,7 @@ fn all() -> Vec<ProtocolInfo> {
         info("s7", "Siemens S7", "device", false, "/s7", s7_options()),
         melsec::info_melsec(),
         fins::info_fins(),
+        mtconnect::info_mtconnect(),
         info(
             "logix",
             "Allen-Bradley Logix",
@@ -743,6 +745,7 @@ mod tests {
             "zwave-js-ui",
             "chirpstack",
             "ttn",
+            "mtconnect",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }

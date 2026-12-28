@@ -1208,6 +1208,7 @@ dependencies = [
  "fins",
  "futures",
  "melsec",
+ "mtconnect",
  "rumqttc",
  "s7comm",
  "serde",
@@ -3193,6 +3194,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtconnect"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "roxmltree",
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
 name = "native-tls"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4055,6 +4066,15 @@ checksum = "b2e63d9e6b0d090be1485cf159b1e04c3973d2d3e1614963544ea2ff47a4a981"
 dependencies = [
  "byteorder",
  "nom",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

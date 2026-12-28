@@ -44,6 +44,8 @@ pub mod memory;
 pub mod modbus;
 #[cfg(any(feature = "sparkplug", feature = "mqtt-profiles"))]
 pub mod mqtt;
+#[cfg(feature = "mtconnect")]
+pub mod mtconnect;
 #[cfg(feature = "opcua")]
 pub mod opcua;
 pub mod point;
@@ -87,6 +89,7 @@ const ALL: &[&str] = &[
     "zwave-js-ui",
     "chirpstack",
     "ttn",
+    "mtconnect",
 ];
 
 /// Whether `protocol` is one of this crate's, so a host sends it here.
@@ -104,6 +107,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("s7", cfg!(feature = "s7")),
         ("melsec", cfg!(feature = "melsec")),
         ("fins", cfg!(feature = "fins")),
+        ("mtconnect", cfg!(feature = "mtconnect")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),
@@ -134,6 +138,11 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "opcua-server")]
     if protocol == "opcua-server" {
         return opcua::server::OPTIONS.to_vec();
+    }
+    // An agent describes its machines: no points or poll groups.
+    #[cfg(feature = "mtconnect")]
+    if protocol == "mtconnect" {
+        return mtconnect::OPTIONS.to_vec();
     }
     // A profile's devices come from the software: no points or polling.
     #[cfg(feature = "mqtt-profiles")]
@@ -355,6 +364,12 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
             let settings = sparkplug::Settings::from_options(&spec.id, &spec.addr, &options)
                 .map_err(BridgeError::Mapping)?;
             Ok(Box::new(sparkplug::SparkplugHost::new(name, settings)))
+        }
+        #[cfg(feature = "mtconnect")]
+        "mtconnect" => {
+            let settings = mtconnect::Settings::from_options(&spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            Ok(Box::new(mtconnect::MtConnectGateway::new(name, settings)))
         }
         #[cfg(feature = "opcua-server")]
         "opcua-server" => {
