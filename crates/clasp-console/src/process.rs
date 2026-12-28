@@ -76,12 +76,12 @@ mod imp {
     }
 }
 
-#[cfg(test)]
+// Elsewhere there is nothing to measure.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn a_running_process_has_memory_and_cpu_time() {
         assert!(resident_bytes().unwrap() > 1024 * 1024);
         let spin = std::time::Instant::now();
