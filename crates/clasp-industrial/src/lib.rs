@@ -31,6 +31,7 @@ pub mod csv;
 pub mod datatype;
 pub mod driver;
 mod engine;
+pub mod ets;
 #[cfg(test)]
 mod fake;
 #[cfg(feature = "fins")]

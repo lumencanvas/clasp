@@ -7,7 +7,8 @@
 //! for a quote inside. Commas, semicolons or tabs separate fields,
 //! whichever the header uses most. Empty rows and rows starting with `#`
 //! are skipped. A TIA Portal tag table is taken too (see [`crate::tia`]),
-//! and a Studio 5000 tag export (see [`crate::studio`]).
+//! a Studio 5000 tag export (see [`crate::studio`]), and an ETS group
+//! address export (see [`crate::ets`]).
 
 use crate::point::{DeadbandConfig, PointConfig, ScaleConfig};
 
@@ -41,6 +42,9 @@ pub fn points_from_csv(text: &str) -> Result<Vec<PointConfig>, String> {
         .unwrap_or(',');
     let records = records(text, delimiter)?;
     if let Some(points) = crate::studio::points(&records) {
+        return points;
+    }
+    if let Some(points) = crate::ets::points(&records) {
         return points;
     }
     let mut rows = records.into_iter();
