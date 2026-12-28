@@ -98,7 +98,9 @@ A field is `<namespace>/<publisher>/<data set>/<field>`. The publisher is its id
 
 **Events.** An event data set goes out as a CLASP event at the data set's address, a map of its fields.
 
-**What is not read.** Secured (signed or encrypted) and chunked messages are counted in `_status.unsupported` and not read. PubSub security needs keys from a Security Key Service, which the gateway does not fetch.
+**Chunks.** A data set too large for one datagram comes in chunks, each a network message of its own. The gateway puts them back together in whatever order they come, and a piece heard twice (on two networks) counts once. A piece that does not fit its message counts in `_status.undecodable`; a message still missing pieces after 5 seconds is dropped, and counts as lost when its data set has sequence numbers. Metadata announcements can come in chunks too.
+
+**What is not read.** Secured (signed or encrypted) messages are counted in `_status.unsupported` and not read. PubSub security needs keys from a Security Key Service, which the gateway does not fetch.
 
 PubSub is read only. A write is refused, `_status.last_write.why` says so, and the value is put back.
 
@@ -125,5 +127,6 @@ PubSub is read only. A write is refused, `_status.last_write.why` says so, and t
 - **Fields come as `field0`, `field1`**: no metadata came. The publisher may not answer discovery requests or announce its metadata. Give it under `datasets`.
 - **`_status.waiting` is not 0**: RawData is heard whose metadata has not come; nothing of it is published until it does.
 - **`_status.undecodable` rises**: messages that are not UADP or JSON reach the port, or the metadata given does not match what is sent (a field missing, or the wrong type).
-- **`_status.unsupported` rises**: the publisher signs or encrypts its messages, or chunks them. Turn security off for this WriterGroup, or have it send messages small enough not to be chunked.
+- **`_status.unsupported` rises**: the publisher signs or encrypts its messages. Turn security off for this WriterGroup.
+- **A large data set comes only now and then, and `_status.lost` rises**: it is chunked, and a message needs every piece; one datagram lost on the way loses the message. Fewer fields per DataSetWriter, a network without loss, or the broker avoids it.
 - **A write is refused**: PubSub is read only here.

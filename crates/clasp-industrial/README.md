@@ -352,7 +352,8 @@ the status's name as quality; an uncertain one is in doubt. A data set
 silent for three times its interval (at least a second, or `stale_ms`) is
 in doubt until heard again. Sequence numbers count lost and late
 messages in `_status`, with `messages`, `undecodable` and `unsupported`
-(secured or chunked); events go out as events. `--browse` listens for
+(secured); chunked messages are put back together; events go out as
+events. `--browse` listens for
 `browse_ms` (5000). Writes are refused and put back. Options:
 `publishers`, `username`, `password`, `client_id`, `keep_alive`,
 `tls_ca`.
