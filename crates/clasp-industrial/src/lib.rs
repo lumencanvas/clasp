@@ -44,6 +44,8 @@ pub mod iec104;
 pub mod knx;
 #[cfg(feature = "logix")]
 pub mod logix;
+#[cfg(feature = "mbus")]
+pub mod mbus;
 #[cfg(feature = "melsec")]
 pub mod melsec;
 pub mod memory;
@@ -94,6 +96,7 @@ const ALL: &[&str] = &[
     "iec104",
     "can",
     "j1939",
+    "mbus",
     "sparkplug",
     "sparkplug-edge",
     "zigbee2mqtt",
@@ -123,6 +126,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("iec104", cfg!(feature = "iec104")),
         ("can", cfg!(feature = "can")),
         ("j1939", cfg!(feature = "can")),
+        ("mbus", cfg!(feature = "mbus")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),
@@ -218,6 +222,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     if protocol == "j1939" {
         names.extend(can::J1939_OPTIONS);
     }
+    #[cfg(feature = "mbus")]
+    if protocol == "mbus" {
+        names.extend(mbus::OPTIONS);
+    }
     let _ = protocol;
     names
 }
@@ -236,7 +244,8 @@ fn feature(protocol: &str) -> &str {
 /// the device: `host:port` for Modbus TCP, a serial port for RTU, the
 /// endpoint URL for OPC UA, the PLC for S7, the device in front of the
 /// controller for Logix, the PLC's AMS router for ADS, the BACnet/IP device
-/// for BACnet, the MQTT broker for Sparkplug and the MQTT profiles.
+/// for BACnet, the level converter's serial port or `tcp://host:port` for
+/// M-Bus, the MQTT broker for Sparkplug and the MQTT profiles.
 pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> {
     let options = spec.options.clone().unwrap_or(serde_json::Value::Null);
     let protocol = ALL
@@ -420,6 +429,27 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
             }
             let make: bridge::MakeDriver = Box::new(move |device| {
                 Ok(Box::new(can::CanDriver::new(settings.clone(), device)?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "mbus")]
+        "mbus" => {
+            let settings =
+                mbus::Settings::from_options(&spec.addr, &options).map_err(BridgeError::Mapping)?;
+            let options = mbus::with_defaults(&options);
+            let mut device = Device::build(&options, &mbus::MbusSources, mbus::OPTIONS, "/mbus")
+                .map_err(BridgeError::Mapping)?;
+            // A point's unit, unless given, is its quantity's.
+            for point in &mut device.points {
+                if point.unit.is_none() {
+                    point.unit = mbus::unit_of(&point.source);
+                }
+            }
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                Ok(Box::new(mbus::MbusDriver::new(settings.clone(), device)?))
             });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(

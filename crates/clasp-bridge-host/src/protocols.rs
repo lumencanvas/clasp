@@ -11,6 +11,7 @@ mod can;
 mod fins;
 mod iec104;
 mod knx;
+mod mbus;
 mod melsec;
 mod mtconnect;
 mod profiles;
@@ -263,6 +264,7 @@ fn all() -> Vec<ProtocolInfo> {
         iec104::info_iec104(),
         can::info_can(),
         can::info_j1939(),
+        mbus::info_mbus(),
         info(
             "logix",
             "Allen-Bradley Logix",
@@ -758,6 +760,7 @@ mod tests {
             "iec104",
             "can",
             "j1939",
+            "mbus",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }

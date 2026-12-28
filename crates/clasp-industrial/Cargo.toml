@@ -9,7 +9,7 @@ homepage.workspace = true
 authors.workspace = true
 keywords = ["modbus", "opcua", "s7", "melsec", "bacnet"]
 categories = ["network-programming", "hardware-support"]
-description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA client and server, Siemens S7, Mitsubishi MELSEC, Omron FINS, Allen-Bradley Logix, Beckhoff ADS, BACnet/IP, Sparkplug B), MTConnect machine tools, and the devices of Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack over MQTT"
+description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA client and server, Siemens S7, Mitsubishi MELSEC, Omron FINS, Allen-Bradley Logix, Beckhoff ADS, BACnet/IP, Sparkplug B), MTConnect machine tools, M-Bus meters, and the devices of Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack over MQTT"
 readme = "README.md"
 
 [features]
@@ -36,6 +36,8 @@ knx = ["dep:knust"]
 iec104 = ["dep:iec60870"]
 # CAN buses with DBC signals: slcan serial adapters everywhere, SocketCAN on Linux.
 can = ["dep:can-dbc", "dep:tokio-serial", "dep:socketcan"]
+# Wired M-Bus meters (heat, water, gas, electricity) through a level converter or a TCP gateway.
+mbus = ["dep:mbus-kit", "dep:tokio-serial"]
 # Allen-Bradley Logix controllers over EtherNet/IP.
 logix = ["dep:enip"]
 # Beckhoff TwinCAT PLCs over ADS.
@@ -69,6 +71,7 @@ mtconnect = { version = "0.1", path = "../mtconnect", optional = true }
 knust = { version = "0.6", optional = true }
 iec60870 = { version = "0.6", optional = true, default-features = false, features = ["std", "cs104", "tokio"] }
 can-dbc = { version = "12", optional = true, default-features = false }
+mbus-kit = { version = "0.5", optional = true, default-features = false }
 bacnet-client = { version = "0.16", default-features = false, optional = true }
 bacnet-transport = { version = "0.16", optional = true }
 bacnet-types = { version = "0.16", optional = true }
@@ -117,6 +120,10 @@ required-features = ["can"]
 [[example]]
 name = "j1939_sim"
 required-features = ["can"]
+
+[[example]]
+name = "mbus_sim"
+required-features = ["mbus"]
 
 [[example]]
 name = "zigbee2mqtt_sim"

@@ -233,6 +233,7 @@ async fn ready_lists_the_protocols_built_in() {
         ("iec104", cfg!(feature = "iec104")),
         ("can", cfg!(feature = "can")),
         ("j1939", cfg!(feature = "can")),
+        ("mbus", cfg!(feature = "mbus")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),
