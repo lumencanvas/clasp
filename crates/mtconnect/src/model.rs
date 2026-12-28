@@ -165,7 +165,16 @@ pub fn parse_probe(text: &str) -> Result<Probe, Error> {
 }
 
 /// The data items of `node` and of every component under it.
+/// The deepest components nest: a probe deeper than this is refused, not
+/// followed until the stack runs out.
+const DEEPEST: usize = 64;
+
 fn items(node: Node, path: &mut Vec<String>, out: &mut Vec<DataItem>) -> Result<(), Error> {
+    if path.len() > DEEPEST {
+        return Err(Error::Document(format!(
+            "components nested deeper than {DEEPEST}"
+        )));
+    }
     if let Some(list) = xml::child(node, "DataItems") {
         for item in list.children().filter(|n| n.has_tag_name_local("DataItem")) {
             let id = item

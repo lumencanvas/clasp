@@ -9,8 +9,10 @@ use tokio::time::Instant;
 use crate::error::Error;
 use crate::streams::{parse_streams, Streams};
 
-/// The most one part may hold before the stream is given up.
-const MOST: usize = 64 << 20;
+/// The most one part, or one document, may hold before it is given up.
+pub(crate) const MOST: usize = 64 << 20;
+/// The most a part's headers may hold.
+const MOST_HEAD: usize = 64 << 10;
 
 /// The documents an agent sends on one streaming sample request, each as
 /// it comes: what changed, at most every interval, and an empty one every
@@ -23,6 +25,10 @@ pub struct Stream {
     quiet: Duration,
     heard: Instant,
     ended: bool,
+    /// How far the buffer was searched without finding what was looked
+    /// for, so a part that comes in many chunks is not searched again
+    /// from its start at each one.
+    searched: usize,
 }
 
 /// What the buffer holds.
@@ -30,6 +36,9 @@ enum Part {
     Document(Vec<u8>),
     End,
     More,
+    /// The part says it is larger than the most taken, or its headers
+    /// never end.
+    TooLarge,
 }
 
 impl Stream {
@@ -48,7 +57,7 @@ impl Stream {
             .to_string();
         let Some(boundary) = boundary(&kind) else {
             let status = response.status();
-            let body = response.text().await?;
+            let body = crate::client::text(response, MOST).await?;
             if body.contains("MTConnectError") {
                 parse_streams(&body)?;
             }
@@ -64,6 +73,7 @@ impl Stream {
             quiet,
             heard: Instant::now(),
             ended: false,
+            searched: 0,
         })
     }
 
@@ -75,7 +85,7 @@ impl Stream {
             if self.ended {
                 return Ok(None);
             }
-            match part(&mut self.buffer, &self.marker) {
+            match part(&mut self.buffer, &self.marker, &mut self.searched) {
                 Part::Document(body) => {
                     let text = String::from_utf8(body)
                         .map_err(|_| Error::Document("a part that is not UTF-8".into()))?;
@@ -86,6 +96,7 @@ impl Stream {
                     return Ok(None);
                 }
                 Part::More => {}
+                Part::TooLarge => return Err(Error::Document("a part larger than 64 MiB".into())),
             }
             let until = self.heard + self.quiet;
             let chunk = match tokio::time::timeout_at(until, self.response.chunk()).await {
@@ -112,9 +123,15 @@ impl Stream {
     }
 }
 
-/// Take one part from `buffer`, if all of it is there.
-fn part(buffer: &mut Vec<u8>, marker: &[u8]) -> Part {
+/// Take one part from `buffer`, if all of it is there. `searched` is how
+/// far a search for the next boundary already went without finding one:
+/// it is kept between calls and starts again with each part.
+fn part(buffer: &mut Vec<u8>, marker: &[u8], searched: &mut usize) -> Part {
     let Some(start) = find(buffer, marker) else {
+        // What comes before the first boundary is not a part: keep only
+        // what could be the start of one.
+        let keep = buffer.len().min(marker.len() - 1);
+        buffer.drain(..buffer.len() - keep);
         return Part::More;
     };
     let after = start + marker.len();
@@ -125,20 +142,31 @@ fn part(buffer: &mut Vec<u8>, marker: &[u8]) -> Part {
         return Part::End;
     }
     let Some(head) = find(&buffer[after..], b"\r\n\r\n") else {
+        if buffer.len() - after > MOST_HEAD {
+            return Part::TooLarge;
+        }
         return Part::More;
     };
     let body = after + head + 4;
     let end = match content_length(&buffer[after..after + head]) {
+        Some(n) if n > MOST => return Part::TooLarge,
         Some(n) if buffer.len() >= body + n => body + n,
         Some(_) => return Part::More,
         // No length: up to the next boundary.
-        None => match find(&buffer[body..], marker) {
-            Some(next) => body + next,
-            None => return Part::More,
-        },
+        None => {
+            let from = (*searched).max(body);
+            match find(&buffer[from..], marker) {
+                Some(next) => from + next,
+                None => {
+                    *searched = buffer.len().saturating_sub(marker.len() - 1).max(body);
+                    return Part::More;
+                }
+            }
+        }
     };
     let document = trim(&buffer[body..end]).to_vec();
     buffer.drain(..end);
+    *searched = 0;
     Part::Document(document)
 }
 
@@ -217,17 +245,22 @@ mod tests {
     /// The parts of `bytes` given a few bytes at a time.
     fn parts(bytes: &[u8], step: usize) -> Vec<String> {
         let mut buffer = Vec::new();
+        let mut searched = 0;
         let mut out = Vec::new();
         for chunk in bytes.chunks(step) {
             buffer.extend_from_slice(chunk);
             loop {
-                match part(&mut buffer, b"--B") {
+                match part(&mut buffer, b"--B", &mut searched) {
                     Part::Document(d) => out.push(String::from_utf8(d).unwrap()),
                     Part::End => {
                         out.push("end".into());
                         return out;
                     }
                     Part::More => break,
+                    Part::TooLarge => {
+                        out.push("too large".into());
+                        return out;
+                    }
                 }
             }
         }
@@ -249,6 +282,22 @@ mod tests {
         // A length that holds the boundary text is taken as the length.
         let tricky = b"--B\r\nContent-length: 7\r\n\r\n<--B-/>\r\n--B--";
         assert_eq!(parts(tricky, 1), ["<--B-/>", "end"]);
+        // Text before the first boundary is not a part.
+        let preamble = b"noise -- noise\r\n--B\r\n\r\n<a/>\r\n--B--";
+        for step in [1, 2, 5, 1000] {
+            assert_eq!(parts(preamble, step), ["<a/>", "end"], "{step}");
+        }
+    }
+
+    #[test]
+    fn a_part_too_large_is_refused_before_it_is_read() {
+        let huge = b"--B\r\nContent-Length: 18446744073709551615\r\n\r\n<a/>";
+        assert_eq!(parts(huge, 1000), ["too large"]);
+        let over = format!("--B\r\nContent-Length: {}\r\n\r\n<a/>", MOST + 1);
+        assert_eq!(parts(over.as_bytes(), 1000), ["too large"]);
+        let mut endless_head = b"--B\r\n".to_vec();
+        endless_head.extend(std::iter::repeat_n(b'x', MOST_HEAD + 10));
+        assert_eq!(parts(&endless_head, 4096), ["too large"]);
     }
 
     #[test]

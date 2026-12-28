@@ -149,3 +149,23 @@ fn an_error_document_says_what_the_agent_refused() {
     assert!(parse_probe(CURRENT).is_err(), "streams are not a probe");
     assert!(parse_streams("not xml").is_err());
 }
+
+#[test]
+fn components_nested_past_reason_are_refused() {
+    let deep = |levels: usize| {
+        let open = "<Components><Part id=\"p\">".repeat(levels);
+        let close = "</Part></Components>".repeat(levels);
+        PROBE
+            .replace(
+                "<Components>\n        <Axes",
+                &format!("{open}<Components>\n        <Axes"),
+            )
+            .replace(
+                "</Components>\n    </Device>",
+                &format!("</Components>{close}\n    </Device>"),
+            )
+    };
+    assert!(parse_probe(&deep(10)).is_ok());
+    let why = parse_probe(&deep(200)).unwrap_err().to_string();
+    assert!(why.contains("nested deeper"), "{why}");
+}

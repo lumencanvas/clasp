@@ -116,7 +116,7 @@ impl Client {
             .send()
             .await?;
         let status = response.status();
-        let body = response.text().await?;
+        let body = text(response, crate::stream::MOST).await?;
         // An agent sends its error document with a 4xx status too: say
         // what it says.
         if !status.is_success() && !body.contains("MTConnectError") {
@@ -124,4 +124,26 @@ impl Client {
         }
         Ok(body)
     }
+}
+
+/// The body of `response` as text, refused past `most` bytes: an agent, or
+/// anything that answers in its place, cannot make the client hold more.
+pub(crate) async fn text(mut response: reqwest::Response, most: usize) -> Result<String, Error> {
+    if response.content_length().is_some_and(|n| n > most as u64) {
+        return Err(Error::Document(format!(
+            "an answer larger than {} MiB",
+            most >> 20
+        )));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > most {
+            return Err(Error::Document(format!(
+                "an answer larger than {} MiB",
+                most >> 20
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|_| Error::Document("an answer that is not UTF-8".into()))
 }
