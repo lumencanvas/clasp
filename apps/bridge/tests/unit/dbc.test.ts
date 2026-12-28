@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dbcPoints, isDbc, mergeDbcPoints } from '../../src/lib/dbc'
+import { dbcPoints, isDbc, j1939DbcPoints, mergeDbcPoints } from '../../src/lib/dbc'
 
 const DBC = `VERSION ""
 
@@ -33,5 +33,12 @@ describe('DBC files as CAN points', () => {
     expect(merged[1]).toMatchObject({ name: 'gear', access: 'readwrite' })
     expect(merged).toHaveLength(4)
     expect(() => dbcPoints('VERSION ""')).toThrow(/no signals/)
+  })
+
+  it('on a J1939 bus, keep the messages the gateway reads itself, and DM1', () => {
+    const fresh = j1939DbcPoints(DBC, [])
+    expect(fresh.map((p) => p.source)).toEqual(['EngineData.EngineSpeed', 'EngineData.Gear', 'Dash.Mode', 'Dash.Fuel', 'DM1'])
+    const kept = j1939DbcPoints(DBC, [{ name: 'engine_faults', source: 'DM1 from 0' }, { name: 'vin', source: 'VIN' }, { name: 'old', source: 'Gone.Signal' }])
+    expect(kept.map((p) => p.source)).toEqual(['EngineData.EngineSpeed', 'EngineData.Gear', 'Dash.Mode', 'Dash.Fuel', 'DM1 from 0', 'VIN'])
   })
 })

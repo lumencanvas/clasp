@@ -22,6 +22,7 @@ export const defaultNamespaces: Record<string, string> = {
   knx: '/knx',
   iec104: '/iec104',
   can: '/can',
+  j1939: '/j1939',
   logix: '/logix',
   ads: '/ads',
   bacnet: '/bacnet',

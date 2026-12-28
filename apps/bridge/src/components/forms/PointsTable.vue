@@ -23,7 +23,7 @@ const noun = computed(() => deviceNoun(protocol.value))
 // ones from the datapoint type), and S7
 // and MELSEC and Omron ones in the CPU's byte order: only Modbus takes a
 // byte order.
-const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx', 'iec104', 'can'].includes(protocol.value))
+const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx', 'iec104', 'can', 'j1939'].includes(protocol.value))
 const modbus = computed(() => protocol.value.startsWith('modbus'))
 const canBrowse = computed(() => browses(protocol.value))
 const hasAddress = computed(() => !!String(props.connection.host ?? '').trim())
@@ -63,6 +63,11 @@ const HINTS: Record<string, { source: string; example: string; csv: string }> = 
     source: 'A signal of the DBC file, Message.Signal, or one written out as a DBC does: 0x123 8|16@1- (0.1,0). Loading a DBC file above fills this with every signal; remove the ones you do not need.',
     example: 'EngineData.EngineSpeed',
     csv: 'name,source,access\nrpm,EngineData.EngineSpeed,read\ngear,EngineData.Gear,readwrite',
+  },
+  j1939: {
+    source: 'A signal of the DBC file, EEC1.EngineSpeed, from any node, or from one: EEC1.EngineSpeed from 0. Add request for a message sent only when asked, such as engine hours. Or one the gateway reads itself: DM1 (active trouble codes and lamps), DM2 (previous ones), VIN, nodes. A value sent as not available is bad, not a number.',
+    example: 'EEC1.EngineSpeed from 0',
+    csv: 'name,source,access\nrpm,EEC1.EngineSpeed from 0,read\nhours,HOURS.EngineTotalHours from 0 request,read\nfaults,DM1,read',
   },
   iec104: {
     source: "An information object address, 4001, or 2/4001 under another station's common address. A written point names its command: 5001 single, 5002 double, 5003 step, 6001 float, scaled or normalized; add sbo to select before operate, as most breakers ask.",
@@ -191,7 +196,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
     <div class="head">
       <div>
         <b>Points</b>
-        <small>Each one a value under the device's address, and a jack on its card. {{ hint.source }}<template v-if="typed"> Type is optional: the {{ protocol === 'knx' ? 'datapoint type' : protocol === 'can' ? 'DBC file' : noun }} says it.</template></small>
+        <small>Each one a value under the device's address, and a jack on its card. {{ hint.source }}<template v-if="typed"> Type is optional: the {{ protocol === 'knx' ? 'datapoint type' : protocol === 'can' || protocol === 'j1939' ? 'DBC file' : noun }} says it.</template></small>
       </div>
       <div class="tools">
         <button

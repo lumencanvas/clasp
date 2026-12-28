@@ -139,6 +139,7 @@ export const KIND_NAMES: Record<string, string> = {
   knx: 'KNX bus',
   iec104: 'IEC 104 outstation',
   can: 'CAN bus',
+  j1939: 'J1939 bus',
   logix: 'Allen-Bradley Logix controller',
   ads: 'Beckhoff TwinCAT PLC',
   bacnet: 'BACnet device',
@@ -158,7 +159,7 @@ export const KIND_NAMES: Record<string, string> = {
  * writes on.
  */
 export const INDUSTRIAL: readonly Protocol[] = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect',
 ]
 

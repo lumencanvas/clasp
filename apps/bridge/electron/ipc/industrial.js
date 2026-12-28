@@ -6,7 +6,7 @@
 
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect',
 ];
 
@@ -23,7 +23,7 @@ const LEARNS = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 
 const POLLS = ['mtconnect'];
 
 /** The gateways the device sends to by itself: no poll interval. */
-const PUSHES = ['knx', 'iec104', 'can'];
+const PUSHES = ['knx', 'iec104', 'can', 'j1939'];
 
 /** What the log calls each. */
 const NAMES = {
@@ -36,6 +36,7 @@ const NAMES = {
   knx: 'KNX',
   iec104: 'IEC 104',
   can: 'CAN',
+  j1939: 'J1939',
   logix: 'Logix',
   ads: 'ADS',
   bacnet: 'BACnet',
@@ -59,7 +60,7 @@ function isIndustrial(type) {
  */
 function deviceAddr(config) {
   const type = config.type || config.protocol;
-  if (type === 'can') return canAddr(config);
+  if (type === 'can' || type === 'j1939') return canAddr(config);
   if (type === 'modbus-rtu') {
     const port = String(config.serialPort || '').trim();
     if (!port) throw new Error('Pick the serial port the device is on');

@@ -55,3 +55,19 @@ export function mergeDbcPoints(current: PointConfig[], fresh: PointConfig[]): Po
     return was ? { ...p, ...was } : p
   })
 }
+
+/** The messages a J1939 gateway reads by itself, not from a DBC file. */
+const OWN = /^(dm1|dm2|vin|nodes)(\s|$)/i
+
+/**
+ * A J1939 DBC file's signals as points, keeping the points of the
+ * messages the gateway reads by itself, and the active trouble codes
+ * (DM1) if none of those was there.
+ */
+export function j1939DbcPoints(text: string, current: PointConfig[]): PointConfig[] {
+  const own = current.filter((p) => OWN.test(p.source.trim()))
+  if (!own.some((p) => /^dm1(\s|$)/i.test(p.source.trim()))) {
+    own.unshift({ name: 'dm1', source: 'DM1', address: 'dm1' })
+  }
+  return mergeDbcPoints(current, [...dbcPoints(text), ...own])
+}

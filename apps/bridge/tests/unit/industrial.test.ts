@@ -123,6 +123,15 @@ describe('industrial connections', () => {
     expect(() => bridgeSpec({ type: 'can', canVia: 'tcp', host: '10.0.0.5' })).toThrow(/port/)
   })
 
+  it('reach a J1939 bus the same ways, with its own address and request period', () => {
+    const { request } = bridgeSpec({ type: 'j1939', canVia: 'socketcan', host: 'can0', intervalMs: 500, device: { address: 250, request_s: 30 }, points: [{ name: 'dm1', source: 'DM1' }] })
+    expect(request.source).toBe('j1939')
+    expect(request.source_addr).toBe('socketcan:can0')
+    expect(request.config).toMatchObject({ address: 250, request_s: 30, points: [{ source: 'DM1' }] })
+    expect(request.config.interval_ms).toBeUndefined()
+    expect(bridgeSpec({ type: 'j1939', serialPort: '/dev/ttyACM0' }).request.source_addr).toBe('/dev/ttyACM0')
+  })
+
   it('read an MTConnect agent on a schedule, with no points and no writes', () => {
     const { request } = bridgeSpec({ type: 'mtconnect', host: 'http://10.0.0.20', port: 5000, intervalMs: 500, points: [], device: { devices: ['VMC'] } })
     expect(request.source_addr).toBe('http://10.0.0.20:5000')

@@ -12,7 +12,7 @@ import { namespaceOf } from '../../lib/signal-address'
 import type { PointConfig } from '../../lib/points'
 import { LEARNS, deviceNoun, hasPoints } from '../../lib/industrial'
 import { useDevices } from '../../composables/useDevices'
-import { dbcPoints, mergeDbcPoints } from '../../lib/dbc'
+import { dbcPoints, j1939DbcPoints, mergeDbcPoints } from '../../lib/dbc'
 import CollapsibleSection from '../shared/CollapsibleSection.vue'
 import PointsTable from './PointsTable.vue'
 
@@ -23,7 +23,8 @@ const protocol = computed(() => String(props.modelValue.protocol || props.modelV
 const noun = computed(() => deviceNoun(protocol.value))
 const serial = computed(() => protocol.value === 'modbus-rtu')
 /** A CAN bus, and how it is reached: an slcan adapter on a serial port, SocketCAN, or an adapter behind a TCP serial server. */
-const can = computed(() => protocol.value === 'can')
+const can = computed(() => protocol.value === 'can' || protocol.value === 'j1939')
+const j1939 = computed(() => protocol.value === 'j1939')
 const canVia = computed<string>(() => props.modelValue.canVia ?? 'serial')
 const onSerial = computed(() => serial.value || (can.value && canVia.value === 'serial'))
 const CAN_RATES = [10, 20, 50, 100, 125, 250, 500, 800, 1000]
@@ -37,8 +38,8 @@ const PORTS: Record<string, number> = {
 /** On a broker: a Sparkplug host or one of the MQTT profiles. */
 const broker = computed(() => LEARNS.includes(protocol.value) && protocol.value !== 'mtconnect')
 const mtconnect = computed(() => protocol.value === 'mtconnect')
-/** The device sends by itself (KNX, IEC 104): nothing is read on a schedule. */
-const pushes = computed(() => protocol.value === 'knx' || protocol.value === 'iec104')
+/** The device sends by itself (KNX, IEC 104, CAN): nothing is read on a schedule. */
+const pushes = computed(() => protocol.value === 'knx' || protocol.value === 'iec104' || can.value)
 const lorawan = computed(() => protocol.value === 'chirpstack' || protocol.value === 'ttn')
 const ttn = computed(() => protocol.value === 'ttn')
 /** The Things Network's clusters, by where the application is. */
@@ -84,7 +85,9 @@ const addressLabel = computed(() => {
     case 'opcua': return "The server's URL"
     case 'ttn': return "The cluster's MQTT server"
     case 'mtconnect': return "The agent's address"
-    case 'can': return canVia.value === 'socketcan' ? 'The interface' : "The serial server's address"
+    case 'can':
+    case 'j1939':
+      return canVia.value === 'socketcan' ? 'The interface' : "The serial server's address"
     case 'knx': return device.value.connection === 'routing' ? "This computer's address on that network (optional)" : "The interface's address"
     default: return broker.value ? "The broker's address" : `The ${noun.value}'s address`
   }
@@ -136,7 +139,8 @@ async function loadDbc(event: Event) {
   dbcProblem.value = ''
   const text = await file.text()
   try {
-    const points = mergeDbcPoints(props.modelValue.points ?? [], dbcPoints(text))
+    const current = props.modelValue.points ?? []
+    const points = j1939.value ? j1939DbcPoints(text, current) : mergeDbcPoints(current, dbcPoints(text))
     emit('update:modelValue', { ...props.modelValue, device: { ...device.value, dbc: text }, points })
     dbcName.value = file.name
   } catch (e) {
@@ -147,7 +151,11 @@ const dbcName = ref('')
 const dbcProblem = ref('')
 const dbcSaid = computed(() => {
   const text = device.value.dbc
-  if (typeof text !== 'string' || !text.trim()) return 'None yet: load the bus\'s DBC file, or write the signals out in the points below.'
+  if (typeof text !== 'string' || !text.trim()) {
+    return j1939.value
+      ? "None yet: load the vehicle's J1939 DBC file. Without one, every node's trouble codes (DM1) still come, and DM2, VIN and nodes if listed."
+      : "None yet: load the bus's DBC file, or write the signals out in the points below."
+  }
   const messages = (text.match(/^BO_ /gm) ?? []).length
   const signals = (text.match(/^\s+SG_ /gm) ?? []).length
   return `${dbcName.value ? dbcName.value + ': ' : ''}${messages} messages, ${signals} signals.`
@@ -224,7 +232,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
     <template v-if="can">
       <div v-if="canVia !== 'socketcan'" class="form-group">
         <label class="form-label" for="ind-bitrate">Bit rate</label>
-        <select id="ind-bitrate" class="select" :value="String(device.bitrate ?? 500000)" @change="setDevice('bitrate', ($event.target as HTMLSelectElement).value, true)">
+        <select id="ind-bitrate" class="select" :value="String(device.bitrate ?? (j1939 ? 250000 : 500000))" @change="setDevice('bitrate', ($event.target as HTMLSelectElement).value, true)">
           <option v-for="k in CAN_RATES" :key="k" :value="String(k * 1000)">{{ k >= 1000 ? '1 Mbit/s' : `${k} kbit/s` }}</option>
         </select>
       </div>
@@ -490,7 +498,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         <div v-if="canVia !== 'socketcan'" class="writes">
           <div>
             <b>Listen only</b>
-            <small>The adapter sends nothing on the bus, not even the acknowledgements other nodes need. For a bus with other nodes on it only.</small>
+            <small>The adapter sends nothing on the bus, not even the acknowledgements other nodes need. For a bus with other nodes on it only.<template v-if="j1939"> VIN, nodes, DM2 and requested points need it off: they ask the bus.</template></small>
           </div>
           <button type="button" class="pb-switch" role="switch" :aria-checked="device.listen_only === true" aria-label="Listen only" @click="setDevice('listen_only', device.listen_only === true ? undefined : true)" />
         </div>
@@ -505,6 +513,17 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
           </div>
         </div>
         <p class="form-hint below">A message not heard for three times its DBC cycle time makes its signals uncertain; 0 never. The serial speed matters only for adapters that are not USB.</p>
+        <div v-if="j1939" class="pair">
+          <div class="form-group">
+            <label class="form-label" for="ind-sa">Sends from address</label>
+            <input id="ind-sa" class="input" inputmode="numeric" placeholder="249" :value="shown('address')" @input="setDevice('address', ($event.target as HTMLInputElement).value, true)" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ind-req">Ask again every, seconds</label>
+            <input id="ind-req" class="input" inputmode="numeric" placeholder="10" :value="shown('request_s')" @input="setDevice('request_s', ($event.target as HTMLInputElement).value, true)" />
+          </div>
+        </div>
+        <p v-if="j1939" class="form-hint below">Requests and writes go from this address, 249 (a service tool's) unless set; the gateway does not claim it, so pick one no node on the bus uses. Points marked request, and DM2, are asked for again this often.</p>
       </template>
       <template v-if="protocol === 'iec104'">
         <div class="writes">
