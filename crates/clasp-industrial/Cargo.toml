@@ -84,6 +84,10 @@ required-features = ["ads"]
 name = "bacnet_sim"
 required-features = ["bacnet"]
 
+[[example]]
+name = "zigbee2mqtt_sim"
+required-features = ["mqtt-profiles"]
+
 [dev-dependencies]
 tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "tcp-server"] }
 ua = { package = "async-opcua", version = "0.20.1", default-features = false, features = ["client", "server"] }
