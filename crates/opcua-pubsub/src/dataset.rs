@@ -321,7 +321,7 @@ fn read_fields(r: &mut Reader, encoding: FieldEncoding, kind: MessageKind) -> Re
                     "a delta frame says it holds {n} fields, more than it has room for"
                 )));
             }
-            let mut changes = Vec::with_capacity(n);
+            let mut changes = Vec::with_capacity(n.min(1024));
             for _ in 0..n {
                 let index = r.u16()?;
                 changes.push((index, field(r)?));
@@ -335,7 +335,7 @@ fn read_fields(r: &mut Reader, encoding: FieldEncoding, kind: MessageKind) -> Re
                     "a key frame says it holds {n} fields, more than it has room for"
                 )));
             }
-            let mut values = Vec::with_capacity(n);
+            let mut values = Vec::with_capacity(n.min(1024));
             for _ in 0..n {
                 values.push(field(r)?);
             }
@@ -382,7 +382,7 @@ fn read_raw(r: &mut Reader, field: &FieldMetaData) -> Result<Variant> {
             field.name
         )));
     }
-    let mut values = Vec::with_capacity(total);
+    let mut values = Vec::with_capacity(total.min(1024));
     for _ in 0..total {
         values.push(read_raw_scalar(r, ty, field)?);
     }

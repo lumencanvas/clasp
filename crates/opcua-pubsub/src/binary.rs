@@ -131,7 +131,8 @@ impl<'a> Reader<'a> {
         mut each: impl FnMut(&mut Reader<'a>) -> Result<T>,
     ) -> Result<Vec<T>> {
         let n = self.length(least, what)?.unwrap_or(0);
-        let mut out = Vec::with_capacity(n);
+        // Room for what is read, as it is read: a count is a claim.
+        let mut out = Vec::with_capacity(n.min(1024));
         for _ in 0..n {
             out.push(each(self)?);
         }

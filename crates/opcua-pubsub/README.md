@@ -68,7 +68,7 @@ for message in decode(payload)? {
 
 Signed and encrypted messages need keys from a security key service: they read as far as their header, as `Body::Secured`, with the security header's token id and nonce. A secured chunk is a secured message here. RawData fields of a structure type are refused, since reading them needs the structure's layout.
 
-Every length a message gives is checked against what is left of it before anything is kept, and nesting is limited, so a stranger's datagram cannot make a reader allocate more than it sent or recurse without end.
+Every length a message gives is checked against what is left of it before anything is kept, and nesting is limited, so a stranger's datagram cannot make a reader recurse without end, or allocate more than the values it actually holds (a few dozen bytes for each, however small it was on the wire).
 
 ## Tested against
 
