@@ -4,8 +4,10 @@
 use opcua_pubsub::json::{self, JsonMessage};
 use opcua_pubsub::{
     Body, DataSetMessage, DataValue, DiscoveryResponse, Fields, MessageKind, NetworkMessage,
+    PublisherId, Reassembler,
 };
 use std::collections::HashMap;
+use std::time::Instant;
 
 use super::sets::{Key, Kind, Known, Reading, Sample, Slot};
 use super::values;
@@ -17,18 +19,35 @@ pub enum Heard {
     /// be read yet.
     Waiting(Key),
     Metadata(Key, Known),
-    /// Secured or chunked: read no further.
+    /// Secured: read no further.
     Unsupported(&'static str),
     Bad(String),
 }
 
 /// A UADP message. `publisher` names a publisher that gives no id of its
-/// own: the sender's address, or the topic's publisher.
-pub fn uadp(bytes: &[u8], publisher: &str, known: &HashMap<Key, Known>) -> Vec<Heard> {
-    let message = match NetworkMessage::decode(bytes) {
+/// own: the sender's address, or the topic's publisher. A chunk goes to
+/// `chunks` and says nothing until its message is whole.
+pub fn uadp(
+    bytes: &[u8],
+    publisher: &str,
+    known: &HashMap<Key, Known>,
+    chunks: &mut Reassembler,
+) -> Vec<Heard> {
+    let mut message = match NetworkMessage::decode(bytes) {
         Ok(m) => m,
         Err(e) => return vec![Heard::Bad(format!("UADP: {e}"))],
     };
+    if matches!(message.body, Body::Chunk(_)) {
+        // Pieces from publishers with no id are told apart by sender.
+        if message.publisher_id.is_none() {
+            message.publisher_id = Some(PublisherId::String(publisher.to_string()));
+        }
+        message = match chunks.add(message, Instant::now()) {
+            Ok(Some(whole)) => whole,
+            Ok(None) => return vec![],
+            Err(e) => return vec![Heard::Bad(format!("UADP chunk: {e}"))],
+        };
+    }
     let publisher = message
         .publisher_id
         .as_ref()
@@ -50,7 +69,8 @@ pub fn uadp(bytes: &[u8], publisher: &str, known: &HashMap<Key, Known>) -> Vec<H
         )],
         Body::DiscoveryResponse(_) | Body::DiscoveryRequest(_) => vec![],
         Body::Secured => vec![Heard::Unsupported("secured")],
-        Body::Chunk => vec![Heard::Unsupported("chunked")],
+        // Whole by now.
+        Body::Chunk(_) => vec![],
     }
 }
 

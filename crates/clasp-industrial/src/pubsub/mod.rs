@@ -21,9 +21,9 @@
 //! usually takes (at least a second, or `stale_ms`) is in doubt until it
 //! is heard again. Events go out as events at the data set's address,
 //! a map of their fields. Lost and late messages, by their sequence
-//! numbers, are counted in `_status`; secured and chunked ones are
-//! counted and not read. PubSub is read here: a write is refused and the
-//! value put back.
+//! numbers, are counted in `_status`. Chunked messages are put back
+//! together; secured ones are counted and not read. PubSub is read here:
+//! a write is refused and the value put back.
 
 mod gateway;
 mod receive;

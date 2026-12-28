@@ -6,7 +6,7 @@ use clasp_core::{
     AnnounceMessage, BundleMessage, Message, PublishMessage, SetMessage, SignalDefinition,
     SignalMeta, SignalType, Value,
 };
-use opcua_pubsub::DiscoveryRequest;
+use opcua_pubsub::{DiscoveryRequest, Reassembler};
 use rumqttc::{QoS, SubscribeFilter};
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -46,6 +46,7 @@ pub(super) struct Gateway {
     sets: Sets,
     waiting: HashMap<Key, Waiting>,
     pending: Vec<Message>,
+    chunks: Reassembler,
     undecodable: u64,
     unsupported: u64,
 }
@@ -64,6 +65,7 @@ impl Gateway {
             events,
             waiting: HashMap::new(),
             pending: Vec::new(),
+            chunks: Reassembler::default(),
             undecodable: 0,
             unsupported: 0,
         }
@@ -115,7 +117,7 @@ impl Gateway {
                 tokio::select! {
                     got = socket.recv_from(&mut buf) => match got {
                         Ok((n, from)) => {
-                            let heard = receive::uadp(&buf[..n], &from.ip().to_string(), &self.sets.known);
+                            let heard = receive::uadp(&buf[..n], &from.ip().to_string(), &self.sets.known, &mut self.chunks);
                             self.hear(heard, Some(from), self.settings.discovery);
                         }
                         // An ICMP error from an earlier send, on some systems.
@@ -127,6 +129,7 @@ impl Gateway {
                     },
                     _ = tick.tick() => {
                         self.sets.check(Instant::now());
+                        self.chunks.expire(Instant::now());
                         if let Some(group) = group.as_mut() {
                             group.check(&socket);
                         }
@@ -182,7 +185,7 @@ impl Gateway {
                         let heard = if receive::is_json(&payload) {
                             receive::json(&payload, &publisher)
                         } else {
-                            receive::uadp(&payload, &publisher, &self.sets.known)
+                            receive::uadp(&payload, &publisher, &self.sets.known, &mut self.chunks)
                         };
                         self.hear(heard, None, false);
                     }
@@ -192,7 +195,10 @@ impl Gateway {
                     Some((address, value)) => self.refuse(&address, &value),
                     None => break,
                 },
-                _ = tick.tick() => self.sets.check(Instant::now()),
+                _ = tick.tick() => {
+                    self.sets.check(Instant::now());
+                    self.chunks.expire(Instant::now());
+                }
             }
             self.flush().await;
         }
