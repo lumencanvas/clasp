@@ -62,6 +62,9 @@ pub(crate) struct Status {
     pub last_write: Option<LastWrite>,
     /// More a gateway says about itself (a Sparkplug host's nodes online).
     pub extra: Vec<(&'static str, Value)>,
+    /// Whether it polls: one that is sent changes, or serves them, has no
+    /// polls, overruns or poll time to say.
+    polled: bool,
     sent: Option<(Value, Instant)>,
     sent_key: Option<Key>,
 }
@@ -103,8 +106,17 @@ impl Status {
             refused: 0,
             last_write: None,
             extra: Vec::new(),
+            polled: true,
             sent: None,
             sent_key: None,
+        }
+    }
+
+    /// The status of a gateway that does not poll.
+    pub fn unpolled(target: String, points: usize) -> Status {
+        Status {
+            polled: false,
+            ..Status::new(target, points)
         }
     }
 
@@ -176,13 +188,15 @@ impl Status {
                 "uncertain".to_string(),
                 Value::Int(self.doubtful.len() as i64),
             ),
-            ("polls".to_string(), Value::Int(self.polls as i64)),
             ("errors".to_string(), Value::Int(self.errors as i64)),
-            ("overruns".to_string(), Value::Int(self.overruns as i64)),
-            ("poll_ms".to_string(), Value::Int(self.poll_ms as i64)),
             ("writes".to_string(), Value::Int(self.writes as i64)),
             ("refused".to_string(), Value::Int(self.refused as i64)),
         ]);
+        if self.polled {
+            map.insert("polls".to_string(), Value::Int(self.polls as i64));
+            map.insert("overruns".to_string(), Value::Int(self.overruns as i64));
+            map.insert("poll_ms".to_string(), Value::Int(self.poll_ms as i64));
+        }
         if !self.doubtful.is_empty() {
             map.insert(
                 "doubtful".to_string(),
@@ -232,5 +246,18 @@ mod tests {
             panic!("a refused write goes out at once");
         };
         assert_eq!(map["refused"], Value::Int(1));
+        assert!(map.contains_key("polls"));
+    }
+
+    #[test]
+    fn a_gateway_that_does_not_poll_says_nothing_of_polls() {
+        let mut status = Status::unpolled("zigbee2mqtt mqtt://broker:1883".into(), 0);
+        let Some(Value::Map(map)) = status.due(Instant::now()) else {
+            panic!("the first status goes out");
+        };
+        for key in ["polls", "overruns", "poll_ms"] {
+            assert!(!map.contains_key(key), "{key}");
+        }
+        assert_eq!(map["state"], Value::String("connecting".into()));
     }
 }

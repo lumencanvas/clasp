@@ -183,7 +183,7 @@ impl Edge {
         node: NodeHandle,
     ) -> Edge {
         let now = Instant::now();
-        let status = Status::new(settings.target(), 0);
+        let status = Status::unpolled(settings.target(), 0);
         Edge {
             settings,
             events,

@@ -228,7 +228,7 @@ impl Gateway {
         events: mpsc::Sender<BridgeEvent>,
         client: mqtt::Client,
     ) -> Gateway {
-        let status = Status::new(settings.target(), 0);
+        let status = Status::unpolled(settings.target(), 0);
         Gateway {
             settings,
             events,

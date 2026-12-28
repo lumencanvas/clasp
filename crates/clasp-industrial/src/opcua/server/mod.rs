@@ -185,7 +185,7 @@ impl Bridge for OpcUaServer {
         self.handle = Some(handle.clone());
         let (events, receiver) = mpsc::channel(256);
         let (values, inbox) = mpsc::channel(1024);
-        let mut status = Status::new(target(&settings), 0);
+        let mut status = Status::unpolled(target(&settings), 0);
         status.set("up", None);
         let status_at = served_status(&settings.namespace, "opcua-server", &self.config.name);
         let serve = Serve {

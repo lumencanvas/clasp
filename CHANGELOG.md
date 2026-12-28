@@ -79,6 +79,7 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 
 ### Changed
 
+- Industrial gateways: a gateway that does not poll (a Sparkplug host or edge node, the OPC UA server, the MQTT profiles) leaves `polls`, `poll_ms` and `overruns` out of its `_status`, where they were always 0.
 - Industrial gateways: a `float32` reads as its shortest decimal, so 22.1 on the device is 22.1 on the router, not 22.100000381469727.
 - Industrial gateways: a `string` point needs a `length` only on register devices such as Modbus.
 - Industrial gateways: a refused write's value goes back at once, then at most once a second for that point, the last of a burst when the second is over and said once with how many were refused; a refused write of the value the device has puts nothing back. Two gateways with a point at one address, or a broker sending a topic back, refused each other's values as fast as the router delivered them.
