@@ -95,6 +95,9 @@ async fn chunked_data_and_metadata_are_put_back_together() {
             .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();
         let mut buf = [0u8; 2048];
+        // The first request is lost, as a datagram can be: the gateway
+        // asks again before naming fields by number.
+        let mut lost = false;
         for n in 0u32.. {
             if stopped.try_recv().is_ok() {
                 return;
@@ -104,6 +107,11 @@ async fn chunked_data_and_metadata_are_put_back_together() {
             }
             if let Ok((len, from)) = socket.recv_from(&mut buf) {
                 if let Ok(m) = NetworkMessage::decode(&buf[..len]) {
+                    if matches!(m.body, Body::DiscoveryRequest(_))
+                        && !std::mem::replace(&mut lost, true)
+                    {
+                        continue;
+                    }
                     if matches!(m.body, Body::DiscoveryRequest(_)) {
                         for d in announcement() {
                             let _ = socket.send_to(&d, from);

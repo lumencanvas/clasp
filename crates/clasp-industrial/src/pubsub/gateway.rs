@@ -26,7 +26,11 @@ use crate::mqtt::Connection;
 /// How long data from a writer whose metadata is not known waits for it
 /// before its fields are named by number.
 const METADATA_WAIT: Duration = Duration::from_secs(2);
-/// How often a writer's metadata is asked for again.
+/// How often a writer's metadata is asked for again while its data waits
+/// for it, so one lost request or answer does not leave it unnamed.
+const ASK_SOON: Duration = Duration::from_millis(400);
+/// How often a writer's metadata is asked for again once its fields are
+/// named by number; when it comes, they are named.
 const ASK_EVERY: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_millis(500);
 
@@ -261,7 +265,7 @@ impl Gateway {
                         if now.duration_since(w.first) < METADATA_WAIT {
                             continue;
                         }
-                        self.waiting.remove(&key);
+                        // Its fields go by number now; it is still asked.
                     }
                     self.sets.take(&key, sample, now);
                 }
@@ -283,7 +287,12 @@ impl Gateway {
         let now = Instant::now();
         let mut out: HashMap<(SocketAddr, Option<Ipv4Addr>), Vec<u16>> = HashMap::new();
         for (key, w) in &mut self.waiting {
-            if w.asked.is_some_and(|t| now.duration_since(t) < ASK_EVERY) {
+            let every = if !w.raw && now.duration_since(w.first) < METADATA_WAIT {
+                ASK_SOON
+            } else {
+                ASK_EVERY
+            };
+            if w.asked.is_some_and(|t| now.duration_since(t) < every) {
                 continue;
             }
             let Ok(id) = key.writer.parse::<u16>() else {

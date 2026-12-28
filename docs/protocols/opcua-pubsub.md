@@ -61,7 +61,7 @@ On UDP the firewall must let datagrams in on the port, and multicast must reach 
 
 A data set's metadata names its fields, gives their types and units, and says how the data set is versioned. Without it, the fields of a Variant or DataValue message come by number (`field0`, `field1`), and RawData, which carries no types, cannot be read at all. The gateway gets metadata three ways:
 
-- **Asked for, over UDP.** When a writer it does not know is heard, the gateway asks the publisher for its metadata. The question goes to the group, or, for unicast, to the address the message came from. Its values wait up to two seconds for the answer, so fields arrive by name rather than by number first. Turn this off with `discovery=false`.
+- **Asked for, over UDP.** When a writer it does not know is heard, the gateway asks the publisher for its metadata. The question goes to the group, or, for unicast, to the address the message came from. Its values wait up to two seconds for the answer, asked again while they wait in case a datagram is lost, so fields arrive by name rather than by number first. A writer still unnamed after that is asked every ten seconds, and its fields take their names when the answer comes. Turn this off with `discovery=false`.
 - **Announced.** Publishers send their metadata now and then, and on the broker as `ua-metadata` messages. The latest heard is the one used, so a data set the publisher changes is read the new way.
 - **Given.** For a publisher that sends none, give it under `datasets`:
 
