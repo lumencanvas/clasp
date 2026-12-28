@@ -45,6 +45,10 @@ ads = ["dep:ads"]
 # IEC 61850 IEDs (protection relays, bay controllers) over MMS: reads,
 # reports, settings and controls. Needs Rust 1.90.
 iec61850 = ["dep:iec61850-kit"]
+# IEC 61850 GOOSE subscriber: the status and trip messages IEDs multicast on
+# the station or process bus, on a raw Ethernet socket (root or CAP_NET_RAW;
+# Linux, macOS and FreeBSD) or from a capture file. Needs Rust 1.90.
+iec61850-goose = ["iec61850", "iec61850-kit/goose", "iec61850-kit/net", "iec61850-kit/pcap"]
 # BACnet/IP devices, read by ReadPropertyMultiple or changes of value.
 bacnet = ["dep:bacnet-client", "dep:bacnet-transport", "dep:bacnet-types", "dep:bacnet-encoding", "dep:bytes"]
 # Sparkplug B host application: the edge nodes on an MQTT broker.
@@ -115,6 +119,10 @@ required-features = ["ads"]
 [[example]]
 name = "iec61850_sim"
 required-features = ["iec61850"]
+
+[[example]]
+name = "goose_capture"
+required-features = ["iec61850-goose"]
 
 [[example]]
 name = "bacnet_sim"

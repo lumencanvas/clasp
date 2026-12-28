@@ -66,6 +66,7 @@ pub fn browses(protocol: &str) -> bool {
         || (cfg!(feature = "ads") && protocol == "ads")
         || (cfg!(feature = "bacnet") && protocol == "bacnet")
         || (cfg!(feature = "iec61850") && protocol == "iec61850")
+        || (cfg!(feature = "iec61850-goose") && protocol == "iec61850-goose")
         || (cfg!(feature = "mbus") && protocol == "mbus")
         || (cfg!(feature = "can") && protocol == "canopen")
         || (cfg!(feature = "opcua-pubsub") && protocol == "opcua-pubsub")
@@ -106,6 +107,11 @@ pub async fn browse(spec: &BridgeSpec, at: Option<&str>) -> Result<Browsed, Stri
     if spec.protocol == "iec61850" {
         let settings = crate::iec61850::Settings::from_options(&spec.addr, &options)?;
         return crate::iec61850::browse(&settings, at).await;
+    }
+    #[cfg(feature = "iec61850-goose")]
+    if spec.protocol == "iec61850-goose" {
+        let settings = crate::iec61850::goose::Settings::from_options(&spec.addr, &options)?;
+        return crate::iec61850::goose::browse(&settings, at).await;
     }
     #[cfg(feature = "mbus")]
     if spec.protocol == "mbus" {

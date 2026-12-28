@@ -3852,6 +3852,7 @@ version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "195021501f1dd3ed8d4e73a24360fc284d00c21488ca8df65daaf84c942ea396"
 dependencies = [
+ "rawether",
  "roxmltree",
 ]
 
@@ -5406,6 +5407,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f703f4665700daf5512dcca5f43afa6af89f09db47fb56be587f80636bda2d41"
 dependencies = [
  "rand_core 0.9.5",
+]
+
+[[package]]
+name = "rawether"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40e09494d3edeac7e0a84ce5944aba88f889f0c64ac5106b50031e76abba4286"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

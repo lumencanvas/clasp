@@ -103,6 +103,7 @@ const ALL: &[&str] = &[
     "knx",
     "iec104",
     "iec61850",
+    "iec61850-goose",
     "can",
     "j1939",
     "canopen",
@@ -136,6 +137,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("knx", cfg!(feature = "knx")),
         ("iec104", cfg!(feature = "iec104")),
         ("iec61850", cfg!(feature = "iec61850")),
+        ("iec61850-goose", cfg!(feature = "iec61850-goose")),
         ("can", cfg!(feature = "can")),
         ("j1939", cfg!(feature = "can")),
         ("canopen", cfg!(feature = "can")),
@@ -236,6 +238,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "iec61850")]
     if protocol == "iec61850" {
         names.extend(iec61850::OPTIONS);
+    }
+    #[cfg(feature = "iec61850-goose")]
+    if protocol == "iec61850-goose" {
+        names.extend(iec61850::goose::OPTIONS);
     }
     #[cfg(feature = "can")]
     if protocol == "can" {
@@ -427,6 +433,22 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
                     settings.clone(),
                     device,
                 )?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "iec61850-goose")]
+        "iec61850-goose" => {
+            use iec61850::goose;
+            let options = goose::with_scl(&options).map_err(BridgeError::Mapping)?;
+            let settings = goose::Settings::from_options(&spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            let device = Device::build(&options, &goose::GooseSources, goose::OPTIONS, "/goose")
+                .map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                Ok(Box::new(goose::GooseDriver::new(settings.clone(), device)?))
             });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(

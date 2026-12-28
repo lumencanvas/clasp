@@ -36,6 +36,8 @@
 
 mod association;
 mod browse;
+#[cfg(feature = "iec61850-goose")]
+pub mod goose;
 mod link;
 mod model;
 mod scl;
