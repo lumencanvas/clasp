@@ -8,12 +8,12 @@ const { bridgeSpec } = require('./bridge-spec');
 const { browseOnService } = require('./bridge-service');
 
 /** The devices that can be looked through. */
-const BROWSES = ['opcua', 'logix', 'ads', 'bacnet', 'mbus', 'canopen'];
+const BROWSES = ['opcua', 'logix', 'ads', 'bacnet', 'mbus', 'canopen', 'iec61850'];
 
 /** The browse request for `connection` (the form's values) at `at`. */
 function browseRequest(connection, at) {
   const type = connection.type || connection.protocol;
-  if (!BROWSES.includes(type)) throw new Error('Only an OPC UA server, a Logix controller, a TwinCAT PLC, a BACnet device, an M-Bus or a CANopen network can be looked through');
+  if (!BROWSES.includes(type)) throw new Error('Only an OPC UA server, a Logix controller, a TwinCAT PLC, a BACnet device, an M-Bus, a CANopen network or an IEC 61850 IED can be looked through');
   const { source, source_addr, config } = bridgeSpec(connection).request;
   return { protocol: source, addr: source_addr, options: config, at };
 }

@@ -38,8 +38,13 @@ describe('browseRequest', () => {
     expect(browseRequest(form, '5')).toMatchObject({ protocol: 'canopen', addr: 'socketcan:can0', at: '5' })
   })
 
+  it('looks through an IEC 61850 IED on port 102', () => {
+    const form = { type: 'iec61850', host: '10.0.0.31', port: 102, points: [] }
+    expect(browseRequest(form, 'BAY1LD0')).toMatchObject({ protocol: 'iec61850', addr: '10.0.0.31:102', at: 'BAY1LD0' })
+  })
+
   it('refuses a device that cannot be looked through, or has no address', () => {
-    expect(() => browseRequest({ type: 's7', host: '10.0.0.7' })).toThrow(/OPC UA server, a Logix controller, a TwinCAT PLC, a BACnet device, an M-Bus or a CANopen network/)
+    expect(() => browseRequest({ type: 's7', host: '10.0.0.7' })).toThrow(/OPC UA server, a Logix controller, a TwinCAT PLC, a BACnet device, an M-Bus, a CANopen network or an IEC 61850 IED/)
     expect(() => browseRequest({ type: 'opcua' })).toThrow(/address/)
   })
 })
