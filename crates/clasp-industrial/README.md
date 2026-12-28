@@ -18,6 +18,7 @@ Protocols in this release:
 | `s7` | `s7` | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs over S7comm (PUT/GET) |
 | `melsec` | `melsec` | Mitsubishi MELSEC iQ-R, iQ-F (FX5), Q and L PLCs over the MC protocol (SLMP) |
 | `fins` | `fins` | Omron CS1, CJ1, CJ2, CP1, CP2, NJ and NX PLCs over FINS/UDP and FINS/TCP |
+| `knx` | `knx` | A KNX bus by group address, through a KNXnet/IP interface (tunnelling, UDP or TCP) or router |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
 | `ads` | `ads` | Beckhoff TwinCAT 2 and TwinCAT 3 PLCs' symbols over ADS |
 | `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
@@ -35,7 +36,7 @@ OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm), MELSEC on
 [melsec](https://crates.io/crates/melsec), FINS on [fins](https://crates.io/crates/fins) and Logix on
 [enip](https://crates.io/crates/enip) (all from this repository), ADS on
 [ads](https://crates.io/crates/ads), BACnet on
-[bacnet-client](https://crates.io/crates/bacnet-client), Sparkplug on [srad](https://crates.io/crates/srad) over
+[bacnet-client](https://crates.io/crates/bacnet-client), KNX on [knust](https://crates.io/crates/knust), Sparkplug on [srad](https://crates.io/crates/srad) over
 [rumqttc](https://crates.io/crates/rumqttc), and the MQTT profiles on
 rumqttc alone.
 
@@ -100,7 +101,7 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -371,6 +372,23 @@ The address is `host` or `host:port` (9600). Options: `transport` (`udp`
 or `tcp`), `node` (the PLC's FINS node: the last number of its IP address
 unless given, or told over TCP), `local_node`, `network`, `unit`, and
 `timeout_ms` (3000). Reads take up to 999 words a request.
+
+## KNX
+
+Sources are a group address and its datapoint type as ETS shows them:
+`1/2/3 9.001`, `1/2/3 DPST-9-1`, `1/234` or `4660` for two level and free
+addresses; a point typed `bool` may leave the type off (1.001). Values
+are as ETS shows them: 1.x a bool, 5.001 percent, 5.003 degrees, whole
+numbers for counts, 9.x and 14.x numbers, 16.x text, and composite types
+(dates, times) their text; a point's unit defaults to its type's. The
+gateway listens to the bus (it pushes, with no polling), asks for each
+readable group's value once connected (`read_on_start`, `read_gap_ms`),
+and publishes what it writes itself, since the bus does not echo it. An
+ETS group address export, in either layout, is taken as `points_csv`.
+The address is the interface, `host` or `host:port` (3671). Options:
+`connection` (`tunnel`, `tcp` or `routing`; for routing the address is
+this computer's interface, or empty), `individual_address`, `local_ip`,
+`timeout_ms` (5000).
 
 ## Allen-Bradley Logix
 

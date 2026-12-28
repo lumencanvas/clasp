@@ -74,6 +74,7 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [Mitsubishi MELSEC Gateway](../protocols/melsec.md): devices and types, opening a port for MC protocol in GX Works, and options
 - [Omron FINS Gateway](../protocols/fins.md): addresses and types, node numbers, FINS/TCP, and options
 - [MTConnect Gateway](../protocols/mtconnect.md): machine tools through their agent, data items as params, conditions, and options
+- [KNX Gateway](../protocols/knx.md): group addresses and datapoint types, ETS imports, tunnelling and routing, and options
 - [Allen-Bradley Logix Gateway](../protocols/logix.md): tag names, slots and routes, browsing, Studio 5000 tag exports and options
 - [BACnet/IP Gateway](../protocols/bacnet.md): objects and properties, priorities, status flags, changes of value, browsing and options
 - [Beckhoff TwinCAT (ADS) Gateway](../protocols/ads.md): symbol names, AMS routes and NetIds, browsing and options
