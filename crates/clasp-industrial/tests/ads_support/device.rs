@@ -77,6 +77,8 @@ struct State {
     kicked: usize,
     connections: usize,
     notes: Notes,
+    /// Answering nothing, as a PLC busy for a moment.
+    hang: bool,
 }
 
 /// The PLC. Dropping it stops it.
@@ -145,6 +147,7 @@ impl Plc {
             kicked: 0,
             connections: 0,
             notes: Notes::default(),
+            hang: false,
         }));
         let plc = Plc {
             addr: listener.local_addr().unwrap(),
@@ -233,6 +236,10 @@ impl Plc {
     /// Handles given out and not yet released.
     pub fn handles(&self) -> usize {
         self.state().handles.len()
+    }
+
+    pub fn hang(&self, on: bool) {
+        self.state().hang = on;
     }
 
     pub fn serve_sums(&self, on: bool) {
@@ -365,6 +372,9 @@ async fn serve(
         if source != net_id && routes.as_ref().is_some_and(|r| !r.contains(&source)) {
             // No route: TwinCAT drops the connection.
             break;
+        }
+        if state.lock().unwrap().hang {
+            continue;
         }
         served.fetch_add(1, Ordering::SeqCst);
         let target: [u8; 6] = ams[0..6].try_into().unwrap();

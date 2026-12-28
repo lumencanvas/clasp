@@ -180,13 +180,12 @@ impl Link {
     ) {
         let (tx, rx) = oneshot::channel();
         let job: Job = Box::new(move |conn: &mut Conn| {
-            let added = conn.registry.forget(&handles);
-            if conn.client.is_some()
-                && !conn.registry.closed()
-                && conn.generation.load(Ordering::SeqCst) == generation
-                && !added.is_empty()
-            {
-                let _ = conn.run(target, port, |device| notify::delete(device, &added));
+            // A newer connection's handles may have the same numbers.
+            if conn.generation.load(Ordering::SeqCst) == generation {
+                let added = conn.registry.forget(&handles);
+                if conn.client.is_some() && !conn.registry.closed() && !added.is_empty() {
+                    let _ = conn.run(target, port, |device| notify::delete(device, &added));
+                }
             }
             let _ = tx.send(());
         });

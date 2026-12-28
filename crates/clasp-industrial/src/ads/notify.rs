@@ -123,17 +123,24 @@ impl Registry {
                 }
             }
             // The client's reader stopped: the connection closed.
-            registry.closed.store(true, Ordering::SeqCst);
-            let handles = registry.lock();
-            let mut told: Vec<&Subscriber> = Vec::new();
-            for (_, to) in handles.owners.values() {
-                if !told.iter().any(|t| t.same_channel(to)) {
-                    let _ = to.send(Heard::Closed(registry.generation));
-                    told.push(to);
-                }
-            }
+            registry.close(&registry.lock());
         })?;
         Ok(())
+    }
+
+    /// Mark the connection closed and tell every gateway with
+    /// notifications on it, once each and only the first time.
+    fn close(&self, handles: &Handles) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let mut told: Vec<&Subscriber> = Vec::new();
+        for (_, to) in handles.owners.values() {
+            if !told.iter().any(|t| t.same_channel(to)) {
+                let _ = to.send(Heard::Closed(self.generation));
+                told.push(to);
+            }
+        }
     }
 
     /// Whether notifications of runtime `from` can be had here: those of
@@ -161,10 +168,12 @@ impl Registry {
         std::mem::take(&mut self.lock().dead)
     }
 
-    /// Every one, and the runtime they are of, for deleting once a new
-    /// connection is up.
+    /// The client was let go: every one, and the runtime they are of, for
+    /// deleting once a new connection is up. Their gateways are told now,
+    /// as the dispatcher finds none left when the reader stops.
     pub fn drain(&self) -> Option<(AmsAddr, Vec<Added>)> {
         let mut all = self.lock();
+        self.close(&all);
         let mut added: Vec<Added> = all.owners.drain().map(|(_, (a, _))| a).collect();
         added.append(&mut all.dead);
         let runtime = all.runtime.take()?;
@@ -229,7 +238,16 @@ fn handles(device: Device<'_>, names: &[&str]) -> ads::Result<Option<Vec<Result<
                 release(device, &made)?;
                 return Ok(None);
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                // Refused whole, on a connection that stays: give back
+                // what earlier requests made.
+                if matches!(e, ads::Error::Ads(..)) {
+                    drop(requests);
+                    let made: Vec<u32> = out.iter().flatten().copied().collect();
+                    let _ = release(device, &made);
+                }
+                return Err(e);
+            }
         }
         for r in &requests {
             out.push(match r.data() {
@@ -299,6 +317,36 @@ pub(super) fn add(
     let mut out: Vec<Result<Added, u32>> =
         places.iter().map(|p| Err(p.err().unwrap_or(0))).collect();
     let mut done = Vec::new();
+    // Symbol handles neither in a notification yet nor given back.
+    let mut loose: Vec<u32> = asked.iter().filter_map(|(_, (_, _, s))| *s).collect();
+    match add_each(device, wanted, &asked, &mut out, &mut done, &mut loose) {
+        Ok(true) => Ok(Some(out)),
+        // Not served: what was added, and every symbol handle, go back.
+        Ok(false) => {
+            delete(device, &done)?;
+            release(device, &loose)?;
+            Ok(None)
+        }
+        Err(e) => {
+            // Refused whole, on a connection that stays: the same.
+            if matches!(e, ads::Error::Ads(..)) {
+                let _ = delete(device, &done);
+                let _ = release(device, &loose);
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Add `asked` in sum commands; false when the PLC takes none.
+fn add_each(
+    device: Device<'_>,
+    wanted: &[Wanted],
+    asked: &[(usize, At)],
+    out: &mut [Result<Added, u32>],
+    done: &mut Vec<Added>,
+    loose: &mut Vec<u32>,
+) -> ads::Result<bool> {
     for chunk in asked.chunks(SUM_MOST) {
         let mut write = Vec::with_capacity(40 * chunk.len());
         for &(i, (group, offset, _)) in chunk {
@@ -322,18 +370,11 @@ pub(super) fn add(
             Err(e) => return Err(e),
         };
         if n < read.len() {
-            // Not served: what was added, and every symbol handle, go back.
-            delete(device, &done)?;
-            let rest: Vec<u32> = asked
-                .iter()
-                .filter_map(|(_, (_, _, s))| *s)
-                .filter(|s| !done.iter().any(|d: &Added| d.symbol == Some(*s)))
-                .collect();
-            release(device, &rest)?;
-            return Ok(None);
+            return Ok(false);
         }
         for (&(i, (_, _, symbol)), r) in chunk.iter().zip(read.as_chunks::<8>().0) {
             let (code, handle) = (word(&r[..4]), word(&r[4..]));
+            loose.retain(|s| Some(*s) != symbol);
             out[i] = if code == 0 {
                 let added = Added { handle, symbol };
                 done.push(added);
@@ -346,7 +387,7 @@ pub(super) fn add(
             };
         }
     }
-    Ok(Some(out))
+    Ok(true)
 }
 
 /// Delete `added` and give back the symbol handles they went by, whatever
@@ -406,28 +447,44 @@ mod tests {
     }
 
     #[test]
-    fn every_gateway_hears_when_the_connection_closes() {
-        let registry = Registry::new(3);
-        let (a, mut heard_a) = mpsc::unbounded_channel();
-        let (b, mut heard_b) = mpsc::unbounded_channel();
-        registry.take(added(1), &a);
-        registry.take(added(2), &a);
-        registry.take(added(3), &b);
-        let (tx, rx) = std::sync::mpsc::channel::<ads::notif::Notification>();
-        registry.serve(rx, "test".into()).unwrap();
-        drop(tx);
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !registry.closed() {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        for heard in [&mut heard_a, &mut heard_b] {
-            let mut closes = 0;
-            while let Ok(h) = heard.try_recv() {
-                assert!(matches!(h, Heard::Closed(3)), "{h:?}");
-                closes += 1;
+    fn every_gateway_hears_once_when_the_connection_closes() {
+        for reader_first in [true, false] {
+            let registry = Registry::new(3);
+            let (a, mut heard_a) = mpsc::unbounded_channel();
+            let (b, mut heard_b) = mpsc::unbounded_channel();
+            registry.take(added(1), &a);
+            registry.take(added(2), &a);
+            registry.take(added(3), &b);
+            let (tx, rx) = std::sync::mpsc::channel::<ads::notif::Notification>();
+            registry.serve(rx, "test".into()).unwrap();
+            if reader_first {
+                // The socket closed: the reader stops, then the client is
+                // let go.
+                drop(tx);
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                while !registry.closed() {
+                    assert!(std::time::Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                registry.drain();
+            } else {
+                // A failed call lets the client go while the reader runs.
+                registry.drain();
+                drop(tx);
+                std::thread::sleep(Duration::from_millis(100));
             }
-            assert_eq!(closes, 1, "once for each gateway");
+            for heard in [&mut heard_a, &mut heard_b] {
+                let mut closes = 0;
+                while let Ok(h) = heard.try_recv() {
+                    assert!(matches!(h, Heard::Closed(3)), "{h:?}");
+                    closes += 1;
+                }
+                assert_eq!(
+                    closes, 1,
+                    "once for each gateway, reader first {reader_first}"
+                );
+            }
         }
     }
 

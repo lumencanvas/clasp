@@ -26,7 +26,6 @@ struct Note {
 #[derive(Default)]
 pub struct Notes {
     by_handle: HashMap<u32, Note>,
-    next: u32,
 }
 
 /// A handle and its bytes.
@@ -44,9 +43,12 @@ const NO_SUCH: u32 = 0x714;
 impl Notes {
     /// Add one from its request (group, offset, length, mode, delay, cycle):
     /// its handle.
+    /// The lowest free number, as a PLC gives freed ones again.
     pub fn add(&mut self, caller: Caller, request: &[u8]) -> u32 {
-        self.next += 1;
-        let handle = 0x2000 + self.next;
+        let mut handle = 0x2001;
+        while self.by_handle.contains_key(&handle) {
+            handle += 1;
+        }
         self.by_handle.insert(
             handle,
             Note {
