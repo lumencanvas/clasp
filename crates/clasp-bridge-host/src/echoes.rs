@@ -8,8 +8,12 @@
 //! out.
 //!
 //! The router does not echo every SET: it refuses some (a lock, a scope, a
-//! rule) and may coalesce Params under backpressure. So an entry only lasts
-//! [`ECHO_WINDOW`]; one that never came back cannot hide a real value later.
+//! rule) and may coalesce Params under backpressure. It keeps one
+//! address's SETs in order, so an echo that comes back takes the ones sent
+//! before it with it: those were coalesced away and will not come. One
+//! that never comes back lasts [`ECHO_WINDOW`], long enough for a slow link
+//! (an echo seen after it would be written to the device, undoing what was
+//! set since), and cannot hide a real value later.
 
 use clasp_core::Value;
 use parking_lot::Mutex;
@@ -20,7 +24,7 @@ use std::time::{Duration, Instant};
 const MAX_PENDING_ECHOES: usize = 64;
 
 /// How long the bridge waits for the router to echo a SET.
-pub(crate) const ECHO_WINDOW: Duration = Duration::from_secs(3);
+pub(crate) const ECHO_WINDOW: Duration = Duration::from_secs(30);
 
 /// Values the bridge SET on the router and has not seen come back yet, per
 /// address.
@@ -60,7 +64,7 @@ impl Echoes {
         pending.retain(|(_, at)| now.duration_since(*at) < ECHO_WINDOW);
         let found = pending.iter().position(|(v, _)| v == value);
         if let Some(i) = found {
-            pending.remove(i);
+            pending.drain(..=i);
         }
         if pending.is_empty() {
             map.remove(address);
@@ -87,5 +91,28 @@ mod tests {
         echoes.sent_at("/fake/x", &Value::Int(5), t0);
         assert!(echoes.is_echo_at("/fake/x", &Value::Int(5), t0 + Duration::from_millis(5)));
         assert!(!echoes.is_echo_at("/fake/x", &Value::Int(5), t0 + Duration::from_millis(6)));
+    }
+
+    /// The router coalesced the first two: the third's echo takes them
+    /// with it, so a later real write of the first is not dropped.
+    #[test]
+    fn an_echo_takes_the_coalesced_ones_before_it() {
+        let echoes = Echoes::default();
+        let t0 = Instant::now();
+        for n in 1..=3 {
+            echoes.sent_at("/fake/x", &Value::Int(n), t0);
+        }
+        let soon = t0 + Duration::from_millis(5);
+        assert!(echoes.is_echo_at("/fake/x", &Value::Int(3), soon));
+        assert!(!echoes.is_echo_at("/fake/x", &Value::Int(1), soon));
+    }
+
+    /// An echo late by more than the old 3 s still counts as one.
+    #[test]
+    fn a_late_echo_is_still_one() {
+        let echoes = Echoes::default();
+        let t0 = Instant::now();
+        echoes.sent_at("/fake/x", &Value::Int(50), t0);
+        assert!(echoes.is_echo_at("/fake/x", &Value::Int(50), t0 + Duration::from_secs(10)));
     }
 }

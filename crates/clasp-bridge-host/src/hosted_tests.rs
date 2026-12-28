@@ -289,3 +289,54 @@ fn an_iec61850_bridge_says_where_it_saves_files() {
     let saved = bridge(serde_json::json!({"files": "COMTRADE", "files_to": "records/bay"}));
     assert_eq!(saved.reach().files.as_deref(), Some("records/bay"));
 }
+
+/// What BACnet, KNX routing and a Sparkplug edge open is said as it is.
+#[test]
+fn reach_says_listeners_and_writing_clients() {
+    let bridge = |protocol: &str, addr: &str, options: serde_json::Value| HostedBridge {
+        id: "b".into(),
+        label: None,
+        protocol: protocol.into(),
+        addr: Some(addr.into()),
+        output: None,
+        options: options.as_object().unwrap().clone(),
+        enabled: true,
+    };
+    let bacnet = bridge(
+        "bacnet",
+        "10.0.0.20",
+        serde_json::json!({"local_port": 47808}),
+    );
+    assert_eq!(bacnet.reach().listens.as_deref(), Some("udp 0.0.0.0:47808"));
+    assert!(bacnet.reach().every_interface);
+    let any_port = bridge("bacnet", "10.0.0.20", serde_json::json!({}));
+    assert_eq!(any_port.reach().listens, None);
+    let knx = bridge(
+        "knx",
+        "192.168.1.5",
+        serde_json::json!({"connection": "routing"}),
+    );
+    assert_eq!(
+        knx.reach().listens.as_deref(),
+        Some("multicast 224.0.23.12:3671 on 192.168.1.5")
+    );
+    assert_eq!(knx.reach().connects, None);
+    let edge = bridge(
+        "sparkplug-edge",
+        "broker:1883",
+        serde_json::json!({"writes": true}),
+    );
+    assert!(edge.reach().clients_write);
+}
+
+/// No protocol offers an option twice.
+#[test]
+fn each_option_is_offered_once() {
+    for p in crate::protocols() {
+        let mut keys: Vec<&str> = p.options.iter().map(|o| o.key).collect();
+        let all = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), all, "{} offers an option twice", p.name);
+    }
+}

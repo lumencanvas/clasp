@@ -297,8 +297,45 @@ impl HostedBridge {
                     ..Reach::default()
                 }
             }
+            // A fixed local port is a listener another bridge may hold;
+            // COV notifications come to it.
+            "bacnet" => {
+                let port = option("local_port")
+                    .and_then(|p| p.trim().parse::<u16>().ok())
+                    .or_else(|| {
+                        self.options
+                            .get("local_port")
+                            .and_then(Value::as_u64)
+                            .map(|p| p as u16)
+                    })
+                    .filter(|p| *p != 0);
+                let interface = option("interface").map(str::trim).filter(|i| !i.is_empty());
+                Reach {
+                    connects: Some(addr),
+                    listens: port.map(|p| format!("udp {}:{p}", interface.unwrap_or("0.0.0.0"))),
+                    every_interface: port.is_some() && interface.is_none(),
+                    ..Reach::default()
+                }
+            }
+            // Routing joins the IP routers' group on this interface.
+            "knx" if option("connection").map(str::trim) == Some("routing") => Reach {
+                listens: Some(format!("multicast 224.0.23.12:3671 on {addr}")),
+                every_interface: every_interface(&addr),
+                ..Reach::default()
+            },
+            // Commands from the broker write to the router.
+            "sparkplug-edge" => Reach {
+                connects: Some(addr),
+                clients_write: self.options.get("writes").and_then(Value::as_bool) == Some(true),
+                files: option("tls_ca").map(str::to_string),
+                ..Reach::default()
+            },
             _ => Reach {
                 connects: Some(addr),
+                files: option("tls_ca")
+                    .map(str::trim)
+                    .filter(|f| !f.is_empty())
+                    .map(str::to_string),
                 ..Reach::default()
             },
         }

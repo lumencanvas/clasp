@@ -56,7 +56,13 @@ fn gateway_namespace(bridge: &HostedBridge) -> Option<String> {
             .find(|p| p.name == bridge.protocol)
             .map(|p| p.namespace.to_string())
     })?;
-    Some(namespace.trim().trim_end_matches('/').to_string())
+    // As the gateway takes it: `plant/press` is `/plant/press`.
+    let namespace = namespace.trim().trim_end_matches('/');
+    Some(if namespace.starts_with('/') {
+        namespace.to_string()
+    } else {
+        format!("/{namespace}")
+    })
 }
 
 /// Why `bridge` may not run beside `others` (it is left out of them by
@@ -127,6 +133,10 @@ mod tests {
             let a = bridge("a", "modbus", None);
             let b = bridge("b", "modbus", Some("/modbus"));
             assert!(namespace_taken(&a, &[b]).is_some());
+            // Without its leading slash it is the same namespace.
+            let c = bridge("c", "modbus", Some("plant/press"));
+            let d = bridge("d", "modbus", Some("/plant/press"));
+            assert!(namespace_taken(&c, &[d]).is_some());
         }
     }
 }

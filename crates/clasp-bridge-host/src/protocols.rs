@@ -546,6 +546,31 @@ fn bacnet_options() -> Vec<OptionInfo> {
             "The priority writes go at, 1 to 16 but not 6 (16)",
         ),
         opt(
+            "interface",
+            "text",
+            "The local IPv4 address to send from (any unless given)",
+        ),
+        opt(
+            "retries",
+            "number",
+            "How many times a request is sent again before the device is taken as gone (1)",
+        ),
+        opt(
+            "batch",
+            "number",
+            "The most properties read in one request (20)",
+        ),
+        opt(
+            "cov_lifetime_s",
+            "number",
+            "How long a change of value subscription lasts before it is renewed, in seconds (300)",
+        ),
+        opt(
+            "status_flags",
+            "flag",
+            "Read each point's status flags too, for its quality",
+        ),
+        opt(
             "interval_ms",
             "number",
             "How often points are read, in ms (1000)",
