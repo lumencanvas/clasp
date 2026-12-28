@@ -69,7 +69,11 @@ pub(crate) async fn overview(
     let mut transports = std::collections::BTreeMap::new();
     let mut slowest: Option<Slowest> = None;
     for s in state.router.sessions().into_iter().filter(|s| !s.internal) {
-        let kind = if s.features.iter().any(|f| f == "bridge") {
+        let kind = if s
+            .features
+            .iter()
+            .any(|f| f == clasp_bridge_host::BRIDGE_FEATURE)
+        {
             "bridge"
         } else {
             s.peer.map(|p| p.transport).unwrap_or("other")

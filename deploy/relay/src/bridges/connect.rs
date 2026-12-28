@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use clasp_bridge_host::{BridgeTokens, Connect, Identity};
+use clasp_bridge_host::{bridge_features, BridgeTokens, Connect, Identity};
 use clasp_client::{Clasp, Dialer};
 use clasp_router::Router;
 
@@ -19,6 +19,7 @@ pub(super) fn connect(router: Arc<Router>, tokens: Option<Arc<BridgeTokens>>) ->
             });
             let mut builder = Clasp::builder("local")
                 .name(&format!("bridge {}", who.id))
+                .features(bridge_features())
                 .reconnect_interval(1000)
                 .dialer(dial);
             if let Some(tokens) = &tokens {

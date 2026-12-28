@@ -73,7 +73,8 @@ async function connectBridge(bridgeId, bridge) {
         type: MSG.HELLO,
         version: PROTOCOL_VERSION,
         name: `Bridge ${bridgeId}`,
-        features: ['param', 'event', 'stream'],
+        // `bridge` counts it with the bridges on a relay's console.
+        features: ['param', 'event', 'stream', 'bridge'],
       };
       if (router.token) helloMsg.token = router.token;
       ws.send(encodeClaspFrame(helloMsg));

@@ -1069,8 +1069,9 @@ async fn run_bridge(command: Commands, shutdown_rx: &mut mpsc::Receiver<()>) -> 
     let made = bridge::create_bridge(spec)
         .with_context(|| format!("creating the {} bridge", bridge_type))?;
 
-    let mut builder =
-        clasp_client::Clasp::builder(router).name(&format!("clasp bridge {}", bridge_type));
+    let mut builder = clasp_client::Clasp::builder(router)
+        .name(&format!("clasp bridge {}", bridge_type))
+        .features(clasp_bridge_host::bridge_features());
     if let Some(token) = token.as_deref() {
         builder = builder.token(token);
     }

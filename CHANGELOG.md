@@ -68,6 +68,7 @@ All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub 
 
 ### Fixed
 
+- The console's Overview counted bridges by their transport, as `other` for those a relay runs, because no bridge said it was one. A relay's hosted bridges, `clasp bridge` and the Bridge app's connections now send the HELLO feature `bridge`, so they are counted as Bridges.
 - `clasp bridge`: a `password` or `token` of digits only (`-o password=123456`) is text. It was taken as a number, which a bridge refuses.
 - Relay: builds with the console but without WebSocket (`--no-default-features --features console,mqtt-server`, an MQTT-only relay with a console). The console turned on the router's WebSocket support, which the relay then left unset.
 - `clasp-federation`: a link reports `LinkEvent::Connected` when the hub's WELCOME arrives. It came only after a snapshot sync, which a relay hub sends only when asked and the relay's leaf never asks for, so a working link never said it was connected.
