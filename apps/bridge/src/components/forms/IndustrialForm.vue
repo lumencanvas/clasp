@@ -362,6 +362,13 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         </div>
       </div>
       <p class="form-hint below">851 for the first TwinCAT 3 PLC, 852 for the second, 801 for TwinCAT 2. The PLC needs a route for this computer, made in TwinCAT XAE (SYSTEM, Routes) or from its tray icon. TwinCAT takes one ADS connection from a computer, so XAE online on this computer takes it from this gateway.</p>
+      <div class="writes cov">
+        <div>
+          <b>Changes as they happen</b>
+          <small>The PLC sends each change, looking every {{ modelValue.intervalMs || 1000 }} ms, instead of every point being read. For one runtime per PLC.</small>
+        </div>
+        <button type="button" class="pb-switch" role="switch" :aria-checked="modelValue.device?.notify === true" aria-label="Changes as they happen" @click="setDevice('notify', modelValue.device?.notify === true ? undefined : true)" />
+      </div>
     </template>
     <template v-else-if="protocol === 'bacnet'">
       <div class="form-row">

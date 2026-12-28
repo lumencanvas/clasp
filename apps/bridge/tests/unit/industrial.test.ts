@@ -55,6 +55,19 @@ describe('industrial connections', () => {
     expect(log).toBe('BACnet 10.0.0.40:47809, 1 point, writes on')
   })
 
+  it('have a TwinCAT PLC send its changes', () => {
+    const { request } = bridgeSpec({
+      type: 'ads',
+      name: 'Line',
+      host: '10.0.0.5',
+      namespace: '/ads/line',
+      device: { target_net_id: '5.80.201.7.1.1', notify: true },
+      points: [{ name: 'temp', source: 'MAIN.fTemp' }],
+    })
+    expect(request.source).toBe('ads')
+    expect(request.config).toMatchObject({ target_net_id: '5.80.201.7.1.1', notify: true, writes: false })
+  })
+
   it('keep writes off unless they are turned on', () => {
     expect(bridgeSpec(press).request.config.writes).toBe(false)
   })
