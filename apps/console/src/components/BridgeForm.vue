@@ -137,7 +137,9 @@ function shown(o: OptionInfo): string {
  *  points. Null until it has an address; undefined if it cannot. */
 const browseWith = computed<HostedBridge | null | undefined>(() => {
   if (!protocol.value?.browses) return undefined
-  if (!draft.value.addr?.trim()) return null
+  // GOOSE can be looked for in a capture file, with no interface.
+  const capture = draft.value.protocol === 'iec61850-goose' && typeof options.value.capture === 'string' && options.value.capture.trim()
+  if (!draft.value.addr?.trim() && !capture) return null
   const b = cleaned()
   if (b.options) {
     const opts = { ...b.options }
@@ -175,7 +177,9 @@ function fileSaid(o: OptionInfo): string {
   if (o.key === 'scl') {
     const ieds = (text.match(/<IED\b/g) ?? []).length
     const sets = (text.match(/<DataSet\b/g) ?? []).length
-    return `${ieds} IED${ieds === 1 ? '' : 's'}, ${sets} data set${sets === 1 ? '' : 's'}, ${lines} lines.`
+    const gcbs = (text.match(/<GSEControl\b/g) ?? []).length
+    const goose = gcbs ? `, ${gcbs} GOOSE control block${gcbs === 1 ? '' : 's'}` : ''
+    return `${ieds} IED${ieds === 1 ? '' : 's'}, ${sets} data set${sets === 1 ? '' : 's'}${goose}, ${lines} lines.`
   }
   return o.key === 'dbc' ? `${messages} messages, ${signals} signals, ${lines} lines.` : `${lines} lines.`
 }
@@ -190,6 +194,7 @@ const groupNames = computed(() => {
 })
 const addrLabel = computed(() => {
   const kind = protocol.value?.addr_kind
+  if (protocol.value?.name === 'iec61850-goose') return 'Network interface'
   return kind === 'bind' ? 'Listen on' : kind === 'broker' ? 'Broker' : kind === 'url' ? 'Server URL' : kind === 'device' ? 'Device' : kind === 'serial' ? 'Serial port' : 'MIDI input'
 })
 
@@ -271,10 +276,10 @@ function submit() {
           <span v-if="devices && !devices.midi_inputs.length" class="dim" style="font-size: 12px">No MIDI input found on this machine. Plug it in and look again.</span>
         </template>
         <template v-else>
-          <input v-model="draft.addr" class="in m" :placeholder="protocol.default_addr ?? (protocol.addr_kind === 'device' ? '10.0.0.5' : protocol.name === 'opcua' ? 'opc.tcp://10.0.0.5:4840' : protocol.name === 'mtconnect' ? 'http://10.0.0.20:5000' : '')" spellcheck="false" :list="bindChoices.length ? `binds-${protocol.name}` : undefined" />
+          <input v-model="draft.addr" class="in m" :placeholder="protocol.name === 'iec61850-goose' ? 'eth0' : protocol.default_addr ?? (protocol.addr_kind === 'device' ? '10.0.0.5' : protocol.name === 'opcua' ? 'opc.tcp://10.0.0.5:4840' : protocol.name === 'mtconnect' ? 'http://10.0.0.20:5000' : '')" spellcheck="false" :list="bindChoices.length ? `binds-${protocol.name}` : undefined" />
           <datalist v-if="bindChoices.length" :id="`binds-${protocol.name}`"><option v-for="b in bindChoices" :key="b" :value="b" /></datalist>
           <span v-if="protocol.addr_kind === 'bind'" class="dim" style="font-size: 12px">0.0.0.0 takes packets from the whole network; 127.0.0.1 from this machine only. Left empty: {{ protocol.default_addr }}.</span>
-          <span v-if="protocol.addr_kind === 'device'" class="dim" style="font-size: 12px">The device's host or IP address, with :port if it is not the protocol's own (502 for Modbus, 102 for S7, 9600 for FINS, 3671 for KNX, 2404 for IEC 104, 44818 for EtherNet/IP, 48898 for ADS). MELSEC has no standard port: give the one its Ethernet settings open for MC protocol, such as :5000.</span>
+          <span v-if="protocol.addr_kind === 'device' && protocol.name !== 'iec61850-goose'" class="dim" style="font-size: 12px">The device's host or IP address, with :port if it is not the protocol's own (502 for Modbus, 102 for S7, 9600 for FINS, 3671 for KNX, 2404 for IEC 104, 44818 for EtherNet/IP, 48898 for ADS). MELSEC has no standard port: give the one its Ethernet settings open for MC protocol, such as :5000.</span>
           <span v-if="protocol.name === 'bacnet'" class="dim" style="font-size: 12px">The device's IPv4 address, port 47808 unless given. Devices on MS/TP behind a BACnet router are not reached yet. Writes go at priority 16 unless set below; writing null gives the priority back.</span>
           <span v-if="protocol.name === 'logix'" class="dim" style="font-size: 12px">The controller's own Ethernet port, or an EtherNet/IP module in its chassis (a 1756-EN2T) with the controller's slot below. A tag takes writes only if its External Access is Read/Write.</span>
           <span v-if="protocol.name === 'ads'" class="dim" style="font-size: 12px">The PLC's TwinCAT computer. The PLC needs a route for this one, made in TwinCAT XAE (SYSTEM, Routes) or from the TwinCAT tray icon: this computer's AMS NetId (its address and .1.1 unless set below) at its address. TwinCAT takes one ADS connection from a computer, so another ADS program here, such as XAE online, takes it from this gateway.</span>
@@ -291,6 +296,7 @@ function submit() {
           <span v-if="protocol.name === 'knx'" class="dim" style="font-size: 12px">The KNX IP interface's address, port 3671 unless given; over TCP if the interface offers it (newer ones do), which notices a lost link at once. For routing, this computer's network address on the KNX IP router's network, or empty for the default. An interface takes only a few tunnels: close ETS's if it says none is free.</span>
           <span v-if="protocol.name === 'iec104'" class="dim" style="font-size: 12px">The outstation's (RTU's or gateway's) address, port 2404 unless given. Its common address, if not 1, goes under common address below. The station is asked for all its values once connected and then sends changes by itself; counters are read when connected, and every so often if asked. Most stations accept only masters they are set up for: ask for this computer's address to be added.</span>
           <span v-if="protocol.name === 'iec61850'" class="dim" style="font-size: 12px">The IED's address, port 102 unless given. Browse it for its logical devices, nodes and report control blocks. Name report control blocks under reports to have their data sets' points sent on change (a buffered one, BR, keeps what happened while the gateway was away); the rest are read every interval. A report control block is taken by one client at a time: pick one no SCADA master uses. Controls are checked against the bay's local or remote switch with origin below.</span>
+          <span v-if="protocol.name === 'iec61850-goose'" class="dim" style="font-size: 12px">The network interface the station bus reaches this machine on, such as eth0: a port the IEDs' VLAN is on, or one the switch mirrors it to. Listening to Ethernet takes root or CAP_NET_RAW for the relay. Or leave it empty and give a capture file (pcap) to play below, to try the points away from the substation. GOOSE is listened to, never sent: a trip or a breaker's position comes within milliseconds, and a stream that goes silent past its time allowed to live makes its points bad.</span>
           <span v-if="protocol.name === 'opcua-pubsub'" class="dim" style="font-size: 12px">Where the publishers send: a UDP multicast group such as opc.udp://239.0.0.1:4840 (joined on every interface unless one is given below), a unicast address of this machine such as opc.udp://0.0.0.0:4840, or a broker, mqtt://host or mqtts://host, for UADP or JSON on the topics below. Every data set heard comes in, named by its metadata: over UDP the gateway asks a publisher for it; a publisher that sends none can have it given under datasets. Read only.</span>
           <span v-if="protocol.name === 'mtconnect'" class="dim" style="font-size: 12px">The MTConnect agent's URL, such as http://10.0.0.20:5000 (http:// and port 5000 are added when left out), the one whose /probe page shows XML. Every machine it has comes in with each data item learned; a path after the host reads one device. Read only.</span>
           <span v-if="protocol.name === 'ttn'" class="dim" style="font-size: 12px">The cluster's MQTT server, such as mqtts://eu1.cloud.thethings.network (nam1 or au1 elsewhere). The username is the application's (my-app@ttn) and the password an API key from its MQTT integration page.</span>
