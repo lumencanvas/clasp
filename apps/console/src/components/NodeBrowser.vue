@@ -9,7 +9,8 @@ import { api } from '../lib/api'
 import { accessWords, ordered, shownValue, type Browsed, type Found } from '../lib/browse'
 import type { HostedBridge } from '../lib/bridges'
 
-// `device` is what it is called: server (OPC UA) or controller (Logix).
+// `device` is what it is called: server (OPC UA), controller (Logix) or
+// bus (M-Bus, whose meters are found with a search).
 const props = withDefaults(defineProps<{ bridge: HostedBridge; have: string[]; device?: string }>(), { device: 'server' })
 const emit = defineEmits<{ add: [found: Found[]]; close: [] }>()
 
@@ -17,7 +18,7 @@ interface Step {
   at?: string
   label: string
 }
-const trail = ref<Step[]>([{ label: props.device === 'controller' ? 'Controller' : 'Objects' }])
+const trail = ref<Step[]>([{ label: props.device === 'controller' ? 'Controller' : props.device === 'bus' ? 'Bus' : 'Objects' }])
 const result = ref<Browsed | null>(null)
 const problem = ref('')
 const looking = ref(false)
@@ -125,7 +126,7 @@ onMounted(() => look())
       <span v-if="result.more" class="dim" style="font-size: 12px">There is more here than the first 1000 shown.</span>
       <div class="row" style="gap: 8px; flex-wrap: wrap">
         <button type="button" class="btn sm p" :disabled="!picked.size" @click="add">Add {{ picked.size || '' }} point{{ picked.size === 1 ? '' : 's' }}</button>
-        <span class="dim" style="font-size: 12px">Points are added read only{{ device === 'server' ? ', with the unit and range the server gives' : '' }}. Make one readwrite in the table to write to it.</span>
+        <span class="dim" style="font-size: 12px">{{ device === 'bus' ? 'Points are added read only, with the unit the gateway gives the quantity: change it in the table for another.' : `Points are added read only${device === 'server' ? ', with the unit and range the server gives' : ''}. Make one readwrite in the table to write to it.` }}</span>
       </div>
     </template>
   </div>

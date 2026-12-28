@@ -22,10 +22,13 @@ const points = computed(() => props.modelValue ?? [])
 const logix = computed(() => props.protocol === 'logix')
 const ads = computed(() => props.protocol === 'ads')
 const bacnet = computed(() => props.protocol === 'bacnet')
+// An M-Bus meter's records come with their own encoding and unit: the
+// gateway turns each quantity into one unit, or the point's.
+const mbus = computed(() => props.protocol === 'mbus')
 const typed = computed(() => props.protocol === 'opcua' || logix.value || ads.value || bacnet.value)
 // What the device is called: an OPC UA server, a Logix controller, a
 // TwinCAT PLC, a BACnet device.
-const device = computed(() => (logix.value ? 'controller' : ads.value ? 'PLC' : bacnet.value ? 'device' : 'server'))
+const device = computed(() => (mbus.value ? 'bus' : logix.value ? 'controller' : ads.value ? 'PLC' : bacnet.value ? 'device' : 'server'))
 // S7 values are big endian, as S7 CPUs hold them, and MELSEC and Omron
 // values low word first, as their CPUs hold them: no byte order either.
 const s7 = computed(() => props.protocol === 's7')
@@ -38,9 +41,11 @@ const iec104 = computed(() => props.protocol === 'iec104')
 // A CAN signal's layout and byte order are the DBC file's.
 const can = computed(() => props.protocol === 'can')
 const j1939 = computed(() => props.protocol === 'j1939')
-const ordered = computed(() => !typed.value && !s7.value && !melsec.value && !fins.value && !knx.value && !iec104.value && !can.value && !j1939.value)
+const ordered = computed(() => !typed.value && !s7.value && !melsec.value && !fins.value && !knx.value && !iec104.value && !can.value && !j1939.value && !mbus.value)
 const sourceHint = computed(() =>
-  j1939.value
+  mbus.value
+    ? "the meter, then its record: 5 energy for the meter at primary address 5, or 12345678 energy by the number printed on it (its secondary address, for a bus whose meters all sit at 0). A record is named as the meter sends it: energy, volume, power, flow temperature, return temperature, volume storage 1 for the value it stored on the last due date, power maximum, energy tariff 2. Or record 3 for the fourth record as sent, status for the meter's error bits, meter for who it is. Energy comes in kWh, volume in m³, power in kW, temperatures in °C, whatever the meter sends; give a unit, MWh or GJ, for another. A meter that reports an error makes its values uncertain. Meters are read only."
+    : j1939.value
     ? "a signal of the DBC file, EEC1.EngineSpeed, heard from any node, or from one: EEC1.EngineSpeed from 0. Add request for a message sent only when asked, such as engine hours; the gateway asks every so often. A parameter group written out: 61444 24|16@1+ (0.125,0). Or one the gateway reads itself: DM1 (active trouble codes and lamps, by node), DM2 (previous ones), VIN, nodes (each node's NAME). A value the node sends as not available is bad, not a number."
     : can.value
     ? 'a signal of the DBC file, Message.Signal (EngineData.EngineSpeed, or 0x100.EngineSpeed by its frame), or one written out as a DBC does: 0x123 8|16@1- (0.1,0) is 16 bits from bit 8, Intel order, signed, a tenth a step. With a DBC file and no points, every signal is one. A write sends the message once, with its other signals as last heard.'
@@ -64,9 +69,9 @@ const sourceHint = computed(() =>
       ? 'an S7 address as STEP 7 writes it: DB1.DBD4, DB1.DBX0.1 for a bit, MW10, IW2, PQW256 (only written), T5. Its size letter fits the type: W for an int, D for a real or dint, B for a byte, and for a string the byte it starts at.'
       : '40001, hr:0, coil:5, 40001.3 for one bit, 40001@2 for unit 2.',
 )
-const sourceExample = computed(() => (j1939.value ? 'EEC1.EngineSpeed from 0' : can.value ? 'EngineData.EngineSpeed' : iec104.value ? '4001' : knx.value ? '1/2/3 9.001' : bacnet.value ? 'AV3' : ads.value ? 'MAIN.fTemp' : logix.value ? 'Line_Speed' : typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : melsec.value || fins.value ? 'D100' : '40001'))
+const sourceExample = computed(() => (mbus.value ? '5 energy' : j1939.value ? 'EEC1.EngineSpeed from 0' : can.value ? 'EngineData.EngineSpeed' : iec104.value ? '4001' : knx.value ? '1/2/3 9.001' : bacnet.value ? 'AV3' : ads.value ? 'MAIN.fTemp' : logix.value ? 'Line_Speed' : typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : melsec.value || fins.value ? 'D100' : '40001'))
 const csvExample = computed(() =>
-  j1939.value ? 'name,source,access\nrpm,EEC1.EngineSpeed from 0,read\nhours,HOURS.EngineTotalHours from 0 request,read\nfaults,DM1,read' : can.value ? 'name,source,access\nrpm,EngineData.EngineSpeed,read\ngear,EngineData.Gear,readwrite' : iec104.value ? 'name,source,access\nbreaker,100,read\ntrip,5000 single sbo,write' : knx.value ? 'name,source,access\nlamp,1/1/1 1.001,readwrite\ntemp,3/0/1 9.001,read' : bacnet.value ? 'name,source,unit\nsetpoint,AV3,C' : ads.value ? 'name,source,unit\ntemp,MAIN.fTemp,C' : logix.value ? 'name,source,unit\nspeed,Line_Speed,m/min' : typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : melsec.value || fins.value ? 'name,source,type,unit\ntemp,D100,float32,C' : 'name,source,type,unit\ntemp,40001,float32,C',
+  mbus.value ? 'name,source,unit\nheat,5 energy,kWh\nheat_last_year,5 energy storage 1,MWh\nsupply,5 flow temperature,\nwater,12345678 volume,m³' : j1939.value ? 'name,source,access\nrpm,EEC1.EngineSpeed from 0,read\nhours,HOURS.EngineTotalHours from 0 request,read\nfaults,DM1,read' : can.value ? 'name,source,access\nrpm,EngineData.EngineSpeed,read\ngear,EngineData.Gear,readwrite' : iec104.value ? 'name,source,access\nbreaker,100,read\ntrip,5000 single sbo,write' : knx.value ? 'name,source,access\nlamp,1/1/1 1.001,readwrite\ntemp,3/0/1 9.001,read' : bacnet.value ? 'name,source,unit\nsetpoint,AV3,C' : ads.value ? 'name,source,unit\ntemp,MAIN.fTemp,C' : logix.value ? 'name,source,unit\nspeed,Line_Speed,m/min' : typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : melsec.value || fins.value ? 'name,source,type,unit\ntemp,D100,float32,C' : 'name,source,type,unit\ntemp,40001,float32,C',
 )
 const columns = computed(() => (ordered.value ? 12 : 11))
 const flagged = computed(() => namedPoint(props.problem))
@@ -176,7 +181,7 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
     <div class="row" style="justify-content: space-between; flex-wrap: wrap; gap: 8px">
       <span class="dim" style="font-size: 12px">Points: each a param under the namespace, read from <b>source</b>, {{ sourceHint }}</span>
       <div class="row" style="gap: 6px">
-        <button v-if="browse !== undefined" type="button" class="btn sm" :disabled="!browse" :title="browse ? undefined : logix || ads || bacnet ? `Give the ${device}'s address first` : 'Give the server\'s URL first'" :aria-expanded="browsing" @click="browsing = !browsing">Browse the {{ device }}</button>
+        <button v-if="browse !== undefined" type="button" class="btn sm" :disabled="!browse" :title="browse ? undefined : mbus ? 'Give the serial port or gateway first' : logix || ads || bacnet ? `Give the ${device}'s address first` : 'Give the server\'s URL first'" :aria-expanded="browsing" @click="browsing = !browsing">Browse the {{ device }}</button>
         <button type="button" class="btn sm" @click="pasting = !pasting">{{ pasting ? 'Close' : 'Paste CSV' }}</button>
         <button v-if="points.length" type="button" class="btn sm" @click="download">Download CSV</button>
       </div>
