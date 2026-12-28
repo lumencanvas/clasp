@@ -30,6 +30,7 @@ const GATEWAYS: &[&str] = &[
     "mtconnect",
     "knx",
     "iec104",
+    "iec61850",
     "can",
     "j1939",
     "canopen",

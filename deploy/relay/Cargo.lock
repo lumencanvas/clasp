@@ -1239,6 +1239,7 @@ dependencies = [
  "fins",
  "futures",
  "iec60870",
+ "iec61850-kit",
  "if-addrs",
  "knust",
  "mbus-kit",
@@ -2809,6 +2810,12 @@ dependencies = [
  "futures-core",
  "tokio",
 ]
+
+[[package]]
+name = "iec61850-kit"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "195021501f1dd3ed8d4e73a24360fc284d00c21488ca8df65daaf84c942ea396"
 
 [[package]]
 name = "if-addrs"

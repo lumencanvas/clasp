@@ -70,7 +70,7 @@ enum Commands {
         /// socketio, modbus, modbus-rtu, opcua, opcua-server, s7, melsec, fins,
         /// logix, ads, bacnet, sparkplug, sparkplug-edge, zigbee2mqtt,
         /// zwave-js-ui, chirpstack, ttn, mtconnect, opcua-pubsub, knx, iec104,
-        /// can, j1939, canopen, mbus
+        /// iec61850, can, j1939, canopen, mbus
         #[arg(short, long, env = "CLASP_BRIDGE_PROTOCOL")]
         bridge_type: String,
 

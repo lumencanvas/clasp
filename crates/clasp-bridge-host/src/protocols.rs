@@ -11,6 +11,7 @@ mod can;
 mod canopen;
 mod fins;
 mod iec104;
+mod iec61850;
 mod knx;
 mod mbus;
 mod melsec;
@@ -265,6 +266,7 @@ fn all() -> Vec<ProtocolInfo> {
         pubsub::info_pubsub(),
         knx::info_knx(),
         iec104::info_iec104(),
+        iec61850::info_iec61850(),
         can::info_can(),
         can::info_j1939(),
         canopen::info_canopen(),
@@ -767,6 +769,7 @@ mod tests {
             "mtconnect",
             "knx",
             "iec104",
+            "iec61850",
             "can",
             "j1939",
             "canopen",
