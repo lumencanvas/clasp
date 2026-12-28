@@ -13,7 +13,7 @@ use serde::Serialize;
 pub const MOST_FOUND: usize = 1000;
 
 /// One thing found on the device.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Found {
     /// Its source, as a point names it: for OPC UA a node id, by
     /// namespace URI when it is not in namespace 0; for Logix a tag's
@@ -65,6 +65,7 @@ pub fn browses(protocol: &str) -> bool {
         || (cfg!(feature = "logix") && protocol == "logix")
         || (cfg!(feature = "ads") && protocol == "ads")
         || (cfg!(feature = "bacnet") && protocol == "bacnet")
+        || (cfg!(feature = "iec61850") && protocol == "iec61850")
         || (cfg!(feature = "mbus") && protocol == "mbus")
         || (cfg!(feature = "can") && protocol == "canopen")
         || (cfg!(feature = "opcua-pubsub") && protocol == "opcua-pubsub")
@@ -100,6 +101,11 @@ pub async fn browse(spec: &BridgeSpec, at: Option<&str>) -> Result<Browsed, Stri
     if spec.protocol == "bacnet" {
         let settings = crate::bacnet::Settings::from_options(&spec.addr, &options)?;
         return crate::bacnet::browse(&settings, at).await;
+    }
+    #[cfg(feature = "iec61850")]
+    if spec.protocol == "iec61850" {
+        let settings = crate::iec61850::Settings::from_options(&spec.addr, &options)?;
+        return crate::iec61850::browse(&settings, at).await;
     }
     #[cfg(feature = "mbus")]
     if spec.protocol == "mbus" {

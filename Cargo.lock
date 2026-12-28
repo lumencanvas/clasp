@@ -1802,6 +1802,7 @@ dependencies = [
  "fins",
  "futures",
  "iec60870",
+ "iec61850-kit",
  "if-addrs",
  "knust",
  "mbus-kit",
@@ -3843,6 +3844,15 @@ checksum = "9c7dde8f37e1109dd6f6a5abcdf13a6342b8bb9489455c4634d1ef9f0203d45e"
 dependencies = [
  "futures-core",
  "tokio",
+]
+
+[[package]]
+name = "iec61850-kit"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "195021501f1dd3ed8d4e73a24360fc284d00c21488ca8df65daaf84c942ea396"
+dependencies = [
+ "roxmltree",
 ]
 
 [[package]]

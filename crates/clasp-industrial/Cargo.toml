@@ -42,6 +42,9 @@ mbus = ["dep:mbus-kit", "dep:tokio-serial"]
 logix = ["dep:enip"]
 # Beckhoff TwinCAT PLCs over ADS.
 ads = ["dep:ads"]
+# IEC 61850 IEDs (protection relays, bay controllers) over MMS: reads,
+# reports, settings and controls.
+iec61850 = ["dep:iec61850-kit"]
 # BACnet/IP devices, read by ReadPropertyMultiple or changes of value.
 bacnet = ["dep:bacnet-client", "dep:bacnet-transport", "dep:bacnet-types", "dep:bacnet-encoding", "dep:bytes"]
 # Sparkplug B host application: the edge nodes on an MQTT broker.
@@ -89,6 +92,8 @@ srad-client = { version = "0.4", optional = true }
 srad-eon = { version = "0.6", optional = true }
 srad-types = { version = "0.4", optional = true }
 ads = { version = "0.4.4", optional = true }
+# Exact: its client is used on a worker thread and its errors read by kind.
+iec61850-kit = { version = "=0.9.0", default-features = false, features = ["client"], optional = true }
 base64 = { workspace = true, optional = true }
 
 [[example]]
@@ -106,6 +111,10 @@ required-features = ["sparkplug"]
 [[example]]
 name = "ads_sim"
 required-features = ["ads"]
+
+[[example]]
+name = "iec61850_sim"
+required-features = ["iec61850"]
 
 [[example]]
 name = "bacnet_sim"
@@ -152,6 +161,8 @@ fins = { version = "0.1", path = "../fins", features = ["server"] }
 mtconnect = { version = "0.1", path = "../mtconnect", features = ["server"] }
 knust = { version = "0.6", features = ["server"] }
 enip = { version = "0.1", path = "../enip", features = ["server"] }
+# An IED for the IEC 61850 tests and examples/iec61850_sim.rs.
+iec61850-kit = { version = "=0.9.0", default-features = false, features = ["client", "server"] }
 # A BACnet device for the BACnet tests and examples/bacnet_sim.rs.
 bacnet-server = "0.16"
 bacnet-objects = "0.16"

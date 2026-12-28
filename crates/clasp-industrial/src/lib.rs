@@ -40,6 +40,8 @@ mod fake;
 pub mod fins;
 #[cfg(feature = "iec104")]
 pub mod iec104;
+#[cfg(feature = "iec61850")]
+pub mod iec61850;
 #[cfg(feature = "knx")]
 pub mod knx;
 #[cfg(feature = "logix")]
@@ -100,6 +102,7 @@ const ALL: &[&str] = &[
     "bacnet",
     "knx",
     "iec104",
+    "iec61850",
     "can",
     "j1939",
     "canopen",
@@ -132,6 +135,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("mtconnect", cfg!(feature = "mtconnect")),
         ("knx", cfg!(feature = "knx")),
         ("iec104", cfg!(feature = "iec104")),
+        ("iec61850", cfg!(feature = "iec61850")),
         ("can", cfg!(feature = "can")),
         ("j1939", cfg!(feature = "can")),
         ("canopen", cfg!(feature = "can")),
@@ -228,6 +232,10 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "iec104")]
     if protocol == "iec104" {
         names.extend(iec104::OPTIONS);
+    }
+    #[cfg(feature = "iec61850")]
+    if protocol == "iec61850" {
+        names.extend(iec61850::OPTIONS);
     }
     #[cfg(feature = "can")]
     if protocol == "can" {
@@ -396,6 +404,28 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
                 .map_err(BridgeError::Mapping)?;
             let make: bridge::MakeDriver = Box::new(move |device| {
                 Ok(Box::new(ads::AdsDriver::new(settings.clone(), device)?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "iec61850")]
+        "iec61850" => {
+            let settings = iec61850::Settings::from_options(&spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            let device = Device::build(
+                &options,
+                &iec61850::Iec61850Sources,
+                iec61850::OPTIONS,
+                "/iec61850",
+            )
+            .map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                Ok(Box::new(iec61850::Iec61850Driver::new(
+                    settings.clone(),
+                    device,
+                )?))
             });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(
