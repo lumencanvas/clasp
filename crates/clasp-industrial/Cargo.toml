@@ -34,6 +34,8 @@ mtconnect = ["dep:mtconnect"]
 knx = ["dep:knust"]
 # IEC 60870-5-104 telecontrol stations (substations, utilities).
 iec104 = ["dep:iec60870"]
+# CAN buses with DBC signals: slcan serial adapters everywhere, SocketCAN on Linux.
+can = ["dep:can-dbc", "dep:tokio-serial", "dep:socketcan"]
 # Allen-Bradley Logix controllers over EtherNet/IP.
 logix = ["dep:enip"]
 # Beckhoff TwinCAT PLCs over ADS.
@@ -66,6 +68,7 @@ fins = { version = "0.1", path = "../fins", optional = true }
 mtconnect = { version = "0.1", path = "../mtconnect", optional = true }
 knust = { version = "0.6", optional = true }
 iec60870 = { version = "0.6", optional = true, default-features = false, features = ["std", "cs104", "tokio"] }
+can-dbc = { version = "12", optional = true, default-features = false }
 bacnet-client = { version = "0.16", default-features = false, optional = true }
 bacnet-transport = { version = "0.16", optional = true }
 bacnet-types = { version = "0.16", optional = true }
@@ -108,8 +111,15 @@ name = "iec104_sim"
 required-features = ["iec104"]
 
 [[example]]
+name = "can_sim"
+required-features = ["can"]
+
+[[example]]
 name = "zigbee2mqtt_sim"
 required-features = ["mqtt-profiles"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+socketcan = { version = "4", optional = true, default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "tcp-server"] }

@@ -30,6 +30,7 @@ const GATEWAYS: &[&str] = &[
     "mtconnect",
     "knx",
     "iec104",
+    "can",
 ];
 
 /// The namespace `bridge` publishes in, if it is a gateway.

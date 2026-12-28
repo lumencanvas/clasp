@@ -101,6 +101,7 @@ bridges = [
     "clasp-bridge-host/mtconnect",
     "clasp-bridge-host/knx",
     "clasp-bridge-host/iec104",
+    "clasp-bridge-host/can",
     "clasp-bridge-host/logix",
     "clasp-bridge-host/ads",
     "clasp-bridge-host/bacnet",

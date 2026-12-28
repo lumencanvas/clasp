@@ -7,6 +7,7 @@
 use crate::hosted::default_addr;
 use serde::Serialize;
 
+mod can;
 mod fins;
 mod iec104;
 mod knx;
@@ -40,8 +41,9 @@ pub struct ProtocolInfo {
 pub struct OptionInfo {
     pub key: &'static str,
     /// `text`, `number`, `flag`, `list` (of texts or numbers), `choice`,
-    /// `json` (an object, such as named poll intervals) or `points` (a
-    /// table of device points, see `clasp_industrial::PointConfig`).
+    /// `json` (an object, such as named poll intervals), `file` (long
+    /// text, such as a DBC file, pasted or loaded from a file) or `points`
+    /// (a table of device points, see `clasp_industrial::PointConfig`).
     pub kind: &'static str,
     /// For a choice, the values it takes.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
@@ -259,6 +261,7 @@ fn all() -> Vec<ProtocolInfo> {
         mtconnect::info_mtconnect(),
         knx::info_knx(),
         iec104::info_iec104(),
+        can::info_can(),
         info(
             "logix",
             "Allen-Bradley Logix",
@@ -752,6 +755,7 @@ mod tests {
             "mtconnect",
             "knx",
             "iec104",
+            "can",
         ] {
             assert!(names.contains(&name), "{name} is not described");
         }

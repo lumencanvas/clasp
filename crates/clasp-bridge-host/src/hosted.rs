@@ -209,6 +209,15 @@ impl HostedBridge {
                 device: Some(addr),
                 ..Reach::default()
             },
+            // An slcan adapter behind a TCP serial server is connected to.
+            "can" if addr.starts_with("tcp://") || addr.starts_with("slcan+tcp://") => Reach {
+                connects: Some(addr),
+                ..Reach::default()
+            },
+            "can" => Reach {
+                device: Some(addr),
+                ..Reach::default()
+            },
             "websocket" if option("mode") == Some("client") => Reach {
                 connects: Some(addr),
                 ..Reach::default()

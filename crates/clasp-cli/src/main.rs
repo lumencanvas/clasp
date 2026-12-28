@@ -69,7 +69,7 @@ enum Commands {
         /// Protocol: osc, midi, artnet, sacn, dmx, mqtt, websocket, http,
         /// socketio, modbus, modbus-rtu, opcua, opcua-server, s7, melsec, fins,
         /// logix, ads, bacnet, sparkplug, sparkplug-edge, zigbee2mqtt,
-        /// zwave-js-ui, chirpstack, ttn, mtconnect, knx, iec104
+        /// zwave-js-ui, chirpstack, ttn, mtconnect, knx, iec104, can
         #[arg(short, long, env = "CLASP_BRIDGE_PROTOCOL")]
         bridge_type: String,
 
