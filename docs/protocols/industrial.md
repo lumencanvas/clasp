@@ -16,6 +16,7 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | OPC UA out: the router's params served as an OPC UA server, for SCADA, HMIs and historians | `opcua-server` | [OPC UA](opcua.md#serving-the-router) |
 | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs, over S7comm | `s7` | [Siemens S7](s7.md) |
 | Mitsubishi MELSEC iQ-R, iQ-F (FX5), Q and L PLCs, over the MC protocol (SLMP) | `melsec` | [Mitsubishi MELSEC](melsec.md) |
+| Omron CS1, CJ1, CJ2, CP1, CP2, NJ and NX PLCs, over FINS/UDP or FINS/TCP | `fins` | [Omron FINS](fins.md) |
 | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers, over EtherNet/IP | `logix` | [Allen-Bradley Logix](logix.md) |
 | Beckhoff TwinCAT 2 and TwinCAT 3 PLCs, over ADS | `ads` | [Beckhoff TwinCAT (ADS)](ads.md) |
 | Building controllers, air handlers, VAV boxes and meters, over BACnet/IP | `bacnet` | [BACnet/IP](bacnet.md) |
@@ -27,7 +28,7 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 
-- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b melsec`, `-b logix`, `-b ads`, `-b bacnet`, `-b sparkplug`, `-b zigbee2mqtt`, `-b zwave-js-ui`, `-b chirpstack` or `-b ttn` on any machine that reaches the device and the router.
+- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b melsec`, `-b fins`, `-b logix`, `-b ads`, `-b bacnet`, `-b sparkplug`, `-b zigbee2mqtt`, `-b zwave-js-ui`, `-b chirpstack` or `-b ttn` on any machine that reaches the device and the router.
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 
@@ -60,8 +61,8 @@ A gateway reads only the points it is given. Each point has a name, which is its
 | `name` | Unique on the device: letters, digits, `_`, `-` and `.` |
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace, if not the name, such as `tank/level` |
-| `type` | `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, or `string` with `length` in bytes (for S7, the STRING's declared length; for MELSEC, two characters to a word). The IEC names `sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint` and `lword` work too. Left out, a register is `uint16` (a MELSEC word device `int16`) and a coil or bit is `bool`; OPC UA, Logix and BACnet values come typed from the device. |
-| `order` | How a value wider than one register is laid out: `ABCD` (big endian, the default), `CDAB` (words swapped, common on PLCs), `BADC` (bytes swapped) or `DCBA` (little endian). On a MELSEC PLC the default is the CPU's own layout, low word first, so leave it out there. |
+| `type` | `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, or `string` with `length` in bytes (for S7, the STRING's declared length; for MELSEC and FINS, two characters to a word). The IEC names `sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint` and `lword` work too. Left out, a register is `uint16` (a MELSEC word device or an Omron word `int16`) and a coil or bit is `bool`; OPC UA, Logix and BACnet values come typed from the device. |
+| `order` | How a value wider than one register is laid out: `ABCD` (big endian, the default), `CDAB` (words swapped, common on PLCs), `BADC` (bytes swapped) or `DCBA` (little endian). On a MELSEC or Omron PLC the default is the CPU's own layout, low word first, so leave it out there. |
 | `scale` | `{"gain": 0.1, "offset": 0}`, or two points of a line: `{"raw": [0, 27648], "eng": [0, 100]}`. A scaled point is a float on the router. |
 | `deadband` | Send a change only this big or bigger: a number, or a percent of `range` such as `"2%"` |
 | `unit`, `range`, `description` | Announced with the point; `range` also bounds writes |

@@ -185,7 +185,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `logix`, `ads`, `bacnet`, `sparkplug`, `sparkplug-edge`, `zigbee2mqtt`, `zwave-js-ui`, `chirpstack`, `ttn` |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `sparkplug`, `sparkplug-edge`, `zigbee2mqtt`, `zwave-js-ui`, `chirpstack`, `ttn` |
 | `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, device, MIDI port or serial port (table below) |
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
@@ -211,6 +211,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `opcua-server` | `/plant` | Where it listens (`127.0.0.1:4840`; `:4840` for every interface) | `writes` (false), `endpoint_host`, `security` (`none` or `encrypt`), `username`, `password`, `trust_clients` (false), `pki_dir` (`pki/opcua-server/<id>`), `namespace_uri` (`urn:clasp`). See [Serving the Router](../protocols/opcua.md#serving-the-router). |
 | `s7` | `/s7` | The PLC, `host` or `host:port` (port 102), required | `points` or `points_csv` (required; a TIA Portal tag table works), `rack` (0), `slot` (1), `connection` (`pg`, `op`, `basic`), `local_tsap` and `remote_tsap` (for a LOGO!, instead of rack and slot), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000), `max_gap`, `max_block` (222). See [Siemens S7](../protocols/s7.md) |
 | `melsec` | `/melsec` | The PLC, `host:port`, the port its Ethernet settings open for MC protocol, required | `points` or `points_csv` (required), `series` (`q`, `iqr` or `iqf`), `code` (`binary` or `ascii`), `transport` (`tcp` or `udp`), `frame` (`3e` or `4e`), `network` (0), `station` (255), `module_io` (`03FF`), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000), `max_gap`, `max_block` (960 words, 7168 bits). See [Mitsubishi MELSEC](../protocols/melsec.md) |
+| `fins` | `/fins` | The PLC, `host` or `host:port` (port 9600), required | `points` or `points_csv` (required), `transport` (`udp` or `tcp`), `node` (from the PLC's IP address, or told over TCP), `local_node`, `network` (0), `unit` (0), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000), `max_gap`, `max_block` (999). See [Omron FINS](../protocols/fins.md) |
 | `logix` | `/logix` | The device in front of the controller, `host` or `host:port` (port 44818), required | `points` or `points_csv` (required; a Studio 5000 tag export works), `slot` (0) or `route` (`1,2,2,10.0.0.9,1,0`, or `direct` for a Micro800), `messaging` (`connected` or `unconnected`), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000). See [Allen-Bradley Logix](../protocols/logix.md) |
 | `ads` | `/ads` | The PLC, `host` or `host:port` (port 48898), required; it needs a route for this computer | `points` or `points_csv` (required), `ams_net_id` (this computer's address and `.1.1`), `target_net_id` (asked of the PLC), `ams_port` (851; 801 for TwinCAT 2), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000). See [Beckhoff TwinCAT (ADS)](../protocols/ads.md) |
 | `bacnet` | `/bacnet` | The device, `host` or `host:port` (UDP port 47808), required | `points` or `points_csv` (required), `device_id`, `priority` (16), `interval_ms` (1000), `groups`, `writes` (false), `cov` (false), `cov_lifetime_s` (300), `status_flags` (true), `batch` (20), `local_port` (any), `interface`, `timeout_ms` (3000), `retries` (1). See [BACnet/IP](../protocols/bacnet.md) |
@@ -248,6 +249,9 @@ clasp bridge -b s7 -a 10.0.0.8 -o slot=2 -o namespace=/plant/oven -o points=@poi
 
 # An FX5's devices as /plant/press/*, on the port its SLMP settings open
 clasp bridge -b melsec -a 192.168.3.250:5000 -o series=iqf -o namespace=/plant/press -o points=@points.json
+
+# An Omron CJ2's memory as /plant/pack/*, over FINS/TCP
+clasp bridge -b fins -a 192.168.250.1 -o transport=tcp -o namespace=/plant/pack -o points=@points.json
 
 # A ControlLogix in slot 3 behind the 1756-EN2T at 10.0.0.20, its tags as /plant/line2/*
 clasp bridge -b logix -a 10.0.0.20 -o slot=3 -o namespace=/plant/line2 -o points=@points.json

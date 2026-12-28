@@ -17,6 +17,7 @@ Protocols in this release:
 | `opcua-server` | `opcua-server` | The params under a namespace, served as an OPC UA server |
 | `s7` | `s7` | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs over S7comm (PUT/GET) |
 | `melsec` | `melsec` | Mitsubishi MELSEC iQ-R, iQ-F (FX5), Q and L PLCs over the MC protocol (SLMP) |
+| `fins` | `fins` | Omron CS1, CJ1, CJ2, CP1, CP2, NJ and NX PLCs over FINS/UDP and FINS/TCP |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
 | `ads` | `ads` | Beckhoff TwinCAT 2 and TwinCAT 3 PLCs' symbols over ADS |
 | `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
@@ -30,7 +31,7 @@ Protocols in this release:
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
 OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm), MELSEC on
-[melsec](https://crates.io/crates/melsec) and Logix on
+[melsec](https://crates.io/crates/melsec), FINS on [fins](https://crates.io/crates/fins) and Logix on
 [enip](https://crates.io/crates/enip) (all from this repository), ADS on
 [ads](https://crates.io/crates/ads), BACnet on
 [bacnet-client](https://crates.io/crates/bacnet-client), Sparkplug on [srad](https://crates.io/crates/srad) over
@@ -77,7 +78,7 @@ then params on the router.
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace (default: the name), such as `tank/level` |
 | `type` | Optional for OPC UA, Logix, ADS and BACnet, which type their own values. `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes; for S7 the STRING's declared length). IEC names (`sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint`, `lword`) work too |
-| `order` | `ABCD` (default, big endian), `CDAB` (words swapped), `BADC` (bytes swapped), `DCBA` (little endian); for MELSEC the default is the CPU's own layout, low word first |
+| `order` | `ABCD` (default, big endian), `CDAB` (words swapped), `BADC` (bytes swapped), `DCBA` (little endian); for MELSEC and FINS the default is the CPU's own layout, low word first |
 | `scale` | `{"gain": 0.1, "offset": 0}` or `{"raw": [0, 27648], "eng": [0, 100]}` |
 | `deadband` | Publish only changes this big: a number, or a percent of `range` like `"2%"` |
 | `unit`, `range`, `description` | Announced; `range` also bounds writes |
@@ -98,12 +99,12 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/logix`, `/ads`, `/bacnet`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
-| `max_gap` | Modbus, S7 and MELSEC: unread registers, bytes or points allowed inside one block read (0) |
-| `max_block` | Modbus, S7 and MELSEC: the most registers, bytes or points one read takes |
+| `max_gap` | Modbus, S7, MELSEC and FINS: unread registers, bytes or points allowed inside one block read (0) |
+| `max_block` | Modbus, S7, MELSEC and FINS: the most registers, bytes or points one read takes |
 
 ## What else is published
 
@@ -337,6 +338,22 @@ iQ-R form of device access, `iqf` for an FX5's octal X and Y), `code`
 (`binary` or `ascii`), `transport` (`tcp` or `udp`), `frame` (`3e` or
 `4e`), `network`, `station` and `module_io` for another station, and
 `timeout_ms` (3000). Reads take up to 960 words or 7168 bits a request.
+
+## Omron FINS
+
+Sources are addresses as CX-Programmer writes them: `D100`, `W10`, `H5`,
+`A448`, `100` or `CIO100`, `E0_100` for a bank of extended memory, `E100`
+for its current bank, and `T5`, `C3` for a timer's or counter's present
+value (a `uint16`; `bcd16` when the PLC counts in BCD), or as a `bool` its
+completion flag. `W10.03` is one bit of a word, read and written on its
+own. A word's point is an `int16` unless typed, 32-bit values low word
+first; a `string` runs two characters to a word, the first in the high
+byte. Completion flags and auxiliary words below A448 are only read.
+
+The address is `host` or `host:port` (9600). Options: `transport` (`udp`
+or `tcp`), `node` (the PLC's FINS node: the last number of its IP address
+unless given, or told over TCP), `local_node`, `network`, `unit`, and
+`timeout_ms` (3000). Reads take up to 999 words a request.
 
 ## Allen-Bradley Logix
 
