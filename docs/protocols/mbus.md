@@ -112,7 +112,7 @@ A bus has one master. While a bridge is running on a bus, a look through it find
 | Option | Default | Meaning |
 |---|---|---|
 | `interval_ms` | 60000 | How often the meters are read |
-| `baud` | 2400 | The bus's speed: 300, 2400 or 9600. Most meters run at 2400 |
+| `baud` | 2400 | The bus's speed: 300, 600, 1200, 2400, 4800, 9600, 19200 or 38400. Most meters run at 2400 |
 | `slack_ms` | 50, or 300 over TCP | Time added to every wait for a reply, for converters and gateways that add delay of their own |
 | `retries` | 2 | How many times a request with no valid reply is sent again |
 
