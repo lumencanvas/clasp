@@ -31,9 +31,13 @@ const device = computed(() => (logix.value ? 'controller' : ads.value ? 'PLC' : 
 const s7 = computed(() => props.protocol === 's7')
 const melsec = computed(() => props.protocol === 'melsec')
 const fins = computed(() => props.protocol === 'fins')
-const ordered = computed(() => !typed.value && !s7.value && !melsec.value && !fins.value)
+// A KNX value's layout is its datapoint type's.
+const knx = computed(() => props.protocol === 'knx')
+const ordered = computed(() => !typed.value && !s7.value && !melsec.value && !fins.value && !knx.value)
 const sourceHint = computed(() =>
-  bacnet.value
+  knx.value
+    ? 'a group address and its datapoint type, as ETS shows them: 1/2/3 9.001 or 1/2/3 DPST-9-1, 1/234 or 4660 for other address styles. A switch, 1.001, may leave the type off if the point is a bool. Values are as ETS shows them: a temperature in degrees, a 5.001 dimmer in percent. Paste an ETS group address export (CSV) to take them all.'
+    : bacnet.value
     ? 'an object, as building tools write it: AV3, analog-value:3, BO1; a property after a dot, AI1.units, else its present value. An analog value is a number, a binary one on or off, a multi-state one its state from 1.'
     : ads.value
     ? "a symbol's name as TwinCAT writes it: MAIN.fTemp, GVL.aSpeeds[2] for an element, MAIN.stMotor.fAmps for a member; a whole array of numbers reads as a list. Type is optional: the PLC says it. Or an index group and offset, 0x4020:10, with a type."
@@ -49,9 +53,9 @@ const sourceHint = computed(() =>
       ? 'an S7 address as STEP 7 writes it: DB1.DBD4, DB1.DBX0.1 for a bit, MW10, IW2, PQW256 (only written), T5. Its size letter fits the type: W for an int, D for a real or dint, B for a byte, and for a string the byte it starts at.'
       : '40001, hr:0, coil:5, 40001.3 for one bit, 40001@2 for unit 2.',
 )
-const sourceExample = computed(() => (bacnet.value ? 'AV3' : ads.value ? 'MAIN.fTemp' : logix.value ? 'Line_Speed' : typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : melsec.value || fins.value ? 'D100' : '40001'))
+const sourceExample = computed(() => (knx.value ? '1/2/3 9.001' : bacnet.value ? 'AV3' : ads.value ? 'MAIN.fTemp' : logix.value ? 'Line_Speed' : typed.value ? 'ns=2;s=Temp' : s7.value ? 'DB1.DBD0' : melsec.value || fins.value ? 'D100' : '40001'))
 const csvExample = computed(() =>
-  bacnet.value ? 'name,source,unit\nsetpoint,AV3,C' : ads.value ? 'name,source,unit\ntemp,MAIN.fTemp,C' : logix.value ? 'name,source,unit\nspeed,Line_Speed,m/min' : typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : melsec.value || fins.value ? 'name,source,type,unit\ntemp,D100,float32,C' : 'name,source,type,unit\ntemp,40001,float32,C',
+  knx.value ? 'name,source,access\nlamp,1/1/1 1.001,readwrite\ntemp,3/0/1 9.001,read' : bacnet.value ? 'name,source,unit\nsetpoint,AV3,C' : ads.value ? 'name,source,unit\ntemp,MAIN.fTemp,C' : logix.value ? 'name,source,unit\nspeed,Line_Speed,m/min' : typed.value ? 'name,source,unit\ntemp,ns=2;s=Line1.Temp,C' : s7.value ? 'name,source,type,unit\ntemp,DB1.DBD0,real,C' : melsec.value || fins.value ? 'name,source,type,unit\ntemp,D100,float32,C' : 'name,source,type,unit\ntemp,40001,float32,C',
 )
 const columns = computed(() => (ordered.value ? 12 : 11))
 const flagged = computed(() => namedPoint(props.problem))
