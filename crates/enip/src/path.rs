@@ -19,6 +19,10 @@ pub struct TagPath {
     bit: Option<u8>,
 }
 
+/// The most bytes a CIP path holds: its length goes in one byte, in
+/// 16-bit words.
+pub(crate) const MOST_PATH: usize = 510;
+
 impl TagPath {
     pub fn parse(name: &str) -> Result<TagPath, Error> {
         let name = name.trim();
@@ -58,10 +62,18 @@ impl TagPath {
                 None => (*part, Vec::new()),
             };
             check_ident(ident, i == 0).map_err(invalid)?;
+            if ident.len() > 255 {
+                return Err(invalid("a part of a name is up to 255 characters".into()));
+            }
             symbolic(&mut segments, ident);
             for index in indexes {
                 element(&mut segments, index);
             }
+        }
+        if segments.len() > MOST_PATH {
+            return Err(invalid(format!(
+                "it is past the {MOST_PATH} bytes a CIP path holds"
+            )));
         }
         Ok(TagPath {
             name: name.to_string(),
@@ -210,6 +222,9 @@ impl Route {
                 }
             }
         }
+        if segments.len() > MOST_PATH {
+            return Err(invalid("it is past the 510 bytes a CIP route holds"));
+        }
         Ok(Route {
             text: parts.join(","),
             segments,
@@ -308,5 +323,17 @@ mod tests {
         for bad in ["1", "0,1", "15,1", "1,256", "1,0,2"] {
             assert!(Route::parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_path_past_what_cip_holds_is_refused() {
+        let long = vec!["Abc"; 200].join(".");
+        let why = TagPath::parse(&long).unwrap_err().to_string();
+        assert!(why.contains("510 bytes"), "{why}");
+        let name = "A".repeat(256);
+        assert!(TagPath::parse(&name).is_err());
+        let route = vec!["1,0"; 300].join(",");
+        assert!(Route::parse(&route).is_err());
+        assert!(TagPath::parse(&vec!["Abc"; 20].join(".")).is_ok());
     }
 }

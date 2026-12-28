@@ -260,6 +260,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         if path.len() % 2 == 1 {
             return Err(Error::Invalid("a CIP path is whole 16-bit words".into()));
         }
+        if path.len() > crate::path::MOST_PATH {
+            return Err(Error::Invalid("a CIP path is at most 510 bytes".into()));
+        }
         let reply = self.call(&cip::request(service, path, data)).await?;
         let reply = Reply::to(&reply, service)?;
         Ok(Answer {

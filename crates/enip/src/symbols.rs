@@ -19,6 +19,9 @@ const TEMPLATE_ATTRIBUTES: [u8; 10] = [4, 0, 4, 0, 5, 0, 2, 0, 1, 0];
 /// Logix's own reckoning of how much of a template definition to read:
 /// its size in words, times 4, less this.
 const TEMPLATE_SLACK: u32 = 23;
+/// The most bytes a template definition may hold: a structure's member
+/// list, far smaller on any controller.
+const MOST_TEMPLATE: u32 = 4 << 20;
 
 /// One of the controller's tags, as its tag list gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -217,8 +220,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
             return Err(Error::Rejected(answer.status));
         }
         let [words, size, members, handle] = template_attributes(&answer.data)?;
-        let total = (words * 4)
-            .checked_sub(TEMPLATE_SLACK)
+        // The words come from the device: a size past reason is refused,
+        // not multiplied past what a u32 holds or set aside up front.
+        let total = words
+            .checked_mul(4)
+            .and_then(|bytes| bytes.checked_sub(TEMPLATE_SLACK))
+            .filter(|bytes| *bytes <= MOST_TEMPLATE)
             .ok_or_else(|| Error::Protocol(format!("a template of {words} words")))?
             as usize;
         let mut definition = Vec::with_capacity(total);
