@@ -55,7 +55,7 @@ A source names a table and an address in one of two spellings:
 - Six-digit Modicon numbers reach the whole table: `400001` to `465536`.
 - The address after a colon may be hex: `hr:0x10`.
 - `40001.3` or `hr:0.3` is bit 3 of a register, 0 to 15. Writing one changes only that bit (function 22, mask write).
-- `40001@2` reads unit 2 instead of the gateway's `unit`, for a TCP gateway with several serial devices behind it.
+- `40001@2` reads unit 2 instead of the gateway's `unit`, for a TCP gateway with several serial devices behind it. A unit behind it that does not answer marks only its own points bad; the connection is made again only after three timeouts in a row with no answer from any unit.
 
 Device manuals differ on whether register 40001 is address 0 or 1. If every value looks shifted by one register, try the source one lower or higher.
 

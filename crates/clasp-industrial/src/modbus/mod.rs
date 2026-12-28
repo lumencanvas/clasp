@@ -166,13 +166,21 @@ impl Settings {
 pub struct ModbusDriver {
     settings: Settings,
     context: Option<Context>,
+    /// Timeouts in a row over TCP with no answer between.
+    silent: u32,
 }
+
+/// Over TCP, timeouts in a row with no answer from any unit before the
+/// connection is taken as gone. Fewer are one unit behind a gateway that
+/// does not answer, which must not cut the others off.
+const SILENT_BEFORE_RECONNECT: u32 = 3;
 
 impl ModbusDriver {
     pub fn new(settings: Settings) -> ModbusDriver {
         ModbusDriver {
             settings,
             context: None,
+            silent: 0,
         }
     }
 
@@ -202,6 +210,9 @@ impl ModbusDriver {
         result: Result<tokio_modbus::Result<T>, tokio::time::error::Elapsed>,
     ) -> Result<T, DriverError> {
         let ms = self.settings.timeout.as_millis();
+        if matches!(result, Ok(Ok(_))) {
+            self.silent = 0;
+        }
         let failed = match result {
             Ok(Ok(Ok(value))) => return Ok(value),
             Ok(Ok(Err(code))) => return Err(DriverError::Device(exception(code))),
@@ -211,10 +222,17 @@ impl ModbusDriver {
                     "unit {unit} did not answer in {ms} ms"
                 )))
             }
+            Err(_) if self.silent + 1 < SILENT_BEFORE_RECONNECT => {
+                self.silent += 1;
+                return Err(DriverError::Device(format!(
+                    "unit {unit} did not answer in {ms} ms"
+                )));
+            }
             Err(_) => format!("no answer in {ms} ms"),
             Ok(Err(e)) => e.to_string(),
         };
         self.context = None;
+        self.silent = 0;
         Err(DriverError::Link(failed))
     }
 }
@@ -361,6 +379,7 @@ impl Memory for ModbusDriver {
             }
         };
         self.context = Some(context);
+        self.silent = 0;
         Ok(())
     }
 
@@ -515,5 +534,35 @@ mod tests {
         assert_eq!(driver.default_kind("10001"), Ok(Kind::Bool));
         assert_eq!(driver.default_kind("40001"), Ok(Kind::Uint16));
         assert_eq!(driver.default_kind("40001.2"), Ok(Kind::Bool));
+    }
+
+    async fn timed_out() -> Result<tokio_modbus::Result<()>, tokio::time::error::Elapsed> {
+        tokio::time::timeout(Duration::ZERO, std::future::pending()).await
+    }
+
+    /// One unit behind a TCP gateway that never answers is that unit's
+    /// failure; only timeouts in a row with no answer between drop the
+    /// connection.
+    #[tokio::test]
+    async fn one_silent_unit_over_tcp_does_not_reconnect_the_rest() {
+        let settings =
+            Settings::from_options("modbus", "10.0.0.5", &serde_json::json!({})).unwrap();
+        let mut driver = ModbusDriver::new(settings);
+        for _ in 0..10 {
+            let silent = driver.outcome(7, timed_out().await);
+            assert!(matches!(silent, Err(DriverError::Device(_))), "{silent:?}");
+            // Another unit answers between.
+            assert!(driver.outcome(1, Ok(Ok(Ok(())))).is_ok());
+        }
+        assert!(matches!(
+            driver.outcome(7, timed_out().await),
+            Err(DriverError::Device(_))
+        ));
+        assert!(matches!(
+            driver.outcome(7, timed_out().await),
+            Err(DriverError::Device(_))
+        ));
+        let gone = driver.outcome(7, timed_out().await);
+        assert!(matches!(gone, Err(DriverError::Link(_))), "{gone:?}");
     }
 }
