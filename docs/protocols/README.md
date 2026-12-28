@@ -1,6 +1,6 @@
 ---
 title: Protocol Bridges
-description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Mitsubishi MELSEC, Omron FINS, Allen-Bradley Logix, Beckhoff TwinCAT (ADS), BACnet/IP, KNX, IEC 60870-5-104, CAN (with DBC files), Sparkplug B, Zigbee2MQTT, Z-Wave JS UI, LoRaWAN and MTConnect to CLASP
+description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Mitsubishi MELSEC, Omron FINS, Allen-Bradley Logix, Beckhoff TwinCAT (ADS), BACnet/IP, KNX, IEC 60870-5-104, CAN (with DBC files), J1939, Sparkplug B, Zigbee2MQTT, Z-Wave JS UI, LoRaWAN and MTConnect to CLASP
 order: 1
 ---
 
@@ -131,6 +131,7 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | KNX | group address `1/1/1 1.001`, named `kitchen` | `/knx/kitchen`, the point's name |
 | IEC 104 | information object `100`, named `breaker` | `/iec104/breaker`, the point's name |
 | CAN | DBC signal `EngineData.EngineSpeed` | `/can/enginedata/enginespeed`, its message and its name |
+| J1939 | DBC signal `EEC1.EngineSpeed`, and `DM1` | `/j1939/eec1/enginespeed`, and `/j1939/dm1` with every node's trouble codes |
 | Sparkplug B | metric `Temp` of node `Line3` in group `Plant1` | `/sparkplug/Plant1/Line3/Temp` |
 | Sparkplug B edge node | the node's metric `line1/temp` | `/edge/line1/temp`, which it publishes |
 | Zigbee2MQTT | the property `temperature` of the device `hall/sensor` | `/zigbee/hall/sensor/temperature` |
@@ -171,6 +172,7 @@ Each protocol's native message types map to CLASP signal types:
 | KNX | a group write or answer on the bus | Param (a SET) for each point on that group address |
 | IEC 104 | a spontaneous or interrogated value from the station | Param (a SET) with the station's quality |
 | CAN | a frame on the bus | Param (a SET) for each signal in it |
+| J1939 | a parameter group from any node, put back together if long | Param (a SET) for each signal in it; a map by node for trouble codes |
 | Sparkplug B | a metric in a birth or data message | Param (a SET); a message's metrics go together in a bundle |
 | Sparkplug B edge node | a host's command to a metric | Param (a SET), with `writes` on |
 | Zigbee2MQTT | a device's state message | Param (a SET) for each property; changes from one message go together in a bundle |
@@ -206,13 +208,14 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | KNX | KNXnet/IP: tunnelling over UDP or TCP port 3671, or routing on multicast 224.0.23.12 | [KNX Gateway](knx.md), [Industrial Gateways](industrial.md) |
 | IEC 104 | TCP to the outstation, port 2404 | [IEC 104 Gateway](iec104.md), [Industrial Gateways](industrial.md) |
 | CAN | An slcan adapter on a serial port or behind a TCP serial server, or SocketCAN on Linux | [CAN Gateway](can.md), [Industrial Gateways](industrial.md) |
+| J1939 | The same as CAN, at 250 kbit/s | [J1939 Gateway](j1939.md), [Industrial Gateways](industrial.md) |
 | Sparkplug B, host and edge node | MQTT 3.1.1 over TCP; TLS to an `mqtts://` broker | [Sparkplug B Gateway](sparkplug.md), [Industrial Gateways](industrial.md) |
 | Zigbee2MQTT | MQTT 3.1.1, as for Sparkplug B | [Zigbee2MQTT Gateway](zigbee2mqtt.md) |
 | Z-Wave JS UI | MQTT 3.1.1, as for Sparkplug B | [Z-Wave JS UI Gateway](zwave-js-ui.md) |
 | ChirpStack and The Things Stack (LoRaWAN) | MQTT 3.1.1, as for Sparkplug B | [LoRaWAN Gateways](lorawan.md) |
 | MTConnect | HTTP or HTTPS to the agent, port 5000 unless set | [MTConnect Gateway](mtconnect.md) |
 
-These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `can`, `sparkplug` for both Sparkplug bridges, and `mqtt-profiles` for Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack, and `mtconnect`). `clasp bridge` and the Bridge app's service are built with all of them.
+These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `can` for CAN and J1939, `sparkplug` for both Sparkplug bridges, and `mqtt-profiles` for Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack, and `mtconnect`). `clasp bridge` and the Bridge app's service are built with all of them.
 
 ## Next Steps
 

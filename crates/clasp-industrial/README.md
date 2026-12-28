@@ -21,6 +21,7 @@ Protocols in this release:
 | `knx` | `knx` | A KNX bus by group address, through a KNXnet/IP interface (tunnelling, UDP or TCP) or router |
 | `iec104` | `iec104` | An IEC 60870-5-104 outstation by information object address, as a controlling station |
 | `can` | `can` | A CAN bus by DBC signal, through an slcan adapter (serial or TCP) or SocketCAN on Linux |
+| `j1939` | `can` | A J1939 bus by parameter group from any node, with trouble codes (DM1, DM2), the VIN and address claims |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
 | `ads` | `ads` | Beckhoff TwinCAT 2 and TwinCAT 3 PLCs' symbols over ADS |
 | `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
@@ -103,7 +104,7 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/can`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/can`, `/j1939`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -427,6 +428,20 @@ serial port, `tcp://host:port` for one behind a serial server, or a
 SocketCAN interface (`can0`, Linux only). Options: `bitrate` (500000),
 `listen_only`, `serial_baud` (115200), `timeout_ms` (2000). Classic CAN
 only; CAN FD is not yet.
+
+## J1939
+
+The CAN gateway, on a J1939 bus (`j1939`, 250 kbit/s unless `bitrate`
+says). Messages are matched by parameter group from any source address,
+or from one (`EEC1.EngineSpeed from 0`); `request` asks for a message
+sent only when asked, every `request_s`. Messages longer than a frame
+are put back together from the transport protocol (BAM, and RTS/CTS
+between two other nodes) by listening. `DM1` and `DM2` give lamps and
+`{spn, fmi, count}` trouble codes, by source address unless `from`;
+`VIN` the vehicle identification number; `nodes` each node's NAME from
+its address claim. Values a node sends as not available or error (all
+ones, or the top byte 0xFF or 0xFE) are bad readings. Requests and
+writes go from `address` (249), which the gateway does not claim.
 
 ## Allen-Bradley Logix
 

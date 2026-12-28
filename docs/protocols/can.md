@@ -6,7 +6,7 @@ order: 23
 
 # CAN Gateway
 
-Read the signals on a CAN bus as CLASP params, and send frames to it. CAN is the bus inside vehicles, test benches, agricultural and construction machines, battery systems, robots and much industrial equipment. The bus carries frames by identifier, and a DBC file says which bits of which frame are which signal: the engine speed, a temperature, a gear. Give the gateway the bus's DBC file and every signal in it becomes a point, decoded as each frame arrives. How points, status, quality and writes work is the same for every industrial protocol and is described in [Industrial Gateways](industrial.md); this page covers what is particular to CAN.
+Read the signals on a CAN bus as CLASP params, and send frames to it. CAN is the bus inside vehicles, test benches, agricultural and construction machines, battery systems, robots and much industrial equipment. The bus carries frames by identifier, and a DBC file says which bits of which frame are which signal: the engine speed, a temperature, a gear. Give the gateway the bus's DBC file and every signal in it becomes a point, decoded as each frame arrives. How points, status, quality and writes work is the same for every industrial protocol and is described in [Industrial Gateways](industrial.md); this page covers what is particular to CAN. For a J1939 bus (trucks, buses, farm and construction machines, gensets), the [J1939 Gateway](j1939.md) reads messages by parameter group from any node, and every node's trouble codes.
 
 The DBC parser is the [`can-dbc`](https://crates.io/crates/can-dbc) crate, and SocketCAN comes from [`socketcan`](https://crates.io/crates/socketcan).
 
