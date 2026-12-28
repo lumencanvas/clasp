@@ -35,6 +35,7 @@ const DEFAULT_NAMESPACES = {
   chirpstack: '/lorawan',
   ttn: '/ttn',
   mtconnect: '/mtconnect',
+  'opcua-pubsub': '/pubsub',
 };
 
 function typeOf(config) {

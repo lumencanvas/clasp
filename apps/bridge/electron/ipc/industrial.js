@@ -1,5 +1,6 @@
-// Industrial devices: a PLC, a meter, an OPC UA server, or a broker that
-// Sparkplug B, Zigbee2MQTT, Z-Wave JS UI or a LoRaWAN server publishes to.
+// Industrial devices: a PLC, a meter, an OPC UA server, OPC UA PubSub
+// publishers, or a broker that Sparkplug B, Zigbee2MQTT, Z-Wave JS UI or a
+// LoRaWAN server publishes to.
 // The bridge service runs them as clasp-industrial gateways: each point a
 // param under the device's namespace, read on a schedule, and written only
 // when the connection's writes are on.
@@ -7,17 +8,21 @@
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
   'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
-  'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect',
+  'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub',
 ];
 
 /**
  * The gateways that learn their points from what is on the broker: a
  * Sparkplug host from its edge nodes' births, the others from Zigbee2MQTT's
  * device list, Z-Wave JS UI's nodes, or the uplinks a LoRaWAN server passes
- * on, and an MTConnect agent from its machines' device model. They take no
- * point list, and those on a broker no poll interval.
+ * on, an MTConnect agent from its machines' device model, and an OPC UA
+ * PubSub subscriber from what its publishers send. They take no point list,
+ * and those on a broker no poll interval.
  */
-const LEARNS = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect'];
+const LEARNS = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub'];
+
+/** The gateways that only read: a write is refused, so writes stay off. */
+const READ_ONLY = ['mbus', 'mtconnect', 'opcua-pubsub'];
 
 /** The gateways that ask on a schedule though they learn their points. */
 const POLLS = ['mtconnect'];
@@ -48,6 +53,7 @@ const NAMES = {
   chirpstack: 'ChirpStack',
   ttn: 'The Things Stack',
   mtconnect: 'MTConnect',
+  'opcua-pubsub': 'OPC UA PubSub',
 };
 
 /** Whether `type` is an industrial protocol. */
@@ -64,6 +70,7 @@ function deviceAddr(config) {
   const type = config.type || config.protocol;
   if (type === 'can' || type === 'j1939' || type === 'canopen') return canAddr(config);
   if (type === 'mbus') return mbusAddr(config);
+  if (type === 'opcua-pubsub') return pubsubAddr(config);
   if (type === 'modbus-rtu') {
     const port = String(config.serialPort || '').trim();
     if (!port) throw new Error('Pick the serial port the device is on');
@@ -133,6 +140,22 @@ function mbusAddr(config) {
 }
 
 /**
+ * Where OPC UA PubSub is heard (`pubsubVia`): a UDP multicast group or this
+ * computer's own address, 239.0.0.1 and port 4840 unless given, or an MQTT
+ * broker, on 1883 unless given or its URL says mqtts://.
+ */
+function pubsubAddr(config) {
+  const host = String(config.host || '').trim();
+  if (config.pubsubVia === 'broker') {
+    if (!host) throw new Error("Give the broker's address, such as 10.0.0.5 or mqtts://broker.local");
+    const url = /^[a-z]+:\/\//i.test(host) ? host : `mqtt://${host}`;
+    return config.port && !/:\d+$/.test(url.replace(/^[a-z]+:\/\//i, '')) ? `${url}:${config.port}` : url;
+  }
+  const at = host.replace(/^(opc\.udp|udp):\/\//i, '') || '239.0.0.1';
+  return `opc.udp://${/:\d+$/.test(at) ? at : `${at}:${config.port || 4840}`}`;
+}
+
+/**
  * The gateway's options from the app's form: the protocol's own settings
  * (`device`, by the gateway's names), the points, writes and the poll
  * interval. A gateway that learns its points (LEARNS) takes neither.
@@ -144,8 +167,9 @@ function industrialOptions(config) {
   delete options.namespace;
   const learns = LEARNS.includes(type);
   if (!learns) options.points = Array.isArray(config.points) ? config.points : [];
-  // M-Bus meters are only read: the gateway refuses a writable point.
-  options.writes = config.writes === true && type !== 'mbus';
+  // M-Bus meters, MTConnect and PubSub are only read: the gateway refuses
+  // a writable point, or writes on.
+  options.writes = config.writes === true && !READ_ONLY.includes(type);
   if (Number(config.intervalMs) > 0 && !PUSHES.includes(type) && (!learns || POLLS.includes(type))) options.interval_ms = Number(config.intervalMs);
   return options;
 }
@@ -184,6 +208,7 @@ function industrialProblem(config, namespace, address) {
   const name = config.name || NAMES[config.type || config.protocol];
   if ((config.type || config.protocol) === 'mtconnect') return `"${name}" only reads: MTConnect takes no writes`;
   if ((config.type || config.protocol) === 'mbus') return `"${name}" only reads: M-Bus meters are read only here`;
+  if ((config.type || config.protocol) === 'opcua-pubsub') return `"${name}" only reads: a PubSub publisher takes nothing from a subscriber`;
   if (config.writes !== true) return `"${name}" only reads: turn its writes on to send to it`;
   // What it learned is not known here: the gateway refuses a write to a
   // point that is only read, and its _status says so.

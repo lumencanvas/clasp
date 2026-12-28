@@ -169,6 +169,26 @@ describe('industrial connections', () => {
     expect(addressProblem({ type: 'mtconnect', writes: true }, '/mtconnect/VMC/Xact')).toMatch(/only reads/)
   })
 
+  it('hear OPC UA PubSub on UDP or a broker, with no points and never writes', () => {
+    const { request } = bridgeSpec({ type: 'opcua-pubsub', writes: true, points: [{ name: 'x', source: 'y' }], device: { publishers: ['7'] } })
+    expect(request.source).toBe('opcua-pubsub')
+    // The common group and port when nothing is given.
+    expect(request.source_addr).toBe('opc.udp://239.0.0.1:4840')
+    expect(request.config).not.toHaveProperty('points')
+    expect(request.config).not.toHaveProperty('interval_ms')
+    expect(request.config).toMatchObject({ writes: false, publishers: ['7'] })
+    expect(bridgeSpec({ type: 'opcua-pubsub', host: '0.0.0.0', port: 4841 }).request.source_addr).toBe('opc.udp://0.0.0.0:4841')
+    expect(bridgeSpec({ type: 'opcua-pubsub', host: 'opc.udp://224.0.0.22:4840', port: 9 }).request.source_addr).toBe('opc.udp://224.0.0.22:4840')
+    expect(bridgeSpec({ type: 'opcua-pubsub', pubsubVia: 'broker', host: '10.0.0.5' }).request.source_addr).toBe('mqtt://10.0.0.5')
+    expect(bridgeSpec({ type: 'opcua-pubsub', pubsubVia: 'broker', host: 'mqtts://broker.local', port: 8884 }).request.source_addr).toBe('mqtts://broker.local:8884')
+    expect(bridgeSpec({ type: 'opcua-pubsub', pubsubVia: 'broker', host: 'broker:1884', port: 1883 }).request.source_addr).toBe('mqtt://broker:1884')
+    expect(() => bridgeSpec({ type: 'opcua-pubsub', pubsubVia: 'broker' })).toThrow(/broker's address/)
+    expect(addressProblem({ type: 'opcua-pubsub', writes: true }, '/pubsub/7/Press/Temp')).toMatch(/only reads/)
+    expect(APP_INDUSTRIAL).toContain('opcua-pubsub')
+    expect(INDUSTRIAL).toContain('opcua-pubsub')
+    expect(sendsHeldValues({ type: 'opcua-pubsub' })).toBe(false)
+  })
+
   it('are read always, and written only with writes on', () => {
     expect(directionOf(press)).toEqual({ input: true, output: false })
     expect(directionOf({ ...press, writes: true })).toEqual({ input: true, output: true })

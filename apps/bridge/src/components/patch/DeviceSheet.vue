@@ -58,6 +58,7 @@ const FORMS: Record<Protocol, Component> = {
   chirpstack: markRaw(IndustrialForm),
   ttn: markRaw(IndustrialForm),
   mtconnect: markRaw(IndustrialForm),
+  'opcua-pubsub': markRaw(IndustrialForm),
 }
 
 const props = defineProps<{ side: Side; category?: Category; connection?: Connection }>()
@@ -119,6 +120,7 @@ const placeholder = computed(() => {
     if (p === 'zwave-js-ui') return 'Z-Wave house'
     if (p === 'chirpstack' || p === 'ttn') return 'Field sensors'
     if (p === 'mtconnect') return 'Machine shop'
+    if (p === 'opcua-pubsub') return 'Line 2 data sets'
     if (p === 'knx') return 'House lighting'
     if (p === 'iec104') return 'Substation 4'
     if (p === 'can') return 'Test bench'

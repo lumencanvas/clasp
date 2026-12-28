@@ -32,6 +32,7 @@ export const protocolNames: Record<AnyProtocol, string> = {
   chirpstack: 'ChirpStack',
   ttn: 'TTN',
   mtconnect: 'MTConnect',
+  'opcua-pubsub': 'PubSub',
 }
 
 export const protocolHints: Record<Protocol, string> = {
@@ -65,6 +66,7 @@ export const protocolHints: Record<Protocol, string> = {
   chirpstack: 'ChirpStack - LoRaWAN uplinks as points, downlinks with writes on',
   ttn: 'The Things Stack - LoRaWAN uplinks as points, downlinks with writes on',
   mtconnect: 'MTConnect agent - every machine tool data item learned, read only',
+  'opcua-pubsub': 'OPC UA PubSub - data sets heard on UDP or a broker, read only',
 }
 
 // Protocol badge CSS class mapping (matches global.css .device-protocol-badge.X)
@@ -100,15 +102,16 @@ export const protocolBadgeClass: Record<AnyProtocol, string> = {
   chirpstack: 'industrial',
   ttn: 'industrial',
   mtconnect: 'industrial',
+  'opcua-pubsub': 'industrial',
 }
 
 // Protocols that are "source" types in flow diagram (left side)
-export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio', 'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect']
+export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio', 'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub']
 // Protocols that are "target" types in flow diagram (right side)
 export const targetProtocols: Protocol[] = ['artnet', 'dmx', 'sacn']
 
 // All protocol types available for connections
-export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx', 'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect']
+export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx', 'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub']
 
 export const transformTypes: { value: TransformType; label: string }[] = [
   { value: 'direct', label: 'Direct (pass-through)' },

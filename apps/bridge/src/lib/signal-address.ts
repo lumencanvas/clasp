@@ -34,6 +34,7 @@ export const defaultNamespaces: Record<string, string> = {
   chirpstack: '/lorawan',
   ttn: '/ttn',
   mtconnect: '/mtconnect',
+  'opcua-pubsub': '/pubsub',
 }
 
 export function namespaceOf(protocol: AnyProtocol, configured?: string): string {

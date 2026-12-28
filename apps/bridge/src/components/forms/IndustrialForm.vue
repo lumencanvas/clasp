@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // An industrial device: a Siemens S7 or Allen-Bradley PLC, a Modbus or
-// BACnet device, an OPC UA server, or a broker that Sparkplug B, Zigbee2MQTT,
+// BACnet device, an OPC UA server, OPC UA PubSub publishers, or a broker that Sparkplug B, Zigbee2MQTT,
 // Z-Wave JS UI or a LoRaWAN server publishes to. Where it is, the few
 // settings its protocol needs, how often it is read, whether cables may
 // write to it, and its points. The rest of the gateway's options (see
@@ -16,6 +16,7 @@ import { dbcPoints, j1939DbcPoints, mergeDbcPoints } from '../../lib/dbc'
 import CollapsibleSection from '../shared/CollapsibleSection.vue'
 import PointsTable from './PointsTable.vue'
 import CanopenSettings from './CanopenSettings.vue'
+import PubSubSettings from './PubSubSettings.vue'
 
 const props = defineProps<{ modelValue: Connection }>()
 const emit = defineEmits<{ 'update:modelValue': [value: Connection] }>()
@@ -45,6 +46,9 @@ const PORTS: Record<string, number> = {
 /** On a broker: a Sparkplug host or one of the MQTT profiles. */
 const broker = computed(() => LEARNS.includes(protocol.value) && protocol.value !== 'mtconnect')
 const mtconnect = computed(() => protocol.value === 'mtconnect')
+/** OPC UA PubSub: heard on UDP or a broker; the broker's login is the form's. */
+const pubsub = computed(() => protocol.value === 'opcua-pubsub')
+const pubsubBroker = computed(() => pubsub.value && props.modelValue.pubsubVia === 'broker')
 /** The device sends by itself (KNX, IEC 104, CAN): nothing is read on a schedule. */
 const pushes = computed(() => protocol.value === 'knx' || protocol.value === 'iec104' || can.value)
 const lorawan = computed(() => protocol.value === 'chirpstack' || protocol.value === 'ttn')
@@ -54,6 +58,10 @@ const CLUSTERS = ['eu1', 'nam1', 'au1'].map((c) => `mqtts://${c}.cloud.thethings
 
 function update(field: string, value: any) {
   emit('update:modelValue', { ...props.modelValue, [field]: value })
+}
+
+function patch(change: Partial<Connection>) {
+  emit('update:modelValue', { ...props.modelValue, ...change })
 }
 
 /** Set one of the gateway's own options, leaving it out when emptied. */
@@ -240,6 +248,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         </div>
       </div>
     </template>
+    <PubSubSettings v-else-if="pubsub" :connection="modelValue" :device="device" @patch="patch" @set="setDevice" />
     <div v-else class="pair">
       <div class="form-group grow">
         <label class="form-label" for="ind-host">{{ addressLabel }}</label>
@@ -390,7 +399,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         <p class="form-hint">With a policy, the server may first need to trust this computer's certificate: its log says when.</p>
       </div>
     </template>
-    <div v-if="protocol === 'opcua' || broker" class="pair">
+    <div v-if="protocol === 'opcua' || broker || pubsubBroker" class="pair">
       <div class="form-group">
         <label class="form-label" for="ind-user">User</label>
         <input id="ind-user" class="input" :placeholder="ttn ? 'my-app@ttn' : 'none'" autocomplete="off" :value="shown('username')" @input="setDevice('username', ($event.target as HTMLInputElement).value)" />
@@ -439,6 +448,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
     <p v-if="canopen" class="form-hint">Objects are read with SDO this often; one a PDO carries comes as the node sends it. A node's state comes with its heartbeat, and an emergency as it is sent.</p>
     <p v-if="mbus" class="form-hint">Each meter is read in turn, a second or so each at 2400 baud. A battery meter allows only so many reads a day: once a minute or slower suits most. Meters are only read here: nothing is ever sent to one.</p>
     <p v-if="mtconnect" class="form-hint">MTConnect only reads: nothing is ever sent to a machine.</p>
+    <p v-else-if="pubsub" class="form-hint">PubSub is only heard here: nothing is ever sent to a publisher. Its fields arrive as they are heard; keep the ones you want as jacks by listening.</p>
     <div v-else-if="!mbus" class="writes">
       <div>
         <b>Let cables write to it</b>
@@ -479,7 +489,8 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         <label class="form-label" for="ind-tapp">Application, as its topics name it</label>
         <input id="ind-tapp" class="input" placeholder="the user, such as my-app@ttn" spellcheck="false" :value="shown('application')" @input="setDevice('application', ($event.target as HTMLInputElement).value)" />
       </div>
-      <div v-if="broker" class="form-group">
+      <PubSubSettings v-if="pubsub" more :connection="modelValue" :device="device" @patch="patch" @set="setDevice" />
+      <div v-if="broker || pubsubBroker" class="form-group">
         <label class="form-label" for="ind-client">Client id</label>
         <input id="ind-client" class="input" placeholder="one of its own" spellcheck="false" :value="shown('client_id')" @input="setDevice('client_id', ($event.target as HTMLInputElement).value)" />
         <p class="form-hint">A broker drops a client when another connects with its id.</p>
@@ -651,7 +662,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         </div>
         <p class="form-hint below">Added to every wait for a meter, for converters and gateways that add delay of their own; raise it if a meter answers only now and then. A request without a valid reply is sent again this many times.</p>
       </template>
-      <div v-if="!broker && !mbus" class="form-group">
+      <div v-if="!broker && !mbus && !pubsub" class="form-group">
         <label class="form-label" for="ind-timeout">Wait for an answer, ms</label>
         <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'iec104' ? '10000' : canBus ? '2000' : protocol === 'opcua' || mtconnect || protocol === 'knx' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
       </div>

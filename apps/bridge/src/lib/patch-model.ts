@@ -151,18 +151,19 @@ export const KIND_NAMES: Record<string, string> = {
   chirpstack: 'ChirpStack',
   ttn: 'The Things Stack',
   mtconnect: 'MTConnect agent',
+  'opcua-pubsub': 'OPC UA PubSub',
   clasp: 'CLASP router',
 }
 
 /**
  * The gateways of clasp-industrial: a PLC, a meter, a building controller,
  * a broker that Sparkplug B, Zigbee2MQTT, Z-Wave JS UI or a LoRaWAN
- * server publishes to, or an MTConnect agent. Each is read always, and written only with its
- * writes on.
+ * server publishes to, an MTConnect agent, or OPC UA PubSub publishers.
+ * Each is read always, and written only with its writes on.
  */
 export const INDUSTRIAL: readonly Protocol[] = [
   'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
-  'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect',
+  'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub',
 ]
 
 export function isIndustrial(protocol: string | undefined): boolean {

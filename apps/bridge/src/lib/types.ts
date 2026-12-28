@@ -4,7 +4,7 @@ import type { Browsed } from './browse'
 // Protocol types
 /** The industrial gateways' protocols, from clasp-industrial. */
 export type IndustrialProtocol = 'modbus' | 'modbus-rtu' | 'opcua' | 's7' | 'melsec' | 'fins' | 'knx' | 'iec104' | 'can' | 'j1939' | 'canopen' | 'mbus' | 'logix' | 'ads' | 'bacnet' | 'sparkplug'
-  | 'zigbee2mqtt' | 'zwave-js-ui' | 'chirpstack' | 'ttn' | 'mtconnect'
+  | 'zigbee2mqtt' | 'zwave-js-ui' | 'chirpstack' | 'ttn' | 'mtconnect' | 'opcua-pubsub'
 export type Protocol = 'osc' | 'midi' | 'artnet' | 'sacn' | 'dmx' | 'mqtt' | 'websocket' | 'socketio' | 'http' | IndustrialProtocol
 export type RouterProtocol = 'clasp'
 export type AnyProtocol = Protocol | RouterProtocol
@@ -178,6 +178,8 @@ export interface Connection {
   canVia?: 'serial' | 'socketcan' | 'tcp'
   /** An M-Bus: a level converter on a serial port, or a gateway or serial server on TCP. */
   mbusVia?: 'serial' | 'tcp'
+  /** Where OPC UA PubSub is heard: UDP (a multicast group or this computer's address), or an MQTT broker. */
+  pubsubVia?: 'udp' | 'broker'
   // MIDI
   inputPort?: string
   outputPort?: string

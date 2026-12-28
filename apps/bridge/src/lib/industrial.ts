@@ -111,6 +111,11 @@ export const KINDS: Kind[] = [
     blurb: "Mills, lathes and their alarms through the machine's agent: every data item learned, read only.",
     preset: { port: 5000 },
   },
+  {
+    protocol: 'opcua-pubsub', title: 'OPC UA PubSub', tech: 'UADP on UDP multicast, or UADP and JSON on MQTT',
+    blurb: "Data sets that controllers and gateways publish: every field heard, named by the publisher's metadata, read only.",
+    preset: {},
+  },
 ]
 
 /**
@@ -159,7 +164,9 @@ export function deviceNoun(protocol: string): string {
     case 'j1939':
     case 'mbus':
       return 'bus'
-    case 'canopen': return 'network'
+    case 'canopen':
+    case 'opcua-pubsub':
+      return 'network'
     case 'mtconnect': return 'agent'
     case 'sparkplug':
     case 'zigbee2mqtt':
@@ -176,8 +183,8 @@ export function browses(protocol: string): boolean {
   return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet' || protocol === 'mbus' || protocol === 'canopen'
 }
 
-/** The gateways that learn their points: from the broker, or an MTConnect agent's probe. */
-export const LEARNS: readonly string[] = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect']
+/** The gateways that learn their points: from the broker, an MTConnect agent's probe, or what PubSub publishers send. */
+export const LEARNS: readonly string[] = ['sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub']
 
 /** Whether the gateway takes a point list (one on a broker learns its points). */
 export function hasPoints(protocol: string): boolean {
