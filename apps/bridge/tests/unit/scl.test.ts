@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mergeSclPoints, sclSaid } from '../../src/lib/scl'
+import { addressingFrom, mergeSclPoints, sclSaid } from '../../src/lib/scl'
 
 describe('mergeSclPoints', () => {
   it("keeps a point's own settings and the points the file lacks", () => {
@@ -17,5 +17,17 @@ describe('mergeSclPoints', () => {
       current[1],
     ])
     expect(sclSaid('bay.icd', fresh)).toBe('bay.icd: 1 point read, 1 control.')
+  })
+})
+
+describe('addressingFrom', () => {
+  it("fills the IED's addressing only where the device gives none", () => {
+    expect(addressingFrom({ psel: '00000002', tsel: '', reports: ['A/LLN0$BR$b'] }, { psel: '00000001', tsel: '0001', ap_title: '1.3.9999.33' })).toEqual({
+      psel: '00000002',
+      tsel: '0001',
+      ap_title: '1.3.9999.33',
+      reports: ['A/LLN0$BR$b'],
+    })
+    expect(addressingFrom({ a: 1 }, undefined)).toEqual({ a: 1 })
   })
 })

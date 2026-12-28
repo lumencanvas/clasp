@@ -32,7 +32,7 @@ function registerBrowseHandler() {
   ipcMain.handle('scl-points', async (_event, { scl, ied }) => {
     try {
       const data = await sclPointsOnService({ scl: String(scl ?? ''), ied: ied ? String(ied) : null });
-      return { success: true, points: data.points ?? [] };
+      return { success: true, points: data.points ?? [], options: data.options ?? {} };
     } catch (e) {
       return { success: false, error: e.message };
     }

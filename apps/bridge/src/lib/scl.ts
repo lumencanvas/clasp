@@ -25,3 +25,16 @@ export function sclSaid(name: string, points: PointConfig[]): string {
   const read = points.length - controls
   return `${name ? name + ': ' : ''}${read} point${read === 1 ? '' : 's'} read, ${controls} control${controls === 1 ? '' : 's'}.`
 }
+
+/**
+ * The device's options with the IED's addressing from its SCL file
+ * (selectors, AP title, AE qualifier) where the device gives none.
+ */
+export function addressingFrom(device: Record<string, unknown>, options: Record<string, unknown> | undefined): Record<string, unknown> {
+  const next = { ...device }
+  for (const [key, value] of Object.entries(options ?? {})) {
+    const given = next[key]
+    if ((given === undefined || given === '') && typeof value === 'string' && value) next[key] = value
+  }
+  return next
+}

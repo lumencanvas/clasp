@@ -3,16 +3,19 @@
 // IED's SCL file, the report control blocks to enable (their data sets'
 // points then come on change, the rest are read every interval), and who
 // and where a control says it comes from, which the IED checks against
-// the bay's local or remote switch.
+// the bay's local or remote switch. With `more`, what goes under More
+// settings: the checks a control asks for, how long an operation may
+// take, the setting group a setting write edits, and how the IED is
+// addressed (its ACSE password and OSI selectors).
 import { ref } from 'vue'
 import type { PointConfig } from '../../lib/points'
-import { mergeSclPoints, sclSaid } from '../../lib/scl'
+import { addressingFrom, mergeSclPoints, sclSaid } from '../../lib/scl'
 
-const props = defineProps<{ device: Record<string, unknown>; points: PointConfig[] }>()
+const props = defineProps<{ device: Record<string, unknown>; points: PointConfig[]; more?: boolean }>()
 const emit = defineEmits<{
   patch: [device: Record<string, unknown>]
   set: [key: string, value: string | number | boolean | undefined, numeric?: boolean]
-  points: [points: PointConfig[]]
+  load: [change: { points: PointConfig[]; device: Record<string, unknown> }]
 }>()
 
 const ied = ref('')
@@ -37,7 +40,8 @@ async function loadScl(event: Event) {
     problem.value = answer.error
     return
   }
-  emit('points', mergeSclPoints(props.points, answer.points))
+  // One change, so the points and the addressing do not undo each other.
+  emit('load', { points: mergeSclPoints(props.points, answer.points), device: addressingFrom(props.device, answer.options) })
   said.value = sclSaid(file.name, answer.points)
 }
 
@@ -57,9 +61,49 @@ function setReports(text: string) {
 }
 
 const ORIGINS = ['remote', 'station', 'bay', 'maintenance', 'automatic-remote', 'automatic-station', 'automatic-bay']
+const CHECKS = ['interlock', 'synchrocheck', 'both', 'none']
+const SELECTORS = [
+  { key: 'psel', label: 'Presentation selector', hint: '00000001' },
+  { key: 'ssel', label: 'Session selector', hint: '0001' },
+  { key: 'tsel', label: 'Transport selector', hint: '0001' },
+  { key: 'ap_title', label: 'AP title', hint: '1.1.1.999.1' },
+  { key: 'ae_qualifier', label: 'AE qualifier', hint: '12' },
+]
 </script>
 
 <template>
+  <template v-if="more">
+    <div class="pair">
+      <div class="form-group">
+        <label class="form-label" for="ind-check">Controls ask to check</label>
+        <select id="ind-check" class="select" :value="shown('check') || 'interlock'" @change="emit('set', 'check', ($event.target as HTMLSelectElement).value === 'interlock' ? undefined : ($event.target as HTMLSelectElement).value)">
+          <option v-for="c in CHECKS" :key="c" :value="c">{{ c }}</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="ind-optime">Operation may take, ms</label>
+        <input id="ind-optime" class="input" inputmode="numeric" placeholder="30000" :value="shown('operate_timeout_ms')" @input="emit('set', 'operate_timeout_ms', ($event.target as HTMLInputElement).value, true)" />
+      </div>
+    </div>
+    <p class="form-hint below">An IED asked to check interlocking refuses a control the interlock forbids. Under enhanced security the IED says when an operation has ended; a motor driven switch can take many seconds to.</p>
+    <div class="form-group">
+      <label class="form-label" for="ind-sg">Setting group written</label>
+      <input id="ind-sg" class="input" inputmode="numeric" placeholder="the one in force" :value="shown('setting_group')" @input="emit('set', 'setting_group', ($event.target as HTMLInputElement).value, true)" />
+      <p class="form-hint">A write to a grouped setting (SG or SE) is made in this group and confirmed at once. Put a group in force by writing LD0/LLN0.SGCB.ActSG[SP].</p>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="ind-acse">ACSE password</label>
+      <input id="ind-acse" class="input" type="password" autocomplete="new-password" placeholder="none" :value="shown('password')" @input="emit('set', 'password', ($event.target as HTMLInputElement).value)" />
+    </div>
+    <div class="pair">
+      <div v-for="s in SELECTORS" :key="s.key" class="form-group">
+        <label class="form-label" :for="'ind-' + s.key">{{ s.label }}</label>
+        <input :id="'ind-' + s.key" class="input" spellcheck="false" :placeholder="s.hint" :value="shown(s.key)" @input="emit('set', s.key, ($event.target as HTMLInputElement).value)" />
+      </div>
+    </div>
+    <p class="form-hint below">Most IEDs take the usual addressing. One that refuses the association may want the selectors its SCL file gives: loading the file fills them in.</p>
+  </template>
+  <template v-else>
   <div class="pair">
     <div class="form-group">
       <label class="form-label">SCL file</label>
@@ -90,4 +134,5 @@ const ORIGINS = ['remote', 'station', 'bay', 'maintenance', 'automatic-remote', 
     </div>
   </div>
   <p class="form-hint below">A bay switched to local takes no remote control. A control point names the object, LD0/CSWI1.Pos[CO], and is operated as its ctlModel says, select before operate among them; a refusal says the IED's reason.</p>
+  </template>
 </template>
