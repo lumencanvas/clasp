@@ -22,6 +22,7 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | Building controllers, air handlers, VAV boxes and meters, over BACnet/IP | `bacnet` | [BACnet/IP](bacnet.md) |
 | Lights, blinds, heating and sensors on a KNX bus, through a KNXnet/IP interface or router | `knx` | [KNX](knx.md) |
 | Breakers, measurements and counters of a substation RTU or grid gateway, by IEC 60870-5-104 | `iec104` | [IEC 104](iec104.md) |
+| Protection relays, bay controllers and meters, over IEC 61850 (MMS), by report or read | `iec61850` | [IEC 61850](iec61850.md) |
 | Signals on a CAN bus (vehicles, test benches, machines), from a DBC file | `can` | [CAN](can.md) |
 | Engines, transmissions and machines on a J1939 bus (trucks, tractors, construction machines, gensets), with every node's trouble codes | `j1939` | [J1939](j1939.md) |
 | I/O modules, drives, encoders and sensors on a CANopen network, by SDO and PDOs, with each node's state and emergencies | `canopen` | [CANopen](canopen.md) |
@@ -36,7 +37,7 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 
-- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b melsec`, `-b fins`, `-b logix`, `-b ads`, `-b bacnet`, `-b knx`, `-b iec104`, `-b can`, `-b j1939`, `-b canopen`, `-b mbus`, `-b sparkplug`, `-b zigbee2mqtt`, `-b zwave-js-ui`, `-b chirpstack`, `-b ttn`, `-b mtconnect` or `-b opcua-pubsub` on any machine that reaches the device and the router.
+- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b melsec`, `-b fins`, `-b logix`, `-b ads`, `-b bacnet`, `-b knx`, `-b iec104`, `-b iec61850`, `-b can`, `-b j1939`, `-b canopen`, `-b mbus`, `-b sparkplug`, `-b zigbee2mqtt`, `-b zwave-js-ui`, `-b chirpstack`, `-b ttn`, `-b mtconnect` or `-b opcua-pubsub` on any machine that reaches the device and the router.
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 

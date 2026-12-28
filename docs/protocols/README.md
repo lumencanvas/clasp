@@ -130,6 +130,7 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | BACnet/IP | object `AV1`, named `setpoint` | `/bacnet/setpoint`, the point's name |
 | KNX | group address `1/1/1 1.001`, named `kitchen` | `/knx/kitchen`, the point's name |
 | IEC 104 | information object `100`, named `breaker` | `/iec104/breaker`, the point's name |
+| IEC 61850 | `LD0/XCBR1.Pos.stVal[ST]`, named `breaker` | `/iec61850/breaker`, the point's name |
 | CAN | DBC signal `EngineData.EngineSpeed` | `/can/enginedata/enginespeed`, its message and its name |
 | J1939 | DBC signal `EEC1.EngineSpeed`, and `DM1` | `/j1939/eec1/enginespeed`, and `/j1939/dm1` with every node's trouble codes |
 | CANopen | object `5 6000.1` of node 5, named `inputs` | `/canopen/inputs`, the point's name |
@@ -213,6 +214,7 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | BACnet/IP | UDP port 47808 | [BACnet/IP Gateway](bacnet.md), [Industrial Gateways](industrial.md) |
 | KNX | KNXnet/IP: tunnelling over UDP or TCP port 3671, or routing on multicast 224.0.23.12 | [KNX Gateway](knx.md), [Industrial Gateways](industrial.md) |
 | IEC 104 | TCP to the outstation, port 2404 | [IEC 104 Gateway](iec104.md), [Industrial Gateways](industrial.md) |
+| IEC 61850 | MMS over TCP to the IED, port 102 | [IEC 61850 Gateway](iec61850.md), [Industrial Gateways](industrial.md) |
 | CAN | An slcan adapter on a serial port or behind a TCP serial server, or SocketCAN on Linux | [CAN Gateway](can.md), [Industrial Gateways](industrial.md) |
 | J1939 | The same as CAN, at 250 kbit/s | [J1939 Gateway](j1939.md), [Industrial Gateways](industrial.md) |
 | CANopen | The same as CAN, at 125 kbit/s unless set | [CANopen Gateway](canopen.md), [Industrial Gateways](industrial.md) |

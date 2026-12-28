@@ -81,6 +81,7 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [CANopen Gateway](../protocols/canopen.md): nodes and objects by index or EDS name, SDO and PDOs, node states, emergencies, NMT and SYNC, and options
 - [M-Bus Gateway](../protocols/mbus.md): meters by primary or secondary address, records by name, units, quality, the bus search, and options
 - [IEC 104 Gateway](../protocols/iec104.md): information objects and their quality, commands with select before operate, interrogations, and options
+- [IEC 61850 Gateway](../protocols/iec61850.md): object references and their quality, reports (buffered ones resumed), settings, controls by their ctlModel, and options
 - [Allen-Bradley Logix Gateway](../protocols/logix.md): tag names, slots and routes, browsing, Studio 5000 tag exports and options
 - [BACnet/IP Gateway](../protocols/bacnet.md): objects and properties, priorities, status flags, changes of value, browsing and options
 - [Beckhoff TwinCAT (ADS) Gateway](../protocols/ads.md): symbol names, AMS routes and NetIds, browsing and options

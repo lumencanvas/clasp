@@ -20,6 +20,7 @@ Protocols in this release:
 | `fins` | `fins` | Omron CS1, CJ1, CJ2, CP1, CP2, NJ and NX PLCs over FINS/UDP and FINS/TCP |
 | `knx` | `knx` | A KNX bus by group address, through a KNXnet/IP interface (tunnelling, UDP or TCP) or router |
 | `iec104` | `iec104` | An IEC 60870-5-104 outstation by information object address, as a controlling station |
+| `iec61850` | `iec61850` | An IEC 61850 IED (protection relay, bay controller, meter) over MMS: values with quality by report or read, settings and controls |
 | `can` | `can` | A CAN bus by DBC signal, through an slcan adapter (serial or TCP) or SocketCAN on Linux |
 | `j1939` | `can` | A J1939 bus by parameter group from any node, with trouble codes (DM1, DM2), the VIN and address claims |
 | `canopen` | `can` | CANopen nodes by object, with SDO, PDOs, heartbeats, emergencies and EDS files, as the network's SDO client |
@@ -45,7 +46,7 @@ OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm), MELSEC on
 [enip](https://crates.io/crates/enip), MTConnect on [mtconnect](https://crates.io/crates/mtconnect) and PubSub on
 [opcua-pubsub](https://crates.io/crates/opcua-pubsub) (all from this repository), ADS on
 [ads](https://crates.io/crates/ads), BACnet on
-[bacnet-client](https://crates.io/crates/bacnet-client), KNX on [knust](https://crates.io/crates/knust), IEC 104 on [iec60870](https://crates.io/crates/iec60870), CAN on [can-dbc](https://crates.io/crates/can-dbc) and [socketcan](https://crates.io/crates/socketcan), Sparkplug on [srad](https://crates.io/crates/srad) over
+[bacnet-client](https://crates.io/crates/bacnet-client), KNX on [knust](https://crates.io/crates/knust), IEC 104 on [iec60870](https://crates.io/crates/iec60870), IEC 61850 on [iec61850-kit](https://crates.io/crates/iec61850-kit), CAN on [can-dbc](https://crates.io/crates/can-dbc) and [socketcan](https://crates.io/crates/socketcan), Sparkplug on [srad](https://crates.io/crates/srad) over
 [rumqttc](https://crates.io/crates/rumqttc), and the MQTT profiles on
 rumqttc alone.
 
@@ -110,7 +111,7 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/can`, `/j1939`, `/canopen`, `/mbus`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/iec61850`, `/can`, `/j1939`, `/canopen`, `/mbus`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -442,6 +443,24 @@ uncertain. A written point names its command after the address:
 `host` or `host:port` (2404). Options: `common_address` (1),
 `interrogate` (true), `interrogation_s`, `counter_interrogation_s`,
 `timeout_ms` (10000).
+
+## IEC 61850
+
+Sources are object references with their functional constraint,
+`IED1LD0/MMXU1.TotW.mag.f[MX]`, or the MMS names the IED lists,
+`IED1LD0/MMXU1$MX$TotW$mag$f`. The IED gives each value's type: a
+double point (a position) is 0 to 3, a structure a map of its parts, a
+time RFC 3339 text. A status or measured value carries its data
+object's quality: invalid is bad; questionable, old data, substituted,
+test and the other details are uncertain. Each poll group is one read;
+with `reports`, those report control blocks are enabled and
+interrogated, and the points their data sets carry come by report (a
+buffered block resumes after the last entry heard). Settings (`SP`,
+`SE`, `SV`, `CF`, `DC`, `BL`) are written as the type the IED gave; a
+point under `CO`, `IED1LD0/CSWI1.Pos[CO]`, is a control, operated as its
+`ctlModel` says, with `originator` and `origin` (`remote` unless set).
+The address is the IED, `host` or `host:port` (102). Options: `reports`,
+`originator` (`clasp`), `origin`, `timeout_ms` (5000).
 
 ## CAN
 
