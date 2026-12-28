@@ -77,6 +77,7 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [KNX Gateway](../protocols/knx.md): group addresses and datapoint types, ETS imports, tunnelling and routing, and options
 - [CAN Gateway](../protocols/can.md): DBC signals, slcan adapters, serial servers and SocketCAN, writes, and options
 - [J1939 Gateway](../protocols/j1939.md): parameter groups from any node, trouble codes, VIN, nodes, requests, writes, and options
+- [CANopen Gateway](../protocols/canopen.md): nodes and objects by index or EDS name, SDO and PDOs, node states, emergencies, NMT and SYNC, and options
 - [M-Bus Gateway](../protocols/mbus.md): meters by primary or secondary address, records by name, units, quality, the bus search, and options
 - [IEC 104 Gateway](../protocols/iec104.md): information objects and their quality, commands with select before operate, interrogations, and options
 - [Allen-Bradley Logix Gateway](../protocols/logix.md): tag names, slots and routes, browsing, Studio 5000 tag exports and options

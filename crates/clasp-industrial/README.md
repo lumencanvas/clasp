@@ -22,6 +22,7 @@ Protocols in this release:
 | `iec104` | `iec104` | An IEC 60870-5-104 outstation by information object address, as a controlling station |
 | `can` | `can` | A CAN bus by DBC signal, through an slcan adapter (serial or TCP) or SocketCAN on Linux |
 | `j1939` | `can` | A J1939 bus by parameter group from any node, with trouble codes (DM1, DM2), the VIN and address claims |
+| `canopen` | `can` | CANopen nodes by object, with SDO, PDOs, heartbeats, emergencies and EDS files, as the network's SDO client |
 | `mbus` | `mbus` | Wired M-Bus meters (heat, water, gas, electricity) by primary or secondary address, through a level converter or a TCP gateway |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
 | `ads` | `ads` | Beckhoff TwinCAT 2 and TwinCAT 3 PLCs' symbols over ADS |
@@ -105,7 +106,7 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/can`, `/j1939`, `/mbus`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/can`, `/j1939`, `/canopen`, `/mbus`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -443,6 +444,27 @@ between two other nodes) by listening. `DM1` and `DM2` give lamps and
 its address claim. Values a node sends as not available or error (all
 ones, or the top byte 0xFF or 0xFE) are bad readings. Requests and
 writes go from `address` (249), which the gateway does not claim.
+
+## CANopen
+
+CANopen nodes (`canopen`, under the `can` feature), on the CAN gateway's
+adapters at 125 kbit/s unless set, with the gateway as the network's
+SDO client: its own SDO (expedited and segmented), PDO, NMT, heartbeat
+and emergency handling, no other dependency. A source is the node (1 to
+127) and an object, `5 6041`, `5 6000.1`, or with an EDS or DCF file
+(`eds`, one for every node or an object of them by node) its name,
+`5 Statusword`; `5 state` is the node's NMT state, `5 emcy` its last
+emergency as a map. Objects are read with SDO each poll. Before a
+node's points the gateway reads its TPDO mappings, and an object a PDO
+carries comes from the PDO, read with SDO only when the PDO has not come
+since the last poll. A heartbeat that stops makes the state bad; a node
+that boots has its mappings read again. Writes are SDO downloads, and a
+write to `state` an NMT command. `start` puts the points' nodes in the
+operational state, `sync_ms` sends SYNC. `browse` asks every node id
+for its device type, eight at a time, then lists a node's state,
+identity and objects (every one with its EDS file, else those its PDOs
+carry) with their values. Try it on `examples/canopen_sim.rs`, an I/O
+module and a drive behind an slcan adapter on TCP.
 
 ## M-Bus
 
