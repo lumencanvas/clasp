@@ -6,7 +6,7 @@
 // the bay's local or remote switch. With `more`, what goes under More
 // settings: the checks a control asks for, how long an operation may
 // take, the setting group a setting write edits, and how the IED is
-// addressed (its ACSE password and OSI selectors).
+// addressed (its ACSE password and OSI selectors), and the logs read.
 import { ref } from 'vue'
 import type { PointConfig } from '../../lib/points'
 import { addressingFrom, mergeSclPoints, sclSaid } from '../../lib/scl'
@@ -47,16 +47,16 @@ async function loadScl(event: Event) {
 
 const shown = (key: string) => (props.device[key] === undefined ? '' : String(props.device[key]))
 
-/** The reports option as typed: one control block a line, or commas. */
-function reportsText(): string {
-  const v = props.device.reports
+/** A list of control blocks as typed (reports, logs): one a line, or commas. */
+function listText(key: string): string {
+  const v = props.device[key]
   return Array.isArray(v) ? v.join('\n') : typeof v === 'string' ? v : ''
 }
-function setReports(text: string) {
+function setList(key: string, text: string) {
   const names = text.split(/[\n,]/).map((n) => n.trim()).filter(Boolean)
   const next = { ...props.device }
-  if (names.length) next.reports = names
-  else delete next.reports
+  if (names.length) next[key] = names
+  else delete next[key]
   emit('patch', next)
 }
 
@@ -73,6 +73,18 @@ const SELECTORS = [
 
 <template>
   <template v-if="more">
+    <div class="form-group">
+      <label class="form-label" for="ind-logs">Logs</label>
+      <textarea id="ind-logs" class="input" rows="2" spellcheck="false" placeholder="LD0/LLN0$LG$lcbEvents" :value="listText('logs')" @change="setList('logs', ($event.target as HTMLTextAreaElement).value)" />
+      <p class="form-hint">Log control blocks to read, one a line. Each entry the IED logs comes as an event at the address prefix's _log/ and the block's name, with the time the IED gave it, why it was logged and the values; what was logged while this was away comes when it is back.</p>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="ind-logfrom">Read a log first from</label>
+      <select id="ind-logfrom" class="select" :value="shown('log_from') || 'now'" @change="emit('set', 'log_from', ($event.target as HTMLSelectElement).value === 'now' ? undefined : ($event.target as HTMLSelectElement).value)">
+        <option value="now">what is logged from now on</option>
+        <option value="oldest">its oldest entry</option>
+      </select>
+    </div>
     <div class="pair">
       <div class="form-group">
         <label class="form-label" for="ind-check">Controls ask to check</label>
@@ -118,7 +130,7 @@ const SELECTORS = [
   <p v-if="problem" class="form-hint" style="color: var(--color-error)">{{ problem }}</p>
   <div class="form-group">
     <label class="form-label" for="ind-reports">Reports</label>
-    <textarea id="ind-reports" class="input" rows="2" spellcheck="false" placeholder="LD0/LLN0$BR$brcb01" :value="reportsText()" @change="setReports(($event.target as HTMLTextAreaElement).value)" />
+    <textarea id="ind-reports" class="input" rows="2" spellcheck="false" placeholder="LD0/LLN0$BR$brcb01" :value="listText('reports')" @change="setList('reports', ($event.target as HTMLTextAreaElement).value)" />
     <p class="form-hint">Report control blocks to enable, one a line, as browsing the IED's LLN0 shows them. The points their data sets carry are sent on change; a buffered one (BR) keeps what happened while the gateway was away. A block is taken by one client at a time: pick one no SCADA master uses. Empty: every point is read.</p>
   </div>
   <div class="pair">

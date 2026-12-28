@@ -37,6 +37,16 @@ fn options() -> Vec<OptionInfo> {
             "Report control blocks to enable, such as LD0/LLN0$BR$brcb01; the points their data sets carry come by report",
         ),
         opt(
+            "logs",
+            "list",
+            "Log control blocks to read, such as LD0/LLN0$LG$lcb01: each entry the IED logs comes as an event at _log/<block>, with its time, reason and values, those logged while the gateway was away when it is back",
+        ),
+        choice(
+            "log_from",
+            &["now", "oldest"],
+            "Where a log is first read from: what is logged from now on, or the whole log (now)",
+        ),
+        opt(
             "interval_ms",
             "number",
             "How often the other points are read, in ms (1000)",
