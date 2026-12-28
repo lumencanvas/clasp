@@ -32,7 +32,7 @@ fn row(
 
 #[test]
 fn a_bay_gives_its_data_sets_and_its_controls() {
-    let points = read(BAY, None).unwrap();
+    let points = read(BAY, None).unwrap().points;
     assert_eq!(
         found(&points),
         vec![
@@ -120,7 +120,7 @@ fn rich() -> String {
 
 #[test]
 fn units_descriptions_and_array_elements_come_from_the_file() {
-    let points = read(&rich(), Some("BAY1")).unwrap();
+    let points = read(&rich(), Some("BAY1")).unwrap().points;
     let power = points.iter().find(|p| p.source.contains("TotW")).unwrap();
     assert_eq!(power.unit.as_deref(), Some("kW"));
     assert_eq!(power.description.as_deref(), Some("Feeder power"));
@@ -149,6 +149,71 @@ fn a_file_of_several_ieds_wants_one_named() {
     let e = read(&two, Some("BAY9")).unwrap_err();
     assert!(e.contains("no IED \"BAY9\""), "{e}");
     let second = read(&two, Some("BAY2")).unwrap();
-    assert!(second.iter().all(|p| p.source.starts_with("BAY2LD0/")));
+    assert!(second
+        .points
+        .iter()
+        .all(|p| p.source.starts_with("BAY2LD0/")));
     assert!(read("<nope", None).unwrap_err().starts_with("scl:"));
+}
+
+#[test]
+fn the_file_says_how_the_ied_is_addressed() {
+    assert!(read(BAY, None).unwrap().address.is_none());
+    let addressed = BAY.replace(
+        "<Header id=\"bay\"/>",
+        r#"<Header id="bay"/>
+  <Communication><SubNetwork name="station"><ConnectedAP iedName="BAY1" apName="P1"><Address>
+    <P type="IP">10.0.0.31</P><P type="OSI-TSEL">0001</P><P type="OSI-PSEL">00000001</P>
+    <P type="OSI-SSEL">0001</P><P type="OSI-AP-Title">1,3,9999,33</P><P type="OSI-AE-Qualifier">33</P>
+  </Address></ConnectedAP></SubNetwork></Communication>"#,
+    );
+    let address = read(&addressed, None).unwrap().address.unwrap();
+    assert_eq!(address.p_sel, Some(vec![0, 0, 0, 1]));
+    assert_eq!(address.ap_title, Some(vec![1, 3, 9999, 33]));
+    let options = super::super::with_scl_points(&serde_json::json!({ "scl": addressed })).unwrap();
+    assert_eq!(options["psel"], "00000001");
+    assert_eq!(options["ap_title"], "1.3.9999.33");
+    assert_eq!(options["ae_qualifier"], "33");
+}
+
+#[test]
+fn an_array_member_is_indexed_where_the_array_is() {
+    let xml = BAY
+        .replace(
+            r#"<FCDA ldInst="LD0" lnClass="PTRC" lnInst="1" doName="Tr" fc="ST"/>"#,
+            r#"<FCDA ldInst="LD0" lnClass="PTRC" lnInst="1" doName="Tr" fc="ST"/>
+        <FCDA ldInst="LD0" lnClass="MHAI" lnInst="1" doName="HA.phsAHar" daName="cVal.mag.f" fc="MX" ix="2"/>
+        <FCDA ldInst="LD0" lnClass="MHAI" lnInst="1" doName="HA.phsAHar" fc="MX" ix="3"/>
+        <FCDA ldInst="LD0" lnClass="MHAI" lnInst="1" doName="HA.phsAHar" fc="MX" ix="4"/>"#,
+        )
+        .replace(
+            r#"<LN lnClass="MMXU" inst="1" prefix="" lnType="MMXU_T"/>"#,
+            r#"<LN lnClass="MMXU" inst="1" prefix="" lnType="MMXU_T"/>
+    <LN lnClass="MHAI" inst="1" prefix="" lnType="MHAI_T"/>"#,
+        )
+        .replace(
+            r#"<LNodeType id="LLN0_T""#,
+            r#"<LNodeType id="MHAI_T" lnClass="MHAI"><DO name="HA" type="HWYE_T"/></LNodeType>
+    <DOType id="HWYE_T" cdc="HWYE"><SDO name="phsAHar" type="CMV_T" count="8"/></DOType>
+    <DOType id="CMV_T" cdc="CMV"><DA name="cVal" fc="MX" bType="Struct" type="Vector_T"/><DA name="q" fc="MX" bType="Quality"/></DOType>
+    <DAType id="Vector_T"><BDA name="mag" bType="Struct" type="AnalogueValue_T"/></DAType>
+    <LNodeType id="LLN0_T""#,
+        );
+    let points = read(&xml, None).unwrap().points;
+    let sources: Vec<&str> = points
+        .iter()
+        .map(|p| p.source.as_str())
+        .filter(|s| s.contains("MHAI1"))
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            "BAY1LD0/MHAI1.HA.phsAHar(2).cVal.mag.f[MX]",
+            "BAY1LD0/MHAI1.HA.phsAHar(3)[MX]",
+            "BAY1LD0/MHAI1.HA.phsAHar(4)[MX]",
+        ]
+    );
+    for s in sources {
+        super::super::source::Source::parse(s).unwrap();
+    }
 }

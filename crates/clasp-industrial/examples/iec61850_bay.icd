@@ -1,6 +1,7 @@
 <?xml version="1.0"?>
 <!-- One bay for the IEC 61850 sim and tests: a measurement unit, a trip,
-     an overcurrent stage's settings, a breaker operated directly and a
+     an overcurrent stage's settings (its time multiplier in two setting
+     groups), a breaker operated directly and a
      disconnector operated by select before operate with enhanced security,
      an unbuffered report of the measurements and a buffered one of the
      switch positions and the trip. -->
@@ -8,6 +9,7 @@
   <Header id="bay"/>
   <IED name="BAY1"><AccessPoint name="P1"><Server><LDevice inst="LD0">
     <LN0 lnClass="LLN0" inst="" lnType="LLN0_T">
+      <SettingControl numOfSGs="2" actSG="1"/>
       <DataSet name="dsMeas">
         <FCDA ldInst="LD0" lnClass="MMXU" lnInst="1" doName="TotW" fc="MX"/>
         <FCDA ldInst="LD0" lnClass="MMXU" lnInst="1" doName="Hz" fc="MX"/>
@@ -28,7 +30,9 @@
     </LN0>
     <LN lnClass="MMXU" inst="1" prefix="" lnType="MMXU_T"/>
     <LN lnClass="PTRC" inst="1" prefix="" lnType="PTRC_T"/>
-    <LN lnClass="PTOC" inst="1" prefix="" lnType="PTOC_T"/>
+    <LN lnClass="PTOC" inst="1" prefix="" lnType="PTOC_T">
+      <DOI name="TmMult"><SDI name="setMag"><DAI name="f"><Val sGroup="1">1.0</Val><Val sGroup="2">2.0</Val></DAI></SDI></DOI>
+    </LN>
     <LN lnClass="XCBR" inst="1" prefix="" lnType="XCBR_T"/>
     <LN lnClass="CSWI" inst="1" prefix="" lnType="CSWI_T">
       <DOI name="Pos"><DAI name="ctlModel"><Val>direct-with-normal-security</Val></DAI></DOI>
@@ -41,7 +45,7 @@
     <LNodeType id="LLN0_T" lnClass="LLN0"><DO name="Mod" type="INC_T"/></LNodeType>
     <LNodeType id="MMXU_T" lnClass="MMXU"><DO name="TotW" type="MV_T"/><DO name="Hz" type="MV_T"/></LNodeType>
     <LNodeType id="PTRC_T" lnClass="PTRC"><DO name="Tr" type="ACT_T"/></LNodeType>
-    <LNodeType id="PTOC_T" lnClass="PTOC"><DO name="StrVal" type="ASG_T"/><DO name="OpDlTmms" type="ING_T"/></LNodeType>
+    <LNodeType id="PTOC_T" lnClass="PTOC"><DO name="StrVal" type="ASG_T"/><DO name="OpDlTmms" type="ING_T"/><DO name="TmMult" type="ASG_SG_T"/></LNodeType>
     <LNodeType id="XCBR_T" lnClass="XCBR"><DO name="Pos" type="DPS_T"/></LNodeType>
     <LNodeType id="CSWI_T" lnClass="CSWI"><DO name="Pos" type="DPC_T"/></LNodeType>
     <DOType id="INC_T" cdc="INC">
@@ -61,6 +65,9 @@
     </DOType>
     <DOType id="ASG_T" cdc="ASG">
       <DA name="setMag" fc="SP" bType="Struct" type="AnalogueValue_T"/>
+    </DOType>
+    <DOType id="ASG_SG_T" cdc="ASG">
+      <DA name="setMag" fc="SG" bType="Struct" type="AnalogueValue_T"/>
     </DOType>
     <DOType id="ING_T" cdc="ING">
       <DA name="setVal" fc="SP" bType="INT32"/>

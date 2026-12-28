@@ -26,7 +26,7 @@ pub async fn browse(settings: &Settings, at: Option<&str>) -> Result<Browsed, St
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     let (to, _heard) = mpsc::unbounded_channel();
-    let link = Link::open(&settings.addr, settings.timeout, to)
+    let link = Link::open(&settings.addr, settings.timeout, &settings.addressing, to)
         .await
         .map_err(|e| e.to_string())?;
     let looking = at.clone();

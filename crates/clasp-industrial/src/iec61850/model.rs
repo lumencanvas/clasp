@@ -2,7 +2,7 @@
 //! and where its quality is, each control's model, and which points each
 //! report control block's data set carries. Then the blocks are enabled.
 
-use iec61850_kit::client::{Client, ControlModel, RcbSettings, TypeSpec};
+use iec61850_kit::client::{Client, ControlModel, RcbSettings, Report, TypeSpec};
 use iec61850_kit::common::Fc;
 use std::collections::HashMap;
 
@@ -56,6 +56,9 @@ pub(super) struct Wanted {
 pub(super) struct Learned {
     pub points: Vec<Known>,
     pub reports: Vec<Reporting>,
+    /// Reports that came while the blocks were being enabled: a buffered
+    /// block's replay starts at once, and the client keeps only so many.
+    pub early: Vec<Report>,
 }
 
 /// A failed connection, or what the IED said.
@@ -118,6 +121,7 @@ pub(super) fn learn(
         points.push(known(&mut types, w)?);
     }
     let mut reports = Vec::new();
+    let mut early = Vec::new();
     for rcb in rcbs {
         match report(&mut types, rcb, wanted, &points, entries)? {
             Ok(reporting) => reports.push(reporting),
@@ -126,8 +130,15 @@ pub(super) fn learn(
                 rcb.reference
             ),
         }
+        while let Some(r) = types.client.next_report(std::time::Duration::ZERO)? {
+            early.push(r);
+        }
     }
-    Ok(Learned { points, reports })
+    Ok(Learned {
+        points,
+        reports,
+        early,
+    })
 }
 
 fn known(types: &mut Types<'_>, w: &Wanted) -> iec61850_kit::Result<Known> {

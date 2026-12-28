@@ -1,7 +1,9 @@
-//! What an IEC 61850 bridge's options say: where the IED is, which report
-//! control blocks to take, and who the gateway says it is in a control.
+//! What an IEC 61850 bridge's options say: where the IED is and how it is
+//! addressed, which report control blocks to take, and how a control and
+//! a setting are written.
 
-use iec61850_kit::client::OriginCategory;
+use super::association::Addressing;
+use iec61850_kit::client::{Check, OriginCategory};
 use iec61850_kit::common::{Fc, ObjectReference};
 use serde::Deserialize;
 use std::time::Duration;
@@ -11,9 +13,18 @@ pub const OPTIONS: &[&str] = &[
     "reports",
     "originator",
     "origin",
+    "check",
+    "operate_timeout_ms",
+    "setting_group",
     "timeout_ms",
     "scl",
     "ied",
+    "password",
+    "tsel",
+    "ssel",
+    "psel",
+    "ap_title",
+    "ae_qualifier",
 ];
 
 /// MMS over TCP.
@@ -41,7 +52,17 @@ pub struct Settings {
     /// Its `orCat`: where it says the control comes from, which the IED
     /// checks against the bay's local or remote switch.
     pub origin: OriginCategory,
+    /// The checks a control asks the IED to make: interlocking unless
+    /// said, synchrocheck too, or neither.
+    pub check: Check,
+    /// How long an operation under enhanced security may take to end,
+    /// a motor driven switch among them.
+    pub operate_timeout: Duration,
+    /// The setting group a write under SE edits: the one in force unless
+    /// said.
+    pub setting_group: Option<u32>,
     pub timeout: Duration,
+    pub addressing: Addressing,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +70,9 @@ struct Given {
     reports: Option<Vec<String>>,
     originator: Option<String>,
     origin: Option<String>,
+    check: Option<String>,
+    operate_timeout_ms: Option<u64>,
+    setting_group: Option<u32>,
     timeout_ms: Option<u64>,
 }
 
@@ -104,7 +128,7 @@ impl Settings {
                     .collect()
             })
             .unwrap_or_default();
-        let g: Given = serde_json::from_value(serde_json::Value::Object(mine))
+        let g: Given = serde_json::from_value(serde_json::Value::Object(mine.clone()))
             .map_err(|e| format!("options: {e}"))?;
         let addr = addr.trim();
         if addr.is_empty() {
@@ -146,12 +170,38 @@ impl Settings {
                 ))
             }
         };
+        let check = match g.check.as_deref().map(str::trim) {
+            None | Some("interlock") => Check {
+                interlock: true,
+                synchro: false,
+            },
+            Some("synchrocheck") => Check {
+                interlock: false,
+                synchro: true,
+            },
+            Some("both") => Check::BOTH,
+            Some("none") => Check::NONE,
+            Some(other) => {
+                return Err(format!(
+                    "check {other:?} is interlock, synchrocheck, both or none"
+                ))
+            }
+        };
+        if g.setting_group == Some(0) {
+            return Err("setting_group counts from 1".into());
+        }
         Ok(Settings {
             addr,
             reports,
             originator,
             origin,
+            check,
+            operate_timeout: Duration::from_millis(
+                g.operate_timeout_ms.unwrap_or(30_000).clamp(1000, 600_000),
+            ),
+            setting_group: g.setting_group,
             timeout: Duration::from_millis(g.timeout_ms.unwrap_or(5000).clamp(200, 60_000)),
+            addressing: Addressing::from_options(&serde_json::Value::Object(mine))?,
         })
     }
 }
@@ -169,6 +219,19 @@ mod tests {
         assert_eq!(s.originator, "clasp");
         assert_eq!(s.origin, OriginCategory::RemoteControl);
         assert_eq!(s.timeout, Duration::from_secs(5));
+        assert_eq!((s.check.interlock, s.check.synchro), (true, false));
+        assert_eq!(s.operate_timeout, Duration::from_secs(30));
+        assert_eq!(s.setting_group, None);
+        assert_eq!(s.addressing, Addressing::default());
+        let s = Settings::from_options(
+            "x",
+            &json!({"check": "both", "operate_timeout_ms": 90000, "setting_group": 2, "psel": "00000001"}),
+        )
+        .unwrap();
+        assert_eq!(s.check, Check::BOTH);
+        assert_eq!(s.operate_timeout, Duration::from_secs(90));
+        assert_eq!(s.setting_group, Some(2));
+        assert_eq!(s.addressing.psel, Some(vec![0, 0, 0, 1]));
         let s = Settings::from_options(
             "relay.local:10102",
             &json!({
@@ -218,5 +281,8 @@ mod tests {
         assert!(Settings::from_options(" ", &json!({})).is_err());
         assert!(Settings::from_options("x", &json!({"originator": "é"})).is_err());
         assert!(Settings::from_options("x", &json!({"origin": "local"})).is_err());
+        assert!(Settings::from_options("x", &json!({"check": "all"})).is_err());
+        assert!(Settings::from_options("x", &json!({"setting_group": 0})).is_err());
+        assert!(Settings::from_options("x", &json!({"tsel": "1"})).is_err());
     }
 }

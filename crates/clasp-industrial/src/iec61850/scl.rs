@@ -4,15 +4,24 @@
 //! its state.
 
 use iec61850_kit::common::{ControlModel, Fc};
-use iec61850_kit::model::{DataAttribute, DataObject, Fcda, IedModel, LogicalNode};
+use iec61850_kit::model::{DataAttribute, DataObject, Fcda, IedModel, LogicalNode, OsiAddress};
 use iec61850_kit::scl::Scl;
 use std::collections::HashSet;
 
 use crate::browse::point_name;
 use crate::point::PointConfig;
 
-/// The points of the IED named `ied` (or the only IED) in `xml`.
-pub fn read(xml: &str, ied: Option<&str>) -> Result<Vec<PointConfig>, String> {
+/// What an SCL file says of one IED.
+#[derive(Debug, Default)]
+pub struct FromScl {
+    pub points: Vec<PointConfig>,
+    /// How the IED is addressed, from the file's `Communication`.
+    pub address: Option<OsiAddress>,
+}
+
+/// The points and address of the IED named `ied` (or the only IED) in
+/// `xml`.
+pub fn read(xml: &str, ied: Option<&str>) -> Result<FromScl, String> {
     let scl = Scl::parse(xml).map_err(|e| format!("scl: {e}"))?;
     let names = scl.ied_names();
     let ied = match ied.map(str::trim).filter(|n| !n.is_empty()) {
@@ -33,7 +42,15 @@ pub fn read(xml: &str, ied: Option<&str>) -> Result<Vec<PointConfig>, String> {
         None => None,
     };
     let model = scl.model(ied).map_err(|e| format!("scl: {e}"))?;
-    Ok(points(&model))
+    // The access point the IED serves MMS on, where it has several.
+    let address = model
+        .osi_address(None)
+        .or_else(|| model.access_points.iter().find_map(|a| a.address.as_ref()))
+        .cloned();
+    Ok(FromScl {
+        points: points(&model),
+        address,
+    })
 }
 
 fn list(names: &[String]) -> String {
@@ -120,7 +137,7 @@ pub fn points(model: &IedModel) -> Vec<PointConfig> {
                     let ln_name = format!("{}{}{}", member.prefix, member.ln_class, member.ln_inst);
                     let node = target.logical_nodes.iter().find(|n| n.name == ln_name);
                     let object = node.and_then(|n| object(n, &member.do_name));
-                    let parts = member_parts(member, object);
+                    let parts = member_parts(member, node);
                     add(
                         &target.name,
                         &ln_name,
@@ -197,7 +214,7 @@ fn has(object: &DataObject, name: &str, fc: Fc) -> bool {
 
 /// A member's path below its logical node, its array index (`ix`) put on
 /// the last part that is an array.
-fn member_parts(member: &Fcda, object: Option<&DataObject>) -> Vec<String> {
+fn member_parts(member: &Fcda, ln: Option<&LogicalNode>) -> Vec<String> {
     let mut parts: Vec<String> = member.do_name.split('.').map(str::to_string).collect();
     let attribute: Vec<String> = member
         .da_name
@@ -209,8 +226,25 @@ fn member_parts(member: &Fcda, object: Option<&DataObject>) -> Vec<String> {
         parts.extend(attribute);
         return parts;
     };
-    // Which part is the array: walk the attributes the member names.
+    // Which part is the array: walk the data objects, then the
+    // attributes, the member names.
     let mut array = None;
+    let mut object: Option<&DataObject> = None;
+    for (i, name) in parts.iter().enumerate() {
+        let found = match object {
+            None if i == 0 => ln.and_then(|l| l.data_objects.iter().find(|o| &o.name == name)),
+            None => None,
+            Some(o) => o.sub_objects.iter().find(|s| &s.name == name),
+        };
+        let Some(found) = found else {
+            object = None;
+            break;
+        };
+        if found.count.is_some() {
+            array = Some(i);
+        }
+        object = Some(found);
+    }
     let mut level: Option<&[DataAttribute]> = object.map(|o| o.attributes.as_slice());
     for (i, name) in attribute.iter().enumerate() {
         let Some(found) = level.and_then(|l| l.iter().find(|a| &a.name == name)) else {
@@ -221,9 +255,8 @@ fn member_parts(member: &Fcda, object: Option<&DataObject>) -> Vec<String> {
         }
         level = Some(found.children.as_slice());
     }
-    let last = parts.len() + attribute.len().saturating_sub(1);
     parts.extend(attribute);
-    let at = array.unwrap_or(last);
+    let at = array.unwrap_or(parts.len() - 1);
     if let Some(part) = parts.get_mut(at) {
         part.push_str(&format!("({ix})"));
     }

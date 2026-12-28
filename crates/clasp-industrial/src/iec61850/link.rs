@@ -12,6 +12,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use tokio::sync::{mpsc as async_mpsc, oneshot};
 
+use super::association::Addressing;
 use crate::driver::DriverError;
 
 /// How long the thread waits for a report before it looks for requests.
@@ -43,6 +44,7 @@ impl Link {
     pub async fn open(
         addr: &str,
         timeout: Duration,
+        addressing: &Addressing,
         heard: async_mpsc::UnboundedSender<Heard>,
     ) -> Result<Link, DriverError> {
         let (jobs, inbox) = mpsc::channel::<Job>();
@@ -57,7 +59,7 @@ impl Link {
             .map_err(|e| DriverError::Link(format!("starting the IEC 61850 thread: {e}")))?;
         let link = Link { jobs };
         let addr = addr.to_string();
-        let config = config(timeout);
+        let config = config(timeout, addressing);
         link.run(move |conn| {
             let client = catch_unwind(|| Client::connect_with(&addr, &config))
                 .map_err(|p| format!("connecting to {addr}: {}", panic_text(&p)))?
@@ -119,6 +121,20 @@ impl Conn {
                     panic_text(&panic)
                 )))
             }
+        }
+    }
+
+    /// Pass on the reports the client took in during a job. The client
+    /// keeps only so many, so they are not left waiting for the next
+    /// listen.
+    fn pass_on(&mut self) {
+        let Some(client) = self.client.as_mut() else {
+            return;
+        };
+        while let Ok(Ok(Some(report))) =
+            catch_unwind(AssertUnwindSafe(|| client.next_report(Duration::ZERO)))
+        {
+            let _ = self.heard.send(Heard::Report(Box::new(report)));
         }
     }
 
@@ -184,10 +200,13 @@ fn serve(mut conn: Conn, inbox: &mpsc::Receiver<Job>) {
             }
         };
         job(&mut conn);
+        if conn.listening {
+            conn.pass_on();
+        }
     }
 }
 
-fn config(timeout: Duration) -> ClientConfig {
+fn config(timeout: Duration, addressing: &Addressing) -> ClientConfig {
     let mut config = ClientConfig {
         connect_timeout: timeout,
         ..ClientConfig::default()
@@ -195,6 +214,7 @@ fn config(timeout: Duration) -> ClientConfig {
     let ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
     config.association.connect_timeout_ms = ms;
     config.association.request_timeout_ms = ms;
+    addressing.apply(&mut config.association);
     config
 }
 

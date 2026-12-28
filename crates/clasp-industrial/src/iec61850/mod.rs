@@ -34,6 +34,7 @@
 //! every controllable object with its state, with units and descriptions
 //! from the file; `ied` names the IED in a file of several.
 
+mod association;
 mod browse;
 mod link;
 mod model;
@@ -41,6 +42,7 @@ mod scl;
 mod settings;
 mod source;
 mod value;
+mod write;
 
 use async_trait::async_trait;
 use clasp_core::Value;
@@ -52,13 +54,15 @@ use crate::config::Device;
 use crate::datatype::Kind;
 use crate::driver::{Driver, DriverError, Reading, Sources};
 use crate::point::{Access, PointConfig};
+pub use association::from_scl as addressing_options;
 pub use browse::browse;
 use link::{Heard, Link};
 use model::{Known, Learned, Reporting, Wanted};
-pub use scl::read as scl_points;
+pub use scl::{read as read_scl, FromScl};
 pub use settings::{Rcb, Settings, OPTIONS, PORT};
 
-/// `options` with the points of its `scl` file when it lists none.
+/// `options` with the points of its `scl` file when it lists none, and
+/// the IED's addressing from the file where the options give none.
 pub fn with_scl_points(options: &serde_json::Value) -> Result<serde_json::Value, String> {
     let mut options = options.clone();
     let serde_json::Value::Object(map) = &mut options else {
@@ -72,7 +76,11 @@ pub fn with_scl_points(options: &serde_json::Value) -> Result<serde_json::Value,
         return Ok(options);
     };
     let ied = map.get("ied").and_then(|v| v.as_str());
-    let points = scl::read(xml, ied)?;
+    let read = scl::read(xml, ied)?;
+    let points = read.points;
+    if let Some(address) = &read.address {
+        association::from_scl(address, map);
+    }
     let listed = map
         .get("points")
         .is_some_and(|p| p.as_array().is_some_and(|a| !a.is_empty()))
@@ -90,6 +98,10 @@ pub fn with_scl_points(options: &serde_json::Value) -> Result<serde_json::Value,
 }
 pub use source::Source;
 use value::{from_mms, pick, quality, reading, to_mms};
+
+fn refs(names: &[(String, Fc)]) -> Vec<(&str, Fc)> {
+    names.iter().map(|(n, f)| (n.as_str(), *f)).collect()
+}
 
 /// The most names one read asks for.
 const MOST_READ: usize = 64;
@@ -168,6 +180,9 @@ impl Iec61850Driver {
         self.reports = learned.reports;
         self.reported = vec![false; self.wanted.len()];
         self.heard_once = vec![false; self.wanted.len()];
+        // What was heard before the IED went away is not put with what a
+        // report says now.
+        self.last = vec![(None, None); self.wanted.len()];
         let mut value = HashSet::new();
         let mut quality = HashSet::new();
         for place in self.reports.iter().flat_map(|r| &r.places) {
@@ -190,11 +205,64 @@ impl Iec61850Driver {
         );
     }
 
+    /// Read `names` in one request; a request the IED refuses as a whole
+    /// is asked again one name at a time, so one it cannot read does not
+    /// cost the rest.
+    async fn read(
+        &self,
+        names: Vec<(String, Fc)>,
+    ) -> Result<Vec<Result<iec61850_kit::proto::data::Value, String>>, DriverError> {
+        let link = self.link()?;
+        let all = names.clone();
+        match link.call(move |c| c.read_many_results(&refs(&all))).await {
+            Err(DriverError::Device(_)) if names.len() > 1 => {}
+            other => {
+                return other.map(|r| {
+                    r.into_iter()
+                        .map(|v| v.map_err(|e| e.to_string()))
+                        .collect()
+                })
+            }
+        }
+        let mut results = Vec::with_capacity(names.len());
+        for (name, fc) in names {
+            let one = vec![(name, fc)];
+            results.push(
+                match link.call(move |c| c.read_many_results(&refs(&one))).await {
+                    Ok(mut r) if r.len() == 1 => r.remove(0).map_err(|e| e.to_string()),
+                    Ok(_) => Err("the IED gave no value for it".into()),
+                    Err(DriverError::Device(why)) => {
+                        Err(format!("the IED refused to read it: {why}"))
+                    }
+                    Err(e) => return Err(e),
+                },
+            );
+        }
+        Ok(results)
+    }
+
     /// The readings a report gives.
     fn report(&mut self, report: &iec61850_kit::client::Report, out: &mut Vec<(usize, Reading)>) {
-        let Some(r) = self.reports.iter().position(|r| {
-            r.rpt_id == report.rpt_id || report.data_set.as_deref() == Some(r.data_set.as_str())
-        }) else {
+        // A report that names its data set is of a block with that data
+        // set, by its RptID if two have it.
+        let fits = |r: &Reporting| {
+            report
+                .data_set
+                .as_deref()
+                .is_none_or(|d| d == r.data_set.as_str())
+        };
+        let found = self
+            .reports
+            .iter()
+            .position(|r| fits(r) && r.rpt_id == report.rpt_id)
+            .or_else(|| {
+                report
+                    .data_set
+                    .is_some()
+                    .then(|| self.reports.iter().position(fits))
+                    .flatten()
+            });
+        let Some(r) = found else {
             tracing::debug!(
                 "iec61850 {}: a report of {} not asked for",
                 self.settings.addr,
@@ -208,6 +276,7 @@ impl Iec61850Driver {
                 .insert(reporting.reference.clone(), entry.clone());
         }
         let mut touched = Vec::new();
+        let mut wrong: HashMap<usize, String> = HashMap::new();
         for entry in &report.entries {
             for place in reporting.places.iter().filter(|p| p.member == entry.index) {
                 let Some(found) = pick(&entry.value, &place.steps) else {
@@ -217,7 +286,12 @@ impl Iec61850Driver {
                 if place.quality {
                     self.last[i].1 = quality(found);
                 } else {
-                    self.last[i].0 = from_mms(found, self.known[i].spec.as_ref()).ok();
+                    match from_mms(found, self.known[i].spec.as_ref()) {
+                        Ok(v) => self.last[i].0 = Some(v),
+                        Err(why) => {
+                            wrong.insert(i, why);
+                        }
+                    }
                 }
                 if !touched.contains(&i) {
                     touched.push(i);
@@ -225,10 +299,14 @@ impl Iec61850Driver {
             }
         }
         for i in touched {
-            self.heard_once[i] = true;
-            if let (Some(v), q) = &self.last[i] {
+            if let Some(why) = wrong.remove(&i) {
+                self.heard_once[i] = true;
+                out.push((i, Reading::Bad(why)));
+            } else if let (Some(v), q) = &self.last[i] {
+                self.heard_once[i] = true;
                 out.push((i, reading(v.clone(), *q)));
             }
+            // A quality with no value yet: the point is read until one comes.
         }
     }
 }
@@ -242,15 +320,26 @@ impl Driver for Iec61850Driver {
     async fn connect(&mut self) -> Result<(), DriverError> {
         self.link = None;
         while self.heard.try_recv().is_ok() {}
-        let link = Link::open(&self.settings.addr, self.settings.timeout, self.to.clone()).await?;
+        let link = Link::open(
+            &self.settings.addr,
+            self.settings.timeout,
+            &self.settings.addressing,
+            self.to.clone(),
+        )
+        .await?;
         let wanted = self.wanted.clone();
         let rcbs = self.settings.reports.clone();
         let entries = self.entries.clone();
-        let learned = link
+        let mut learned = link
             .call(move |client| model::learn(client, &wanted, &rcbs, &entries))
             .await?;
         let listen = !learned.reports.is_empty();
+        let early = std::mem::take(&mut learned.early);
         self.learned(learned);
+        // Before anything the thread hears from now on.
+        for report in early {
+            let _ = self.to.send(Heard::Report(Box::new(report)));
+        }
         if listen {
             link.run(|conn| conn.listening = true).await?;
         }
@@ -279,8 +368,12 @@ impl Driver for Iec61850Driver {
             }
         }
         if points.is_empty() {
-            // Still there, when every point comes by report.
-            return self.link()?.call(|c| c.status(false).map(|_| ())).await;
+            // Still there, when every point comes by report. An IED
+            // without the Status service has answered all the same.
+            return match self.link()?.call(|c| c.status(false).map(|_| ())).await {
+                Err(DriverError::Device(_)) => Ok(()),
+                other => other,
+            };
         }
         for chunk in points.chunks(MOST_READ / 2) {
             let mut names: Vec<(String, Fc)> = Vec::new();
@@ -295,14 +388,7 @@ impl Driver for Iec61850Driver {
                     names.push((q.clone(), s.fc));
                 }
             }
-            let results = self
-                .link()?
-                .call(move |c| {
-                    let refs: Vec<(&str, Fc)> =
-                        names.iter().map(|(n, f)| (n.as_str(), *f)).collect();
-                    c.read_many_results(&refs)
-                })
-                .await?;
+            let results = self.read(names).await?;
             for (&i, (v, q)) in chunk.iter().zip(at) {
                 let q = q
                     .and_then(|q| results.get(q))
@@ -316,7 +402,7 @@ impl Driver for Iec61850Driver {
                         }
                         Err(why) => Reading::Bad(why),
                     },
-                    Some(Err(e)) => Reading::Bad(e.to_string()),
+                    Some(Err(e)) => Reading::Bad(e.clone()),
                     None => Reading::Bad("the IED gave no value for it".into()),
                 };
                 out.push((i, r));
@@ -356,34 +442,13 @@ impl Driver for Iec61850Driver {
         };
         let value = to_mms(spec, raw).map_err(DriverError::Device)?;
         let source = w.source.clone();
-        if !source.is_control() {
-            return self
-                .link()?
-                .call(move |c| c.write(&source.mms(), source.fc, &value))
-                .await;
-        }
         let model = known.model.unwrap_or_default();
-        if model == iec61850_kit::client::ControlModel::StatusOnly {
-            return Err(DriverError::Device(format!(
-                "{} is status only: its ctlModel takes no control",
-                source.shown()
-            )));
+        let link = self.link()?;
+        if source.is_control() {
+            write::operate(link, &self.settings, source, model, value).await
+        } else {
+            write::set(link, &self.settings, source, value).await
         }
-        let (originator, origin, timeout) = (
-            self.settings.originator.clone(),
-            self.settings.origin,
-            self.settings.timeout,
-        );
-        self.link()?
-            .call(move |c| {
-                c.control(&source.reference())
-                    .model(model)
-                    .origin(origin, &originator)
-                    .timeout(timeout)
-                    .execute(&value)
-                    .map(|_| ())
-            })
-            .await
     }
 }
 
@@ -427,12 +492,12 @@ impl Sources for Iec61850Sources {
             && !source.is_control()
             && !matches!(
                 source.fc,
-                Fc::SP | Fc::SE | Fc::SV | Fc::CF | Fc::DC | Fc::BL
+                Fc::SP | Fc::SG | Fc::SE | Fc::SV | Fc::CF | Fc::DC | Fc::BL
             )
         {
             return Err(format!(
-                "{} is not written (functional constraint {}): settings are under SP, SE, SV, \
-                 CF, DC or BL, and a control under CO",
+                "{} is not written (functional constraint {}): settings are under SP, SG, SE, \
+                 SV, CF, DC or BL, and a control under CO",
                 source.shown(),
                 source.fc.as_str()
             ));
@@ -441,5 +506,8 @@ impl Sources for Iec61850Sources {
     }
 }
 
+#[cfg(test)]
+#[path = "report_tests.rs"]
+mod report_tests;
 #[cfg(test)]
 mod tests;

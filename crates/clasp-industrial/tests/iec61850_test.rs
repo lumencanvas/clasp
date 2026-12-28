@@ -49,10 +49,10 @@ fn ied(addr: &str, operated: Arc<Mutex<Vec<String>>>) -> (ServerHandle, String) 
         if event.stage != Stage::Operate {
             return Ok(());
         }
-        operated
-            .lock()
-            .unwrap()
-            .push(format!("{} {:?}", event.object, event.request.ctl_val));
+        operated.lock().unwrap().push(format!(
+            "{} {:?} interlock {}",
+            event.object, event.request.ctl_val, event.request.check.interlock
+        ));
         if event.object.ends_with("CSWI1$CO$Pos") {
             let _ = follow.lock().unwrap().send(event.request.ctl_val.clone());
         }
@@ -247,6 +247,11 @@ async fn a_bay_read_reported_set_and_operated() {
     assert_eq!(operated.len(), 3, "{operated:?}");
     assert!(operated[0].contains("CSWI1"), "{operated:?}");
     assert!(operated[1].contains("CSWI2"), "{operated:?}");
+    // Each asked the IED to check its interlocking.
+    assert!(
+        operated.iter().all(|o| o.ends_with("interlock true")),
+        "{operated:?}"
+    );
 }
 
 #[tokio::test]
