@@ -7,6 +7,7 @@ MTConnect is the open, read-only standard machine tools use to say what they are
 - `/probe`: devices, their components, and each data item's id, name, category (sample, event, condition), type, sub type, units and representation
 - `/current`: the latest observation of every data item
 - `/sample?from=&count=`: every observation since a sequence number, to follow changes without missing any
+- `/sample` streamed, with `interval` and `heartbeat`: the agent keeps the request open and sends what changed as it changes, as the parts of a multipart response (`multipart/x-mixed-replace` as the standard says, or `multipart/mixed` as the reference agent sends), and an empty document as a heartbeat when nothing does
 - error documents, as `Error::Agent` (`OUT_OF_RANGE` when a sample asks for what the agent no longer holds)
 
 Values come as numbers, several numbers (a 3D position, a time series), text, a data set's or table's entries, a condition (normal, warning or fault with the controller's code and text), or `Unavailable`. Elements are matched by local name, so documents of every MTConnect version read the same; it has been read against a 2.8 agent's documents.
@@ -40,9 +41,23 @@ loop {
 
 When `instance_id` in a header changes, the agent restarted and its sequence numbers started over: read the probe and the current state again.
 
+Streamed instead, on one request:
+
+```rust
+let mut stream = agent
+    .stream(next, 1000, Duration::from_millis(100), Duration::from_secs(10))
+    .await?;
+while let Some(changed) = stream.next().await? {
+    // Each document as the agent sends it; an empty one is a heartbeat.
+    next = changed.header.next_sequence;
+}
+```
+
+`Stream::next` gives up when the agent says nothing for the heartbeat and the client's timeout together. An agent that answers with one document gives `Error::NoStream`; ask with `sample` instead. An overrun of the agent's buffer ends the stream with `OUT_OF_RANGE`, as asking does.
+
 ## Testing
 
-With the `server` feature, `mtconnect::server::Agent` is an agent in memory that serves probe, current and sample from a buffer:
+With the `server` feature, `mtconnect::server::Agent` is an agent in memory that serves probe, current and sample (streamed too) from a buffer:
 
 ```rust
 use mtconnect::{server::Agent, Category, DataItem, Device};

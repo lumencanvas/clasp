@@ -4,10 +4,15 @@ use std::time::Duration;
 
 use crate::error::Error;
 use crate::model::{parse_probe, Probe};
+use crate::stream::Stream;
 use crate::streams::{parse_streams, Streams};
 
 /// The most observations one sample request asks for unless told.
 pub const COUNT: u32 = 1000;
+
+/// How long a streaming request may last: as long as the agent keeps
+/// sending.
+const FOREVER: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// An MTConnect agent at a URL, such as `http://10.0.0.20:5000`, or one
 /// device of it, `http://10.0.0.20:5000/VMC-3Axis`.
@@ -15,6 +20,7 @@ pub const COUNT: u32 = 1000;
 pub struct Client {
     http: reqwest::Client,
     base: String,
+    timeout: Duration,
 }
 
 impl Client {
@@ -34,7 +40,11 @@ impl Client {
             .connect_timeout(timeout)
             .build()
             .map_err(Error::from)?;
-        Ok(Client { http, base })
+        Ok(Client {
+            http,
+            base,
+            timeout,
+        })
     }
 
     /// The agent's URL, as requests go to it.
@@ -60,6 +70,39 @@ impl Client {
                 .get(&format!("sample?from={from}&count={count}"))
                 .await?,
         )
+    }
+
+    /// Observations from sequence number `from` as the agent sends them,
+    /// at most `count` a document: what changed, at most every
+    /// `interval`, and an empty document every `heartbeat` when nothing
+    /// did. [`Error::NoStream`] when the agent answers with one document.
+    /// The request lasts as long as the agent keeps sending.
+    pub async fn stream(
+        &self,
+        from: u64,
+        count: u32,
+        interval: Duration,
+        heartbeat: Duration,
+    ) -> Result<Stream, Error> {
+        let url = format!(
+            "{}/sample?from={from}&count={count}&interval={}&heartbeat={}",
+            self.base,
+            interval.as_millis(),
+            heartbeat.as_millis().max(1)
+        );
+        let sent = self
+            .http
+            .get(&url)
+            .header("Accept", "application/xml")
+            .timeout(FOREVER)
+            .send();
+        let response = tokio::time::timeout(self.timeout, sent)
+            .await
+            .map_err(|_| Error::Http(format!("{url}: no answer in time")))??;
+        let quiet = heartbeat + self.timeout;
+        tokio::time::timeout(quiet, Stream::of(response, &url, quiet))
+            .await
+            .map_err(|_| Error::Http(format!("{url}: no answer in time")))?
     }
 
     async fn get(&self, path: &str) -> Result<String, Error> {

@@ -1,12 +1,15 @@
 //! A small MTConnect agent in memory, to test against: it serves probe,
 //! current and sample over HTTP from a buffer of observations, as an
 //! agent does, and refuses a sample past either end of its buffer with
-//! `OUT_OF_RANGE`.
+//! `OUT_OF_RANGE`. A sample with an `interval` is streamed, as
+//! `multipart/x-mixed-replace`: what came since, at most every interval,
+//! and an empty document every `heartbeat` (10 s) when nothing did.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -27,6 +30,11 @@ struct State {
     buffer: Vec<Entry>,
     capacity: usize,
     next: u64,
+    /// Streams are served: otherwise a sample with an interval gets one
+    /// document, as from an agent that does not stream.
+    streams: bool,
+    /// Requests served.
+    requests: usize,
 }
 
 impl State {
@@ -78,6 +86,8 @@ impl Agent {
             buffer: Vec::new(),
             capacity: 1024,
             next: 1,
+            streams: true,
+            requests: 0,
         };
         let items: Vec<(String, Category)> = state
             .devices
@@ -91,10 +101,11 @@ impl Agent {
         let state = Arc::new(Mutex::new(state));
         let shared = state.clone();
         let task = tokio::spawn(async move {
-            let mut conns: Vec<JoinHandle<()>> = Vec::new();
+            // Gone with the agent, streams and all.
+            let mut conns = Conns(Vec::new());
             while let Ok((stream, _)) = listener.accept().await {
-                conns.retain(|c| !c.is_finished());
-                conns.push(tokio::spawn(serve(stream, shared.clone())));
+                conns.0.retain(|c| !c.is_finished());
+                conns.0.push(tokio::spawn(serve(stream, shared.clone())));
             }
         });
         Ok(Agent { addr, state, task })
@@ -136,6 +147,28 @@ impl Agent {
     pub fn next_sequence(&self) -> u64 {
         self.state.lock().unwrap().next
     }
+
+    /// Stream a sample with an interval, as agents do (on until turned
+    /// off), or answer it with one document.
+    pub fn serve_streams(&self, on: bool) {
+        self.state.lock().unwrap().streams = on;
+    }
+
+    /// How many requests it has been sent, a stream one.
+    pub fn requests(&self) -> usize {
+        self.state.lock().unwrap().requests
+    }
+}
+
+/// The connections being served, closed when the agent goes.
+struct Conns(Vec<JoinHandle<()>>);
+
+impl Drop for Conns {
+    fn drop(&mut self) {
+        for c in &self.0 {
+            c.abort();
+        }
+    }
 }
 
 async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
@@ -150,8 +183,18 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
             return;
         }
     }
+    state.lock().unwrap().requests += 1;
     let text = String::from_utf8_lossy(&request);
     let target = text.split_whitespace().nth(1).unwrap_or("/");
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let interval = arg(query, "interval");
+    if path == "/sample" && interval.is_some() && state.lock().unwrap().streams {
+        let heartbeat = arg(query, "heartbeat").unwrap_or(10_000);
+        let from = arg(query, "from");
+        let count = arg(query, "count").unwrap_or(100) as usize;
+        let every = Duration::from_millis(interval.unwrap_or(0).max(10));
+        return self::stream(stream, state, from, count, every, heartbeat).await;
+    }
     let (status, body) = answer(target, &state.lock().unwrap());
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -162,15 +205,105 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
     let _ = stream.shutdown().await;
 }
 
+fn arg(query: &str, name: &str) -> Option<u64> {
+    query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == name)
+        .and_then(|(_, v)| v.parse::<u64>().ok())
+}
+
+/// What came since `from`, at most `count`, and the sequence after it; or
+/// the error document of a `from` the buffer no longer holds.
+fn since(s: &State, from: u64, count: usize) -> Result<(String, u64), String> {
+    if from < s.first() || from > s.next {
+        let why = format!("'from' must be from {} to {}", s.first(), s.next);
+        return Err(error(s, "OUT_OF_RANGE", &why));
+    }
+    let entries: Vec<&Entry> = s
+        .buffer
+        .iter()
+        .filter(|e| e.sequence >= from)
+        .take(count)
+        .collect();
+    let next = entries.last().map_or(from, |e| e.sequence + 1);
+    Ok((streams(s, &entries, next), next))
+}
+
+/// A streamed sample: a part at once, then one whenever something came,
+/// looking every `every`, or a heartbeat.
+async fn stream(
+    mut socket: TcpStream,
+    state: Arc<Mutex<State>>,
+    from: Option<u64>,
+    count: usize,
+    every: Duration,
+    heartbeat: u64,
+) {
+    const BOUNDARY: &str = "a8e12eced4fb871ac096a99bf9728425";
+    let first = {
+        let s = state.lock().unwrap();
+        since(&s, from.unwrap_or(s.first()), count)
+    };
+    let (body, mut next) = match first {
+        Ok(first) => first,
+        Err(body) => {
+            let head = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = socket.write_all(head.as_bytes()).await;
+            let _ = socket.write_all(body.as_bytes()).await;
+            return;
+        }
+    };
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace;boundary={BOUNDARY}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+    );
+    if socket.write_all(head.as_bytes()).await.is_err() {
+        return;
+    }
+    let mut body = Some(body);
+    let mut quiet = Duration::ZERO;
+    loop {
+        if let Some(document) = body.take() {
+            let part = format!(
+                "--{BOUNDARY}\r\nContent-type: text/xml\r\nContent-length: {}\r\n\r\n{document}\r\n",
+                document.len()
+            );
+            let chunk = format!("{:x}\r\n{part}\r\n", part.len());
+            if socket.write_all(chunk.as_bytes()).await.is_err() {
+                return;
+            }
+            quiet = Duration::ZERO;
+        }
+        tokio::time::sleep(every).await;
+        quiet += every;
+        let came = since(&state.lock().unwrap(), next, count);
+        match came {
+            Ok((document, after)) if after > next => {
+                next = after;
+                body = Some(document);
+            }
+            Ok((document, _)) if quiet.as_millis() as u64 >= heartbeat => body = Some(document),
+            Ok(_) => {}
+            // Overrun: the agent says so and ends the stream.
+            Err(document) => {
+                let part = format!(
+                    "--{BOUNDARY}\r\nContent-type: text/xml\r\nContent-length: {}\r\n\r\n{document}\r\n--{BOUNDARY}--\r\n",
+                    document.len()
+                );
+                let chunk = format!("{:x}\r\n{part}\r\n0\r\n\r\n", part.len());
+                let _ = socket.write_all(chunk.as_bytes()).await;
+                return;
+            }
+        }
+    }
+}
+
 fn answer(target: &str, s: &State) -> (&'static str, String) {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let arg = |name: &str| {
-        query
-            .split('&')
-            .filter_map(|kv| kv.split_once('='))
-            .find(|(k, _)| *k == name)
-            .and_then(|(_, v)| v.parse::<u64>().ok())
-    };
+    let arg = |name: &str| arg(query, name);
     match path {
         "/probe" => ("200 OK", probe(s)),
         "/current" => {
@@ -185,18 +318,10 @@ fn answer(target: &str, s: &State) -> (&'static str, String) {
         "/sample" => {
             let from = arg("from").unwrap_or(s.first());
             let count = arg("count").unwrap_or(100) as usize;
-            if from < s.first() || from > s.next {
-                let why = format!("'from' must be from {} to {}", s.first(), s.next);
-                return ("400 Bad Request", error(s, "OUT_OF_RANGE", &why));
+            match since(s, from, count) {
+                Ok((document, _)) => ("200 OK", document),
+                Err(document) => ("400 Bad Request", document),
             }
-            let entries: Vec<&Entry> = s
-                .buffer
-                .iter()
-                .filter(|e| e.sequence >= from)
-                .take(count)
-                .collect();
-            let next = entries.last().map_or(from, |e| e.sequence + 1);
-            ("200 OK", streams(s, &entries, next))
         }
         _ => ("404 Not Found", error(s, "UNSUPPORTED", "no such request")),
     }

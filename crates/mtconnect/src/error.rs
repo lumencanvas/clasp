@@ -13,6 +13,11 @@ pub enum Error {
     /// The answer is not an MTConnect document of the kind asked for.
     #[error("the agent's answer is not MTConnect: {0}")]
     Document(String),
+    /// A streaming request was answered with one document, not a stream:
+    /// the agent does not stream, or something between holds the stream
+    /// back.
+    #[error("{0}: the agent answered with one document, not a stream")]
+    NoStream(String),
 }
 
 impl Error {

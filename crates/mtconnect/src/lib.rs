@@ -28,6 +28,10 @@
 //! # }
 //! ```
 //!
+//! [`Client::stream`] asks the agent to keep answering instead: it sends
+//! what changed as it changes, at most every interval, and a heartbeat
+//! when nothing does.
+//!
 //! Elements are matched by local name, so documents of every MTConnect
 //! version read the same. The `server` feature adds a small agent in
 //! memory ([`server::Agent`]) to test against.
@@ -39,12 +43,14 @@ mod error;
 mod model;
 #[cfg(feature = "server")]
 pub mod server;
+mod stream;
 mod streams;
 mod xml;
 
 pub use client::{Client, COUNT};
 pub use error::Error;
 pub use model::{parse_probe, Category, DataItem, Device, Probe};
+pub use stream::Stream;
 pub use streams::{parse_streams, Condition, Header, Level, Observation, Streams, Value};
 
 #[cfg(test)]

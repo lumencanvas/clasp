@@ -121,3 +121,82 @@ async fn an_agent_not_there_is_an_http_error() {
     let bare = Client::new("10.0.0.20:5000/", Duration::from_secs(1)).unwrap();
     assert_eq!(bare.url(), "http://10.0.0.20:5000");
 }
+
+#[tokio::test]
+async fn a_stream_sends_each_change_and_a_heartbeat_between() {
+    let agent = Agent::bind("127.0.0.1:0", 7, vec![machine()])
+        .await
+        .unwrap();
+    let c = client(&agent);
+    let from = c.current().await.unwrap().header.next_sequence;
+    let mut stream = c
+        .stream(
+            from,
+            100,
+            Duration::from_millis(20),
+            Duration::from_millis(300),
+        )
+        .await
+        .unwrap();
+    // At once: what came since, nothing here.
+    let first = stream.next().await.unwrap().unwrap();
+    assert!(first.observations.is_empty());
+    assert_eq!(first.header.next_sequence, from);
+    agent.set("Xabs", "12.5");
+    let started = std::time::Instant::now();
+    let changed = stream.next().await.unwrap().unwrap();
+    assert!(started.elapsed() < Duration::from_millis(250));
+    assert_eq!(changed.observations.len(), 1);
+    assert_eq!(changed.observations[0].value, Value::Number(12.5));
+    assert_eq!(changed.header.next_sequence, from + 1);
+    // Nothing more: a heartbeat, empty.
+    let started = std::time::Instant::now();
+    let beat = stream.next().await.unwrap().unwrap();
+    assert!(beat.observations.is_empty());
+    assert!(started.elapsed() >= Duration::from_millis(250));
+}
+
+#[tokio::test]
+async fn a_stream_overrun_is_out_of_range_and_one_document_is_no_stream() {
+    let agent = Agent::bind("127.0.0.1:0", 7, vec![machine()])
+        .await
+        .unwrap();
+    agent.set_capacity(3);
+    let c = client(&agent);
+    let from = c.current().await.unwrap().header.next_sequence;
+    let mut stream = c
+        .stream(from, 1, Duration::from_millis(200), Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert!(stream.next().await.unwrap().is_some());
+    // More than the agent holds comes before the stream looks again.
+    for i in 0..5 {
+        agent.set("Xabs", &i.to_string());
+    }
+    let e = loop {
+        match stream.next().await {
+            Ok(Some(_)) => continue,
+            Ok(None) => panic!("ended without saying why"),
+            Err(e) => break e,
+        }
+    };
+    assert!(e.out_of_range(), "{e}");
+    assert!(stream.next().await.unwrap().is_none(), "then it ends");
+
+    // Asked from before what it holds: refused at once.
+    let e = c
+        .stream(1, 10, Duration::from_millis(20), Duration::from_secs(1))
+        .await
+        .err()
+        .unwrap();
+    assert!(e.out_of_range(), "{e}");
+
+    agent.serve_streams(false);
+    let next = agent.next_sequence();
+    let e = c
+        .stream(next, 10, Duration::from_millis(20), Duration::from_secs(1))
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(e, Error::NoStream(_)), "{e}");
+}
