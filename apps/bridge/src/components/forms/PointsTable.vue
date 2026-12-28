@@ -23,7 +23,7 @@ const noun = computed(() => deviceNoun(protocol.value))
 // ones from the datapoint type), and S7
 // and MELSEC and Omron ones in the CPU's byte order: only Modbus takes a
 // byte order.
-const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus'].includes(protocol.value))
+const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx', 'iec104', 'iec61850', 'can', 'j1939', 'canopen', 'mbus'].includes(protocol.value))
 // An M-Bus meter is only read.
 const readOnly = computed(() => protocol.value === 'mbus')
 const modbus = computed(() => protocol.value.startsWith('modbus'))
@@ -90,6 +90,11 @@ const HINTS: Record<string, { source: string; example: string; csv: string }> = 
     source: "An information object address, 4001, or 2/4001 under another station's common address. A written point names its command: 5001 single, 5002 double, 5003 step, 6001 float, scaled or normalized; add sbo to select before operate, as most breakers ask.",
     example: '4001',
     csv: 'name,source,access\nbreaker,100,read\ntrip,5000 single sbo,write',
+  },
+  iec61850: {
+    source: 'An object reference and its functional constraint: LD0/MMXU1.TotW.mag.f[MX], LD0/XCBR1.Pos.stVal[ST] (0 to 3: intermediate, off, on, bad), LD0/PTOC1.StrVal.setMag.f[SP] for a setting; or the MMS name the IED lists. A whole data object, LD0/MMXU1.TotW[MX], reads as a map. LD0/CSWI1.Pos[CO] with access write is a control.',
+    example: 'LD0/MMXU1.TotW.mag.f[MX]',
+    csv: 'name,source,access,unit\npower,LD0/MMXU1.TotW.mag.f[MX],read,W\nbreaker,LD0/XCBR1.Pos.stVal[ST],read,\nclose,LD0/CSWI1.Pos[CO],write,',
   },
   bacnet: {
     source: 'An object as building tools write it: AV3, analog-value:3, BO1, and a property after a dot (AI1.units), else its present value.',

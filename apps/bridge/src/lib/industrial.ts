@@ -77,6 +77,11 @@ export const KINDS: Kind[] = [
     preset: { port: 2404 },
   },
   {
+    protocol: 'iec61850', title: 'IEC 61850 IED', tech: 'MMS, port 102',
+    blurb: 'Protection relays and bay controllers: measurements and positions with their quality, by report or read; settings; breaker controls.',
+    preset: { port: 102 },
+  },
+  {
     protocol: 'can', title: 'CAN bus', tech: 'slcan adapter or SocketCAN, with a DBC file',
     blurb: 'Vehicles, test benches, machines and battery systems: every signal of a DBC file.',
     preset: { device: { bitrate: 500000 } },
@@ -160,6 +165,7 @@ export function deviceNoun(protocol: string): string {
     case 'opcua': return 'server'
     case 'knx': return 'interface'
     case 'iec104': return 'station'
+    case 'iec61850': return 'IED'
     case 'can':
     case 'j1939':
     case 'mbus':
@@ -180,7 +186,7 @@ export function deviceNoun(protocol: string): string {
 
 /** Whether the device can be looked through for points. */
 export function browses(protocol: string): boolean {
-  return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet' || protocol === 'mbus' || protocol === 'canopen'
+  return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet' || protocol === 'mbus' || protocol === 'canopen' || protocol === 'iec61850'
 }
 
 /** The gateways that learn their points: from the broker, an MTConnect agent's probe, or what PubSub publishers send. */

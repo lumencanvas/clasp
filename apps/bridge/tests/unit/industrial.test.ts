@@ -124,6 +124,17 @@ describe('industrial connections', () => {
     expect(bridgeSpec({ type: 'knx', host: '10.0.0.40', intervalMs: 500 }).request.config.interval_ms).toBeUndefined()
   })
 
+  it('reach an IEC 61850 IED on port 102, with its reports, controls and a poll interval for the rest', () => {
+    const { request } = bridgeSpec({
+      type: 'iec61850', host: '10.0.0.31', port: 102, intervalMs: 500, writes: true,
+      points: [{ name: 'power', source: 'LD0/MMXU1.TotW.mag.f[MX]' }, { name: 'close', source: 'LD0/CSWI1.Pos[CO]', access: 'write' }],
+      device: { reports: ['LD0/LLN0$BR$brcb01'], origin: 'station' },
+    })
+    expect(request.source_addr).toBe('10.0.0.31:102')
+    expect(request.config).toMatchObject({ writes: true, interval_ms: 500, reports: ['LD0/LLN0$BR$brcb01'], origin: 'station', points: [{ name: 'power' }, { name: 'close', access: 'write' }] })
+    expect(() => bridgeSpec({ type: 'iec61850' })).toThrow(/IED/)
+  })
+
   it('reach a CAN bus through an adapter, SocketCAN or a serial server, with the DBC file', () => {
     const dbc = 'BO_ 256 EngineData: 8 ECU\n SG_ EngineSpeed : 0|16@1+ (0.25,0) [0|16383.75] "rpm" Gateway\n'
     const { request } = bridgeSpec({ type: 'can', serialPort: '/dev/ttyACM0', intervalMs: 500, device: { dbc, bitrate: 250000 }, points: [{ name: 'rpm', source: 'EngineData.EngineSpeed' }] })

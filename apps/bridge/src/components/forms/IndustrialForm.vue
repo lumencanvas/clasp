@@ -17,6 +17,7 @@ import CollapsibleSection from '../shared/CollapsibleSection.vue'
 import PointsTable from './PointsTable.vue'
 import CanopenSettings from './CanopenSettings.vue'
 import PubSubSettings from './PubSubSettings.vue'
+import Iec61850Settings from './Iec61850Settings.vue'
 
 const props = defineProps<{ modelValue: Connection }>()
 const emit = defineEmits<{ 'update:modelValue': [value: Connection] }>()
@@ -40,7 +41,7 @@ const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
 
 const PORTS: Record<string, number> = {
-  modbus: 502, s7: 102, melsec: 5000, fins: 9600, knx: 3671, iec104: 2404, logix: 44818, ads: 48898, bacnet: 47808,
+  modbus: 502, s7: 102, melsec: 5000, fins: 9600, knx: 3671, iec104: 2404, iec61850: 102, logix: 44818, ads: 48898, bacnet: 47808,
   sparkplug: 1883, zigbee2mqtt: 1883, 'zwave-js-ui': 1883, chirpstack: 1883, mtconnect: 5000,
 }
 /** On a broker: a Sparkplug host or one of the MQTT profiles. */
@@ -345,6 +346,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       <input id="ind-ica" class="input" inputmode="numeric" placeholder="1" :value="shown('common_address')" @input="setDevice('common_address', ($event.target as HTMLInputElement).value, true)" />
       <p class="form-hint">The station's address, as its configuration says; a point can name another, 2/4001. Most stations take commands only from masters they are set up for: ask for this computer's address to be added.</p>
     </div>
+    <Iec61850Settings v-else-if="protocol === 'iec61850'" :device="device" @patch="(d) => update('device', d)" @set="setDevice" />
     <div v-else-if="protocol === 'logix'" class="form-group">
       <label class="form-label" for="ind-lslot">Slot</label>
       <input id="ind-lslot" class="input" inputmode="numeric" placeholder="0" :value="shown('slot')" @input="setDevice('slot', ($event.target as HTMLInputElement).value, true)" />

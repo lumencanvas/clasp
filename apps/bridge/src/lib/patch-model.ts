@@ -138,6 +138,7 @@ export const KIND_NAMES: Record<string, string> = {
   fins: 'Omron PLC',
   knx: 'KNX bus',
   iec104: 'IEC 104 outstation',
+  iec61850: 'IEC 61850 IED',
   can: 'CAN bus',
   j1939: 'J1939 bus',
   canopen: 'CANopen network',
@@ -162,7 +163,7 @@ export const KIND_NAMES: Record<string, string> = {
  * Each is read always, and written only with its writes on.
  */
 export const INDUSTRIAL: readonly Protocol[] = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'iec61850', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub',
 ]
 

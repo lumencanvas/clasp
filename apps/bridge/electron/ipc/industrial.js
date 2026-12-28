@@ -7,7 +7,7 @@
 
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'iec61850', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub',
 ];
 
@@ -40,6 +40,7 @@ const NAMES = {
   fins: 'Omron FINS',
   knx: 'KNX',
   iec104: 'IEC 104',
+  iec61850: 'IEC 61850',
   can: 'CAN',
   j1939: 'J1939',
   canopen: 'CANopen',
@@ -82,6 +83,7 @@ function deviceAddr(config) {
     if (type === 'mtconnect') throw new Error("Give the agent's address, such as http://10.0.0.20:5000");
     if (type === 'knx' && config.device?.connection !== 'routing') throw new Error("Give the KNX IP interface's address, such as 10.0.0.40");
     if (type === 'iec104') throw new Error("Give the outstation's address, such as 10.0.0.30");
+    if (type === 'iec61850') throw new Error("Give the IED's address, such as 10.0.0.31");
     // Routing needs no interface: the multicast group is on every network.
     if (type === 'knx' && config.device?.connection === 'routing') return '';
     throw new Error(LEARNS.includes(type) ? "Give the broker's address" : "Give the device's address");
