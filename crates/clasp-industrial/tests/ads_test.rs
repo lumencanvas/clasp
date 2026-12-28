@@ -235,7 +235,15 @@ async fn a_write_after_a_download_goes_where_the_symbol_now_is() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(plc.raw(8, 4), [0; 4], "the old place is left alone");
-    assert_eq!(plc.handles(), 0, "every handle is given back");
+    // The handle is released after the write lands: wait for it.
+    while plc.handles() != 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "every handle is given back: {} held",
+            plc.handles()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     bridge.stop().await.unwrap();
 }
 
