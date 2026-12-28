@@ -41,7 +41,9 @@ fn hide_after(text: &str, marker: &str, keep: impl Fn(char) -> bool) -> String {
     out
 }
 
-/// `scheme://user:password@host` becomes `scheme://(hidden)@host`.
+/// `scheme://user:password@host` becomes `scheme://(hidden)@host`, and so
+/// does `scheme://token@host` (a NATS token, a Redis password): whatever
+/// comes before an `@` in the authority is taken as credentials.
 fn hide_url_credentials(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -52,7 +54,7 @@ fn hide_url_credentials(text: &str) -> String {
             .find(|c: char| c == '/' || c.is_whitespace())
             .unwrap_or(after.len());
         match after[..authority].rfind('@') {
-            Some(user_end) if after[..user_end].contains(':') => {
+            Some(user_end) if user_end > 0 => {
                 out.push_str(HIDDEN);
                 rest = &after[user_end..];
             }
@@ -86,6 +88,10 @@ mod tests {
         assert_eq!(
             redact("bus nats://relay:s3cret@nats.lan:4222 is down"),
             "bus nats://(hidden)@nats.lan:4222 is down"
+        );
+        assert_eq!(
+            redact("bus nats://s3cretToken@nats.lan:4222 and redis://:pw@cache/0"),
+            "bus nats://(hidden)@nats.lan:4222 and redis://(hidden)@cache/0"
         );
     }
 
