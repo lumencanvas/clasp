@@ -340,3 +340,41 @@ fn each_option_is_offered_once() {
         assert_eq!(keys.len(), all, "{} offers an option twice", p.name);
     }
 }
+
+/// What each industrial gateway takes is offered, except what is left out
+/// of the form on purpose.
+#[cfg(feature = "industrial")]
+#[test]
+fn each_gateway_option_is_offered() {
+    // A file on the host: the points table does its work.
+    const LEFT_OUT: &[&str] = &["points_csv"];
+    // Common options that mean nothing to a gateway that is told of
+    // changes or never writes.
+    let unused = |protocol: &str, key: &str| match key {
+        "interval_ms" | "groups" => matches!(
+            protocol,
+            "knx" | "iec104" | "iec61850-goose" | "can" | "j1939"
+        ),
+        "writes" => matches!(
+            protocol,
+            "mtconnect" | "opcua-pubsub" | "iec61850-goose" | "mbus"
+        ),
+        // Serial settings for RTU, framing for a TCP gateway.
+        "baud" | "parity" | "data_bits" | "stop_bits" => protocol == "modbus",
+        "framing" => protocol == "modbus-rtu",
+        _ => false,
+    };
+    let mut missing = Vec::new();
+    for p in crate::protocols() {
+        if !clasp_industrial::protocols().contains(&p.name) {
+            continue;
+        }
+        let offered: Vec<&str> = p.options.iter().map(|o| o.key).collect();
+        for key in clasp_industrial::options(p.name) {
+            if !offered.contains(&key) && !LEFT_OUT.contains(&key) && !unused(p.name, key) {
+                missing.push(format!("{}: {key}", p.name));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "not offered: {missing:#?}");
+}
