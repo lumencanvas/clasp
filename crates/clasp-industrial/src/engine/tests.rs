@@ -440,3 +440,32 @@ async fn a_write_that_waited_too_long_for_the_device_is_refused() {
     assert!(device.writes.lock().unwrap().is_empty());
     run.bridge.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_bit_of_a_word_with_swapped_bytes_is_written_where_it_is_read() {
+    let device = Arc::new(FakeDevice::default());
+    // Bit 11 of the register is bit 3 of the word read byte swapped.
+    device.word(4, 0, 1 << 11);
+    let mut run = start(
+        json!({"interval_ms": 50, "writes": true, "points": [
+            {"name": "flag", "source": "w:0.3", "access": "rw", "order": "BADC"}
+        ]}),
+        Arc::clone(&device),
+    )
+    .await;
+    assert!(
+        run.until(|r| r.at("/dev/flag") == Some(&Value::Bool(true)))
+            .await
+    );
+    run.write("/dev/flag", Value::Bool(false)).await;
+    assert!(
+        run.until(|_| !device.writes.lock().unwrap().is_empty())
+            .await
+    );
+    assert_eq!(device.words.lock().unwrap()[&(4, 0)], 0);
+    assert!(
+        run.until(|r| r.at("/dev/flag") == Some(&Value::Bool(false)))
+            .await
+    );
+    run.bridge.stop().await.unwrap();
+}

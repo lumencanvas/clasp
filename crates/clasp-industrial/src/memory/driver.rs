@@ -238,7 +238,14 @@ impl<M: Memory> Driver for MemoryDriver<M> {
                 Value::Int(n) => *n != 0,
                 _ => return Err(DriverError::Device("expects true or false".into())),
             };
-            return self.memory.write(&spot.location, Written::Bit(on)).await;
+            // A word read with its bytes swapped numbers its bits from the
+            // other byte (see the read above): the bit written must be the
+            // one read.
+            let mut at = spot.location;
+            if let (Unit::Bytes(2), Some(bit), true) = (area.unit, at.bit, spot.order.swap_bytes) {
+                at.bit = Some(bit ^ 8);
+            }
+            return self.memory.write(&at, Written::Bit(on)).await;
         }
         let (skip, bytes) = self
             .memory
