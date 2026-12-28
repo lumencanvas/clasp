@@ -13,6 +13,7 @@ pub const OPTIONS: &[&str] = &[
     "devices",
     "agent",
     "paths",
+    "stream",
     "writes",
 ];
 
@@ -32,6 +33,9 @@ pub struct Settings {
     pub agent: bool,
     /// Put each data item under its components' names.
     pub paths: bool,
+    /// Have the agent send what changed as it changes, at most every
+    /// interval, instead of being asked.
+    pub stream: bool,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +48,7 @@ struct Given {
     devices: Option<serde_json::Value>,
     agent: Option<bool>,
     paths: Option<bool>,
+    stream: Option<bool>,
     writes: Option<bool>,
 }
 
@@ -112,6 +117,7 @@ impl Settings {
             devices,
             agent: g.agent.unwrap_or(false),
             paths: g.paths.unwrap_or(false),
+            stream: g.stream.unwrap_or(false),
         })
     }
 

@@ -8,7 +8,7 @@ use clasp_core::Value;
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub(super) const STATS_EVERY: Duration = Duration::from_secs(10);
+pub(crate) const STATS_EVERY: Duration = Duration::from_secs(10);
 
 /// Where a bridge that serves the params under its namespace to others (an
 /// OPC UA server, a Sparkplug edge node) says its own status:
