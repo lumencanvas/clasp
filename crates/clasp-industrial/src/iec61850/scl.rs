@@ -53,7 +53,7 @@ pub fn read(xml: &str, ied: Option<&str>) -> Result<FromScl, String> {
     })
 }
 
-fn list(names: &[String]) -> String {
+pub(super) fn list(names: &[String]) -> String {
     if names.is_empty() {
         "none".into()
     } else {
@@ -61,20 +61,36 @@ fn list(names: &[String]) -> String {
     }
 }
 
-/// The points of `model`: data set members first, then controls.
-pub fn points(model: &IedModel) -> Vec<PointConfig> {
-    let several = model.logical_devices.len() > 1;
-    let mut seen = HashSet::new();
-    let mut names = HashSet::new();
-    let mut addresses = HashSet::new();
-    let mut out = Vec::new();
-    let mut add = |ld: &str, ln: &str, parts: &[String], fc: Fc, unit, description, write| {
-        let source = format!("{ld}/{ln}.{}[{}]", parts.join("."), fc.as_str());
-        if !seen.insert(source.clone()) {
-            return;
+/// Point names and addresses for an IED's objects, each given once.
+pub(super) struct Namer {
+    /// Whether the logical device goes in front (an IED of several, or a
+    /// file of several IEDs).
+    several: bool,
+    names: HashSet<String>,
+    addresses: HashSet<String>,
+}
+
+impl Namer {
+    pub(super) fn new(several: bool) -> Namer {
+        Namer {
+            several,
+            names: HashSet::new(),
+            addresses: HashSet::new(),
         }
+    }
+
+    /// The name and address of `parts` of `ld`/`ln` under `fc`, a
+    /// control's (`operate`) or its value's.
+    pub(super) fn name(
+        &mut self,
+        ld: &str,
+        ln: &str,
+        parts: &[String],
+        fc: Fc,
+        operate: bool,
+    ) -> (String, String) {
         let mut segments = vec![ln.to_string()];
-        if several {
+        if self.several {
             segments.insert(0, ld.to_string());
         }
         segments.extend(parts.iter().cloned());
@@ -83,23 +99,43 @@ pub fn points(model: &IedModel) -> Vec<PointConfig> {
             .iter()
             .map(|s| point_name(s, &mut HashSet::new()))
             .collect();
-        if write {
+        if operate {
             address.push("operate".into());
         }
-        let mut address = address.join("/");
-        if !addresses.insert(address.clone()) {
-            address = format!("{address}_{}", fc.as_str().to_lowercase());
-            addresses.insert(address.clone());
+        let base = address.join("/");
+        let mut address = base.clone();
+        let mut n = 1;
+        while !self.addresses.insert(address.clone()) {
+            n += 1;
+            let fc = fc.as_str().to_lowercase();
+            address = if n == 2 {
+                format!("{base}_{fc}")
+            } else {
+                format!("{base}_{fc}_{n}")
+            };
         }
+        let flat = if operate {
+            format!("{flat}_operate")
+        } else {
+            flat
+        };
+        (point_name(&flat, &mut self.names), address)
+    }
+}
+
+/// The points of `model`: data set members first, then controls.
+pub fn points(model: &IedModel) -> Vec<PointConfig> {
+    let mut namer = Namer::new(model.logical_devices.len() > 1);
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut add = |ld: &str, ln: &str, parts: &[String], fc: Fc, unit, description, write| {
+        let source = format!("{ld}/{ln}.{}[{}]", parts.join("."), fc.as_str());
+        if !seen.insert(source.clone()) {
+            return;
+        }
+        let (name, address) = namer.name(ld, ln, parts, fc, write);
         out.push(PointConfig {
-            name: point_name(
-                &if write {
-                    format!("{flat}_operate")
-                } else {
-                    flat
-                },
-                &mut names,
-            ),
+            name,
             address: Some(address),
             source,
             unit,
@@ -190,12 +226,12 @@ pub fn points(model: &IedModel) -> Vec<PointConfig> {
 }
 
 /// A member that is a data object's quality or time.
-fn beside(member: &Fcda) -> bool {
+pub(super) fn beside(member: &Fcda) -> bool {
     matches!(member.da_name.as_deref(), Some("q" | "t"))
 }
 
 /// The data object `name` (dots for sub objects) of `ln`.
-fn object<'m>(ln: &'m LogicalNode, name: &str) -> Option<&'m DataObject> {
+pub(super) fn object<'m>(ln: &'m LogicalNode, name: &str) -> Option<&'m DataObject> {
     let mut parts = name.split('.');
     let first = parts.next()?;
     let mut found = ln.data_objects.iter().find(|o| o.name == first)?;
@@ -214,7 +250,7 @@ fn has(object: &DataObject, name: &str, fc: Fc) -> bool {
 
 /// A member's path below its logical node, its array index (`ix`) put on
 /// the last part that is an array.
-fn member_parts(member: &Fcda, ln: Option<&LogicalNode>) -> Vec<String> {
+pub(super) fn member_parts(member: &Fcda, ln: Option<&LogicalNode>) -> Vec<String> {
     let mut parts: Vec<String> = member.do_name.split('.').map(str::to_string).collect();
     let attribute: Vec<String> = member
         .da_name
@@ -264,7 +300,7 @@ fn member_parts(member: &Fcda, ln: Option<&LogicalNode>) -> Vec<String> {
 }
 
 /// A measurement's unit, from its `units` (SI unit and multiplier).
-fn unit(model: &IedModel, object: &DataObject) -> Option<String> {
+pub(super) fn unit(model: &IedModel, object: &DataObject) -> Option<String> {
     let units = object.attributes.iter().find(|a| a.name == "units")?;
     let part = |name: &str| units.children.iter().find(|c| c.name == name);
     let si = symbol(model, part("SIUnit")?)?;
@@ -290,7 +326,7 @@ fn symbol(model: &IedModel, attribute: &DataAttribute) -> Option<String> {
 }
 
 /// The object's description (`d`), if the file gives one.
-fn described(object: &DataObject) -> Option<String> {
+pub(super) fn described(object: &DataObject) -> Option<String> {
     object
         .attributes
         .iter()
