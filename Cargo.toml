@@ -12,6 +12,7 @@ members = [
     "crates/melsec",
     "crates/fins",
     "crates/mtconnect",
+    "crates/opcua-pubsub",
     "crates/clasp-router",
     "crates/clasp-client",
     "crates/clasp-embedded",
