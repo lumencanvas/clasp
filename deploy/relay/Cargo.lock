@@ -1239,6 +1239,7 @@ dependencies = [
  "fins",
  "futures",
  "iec60870",
+ "if-addrs",
  "knust",
  "mbus-kit",
  "melsec",

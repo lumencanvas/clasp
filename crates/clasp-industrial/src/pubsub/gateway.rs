@@ -9,16 +9,16 @@ use clasp_core::{
 use opcua_pubsub::DiscoveryRequest;
 use rumqttc::{QoS, SubscribeFilter};
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use tracing::debug;
 
 use super::receive::{self, Heard};
 use super::sets::{Key, Out, Sets};
 use super::settings::{Settings, Transport};
+use super::socket;
 use crate::engine::status::Status;
 use crate::mqtt::link::{self, Incoming};
 use crate::mqtt::Connection;
@@ -89,8 +89,8 @@ impl Gateway {
     ) {
         let mut wait = Duration::from_secs(1);
         loop {
-            let socket = match open(at, interface) {
-                Ok(socket) => socket,
+            let (socket, mut group) = match socket::listen(at, interface) {
+                Ok(listening) => listening,
                 Err(e) => {
                     self.status.errors += 1;
                     self.status
@@ -125,11 +125,19 @@ impl Gateway {
                         Some((address, value)) => self.refuse(&address, &value),
                         None => return,
                     },
-                    _ = tick.tick() => self.sets.check(Instant::now()),
+                    _ = tick.tick() => {
+                        self.sets.check(Instant::now());
+                        if let Some(group) = group.as_mut() {
+                            group.check(&socket);
+                        }
+                    }
                 }
-                for (to, ids) in self.asks(at) {
+                for (to, via, ids) in self.asks(at, group.as_ref()) {
                     let ask = DiscoveryRequest::metadata(ids).into_message();
                     if let Ok(bytes) = ask.encode() {
+                        if let Some(via) = via {
+                            let _ = socket2::SockRef::from(&socket).set_multicast_if_v4(&via);
+                        }
                         let _ = socket.send_to(&bytes, to).await;
                     }
                 }
@@ -255,14 +263,19 @@ impl Gateway {
         }
     }
 
-    /// The metadata requests due: to the group when listening on one, to
-    /// the socket the data came from otherwise.
-    fn asks(&mut self, at: SocketAddr) -> Vec<(SocketAddr, Vec<u16>)> {
+    /// The metadata requests due: to the group when listening on one, on
+    /// the network the writer was heard on, or to the socket the data came
+    /// from otherwise.
+    fn asks(
+        &mut self,
+        at: SocketAddr,
+        group: Option<&socket::Group>,
+    ) -> Vec<(SocketAddr, Option<Ipv4Addr>, Vec<u16>)> {
         if !self.settings.discovery {
             return Vec::new();
         }
         let now = Instant::now();
-        let mut out: HashMap<SocketAddr, Vec<u16>> = HashMap::new();
+        let mut out: HashMap<(SocketAddr, Option<Ipv4Addr>), Vec<u16>> = HashMap::new();
         for (key, w) in &mut self.waiting {
             if w.asked.is_some_and(|t| now.duration_since(t) < ASK_EVERY) {
                 continue;
@@ -271,9 +284,10 @@ impl Gateway {
                 continue;
             };
             let to = if at.ip().is_multicast() {
-                at
+                let via = group.and_then(|g| w.from.and_then(|f| g.via(f.ip())));
+                (at, via)
             } else if let Some(from) = w.from {
-                from
+                (from, None)
             } else {
                 continue;
             };
@@ -281,10 +295,10 @@ impl Gateway {
             out.entry(to).or_default().push(id);
         }
         out.into_iter()
-            .map(|(to, mut ids)| {
+            .map(|((to, via), mut ids)| {
                 ids.sort_unstable();
                 ids.dedup();
-                (to, ids)
+                (to, via, ids)
             })
             .collect()
     }
@@ -427,38 +441,4 @@ fn event(address: String, value: Value) -> Message {
         timestamp: None,
         timeline: None,
     })
-}
-
-/// A socket on `at`'s port: a group's members on it, shared with others
-/// listening there, or `at` itself.
-pub(super) fn open(at: SocketAddr, interface: Option<Ipv4Addr>) -> std::io::Result<UdpSocket> {
-    use socket2::{Domain, Protocol, Socket, Type};
-    let domain = if at.is_ipv4() {
-        Domain::IPV4
-    } else {
-        Domain::IPV6
-    };
-    let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
-    socket.set_reuse_address(true)?;
-    let bind = if at.ip().is_multicast() {
-        match at.ip() {
-            IpAddr::V4(_) => SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), at.port()),
-            IpAddr::V6(_) => SocketAddr::new(std::net::Ipv6Addr::UNSPECIFIED.into(), at.port()),
-        }
-    } else {
-        at
-    };
-    socket.bind(&bind.into())?;
-    match at.ip() {
-        IpAddr::V4(group) if group.is_multicast() => {
-            socket.join_multicast_v4(&group, &interface.unwrap_or(Ipv4Addr::UNSPECIFIED))?;
-            if let Some(interface) = interface {
-                socket.set_multicast_if_v4(&interface)?;
-            }
-        }
-        IpAddr::V6(group) if group.is_multicast() => socket.join_multicast_v6(&group, 0)?,
-        _ => {}
-    }
-    socket.set_nonblocking(true)?;
-    UdpSocket::from_std(socket.into())
 }

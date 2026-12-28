@@ -29,6 +29,7 @@ mod gateway;
 mod receive;
 mod sets;
 mod settings;
+mod socket;
 mod values;
 
 use async_trait::async_trait;

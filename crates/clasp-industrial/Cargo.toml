@@ -50,7 +50,7 @@ sparkplug = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:srad-app", "dep:srad-clien
 # ChirpStack and The Things Stack.
 mqtt-profiles = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:base64", "dep:bytes"]
 # OPC UA PubSub subscriber: data sets sent over UDP multicast or an MQTT broker.
-opcua-pubsub = ["dep:opcua-pubsub", "dep:socket2", "clasp-bridge/mqtt", "dep:rumqttc", "dep:bytes"]
+opcua-pubsub = ["dep:opcua-pubsub", "dep:socket2", "dep:if-addrs", "clasp-bridge/mqtt", "dep:rumqttc", "dep:bytes"]
 
 [dependencies]
 clasp-core = { workspace = true }
@@ -82,6 +82,8 @@ bacnet-encoding = { version = "0.16", optional = true }
 bytes = { workspace = true, optional = true }
 rumqttc = { version = "0.25", optional = true }
 socket2 = { workspace = true, optional = true }
+# Every network to join a PubSub multicast group on (as clasp-console has it).
+if-addrs = { version = "0.10", optional = true }
 srad-app = { version = "0.4", optional = true }
 srad-client = { version = "0.4", optional = true }
 srad-eon = { version = "0.6", optional = true }
