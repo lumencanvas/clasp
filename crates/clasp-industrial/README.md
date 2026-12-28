@@ -22,6 +22,7 @@ Protocols in this release:
 | `iec104` | `iec104` | An IEC 60870-5-104 outstation by information object address, as a controlling station |
 | `can` | `can` | A CAN bus by DBC signal, through an slcan adapter (serial or TCP) or SocketCAN on Linux |
 | `j1939` | `can` | A J1939 bus by parameter group from any node, with trouble codes (DM1, DM2), the VIN and address claims |
+| `mbus` | `mbus` | Wired M-Bus meters (heat, water, gas, electricity) by primary or secondary address, through a level converter or a TCP gateway |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
 | `ads` | `ads` | Beckhoff TwinCAT 2 and TwinCAT 3 PLCs' symbols over ADS |
 | `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
@@ -104,7 +105,7 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/can`, `/j1939`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/fins`, `/logix`, `/ads`, `/bacnet`, `/knx`, `/iec104`, `/can`, `/j1939`, `/mbus`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
@@ -442,6 +443,26 @@ between two other nodes) by listening. `DM1` and `DM2` give lamps and
 its address claim. Values a node sends as not available or error (all
 ones, or the top byte 0xFF or 0xFE) are bad readings. Requests and
 writes go from `address` (249), which the gateway does not claim.
+
+## M-Bus
+
+Wired M-Bus meters (`mbus`), read only, on mbus-kit's master state
+machines. The address is a level converter's serial port (8E1 at `baud`,
+2400 unless set) or `tcp://host:port` for an M-Bus gateway or serial
+server. A source is the meter, a primary address (1 to 250, or 254 on a
+bus with one meter) or the 8-digit identification number printed on it,
+then the record by the words of its quantity and what tells it apart:
+`5 energy`, `12345678 volume storage 1`, `5 power maximum`, `5 energy
+tariff 2`; `5 record 3` by position; `5 status` and `5 meter` as maps.
+Every telegram of a meter is read at each poll (`interval_ms`, 60000).
+Each quantity is converted to one unit (kWh, m³, kW, m³/h, °C, K, bar,
+h), or to the point's `unit` if it is of the same quantity. A meter whose
+status reports an error gives uncertain values; a record the meter flags,
+invalid BCD or an unset date is bad. `browse` searches the bus by
+secondary address in steps of about 20 s (`search`, then `search 412` to
+go on), and lists a meter's records with their sources and values.
+Options: `baud`, `slack_ms` (50, or 300 over TCP), `retries` (2). Try it
+on `examples/mbus_sim.rs`, four meters behind a TCP gateway.
 
 ## Allen-Bradley Logix
 

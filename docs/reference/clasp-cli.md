@@ -185,12 +185,12 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `can`, `j1939`, `sparkplug`, `sparkplug-edge`, `zigbee2mqtt`, `zwave-js-ui`, `chirpstack`, `ttn`, `mtconnect` |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `can`, `j1939`, `mbus`, `sparkplug`, `sparkplug-edge`, `zigbee2mqtt`, `zwave-js-ui`, `chirpstack`, `ttn`, `mtconnect` |
 | `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, device, MIDI port or serial port (table below) |
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
 | `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one. `--help` does not print the variable's value. |
-| `--browse [NODE]` | off | OPC UA, Logix, ADS and BACnet: look through the device under `NODE` (a node id; a tag, structure or `Program:Name`; a TwinCAT program, list or symbol such as `MAIN`; a BACnet object; the top when left out) and print what is there instead of running. Never connects to the router. See [Finding Points](../protocols/opcua.md#finding-points), [Finding the Tags](../protocols/logix.md#finding-the-tags), [Finding the Symbols](../protocols/ads.md#finding-the-symbols) and [BACnet/IP](../protocols/bacnet.md#quick-start). |
+| `--browse [NODE]` | off | OPC UA, Logix, ADS, BACnet and M-Bus: look through the device under `NODE` (a node id; a tag, structure or `Program:Name`; a TwinCAT program, list or symbol such as `MAIN`; a BACnet object; `search`, or a meter, on an M-Bus; the top when left out) and print what is there instead of running. Never connects to the router. See [Finding Points](../protocols/opcua.md#finding-points), [Finding the Tags](../protocols/logix.md#finding-the-tags), [Finding the Symbols](../protocols/ads.md#finding-the-symbols), [BACnet/IP](../protocols/bacnet.md#quick-start) and [Searching](../protocols/mbus.md#searching) an M-Bus. |
 | `--as-csv` | off | With `--browse`, print the variables found as a points CSV, for `-o points_csv=@points.csv` |
 | `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. JSON arrays, objects, `true`, `false` and plain numbers (`3`, `[1,2]`) are taken as JSON; anything else is a string (`007` stays a string). A value starting with `@` is read from the file it names (`-o points=@points.json`), and taken the same way; `@@` starts a value that begins with `@`. |
 
@@ -215,6 +215,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `knx` | `/knx` | The KNX IP interface, `host` or `host:port` (port 3671); for routing this computer's interface, or empty | `points` or `points_csv` (required; an ETS group address export is taken), `connection` (`tunnel`, `tcp` or `routing`), `writes` (false), `read_on_start` (true), `read_gap_ms` (50), `individual_address` (15.15.250), `local_ip`, `timeout_ms` (5000). See [KNX](../protocols/knx.md) |
 | `can` | `/can` | An slcan adapter's serial port, `tcp://host:port` for one behind a serial server, or a SocketCAN interface (`can0`, Linux) | `dbc` (the DBC file, `@file.dbc`; with no points every signal is one), `points` or `points_csv` (`Message.Signal`, or `0x123 8\|16@1- (0.1,0)`), `writes` (false), `bitrate` (500000), `listen_only` (false), `stale_ms` (three DBC cycle times), `serial_baud` (115200), `timeout_ms` (2000). See [CAN](../protocols/can.md) |
 | `j1939` | `/j1939` | The same as `can` | The `can` options, with `bitrate` 250000, plus `address` (249, the source address requests and writes go from) and `request_s` (10). Sources: `EEC1.EngineSpeed`, `... from 0` for one node, `... request` to ask for it; `DM1`, `DM2`, `VIN`, `nodes`. With no points every DBC signal is one, and DM1. See [J1939](../protocols/j1939.md) |
+| `mbus` | `/mbus` | A level converter's serial port, or `tcp://host:port` for an M-Bus gateway or serial server, required | `points` or `points_csv` (required; `5 energy`, `12345678 volume storage 1`, `5 record 3`, `5 status`, `5 meter`), `interval_ms` (60000), `groups`, `baud` (2400), `slack_ms` (50, or 300 over TCP), `retries` (2). Read only. See [M-Bus](../protocols/mbus.md) |
 | `iec104` | `/iec104` | The outstation, `host` or `host:port` (port 2404), required | `points` or `points_csv` (required; a written point names its command, `5000 single sbo`), `common_address` (1), `writes` (false), `interrogate` (true), `interrogation_s`, `counter_interrogation_s`, `timeout_ms` (10000). See [IEC 104](../protocols/iec104.md) |
 | `logix` | `/logix` | The device in front of the controller, `host` or `host:port` (port 44818), required | `points` or `points_csv` (required; a Studio 5000 tag export works), `slot` (0) or `route` (`1,2,2,10.0.0.9,1,0`, or `direct` for a Micro800), `messaging` (`connected` or `unconnected`), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000). See [Allen-Bradley Logix](../protocols/logix.md) |
 | `ads` | `/ads` | The PLC, `host` or `host:port` (port 48898), required; it needs a route for this computer | `points` or `points_csv` (required), `ams_net_id` (this computer's address and `.1.1`), `target_net_id` (asked of the PLC), `ams_port` (851; 801 for TwinCAT 2), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000). See [Beckhoff TwinCAT (ADS)](../protocols/ads.md) |
@@ -263,6 +264,10 @@ clasp bridge -b can -a /dev/ttyACM0 -o namespace=/car -o bitrate=500000 -o dbc=@
 
 # A truck's J1939 bus: every DBC signal and every node's trouble codes, as /truck/*
 clasp bridge -b j1939 -a /dev/ttyACM0 -o namespace=/truck -o dbc=@j1939.dbc
+
+# A heat meter on an M-Bus, by the number printed on it, as /plant/*
+clasp bridge -b mbus -a /dev/ttyUSB0 -o namespace=/plant \
+  -o 'points=[{"name":"heat","source":"12345678 energy"},{"name":"supply","source":"12345678 flow temperature"}]'
 
 # A substation RTU's breaker and feeder current as /grid/*, commands on
 clasp bridge -b iec104 -a 10.0.0.30 -o namespace=/grid -o writes=true \
