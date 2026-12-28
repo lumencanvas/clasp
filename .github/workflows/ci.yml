@@ -67,6 +67,10 @@ jobs:
       - name: Check the workspace
         run: cargo check --workspace --exclude clasp-cli --exclude clasp-service --locked
 
+      # iec61850-kit says 1.90 but builds with 1.89 at the version pinned.
+      - name: Check the IEC 61850 gateway
+        run: cargo check -p clasp-industrial --features iec61850 --locked
+
       - name: Check the relay
         working-directory: deploy/relay
         run: cargo check --locked
