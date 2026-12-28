@@ -19,6 +19,7 @@ mod browse;
 mod midi_ports;
 mod output;
 mod release;
+mod scl_points;
 mod signals;
 
 /// Request from Electron
@@ -74,6 +75,16 @@ enum Request {
         /// Where to look: a node id, a tag; the device's top when absent.
         #[serde(default)]
         at: Option<String>,
+    },
+    /// The points an IED's SCL file gives (IEC 61850), for the app's
+    /// points table.
+    #[serde(rename = "scl_points")]
+    SclPoints {
+        #[serde(default)]
+        request_id: Option<String>,
+        scl: String,
+        #[serde(default)]
+        ied: Option<String>,
     },
     #[serde(rename = "ping")]
     Ping,
@@ -756,6 +767,18 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
                 .await
                 .unwrap_or_else(|_| serde_json::json!({ "inputs": [], "outputs": [] })),
             request_id,
+        },
+        Request::SclPoints {
+            request_id,
+            scl,
+            ied,
+        } => match scl_points::points(&scl, ied.as_deref()) {
+            Ok(data) => Response::Ok { data, request_id },
+            Err(message) => Response::Error {
+                message,
+                bridge_id: None,
+                request_id,
+            },
         },
         Request::Browse { .. } => unreachable!("browse is answered on its own"),
         Request::Ping => Response::ok(serde_json::json!({"pong": true})),

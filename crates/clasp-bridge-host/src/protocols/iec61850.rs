@@ -22,6 +22,16 @@ fn options() -> Vec<OptionInfo> {
             "The IED's points: name and reference with its functional constraint (LD0/MMXU1.TotW.mag.f[MX]); a control is LD0/CSWI1.Pos[CO] with access write",
         ),
         opt(
+            "scl",
+            "file",
+            "The IED's SCL file (ICD, IID, CID or SCD). With no points listed, its data sets' members and its controls are the points",
+        ),
+        opt(
+            "ied",
+            "text",
+            "The IED to take from an SCL file of several, by name",
+        ),
+        opt(
             "reports",
             "list",
             "Report control blocks to enable, such as LD0/LLN0$BR$brcb01; the points their data sets carry come by report",
