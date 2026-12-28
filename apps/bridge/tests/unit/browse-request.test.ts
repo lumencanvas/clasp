@@ -33,8 +33,13 @@ describe('browseRequest', () => {
     expect(browseRequest(gateway, '12345678')).toMatchObject({ addr: 'tcp://10.0.0.5:10001', at: '12345678' })
   })
 
+  it('looks through a CANopen network at its adapter', () => {
+    const form = { type: 'canopen', canVia: 'socketcan', host: 'can0', points: [] }
+    expect(browseRequest(form, '5')).toMatchObject({ protocol: 'canopen', addr: 'socketcan:can0', at: '5' })
+  })
+
   it('refuses a device that cannot be looked through, or has no address', () => {
-    expect(() => browseRequest({ type: 's7', host: '10.0.0.7' })).toThrow(/OPC UA server, a Logix controller, a TwinCAT PLC, a BACnet device or an M-Bus/)
+    expect(() => browseRequest({ type: 's7', host: '10.0.0.7' })).toThrow(/OPC UA server, a Logix controller, a TwinCAT PLC, a BACnet device, an M-Bus or a CANopen network/)
     expect(() => browseRequest({ type: 'opcua' })).toThrow(/address/)
   })
 })

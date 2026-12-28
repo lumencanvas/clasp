@@ -3,7 +3,7 @@ import type { PointConfig } from './points'
 import type { Browsed } from './browse'
 // Protocol types
 /** The industrial gateways' protocols, from clasp-industrial. */
-export type IndustrialProtocol = 'modbus' | 'modbus-rtu' | 'opcua' | 's7' | 'melsec' | 'fins' | 'knx' | 'iec104' | 'can' | 'j1939' | 'mbus' | 'logix' | 'ads' | 'bacnet' | 'sparkplug'
+export type IndustrialProtocol = 'modbus' | 'modbus-rtu' | 'opcua' | 's7' | 'melsec' | 'fins' | 'knx' | 'iec104' | 'can' | 'j1939' | 'canopen' | 'mbus' | 'logix' | 'ads' | 'bacnet' | 'sparkplug'
   | 'zigbee2mqtt' | 'zwave-js-ui' | 'chirpstack' | 'ttn' | 'mtconnect'
 export type Protocol = 'osc' | 'midi' | 'artnet' | 'sacn' | 'dmx' | 'mqtt' | 'websocket' | 'socketio' | 'http' | IndustrialProtocol
 export type RouterProtocol = 'clasp'

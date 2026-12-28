@@ -47,6 +47,7 @@ const FORMS: Record<Protocol, Component> = {
   iec104: markRaw(IndustrialForm),
   can: markRaw(IndustrialForm),
   j1939: markRaw(IndustrialForm),
+  canopen: markRaw(IndustrialForm),
   mbus: markRaw(IndustrialForm),
   logix: markRaw(IndustrialForm),
   ads: markRaw(IndustrialForm),
@@ -122,6 +123,7 @@ const placeholder = computed(() => {
     if (p === 'iec104') return 'Substation 4'
     if (p === 'can') return 'Test bench'
     if (p === 'j1939') return 'Truck'
+    if (p === 'canopen') return 'Packaging line I/O'
     if (p === 'mbus') return 'Plant room meters'
     if (p === 'bacnet') return 'Rooftop unit 2'
     if (p.startsWith('modbus')) return 'Power meter'

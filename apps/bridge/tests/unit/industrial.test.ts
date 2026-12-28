@@ -132,6 +132,18 @@ describe('industrial connections', () => {
     expect(bridgeSpec({ type: 'j1939', serialPort: '/dev/ttyACM0' }).request.source_addr).toBe('/dev/ttyACM0')
   })
 
+  it('reach a CANopen network as a CAN bus, read on a schedule, with writes when on', () => {
+    const points = [{ name: 'out', source: '5 6200.1', type: 'uint8', access: 'readwrite' }]
+    const { request } = bridgeSpec({ type: 'canopen', canVia: 'tcp', host: '10.0.0.5', port: 4001, intervalMs: 250, writes: true, device: { bitrate: 125000, start: true, eds: '[1000]' }, points })
+    expect(request.source).toBe('canopen')
+    expect(request.source_addr).toBe('tcp://10.0.0.5:4001')
+    expect(request.config).toMatchObject({ bitrate: 125000, start: true, eds: '[1000]', interval_ms: 250, writes: true, points: [{ source: '5 6200.1' }] })
+    expect(bridgeSpec({ type: 'canopen', serialPort: '/dev/ttyACM0' }).request.source_addr).toBe('/dev/ttyACM0')
+    expect(() => bridgeSpec({ type: 'canopen' })).toThrow(/serial port/)
+    expect(addressProblem({ type: 'canopen', writes: true, points }, '/canopen/out')).toBeNull()
+    expect(addressProblem({ type: 'canopen', writes: false, points }, '/canopen/out')).toMatch(/only reads/)
+  })
+
   it('reach an M-Bus through a level converter or a gateway, and never write to it', () => {
     const points = [{ name: 'heat', source: '5 energy', access: 'readwrite' }]
     const { request } = bridgeSpec({ type: 'mbus', serialPort: '/dev/ttyUSB0', intervalMs: 60000, writes: true, device: { baud: 9600 }, points })

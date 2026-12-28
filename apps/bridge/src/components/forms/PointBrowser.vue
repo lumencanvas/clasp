@@ -17,7 +17,7 @@ interface Step {
 }
 const protocol = computed(() => String(props.connection.protocol || props.connection.type))
 const noun = computed(() => deviceNoun(protocol.value))
-const trail = ref<Step[]>([{ label: protocol.value === 'logix' ? 'Controller' : protocol.value === 'ads' ? 'PLC' : protocol.value === 'mbus' ? 'Bus' : 'Objects' }])
+const trail = ref<Step[]>([{ label: protocol.value === 'logix' ? 'Controller' : protocol.value === 'ads' ? 'PLC' : protocol.value === 'mbus' ? 'Bus' : protocol.value === 'canopen' ? 'Network' : 'Objects' }])
 const result = ref<Browsed | null>(null)
 const problem = ref('')
 const looking = ref(false)

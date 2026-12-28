@@ -15,6 +15,7 @@ import { useDevices } from '../../composables/useDevices'
 import { dbcPoints, j1939DbcPoints, mergeDbcPoints } from '../../lib/dbc'
 import CollapsibleSection from '../shared/CollapsibleSection.vue'
 import PointsTable from './PointsTable.vue'
+import CanopenSettings from './CanopenSettings.vue'
 
 const props = defineProps<{ modelValue: Connection }>()
 const emit = defineEmits<{ 'update:modelValue': [value: Connection] }>()
@@ -26,10 +27,13 @@ const serial = computed(() => protocol.value === 'modbus-rtu')
 const can = computed(() => protocol.value === 'can' || protocol.value === 'j1939')
 const j1939 = computed(() => protocol.value === 'j1939')
 const canVia = computed<string>(() => props.modelValue.canVia ?? 'serial')
+/** A CANopen network: reached as a CAN bus is, its nodes read with SDO and PDOs. */
+const canopen = computed(() => protocol.value === 'canopen')
+const canBus = computed(() => can.value || canopen.value)
 /** An M-Bus, through a level converter on a serial port or a gateway on TCP; its meters are only read. */
 const mbus = computed(() => protocol.value === 'mbus')
 const mbusVia = computed<string>(() => props.modelValue.mbusVia ?? 'serial')
-const onSerial = computed(() => serial.value || (can.value && canVia.value === 'serial') || (mbus.value && mbusVia.value === 'serial'))
+const onSerial = computed(() => serial.value || (canBus.value && canVia.value === 'serial') || (mbus.value && mbusVia.value === 'serial'))
 const CAN_RATES = [10, 20, 50, 100, 125, 250, 500, 800, 1000]
 const modbus = computed(() => protocol.value === 'modbus' || serial.value)
 const device = computed<Record<string, unknown>>(() => props.modelValue.device ?? {})
@@ -90,6 +94,7 @@ const addressLabel = computed(() => {
     case 'mtconnect': return "The agent's address"
     case 'can':
     case 'j1939':
+    case 'canopen':
       return canVia.value === 'socketcan' ? 'The interface' : "The serial server's address"
     case 'mbus': return "The gateway's address"
     case 'knx': return device.value.connection === 'routing' ? "This computer's address on that network (optional)" : "The interface's address"
@@ -97,7 +102,7 @@ const addressLabel = computed(() => {
   }
 })
 const addressExample = computed(() =>
-  can.value && canVia.value === 'socketcan' ? 'can0' : protocol.value === 'opcua' ? 'opc.tcp://10.0.0.7:4840' : mtconnect.value ? 'http://10.0.0.20' : ttn.value ? CLUSTERS[0] : broker.value ? 'localhost' : '10.0.0.7',
+  canBus.value && canVia.value === 'socketcan' ? 'can0' : protocol.value === 'opcua' ? 'opc.tcp://10.0.0.7:4840' : mtconnect.value ? 'http://10.0.0.20' : ttn.value ? CLUSTERS[0] : broker.value ? 'localhost' : '10.0.0.7',
 )
 
 /** Each profile's own words on its broker. */
@@ -127,6 +132,7 @@ const writesSaid = computed(() => {
     case 'sparkplug': return 'Values sent to it go to the edge nodes as commands. Off: it is only read.'
     case 'zigbee2mqtt': return "Values sent to a device's settable points, such as state or brightness, go to Zigbee2MQTT. Off: nothing is ever set."
     case 'zwave-js-ui': return "Values sent to a node's writable values go through Z-Wave JS UI, which says whether the node took each. Off: nothing is ever written."
+    case 'canopen': return "A value sent to a readwrite object goes to its node as an SDO download, and one sent to a node's state as an NMT command. Off: nothing is ever written."
     case 'chirpstack':
     case 'ttn':
       return "A value sent to a device's lorawan/downlink is queued as its next downlink: bytes, hex, or a port and data. Off: nothing is sent."
@@ -188,7 +194,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </div>
     </div>
 
-    <div v-if="can" class="form-group">
+    <div v-if="canBus" class="form-group">
       <label class="form-label">Through</label>
       <div class="pb-seg" role="radiogroup" aria-label="Through">
         <button type="button" role="radio" :class="{ on: canVia === 'serial' }" :aria-checked="canVia === 'serial'" @click="update('canVia', undefined)">A USB or serial adapter</button>
@@ -240,21 +246,22 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
         <input id="ind-host" class="input" :placeholder="addressExample" spellcheck="false" :list="ttn ? 'ind-clusters' : undefined" :value="modelValue.host ?? ''" @input="update('host', ($event.target as HTMLInputElement).value.trim())" />
         <datalist v-if="ttn" id="ind-clusters"><option v-for="c in CLUSTERS" :key="c" :value="c" /></datalist>
       </div>
-      <div v-if="PORTS[protocol] || (can && canVia === 'tcp') || mbus" class="form-group port">
+      <div v-if="PORTS[protocol] || (canBus && canVia === 'tcp') || mbus" class="form-group port">
         <label class="form-label" for="ind-port">Port</label>
-        <input id="ind-port" class="input" inputmode="numeric" :placeholder="can ? '4001' : mbus ? '10001' : String(PORTS[protocol])" :value="modelValue.port ?? ''" @input="update('port', Number(($event.target as HTMLInputElement).value) || undefined)" />
+        <input id="ind-port" class="input" inputmode="numeric" :placeholder="canBus ? '4001' : mbus ? '10001' : String(PORTS[protocol])" :value="modelValue.port ?? ''" @input="update('port', Number(($event.target as HTMLInputElement).value) || undefined)" />
       </div>
     </div>
 
     <p v-if="brokerSaid" class="form-hint below">{{ brokerSaid }}</p>
 
+    <div v-if="canBus && canVia !== 'socketcan'" class="form-group">
+      <label class="form-label" for="ind-bitrate">Bit rate</label>
+      <select id="ind-bitrate" class="select" :value="String(device.bitrate ?? (j1939 ? 250000 : canopen ? 125000 : 500000))" @change="setDevice('bitrate', ($event.target as HTMLSelectElement).value, true)">
+        <option v-for="k in CAN_RATES" :key="k" :value="String(k * 1000)">{{ k >= 1000 ? '1 Mbit/s' : `${k} kbit/s` }}</option>
+      </select>
+    </div>
+    <CanopenSettings v-if="canopen" :device="device" @set="setDevice" />
     <template v-if="can">
-      <div v-if="canVia !== 'socketcan'" class="form-group">
-        <label class="form-label" for="ind-bitrate">Bit rate</label>
-        <select id="ind-bitrate" class="select" :value="String(device.bitrate ?? (j1939 ? 250000 : 500000))" @change="setDevice('bitrate', ($event.target as HTMLSelectElement).value, true)">
-          <option v-for="k in CAN_RATES" :key="k" :value="String(k * 1000)">{{ k >= 1000 ? '1 Mbit/s' : `${k} kbit/s` }}</option>
-        </select>
-      </div>
       <div class="form-group">
         <label class="form-label">DBC file</label>
         <div style="display: flex; gap: 8px">
@@ -429,6 +436,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       <input id="ind-interval" class="input" inputmode="numeric" :placeholder="mbus ? '60000' : '1000'" :value="modelValue.intervalMs ?? ''" @input="update('intervalMs', Number(($event.target as HTMLInputElement).value) || undefined)" />
     </div>
 
+    <p v-if="canopen" class="form-hint">Objects are read with SDO this often; one a PDO carries comes as the node sends it. A node's state comes with its heartbeat, and an emergency as it is sent.</p>
     <p v-if="mbus" class="form-hint">Each meter is read in turn, a second or so each at 2400 baud. A battery meter allows only so many reads a day: once a minute or slower suits most. Meters are only read here: nothing is ever sent to one.</p>
     <p v-if="mtconnect" class="form-hint">MTConnect only reads: nothing is ever sent to a machine.</p>
     <div v-else-if="!mbus" class="writes">
@@ -629,6 +637,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
           </select>
         </div>
       </template>
+      <CanopenSettings v-if="canopen" more :serial="canVia === 'serial'" :device="device" @set="setDevice" />
       <template v-if="mbus">
         <div class="pair">
           <div class="form-group">
@@ -644,7 +653,7 @@ const readOnStart = computed(() => device.value.read_on_start !== false)
       </template>
       <div v-if="!broker && !mbus" class="form-group">
         <label class="form-label" for="ind-timeout">Wait for an answer, ms</label>
-        <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'iec104' ? '10000' : can ? '2000' : protocol === 'opcua' || mtconnect || protocol === 'knx' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
+        <input id="ind-timeout" class="input" inputmode="numeric" :placeholder="modbus ? '1000' : protocol === 'iec104' ? '10000' : canBus ? '2000' : protocol === 'opcua' || mtconnect || protocol === 'knx' ? '5000' : '3000'" :value="shown('timeout_ms')" @input="setDevice('timeout_ms', ($event.target as HTMLInputElement).value, true)" />
       </div>
     </CollapsibleSection>
   </div>

@@ -92,6 +92,11 @@ export const KINDS: Kind[] = [
     preset: { intervalMs: 60000 },
   },
   {
+    protocol: 'canopen', title: 'CANopen network', tech: 'slcan adapter or SocketCAN, 125 kbit/s',
+    blurb: 'I/O modules, drives, encoders and sensors on a CANopen network: objects by index or EDS name, PDOs as they come, each node\'s state and emergencies.',
+    preset: { device: { bitrate: 125000 } },
+  },
+  {
     protocol: 'bacnet', title: 'BACnet device', tech: 'BACnet/IP, port 47808',
     blurb: 'Building controllers, air handlers, VAV boxes and meters, by object.',
     preset: {},
@@ -154,6 +159,7 @@ export function deviceNoun(protocol: string): string {
     case 'j1939':
     case 'mbus':
       return 'bus'
+    case 'canopen': return 'network'
     case 'mtconnect': return 'agent'
     case 'sparkplug':
     case 'zigbee2mqtt':
@@ -167,7 +173,7 @@ export function deviceNoun(protocol: string): string {
 
 /** Whether the device can be looked through for points. */
 export function browses(protocol: string): boolean {
-  return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet' || protocol === 'mbus'
+  return protocol === 'opcua' || protocol === 'logix' || protocol === 'ads' || protocol === 'bacnet' || protocol === 'mbus' || protocol === 'canopen'
 }
 
 /** The gateways that learn their points: from the broker, or an MTConnect agent's probe. */

@@ -6,7 +6,7 @@
 
 /** The industrial protocols, as the service names them. */
 const INDUSTRIAL = [
-  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
   'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect',
 ];
 
@@ -37,6 +37,7 @@ const NAMES = {
   iec104: 'IEC 104',
   can: 'CAN',
   j1939: 'J1939',
+  canopen: 'CANopen',
   mbus: 'M-Bus',
   logix: 'Logix',
   ads: 'ADS',
@@ -61,7 +62,7 @@ function isIndustrial(type) {
  */
 function deviceAddr(config) {
   const type = config.type || config.protocol;
-  if (type === 'can' || type === 'j1939') return canAddr(config);
+  if (type === 'can' || type === 'j1939' || type === 'canopen') return canAddr(config);
   if (type === 'mbus') return mbusAddr(config);
   if (type === 'modbus-rtu') {
     const port = String(config.serialPort || '').trim();

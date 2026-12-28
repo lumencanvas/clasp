@@ -23,7 +23,7 @@ const noun = computed(() => deviceNoun(protocol.value))
 // ones from the datapoint type), and S7
 // and MELSEC and Omron ones in the CPU's byte order: only Modbus takes a
 // byte order.
-const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx', 'iec104', 'can', 'j1939', 'mbus'].includes(protocol.value))
+const typed = computed(() => ['opcua', 'logix', 'ads', 'bacnet', 'knx', 'iec104', 'can', 'j1939', 'canopen', 'mbus'].includes(protocol.value))
 // An M-Bus meter is only read.
 const readOnly = computed(() => protocol.value === 'mbus')
 const modbus = computed(() => protocol.value.startsWith('modbus'))
@@ -31,7 +31,7 @@ const canBrowse = computed(() => browses(protocol.value))
 // An M-Bus on a level converter is at its serial port.
 const hasAddress = computed(() => {
   const c = props.connection
-  const onSerial = protocol.value === 'mbus' && c.mbusVia !== 'tcp'
+  const onSerial = (protocol.value === 'mbus' && c.mbusVia !== 'tcp') || (protocol.value === 'canopen' && (c.canVia ?? 'serial') === 'serial')
   return !!String((onSerial ? c.serialPort : c.host) ?? '').trim()
 })
 
@@ -70,6 +70,11 @@ const HINTS: Record<string, { source: string; example: string; csv: string }> = 
     source: 'A signal of the DBC file, Message.Signal, or one written out as a DBC does: 0x123 8|16@1- (0.1,0). Loading a DBC file above fills this with every signal; remove the ones you do not need.',
     example: 'EngineData.EngineSpeed',
     csv: 'name,source,access\nrpm,EngineData.EngineSpeed,read\ngear,EngineData.Gear,readwrite',
+  },
+  canopen: {
+    source: "The node (1 to 127), then the object's index in hex: 5 6041, or 5 6000.1 for subindex 1. With an EDS file, its name: 5 Statusword. One a PDO carries comes from the PDO; add sdo to always read it with SDO. Without an EDS file or a type, a value is unsigned. 5 state is the node's NMT state (written, an NMT command: operational, stopped, reset), 5 emcy its last emergency.",
+    example: '5 6041',
+    csv: 'name,source,type,access\nstatus,5 6041,uint16,read\noutputs,5 6200.1,uint8,readwrite\ntemp,5 6401.1,int16,read\nstate,5 state,,read',
   },
   mbus: {
     source: 'The meter, then its record: 5 energy for primary address 5, or 12345678 energy by the number printed on it. A record by name: energy, volume, power, flow temperature, return temperature, volume storage 1 for the last due date, power maximum. Or record 3 as sent, status for its error bits, meter for who it is. Energy comes in kWh, volume in m³, power in kW, temperatures in °C; give a unit, MWh or GJ, for another. A meter reporting an error makes its values uncertain.',
@@ -208,12 +213,12 @@ const num = (v: number | undefined) => (v === undefined ? '' : String(v))
     <div class="head">
       <div>
         <b>Points</b>
-        <small>Each one a value under the device's address, and a jack on its card. {{ hint.source }}<template v-if="typed"> Type is optional: the {{ protocol === 'knx' ? 'datapoint type' : protocol === 'can' || protocol === 'j1939' ? 'DBC file' : protocol === 'mbus' ? 'meter' : noun }} says it.</template></small>
+        <small>Each one a value under the device's address, and a jack on its card. {{ hint.source }}<template v-if="typed"> Type is optional: the {{ protocol === 'knx' ? 'datapoint type' : protocol === 'can' || protocol === 'j1939' ? 'DBC file' : protocol === 'mbus' ? 'meter' : protocol === 'canopen' ? 'EDS file, else the size the node sends,' : noun }} says it.</template></small>
       </div>
       <div class="tools">
         <button
           v-if="canBrowse" type="button" class="pb-btn small" :disabled="!hasAddress"
-          :title="hasAddress ? '' : protocol === 'mbus' ? 'Give the serial port or gateway first' : `Give the ${noun}'s address first`" :aria-expanded="browsing" @click="browsing = !browsing"
+          :title="hasAddress ? '' : protocol === 'mbus' ? 'Give the serial port or gateway first' : protocol === 'canopen' ? 'Give the adapter first' : `Give the ${noun}'s address first`" :aria-expanded="browsing" @click="browsing = !browsing"
         >Browse the {{ noun }}</button>
         <button type="button" class="pb-btn small" :aria-expanded="pasting" @click="pasting = !pasting">{{ pasting ? 'Close' : 'Paste CSV' }}</button>
         <button v-if="points.length" type="button" class="pb-btn quiet small" @click="saveCsv">Save as CSV</button>
