@@ -226,10 +226,16 @@ async fn ready_lists_the_protocols_built_in() {
         ("opcua", cfg!(feature = "opcua")),
         ("opcua-server", cfg!(feature = "opcua-server")),
         ("s7", cfg!(feature = "s7")),
+        ("melsec", cfg!(feature = "melsec")),
         ("logix", cfg!(feature = "logix")),
+        ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),
         ("sparkplug", cfg!(feature = "sparkplug")),
         ("sparkplug-edge", cfg!(feature = "sparkplug")),
+        ("zigbee2mqtt", cfg!(feature = "mqtt-profiles")),
+        ("zwave-js-ui", cfg!(feature = "mqtt-profiles")),
+        ("chirpstack", cfg!(feature = "mqtt-profiles")),
+        ("ttn", cfg!(feature = "mqtt-profiles")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)

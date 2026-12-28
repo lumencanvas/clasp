@@ -35,6 +35,8 @@ mod engine;
 mod fake;
 #[cfg(feature = "logix")]
 pub mod logix;
+#[cfg(feature = "melsec")]
+pub mod melsec;
 pub mod memory;
 #[cfg(feature = "modbus")]
 pub mod modbus;
@@ -72,6 +74,7 @@ const ALL: &[&str] = &[
     "opcua",
     "opcua-server",
     "s7",
+    "melsec",
     "logix",
     "ads",
     "bacnet",
@@ -96,6 +99,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("opcua", cfg!(feature = "opcua")),
         ("opcua-server", cfg!(feature = "opcua-server")),
         ("s7", cfg!(feature = "s7")),
+        ("melsec", cfg!(feature = "melsec")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),
@@ -146,6 +150,11 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "s7")]
     if protocol == "s7" {
         names.extend(s7::OPTIONS);
+        names.extend(memory::OPTIONS);
+    }
+    #[cfg(feature = "melsec")]
+    if protocol == "melsec" {
+        names.extend(melsec::OPTIONS);
         names.extend(memory::OPTIONS);
     }
     #[cfg(feature = "logix")]
@@ -244,6 +253,24 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
             let make: bridge::MakeDriver = Box::new(move |device| {
                 let s7 = s7::S7Driver::new(settings.clone());
                 Ok(Box::new(MemoryDriver::new(s7, device, planning)?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "melsec")]
+        "melsec" => {
+            let settings = melsec::Settings::from_options(&spec.addr, &options)
+                .map_err(BridgeError::Mapping)?;
+            let planning = Planning::from_options(&options).map_err(BridgeError::Mapping)?;
+            let probe = melsec::MelsecDriver::new(settings.clone());
+            let own = [melsec::OPTIONS, memory::OPTIONS].concat();
+            let device =
+                Device::build(&options, &probe, &own, "/melsec").map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                let plc = melsec::MelsecDriver::new(settings.clone());
+                Ok(Box::new(MemoryDriver::new(plc, device, planning)?))
             });
             make(&device).map_err(BridgeError::Mapping)?;
             Ok(Box::new(IndustrialBridge::new(

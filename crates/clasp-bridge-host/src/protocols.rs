@@ -7,6 +7,7 @@
 use crate::hosted::default_addr;
 use serde::Serialize;
 
+mod melsec;
 mod profiles;
 
 /// One protocol a host can bridge.
@@ -249,6 +250,7 @@ fn all() -> Vec<ProtocolInfo> {
         ),
         info("opcua", "OPC UA", "url", false, "/opcua", opcua_options()),
         info("s7", "Siemens S7", "device", false, "/s7", s7_options()),
+        melsec::info_melsec(),
         info(
             "logix",
             "Allen-Bradley Logix",
@@ -463,7 +465,7 @@ fn s7_options() -> Vec<OptionInfo> {
     ]
 }
 
-/// What a BACnet bridge takes.
+/// What an OPC UA server bridge takes.
 fn opcua_server_options() -> Vec<OptionInfo> {
     vec![
         opt(
@@ -727,6 +729,7 @@ mod tests {
             "modbus-rtu",
             "opcua",
             "s7",
+            "melsec",
             "logix",
             "ads",
             "bacnet",

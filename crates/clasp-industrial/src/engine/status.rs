@@ -113,6 +113,12 @@ impl Status {
     }
 
     /// The status of a gateway that does not poll.
+    #[cfg(any(
+        test,
+        feature = "sparkplug",
+        feature = "opcua-server",
+        feature = "mqtt-profiles"
+    ))]
     pub fn unpolled(target: String, points: usize) -> Status {
         Status {
             polled: false,

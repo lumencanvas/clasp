@@ -1769,6 +1769,7 @@ dependencies = [
  "clasp-core",
  "enip",
  "futures",
+ "melsec",
  "rumqttc",
  "s7comm",
  "serde",

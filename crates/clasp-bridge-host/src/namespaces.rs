@@ -17,6 +17,7 @@ const GATEWAYS: &[&str] = &[
     "modbus-rtu",
     "opcua",
     "s7",
+    "melsec",
     "logix",
     "ads",
     "bacnet",
