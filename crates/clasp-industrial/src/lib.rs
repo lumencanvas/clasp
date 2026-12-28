@@ -412,6 +412,7 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
         }
         #[cfg(feature = "iec61850")]
         "iec61850" => {
+            let options = iec61850::with_scl_points(&options).map_err(BridgeError::Mapping)?;
             let settings = iec61850::Settings::from_options(&spec.addr, &options)
                 .map_err(BridgeError::Mapping)?;
             let device = Device::build(

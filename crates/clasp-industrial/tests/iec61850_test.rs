@@ -8,7 +8,7 @@
 
 #![cfg(feature = "iec61850")]
 
-use clasp_bridge::{BridgeEvent, BridgeSpec};
+use clasp_bridge::BridgeSpec;
 use clasp_core::{Message, SetMessage, Value};
 use iec61850_kit::client::AddCause;
 use iec61850_kit::proto::data::{Dbpos, Value as Mms};
@@ -17,71 +17,14 @@ use iec61850_kit::{Quality, Validity};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tokio::sync::mpsc;
 
 #[path = "iec61850_support/proxy.rs"]
 mod proxy;
+#[path = "iec61850_support/seen.rs"]
+mod seen;
+use seen::Seen;
 
 const BAY: &str = include_str!("../examples/iec61850_bay.icd");
-
-struct Seen {
-    events: mpsc::Receiver<BridgeEvent>,
-    values: HashMap<String, Value>,
-    /// Every value each address was given, in order.
-    history: HashMap<String, Vec<Value>>,
-    errors: Vec<String>,
-}
-
-impl Seen {
-    async fn until(&mut self, check: impl Fn(&Seen) -> bool) -> bool {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
-        while !check(self) {
-            let Ok(Some(event)) = tokio::time::timeout_at(deadline, self.events.recv()).await
-            else {
-                return false;
-            };
-            match event {
-                BridgeEvent::ToClasp(message) => {
-                    let messages = match *message {
-                        Message::Bundle(bundle) => bundle.messages,
-                        other => vec![other],
-                    };
-                    for message in messages {
-                        if let Message::Set(set) = message {
-                            self.history
-                                .entry(set.address.clone())
-                                .or_default()
-                                .push(set.value.clone());
-                            self.values.insert(set.address, set.value);
-                        }
-                    }
-                }
-                BridgeEvent::Error(e) => self.errors.push(e),
-                _ => {}
-            }
-        }
-        true
-    }
-
-    fn at(&self, address: &str) -> Option<&Value> {
-        self.values.get(address)
-    }
-
-    fn status(&self, key: &str) -> Option<Value> {
-        match self.at("/bay/_status") {
-            Some(Value::Map(m)) => m.get(key).cloned(),
-            _ => None,
-        }
-    }
-
-    fn state(&self) -> Option<String> {
-        match self.status("state") {
-            Some(Value::String(s)) => Some(s),
-            _ => None,
-        }
-    }
-}
 
 /// The bay on `addr`, its breaker following CSWI1, CSWI2 refusing to
 /// open, every control noted in `operated`.

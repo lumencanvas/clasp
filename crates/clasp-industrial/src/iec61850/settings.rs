@@ -7,7 +7,14 @@ use serde::Deserialize;
 use std::time::Duration;
 
 /// The options an IEC 61850 bridge reads.
-pub const OPTIONS: &[&str] = &["reports", "originator", "origin", "timeout_ms"];
+pub const OPTIONS: &[&str] = &[
+    "reports",
+    "originator",
+    "origin",
+    "timeout_ms",
+    "scl",
+    "ied",
+];
 
 /// MMS over TCP.
 pub const PORT: u16 = 102;

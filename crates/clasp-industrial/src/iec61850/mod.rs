@@ -28,10 +28,16 @@
 //! `IED1LD0/LLN0$BR$brcb01` or `IED1LD0/LLN0.urcbA[RP]`), `originator`
 //! (`clasp`), `origin` (`remote`; `station`, `bay`, `maintenance`, or
 //! `automatic-` one of the first three) and `timeout_ms` (5000).
+//!
+//! With `scl`, the text of the IED's SCL file (ICD, IID, CID or SCD), and
+//! no points, the points are every member of the file's data sets and
+//! every controllable object with its state, with units and descriptions
+//! from the file; `ied` names the IED in a file of several.
 
 mod browse;
 mod link;
 mod model;
+mod scl;
 mod settings;
 mod source;
 mod value;
@@ -49,7 +55,39 @@ use crate::point::{Access, PointConfig};
 pub use browse::browse;
 use link::{Heard, Link};
 use model::{Known, Learned, Reporting, Wanted};
+pub use scl::read as scl_points;
 pub use settings::{Rcb, Settings, OPTIONS, PORT};
+
+/// `options` with the points of its `scl` file when it lists none.
+pub fn with_scl_points(options: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let mut options = options.clone();
+    let serde_json::Value::Object(map) = &mut options else {
+        return Ok(options);
+    };
+    let Some(xml) = map
+        .get("scl")
+        .and_then(|v| v.as_str())
+        .filter(|x| !x.trim().is_empty())
+    else {
+        return Ok(options);
+    };
+    let ied = map.get("ied").and_then(|v| v.as_str());
+    let points = scl::read(xml, ied)?;
+    let listed = map
+        .get("points")
+        .is_some_and(|p| p.as_array().is_some_and(|a| !a.is_empty()))
+        || map.contains_key("points_csv");
+    if !listed {
+        if points.is_empty() {
+            return Err("scl: the file has no data sets or controls to make points of".into());
+        }
+        map.insert(
+            "points".into(),
+            serde_json::to_value(points).unwrap_or_default(),
+        );
+    }
+    Ok(options)
+}
 pub use source::Source;
 use value::{from_mms, pick, quality, reading, to_mms};
 
