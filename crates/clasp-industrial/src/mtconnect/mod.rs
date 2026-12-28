@@ -311,8 +311,14 @@ impl Gateway {
         let changed = match self.client.sample(from, self.settings.count).await {
             Err(e) if e.out_of_range() => {
                 // The agent no longer holds what came since the last ask:
-                // its current state is what there is.
-                self.current().await?;
+                // its current state is what there is, unless it restarted
+                // (and started its sequence numbers again below `from`).
+                let now = self.client.current().await?;
+                if now.header.instance_id != instance_id {
+                    self.place = None;
+                    return Ok(true);
+                }
+                self.take_current(now);
                 return Ok(false);
             }
             other => other?,
@@ -335,6 +341,11 @@ impl Gateway {
 
     async fn current(&mut self) -> std::result::Result<(), mtconnect::Error> {
         let now = self.client.current().await?;
+        self.take_current(now);
+        Ok(())
+    }
+
+    fn take_current(&mut self, now: Streams) {
         for o in &now.observations {
             self.observe(o);
         }
@@ -342,7 +353,6 @@ impl Gateway {
             instance_id: now.header.instance_id,
             next: now.header.next_sequence,
         });
-        Ok(())
     }
 
     /// Take the probe's data items, at their addresses.

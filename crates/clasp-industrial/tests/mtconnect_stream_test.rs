@@ -1,6 +1,8 @@
 //! The MTConnect gateway streaming from an agent in this process: each
 //! change on one request, an agent that does not stream asked instead, an
-//! overrun read from the current state, and a restart streamed again.
+//! overrun read from the current state, a restart streamed again, a
+//! restart behind where the gateway was, and an interval longer than the
+//! heartbeat.
 
 #![cfg(feature = "mtconnect")]
 
@@ -9,19 +11,24 @@ mod mtconnect_support;
 use clasp_bridge::{Bridge, BridgeSpec};
 use clasp_core::Value;
 use mtconnect::server::Agent;
+use mtconnect::{Category, DataItem};
 use mtconnect_support::{machine, Seen};
 use serde_json::json;
 use std::collections::HashMap;
 use std::time::Duration;
 
 async fn gateway(agent: &Agent, stream: bool) -> (Box<dyn Bridge>, Seen) {
+    every(agent, stream, 100).await
+}
+
+async fn every(agent: &Agent, stream: bool, interval_ms: u64) -> (Box<dyn Bridge>, Seen) {
     let mut bridge = clasp_industrial::create_bridge(BridgeSpec {
         id: "shop".into(),
         protocol: "mtconnect".into(),
         addr: agent.local_addr().to_string(),
         options: Some(json!({
             "namespace": "/shop",
-            "interval_ms": 100,
+            "interval_ms": interval_ms,
             "timeout_ms": 500,
             "stream": stream,
         })),
@@ -146,5 +153,62 @@ async fn a_restarted_agent_is_read_again_and_streamed() {
     );
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(agent.requests() <= asked + 1, "{}", agent.requests());
+    bridge.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_restart_behind_where_the_gateway_was_reads_the_probe_again() {
+    for stream in [false, true] {
+        let agent = Agent::bind("127.0.0.1:0", 1, vec![machine()])
+            .await
+            .unwrap();
+        let addr = agent.local_addr();
+        let (mut bridge, mut seen) = gateway(&agent, stream).await;
+        // Well past where a new agent starts.
+        for i in 0..30 {
+            agent.set("parts", &i.to_string());
+        }
+        assert!(
+            seen.until(|s| s.at("/shop/VMC_3/parts") == Some(&Value::Int(29)))
+                .await
+        );
+        drop(agent);
+        assert!(seen.until(|s| s.state() == Some("down")).await);
+        let mut changed = machine();
+        changed
+            .data_items
+            .push(DataItem::new("speed", Category::Sample, "ROTARY_VELOCITY"));
+        let agent = Agent::bind(&addr.to_string(), 2, vec![changed])
+            .await
+            .unwrap();
+        agent.set("speed", "1200");
+        assert!(
+            seen.until(|s| s.at("/shop/VMC_3/speed") == Some(&Value::Float(1200.0)))
+                .await,
+            "stream {stream}: {:?}",
+            seen.values
+        );
+        bridge.stop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_interval_past_the_heartbeat_keeps_the_stream() {
+    let agent = Agent::bind("127.0.0.1:0", 1, vec![machine()])
+        .await
+        .unwrap();
+    // 12 s, past the 10 s heartbeat and the 500 ms timeout.
+    let (mut bridge, mut seen) = every(&agent, true, 12_000).await;
+    // The stream opens after the first read.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let asked = agent.requests();
+    agent.set("Xabs", "8.5");
+    tokio::time::sleep(Duration::from_secs(13)).await;
+    assert!(
+        seen.until(|s| s.at("/shop/VMC_3/Xact") == Some(&Value::Float(8.5)))
+            .await
+    );
+    assert_eq!(seen.state(), Some("up"), "{:?}", seen.errors);
+    assert_eq!(agent.requests(), asked, "the stream was opened again");
     bridge.stop().await.unwrap();
 }

@@ -76,7 +76,9 @@ impl Client {
     /// at most `count` a document: what changed, at most every
     /// `interval`, and an empty document every `heartbeat` when nothing
     /// did. [`Error::NoStream`] when the agent answers with one document.
-    /// The request lasts as long as the agent keeps sending.
+    /// The request lasts as long as the agent keeps sending; it ends when
+    /// nothing comes for the longer of `interval` and `heartbeat`, plus
+    /// the client's timeout.
     pub async fn stream(
         &self,
         from: u64,
@@ -99,7 +101,8 @@ impl Client {
         let response = tokio::time::timeout(self.timeout, sent)
             .await
             .map_err(|_| Error::Http(format!("{url}: no answer in time")))??;
-        let quiet = heartbeat + self.timeout;
+        // Nothing comes sooner than the interval, even as a heartbeat.
+        let quiet = interval.max(heartbeat) + self.timeout;
         tokio::time::timeout(quiet, Stream::of(response, &url, quiet))
             .await
             .map_err(|_| Error::Http(format!("{url}: no answer in time")))?
