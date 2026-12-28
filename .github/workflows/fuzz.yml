@@ -44,7 +44,9 @@ jobs:
         with:
           tool: cargo-fuzz
 
-      # The round trip shares the message corpus.
+      # The round trip shares the message corpus. +nightly: the repository's
+      # rust-toolchain.toml says stable, which would win over the nightly
+      # installed above, and the sanitizer flags need nightly.
       - name: Fuzz
         working-directory: crates/clasp-core
         env:
@@ -53,7 +55,7 @@ jobs:
           seed="fuzz/corpus/${{ matrix.target }}"
           [ -d "$seed" ] || seed="fuzz/corpus/fuzz_decode_message"
           mkdir -p fuzz/artifacts "fuzz/new-corpus"
-          cargo fuzz run ${{ matrix.target }} fuzz/new-corpus "$seed" -- \
+          cargo +nightly fuzz run ${{ matrix.target }} fuzz/new-corpus "$seed" -- \
             -max_total_time="$SECONDS_PER_TARGET" \
             -artifact_prefix=fuzz/artifacts/
 
