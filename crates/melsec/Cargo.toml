@@ -1,0 +1,31 @@
+[package]
+name = "melsec"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["melsec", "mitsubishi", "plc", "slmp", "industrial"]
+categories = ["network-programming", "hardware-support"]
+description = "Mitsubishi MELSEC PLCs over the MC protocol (SLMP): an async client for 3E and 4E frames, binary and ASCII, over TCP and UDP, device addresses, and a small PLC in memory for tests"
+readme = "README.md"
+
+[features]
+# A small MELSEC PLC in memory, for tests and simulators.
+server = ["tokio/rt"]
+
+[dependencies]
+thiserror = { workspace = true }
+tokio = { version = "1.38", default-features = false, features = ["net", "io-util", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.38", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
+
+[[test]]
+name = "client_server_test"
+required-features = ["server"]
+
+[[example]]
+name = "plc"
+required-features = ["server"]

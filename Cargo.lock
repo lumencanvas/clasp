@@ -4201,6 +4201,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "melsec"
+version = "0.1.0"
+dependencies = [
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
 name = "memchr"
 version = "2.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"

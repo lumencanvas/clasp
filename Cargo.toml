@@ -9,6 +9,7 @@ members = [
     "crates/clasp-industrial",
     "crates/s7comm",
     "crates/enip",
+    "crates/melsec",
     "crates/clasp-router",
     "crates/clasp-client",
     "crates/clasp-embedded",
