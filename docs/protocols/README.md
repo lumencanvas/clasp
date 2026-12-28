@@ -1,6 +1,6 @@
 ---
 title: Protocol Bridges
-description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Allen-Bradley Logix, Beckhoff TwinCAT (ADS), BACnet/IP, Sparkplug B, Zigbee2MQTT, Z-Wave JS UI and LoRaWAN to CLASP
+description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Mitsubishi MELSEC, Allen-Bradley Logix, Beckhoff TwinCAT (ADS), BACnet/IP, Sparkplug B, Zigbee2MQTT, Z-Wave JS UI and LoRaWAN to CLASP
 order: 1
 ---
 
@@ -123,6 +123,7 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | OPC UA | node `ns=2;s=Line1.Temp`, named `temp` | `/opcua/temp`, the point's name |
 | OPC UA server | the variable `nsu=urn:clasp;s=/plant/line1/temp` | `/plant/line1/temp`, which it serves |
 | Siemens S7 | `DB1.DBD0`, named `temp` | `/s7/temp`, the point's name |
+| Mitsubishi MELSEC | device `D100`, named `temp` | `/melsec/temp`, the point's name |
 | Allen-Bradley Logix | tag `Oven_Temp`, named `temp` | `/logix/temp`, the point's name |
 | Beckhoff TwinCAT (ADS) | symbol `MAIN.fTemp`, named `temp` | `/ads/temp`, the point's name |
 | BACnet/IP | object `AV1`, named `setpoint` | `/bacnet/setpoint`, the point's name |
@@ -157,6 +158,7 @@ Each protocol's native message types map to CLASP signal types:
 | OPC UA | a data change from a subscription | Param (a SET); changes the server sends together go together in a bundle |
 | OPC UA server | a client's write to a variable | Param (a SET), with `writes` on |
 | Siemens S7 | a point that changed | Param (a SET); changes from one poll go together in a bundle |
+| Mitsubishi MELSEC | a point that changed | Param (a SET); changes from one poll go together in a bundle |
 | Allen-Bradley Logix | a point that changed | Param (a SET); changes from one poll go together in a bundle |
 | Beckhoff TwinCAT (ADS) | a point that changed | Param (a SET); changes from one poll go together in a bundle |
 | BACnet/IP | a point that changed, or a change of value the device sent | Param (a SET); changes from one poll go together in a bundle |
@@ -186,6 +188,7 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | Modbus TCP and RTU | TCP; RS-485 serial | [Modbus Gateway](modbus.md), [Industrial Gateways](industrial.md) |
 | OPC UA, client and server | TCP (`opc.tcp`), signed and encrypted if asked | [OPC UA Gateway](opcua.md), [Industrial Gateways](industrial.md) |
 | Siemens S7 | TCP port 102 (S7comm, PUT/GET) | [Siemens S7 Gateway](s7.md), [Industrial Gateways](industrial.md) |
+| Mitsubishi MELSEC | TCP or UDP, the port the PLC opens (MC protocol, SLMP; 3E or 4E, binary or ASCII) | [Mitsubishi MELSEC Gateway](melsec.md), [Industrial Gateways](industrial.md) |
 | Allen-Bradley Logix | TCP port 44818 (EtherNet/IP, CIP) | [Allen-Bradley Logix Gateway](logix.md), [Industrial Gateways](industrial.md) |
 | Beckhoff TwinCAT (ADS) | TCP port 48898 (AMS/ADS); UDP 48899 to ask the PLC's NetId | [Beckhoff TwinCAT (ADS) Gateway](ads.md), [Industrial Gateways](industrial.md) |
 | BACnet/IP | UDP port 47808 | [BACnet/IP Gateway](bacnet.md), [Industrial Gateways](industrial.md) |
@@ -194,7 +197,7 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | Z-Wave JS UI | MQTT 3.1.1, as for Sparkplug B | [Z-Wave JS UI Gateway](zwave-js-ui.md) |
 | ChirpStack and The Things Stack (LoRaWAN) | MQTT 3.1.1, as for Sparkplug B | [LoRaWAN Gateways](lorawan.md) |
 
-These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `logix`, `ads`, `bacnet`, `sparkplug` for both Sparkplug bridges, and `mqtt-profiles` for Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack). `clasp bridge` and the Bridge app's service are built with all of them.
+These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `logix`, `ads`, `bacnet`, `sparkplug` for both Sparkplug bridges, and `mqtt-profiles` for Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack). `clasp bridge` and the Bridge app's service are built with all of them.
 
 ## Next Steps
 

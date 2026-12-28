@@ -71,6 +71,7 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [Modbus Gateway](../protocols/modbus.md): Modbus TCP and RTU sources and options
 - [OPC UA Gateway](../protocols/opcua.md): OPC UA node ids, subscriptions, security and options
 - [Siemens S7 Gateway](../protocols/s7.md): S7 addresses and types, PLC setup, TIA Portal tag tables and options
+- [Mitsubishi MELSEC Gateway](../protocols/melsec.md): devices and types, opening a port for MC protocol in GX Works, and options
 - [Allen-Bradley Logix Gateway](../protocols/logix.md): tag names, slots and routes, browsing, Studio 5000 tag exports and options
 - [BACnet/IP Gateway](../protocols/bacnet.md): objects and properties, priorities, status flags, changes of value, browsing and options
 - [Beckhoff TwinCAT (ADS) Gateway](../protocols/ads.md): symbol names, AMS routes and NetIds, browsing and options

@@ -16,6 +16,7 @@ Protocols in this release:
 | `opcua` | `opcua` | An OPC UA server's nodes, through subscriptions |
 | `opcua-server` | `opcua-server` | The params under a namespace, served as an OPC UA server |
 | `s7` | `s7` | Siemens S7-300, S7-400, S7-1200, S7-1500 and LOGO! PLCs over S7comm (PUT/GET) |
+| `melsec` | `melsec` | Mitsubishi MELSEC iQ-R, iQ-F (FX5), Q and L PLCs over the MC protocol (SLMP) |
 | `logix` | `logix` | Allen-Bradley ControlLogix, CompactLogix, GuardLogix and Micro800 controllers' tags over EtherNet/IP |
 | `ads` | `ads` | Beckhoff TwinCAT 2 and TwinCAT 3 PLCs' symbols over ADS |
 | `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
@@ -28,8 +29,9 @@ Protocols in this release:
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
-OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm) and Logix on
-[enip](https://crates.io/crates/enip) (both from this repository), ADS on
+OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm), MELSEC on
+[melsec](https://crates.io/crates/melsec) and Logix on
+[enip](https://crates.io/crates/enip) (all from this repository), ADS on
 [ads](https://crates.io/crates/ads), BACnet on
 [bacnet-client](https://crates.io/crates/bacnet-client), Sparkplug on [srad](https://crates.io/crates/srad) over
 [rumqttc](https://crates.io/crates/rumqttc), and the MQTT profiles on
@@ -75,7 +77,7 @@ then params on the router.
 | `source` | Where on the device, in the protocol's syntax |
 | `address` | Where under the namespace (default: the name), such as `tank/level` |
 | `type` | Optional for OPC UA, Logix, ADS and BACnet, which type their own values. `bool`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `bcd16`, `bcd32`, `string` (with `length` in bytes; for S7 the STRING's declared length). IEC names (`sint`, `usint`, `byte`, `int`, `uint`, `dint`, `udint`, `real`, `lreal`, `word`, `dword`, `lint`, `ulint`, `lword`) work too |
-| `order` | `ABCD` (default, big endian), `CDAB` (words swapped), `BADC` (bytes swapped), `DCBA` (little endian) |
+| `order` | `ABCD` (default, big endian), `CDAB` (words swapped), `BADC` (bytes swapped), `DCBA` (little endian); for MELSEC the default is the CPU's own layout, low word first |
 | `scale` | `{"gain": 0.1, "offset": 0}` or `{"raw": [0, 27648], "eng": [0, 100]}` |
 | `deadband` | Publish only changes this big: a number, or a percent of `range` like `"2%"` |
 | `unit`, `range`, `description` | Announced; `range` also bounds writes |
@@ -96,12 +98,12 @@ German) as points, with its S7 types by their names here, and a Studio
 
 | Option | Meaning |
 |---|---|
-| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/logix`, `/ads`, `/bacnet`) |
+| `namespace` | Where the points live (default `/modbus`, `/opcua`, `/s7`, `/melsec`, `/logix`, `/ads`, `/bacnet`) |
 | `interval_ms` | How often the default group is read (1000) |
 | `groups` | More poll groups: `{"fast": 100, "slow": 10000}` |
 | `writes` | Writes reach the device only when this is `true` |
-| `max_gap` | Modbus and S7: unread registers or bytes allowed inside one block read (0) |
-| `max_block` | Modbus and S7: the most registers or bytes one read takes |
+| `max_gap` | Modbus, S7 and MELSEC: unread registers, bytes or points allowed inside one block read (0) |
+| `max_block` | Modbus, S7 and MELSEC: the most registers, bytes or points one read takes |
 
 ## What else is published
 
@@ -319,6 +321,22 @@ or `basic`), or `local_tsap` and `remote_tsap` for a LOGO! (`"01.00"`),
 and `timeout_ms` (3000). An S7-1200 or S7-1500 must permit PUT/GET, and
 its data blocks must not use optimized access. Reads go out several to a
 request, as the PDU size the PLC agreed allows.
+
+## Mitsubishi MELSEC
+
+Sources are devices as GX Works writes them: `D100`, `W1A` and `X1F` (hex
+devices), `ZR1200`, `TN5`, `M0`, `SM400`, and `D100.F` for one bit of a
+word. A bit device's point is a `bool`; a word device's an `int16` unless
+typed, with 32 and 64-bit types across two or four words, low word first.
+A `string` runs two characters to a word, the first in the low byte. One
+bit of a word is written by reading the word and writing it back.
+
+The address must name the port the PLC's Ethernet settings open for MC
+protocol: there is no standard one. Options: `series` (`q`, `iqr` for the
+iQ-R form of device access, `iqf` for an FX5's octal X and Y), `code`
+(`binary` or `ascii`), `transport` (`tcp` or `udp`), `frame` (`3e` or
+`4e`), `network`, `station` and `module_io` for another station, and
+`timeout_ms` (3000). Reads take up to 960 words or 7168 bits a request.
 
 ## Allen-Bradley Logix
 
