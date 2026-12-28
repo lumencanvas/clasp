@@ -156,7 +156,7 @@ services:
       RELAY_DOMAIN: ${RELAY_DOMAIN}
 
   relay:
-    image: ${RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.1.0}
+    image: ${RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.2.0}
     ports:
       - "1883:1883"   # MQTT, not proxied by Caddy
     command:

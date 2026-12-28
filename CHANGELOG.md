@@ -2,7 +2,7 @@
 
 All notable changes to CLASP. Each release before 5.0 also has notes on [GitHub Releases](https://github.com/lumencanvas/clasp/releases).
 
-## [Unreleased]
+## [5.2.0] - 2026-12-28
 
 ### Added
 

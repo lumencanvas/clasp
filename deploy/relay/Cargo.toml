@@ -8,8 +8,11 @@
 
 [package]
 name = "clasp-relay"
-version = "5.1.0"
+version = "5.2.0"
 edition = "2021"
+# The relay as installed by default. The industrial bridges in `bridges`
+# (and so `full`) need more: BACnet's crates (bacnet-client 0.16) 1.95,
+# IEC 61850's 1.90; CI checks both.
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 description = "CLASP multi-protocol relay server"
@@ -78,8 +81,8 @@ presence-redis = ["nats", "dep:clasp-presence", "clasp-presence/redis"]
 console = ["dep:clasp-console"]
 # Protocol bridges the relay runs against itself (--bridges, or the
 # console's Bridges page): OSC, Art-Net, sACN, DMX over USB serial, MQTT,
-# WebSocket, HTTP, Socket.IO, Modbus (TCP, and RTU on a serial port) and
-# OPC UA.
+# WebSocket, HTTP, Socket.IO and the industrial gateways (Modbus, OPC UA,
+# S7, Logix, BACnet, IEC 61850 and the rest).
 # None need a system library.
 bridges = [
     "dep:clasp-bridge-host",
@@ -121,22 +124,22 @@ egress-oracle = ["clasp-router/egress-oracle"]
 [dependencies]
 mimalloc = { version = "0.1", default-features = false }
 # Published crates from crates.io
-clasp-core = "5.1"
-clasp-router = { version = "5.1", default-features = false }
-clasp-console = { version = "5.1", optional = true }
-clasp-discovery = { version = "5.1", features = ["rendezvous"], optional = true }
-clasp-journal = { version = "5.1", features = ["sqlite"], optional = true }
-clasp-caps = { version = "5.1", optional = true }
-clasp-registry = { version = "5.1", features = ["sqlite"], optional = true }
-clasp-rules = { version = "5.1", optional = true }
-clasp-federation = { version = "5.1", optional = true }
-clasp-transport = { version = "5.1", features = ["websocket"], optional = true }
-clasp-lens = { version = "5.1", optional = true }
-clasp-journal-defra = { version = "5.1", optional = true }
-clasp-bus = { version = "5.1", optional = true }
-clasp-presence = { version = "5.1", optional = true }
-clasp-bridge-host = { version = "5.1", optional = true, default-features = false }
-clasp-client = { version = "5.1", optional = true }
+clasp-core = "5.2"
+clasp-router = { version = "5.2", default-features = false }
+clasp-console = { version = "5.2", optional = true }
+clasp-discovery = { version = "5.2", features = ["rendezvous"], optional = true }
+clasp-journal = { version = "5.2", features = ["sqlite"], optional = true }
+clasp-caps = { version = "5.2", optional = true }
+clasp-registry = { version = "5.2", features = ["sqlite"], optional = true }
+clasp-rules = { version = "5.2", optional = true }
+clasp-federation = { version = "5.2", optional = true }
+clasp-transport = { version = "5.2", features = ["websocket"], optional = true }
+clasp-lens = { version = "5.2", optional = true }
+clasp-journal-defra = { version = "5.2", optional = true }
+clasp-bus = { version = "5.2", optional = true }
+clasp-presence = { version = "5.2", optional = true }
+clasp-bridge-host = { version = "5.2", optional = true, default-features = false }
+clasp-client = { version = "5.2", optional = true }
 
 # Runtime
 tokio = { version = "1", features = ["full"] }
@@ -195,7 +198,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 tempfile = "3"
 # Drives the relay binary end to end in tests/shutdown_test.rs and
 # tests/cluster_nats_test.rs
-clasp-client = "5.1"
+clasp-client = "5.2"
 # Self-signed certificates for tests/listener_policy_test.rs
 rcgen = "0.13"
 # Records into the Prometheus recorder in src/metrics_export.rs tests
