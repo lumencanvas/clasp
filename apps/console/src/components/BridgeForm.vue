@@ -172,6 +172,11 @@ function fileSaid(o: OptionInfo): string {
   const lines = text.split('\n').length
   const messages = (text.match(/^BO_ /gm) ?? []).length
   const signals = (text.match(/^\s+SG_ /gm) ?? []).length
+  if (o.key === 'scl') {
+    const ieds = (text.match(/<IED\b/g) ?? []).length
+    const sets = (text.match(/<DataSet\b/g) ?? []).length
+    return `${ieds} IED${ieds === 1 ? '' : 's'}, ${sets} data set${sets === 1 ? '' : 's'}, ${lines} lines.`
+  }
   return o.key === 'dbc' ? `${messages} messages, ${signals} signals, ${lines} lines.` : `${lines} lines.`
 }
 const pointOptions = computed(() => (protocol.value?.options ?? []).filter((o) => o.kind === 'points'))
@@ -323,12 +328,12 @@ function submit() {
 
       <div v-for="o in fileOptions" :key="o.key" class="stack" style="gap: 4px">
         <div class="row" style="gap: 8px; align-items: baseline">
-          <span class="dim" style="font-size: 12px">{{ o.key === 'dbc' ? 'DBC file' : o.key.replace(/_/g, ' ') }}</span>
-          <label class="btn sm">Load a file<input type="file" :accept="o.key === 'dbc' ? '.dbc,.txt' : undefined" style="display: none" @change="loadFile(o, $event)" /></label>
+          <span class="dim" style="font-size: 12px">{{ o.key === 'dbc' ? 'DBC file' : o.key === 'scl' ? 'SCL file' : o.key.replace(/_/g, ' ') }}</span>
+          <label class="btn sm">Load a file<input type="file" :accept="o.key === 'dbc' ? '.dbc,.txt' : o.key === 'scl' ? '.icd,.cid,.iid,.scd,.xml' : undefined" style="display: none" @change="loadFile(o, $event)" /></label>
           <button v-if="options[o.key] !== undefined" type="button" class="btn sm" @click="delete options[o.key]">Remove it</button>
           <span class="dim" style="font-size: 12px">{{ fileSaid(o) }}</span>
         </div>
-        <textarea class="in m" rows="5" spellcheck="false" :value="fileText(o)" :placeholder="o.key === 'dbc' ? 'BO_ 256 EngineData: 8 ECU ...' : ''" @change="setOption(o, ($event.target as HTMLTextAreaElement).value)" />
+        <textarea class="in m" rows="5" spellcheck="false" :value="fileText(o)" :placeholder="o.key === 'dbc' ? 'BO_ 256 EngineData: 8 ECU ...' : o.key === 'scl' ? '<SCL ...><IED name=&quot;BAY1&quot;> ...' : ''" @change="setOption(o, ($event.target as HTMLTextAreaElement).value)" />
         <span class="dim" style="font-size: 11px">{{ o.help }}</span>
       </div>
 
