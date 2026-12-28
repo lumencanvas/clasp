@@ -117,3 +117,56 @@ fn options() -> Vec<OptionInfo> {
         ),
     ]
 }
+
+/// The GOOSE gateway, described.
+pub(super) fn info_goose() -> ProtocolInfo {
+    info(
+        "iec61850-goose",
+        "IEC 61850 GOOSE",
+        "device",
+        false,
+        "/goose",
+        vec![
+            opt(
+                "points",
+                "points",
+                "Members of a GOOSE data set: name and the control block with the member's place, LD0/LLN0$GO$gcbTrip[0], with q[1] after it for the member holding its quality",
+            ),
+            opt(
+                "scl",
+                "file",
+                "The station's SCD, or an IED's ICD or CID. With no points listed, every GOOSE data set's members are the points, and each stream's address comes from it",
+            ),
+            opt(
+                "ied",
+                "text",
+                "The one IED of the file whose GOOSE to take (every IED's)",
+            ),
+            opt(
+                "streams",
+                "json",
+                "Each stream's address where no SCL file gives it: [{\"gocb\": \"LD0/LLN0$GO$gcbTrip\", \"mac\": \"01-0C-CD-01-00-01\", \"appid\": \"0001\", \"conf_rev\": 1}]; one not given is learned from its first frame",
+            ),
+            opt(
+                "capture",
+                "text",
+                "A capture file (pcap) on the machine running the bridge, played in place of the interface at its recorded pace",
+            ),
+            opt(
+                "simulation",
+                "flag",
+                "Take a test set's simulated GOOSE in place of the real stream, in doubt (off)",
+            ),
+            opt(
+                "wait_ms",
+                "number",
+                "How long a stream may go unheard after starting before its points are bad (10000)",
+            ),
+            opt(
+                "browse_ms",
+                "number",
+                "How long a look listens for streams (5000)",
+            ),
+        ],
+    )
+}

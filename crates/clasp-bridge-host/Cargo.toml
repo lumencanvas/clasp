@@ -38,6 +38,7 @@ knx = ["industrial", "clasp-industrial/knx"]
 iec104 = ["industrial", "clasp-industrial/iec104"]
 # Needs Rust 1.90.
 iec61850 = ["industrial", "clasp-industrial/iec61850"]
+iec61850-goose = ["iec61850", "clasp-industrial/iec61850-goose"]
 can = ["industrial", "clasp-industrial/can"]
 mbus = ["industrial", "clasp-industrial/mbus"]
 logix = ["industrial", "clasp-industrial/logix"]

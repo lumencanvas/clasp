@@ -70,7 +70,7 @@ enum Commands {
         /// socketio, modbus, modbus-rtu, opcua, opcua-server, s7, melsec, fins,
         /// logix, ads, bacnet, sparkplug, sparkplug-edge, zigbee2mqtt,
         /// zwave-js-ui, chirpstack, ttn, mtconnect, opcua-pubsub, knx, iec104,
-        /// iec61850, can, j1939, canopen, mbus
+        /// iec61850, iec61850-goose, can, j1939, canopen, mbus
         #[arg(short, long, env = "CLASP_BRIDGE_PROTOCOL")]
         bridge_type: String,
 
@@ -111,10 +111,11 @@ enum Commands {
         options_json: Option<String>,
 
         /// Look through the device for points instead of running (OPC UA,
-        /// Logix, ADS, BACnet, M-Bus, CANopen), or listen a while for OPC UA
-        /// PubSub publishers: what is under NODE (a node, a tag,
-        /// Program:Name, MAIN, an object, a meter, a node id, a publisher),
-        /// or the top. Nothing is sent to the router.
+        /// Logix, ADS, BACnet, IEC 61850, M-Bus, CANopen), or listen a while
+        /// for OPC UA PubSub publishers or GOOSE streams: what is under NODE
+        /// (a node, a tag, Program:Name, MAIN, an object, a meter, a node id,
+        /// a publisher, a GOOSE control block), or the top. Nothing is sent
+        /// to the router.
         #[arg(long, value_name = "NODE", num_args = 0..=1, default_missing_value = "")]
         browse: Option<String>,
 

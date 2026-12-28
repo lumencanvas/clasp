@@ -31,6 +31,7 @@ const GATEWAYS: &[&str] = &[
     "knx",
     "iec104",
     "iec61850",
+    "iec61850-goose",
     "can",
     "j1939",
     "canopen",

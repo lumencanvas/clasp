@@ -103,6 +103,7 @@ bridges = [
     "clasp-bridge-host/knx",
     "clasp-bridge-host/iec104",
     "clasp-bridge-host/iec61850",
+    "clasp-bridge-host/iec61850-goose",
     "clasp-bridge-host/can",
     "clasp-bridge-host/mbus",
     "clasp-bridge-host/logix",

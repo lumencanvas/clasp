@@ -59,6 +59,9 @@ pub fn default_addr(protocol: &str) -> Option<&'static str> {
         // Anyone who reaches it reads the namespace it serves.
         "opcua-server" => "127.0.0.1:4840",
         "opcua-pubsub" => "opc.udp://239.0.0.1:4840",
+        // An interface has no name every machine shares; a capture needs
+        // none.
+        "iec61850-goose" => "",
         _ => return None,
     })
 }
@@ -248,6 +251,17 @@ impl HostedBridge {
                     ..Reach::default()
                 }
             }
+            // A capture file is read; an interface is listened to raw.
+            "iec61850-goose" => match option("capture").map(str::trim) {
+                Some(capture) if !capture.is_empty() => Reach {
+                    files: Some(capture.to_string()),
+                    ..Reach::default()
+                },
+                _ => Reach {
+                    listens: Some(format!("raw Ethernet on {addr}")),
+                    ..Reach::default()
+                },
+            },
             "websocket" if option("mode") == Some("client") => Reach {
                 connects: Some(addr),
                 ..Reach::default()

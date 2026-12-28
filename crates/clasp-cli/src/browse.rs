@@ -14,7 +14,7 @@ use colored::Colorize;
 pub async fn run(spec: &BridgeSpec, at: &str, as_csv: bool) -> Result<()> {
     if !industrial::browses(&spec.protocol) {
         bail!(
-            "the {} bridge cannot look through its device; OPC UA, Logix, ADS, BACnet, M-Bus, CANopen and OPC UA PubSub can",
+            "the {} bridge cannot look through its device; OPC UA, Logix, ADS, BACnet, IEC 61850, M-Bus, CANopen, OPC UA PubSub and GOOSE can",
             spec.protocol
         );
     }
