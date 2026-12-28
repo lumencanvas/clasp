@@ -258,6 +258,7 @@ Stop the relay first: while it runs, the command refuses, since the running cons
 - A rule change rewrites the rules file in one step, keeping its permissions. Rules are checked as the rules file is: an action names one address, never a pattern.
 - Only admins change settings or restart the relay. Each change is audited by flag and value, and a secret's value never reaches the audit log or the page: it is shown as set or not.
 - Only admins add, change and remove bridges, since a bridge opens ports and devices on the machine. Each change is audited with the bridge's settings, secrets left out; the bridges file is readable by its owner only. A WebSocket or HTTP bridge lets its own clients write to the router as the bridge, under its namespace: it listens on this machine only unless its address says otherwise, and the page says when it takes them from the whole network.
+- An admin can have the relay read and write files wherever the user it runs as may: a setting naming a file or folder (the journal, TLS certificates, the rules file), a bridge's certificates folder, or the folder an IEC 61850 bridge saves files in. Run the relay as a user of its own that can reach only what it needs, and give the admin role only to people you would give that user to.
 - The data folder is locked while the console runs, so two consoles cannot share one.
 
 ## Flags
