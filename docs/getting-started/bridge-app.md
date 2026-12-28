@@ -31,13 +31,19 @@ Each device gets its own namespace, such as `/osc/phone-touchosc`, so a cable re
 
 ### PLCs and industrial gear
 
-**PLC or industrial gear** first asks what the device is: a Siemens S7 PLC, an Allen-Bradley controller, a Modbus device (on the network or a serial line), an OPC UA server or a Sparkplug B broker. The sheet then takes its address, the few settings its protocol needs (rack and slot, a unit id, a security policy), how often it is read, and its points.
+**PLC or industrial gear** first asks what the device is: a Siemens S7 PLC, an Allen-Bradley controller, a Modbus device (on the network or a serial line), an OPC UA server, a BACnet device, a Beckhoff TwinCAT PLC or a Sparkplug B broker. The sheet then takes its address, the few settings its protocol needs (rack and slot, a unit id, a security policy), how often it is read, and its points.
 
 - **Points** are the values to read: a name and where it is on the device (`DB1.DBD4`, `Line_Speed`, `40001`, `ns=2;s=Temp`, `AV3`). Type them, paste a tag list (a TIA Portal tag table and a Studio 5000 tag export read as they are), or, for an OPC UA server, a Logix controller or a BACnet device, press **Browse** and pick them from what the device holds. Each point becomes a jack on the card, with its range and unit, so cables run to it at once. A Sparkplug broker needs no points: its edge nodes say theirs, and **Listen** turns the metrics into jacks.
 - **Let cables write to it** is off until you turn it on. With it off nothing is ever written to the device. With it on, only points made `readwrite` (or `write`) take values from cables, and the device shows under Outputs too.
 - The card says how the device is doing: connecting, reading so many points, points the device refused (hover a point for why), a refused write, or that the device does not answer.
 
 A PLC device opened from a patch file always comes in with its writes off, and its password is never saved in the file. The gateways and their options are the same as `clasp bridge` runs: see [Industrial Gateways](../protocols/industrial.md).
+
+### Zigbee, Z-Wave and LoRaWAN
+
+**Zigbee, Z-Wave or LoRaWAN** asks which program runs the network: Zigbee2MQTT, Z-Wave JS UI, ChirpStack or The Things Stack. The sheet takes the broker it publishes to (for The Things Stack, the cluster, such as `mqtts://eu1.cloud.thethings.network`, the application's username and an API key) and the program's few settings, such as Zigbee2MQTT's base topic or Z-Wave JS UI's prefix. There are no points to give: the devices come from the program's device list, or with their first uplink on LoRaWAN, and **Listen** keeps the ones you want as jacks.
+
+With **Let cables write to it** on, a cable switches or dims a Zigbee bulb, sets a Z-Wave thermostat, or queues a LoRaWAN downlink. The card counts the devices and how many are offline, and names the program when it says it is offline. See [Zigbee2MQTT](../protocols/zigbee2mqtt.md), [Z-Wave JS UI](../protocols/zwave-js-ui.md) and [LoRaWAN](../protocols/lorawan.md).
 
 ## Jacks
 

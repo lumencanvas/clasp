@@ -185,7 +185,7 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `logix`, `ads`, `bacnet`, `sparkplug`, `sparkplug-edge` |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `logix`, `ads`, `bacnet`, `sparkplug`, `sparkplug-edge`, `zigbee2mqtt`, `zwave-js-ui`, `chirpstack`, `ttn` |
 | `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, device, MIDI port or serial port (table below) |
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
@@ -215,6 +215,10 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `bacnet` | `/bacnet` | The device, `host` or `host:port` (UDP port 47808), required | `points` or `points_csv` (required), `device_id`, `priority` (16), `interval_ms` (1000), `groups`, `writes` (false), `cov` (false), `cov_lifetime_s` (300), `status_flags` (true), `batch` (20), `local_port` (any), `interface`, `timeout_ms` (3000), `retries` (1). See [BACnet/IP](../protocols/bacnet.md) |
 | `sparkplug` | `/sparkplug` | The MQTT broker, `host:port` (`localhost:1883`), `mqtts://` for TLS | `group` (one or a list; all when left out), `host_id` (`clasp-<id>`), `writes` (false), `rebirth` (true), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Sparkplug B](../protocols/sparkplug.md). |
 | `sparkplug-edge` | `/edge` | The MQTT broker, as for `sparkplug` | `group` (`CLASP`), `node` (the bridge's id, which changes at each run: give one), `primary_host`, `writes` (false), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Edge Node](../protocols/sparkplug.md#edge-node). |
+| `zigbee2mqtt` | `/zigbee` | The MQTT broker Zigbee2MQTT publishes to, as for `sparkplug` | `base_topic` (`zigbee2mqtt`), `writes` (false), `read_on_start` (true), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Zigbee2MQTT](../protocols/zigbee2mqtt.md). |
+| `zwave-js-ui` | `/zwave` | The MQTT broker Z-Wave JS UI's gateway publishes to | `prefix` (`zwave`), `gateway_name` (learned), `writes` (false), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Z-Wave JS UI](../protocols/zwave-js-ui.md). |
+| `chirpstack` | `/lorawan` | The MQTT broker of ChirpStack's MQTT integration | `application` (every one), `stale_minutes`, `writes` (false, for downlinks), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [LoRaWAN](../protocols/lorawan.md). |
+| `ttn` | `/ttn` | The cluster's MQTT server (`mqtts://eu1.cloud.thethings.network`) | `username` (`<app id>@ttn`), `password` (an API key), `application` (the username), `stale_minutes`, `writes` (false, for downlinks), `client_id`, `keep_alive` (30), `tls_ca`. See [LoRaWAN](../protocols/lorawan.md). |
 
 ```bash
 # OSC from a mixer into the router
@@ -255,6 +259,12 @@ clasp bridge -b sparkplug -a 10.0.0.9:1883 -o group=Plant1
 
 # The router's /lights params as the Sparkplug edge node Show/Desk
 clasp bridge -b sparkplug-edge -a 10.0.0.9:1883 -o namespace=/lights -o group=Show -o node=Desk
+
+# Every Zigbee device and group from Zigbee2MQTT as /zigbee/<name>/*, settable
+clasp bridge -b zigbee2mqtt -a 10.0.0.9:1883 -o writes=true
+
+# A Things Network application's devices as /ttn/<device>/*, the API key read from a file
+clasp bridge -b ttn -a mqtts://eu1.cloud.thethings.network -o username=farm-sensors@ttn -o password=@ttn-key.txt
 ```
 
 The router may echo a write back to the client that made it; the bridge does not send a value it just received back out through its protocol.

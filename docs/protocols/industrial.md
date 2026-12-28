@@ -20,16 +20,19 @@ An industrial gateway turns a PLC, a meter or a drive into params under one name
 | Building controllers, air handlers, VAV boxes and meters, over BACnet/IP | `bacnet` | [BACnet/IP](bacnet.md) |
 | Sparkplug B, from the edge nodes on an MQTT broker (Ignition, Opto 22, PLC gateways) | `sparkplug` | [Sparkplug B](sparkplug.md) |
 | Sparkplug B out: the router's params as an edge node, for Ignition or another SCADA host | `sparkplug-edge` | [Sparkplug B](sparkplug.md#edge-node) |
+| Zigbee devices and groups, from Zigbee2MQTT on an MQTT broker | `zigbee2mqtt` | [Zigbee2MQTT](zigbee2mqtt.md) |
+| Z-Wave nodes, from Z-Wave JS UI's MQTT gateway | `zwave-js-ui` | [Z-Wave JS UI](zwave-js-ui.md) |
+| LoRaWAN devices, from ChirpStack's MQTT integration or The Things Stack | `chirpstack`, `ttn` | [LoRaWAN](lorawan.md) |
 
 The gateways come from the `clasp-industrial` crate. They run wherever bridges run:
 
-- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b logix`, `-b ads`, `-b bacnet` or `-b sparkplug` on any machine that reaches the device and the router.
+- `clasp bridge -b modbus`, `-b opcua`, `-b s7`, `-b logix`, `-b ads`, `-b bacnet`, `-b sparkplug`, `-b zigbee2mqtt`, `-b zwave-js-ui`, `-b chirpstack` or `-b ttn` on any machine that reaches the device and the router.
 - A relay built with the `bridges` feature, from the console's **Bridges** page or a `--bridges` file, for a relay that sits on the plant network. See [Run by the Relay](README.md#run-by-the-relay).
 - From Rust, with `clasp_industrial::create_bridge`.
 
-- The Bridge app: **Add input** or **Add output**, then **PLC or industrial gear**. See [In the Bridge App](#in-the-bridge-app).
+- The Bridge app: **Add input** or **Add output**, then **PLC or industrial gear**, or **Zigbee, Z-Wave or LoRaWAN**. See [In the Bridge App](#in-the-bridge-app).
 
-Sparkplug is the exception to the points below: its edge nodes announce their metrics themselves, and every one of them becomes a param. See [Sparkplug B](sparkplug.md).
+The gateways on an MQTT broker are the exception to the points below. Sparkplug edge nodes announce their metrics themselves, Zigbee2MQTT and Z-Wave JS UI list their devices with what each reports, and a LoRaWAN server passes on each device's decoded uplinks, so every one of those becomes a param with no list to give. Their status, quality and writes work as here, with `devices` and `offline` counts in `_status`. See [Sparkplug B](sparkplug.md), [Zigbee2MQTT](zigbee2mqtt.md), [Z-Wave JS UI](zwave-js-ui.md) and [LoRaWAN](lorawan.md).
 
 ## Points
 
@@ -111,5 +114,7 @@ Add a gateway on the console's **Bridges** page. Its points are a table: one row
 ## In the Bridge App
 
 In the Bridge app, **Add input** or **Add output**, then **PLC or industrial gear**, asks what the device is and runs it as one of these gateways in the app's bridge service. Its points are a table of name, source, type, access, range and unit, with **More** for the address, byte order, string length, scale, deadband and description. **Paste CSV** reads the same tag lists as the console, **Browse** looks through an OPC UA server, a Logix controller, a TwinCAT PLC or a BACnet device with the form's settings before anything is saved, and **Save as CSV** writes the table out.
+
+**Zigbee, Z-Wave or LoRaWAN** asks which program runs the network (Zigbee2MQTT, Z-Wave JS UI, ChirpStack or The Things Stack) and wants only its broker and sign in: the devices are learned, and **Listen** keeps the ones wanted as jacks. Their card counts devices, and says which program is offline when it is.
 
 Each readable point becomes an input jack and each writable one an output jack, with the point's range, so a cable scales to it. Writes are off until **Let cables write to it** is turned on, and a device opened from a patch file always has them off. The card shows the gateway's `_status`: connecting, how many points it reads, points the device refused with the reason on hover, a refused write, or that the device does not answer. See [The Bridge App](../getting-started/bridge-app.md#plcs-and-industrial-gear).

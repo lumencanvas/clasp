@@ -73,7 +73,11 @@ Complete reference documentation for CLASP CLIs, protocol specification, configu
 - [Siemens S7 Gateway](../protocols/s7.md): S7 addresses and types, PLC setup, TIA Portal tag tables and options
 - [Allen-Bradley Logix Gateway](../protocols/logix.md): tag names, slots and routes, browsing, Studio 5000 tag exports and options
 - [BACnet/IP Gateway](../protocols/bacnet.md): objects and properties, priorities, status flags, changes of value, browsing and options
+- [Beckhoff TwinCAT (ADS) Gateway](../protocols/ads.md): symbol names, AMS routes and NetIds, browsing and options
 - [Sparkplug B Gateway](../protocols/sparkplug.md): Sparkplug addresses, births and deaths, quality, writes and options, and the edge node that publishes params
+- [Zigbee2MQTT Gateway](../protocols/zigbee2mqtt.md): Zigbee devices and groups from the device list, actions as events, availability, writes and options
+- [Z-Wave JS UI Gateway](../protocols/zwave-js-ui.md): nodes and values through its MQTT API, dead nodes, writes the node confirms, and options
+- [LoRaWAN Gateways](../protocols/lorawan.md): ChirpStack and The Things Stack uplinks as params, the radio's view, stale devices, downlinks and options
 
 ## Next Steps
 

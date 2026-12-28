@@ -1,12 +1,12 @@
 ---
 title: Protocol Bridges
-description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Allen-Bradley Logix, Beckhoff TwinCAT (ADS), BACnet/IP and Sparkplug B to CLASP
+description: Bridge OSC, MIDI, MQTT, DMX, Art-Net, sACN, HTTP, WebSocket, Modbus, OPC UA, Siemens S7, Allen-Bradley Logix, Beckhoff TwinCAT (ADS), BACnet/IP, Sparkplug B, Zigbee2MQTT, Z-Wave JS UI and LoRaWAN to CLASP
 order: 1
 ---
 
 # Protocol Bridges
 
-CLASP bridges external protocols to its signals. Devices speaking OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, WebSocket or Socket.IO can participate in the same signal routing graph without modification, and [industrial gateways](industrial.md) bring in PLCs, meters and drives over Modbus. A lighting desk sending Art-Net, a synthesizer sending MIDI, and a web dashboard using WebSocket all share the same address space and see each other's state.
+CLASP bridges external protocols to its signals. Devices speaking OSC, MIDI, MQTT, Art-Net, DMX, sACN, HTTP, WebSocket or Socket.IO can participate in the same signal routing graph without modification, and [industrial gateways](industrial.md) bring in PLCs, meters, drives and building controllers, and the Zigbee, Z-Wave and LoRaWAN devices that Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack put on a broker. A lighting desk sending Art-Net, a synthesizer sending MIDI, and a web dashboard using WebSocket all share the same address space and see each other's state.
 
 ## How Bridging Works
 
@@ -128,6 +128,10 @@ External protocol addresses appear under a namespace prefix in the CLASP address
 | BACnet/IP | object `AV1`, named `setpoint` | `/bacnet/setpoint`, the point's name |
 | Sparkplug B | metric `Temp` of node `Line3` in group `Plant1` | `/sparkplug/Plant1/Line3/Temp` |
 | Sparkplug B edge node | the node's metric `line1/temp` | `/edge/line1/temp`, which it publishes |
+| Zigbee2MQTT | the property `temperature` of the device `hall/sensor` | `/zigbee/hall/sensor/temperature` |
+| Z-Wave JS UI | `targetValue` of Multilevel Switch on the node `dimmer` in `kitchen` | `/zwave/kitchen/dimmer/Multilevel_Switch/targetValue` |
+| ChirpStack | the decoded field `temperature` of the device `basement` in the application `sensors` | `/lorawan/sensors/basement/temperature` |
+| The Things Stack | the decoded field `temperature` of the device `basement` | `/ttn/basement/temperature` |
 
 These are the default namespaces. Every bridge can use another: `-o namespace=/stage` with `clasp bridge`, the Namespace field in the Bridge app (Socket.IO has none there), or the bridge's config from Rust. Give two bridges of one protocol different namespaces (for example `/stage` and `/foh`), so that each sends only its own addresses. A relay refuses a second industrial gateway in a namespace one already has. The relay's embedded MQTT and OSC adapters take `--mqtt-namespace` and `--osc-namespace`.
 
@@ -158,6 +162,11 @@ Each protocol's native message types map to CLASP signal types:
 | BACnet/IP | a point that changed, or a change of value the device sent | Param (a SET); changes from one poll go together in a bundle |
 | Sparkplug B | a metric in a birth or data message | Param (a SET); a message's metrics go together in a bundle |
 | Sparkplug B edge node | a host's command to a metric | Param (a SET), with `writes` on |
+| Zigbee2MQTT | a device's state message | Param (a SET) for each property; changes from one message go together in a bundle |
+| Zigbee2MQTT | a button's `action` | Event |
+| Z-Wave JS UI | a value update | Param (a SET) |
+| Z-Wave JS UI | a stateless value (a scene button, a notification event) | Event |
+| ChirpStack, The Things Stack | an uplink | Param (a SET) for each decoded field and radio point; an uplink's go together in a bundle |
 
 For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and Art-Net, whether an integer or a float. sACN keeps its own rule: an integer is a level, and a float is a fraction of full (0.5 is 127, 1.0 is 255). See each page.
 
@@ -181,8 +190,11 @@ For the DMX-style bridges, a number is a channel level from 0 to 255 on DMX and 
 | Beckhoff TwinCAT (ADS) | TCP port 48898 (AMS/ADS); UDP 48899 to ask the PLC's NetId | [Beckhoff TwinCAT (ADS) Gateway](ads.md), [Industrial Gateways](industrial.md) |
 | BACnet/IP | UDP port 47808 | [BACnet/IP Gateway](bacnet.md), [Industrial Gateways](industrial.md) |
 | Sparkplug B, host and edge node | MQTT 3.1.1 over TCP; TLS to an `mqtts://` broker | [Sparkplug B Gateway](sparkplug.md), [Industrial Gateways](industrial.md) |
+| Zigbee2MQTT | MQTT 3.1.1, as for Sparkplug B | [Zigbee2MQTT Gateway](zigbee2mqtt.md) |
+| Z-Wave JS UI | MQTT 3.1.1, as for Sparkplug B | [Z-Wave JS UI Gateway](zwave-js-ui.md) |
+| ChirpStack and The Things Stack (LoRaWAN) | MQTT 3.1.1, as for Sparkplug B | [LoRaWAN Gateways](lorawan.md) |
 
-These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `logix`, `ads`, `bacnet`, and `sparkplug` for both Sparkplug bridges). `clasp bridge` and the Bridge app's service are built with all of them.
+These bridges are provided by the `clasp-bridge` crate, with each protocol behind a feature flag (`osc`, `midi`, `artnet`, `dmx`, `sacn`, `mqtt`, `http`, `websocket`, `socketio`). Industrial gateways come from the `clasp-industrial` crate (`modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `logix`, `ads`, `bacnet`, `sparkplug` for both Sparkplug bridges, and `mqtt-profiles` for Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack). `clasp bridge` and the Bridge app's service are built with all of them.
 
 ## Next Steps
 

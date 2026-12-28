@@ -4,6 +4,8 @@ Industrial protocol gateways for [CLASP](https://clasp.to). A PLC, meter or
 drive becomes a set of params under one namespace: each point is polled,
 published when it changes, and announced with its type, unit and range, so
 any CLASP app, console or bridge can read it without knowing the protocol.
+The same goes for the Zigbee, Z-Wave and LoRaWAN devices that other
+software puts on an MQTT broker.
 
 Protocols in this release:
 
@@ -19,6 +21,10 @@ Protocols in this release:
 | `bacnet` | `bacnet` | BACnet/IP devices' objects: building controllers, air handlers, VAV boxes, meters |
 | `sparkplug` | `sparkplug` | The edge nodes on a Sparkplug B MQTT broker, as a host application |
 | `sparkplug-edge` | `sparkplug` | The params under a namespace, as a Sparkplug B edge node |
+| `zigbee2mqtt` | `mqtt-profiles` | The Zigbee devices and groups Zigbee2MQTT puts on a broker |
+| `zwave-js-ui` | `mqtt-profiles` | The Z-Wave nodes of Z-Wave JS UI's MQTT gateway, through its API |
+| `chirpstack` | `mqtt-profiles` | LoRaWAN devices' uplinks from ChirpStack's MQTT integration |
+| `ttn` | `mqtt-profiles` | LoRaWAN devices' uplinks from The Things Stack (The Things Network) |
 
 Modbus runs on [tokio-modbus](https://crates.io/crates/tokio-modbus), OPC UA
 on [async-opcua](https://crates.io/crates/async-opcua) (pure Rust crypto, no
@@ -26,7 +32,8 @@ OpenSSL), S7 on [s7comm](https://crates.io/crates/s7comm) and Logix on
 [enip](https://crates.io/crates/enip) (both from this repository), ADS on
 [ads](https://crates.io/crates/ads), BACnet on
 [bacnet-client](https://crates.io/crates/bacnet-client), Sparkplug on [srad](https://crates.io/crates/srad) over
-[rumqttc](https://crates.io/crates/rumqttc).
+[rumqttc](https://crates.io/crates/rumqttc), and the MQTT profiles on
+rumqttc alone.
 
 ## Quick start
 
@@ -251,6 +258,51 @@ application before the birth.
 speak MQTT 5; it serves edge nodes built with `srad-eon` as well as hosts.
 `examples/sparkplug_sim.rs` is an edge node, with a broker of its own when
 given `--broker`.
+
+## MQTT profiles
+
+Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack each put their
+devices on an MQTT broker in a shape of their own. A profile reads it, so
+these gateways have no points either: each device's values arrive at
+`<namespace>/<device>/<point>`, announced with the types, units and ranges
+the software says, and the gateway they run in is the same for all four.
+
+```rust
+let bridge = clasp_industrial::create_bridge(BridgeSpec {
+    id: "house".into(),
+    protocol: "zigbee2mqtt".into(),
+    addr: "10.0.0.9:1883".into(),
+    options: Some(json!({ "writes": true })),
+    ..Default::default()
+})?;
+```
+
+- `zigbee2mqtt` (`/zigbee`) reads `bridge/devices` for every device's
+  exposes, and groups with the settable properties their members share. A
+  button's `action` is an event. Availability marks a device offline.
+  Writes go to `<base>/<device>/set` in the device's own terms (`ON` and
+  `OFF`, a range, an enum's values); mains devices not heard from are
+  asked for their state once. Options: `base_topic` (`zigbee2mqtt`),
+  `read_on_start` (true).
+- `zwave-js-ui` (`/zwave`) asks the gateway's MQTT API for its nodes
+  (`getNodes`), reads values from ValueID or named topics in any payload
+  type, marks dead nodes offline, and writes through `writeValue`, whose
+  answer says whether the node took it. Options: `prefix` (`zwave`),
+  `gateway_name` (learned from its topics).
+- `chirpstack` (`/lorawan`) and `ttn` (`/ttn`) set each uplink's decoded
+  fields, and under `lorawan/` the radio's view (rssi, snr, gateways,
+  frame, port, payload, seen). A write of `lorawan/downlink` (bytes, hex,
+  or a map of port, data or object, and confirmed) is queued as a
+  downlink. Options: `application`, and `stale_minutes`, after which a
+  silent device's points are uncertain.
+
+Each takes `writes` (false), `username`, `password`, `client_id`,
+`keep_alive` (30) and `tls_ca`. A write is refused, and the value put
+back, when writes are off, the point is read only, the value does not fit,
+or the broker, the software or the device is offline; one the device does
+not answer within 10 seconds is put back too. `_status` adds `devices` and
+`offline`. `examples/zigbee2mqtt_sim.rs` is a Zigbee2MQTT to try it on.
+Tested so far against simulated peers only.
 
 ## Siemens S7
 
