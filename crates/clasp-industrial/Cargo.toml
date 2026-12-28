@@ -9,7 +9,7 @@ homepage.workspace = true
 authors.workspace = true
 keywords = ["modbus", "opcua", "s7", "melsec", "bacnet"]
 categories = ["network-programming", "hardware-support"]
-description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA client and server, Siemens S7, Mitsubishi MELSEC, Allen-Bradley Logix, Beckhoff ADS, BACnet/IP, Sparkplug B), and the devices of Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack over MQTT"
+description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA client and server, Siemens S7, Mitsubishi MELSEC, Omron FINS, Allen-Bradley Logix, Beckhoff ADS, BACnet/IP, Sparkplug B), and the devices of Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack over MQTT"
 readme = "README.md"
 
 [features]
@@ -26,6 +26,8 @@ opcua-server = ["opcua", "ua/server"]
 s7 = ["dep:s7comm"]
 # Mitsubishi MELSEC PLCs over the MC protocol (SLMP).
 melsec = ["dep:melsec"]
+# Omron PLCs over FINS/UDP and FINS/TCP.
+fins = ["dep:fins"]
 # Allen-Bradley Logix controllers over EtherNet/IP.
 logix = ["dep:enip"]
 # Beckhoff TwinCAT PLCs over ADS.
@@ -54,6 +56,7 @@ futures = { workspace = true, optional = true }
 s7comm = { version = "0.1", path = "../s7comm", optional = true }
 enip = { version = "0.1", path = "../enip", optional = true }
 melsec = { version = "0.1", path = "../melsec", optional = true }
+fins = { version = "0.1", path = "../fins", optional = true }
 bacnet-client = { version = "0.16", default-features = false, optional = true }
 bacnet-transport = { version = "0.16", optional = true }
 bacnet-types = { version = "0.16", optional = true }
@@ -97,6 +100,7 @@ ua = { package = "async-opcua", version = "0.20.1", default-features = false, fe
 tempfile = "3"
 s7comm = { version = "0.1", path = "../s7comm", features = ["server"] }
 melsec = { version = "0.1", path = "../melsec", features = ["server"] }
+fins = { version = "0.1", path = "../fins", features = ["server"] }
 enip = { version = "0.1", path = "../enip", features = ["server"] }
 # A BACnet device for the BACnet tests and examples/bacnet_sim.rs.
 bacnet-server = "0.16"

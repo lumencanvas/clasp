@@ -18,6 +18,7 @@ const GATEWAYS: &[&str] = &[
     "opcua",
     "s7",
     "melsec",
+    "fins",
     "logix",
     "ads",
     "bacnet",

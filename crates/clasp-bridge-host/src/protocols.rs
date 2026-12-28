@@ -7,6 +7,7 @@
 use crate::hosted::default_addr;
 use serde::Serialize;
 
+mod fins;
 mod melsec;
 mod profiles;
 
@@ -251,6 +252,7 @@ fn all() -> Vec<ProtocolInfo> {
         info("opcua", "OPC UA", "url", false, "/opcua", opcua_options()),
         info("s7", "Siemens S7", "device", false, "/s7", s7_options()),
         melsec::info_melsec(),
+        fins::info_fins(),
         info(
             "logix",
             "Allen-Bradley Logix",
@@ -730,6 +732,7 @@ mod tests {
             "opcua",
             "s7",
             "melsec",
+            "fins",
             "logix",
             "ads",
             "bacnet",

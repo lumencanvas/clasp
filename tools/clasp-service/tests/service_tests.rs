@@ -227,6 +227,7 @@ async fn ready_lists_the_protocols_built_in() {
         ("opcua-server", cfg!(feature = "opcua-server")),
         ("s7", cfg!(feature = "s7")),
         ("melsec", cfg!(feature = "melsec")),
+        ("fins", cfg!(feature = "fins")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),

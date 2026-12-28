@@ -1205,6 +1205,7 @@ dependencies = [
  "clasp-bridge",
  "clasp-core",
  "enip",
+ "fins",
  "futures",
  "melsec",
  "rumqttc",
@@ -2128,6 +2129,14 @@ name = "find-msvc-tools"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582"
+
+[[package]]
+name = "fins"
+version = "0.1.0"
+dependencies = [
+ "thiserror 1.0.69",
+ "tokio",
+]
 
 [[package]]
 name = "fixedbitset"

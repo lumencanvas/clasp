@@ -33,6 +33,8 @@ pub mod driver;
 mod engine;
 #[cfg(test)]
 mod fake;
+#[cfg(feature = "fins")]
+pub mod fins;
 #[cfg(feature = "logix")]
 pub mod logix;
 #[cfg(feature = "melsec")]
@@ -75,6 +77,7 @@ const ALL: &[&str] = &[
     "opcua-server",
     "s7",
     "melsec",
+    "fins",
     "logix",
     "ads",
     "bacnet",
@@ -100,6 +103,7 @@ pub fn protocols() -> Vec<&'static str> {
         ("opcua-server", cfg!(feature = "opcua-server")),
         ("s7", cfg!(feature = "s7")),
         ("melsec", cfg!(feature = "melsec")),
+        ("fins", cfg!(feature = "fins")),
         ("logix", cfg!(feature = "logix")),
         ("ads", cfg!(feature = "ads")),
         ("bacnet", cfg!(feature = "bacnet")),
@@ -155,6 +159,11 @@ pub fn options(protocol: &str) -> Vec<&'static str> {
     #[cfg(feature = "melsec")]
     if protocol == "melsec" {
         names.extend(melsec::OPTIONS);
+        names.extend(memory::OPTIONS);
+    }
+    #[cfg(feature = "fins")]
+    if protocol == "fins" {
+        names.extend(fins::OPTIONS);
         names.extend(memory::OPTIONS);
     }
     #[cfg(feature = "logix")]
@@ -270,6 +279,24 @@ pub fn create_bridge(spec: BridgeSpec) -> clasp_bridge::Result<Box<dyn Bridge>> 
                 Device::build(&options, &probe, &own, "/melsec").map_err(BridgeError::Mapping)?;
             let make: bridge::MakeDriver = Box::new(move |device| {
                 let plc = melsec::MelsecDriver::new(settings.clone());
+                Ok(Box::new(MemoryDriver::new(plc, device, planning)?))
+            });
+            make(&device).map_err(BridgeError::Mapping)?;
+            Ok(Box::new(IndustrialBridge::new(
+                name, protocol, device, make,
+            )))
+        }
+        #[cfg(feature = "fins")]
+        "fins" => {
+            let settings =
+                fins::Settings::from_options(&spec.addr, &options).map_err(BridgeError::Mapping)?;
+            let planning = Planning::from_options(&options).map_err(BridgeError::Mapping)?;
+            let probe = fins::FinsDriver::new(settings.clone());
+            let own = [fins::OPTIONS, memory::OPTIONS].concat();
+            let device =
+                Device::build(&options, &probe, &own, "/fins").map_err(BridgeError::Mapping)?;
+            let make: bridge::MakeDriver = Box::new(move |device| {
+                let plc = fins::FinsDriver::new(settings.clone());
                 Ok(Box::new(MemoryDriver::new(plc, device, planning)?))
             });
             make(&device).map_err(BridgeError::Mapping)?;

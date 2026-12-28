@@ -1768,6 +1768,7 @@ dependencies = [
  "clasp-bridge",
  "clasp-core",
  "enip",
+ "fins",
  "futures",
  "melsec",
  "rumqttc",

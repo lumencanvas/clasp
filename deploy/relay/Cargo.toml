@@ -97,6 +97,7 @@ bridges = [
     "clasp-bridge-host/opcua-server",
     "clasp-bridge-host/s7",
     "clasp-bridge-host/melsec",
+    "clasp-bridge-host/fins",
     "clasp-bridge-host/logix",
     "clasp-bridge-host/ads",
     "clasp-bridge-host/bacnet",
