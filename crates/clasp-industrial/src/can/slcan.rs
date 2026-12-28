@@ -12,6 +12,9 @@ use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
+/// The most a line may hold before its end.
+const MOST_LINE: usize = 256;
+
 use super::dbc::FrameId;
 use super::link::{Frame, Heard};
 
@@ -123,8 +126,10 @@ impl Slcan {
 
     /// Reads up to the end of a line and queues what it says.
     async fn read_line(&mut self) -> Result<(), String> {
-        let n = self
-            .io
+        // The longest line an adapter sends is a few dozen characters:
+        // more without an end is noise, dropped, never held without bound.
+        let room = (MOST_LINE - self.line.len()) as u64;
+        let n = tokio::io::AsyncReadExt::take(&mut self.io, room)
             .read_until(b'\r', &mut self.line)
             .await
             .map_err(|e| format!("the adapter: {e}"))?;
@@ -132,6 +137,9 @@ impl Slcan {
             return Err("the adapter closed the connection".into());
         }
         if !self.line.ends_with(b"\r") {
+            if self.line.len() >= MOST_LINE {
+                self.line.clear();
+            }
             return Ok(());
         }
         let line = std::mem::take(&mut self.line);
