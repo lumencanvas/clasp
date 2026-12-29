@@ -3,9 +3,14 @@ import { ref, onMounted, onUnmounted } from 'vue'
 
 const screenshots = [
   {
-    src: '/screenshots/patchbay.png',
-    alt: 'The CLASP Bridge patchbay: an iPad and test signals cabled to Resolume, stage lights and a web dashboard',
+    src: '/screenshots/patchbay-plant.png',
+    alt: 'The CLASP Bridge patchbay: an iPad and a Modbus PLC cabled to Resolume, Art-Net stage lights and a WebSocket dashboard',
     caption: 'Plug in what sends on the left and what receives on the right, then draw cables between them'
+  },
+  {
+    src: '/screenshots/patchbay-cable.png',
+    alt: 'A cable selected: a PLC temperature, 18 to 26 C, mapped to a red channel, 0 to 255, with an S-curve feel',
+    caption: 'Click a cable to shape it: map the range, pick a feel, smooth or flip it'
   },
   {
     src: '/screenshots/add-device.png',
