@@ -57,17 +57,26 @@ pub(crate) async fn upgrade(
     Query(query): Query<TapQuery>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
-    let patterns: Vec<String> = query
+    let asked: Vec<&str> = query
         .patterns
         .split(',')
         .map(str::trim)
         .filter(|p| !p.is_empty())
-        .map(String::from)
         .collect();
-    if patterns.is_empty() || patterns.len() > PATTERNS_MAX {
+    if asked.is_empty() || asked.len() > PATTERNS_MAX {
         return Err(ApiError::bad(format!(
             "Watch 1 to {PATTERNS_MAX} patterns."
         )));
+    }
+    // A developer watches inside their namespaces: everything means each
+    // of them.
+    let mut patterns: Vec<String> = Vec::new();
+    for pattern in asked {
+        for p in caller.within(pattern)? {
+            if !patterns.contains(&p) {
+                patterns.push(p);
+            }
+        }
     }
     let mut types = Vec::new();
     for name in query
@@ -94,7 +103,7 @@ pub(crate) async fn upgrade(
         .await;
     let tap = opened.map_err(|error| ApiError::bad(error.to_string()))?;
     Ok(ws.on_upgrade(move |socket| async move {
-        run(socket, tap, &state, &caller.token).await;
+        run(socket, tap, &state, &caller).await;
         drop(slot);
     }))
 }
@@ -146,6 +155,9 @@ struct Item {
     v: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     r: Option<u64>,
+    /// Who wrote it: for a param whose revision is still the stored one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    w: Option<String>,
     /// Milliseconds since the Unix epoch, when the console saw it.
     t: u64,
 }
@@ -175,6 +187,7 @@ fn items(message: Message, out: &mut Vec<Item>) {
             s: Some("param".into()),
             v: Some(set.value),
             r: set.revision,
+            w: None,
             t,
         }),
         Message::Publish(publish) => out.push(Item {
@@ -185,6 +198,7 @@ fn items(message: Message, out: &mut Vec<Item>) {
                 .samples
                 .map(|s| Value::Array(s.into_iter().map(Value::Float).collect()))),
             r: None,
+            w: None,
             t,
         }),
         Message::Bundle(bundle) => {
@@ -196,7 +210,7 @@ fn items(message: Message, out: &mut Vec<Item>) {
     }
 }
 
-async fn run(mut socket: WebSocket, mut tap: Tap, state: &Shared, token: &str) {
+async fn run(mut socket: WebSocket, mut tap: Tap, state: &Shared, caller: &Caller) {
     let mut pending: Vec<Item> = Vec::new();
     let mut skipped = 0usize;
     let mut tick = tokio::time::interval(BATCH_EVERY);
@@ -224,12 +238,17 @@ async fn run(mut socket: WebSocket, mut tap: Tap, state: &Shared, token: &str) {
                 ticks += 1;
                 // Checked without counting as activity: an open tap does not
                 // keep a sign-in from ending when its page goes idle.
-                if ticks % 50 == 0 && state.accounts.still_signed_in(token).is_none() {
+                if ticks % 50 == 0 && !caller.still_valid(state) {
                     let _ = tokio::time::timeout(SEND_LIMIT, socket.send(WsMessage::Close(None))).await;
                     break;
                 }
                 if pending.is_empty() && skipped == 0 {
                     continue;
+                }
+                for item in pending.iter_mut().filter(|i| i.k == "set") {
+                    if let Some(r) = item.r {
+                        item.w = state.router.writer_of(&item.a, r);
+                    }
                 }
                 let batch = Batch { items: &pending, skipped, dropped: tap.dropped() };
                 let text = serde_json::to_string(&batch).unwrap_or_default();

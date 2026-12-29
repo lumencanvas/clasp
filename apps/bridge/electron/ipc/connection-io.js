@@ -2,6 +2,7 @@
 // uses on the router, which way it carries signals, and where it sends.
 
 const net = require('net');
+const { isIndustrial, industrialProblem } = require('./industrial');
 
 const DEFAULT_NAMESPACES = {
   osc: '/osc',
@@ -13,6 +14,30 @@ const DEFAULT_NAMESPACES = {
   websocket: '/ws',
   http: '/http',
   socketio: '/socketio',
+  modbus: '/modbus',
+  'modbus-rtu': '/modbus',
+  opcua: '/opcua',
+  s7: '/s7',
+  melsec: '/melsec',
+  fins: '/fins',
+  knx: '/knx',
+  iec104: '/iec104',
+  iec61850: '/iec61850',
+  'iec61850-goose': '/goose',
+  can: '/can',
+  j1939: '/j1939',
+  canopen: '/canopen',
+  mbus: '/mbus',
+  logix: '/logix',
+  ads: '/ads',
+  bacnet: '/bacnet',
+  sparkplug: '/sparkplug',
+  zigbee2mqtt: '/zigbee',
+  'zwave-js-ui': '/zwave',
+  chirpstack: '/lorawan',
+  ttn: '/ttn',
+  mtconnect: '/mtconnect',
+  'opcua-pubsub': '/pubsub',
 };
 
 function typeOf(config) {
@@ -106,6 +131,8 @@ function directionOf(config) {
     case 'dmx':
       return { input: false, output: true };
     default:
+      // A PLC is read always, and written only with its writes on.
+      if (isIndustrial(typeOf(config))) return { input: true, output: config.writes === true };
       return { input: true, output: true };
   }
 }
@@ -122,6 +149,7 @@ function noOutputReason(config) {
     case 'sacn':
       return `"${name}" only receives: set its mode to Sender or Both`;
     default:
+      if (isIndustrial(typeOf(config))) return `"${name}" only reads: turn its writes on`;
       return `"${name}" only receives`;
   }
 }
@@ -134,6 +162,7 @@ function addressProblem(config, address) {
   const type = typeOf(config);
   const namespace = namespaceOf(config);
   if (!isUnder(namespace, address)) return `${address} is not under ${namespace}`;
+  if (isIndustrial(type)) return industrialProblem(config, namespace, address);
   const rest = address.slice(namespace.length + 1);
   if (['artnet', 'sacn', 'dmx'].includes(type)) {
     const parts = rest.match(/^(\d+)\/(\d+)$/);

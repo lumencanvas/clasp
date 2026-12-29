@@ -93,16 +93,110 @@ impl Audit {
     /// Check the whole chain. The number of entries, or the 1-based line
     /// where it breaks.
     pub fn verify(&self) -> Result<usize, usize> {
-        let mut prev = GENESIS.to_string();
-        let entries = read_entries(&self.path);
-        for (index, entry) in entries.iter().enumerate() {
-            if entry.prev != prev || entry.computed_hash() != entry.hash {
-                return Err(index + 1);
-            }
-            prev = entry.hash.clone();
-        }
-        Ok(entries.len())
+        chain(&read_entries(&self.path))
     }
+
+    /// One read of the log: the newest `limit` entries the filter lets
+    /// through, newest first, how many it lets through, and the people
+    /// and actions there are to filter by.
+    pub fn page(&self, filter: &AuditFilter, limit: usize) -> AuditPage {
+        let all = read_entries(&self.path);
+        let intact = chain(&all);
+        let mut actors: Vec<String> = all.iter().map(|e| e.actor.clone()).collect();
+        actors.sort();
+        actors.dedup();
+        let mut actions: Vec<String> = all.iter().map(|e| e.action.clone()).collect();
+        actions.sort();
+        actions.dedup();
+        let total = all.len();
+        let mut entries: Vec<AuditEntry> = all.into_iter().filter(|e| filter.matches(e)).collect();
+        let matching = entries.len();
+        entries.reverse();
+        entries.truncate(limit);
+        AuditPage {
+            entries,
+            matching,
+            total,
+            actors,
+            actions,
+            intact,
+        }
+    }
+
+    /// Every entry the filter lets through, oldest first, as they are in
+    /// the file.
+    pub fn matching(&self, filter: &AuditFilter) -> Vec<AuditEntry> {
+        read_entries(&self.path)
+            .into_iter()
+            .filter(|e| filter.matches(e))
+            .collect()
+    }
+}
+
+/// Which entries to show. Each part left out lets every entry through.
+#[derive(Clone, Debug, Default)]
+pub struct AuditFilter {
+    /// Who did it, exactly.
+    pub actor: Option<String>,
+    /// What they did (`set`, `mint-key`), exactly.
+    pub action: Option<String>,
+    /// Seconds since the Unix epoch: entries at or after.
+    pub since: Option<u64>,
+    /// Text in what it was done to, the detail, or the address it came
+    /// from, in any case.
+    pub find: Option<String>,
+}
+
+impl AuditFilter {
+    pub fn matches(&self, entry: &AuditEntry) -> bool {
+        if self.actor.as_deref().is_some_and(|a| a != entry.actor) {
+            return false;
+        }
+        if self.action.as_deref().is_some_and(|a| a != entry.action) {
+            return false;
+        }
+        if self.since.is_some_and(|since| entry.at < since) {
+            return false;
+        }
+        match &self.find {
+            Some(text) => {
+                let text = text.to_lowercase();
+                [
+                    Some(&entry.target),
+                    entry.detail.as_ref(),
+                    entry.ip.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|field| field.to_lowercase().contains(&text))
+            }
+            None => true,
+        }
+    }
+}
+
+/// What [`Audit::page`] read.
+pub struct AuditPage {
+    pub entries: Vec<AuditEntry>,
+    /// Entries the filter let through, before the limit.
+    pub matching: usize,
+    /// Entries in the log.
+    pub total: usize,
+    pub actors: Vec<String>,
+    pub actions: Vec<String>,
+    /// The chain: entries, or the 1-based entry where it breaks.
+    pub intact: Result<usize, usize>,
+}
+
+fn chain(entries: &[AuditEntry]) -> Result<usize, usize> {
+    let mut prev = GENESIS.to_string();
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.prev != prev || entry.computed_hash() != entry.hash {
+            return Err(index + 1);
+        }
+        prev = entry.hash.clone();
+    }
+    Ok(entries.len())
 }
 
 fn read_entries(path: &Path) -> Vec<AuditEntry> {
@@ -137,6 +231,54 @@ mod tests {
             .replace("\"s-1\"", "\"s-2\"");
         std::fs::write(&log, text).unwrap();
         assert_eq!(reopened.verify(), Err(2));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_filter_picks_by_who_what_when_and_text() {
+        let dir =
+            std::env::temp_dir().join(format!("clasp-console-audit-f-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        files::private_dir(&dir).unwrap();
+        let audit = Audit::open(&dir);
+        audit.record(
+            "ana",
+            "set",
+            "/lights/1",
+            Some("0.5".into()),
+            Some("10.0.0.2".into()),
+        );
+        audit.record("ben", "set", "/sound/gain", None, None);
+        audit.record("ana", "mint-key", "Lighting desk", None, None);
+
+        let all = audit.page(&AuditFilter::default(), 2);
+        assert_eq!((all.entries.len(), all.matching, all.total), (2, 3, 3));
+        assert_eq!(all.entries[0].action, "mint-key");
+        assert_eq!(all.actors, ["ana", "ben"]);
+        assert_eq!(all.actions, ["mint-key", "set"]);
+        assert_eq!(all.intact, Ok(3));
+
+        let ana_sets = AuditFilter {
+            actor: Some("ana".into()),
+            action: Some("set".into()),
+            ..Default::default()
+        };
+        assert_eq!(audit.page(&ana_sets, 10).matching, 1);
+        let by_text = AuditFilter {
+            find: Some("LIGHTING".into()),
+            ..Default::default()
+        };
+        assert_eq!(audit.matching(&by_text).len(), 1);
+        let by_ip = AuditFilter {
+            find: Some("10.0.0".into()),
+            ..Default::default()
+        };
+        assert_eq!(audit.matching(&by_ip)[0].target, "/lights/1");
+        let later = AuditFilter {
+            since: Some(u64::MAX),
+            ..Default::default()
+        };
+        assert!(audit.matching(&later).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

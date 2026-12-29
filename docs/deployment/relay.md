@@ -93,11 +93,13 @@ Optional subsystems are compiled in via Cargo feature flags. Each flag unlocks a
 | `caps`       | Capability token delegation             | `--trust-anchor <path>` (repeatable)      |
 | `registry`   | Persistent entity registry              | `--registry-db <path>`                    |
 | `rules`      | Rules engine (server-side automation)   | `--rules <path>`                          |
+| `bridges`    | Protocol bridges run by the relay: OSC, Art-Net, sACN, DMX, MQTT, WebSocket, HTTP, Socket.IO ([Run by the Relay](../protocols/README.md#run-by-the-relay)) | `--bridges <path>`, or the console |
+| `bridges-midi` | MIDI bridges too (ALSA on Linux; includes `bridges`) | as `bridges` |
 | `federation` | Inter-relay federation                  | `--federation-hub`, `--federation-id`     |
 | `nats`       | Cross-relay signal bus for a cluster    | `--nats-url`                              |
 | `presence-redis` | Session presence in a cluster: a sender learns at once that a session on a crashed pod is gone (includes `nats`) | `--redis-url` |
 | `defra-state` | Parameter state in DefraDB            | `--state-backend defra`                   |
-| `full`       | All of the above, plus `quic`, `mqtt-server`, `osc-server`, `metrics`, `lens` and `defra` | (any of the above) |
+| `full`       | All of the above but `bridges-midi`, plus `quic`, `mqtt-server`, `osc-server`, `metrics`, `lens` and `defra` | (any of the above) |
 
 Build with specific features:
 

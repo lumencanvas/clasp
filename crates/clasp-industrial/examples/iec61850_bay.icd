@@ -1,0 +1,125 @@
+<?xml version="1.0"?>
+<!-- One bay for the IEC 61850 sim and tests: a measurement unit, a trip,
+     an overcurrent stage's settings (its time multiplier in two setting
+     groups), a breaker operated directly and a
+     disconnector operated by select before operate with enhanced security,
+     an unbuffered report of the measurements and a buffered one of the
+     switch positions and the trip, and a log of the same. -->
+<SCL xmlns="http://www.iec.ch/61850/2003/SCL" version="2007" revision="B" release="4">
+  <Header id="bay"/>
+  <IED name="BAY1"><AccessPoint name="P1"><Server><LDevice inst="LD0">
+    <LN0 lnClass="LLN0" inst="" lnType="LLN0_T">
+      <SettingControl numOfSGs="2" actSG="1"/>
+      <DataSet name="dsMeas">
+        <FCDA ldInst="LD0" lnClass="MMXU" lnInst="1" doName="TotW" fc="MX"/>
+        <FCDA ldInst="LD0" lnClass="MMXU" lnInst="1" doName="Hz" fc="MX"/>
+      </DataSet>
+      <DataSet name="dsStatus">
+        <FCDA ldInst="LD0" lnClass="XCBR" lnInst="1" doName="Pos" daName="stVal" fc="ST"/>
+        <FCDA ldInst="LD0" lnClass="XCBR" lnInst="1" doName="Pos" daName="q" fc="ST"/>
+        <FCDA ldInst="LD0" lnClass="PTRC" lnInst="1" doName="Tr" fc="ST"/>
+      </DataSet>
+      <ReportControl name="urcbMeas" rptID="Meas" datSet="dsMeas" confRev="1" indexed="false" bufTime="0">
+        <TrgOps dchg="true" qchg="true" gi="true"/>
+        <OptFields seqNum="true" dataSet="true" reasonCode="true"/>
+      </ReportControl>
+      <ReportControl name="brcbStatus" rptID="Status" datSet="dsStatus" confRev="1" indexed="false" buffered="true" bufTime="0">
+        <TrgOps dchg="true" qchg="true" gi="true"/>
+        <OptFields seqNum="true" dataSet="true" reasonCode="true" entryID="true"/>
+      </ReportControl>
+      <LogControl name="lcbEvents" datSet="dsStatus" logName="Events" logEna="true" reasonCode="true">
+        <TrgOps dchg="true" qchg="true"/>
+      </LogControl>
+      <Log name="Events"/>
+    </LN0>
+    <LN lnClass="MMXU" inst="1" prefix="" lnType="MMXU_T"/>
+    <LN lnClass="PTRC" inst="1" prefix="" lnType="PTRC_T"/>
+    <LN lnClass="PTOC" inst="1" prefix="" lnType="PTOC_T">
+      <DOI name="TmMult"><SDI name="setMag"><DAI name="f"><Val sGroup="1">1.0</Val><Val sGroup="2">2.0</Val></DAI></SDI></DOI>
+    </LN>
+    <LN lnClass="XCBR" inst="1" prefix="" lnType="XCBR_T"/>
+    <LN lnClass="CSWI" inst="1" prefix="" lnType="CSWI_T">
+      <DOI name="Pos"><DAI name="ctlModel"><Val>direct-with-normal-security</Val></DAI></DOI>
+    </LN>
+    <LN lnClass="CSWI" inst="2" prefix="" lnType="CSWI_T">
+      <DOI name="Pos"><DAI name="ctlModel"><Val>sbo-with-enhanced-security</Val></DAI></DOI>
+    </LN>
+  </LDevice></Server></AccessPoint></IED>
+  <DataTypeTemplates>
+    <LNodeType id="LLN0_T" lnClass="LLN0"><DO name="Mod" type="INC_T"/></LNodeType>
+    <LNodeType id="MMXU_T" lnClass="MMXU"><DO name="TotW" type="MV_T"/><DO name="Hz" type="MV_T"/></LNodeType>
+    <LNodeType id="PTRC_T" lnClass="PTRC"><DO name="Tr" type="ACT_T"/></LNodeType>
+    <LNodeType id="PTOC_T" lnClass="PTOC"><DO name="StrVal" type="ASG_T"/><DO name="OpDlTmms" type="ING_T"/><DO name="TmMult" type="ASG_SG_T"/></LNodeType>
+    <LNodeType id="XCBR_T" lnClass="XCBR"><DO name="Pos" type="DPS_T"/></LNodeType>
+    <LNodeType id="CSWI_T" lnClass="CSWI"><DO name="Pos" type="DPC_T"/></LNodeType>
+    <DOType id="INC_T" cdc="INC">
+      <DA name="stVal" fc="ST" bType="Enum" type="Mod_E"/>
+      <DA name="q" fc="ST" bType="Quality"/>
+      <DA name="t" fc="ST" bType="Timestamp"/>
+    </DOType>
+    <DOType id="MV_T" cdc="MV">
+      <DA name="mag" fc="MX" bType="Struct" type="AnalogueValue_T"/>
+      <DA name="q" fc="MX" bType="Quality"/>
+      <DA name="t" fc="MX" bType="Timestamp"/>
+    </DOType>
+    <DOType id="ACT_T" cdc="ACT">
+      <DA name="general" fc="ST" bType="BOOLEAN"/>
+      <DA name="q" fc="ST" bType="Quality"/>
+      <DA name="t" fc="ST" bType="Timestamp"/>
+    </DOType>
+    <DOType id="ASG_T" cdc="ASG">
+      <DA name="setMag" fc="SP" bType="Struct" type="AnalogueValue_T"/>
+    </DOType>
+    <DOType id="ASG_SG_T" cdc="ASG">
+      <DA name="setMag" fc="SG" bType="Struct" type="AnalogueValue_T"/>
+    </DOType>
+    <DOType id="ING_T" cdc="ING">
+      <DA name="setVal" fc="SP" bType="INT32"/>
+    </DOType>
+    <DOType id="DPS_T" cdc="DPS">
+      <DA name="stVal" fc="ST" bType="Dbpos"/>
+      <DA name="q" fc="ST" bType="Quality"/>
+      <DA name="t" fc="ST" bType="Timestamp"/>
+    </DOType>
+    <DOType id="DPC_T" cdc="DPC">
+      <DA name="stVal" fc="ST" bType="Dbpos"/>
+      <DA name="q" fc="ST" bType="Quality"/>
+      <DA name="t" fc="ST" bType="Timestamp"/>
+      <DA name="ctlModel" fc="CF" bType="Enum" type="CtlModel_E"/>
+      <DA name="Oper" fc="CO" bType="Struct" type="Oper_T"/>
+      <DA name="SBOw" fc="CO" bType="Struct" type="Oper_T"/>
+      <DA name="Cancel" fc="CO" bType="Struct" type="Cancel_T"/>
+      <DA name="SBO" fc="CO" bType="ObjRef"/>
+    </DOType>
+    <DAType id="AnalogueValue_T"><BDA name="f" bType="FLOAT32"/></DAType>
+    <DAType id="Oper_T">
+      <BDA name="ctlVal" bType="Dbpos"/>
+      <BDA name="origin" bType="Struct" type="Originator_T"/>
+      <BDA name="ctlNum" bType="INT8U"/>
+      <BDA name="T" bType="Timestamp"/>
+      <BDA name="Test" bType="BOOLEAN"/>
+      <BDA name="Check" bType="Check"/>
+    </DAType>
+    <DAType id="Cancel_T">
+      <BDA name="ctlVal" bType="Dbpos"/>
+      <BDA name="origin" bType="Struct" type="Originator_T"/>
+      <BDA name="ctlNum" bType="INT8U"/>
+      <BDA name="T" bType="Timestamp"/>
+      <BDA name="Test" bType="BOOLEAN"/>
+    </DAType>
+    <DAType id="Originator_T"><BDA name="orCat" bType="Enum" type="OrCat_E"/><BDA name="orIdent" bType="Octet64"/></DAType>
+    <EnumType id="Mod_E"><EnumVal ord="1">on</EnumVal><EnumVal ord="5">off</EnumVal></EnumType>
+    <EnumType id="OrCat_E">
+      <EnumVal ord="0">not-supported</EnumVal><EnumVal ord="1">bay-control</EnumVal>
+      <EnumVal ord="2">station-control</EnumVal><EnumVal ord="3">remote-control</EnumVal>
+      <EnumVal ord="4">automatic-bay</EnumVal><EnumVal ord="5">automatic-station</EnumVal>
+      <EnumVal ord="6">automatic-remote</EnumVal><EnumVal ord="7">maintenance</EnumVal>
+      <EnumVal ord="8">process</EnumVal>
+    </EnumType>
+    <EnumType id="CtlModel_E">
+      <EnumVal ord="0">status-only</EnumVal><EnumVal ord="1">direct-with-normal-security</EnumVal>
+      <EnumVal ord="2">sbo-with-normal-security</EnumVal><EnumVal ord="3">direct-with-enhanced-security</EnumVal>
+      <EnumVal ord="4">sbo-with-enhanced-security</EnumVal>
+    </EnumType>
+  </DataTypeTemplates>
+</SCL>

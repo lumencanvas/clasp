@@ -105,6 +105,8 @@ clasp-client = { path = "../clasp-client" }
 clasp-test-utils = { path = "../clasp-test-utils" }
 rcgen = "0.13"
 criterion = { workspace = true }
+# The README's samples, compiled as doctests, return anyhow::Result.
+anyhow = { workspace = true }
 
 [[bench]]
 name = "outbound_queue"

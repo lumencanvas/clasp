@@ -1,16 +1,31 @@
 //! The console's HTTP surface: a JSON API under `/api`, a WebSocket for
 //! the signal tap, and the web UI for everything else.
 
+mod address_api;
+mod api_keys_api;
+mod app_api;
 mod assets;
+mod audit_api;
 mod auth;
+mod bridges_api;
+mod bundle;
+mod changes;
+mod cluster_api;
+mod config_api;
+mod diagnostics_api;
+mod history_api;
+pub(crate) use config_api::CARRY;
 mod guard;
+mod keys_api;
+mod limit;
 mod people;
 mod router_api;
+#[cfg(feature = "rules")]
+mod rules_api;
+mod send;
 mod tap;
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{header, HeaderValue, StatusCode};
@@ -87,57 +102,16 @@ impl IntoResponse for ApiError {
 
 pub(crate) type ApiResult<T> = Result<Json<T>, ApiError>;
 
-/// One sample of the router's counts, for the overview's history.
-#[derive(Clone, Copy, Serialize)]
-pub(crate) struct Sample {
-    /// Seconds since the Unix epoch.
-    at: u64,
-    sessions: usize,
-    subscriptions: usize,
-    params: usize,
-}
-
-/// The last ten minutes of samples, one every two seconds.
-#[derive(Default)]
-pub(crate) struct History {
-    samples: Mutex<VecDeque<Sample>>,
-}
-
-const SAMPLE_EVERY: Duration = Duration::from_secs(2);
-const SAMPLES_KEPT: usize = 300;
-
-impl History {
-    pub(crate) fn snapshot(&self) -> Vec<Sample> {
-        self.samples.lock().unwrap().iter().copied().collect()
-    }
-
-    fn push(&self, sample: Sample) {
-        let mut samples = self.samples.lock().unwrap();
-        if samples.len() == SAMPLES_KEPT {
-            samples.pop_front();
-        }
-        samples.push_back(sample);
-    }
-}
-
-/// Sample the router's counts until the console is dropped.
-pub(crate) fn spawn_sampler(state: Shared) {
-    let weak = Arc::downgrade(&state);
-    drop(state);
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(SAMPLE_EVERY);
-        loop {
-            tick.tick().await;
-            let Some(state) = weak.upgrade() else { return };
-            let stats = state.router.stats();
-            state.history.push(Sample {
-                at: crate::files::now(),
-                sessions: stats.sessions,
-                subscriptions: stats.subscriptions,
-                params: stats.params,
-            });
-        }
-    });
+/// Run file work and password hashing off the async threads.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work).await.map_err(|_| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something failed on the server.",
+        )
+    })
 }
 
 pub(crate) fn routes(state: Shared) -> axum::Router {
@@ -153,13 +127,63 @@ pub(crate) fn routes(state: Shared) -> axum::Router {
         .route("/sessions/{id}", get(router_api::session))
         .route("/sessions/{id}/disconnect", post(router_api::disconnect))
         .route("/params", get(router_api::params).post(router_api::set))
+        .route("/params/who", get(address_api::who))
+        .route("/patterns", get(address_api::patterns))
+        .route("/check", get(address_api::check))
+        .route("/publish", post(send::publish))
+        .route("/keys", get(keys_api::list).post(keys_api::mint))
+        .route("/keys/{id}/revoke", post(keys_api::revoke))
+        .route("/keys/{id}", axum::routing::delete(keys_api::forget))
+        .route("/lenses", get(lenses))
+        .route("/config", get(config_api::view))
+        .route("/config/check", post(config_api::check))
+        .route("/config/apply", post(config_api::apply))
+        .route("/config/keep", post(config_api::keep))
+        .route("/config/undo", post(config_api::undo))
+        .route("/restart", post(config_api::restart))
+        .route("/bridges", get(bridges_api::list))
+        .route("/bridges/{id}", post(bridges_api::save))
+        .route("/bridges/{id}/remove", post(bridges_api::remove))
+        .route("/bridges/{id}/restart", post(bridges_api::restart))
+        .route("/bridge-check", post(bridges_api::check))
+        .route("/bridge-browse", post(bridges_api::browse))
+        .route("/bridge-devices", get(bridges_api::devices))
+        .route("/history", get(history_api::facts))
+        .route("/cluster", get(cluster_api::cluster))
+        .route("/federation", get(cluster_api::federation))
+        .route("/diagnostics", get(diagnostics_api::diagnostics))
+        .route("/diagnostics/checks", get(diagnostics_api::checks))
+        .route(
+            "/log-level",
+            get(diagnostics_api::log_level).post(diagnostics_api::set_log_level),
+        )
+        .route("/metrics", get(diagnostics_api::metrics))
+        .route("/support-bundle", get(bundle::bundle))
+        .route("/history/search", get(history_api::search))
+        .route("/history/at", get(history_api::state_at))
+        .route("/app", get(app_api::view).post(app_api::save))
+        .route("/app/try", post(app_api::try_write))
+        .route("/app/check", post(app_api::check))
+        .route("/rules", get(rules_list).post(rules_put))
+        .route("/rules/{id}/enabled", post(rules_enabled))
+        .route("/rules/{id}", axum::routing::delete(rules_remove))
         .route("/tap", get(tap::upgrade))
         .route("/people", get(people::list).post(people::add))
         .route(
             "/people/{name}",
             axum::routing::patch(people::change).delete(people::remove),
         )
-        .route("/audit", get(people::audit))
+        .route(
+            "/api-keys",
+            get(api_keys_api::list).post(api_keys_api::mint),
+        )
+        .route(
+            "/api-keys/{id}",
+            axum::routing::delete(api_keys_api::revoke),
+        )
+        .route("/audit", get(audit_api::audit))
+        .route("/audit/export", get(audit_api::export))
+        .route("/changes", get(changes::changes))
         .fallback(|| async { ApiError::not_found("API route") })
         .layer(middleware::from_fn(no_store))
         .layer(middleware::from_fn_with_state(
@@ -216,6 +240,41 @@ async fn security_headers(request: Request, next: Next) -> Response {
         HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
     );
     response
+}
+
+/// The LensVM transforms the host loaded, read only.
+async fn lenses(
+    axum::extract::State(state): axum::extract::State<Shared>,
+    _: guard::Caller,
+) -> Json<Vec<crate::Lens>> {
+    Json(state.lenses.read().unwrap().clone())
+}
+
+#[cfg(feature = "rules")]
+use rules_api::{
+    enabled as rules_enabled, list as rules_list, put as rules_put, remove as rules_remove,
+};
+
+/// Without the `rules` feature the Automations page is told there are none.
+#[cfg(not(feature = "rules"))]
+async fn rules_list(_: guard::Caller) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "available": false, "file": null, "rules": [] }))
+}
+
+/// Signed in or not, as on a build with rules: only the answer differs.
+#[cfg(not(feature = "rules"))]
+async fn rules_put(_: guard::Caller) -> ApiError {
+    no_rules()
+}
+
+#[cfg(not(feature = "rules"))]
+use rules_put as rules_enabled;
+#[cfg(not(feature = "rules"))]
+use rules_put as rules_remove;
+
+#[cfg(not(feature = "rules"))]
+fn no_rules() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "This build has no rules engine.")
 }
 
 #[cfg(test)]

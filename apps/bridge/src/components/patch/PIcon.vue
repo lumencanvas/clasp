@@ -17,6 +17,7 @@ const PATHS: Record<string, string> = {
   screen: 'M3 4h18v12H3zM8 20h8M12 16v4M10 8l4 2-4 2z',
   wave: 'M2 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0 2 2 2 2',
   home: 'M3 11l9-7 9 7M5 9.5V20h14V9.5M10 20v-6h4v6',
+  mesh: 'M12 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M6 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M18 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 18h8M7 16.2l4-8.4M17 16.2l-4-8.4',
   plus: 'M12 5v14M5 12h14',
   close: 'M6 6l12 12M18 6L6 18',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',

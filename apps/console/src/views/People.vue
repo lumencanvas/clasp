@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import ApiKeysPanel from '../components/ApiKeysPanel.vue'
+import AuditPanel from '../components/AuditPanel.vue'
 import Confirm from '../components/Confirm.vue'
 import PasswordField from '../components/PasswordField.vue'
-import { api, type AuditEntry, type Person, type Role } from '../lib/api'
-import { date } from '../lib/format'
+import { api, type Person, type Role } from '../lib/api'
 import { usePoll } from '../lib/poll'
 
 const ROLES: { role: Role; says: string }[] = [
   { role: 'viewer', says: 'Sees every page and the live tap. Changes nothing.' },
+  { role: 'developer', says: 'Works only in the namespaces you give: sees, taps and sets values there, and makes client keys and rules there.' },
   { role: 'operator', says: 'Also sets values and disconnects clients.' },
   { role: 'admin', says: 'Also manages people and reads this log.' },
 ]
 
 const people = usePoll(() => api.get<Person[]>('/people'), 10000)
-const audit = usePoll(() => api.get<{ entries: AuditEntry[]; intact: boolean; broken_at: number | null }>('/audit?limit=200'), 10000)
+const audit = ref<InstanceType<typeof AuditPanel> | null>(null)
 
 const name = ref('')
 const role = ref<Role>('viewer')
@@ -22,6 +24,14 @@ const message = ref('')
 const failure = ref('')
 const resetting = ref<string | null>(null)
 const resetTo = ref('')
+const spaces = ref('')
+// The person whose namespaces are open to change, and the role they get
+// with them when made a developer from the table.
+const placing = ref<string | null>(null)
+const placingRole = ref<Role | null>(null)
+const placeTo = ref('')
+
+const split = (text: string) => text.split(/[\s,]+/).filter(Boolean)
 
 async function act(work: () => Promise<unknown>, done: string) {
   message.value = ''
@@ -29,7 +39,7 @@ async function act(work: () => Promise<unknown>, done: string) {
   try {
     await work()
     message.value = done
-    await Promise.all([people.reload(), audit.reload()])
+    await Promise.all([people.reload(), audit.value?.reload()])
   } catch (e) {
     failure.value = (e as Error).message
   }
@@ -37,11 +47,40 @@ async function act(work: () => Promise<unknown>, done: string) {
 
 function add() {
   const who = name.value.trim()
-  void act(() => api.post('/people', { name: who, role: role.value, password: password.value }), `${who} was added. Give them the password another way; they choose their own at first sign-in.`)
-    .then(() => { if (!failure.value) { name.value = ''; password.value = '' } })
+  const namespaces = role.value === 'developer' ? split(spaces.value) : []
+  void act(() => api.post('/people', { name: who, role: role.value, password: password.value, namespaces }), `${who} was added. Give them the password another way; they choose their own at first sign-in.`)
+    .then(() => { if (!failure.value) { name.value = ''; password.value = ''; spaces.value = '' } })
 }
 
-const setRole = (p: Person, r: Role) => act(() => api.patch(`/people/${encodeURIComponent(p.name)}`, { role: r }), `${p.name} is now ${r}.`)
+function setRole(p: Person, r: Role) {
+  // A developer needs somewhere to work first.
+  if (r === 'developer' && !p.namespaces.length) {
+    place(p, r)
+    return
+  }
+  void act(() => api.patch(`/people/${encodeURIComponent(p.name)}`, { role: r }), `${p.name} is now ${r}.`)
+}
+function place(p: Person, r: Role | null = null) {
+  placing.value = p.name
+  placingRole.value = r
+  placeTo.value = p.namespaces.join(' ')
+}
+function unplace() {
+  placing.value = null
+  placingRole.value = null
+}
+function saveSpaces(p: Person) {
+  const body: Record<string, unknown> = { namespaces: split(placeTo.value) }
+  if (placingRole.value) body.role = placingRole.value
+  void act(() => api.patch(`/people/${encodeURIComponent(p.name)}`, body), '')
+    .then(() => {
+      if (failure.value) return
+      // Say what was kept: /myapp/** is kept as /myapp.
+      const kept = people.data.value?.find((x) => x.name === p.name)?.namespaces ?? []
+      message.value = `${p.name} works in ${kept.join(', ')}. Their sign-ins ended, so they sign in again.`
+      unplace()
+    })
+}
 const setLock = (p: Person, locked: boolean) => act(() => api.patch(`/people/${encodeURIComponent(p.name)}`, { locked }), `${p.name} was ${locked ? 'locked' : 'unlocked'}.`)
 const remove = (p: Person) => act(() => api.del(`/people/${encodeURIComponent(p.name)}`), `${p.name} was removed.`)
 function reset(p: Person) {
@@ -70,9 +109,24 @@ function reset(p: Person) {
             <tr v-for="p in people.data.value ?? []" :key="p.name">
               <td><span style="font-weight: 700">{{ p.name }}</span> <span v-if="p.you" class="dim">(you)</span></td>
               <td>
-                <select class="in" style="min-height: 32px; width: auto" :value="p.role" :disabled="p.you" :aria-label="`Role of ${p.name}`" @change="setRole(p, ($event.target as HTMLSelectElement).value as Role)">
+                <select class="in" style="min-height: 32px; width: auto" :value="placing === p.name && placingRole ? placingRole : p.role" :disabled="p.you" :aria-label="`Role of ${p.name}`" @change="setRole(p, ($event.target as HTMLSelectElement).value as Role)">
                   <option v-for="r in ROLES" :key="r.role" :value="r.role">{{ r.role }}</option>
                 </select>
+                <div v-if="p.role === 'developer' && placing !== p.name" class="row" style="gap: 6px; margin-top: 6px">
+                  <span class="m" style="font-size: 12px">in {{ p.namespaces.join(', ') }}</span>
+                  <button class="btn sm" :aria-label="`Change where ${p.name} works`" @click="place(p)">Change</button>
+                </div>
+                <form v-if="placing === p.name" class="stack" style="gap: 6px; margin-top: 8px" @submit.prevent="saveSpaces(p)">
+                  <label class="field">
+                    <span class="lbl">Works in</span>
+                    <input v-model="placeTo" class="in m" placeholder="/myapp" spellcheck="false" autocomplete="off" required />
+                  </label>
+                  <span class="dim" style="font-size: 12px">Address prefixes, separated by spaces. Each includes everything under it.</span>
+                  <div class="row" style="gap: 6px">
+                    <button class="btn p sm" type="submit">{{ placingRole ? 'Make them a developer' : 'Save' }}</button>
+                    <button class="btn sm" type="button" @click="unplace">Cancel</button>
+                  </div>
+                </form>
               </td>
               <td>
                 <span v-if="p.locked" class="pill bad">Locked</span>
@@ -83,7 +137,7 @@ function reset(p: Person) {
                 <div v-if="!p.you" class="row" style="gap: 6px; justify-content: flex-end">
                   <button class="btn sm" @click="resetting = resetting === p.name ? null : p.name">New password</button>
                   <button class="btn sm" @click="setLock(p, !p.locked)">{{ p.locked ? 'Unlock' : 'Lock' }}</button>
-                  <Confirm label="Remove" confirm="Remove" danger small @yes="remove(p)" />
+                  <Confirm label="Remove" confirm="Remove, with their script keys" danger small @yes="remove(p)" />
                 </div>
                 <form v-if="resetting === p.name" class="stack" style="gap: 8px; margin-top: 10px" @submit.prevent="reset(p)">
                   <PasswordField v-model="resetTo" label="Their new password" />
@@ -108,30 +162,18 @@ function reset(p: Person) {
             <span><strong>{{ r.role }}</strong> <span class="dim" style="font-size: 13px">{{ r.says }}</span></span>
           </label>
         </fieldset>
+        <label v-if="role === 'developer'" class="field">
+          <span class="lbl">Works in</span>
+          <input v-model="spaces" class="in m" placeholder="/myapp" spellcheck="false" autocomplete="off" required />
+          <span class="dim" style="font-size: 12px">Address prefixes, separated by spaces. Each includes everything under it.</span>
+        </label>
         <PasswordField v-model="password" label="First password" />
         <button class="btn p" type="submit">Add</button>
       </form>
     </div>
 
-    <div class="card scroll" style="padding: 0">
-      <div class="row" style="justify-content: space-between; padding: 14px 18px 4px">
-        <span class="lbl">Audit log</span>
-        <span v-if="audit.data.value" class="pill" :class="audit.data.value.intact ? 'ok' : 'bad'">
-          {{ audit.data.value.intact ? 'Chain intact' : `Edited or cut at entry ${audit.data.value.broken_at}` }}
-        </span>
-      </div>
-      <table class="t" style="min-width: 640px">
-        <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Did</th><th scope="col">To</th><th scope="col">From</th></tr></thead>
-        <tbody>
-          <tr v-for="(e, i) in audit.data.value?.entries ?? []" :key="i">
-            <td class="m dim" style="font-size: 12px">{{ date(e.at) }}</td>
-            <td style="font-weight: 600">{{ e.actor }}</td>
-            <td class="m" style="font-size: 12px">{{ e.action }}</td>
-            <td class="m" style="font-size: 12px">{{ e.target }}<span v-if="e.detail" class="dim"> . {{ e.detail }}</span></td>
-            <td class="m dim" style="font-size: 12px">{{ e.ip ?? '' }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <ApiKeysPanel @changed="audit?.reload()" />
+
+    <AuditPanel ref="audit" />
   </div>
 </template>

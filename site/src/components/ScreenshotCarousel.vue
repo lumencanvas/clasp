@@ -9,8 +9,13 @@ const screenshots = [
   },
   {
     src: '/screenshots/add-device.png',
-    alt: 'The Add an input picker: controllers, tablets, lighting desks, sensors, web pages, webhooks',
-    caption: 'Pick what you have: MIDI controllers, OSC apps, lighting desks, MQTT sensors, web pages and more'
+    alt: 'The Add an input picker: controllers, tablets, lighting desks, sensors, web pages, webhooks, PLCs',
+    caption: 'Pick what you have: MIDI controllers, OSC apps, lighting desks, MQTT sensors, PLCs and more'
+  },
+  {
+    src: '/screenshots/industrial.png',
+    alt: 'An OPC UA server set up in the Bridge: its writes switch on and eight points browsed from the server',
+    caption: 'PLCs and SCADA servers too: browse or paste their tags, and writes stay off until you turn them on'
   },
   {
     src: '/screenshots/studio.png',

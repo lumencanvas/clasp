@@ -49,6 +49,15 @@ fn opt<T: ToString>(value: &Option<T>) -> String {
         .unwrap_or_else(|| "off".to_string())
 }
 
+/// Where the bridges are kept with no `--bridges`.
+fn bridges_default(c: &RelayConfig) -> &'static str {
+    if c.console.console {
+        "the console's data folder"
+    } else {
+        "off"
+    }
+}
+
 fn path(value: &Option<std::path::PathBuf>) -> String {
     value
         .as_ref()
@@ -266,6 +275,16 @@ pub(super) fn rows(c: &RelayConfig) -> Vec<Row> {
         ),
         row("State", "Rules file", "--rules", path(&c.rules), "off"),
         row(
+            "State",
+            "Bridges file",
+            "--bridges",
+            c.bridges
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| bridges_default(c).into()),
+            bridges_default(c),
+        ),
+        row(
             "Cluster",
             "Pod id",
             "--pod-id",
@@ -339,6 +358,14 @@ pub(super) fn rows(c: &RelayConfig) -> Vec<Row> {
             "off",
         ),
     ]
+}
+
+/// Each setting the page names, by flag: (flag, section, label).
+pub(crate) fn labels() -> Vec<(&'static str, &'static str, &'static str)> {
+    rows(&RelayConfig::default())
+        .into_iter()
+        .map(|r| (r.flag, r.section, r.label))
+        .collect()
 }
 
 /// The relay's command line for this configuration, secrets as placeholders.

@@ -4,10 +4,11 @@
 
 import type { Connection, Protocol } from './types'
 import type { Side } from './patch-model'
+import { KINDS, WIRELESS_KINDS, type Kind } from './industrial'
 
 export type Icon =
   | 'keys' | 'tablet' | 'desk' | 'sensor' | 'globe' | 'hook' | 'studio' | 'factory'
-  | 'bulb' | 'plug' | 'synth' | 'screen' | 'wave' | 'home'
+  | 'bulb' | 'plug' | 'synth' | 'screen' | 'wave' | 'home' | 'mesh'
 
 export interface Category {
   id: string
@@ -20,6 +21,8 @@ export interface Category {
   /** No protocol: the Studio or the test signals. */
   protocol?: Protocol
   preset?: Partial<Connection>
+  /** For a category of several protocols: the setup sheet asks which first. */
+  kinds?: Kind[]
   /** Not yet possible: shown, not chosen. */
   later?: string
 }
@@ -46,7 +49,7 @@ export const CATEGORIES: Category[] = [
   },
   {
     id: 'sensor', side: 'in', icon: 'sensor', protocol: 'mqtt', tech: 'MQTT',
-    title: 'Sensor or smart device', blurb: 'ESP32 boards, Home Assistant, Zigbee2MQTT, anything on a broker.',
+    title: 'Sensor or smart device', blurb: 'ESP32 boards, Home Assistant, anything on a broker.',
     preset: { host: 'localhost', port: 1883, topics: ['#'] },
   },
   {
@@ -68,9 +71,14 @@ export const CATEGORIES: Category[] = [
     title: 'Test signals', blurb: 'A slow wave, a fast wave and a beat, to try a patch with no gear.',
   },
   {
-    id: 'industrial-in', side: 'in', icon: 'factory', tech: 'Modbus, OPC UA, Sparkplug B',
-    title: 'PLC or industrial gear', blurb: 'Read tags from PLCs and SCADA systems.',
-    later: 'Next on the roadmap. Today, a gateway that publishes plain MQTT values (Node-RED, Kepware, Ignition) comes in as a Sensor or smart device.',
+    id: 'industrial-in', side: 'in', icon: 'factory', tech: 'S7, MELSEC, FINS, Logix, ADS, Modbus, OPC UA, BACnet, Sparkplug B',
+    title: 'PLC or industrial gear', blurb: 'Read tags from PLCs, meters, building controllers and SCADA servers.',
+    kinds: KINDS,
+  },
+  {
+    id: 'wireless-in', side: 'in', icon: 'mesh', tech: 'Zigbee2MQTT, Z-Wave JS UI, ChirpStack, The Things Stack',
+    title: 'Zigbee, Z-Wave or LoRaWAN', blurb: 'Every device on the network, learned with its types and ranges.',
+    kinds: WIRELESS_KINDS,
   },
 
   {
@@ -113,15 +121,23 @@ export const CATEGORIES: Category[] = [
     title: 'Something on the Studio', blurb: 'Set an address that apps on this Studio read.',
   },
   {
-    id: 'industrial-out', side: 'out', icon: 'factory', tech: 'Modbus, OPC UA',
-    title: 'PLC or industrial gear', blurb: 'Write setpoints and coils.',
-    later: 'Next on the roadmap. Today, a gateway that takes plain MQTT values can write them: send to it as a Smart device or broker.',
+    id: 'industrial-out', side: 'out', icon: 'factory', tech: 'S7, MELSEC, FINS, Logix, ADS, Modbus, OPC UA, BACnet, Sparkplug B',
+    title: 'PLC or industrial gear', blurb: 'Write setpoints, run flags and coils.',
+    // Set up to be written: only points made readwrite take values.
+    kinds: KINDS.map((k) => ({ ...k, preset: { ...k.preset, writes: true } })),
+  },
+  {
+    id: 'wireless-out', side: 'out', icon: 'mesh', tech: 'Zigbee2MQTT, Z-Wave JS UI, ChirpStack, The Things Stack',
+    title: 'Zigbee, Z-Wave or LoRaWAN', blurb: 'Switch and dim lights, set thermostats, send downlinks.',
+    kinds: WIRELESS_KINDS.map((k) => ({ ...k, preset: { ...k.preset, writes: true } })),
   },
 ]
 
 /** The category a connection most likely came from, for its card icon. */
 export function categoryOf(c: Pick<Connection, 'protocol' | 'type' | 'mode'>, side: Side): Category | undefined {
-  const protocol = c.protocol || c.type
-  const matches = CATEGORIES.filter((k) => k.protocol === protocol)
+  const given = c.protocol || c.type
+  // A Modbus device on a serial line is the Modbus kind still.
+  const protocol = given === 'modbus-rtu' ? 'modbus' : given
+  const matches = CATEGORIES.filter((k) => k.protocol === protocol || k.kinds?.some((x) => x.protocol === protocol))
   return matches.find((k) => k.side === side) ?? matches[0]
 }

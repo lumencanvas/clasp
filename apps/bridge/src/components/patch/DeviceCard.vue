@@ -4,7 +4,10 @@ import type { Device } from '../../composables/usePatch'
 import { usePatch } from '../../composables/usePatch'
 import { useUi } from '../../composables/useUi'
 import { categoryOf } from '../../lib/catalog'
-import { KIND_NAMES, endpointLabel, jackKey, type Jack, type Side } from '../../lib/patch-model'
+import { KIND_NAMES, endpointLabel, isIndustrial, jackKey, type Jack, type Side } from '../../lib/patch-model'
+import { gatewaySays, qualityKey } from '../../lib/industrial'
+import { namespaceOf } from '../../lib/signal-address'
+import { useGateways } from '../../composables/useGateways'
 import { readout } from '../../lib/readout'
 import { problemOf } from '../../lib/device-help'
 import { sigColor } from '../../lib/signal-types'
@@ -31,6 +34,28 @@ const emit = defineEmits<{
 
 const { liveOf, tick, learning, outputs, inputs } = usePatch()
 const { mode } = useUi()
+const { statusOf, qualityOf } = useGateways()
+
+// What an industrial device's gateway says, while it runs.
+const gateway = computed(() => {
+  const c = props.device.connection
+  if (!c || !isIndustrial(props.device.protocol) || !(c.status === 'connected' || c.status === 'running')) return null
+  return gatewaySays(statusOf(c.id), props.device.protocol)
+})
+
+/**
+ * What a point's gateway says of it: why it is not read, or why its value
+ * (shown) is in doubt. Null when it is good.
+ */
+function pointQuality(jack: Jack): { why: string; doubt: boolean } | null {
+  const c = props.device.connection
+  if (!gateway.value || !c) return null
+  const ns = namespaceOf(props.device.protocol as any, c.namespace)
+  const name = qualityKey(c, ns, jack.endpoint.address ?? '')
+  const why = name ? qualityOf(c.id, name) : undefined
+  if (!name || !why) return null
+  return { why, doubt: statusOf(c.id)?.doubtful?.includes(name) ?? false }
+}
 
 const icon = computed(() => {
   if (props.device.protocol === 'test') return 'wave'
@@ -58,6 +83,7 @@ const status = computed(() => {
   if (c.routerConnected === false && c.routerError) return { cls: 'bad', text: `No Studio: ${c.routerError}` }
   if (c.status === 'reconnecting') return { cls: 'busy', text: c.error ? `Reconnecting: ${c.error}` : 'Reconnecting' }
   if (c.status === 'starting') return { cls: 'busy', text: 'Starting' }
+  if (gateway.value) return gateway.value
   if (c.status === 'connected' || c.status === 'running') return { cls: 'live', text: 'Working' }
   return { cls: '', text: 'Stopped' }
 })
@@ -70,7 +96,7 @@ const problem = computed(() => {
   if (c.routerConnected === false && c.routerError) {
     return { title: 'Not on the Studio', hint: `It cannot reach the Studio: ${c.routerError}` }
   }
-  return null
+  return gateway.value?.problem ?? null
 })
 
 const isLearning = computed(() => learning.value?.device === props.device.id)
@@ -117,6 +143,7 @@ function portState(jack: Jack) {
       <span>{{ problem.hint }}</span>
       <button class="pb-btn small" @click="emit('edit', device)">Settings</button>
     </div>
+    <p v-else-if="gateway?.note" class="note">{{ gateway.note }}</p>
 
     <ul class="jacks">
       <li
@@ -130,7 +157,8 @@ function portState(jack: Jack) {
           <span class="jname">{{ jack.name }}</span>
           <span v-if="mode === 'pro'" class="addr">{{ endpointLabel(jack.endpoint) }}</span>
         </button>
-        <span class="pb-readout">{{ readout(value(jack)?.value, jack.unit) }}</span>
+        <span v-if="pointQuality(jack) && !pointQuality(jack)!.doubt" class="pb-readout bad" :title="pointQuality(jack)!.why">not read</span>
+        <span v-else class="pb-readout" :class="{ doubt: pointQuality(jack) }" :title="pointQuality(jack)?.why">{{ readout(value(jack)?.value, jack.unit) }}</span>
         <button
           class="port"
           :data-port="`${side}:${key(jack)}`"
@@ -261,4 +289,8 @@ header {
 .problem { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 0 var(--sp3) var(--sp3); padding: var(--sp2) var(--sp3); border-radius: var(--r-ctl); background: var(--ember-wash); border: 1.5px solid var(--ember-rule); color: var(--ink); font: 500 13px/1.4 var(--font-body); }
 .problem b { color: var(--ember); font-weight: 800; }
 .problem .pb-btn { margin-top: 4px; }
+.note { margin: 0 var(--sp3) var(--sp3); padding: var(--sp2) var(--sp3); border-radius: var(--r-ctl); background: var(--amber-wash); color: var(--ink); font: 500 12px/1.4 var(--font-body); }
+.pb-dot.warn { background: var(--amber); }
+.pb-readout.bad { color: var(--ember); cursor: help; }
+.pb-readout.doubt { text-decoration: underline dotted var(--amber); text-underline-offset: 3px; cursor: help; }
 </style>

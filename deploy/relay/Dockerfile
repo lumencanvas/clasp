@@ -9,9 +9,9 @@
 # Run:
 #   docker run -p 7330:7330 clasp-relay
 
-# 1.88: redis 1.8, used by the presence-redis feature in full, needs it.
-# 1.89: rusqlite 0.44 needs it.
-FROM rust:1.89-slim-bookworm AS builder
+# 1.95: the BACnet bridge's crates (bacnet-client 0.16), in the bridges
+# feature in full, need it; rusqlite 0.44 needs 1.89.
+FROM rust:1.95-slim-bookworm AS builder
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y \

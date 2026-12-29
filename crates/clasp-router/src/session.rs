@@ -116,6 +116,8 @@ pub struct Session {
     /// Dropped Event signals in the current drop window. Resets with the window
     /// and drives the slow-consumer disconnect escalation.
     event_drops_in_window: AtomicU32,
+    /// What it has been told no (see [`crate::refusals`]).
+    pub(crate) refused: crate::refusals::Tally,
     /// Set once a disconnect has been initiated for this session so the teardown
     /// is triggered a single time even as more drops arrive concurrently.
     disconnect_initiated: AtomicBool,
@@ -222,6 +224,7 @@ impl Session {
             total_drops: AtomicU64::new(0),
             drops_by_type: std::array::from_fn(|_| AtomicU64::new(0)),
             event_drops_in_window: AtomicU32::new(0),
+            refused: Default::default(),
             disconnect_initiated: AtomicBool::new(false),
             evicted: tokio::sync::Notify::new(),
             presence_tracked: AtomicBool::new(false),

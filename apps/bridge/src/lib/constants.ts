@@ -11,6 +11,30 @@ export const protocolNames: Record<AnyProtocol, string> = {
   websocket: 'WS',
   socketio: 'SIO',
   http: 'HTTP',
+  modbus: 'Modbus',
+  'modbus-rtu': 'Modbus RTU',
+  opcua: 'OPC UA',
+  s7: 'S7',
+  melsec: 'MELSEC',
+  fins: 'Omron FINS',
+  knx: 'KNX',
+  iec104: 'IEC 104',
+  iec61850: 'IEC 61850',
+  'iec61850-goose': 'GOOSE',
+  can: 'CAN',
+  j1939: 'J1939',
+  canopen: 'CANopen',
+  mbus: 'M-Bus',
+  logix: 'Logix',
+  ads: 'ADS',
+  bacnet: 'BACnet',
+  sparkplug: 'Sparkplug',
+  zigbee2mqtt: 'Zigbee',
+  'zwave-js-ui': 'Z-Wave',
+  chirpstack: 'ChirpStack',
+  ttn: 'TTN',
+  mtconnect: 'MTConnect',
+  'opcua-pubsub': 'PubSub',
 }
 
 export const protocolHints: Record<Protocol, string> = {
@@ -23,6 +47,30 @@ export const protocolHints: Record<Protocol, string> = {
   artnet: 'Art-Net connection - DMX512 over Ethernet from lighting consoles, and out to an output address',
   sacn: 'sACN/E1.31 connection - industry-standard streaming ACN for professional lighting',
   dmx: 'DMX connection - connect directly to DMX fixtures via USB adapter',
+  modbus: 'Modbus TCP device - registers and coils read as points, written with writes on',
+  'modbus-rtu': 'Modbus RTU device - a serial line, read as points, written with writes on',
+  opcua: 'OPC UA server - nodes read as points, written with writes on',
+  s7: 'Siemens S7 PLC - data blocks and memory read as points, written with writes on',
+  melsec: 'Mitsubishi MELSEC PLC - devices read as points over MC protocol, written with writes on',
+  fins: 'Omron PLC - memory read as points over FINS, written with writes on',
+  knx: 'KNX bus - group addresses as points through an IP interface or router, written with writes on',
+  iec104: 'IEC 104 outstation - information objects as points from a substation RTU or gateway, commanded with writes on',
+  iec61850: 'IEC 61850 IED over MMS - measurements and positions with quality, by report or read; settings and controls with writes on',
+  'iec61850-goose': 'IEC 61850 GOOSE - trips, positions and measurements heard on the station bus within milliseconds, read only',
+  can: 'CAN bus - signals from a DBC file as points, through an slcan adapter or SocketCAN, sent with writes on',
+  j1939: 'J1939 vehicle bus - engines, transmissions and machines by parameter group, with every node\'s trouble codes',
+  canopen: 'CANopen network - I/O modules, drives, encoders and sensors by object, with SDO, PDOs, heartbeats and an EDS file',
+  mbus: 'M-Bus meters - heat, water, gas and electricity meters by record, through a level converter or gateway, read only',
+  logix: 'Allen-Bradley Logix controller - tags read as points, written with writes on',
+  ads: 'Beckhoff TwinCAT PLC over ADS - symbols read as points, written with writes on',
+  bacnet: 'BACnet/IP device - objects read as points, commanded at a priority with writes on',
+  sparkplug: 'Sparkplug B host - edge node metrics from a broker, commands with writes on',
+  zigbee2mqtt: 'Zigbee2MQTT - its devices and groups as points, set with writes on',
+  'zwave-js-ui': 'Z-Wave JS UI - its nodes and values as points, written with writes on',
+  chirpstack: 'ChirpStack - LoRaWAN uplinks as points, downlinks with writes on',
+  ttn: 'The Things Stack - LoRaWAN uplinks as points, downlinks with writes on',
+  mtconnect: 'MTConnect agent - every machine tool data item learned, read only',
+  'opcua-pubsub': 'OPC UA PubSub - data sets heard on UDP or a broker, read only',
 }
 
 // Protocol badge CSS class mapping (matches global.css .device-protocol-badge.X)
@@ -37,15 +85,39 @@ export const protocolBadgeClass: Record<AnyProtocol, string> = {
   websocket: 'websocket',
   socketio: 'socketio',
   http: 'http',
+  modbus: 'industrial',
+  'modbus-rtu': 'industrial',
+  opcua: 'industrial',
+  s7: 'industrial',
+  melsec: 'industrial',
+  fins: 'industrial',
+  knx: 'industrial',
+  iec104: 'industrial',
+  iec61850: 'industrial',
+  'iec61850-goose': 'industrial',
+  can: 'industrial',
+  j1939: 'industrial',
+  canopen: 'industrial',
+  mbus: 'industrial',
+  logix: 'industrial',
+  ads: 'industrial',
+  bacnet: 'industrial',
+  sparkplug: 'industrial',
+  zigbee2mqtt: 'industrial',
+  'zwave-js-ui': 'industrial',
+  chirpstack: 'industrial',
+  ttn: 'industrial',
+  mtconnect: 'industrial',
+  'opcua-pubsub': 'industrial',
 }
 
 // Protocols that are "source" types in flow diagram (left side)
-export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio']
+export const sourceProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'http', 'socketio', 'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'iec61850', 'iec61850-goose', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub']
 // Protocols that are "target" types in flow diagram (right side)
 export const targetProtocols: Protocol[] = ['artnet', 'dmx', 'sacn']
 
 // All protocol types available for connections
-export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx']
+export const allProtocols: Protocol[] = ['osc', 'midi', 'mqtt', 'websocket', 'socketio', 'http', 'artnet', 'sacn', 'dmx', 'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'iec61850', 'iec61850-goose', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug', 'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub']
 
 export const transformTypes: { value: TransformType; label: string }[] = [
   { value: 'direct', label: 'Direct (pass-through)' },

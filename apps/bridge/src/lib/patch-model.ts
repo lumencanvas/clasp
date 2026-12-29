@@ -44,7 +44,8 @@ export function sends(c: Pick<Connection, 'protocol' | 'type' | 'inputPort' | 'm
 }
 
 /** Whether `c` takes signals from the router out to its device. */
-export function receives(c: Pick<Connection, 'protocol' | 'type' | 'outputPort' | 'outputAddress' | 'mode'>): boolean {
+export function receives(c: Pick<Connection, 'protocol' | 'type' | 'outputPort' | 'outputAddress' | 'mode' | 'writes'>): boolean {
+  if (isIndustrial(c.protocol || c.type)) return c.writes === true
   switch (c.protocol || c.type) {
     case 'midi': return !!c.outputPort
     case 'osc':
@@ -129,7 +130,47 @@ export const KIND_NAMES: Record<string, string> = {
   websocket: 'WebSocket',
   socketio: 'Socket.IO',
   http: 'HTTP',
+  modbus: 'Modbus device',
+  'modbus-rtu': 'Modbus RTU device',
+  opcua: 'OPC UA server',
+  s7: 'Siemens S7 PLC',
+  melsec: 'Mitsubishi MELSEC PLC',
+  fins: 'Omron PLC',
+  knx: 'KNX bus',
+  iec104: 'IEC 104 outstation',
+  iec61850: 'IEC 61850 IED',
+  'iec61850-goose': 'IEC 61850 GOOSE',
+  can: 'CAN bus',
+  j1939: 'J1939 bus',
+  canopen: 'CANopen network',
+  mbus: 'M-Bus meters',
+  logix: 'Allen-Bradley Logix controller',
+  ads: 'Beckhoff TwinCAT PLC',
+  bacnet: 'BACnet device',
+  sparkplug: 'Sparkplug B broker',
+  zigbee2mqtt: 'Zigbee2MQTT',
+  'zwave-js-ui': 'Z-Wave JS UI',
+  chirpstack: 'ChirpStack',
+  ttn: 'The Things Stack',
+  mtconnect: 'MTConnect agent',
+  'opcua-pubsub': 'OPC UA PubSub',
   clasp: 'CLASP router',
+}
+
+/**
+ * The gateways of clasp-industrial: a PLC, a meter, a building controller,
+ * a broker that Sparkplug B, Zigbee2MQTT, Z-Wave JS UI or a LoRaWAN
+ * server publishes to, an MTConnect agent, OPC UA PubSub publishers, or a
+ * substation's GOOSE.
+ * Each is read always, and written only with its writes on.
+ */
+export const INDUSTRIAL: readonly Protocol[] = [
+  'modbus', 'modbus-rtu', 'opcua', 's7', 'melsec', 'fins', 'knx', 'iec104', 'iec61850', 'iec61850-goose', 'can', 'j1939', 'canopen', 'mbus', 'logix', 'ads', 'bacnet', 'sparkplug',
+  'zigbee2mqtt', 'zwave-js-ui', 'chirpstack', 'ttn', 'mtconnect', 'opcua-pubsub',
+]
+
+export function isIndustrial(protocol: string | undefined): boolean {
+  return INDUSTRIAL.includes(protocol as Protocol)
 }
 
 /** An endpoint as one line, for Pro: `/midi/launch/ch/0/cc/16`, `universe 0 channel 3`. */

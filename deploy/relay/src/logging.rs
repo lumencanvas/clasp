@@ -10,7 +10,9 @@
 use std::time::Duration;
 
 use tracing_appender::non_blocking::{ErrorCounter, NonBlockingBuilder, WorkerGuard};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{reload, EnvFilter};
 
 /// Lines held for the writer thread before new ones are dropped.
 const QUEUE_LINES: usize = 65_536;
@@ -38,21 +40,25 @@ pub fn quiet_dependencies(filter: EnvFilter) -> EnvFilter {
 }
 
 /// Set up the global subscriber. Keep the guard until exit: dropping it
-/// flushes what is queued.
+/// flushes what is queued. The filter can be changed while the relay runs,
+/// and warnings are kept for the console (see [`crate::log_control`]).
 pub fn init(filter: EnvFilter, json: bool) -> (WorkerGuard, ErrorCounter) {
     let (writer, guard) = NonBlockingBuilder::default()
         .lossy(true)
         .buffered_lines_limit(QUEUE_LINES)
         .finish(std::io::stdout());
     let dropped = writer.error_counter();
-    let builder = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(writer);
-    if json {
-        builder.json().init();
-    } else {
-        builder.init();
-    }
+    let started = filter.to_string();
+    let (filter, handle) = reload::Layer::new(filter);
+    let text = (!json).then(|| tracing_subscriber::fmt::layer().with_writer(writer.clone()));
+    let structured = json.then(|| tracing_subscriber::fmt::layer().json().with_writer(writer));
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(crate::log_control::Recent)
+        .with(text)
+        .with(structured)
+        .init();
+    crate::log_control::install(handle, started, dropped.clone());
     (guard, dropped)
 }
 

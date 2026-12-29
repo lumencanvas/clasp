@@ -73,7 +73,8 @@ async function connectBridge(bridgeId, bridge) {
         type: MSG.HELLO,
         version: PROTOCOL_VERSION,
         name: `Bridge ${bridgeId}`,
-        features: ['param', 'event', 'stream'],
+        // `bridge` counts it with the bridges on a relay's console.
+        features: ['param', 'event', 'stream', 'bridge'],
       };
       if (router.token) helloMsg.token = router.token;
       ws.send(encodeClaspFrame(helloMsg));
@@ -400,6 +401,8 @@ async function createClaspMonitor(serverId, wsUrl, token = null) {
               bridgeId: serverId,
               address: param.address,
               value: param.value,
+              // Held from before: shown, never sent on to a PLC (useRoutes).
+              held: true,
               protocol: 'clasp',
               serverName: serverInfo?.config?.name || 'CLASP Server',
               serverPort: serverInfo?.port,

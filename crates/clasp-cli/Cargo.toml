@@ -2,7 +2,10 @@
 name = "clasp-cli"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# The BACnet bridge's crates (bacnet-client 0.16) need 1.95; the library
+# crates need 1.89.
+rust-version = "1.95"
+
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -18,6 +21,7 @@ path = "src/main.rs"
 [dependencies]
 clasp-core = { workspace = true }
 clasp-bridge = { workspace = true, features = ["osc", "midi", "artnet", "sacn", "dmx", "mqtt", "websocket", "socketio", "http"] }
+clasp-bridge-host = { workspace = true, features = ["modbus-rtu", "opcua", "opcua-server", "s7", "melsec", "fins", "mtconnect", "opcua-pubsub", "knx", "iec104", "iec61850", "iec61850-goose", "can", "mbus", "logix", "ads", "bacnet", "sparkplug", "mqtt-profiles"] }
 clasp-client = { workspace = true }
 clasp-transport = { workspace = true, features = ["websocket", "udp", "quic"] }
 clasp-caps = { workspace = true, optional = true }

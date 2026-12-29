@@ -23,4 +23,13 @@ describe('createRequestTracker', () => {
     tracker.failAll('exited')
     await expect(pending).rejects.toThrow('exited')
   })
+
+  it('waits longer for a request that says so', async () => {
+    const tracker = createRequestTracker(10)
+    let id = ''
+    const slow = tracker.request((given: string) => { id = given }, 200)
+    await new Promise((r) => setTimeout(r, 30))
+    tracker.handle({ type: 'ok', request_id: id, data: { found: [] } })
+    await expect(slow).resolves.toEqual({ found: [] })
+  })
 })

@@ -14,6 +14,9 @@ use crate::files;
 pub enum Role {
     /// Sees every page and number, and taps signals. Changes nothing.
     Viewer,
+    /// Works only inside the namespaces the person is given: sees, taps
+    /// and sets values there, and makes client keys and rules there.
+    Developer,
     /// Also sets values and disconnects clients.
     Operator,
     /// Also manages people and reads the audit log.
@@ -24,6 +27,7 @@ impl Role {
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "viewer" => Some(Self::Viewer),
+            "developer" => Some(Self::Developer),
             "operator" => Some(Self::Operator),
             "admin" => Some(Self::Admin),
             _ => None,
@@ -33,6 +37,7 @@ impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Viewer => "viewer",
+            Self::Developer => "developer",
             Self::Operator => "operator",
             Self::Admin => "admin",
         }
@@ -60,6 +65,10 @@ pub struct User {
     pub failed: u32,
     #[serde(default)]
     pub locked: bool,
+    /// For a developer, the namespaces they work in (`/myapp`). Empty for
+    /// everyone else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub namespaces: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -175,6 +184,7 @@ mod tests {
             created_at: 1,
             failed: 0,
             locked: false,
+            namespaces: Vec::new(),
         }
     }
 

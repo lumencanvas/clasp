@@ -47,7 +47,10 @@ pub(crate) async fn same_origin(State(_): State<Shared>, request: Request, next:
         *request.method(),
         Method::GET | Method::HEAD | Method::OPTIONS
     );
-    if websocket || changes {
+    // A script sending a console key: no browser adds that header by
+    // itself, so a page on another site cannot borrow it.
+    let script = crate::api_keys::bearer(headers).is_some();
+    if (websocket || changes) && !script {
         if !origin_matches(headers, websocket) {
             return ApiError::new(
                 StatusCode::FORBIDDEN,
@@ -150,15 +153,43 @@ fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
     last.trim().parse().ok()
 }
 
-/// A signed-in person who has no new password to choose. Most handlers
-/// take this.
+/// A signed-in person who has no new password to choose, or a script with
+/// a console key. Most handlers take this.
 pub(crate) struct Caller {
+    /// For a key, a stand-in with the key's role, named as the key.
     pub user: User,
+    /// The sign-in token; empty for a key.
     pub token: String,
     pub ip: IpAddr,
+    /// The console key's id, when a script calls.
+    pub key: Option<String>,
 }
 
 impl Caller {
+    /// Refuse a script: people and keys are managed by people only.
+    pub(crate) fn person(&self) -> Result<(), ApiError> {
+        match self.key {
+            Some(_) => Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "A key cannot do this. Sign in as a person.",
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the sign-in or key still holds: for a tap that stays open.
+    pub(crate) fn still_valid(&self, state: &Shared) -> bool {
+        match &self.key {
+            Some(id) => state.api_keys.live(id, crate::files::now()),
+            None => state.accounts.still_signed_in(&self.token).is_some(),
+        }
+    }
+
+    /// Refuse unless the caller's role allows `action`.
+    pub(crate) fn may(&self, action: crate::actions::Action) -> Result<(), ApiError> {
+        self.require(action.least_role())
+    }
+
     /// Refuse unless the caller holds at least `role`.
     pub(crate) fn require(&self, role: Role) -> Result<(), ApiError> {
         if self.user.role >= role {
@@ -195,6 +226,9 @@ impl FromRequestParts<Shared> for SignedIn {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &Shared) -> Result<Self, ApiError> {
+        if let Some(token) = crate::api_keys::bearer(&parts.headers) {
+            return keyed(token, parts, state).map(Self);
+        }
         let token = token_of(state, &parts.headers)
             .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
         let user = state.accounts.current(&token).ok_or_else(|| {
@@ -207,8 +241,39 @@ impl FromRequestParts<Shared> for SignedIn {
             user,
             token,
             ip: client_ip(parts, state),
+            key: None,
         }))
     }
+}
+
+/// A script's caller, from its console key. Its use is noted off the
+/// request's way.
+fn keyed(token: &str, parts: &Parts, state: &Shared) -> Result<Caller, ApiError> {
+    let now = crate::files::now();
+    let key = state.api_keys.find(token, now).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "This key is not known: it was revoked, has expired, or was never made here.",
+        )
+    })?;
+    let ip = client_ip(parts, state);
+    let (noted, id, from) = (state.clone(), key.id.clone(), ip.to_string());
+    tokio::task::spawn_blocking(move || noted.api_keys.used(&id, &from, now));
+    Ok(Caller {
+        user: User {
+            name: key.actor(),
+            role: key.role,
+            hash: None,
+            must_change: false,
+            created_at: key.created_at,
+            failed: 0,
+            locked: false,
+            namespaces: Vec::new(),
+        },
+        token: String::new(),
+        ip,
+        key: Some(key.id),
+    })
 }
 
 /// The caller's address, for handlers that need no sign-in.

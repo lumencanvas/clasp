@@ -27,6 +27,9 @@ use tracing::{debug, info, warn};
 
 use crate::{Bridge, BridgeConfig, BridgeError, BridgeEvent, Result};
 
+mod ports;
+pub use ports::PortInfo;
+
 /// Slots in a DMX-512 universe, after the start code.
 pub const DMX_SLOTS: usize = 512;
 
@@ -389,7 +392,8 @@ impl DmxBridge {
         }
     }
 
-    /// Serial ports a USB DMX interface may be on.
+    /// Serial ports a USB DMX interface may be on. See also
+    /// [`DmxBridge::describe_ports`], which says which are USB.
     pub fn list_ports() -> Result<Vec<String>> {
         let ports = serialport::available_ports()
             .map_err(|e| BridgeError::Other(format!("Cannot list serial ports: {}", e)))?;

@@ -8,6 +8,7 @@ const { registerFileHandlers } = require('./ipc/files');
 const { registerHardwareHandlers } = require('./ipc/hardware');
 const { registerDiagnosticsHandlers, startStatsBroadcast, stopStatsBroadcast } = require('./ipc/diagnostics');
 const { registerDefraHandlers } = require('./ipc/defra');
+const { registerBrowseHandler } = require('./ipc/browse');
 const { guardWebContents } = require('./navigation');
 const { START_URL, BLANK_URL, registerAppScheme, serveApp } = require('./app-protocol');
 const { moveFileStorage } = require('./storage-move');
@@ -129,6 +130,7 @@ registerFileHandlers();
 registerHardwareHandlers();
 registerDiagnosticsHandlers();
 registerDefraHandlers(ipcMain);
+registerBrowseHandler();
 
 app.whenReady().then(() => {
   if (!primary) return;

@@ -50,3 +50,21 @@ export function speaks(transport: string | null): string {
     default: return transport ?? 'Unknown'
   }
 }
+
+/** A rate a second: whole numbers from 10 up, one decimal below. */
+export function rate(n: number): string {
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`
+  return n >= 10 || n === 0 ? Math.round(n).toLocaleString('en-US') : n.toFixed(1)
+}
+
+export function bytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let v = n / 1024
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`
+}

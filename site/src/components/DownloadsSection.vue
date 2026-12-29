@@ -31,6 +31,7 @@ const downloads = [
 const features = [
   'A patchbay: what sends on the left, what receives on the right, a cable between',
   'MIDI, OSC, Art-Net, sACN, DMX, MQTT, WebSocket and HTTP devices',
+  'PLCs, meters and building systems: Modbus, OPC UA, S7, Logix, BACnet, KNX and more',
   'Range, curve, smoothing, flip and limits on each cable, with live values',
   'Listen mode: move a control and it shows up as a jack',
   'A Studio on this computer, with rules, access and memory, or one joined elsewhere',

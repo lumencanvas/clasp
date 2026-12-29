@@ -155,9 +155,9 @@ twine upload dist/*
 A pushed `v*` tag builds and pushes the image in the release workflow (both tags below, signed with cosign). By hand, from the repository root (the root `Dockerfile` builds the relay from this checkout with `--locked --features full`):
 
 ```bash
-docker build --target relay -t ghcr.io/lumencanvas/clasp-relay:5.1.0 .
-docker tag ghcr.io/lumencanvas/clasp-relay:5.1.0 ghcr.io/lumencanvas/clasp-relay:latest
-docker push ghcr.io/lumencanvas/clasp-relay:5.1.0
+docker build --target relay -t ghcr.io/lumencanvas/clasp-relay:5.2.0 .
+docker tag ghcr.io/lumencanvas/clasp-relay:5.2.0 ghcr.io/lumencanvas/clasp-relay:latest
+docker push ghcr.io/lumencanvas/clasp-relay:5.2.0
 docker push ghcr.io/lumencanvas/clasp-relay:latest
 ```
 
@@ -196,7 +196,7 @@ See `deploy/marketplace/digitalocean/README.md` for the full submission process.
 ## GitHub Release
 
 ```bash
-git tag v5.1.0
+git tag v5.2.0
 git push --tags
 ```
 

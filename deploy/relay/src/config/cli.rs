@@ -344,6 +344,14 @@ pub struct Cli {
     #[arg(long)]
     pub rules: Option<PathBuf>,
 
+    // -- Bridges --
+    /// JSON file of protocol bridges the relay runs against itself: OSC,
+    /// Art-Net, sACN, DMX, MQTT and more on this machine's network and
+    /// ports. The console's Bridges page writes it. With --console and no
+    /// file named, the console's data folder keeps them
+    #[arg(long)]
+    pub bridges: Option<PathBuf>,
+
     // -- LensVM Transforms --
     /// JSON file defining WASM lens transform mappings.
     /// Format: [{"address": "/sensors/*/temp", "wasm": "/path/to/lowpass.wasm", "params": {"alpha": 0.3}}]

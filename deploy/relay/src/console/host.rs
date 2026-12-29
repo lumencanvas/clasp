@@ -7,7 +7,7 @@ use clasp_console::{Feature, HostInfo, Listener, Note, Setting};
 use super::settings::{command_line, rows};
 use crate::config::RelayConfig;
 
-fn listeners(c: &RelayConfig) -> Vec<Listener> {
+pub(crate) fn listeners(c: &RelayConfig) -> Vec<Listener> {
     let signed = c.auth_port.is_some();
     let token = |open: &str| {
         if signed {
@@ -178,6 +178,13 @@ fn features(c: &RelayConfig) -> Vec<Feature> {
             Some("--rules"),
         ),
         f(
+            "Bridges",
+            "OSC, Art-Net, sACN, DMX, MQTT and more, run by the relay",
+            cfg!(feature = "bridges"),
+            crate::bridges::file(c).is_some(),
+            Some("--bridges"),
+        ),
+        f(
             "Lenses",
             "WASM transforms on writes",
             cfg!(feature = "lens"),
@@ -295,6 +302,7 @@ pub(super) fn describe(config: &RelayConfig, protocols: &[&str]) -> HostInfo {
             .collect(),
         command_line: Some(command),
         notes,
+        capabilities: super::capabilities::capabilities(config),
     }
 }
 

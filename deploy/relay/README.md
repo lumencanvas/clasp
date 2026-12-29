@@ -34,7 +34,8 @@ cargo run --release --features full
 
 `deploy/relay` is its own Cargo workspace and builds against the crates in this
 repository through `[patch.crates-io]`. The relay needs Rust 1.89
-or later (its SQLite library, rusqlite 0.44, requires it).
+or later (its SQLite library, rusqlite 0.44, requires it), and 1.95 with the
+`bridges` feature, which `full` includes (the BACnet bridge's crates).
 
 ### Option 3: DigitalOcean App Platform
 
@@ -66,7 +67,7 @@ The relay runs a CLASP router that provides:
 ## Features
 
 Features are opt-in via Cargo feature flags. Default features: `websocket`, `rendezvous`.
-The relay ignores a flag that needs a feature it was built without (`--journal`, `--mqtt-port`, `--metrics-port`, `--rules` and the like), as 4.5 did, and logs a warning that names the feature. The cluster flags (`--nats-url`, `--state-backend defra`, `--redis-url`) and `--journal-backend defra` without their feature stop it at startup instead.
+The relay ignores a flag that needs a feature it was built without (`--journal`, `--mqtt-port`, `--metrics-port`, `--rules` and the like), as 4.5 did, and logs a warning that names the feature. The cluster flags (`--nats-url`, `--state-backend defra`, `--redis-url`) and `--journal-backend defra` without their feature stop it at startup instead, as do `--console`, `--announce` and `--bridges`, which 4.5 did not have.
 
 | Feature | Flag | What it enables |
 |---------|------|-----------------|
@@ -74,12 +75,14 @@ The relay ignores a flag that needs a feature it was built without (`--journal`,
 | Capabilities | `caps` | Delegatable Ed25519 capability tokens (`cap_` prefix) |
 | Registry | `registry` | Persistent entity identity with REST API (`ent_` tokens) |
 | Rules | `rules` | Server-side reactive automation (OnChange, OnThreshold, OnEvent, OnInterval) |
+| Bridges | `bridges` | Protocol bridges the relay runs itself (`--bridges`, or the console's Bridges page): OSC, Art-Net, sACN, DMX over USB serial, MQTT, WebSocket, HTTP, Socket.IO |
+| MIDI bridges | `bridges-midi` | MIDI too (needs ALSA on Linux); includes `bridges` |
 | Federation | `federation` | Multi-site state sync via leaf-hub topology |
 | DefraDB journal | `defra` | DefraDB journal backend (`--journal-backend defra`); includes `journal` |
 | NATS signal bus | `nats` | Cross-pod signal delivery for a cluster of relays (`--nats-url`) |
 | DefraDB state | `defra-state` | Durable, shared parameter state (`--state-backend defra`) |
 | Redis presence | `presence-redis` | Session presence (`--redis-url`): 404 for P2P signals to sessions on a crashed pod; includes `nats` |
-| Full | `full` | All features enabled, including `nats`, `defra-state` and `presence-redis` |
+| Full | `full` | All features but `bridges-midi`, including `bridges`, `nats`, `defra-state` and `presence-redis` |
 
 `full` carries the cluster backends so one binary serves a single node and a
 cluster alike. They add build time and a few MB, and do nothing until selected
@@ -257,6 +260,12 @@ Registry (requires --features registry and --auth-port):
 
 Rules (requires --features rules):
       --rules <PATH>           JSON file containing rule definitions
+
+Bridges (requires --features bridges):
+      --bridges <PATH>         JSON file of protocol bridges the relay runs:
+                               OSC, Art-Net, sACN, DMX, MQTT and more on this
+                               machine's network and ports. With --console and
+                               no file named, kept in its data folder
 
 Lenses (requires --features lens):
       --lenses <PATH>          JSON file of WASM lens transform mappings

@@ -31,6 +31,9 @@ use crate::p2p;
 #[cfg(feature = "p2p")]
 use clasp_core::{P2PConfig, P2P_SIGNAL_PREFIX};
 
+mod announce;
+mod dial;
+pub use dial::Dialer;
 mod fresh;
 mod gets;
 use gets::PendingGets;
@@ -57,6 +60,9 @@ const CURSOR_UNKNOWN: u64 = u64::MAX;
 struct ClientSubscription {
     pattern: String,
     callback: SubscriptionCallback,
+    /// Where values the router already held go (the snapshot after a
+    /// SUBSCRIBE or a reconnect), when not to `callback`.
+    held: Option<SubscriptionCallback>,
     /// For a resumable subscription, the highest log sequence it has been
     /// given, or `CURSOR_UNKNOWN`. `None` for a plain subscription.
     cursor: Option<AtomicU64>,
@@ -194,6 +200,9 @@ pub struct Clasp {
     /// Notify for triggering reconnect
     reconnect_notify: Arc<Notify>,
 
+    /// Opens the connection, when it is not a WebSocket to `url`.
+    dialer: Option<Dialer>,
+
     /// P2P config (optional, feature-gated)
     #[cfg(feature = "p2p")]
     p2p_config: Option<P2PConfig>,
@@ -237,6 +246,7 @@ impl Clasp {
             max_reconnect_attempts: 10,
             intentionally_closed: Arc::new(AtomicBool::new(false)),
             reconnect_notify: Arc::new(Notify::new()),
+            dialer: None,
             #[cfg(feature = "p2p")]
             p2p_config: None,
             #[cfg(feature = "p2p")]
@@ -268,28 +278,16 @@ impl Clasp {
 
         info!("Connecting to {}", self.url);
 
-        // Connect WebSocket
-        let (sender, mut receiver) = <WebSocketTransport as Transport>::connect(&self.url).await?;
+        let (sender, mut receiver) = self.dial().await?;
 
         // Create send channel
         let (tx, rx) = mpsc::channel::<Bytes>(100);
         *self.sender.write() = Some(tx);
 
-        // Spawn sender task
-        let sender = Arc::new(sender);
         *self.transport.write() = Some(sender.clone());
         *self.send_task.lock() = Some(send_task::spawn(sender, rx));
 
-        // Send HELLO
-        let hello = Message::Hello(HelloMessage {
-            version: PROTOCOL_VERSION,
-            name: self.name.clone(),
-            features: self.hello_features(),
-            capabilities: None,
-            token: self.token.clone(),
-        });
-
-        self.send_message(&hello).await?;
+        self.send_message(&self.hello()).await?;
 
         // Wait for WELCOME
         loop {
@@ -470,39 +468,6 @@ impl Clasp {
     /// A new id for a subscription or a GET.
     fn next_request_id(&self) -> u32 {
         self.next_id.fetch_add(1, Ordering::SeqCst)
-    }
-
-    async fn add_subscription(
-        &self,
-        pattern: &str,
-        cursor: Option<AtomicU64>,
-        limits: SubscribeLimits,
-        callback: SubscriptionCallback,
-    ) -> Result<u32> {
-        let id = self.next_request_id();
-        let resume = cursor.as_ref().map(|c| c.load(Ordering::SeqCst));
-        self.subscriptions.insert(
-            id,
-            ClientSubscription {
-                pattern: pattern.to_string(),
-                callback,
-                cursor,
-                since: AtomicU64::new(u64::MAX),
-                limits,
-            },
-        );
-
-        let msg = Message::Subscribe(SubscribeMessage {
-            id,
-            pattern: pattern.to_string(),
-            types: vec![],
-            options: Some(limits.options(resume)),
-        });
-
-        self.send_message(&msg).await?;
-
-        debug!("Subscribed to {} (id: {})", pattern, id);
-        Ok(id)
     }
 
     /// Unsubscribe
@@ -834,7 +799,8 @@ fn handle_message(
                         continue;
                     }
                     if spelling::matches(&sub.pattern, &param.address) {
-                        (sub.callback)(param.value.clone(), &param.address);
+                        let callback = sub.held.as_ref().unwrap_or(&sub.callback);
+                        callback(param.value.clone(), &param.address);
                     }
                 }
             }

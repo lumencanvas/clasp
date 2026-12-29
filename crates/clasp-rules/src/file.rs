@@ -237,8 +237,10 @@ impl FileRule {
         }
         let cooldown = match self.cooldown {
             None => None,
-            Some(secs) if secs.is_finite() && secs >= 0.0 => Some(Duration::from_secs_f64(secs)),
-            Some(secs) => return Err(format!("cooldown {secs} is not a number of seconds")),
+            Some(secs) => match Duration::try_from_secs_f64(secs) {
+                Ok(cooldown) => Some(cooldown),
+                Err(_) => return Err(format!("cooldown {secs} is not a number of seconds")),
+            },
         };
         let trigger = match self.trigger {
             FileTrigger::OnChange { pattern } => Trigger::OnChange { pattern },
@@ -324,7 +326,12 @@ impl FileTransform {
                 scale: factor,
                 offset,
             },
-            FileTransform::Clamp { min, max } => Transform::Clamp { min, max },
+            FileTransform::Clamp { min, max } => {
+                if !(min.is_finite() && max.is_finite() && min <= max) {
+                    return Err(format!("clamp needs min at most max, got {min} and {max}"));
+                }
+                Transform::Clamp { min, max }
+            }
             FileTransform::Threshold {
                 value,
                 above,
@@ -520,6 +527,17 @@ mod tests {
                 r#"[{"id": "x", "trigger": {"type": "on_change", "pattern": "/a"}, "cooldown": -1,
                      "actions": [{"type": "set", "address": "/b", "value": 1}]}]"#,
                 "cooldown",
+            ),
+            (
+                r#"[{"id": "x", "trigger": {"type": "on_change", "pattern": "/a"}, "cooldown": 1e20,
+                     "actions": [{"type": "set", "address": "/b", "value": 1}]}]"#,
+                "cooldown",
+            ),
+            (
+                r#"[{"id": "x", "trigger": {"type": "on_change", "pattern": "/a"},
+                     "actions": [{"type": "set_from_trigger", "address": "/b",
+                                  "transform": {"type": "clamp", "min": 1, "max": 0}}]}]"#,
+                "clamp",
             ),
         ] {
             let err = parse_rules_file(json).unwrap_err().to_string();

@@ -6,6 +6,8 @@
   --hotbg: #fde3d3; --warn: #7a5200; --warnbg: #fbe9b8; --bad: #b42318; --badbg: #fbdcd6;
   --ok: #1d6b3a; --okbg: #d9f0dd; --blue: #2b5f8a; --violet: #6b3fa0; --pink: #a3306b;
   --sh: #1a1a1a;
+  /* Chart series, checked for colour blind separation on --card. */
+  --s1: #008574; --s2: #6b3fa0;
   color-scheme: light;
 }
 
@@ -15,6 +17,7 @@
   --hotbg: #43210f; --warn: #f2c14e; --warnbg: #3b2e0c; --bad: #ff8f80; --badbg: #431d18;
   --ok: #7dd89c; --okbg: #16321f; --blue: #84bdec; --violet: #c5a1f4; --pink: #f193c3;
   --sh: #000;
+  --s1: #30ab96; --s2: #a07ce0;
   color-scheme: dark;
 }
 
@@ -66,6 +69,9 @@ a:hover { color: var(--teal); }
 .btn.danger { color: var(--bad); border-color: var(--bad); }
 .btn.danger.p { background: var(--bad); color: var(--paper); box-shadow: 3px 3px 0 var(--sh); }
 .btn.sm { min-height: 32px; padding: 0 10px; font-size: 11px; }
+/* A button that reads as a link, for small actions inside text. */
+.link { background: none; border: 0; padding: 0; font: inherit; color: var(--teal); text-decoration: underline; cursor: pointer; }
+.link.dim { color: var(--dim); }
 .seg { display: inline-flex; border: 1.5px solid var(--line); }
 .seg .btn { border: 0; }
 .seg .btn + .btn { border-left: 1.5px solid var(--line); }

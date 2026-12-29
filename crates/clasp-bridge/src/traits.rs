@@ -63,4 +63,15 @@ pub trait Bridge: Send + Sync {
 
     /// Get the namespace this bridge provides
     fn namespace(&self) -> &str;
+
+    /// Whether the values a router already holds under the namespace, when
+    /// the bridge starts and after each reconnect, are sent through it like
+    /// new ones (as a `Message::Set`), so the protocol side picks up where
+    /// it was. A bridge to equipment that keeps its own state, such as a
+    /// PLC, says no: a setpoint held from before a restart is not a request
+    /// to write it. It is given those values as a `Message::Snapshot`
+    /// instead, to compare with what the equipment holds.
+    fn sends_held_values(&self) -> bool {
+        true
+    }
 }

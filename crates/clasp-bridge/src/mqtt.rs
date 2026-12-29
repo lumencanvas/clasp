@@ -214,16 +214,29 @@ impl MqttBridge {
     }
 }
 
+/// The largest MQTT packet the bridge takes or sends. rumqttc's own
+/// default is 10 KiB, and a bigger message (a retained one in particular,
+/// sent again at each subscribe) would drop the connection every time.
+const MOST_PACKET: usize = 16 << 20;
+
 /// The connection options for `config`. A username without a password
 /// logs in with the username only (brokers that authenticate by client
 /// name, or by username with an empty password).
 fn mqtt_options(config: &MqttBridgeConfig) -> MqttOptions {
     let mut options = MqttOptions::new(&config.client_id, &config.broker_host, config.broker_port);
     options.set_keep_alive(Duration::from_secs(config.keep_alive_secs as u64));
+    options.set_max_packet_size(MOST_PACKET, MOST_PACKET);
     if let Some(user) = &config.username {
         options.set_credentials(user, config.password.as_deref().unwrap_or(""));
     }
     options
+}
+
+/// The TLS transport another MQTT client in a host uses to trust a broker
+/// as this bridge does: only the CA certificates in `ca_pem` when given,
+/// otherwise the platform's roots.
+pub fn tls_transport_for(ca_pem: Option<Vec<u8>>) -> Result<rumqttc::Transport> {
+    tls_transport(&ca_pem.map_or(MqttTls::Platform, MqttTls::Ca))
 }
 
 /// The TLS transport for `tls`. Fails, instead of connecting with no trusted
@@ -430,7 +443,7 @@ impl Bridge for MqttBridge {
 }
 
 /// Why the broker cannot be used, in words for the person who set it up.
-fn broker_problem(broker: &str, error: &rumqttc::ConnectionError) -> String {
+pub fn broker_problem(broker: &str, error: &rumqttc::ConnectionError) -> String {
     use rumqttc::{ConnectReturnCode, ConnectionError};
     match error {
         ConnectionError::ConnectionRefused(
@@ -446,6 +459,12 @@ fn broker_problem(broker: &str, error: &rumqttc::ConnectionError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_bigger_than_10_kib_are_taken() {
+        let options = mqtt_options(&MqttBridgeConfig::default());
+        assert_eq!(options.max_packet_size(), MOST_PACKET);
+    }
 
     #[test]
     fn a_username_without_a_password_still_logs_in() {

@@ -8,6 +8,17 @@ import hljs from 'highlight.js'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DOCS_DIR = path.resolve(__dirname, '../../../docs')
 
+const IMAGES_DIR = path.join(DOCS_DIR, 'images')
+const IMAGE_TYPES = { '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' }
+
+function walkFiles(dir) {
+  if (!fs.existsSync(dir)) return []
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name)
+    return entry.isDirectory() ? walkFiles(full) : [full]
+  })
+}
+
 const VIRTUAL_MANIFEST = 'virtual:docs-manifest'
 const VIRTUAL_CONTENT = 'virtual:docs-content'
 const RESOLVED_MANIFEST = '\0' + VIRTUAL_MANIFEST
@@ -96,6 +107,20 @@ function createMarkdownRenderer() {
   // Transform .md links to site routes
   const defaultLinkOpen = md.renderer.rules.link_open || function (tokens, idx, options, _env, self) {
     return self.renderToken(tokens, idx, options)
+  }
+
+  // A picture beside the docs (docs/images/...) is served from the same
+  // path under the site root, so a relative src works here and on GitHub.
+  const defaultImage = md.renderer.rules.image
+  md.renderer.rules.image = function (tokens, idx, options, env, self) {
+    const token = tokens[idx]
+    const src = token.attrGet('src')
+    if (src && !/^(https?:|data:|\/)/.test(src)) {
+      const currentDir = path.posix.dirname(env.filePath || '')
+      token.attrSet('src', '/' + path.posix.normalize(path.posix.join(currentDir, src)))
+    }
+    token.attrSet('loading', 'lazy')
+    return defaultImage(tokens, idx, options, env, self)
   }
 
   md.renderer.rules.link_open = function (tokens, idx, options, env, self) {
@@ -232,6 +257,13 @@ export default function claspDocs() {
           missingFrontmatter++
         }
 
+        // Every picture a page shows must be there.
+        for (const img of doc.html.matchAll(/<img src="\/([^"]+)"/g)) {
+          if (!fs.existsSync(path.join(DOCS_DIR, img[1]))) {
+            warnings.push(`[${doc.file}] missing image: /${img[1]}`)
+          }
+        }
+
         // Extract internal links from HTML and validate
         const linkRegex = /href="(\/[^"#]*)/g
         let match
@@ -262,6 +294,15 @@ export default function claspDocs() {
     },
 
     configureServer(server) {
+      // The pictures under docs/images, at /images/...
+      server.middlewares.use((req, res, next) => {
+        const url = decodeURIComponent((req.url || '').split('?')[0])
+        if (!url.startsWith('/images/')) return next()
+        const file = path.join(DOCS_DIR, url)
+        if (!file.startsWith(IMAGES_DIR + path.sep) || !fs.existsSync(file)) return next()
+        res.setHeader('Content-Type', IMAGE_TYPES[path.extname(file)] || 'application/octet-stream')
+        fs.createReadStream(file).pipe(res)
+      })
       server.watcher.add(DOCS_DIR)
       server.watcher.on('change', (file) => {
         if (file.startsWith(DOCS_DIR) && file.endsWith('.md')) {
@@ -277,6 +318,14 @@ export default function claspDocs() {
 
     generateBundle() {
       if (!cache) cache = scanDocs()
+
+      for (const file of walkFiles(IMAGES_DIR)) {
+        this.emitFile({
+          type: 'asset',
+          fileName: path.posix.join('images', path.relative(IMAGES_DIR, file).split(path.sep).join('/')),
+          source: fs.readFileSync(file)
+        })
+      }
 
       const baseUrl = 'https://docs.clasp.to'
       const today = new Date().toISOString().split('T')[0]

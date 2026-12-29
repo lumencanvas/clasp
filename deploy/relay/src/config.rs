@@ -20,6 +20,7 @@ mod journal_args;
 mod legacy;
 mod listener_args;
 mod nats_url;
+mod preflight;
 mod rate;
 mod state_args;
 mod state_backend;
@@ -181,11 +182,19 @@ pub struct RelayConfig {
     // -- Rules --
     pub rules: Option<PathBuf>,
 
+    // -- Bridges --
+    /// The bridges file (`--bridges`); with the console on and none named,
+    /// `bridges.json` in its data folder.
+    pub bridges: Option<PathBuf>,
+
     // -- Lenses --
     pub lenses: Option<PathBuf>,
 
     // -- App Config --
     pub app_config: Option<crate::app_config::AppConfig>,
+    /// The file `app_config` was read from, for the console to show and
+    /// change. None when it was given through the library.
+    pub app_config_path: Option<PathBuf>,
 
     // -- Federation --
     pub federation_hub: Option<String>,
@@ -280,8 +289,10 @@ impl Default for RelayConfig {
             token_verify_key: Vec::new(),
             registry_db: None,
             rules: None,
+            bridges: None,
             lenses: None,
             app_config: None,
+            app_config_path: None,
             federation_hub: None,
             federation_id: None,
             federation_namespace: Vec::new(),
@@ -374,8 +385,10 @@ impl TryFrom<Cli> for RelayConfig {
             token_verify_key: cli.token_verify_key,
             registry_db: cli.registry_db,
             rules: cli.rules,
+            bridges: cli.bridges,
             lenses: cli.lenses,
             app_config,
+            app_config_path,
             federation_hub: cli.federation_hub,
             federation_id: cli.federation_id,
             federation_namespace: cli.federation_namespace,

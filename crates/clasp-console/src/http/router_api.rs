@@ -11,9 +11,9 @@ use clasp_router::{AdminError, ParamInfo, SessionInfo, SubscriptionInfo};
 use serde::{Deserialize, Serialize};
 
 use super::guard::Caller;
-use super::{ApiError, ApiResult, Sample, Shared};
+use super::{ApiError, ApiResult, Shared};
+use crate::actions::Action;
 use crate::host::HostInfo;
-use crate::users::Role;
 
 #[derive(Serialize)]
 pub(crate) struct Overview {
@@ -26,14 +26,69 @@ pub(crate) struct Overview {
     params: usize,
     signals: usize,
     clustered: bool,
-    history: Vec<Sample>,
+    /// Samples for the window asked for (`?window=1h`, `24h` or `7d`).
+    history: Vec<crate::history::Sample>,
+    /// When the history begins, in seconds since the Unix epoch.
+    since: u64,
+    /// The newest five-second sample.
+    latest: Option<crate::history::Sample>,
+    /// Clients connected now, by how they connect.
+    transports: std::collections::BTreeMap<String, usize>,
+    /// The client with the longest send queue now, if any has one.
+    slowest: Option<Slowest>,
     product: String,
     version: String,
     notes: Vec<crate::host::Note>,
 }
 
-pub(crate) async fn overview(State(state): State<Shared>, _: Caller) -> ApiResult<Overview> {
+#[derive(Serialize)]
+pub(crate) struct Slowest {
+    id: String,
+    name: String,
+    queued: usize,
+    dropped: u64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct OverviewQuery {
+    #[serde(default)]
+    window: Option<String>,
+}
+
+pub(crate) async fn overview(
+    State(state): State<Shared>,
+    _: Caller,
+    Query(query): Query<OverviewQuery>,
+) -> ApiResult<Overview> {
+    let window = match query.window.as_deref() {
+        None => crate::history::Window::Hour,
+        Some(text) => crate::history::Window::parse(text)
+            .ok_or_else(|| ApiError::bad("The window is 1h, 24h or 7d."))?,
+    };
     let stats = state.router.stats();
+    let mut transports = std::collections::BTreeMap::new();
+    let mut slowest: Option<Slowest> = None;
+    for s in state.router.sessions().into_iter().filter(|s| !s.internal) {
+        let kind = if s
+            .features
+            .iter()
+            .any(|f| f == clasp_bridge_host::BRIDGE_FEATURE)
+        {
+            "bridge"
+        } else {
+            s.peer.map(|p| p.transport).unwrap_or("other")
+        };
+        *transports.entry(kind.to_string()).or_insert(0) += 1;
+        let queued = s.queued.map(|q| q.0).unwrap_or(0);
+        if queued > 0 && slowest.as_ref().is_none_or(|w| queued > w.queued) {
+            slowest = Some(Slowest {
+                id: s.id,
+                name: s.name,
+                queued,
+                dropped: s.dropped,
+            });
+        }
+    }
     let host = state.host.read().unwrap();
     Ok(Json(Overview {
         name: stats.name,
@@ -45,15 +100,30 @@ pub(crate) async fn overview(State(state): State<Shared>, _: Caller) -> ApiResul
         params: stats.params,
         signals: stats.signals,
         clustered: stats.clustered,
-        history: state.history.snapshot(),
+        history: state.history.window(window),
+        since: state.history.since(),
+        latest: state.history.latest(),
+        transports,
+        slowest,
         product: host.product.clone(),
         version: host.version.clone(),
         notes: host.notes.clone(),
     }))
 }
 
-pub(crate) async fn host(State(state): State<Shared>, _: Caller) -> ApiResult<HostInfo> {
-    Ok(Json(state.host.read().unwrap().clone()))
+#[derive(Serialize)]
+pub(crate) struct HostBody {
+    #[serde(flatten)]
+    info: HostInfo,
+    reach: crate::reach::Reach,
+}
+
+pub(crate) async fn host(State(state): State<Shared>, _: Caller) -> ApiResult<HostBody> {
+    let info = state.host.read().unwrap().clone();
+    let reach = tokio::task::spawn_blocking(crate::reach::reach)
+        .await
+        .unwrap_or_default();
+    Ok(Json(HostBody { info, reach }))
 }
 
 #[derive(Serialize)]
@@ -62,6 +132,8 @@ pub(crate) struct SessionBody {
     name: String,
     features: Vec<String>,
     subject: Option<String>,
+    /// The console key it connected with, by its label.
+    key_label: Option<String>,
     authenticated: bool,
     scopes: Vec<String>,
     transport: Option<&'static str>,
@@ -73,6 +145,11 @@ pub(crate) struct SessionBody {
     /// Seconds since the Unix epoch.
     token_expires_at: Option<u64>,
     internal: bool,
+    frames_in: u64,
+    frames_out: u64,
+    /// Messages waiting in its send queue, when the transport keeps one.
+    queued: Option<usize>,
+    queued_bytes: Option<usize>,
 }
 
 fn secs(at: SystemTime) -> u64 {
@@ -88,6 +165,7 @@ impl From<SessionInfo> for SessionBody {
             name: info.name,
             features: info.features,
             subject: info.subject,
+            key_label: None,
             authenticated: info.authenticated,
             scopes: info.scopes,
             transport: info.peer.map(|p| p.transport),
@@ -98,8 +176,21 @@ impl From<SessionInfo> for SessionBody {
             dropped: info.dropped,
             token_expires_at: info.token_expires_at.map(secs),
             internal: info.internal,
+            frames_in: info.frames_in,
+            frames_out: info.frames_out,
+            queued: info.queued.map(|q| q.0),
+            queued_bytes: info.queued.map(|q| q.1),
         }
     }
+}
+
+/// The body for a session, with the label of the console key it holds.
+fn labelled(state: &Shared, info: SessionInfo) -> SessionBody {
+    let mut body = SessionBody::from(info);
+    if let (Some(subject), Some(keys)) = (&body.subject, state.keys.read().unwrap().as_ref()) {
+        body.key_label = keys.label_of(subject);
+    }
+    body
 }
 
 pub(crate) async fn sessions(
@@ -111,7 +202,7 @@ pub(crate) async fn sessions(
             .router
             .sessions()
             .into_iter()
-            .map(Into::into)
+            .map(|info| labelled(&state, info))
             .collect(),
     ))
 }
@@ -154,7 +245,7 @@ pub(crate) async fn session(
         .session(&id)
         .ok_or_else(|| ApiError::not_found("client"))?;
     Ok(Json(SessionDetail {
-        session: info.into(),
+        session: labelled(&state, info),
         subscription_list: state
             .router
             .subscriptions_of(&id)
@@ -176,7 +267,7 @@ pub(crate) async fn disconnect(
     Path(id): Path<String>,
     Json(body): Json<DisconnectBody>,
 ) -> Result<StatusCode, ApiError> {
-    caller.require(Role::Operator)?;
+    caller.may(Action::Disconnect)?;
     let reason = body.reason.trim();
     let message = if reason.is_empty() {
         "Disconnected by an operator".to_string()
@@ -210,6 +301,9 @@ pub(crate) struct ParamsQuery {
     pattern: String,
     #[serde(default = "page")]
     limit: usize,
+    /// Only addresses that start with this text.
+    #[serde(default)]
+    starts_with: String,
 }
 
 fn everything() -> String {
@@ -250,7 +344,7 @@ pub(crate) struct ParamsBody {
     total: usize,
 }
 
-fn admin_error(error: AdminError) -> ApiError {
+pub(crate) fn admin_error(error: AdminError) -> ApiError {
     match error {
         AdminError::InvalidAddress(reason) => {
             ApiError::bad(format!("That address is not valid: {reason}"))
@@ -270,13 +364,23 @@ fn admin_error(error: AdminError) -> ApiError {
 
 pub(crate) async fn params(
     State(state): State<Shared>,
-    _: Caller,
+    caller: Caller,
     Query(query): Query<ParamsQuery>,
 ) -> ApiResult<ParamsBody> {
-    let (params, total) = state
-        .router
-        .params(&query.pattern, query.limit.clamp(1, 5000))
-        .map_err(admin_error)?;
+    let limit = query.limit.clamp(1, 5000);
+    let mut params = Vec::new();
+    let mut total = 0;
+    for pattern in caller.within(&query.pattern)? {
+        let (found, count) = state
+            .router
+            .params_starting(&pattern, &query.starts_with, limit)
+            .map_err(admin_error)?;
+        params.extend(found);
+        total += count;
+    }
+    // Several namespaces' pages, merged.
+    params.sort_by(|a, b| a.address.cmp(&b.address));
+    params.truncate(limit);
     Ok(Json(ParamsBody {
         params: params.into_iter().map(Into::into).collect(),
         total,
@@ -287,6 +391,9 @@ pub(crate) async fn params(
 pub(crate) struct SetBody {
     address: String,
     value: serde_json::Value,
+    /// Apply only while the stored revision is this one.
+    #[serde(default)]
+    if_revision: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -299,13 +406,17 @@ pub(crate) async fn set(
     caller: Caller,
     Json(body): Json<SetBody>,
 ) -> ApiResult<SetResult> {
-    caller.require(Role::Operator)?;
+    caller.may(Action::Write)?;
+    caller.may_address(&body.address)?;
     let shown = body.value.to_string();
     let revision = tokio::time::timeout(
         Duration::from_secs(10),
-        state
-            .router
-            .set(&body.address, Value::from(body.value), &caller.user.name),
+        state.router.set_if(
+            &body.address,
+            Value::from(body.value),
+            &caller.user.name,
+            body.if_revision,
+        ),
     )
     .await
     .map_err(|_| {

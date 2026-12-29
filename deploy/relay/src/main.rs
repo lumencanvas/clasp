@@ -28,8 +28,12 @@
 //! ```
 
 use anyhow::Result;
+#[cfg(not(feature = "console"))]
 use clap::Parser;
-use clasp_relay::config::{self, RelayConfig};
+#[cfg(not(feature = "console"))]
+use clasp_relay::config;
+use clasp_relay::config::RelayConfig;
+#[cfg(not(feature = "console"))]
 use clasp_relay::server;
 use tracing_subscriber::EnvFilter;
 
@@ -39,6 +43,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[tokio::main]
 async fn main() -> Result<()> {
     clasp_relay::crypto::install_crypto_provider();
+    // With the console, the settings set in it go over the command line.
+    #[cfg(feature = "console")]
+    let (cli, start) = clasp_relay::managed::boot(std::env::args_os().collect());
+    #[cfg(not(feature = "console"))]
     let cli = config::Cli::parse();
 
     // Setup logging (uses cli.verbose before conversion)
@@ -58,6 +66,8 @@ async fn main() -> Result<()> {
     let (_log_guard, dropped_lines) = clasp_relay::logging::init(filter, use_json);
     clasp_relay::logging::report_dropped(dropped_lines);
     tracing::debug!("Log filter: {}", filter_text);
+    #[cfg(feature = "console")]
+    start.log_notes();
 
     #[cfg(feature = "console")]
     if clasp_relay::console::reset_password(&cli.console)? {
@@ -71,10 +81,13 @@ async fn main() -> Result<()> {
     }
 
     // Convert CLI args to RelayConfig (loads --app-config if specified)
-    let config = RelayConfig::try_from(cli).map_err(anyhow::Error::msg)?;
+    let config = RelayConfig::try_from(cli);
 
     // Rule-based validators are created in server.rs from the app config.
     // Library consumers can still inject compiled Rust validators via
     // RelayConfig.write_validator / .snapshot_filter (takes precedence).
-    server::run(config).await
+    #[cfg(feature = "console")]
+    return clasp_relay::managed::serve(start, config, _log_guard).await;
+    #[cfg(not(feature = "console"))]
+    server::run(config.map_err(anyhow::Error::msg)?).await
 }

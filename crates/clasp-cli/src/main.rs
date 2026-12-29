@@ -3,6 +3,7 @@
 //! Start protocol servers, bridges, and manage CLASP signals from the command line.
 
 mod bridge;
+mod browse;
 mod crypto;
 mod entity;
 mod http_cmd;
@@ -48,7 +49,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Start a CLASP server
+    /// Print what clients send: a debug listener, not a router (run clasp-relay for one)
     Server {
         /// Protocol to serve (quic, tcp, websocket)
         #[arg(short, long, default_value = "quic")]
@@ -66,7 +67,10 @@ enum Commands {
     /// Run a protocol bridge connected to a CLASP router
     Bridge {
         /// Protocol: osc, midi, artnet, sacn, dmx, mqtt, websocket, http,
-        /// socketio
+        /// socketio, modbus, modbus-rtu, opcua, opcua-server, s7, melsec, fins,
+        /// logix, ads, bacnet, sparkplug, sparkplug-edge, zigbee2mqtt,
+        /// zwave-js-ui, chirpstack, ttn, mtconnect, opcua-pubsub, knx, iec104,
+        /// iec61850, iec61850-goose, can, j1939, canopen, mbus
         #[arg(short, long, env = "CLASP_BRIDGE_PROTOCOL")]
         bridge_type: String,
 
@@ -105,6 +109,20 @@ enum Commands {
         /// environment. `-o` options override its keys.
         #[arg(long, env = "CLASP_BRIDGE_OPTIONS", hide = true)]
         options_json: Option<String>,
+
+        /// Look through the device for points instead of running (OPC UA,
+        /// Logix, ADS, BACnet, IEC 61850, M-Bus, CANopen), or listen a while
+        /// for OPC UA PubSub publishers or GOOSE streams: what is under NODE
+        /// (a node, a tag, Program:Name, MAIN, an object, a meter, a node id,
+        /// a publisher, a GOOSE control block), or the top. Nothing is sent
+        /// to the router.
+        #[arg(long, value_name = "NODE", num_args = 0..=1, default_missing_value = "")]
+        browse: Option<String>,
+
+        /// With --browse, print the variables found as a points CSV, for
+        /// -o points_csv=@points.csv.
+        #[arg(long, requires = "browse")]
+        as_csv: bool,
     },
 
     /// Start an OSC server
@@ -1029,12 +1047,17 @@ async fn run_bridge(command: Commands, shutdown_rx: &mut mpsc::Receiver<()>) -> 
         token,
         opt,
         options_json,
+        browse,
+        as_csv,
     } = command
     else {
         unreachable!("run_bridge is given the bridge command");
     };
     let (bridge_type, router) = (bridge_type.as_str(), router.as_str());
     let spec = bridge::spec(bridge_type, addr, output, options_json.as_deref(), &opt)?;
+    if let Some(at) = browse {
+        return browse::run(&spec, &at, as_csv).await;
+    }
     println!(
         "{} Starting {} bridge on {} for {}",
         "CLASP".cyan().bold(),
@@ -1046,11 +1069,12 @@ async fn run_bridge(command: Commands, shutdown_rx: &mut mpsc::Receiver<()>) -> 
         },
         router
     );
-    let made = clasp_bridge::create_bridge(spec)
+    let made = bridge::create_bridge(spec)
         .with_context(|| format!("creating the {} bridge", bridge_type))?;
 
-    let mut builder =
-        clasp_client::Clasp::builder(router).name(&format!("clasp bridge {}", bridge_type));
+    let mut builder = clasp_client::Clasp::builder(router)
+        .name(&format!("clasp bridge {}", bridge_type))
+        .features(clasp_bridge_host::bridge_features());
     if let Some(token) = token.as_deref() {
         builder = builder.token(token);
     }

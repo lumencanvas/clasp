@@ -13,6 +13,7 @@
 //! - BLE (Bluetooth Low Energy, wireless controllers) - native only
 //! - WebRTC (P2P, NAT traversal, low-latency)
 
+pub mod channel;
 #[cfg(feature = "rustls")]
 mod crypto;
 pub mod error;
@@ -46,6 +47,7 @@ pub mod ble;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
 
+pub use channel::{channel_pair, ChannelConfig, ChannelEnd, ChannelReceiver, ChannelSender};
 #[cfg(feature = "rustls")]
 pub use crypto::install_crypto_provider;
 pub use error::{Result, TransportError};

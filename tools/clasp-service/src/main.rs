@@ -8,16 +8,18 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use clasp_bridge::{Bridge, BridgeEvent};
-use clasp_core::{Message, SetMessage, Value};
+use clasp_core::Value;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, RwLock};
 use tracing::{debug, error, info};
 use uuid::Uuid;
 
+mod browse;
 mod midi_ports;
 mod output;
 mod release;
+mod scl_points;
 mod signals;
 
 /// Request from Electron
@@ -47,6 +49,9 @@ enum Request {
         bridge_id: String,
         address: String,
         value: serde_json::Value,
+        /// A value the router held from before, not a write.
+        #[serde(default)]
+        held: bool,
         /// Given back in the reply, so the caller can tell which signal it
         /// is about.
         #[serde(default)]
@@ -56,6 +61,33 @@ enum Request {
     ListMidiPorts {
         #[serde(default)]
         request_id: Option<String>,
+    },
+    /// Look through an industrial device for points (OPC UA, Logix).
+    /// Answered on its own, by `request_id`, when the look is done.
+    #[serde(rename = "browse")]
+    Browse {
+        #[serde(default)]
+        request_id: Option<String>,
+        protocol: String,
+        addr: String,
+        #[serde(default)]
+        options: Option<serde_json::Value>,
+        /// Where to look: a node id, a tag; the device's top when absent.
+        #[serde(default)]
+        at: Option<String>,
+    },
+    /// The points an IED's SCL file gives (IEC 61850), for the app's
+    /// points table: its MMS points, or with protocol `iec61850-goose` its
+    /// GOOSE data sets' members.
+    #[serde(rename = "scl_points")]
+    SclPoints {
+        #[serde(default)]
+        request_id: Option<String>,
+        scl: String,
+        #[serde(default)]
+        ied: Option<String>,
+        #[serde(default)]
+        protocol: Option<String>,
     },
     #[serde(rename = "ping")]
     Ping,
@@ -212,14 +244,23 @@ impl BridgeService {
     ) -> Result<BridgeInfo> {
         let id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
 
-        let bridge = clasp_bridge::create_bridge(clasp_bridge::BridgeSpec {
+        let spec = clasp_bridge::BridgeSpec {
             id: id.clone(),
             protocol: source.clone(),
             addr: source_addr.clone(),
             target: target.clone(),
             target_addr: target_addr.clone(),
             options: extra_config.clone(),
-        })?;
+        };
+        // Industrial protocols (Modbus, OPC UA) come from clasp-industrial.
+        #[cfg(feature = "industrial")]
+        let bridge = if clasp_industrial::handles(&spec.protocol) {
+            clasp_industrial::create_bridge(spec)?
+        } else {
+            clasp_bridge::create_bridge(spec)?
+        };
+        #[cfg(not(feature = "industrial"))]
+        let bridge = clasp_bridge::create_bridge(spec)?;
 
         // Start the bridge
         let signal_tx = self.signal_tx.clone();
@@ -477,18 +518,11 @@ impl BridgeService {
         bridge_id: &str,
         address: String,
         value: serde_json::Value,
+        held: bool,
     ) -> Result<()> {
         let bridges = self.bridges.read().await;
         if let Some(bridge) = bridges.get(bridge_id) {
-            let sf_value = json_to_value(&value);
-            let msg = Message::Set(SetMessage {
-                address,
-                value: sf_value,
-                revision: None,
-                lock: false,
-                unlock: false,
-                ttl: None,
-            });
+            let msg = signals::to_bridge(address, json_to_value(&value), held);
             let sent = bridge.bridge.send(msg).await;
             let mut metrics = bridge.metrics.write().await;
             match &sent {
@@ -607,7 +641,13 @@ async fn main() -> Result<()> {
     // Send ready signal
     lines
         .write(&Response::Ready {
-            protocols: clasp_bridge::factory::protocols(),
+            protocols: {
+                #[allow(unused_mut)]
+                let mut names = clasp_bridge::factory::protocols();
+                #[cfg(feature = "industrial")]
+                names.extend(clasp_industrial::protocols());
+                names
+            },
         })
         .await;
 
@@ -635,6 +675,24 @@ async fn main() -> Result<()> {
                 debug!("Received: {}", trimmed);
 
                 let (response, is_shutdown) = match serde_json::from_str::<Request>(trimmed) {
+                    Ok(Request::Browse {
+                        request_id,
+                        protocol,
+                        addr,
+                        options,
+                        at,
+                    }) => {
+                        let ask = browse::Ask {
+                            request_id,
+                            protocol,
+                            addr,
+                            options,
+                            at,
+                        };
+                        let events = lines.clone();
+                        tokio::spawn(async move { events.write(&browse::answer(ask).await).await });
+                        continue;
+                    }
                     Ok(request) => {
                         let is_shutdown = matches!(request, Request::Shutdown);
                         (handle_request(&service, request).await, is_shutdown)
@@ -693,8 +751,9 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
             bridge_id,
             address,
             value,
+            held,
             request_id,
-        } => match service.send_signal(&bridge_id, address, value).await {
+        } => match service.send_signal(&bridge_id, address, value, held).await {
             Ok(()) => Response::Ok {
                 data: serde_json::json!({"sent": true}),
                 request_id,
@@ -712,6 +771,20 @@ async fn handle_request(service: &Arc<BridgeService>, request: Request) -> Respo
                 .unwrap_or_else(|_| serde_json::json!({ "inputs": [], "outputs": [] })),
             request_id,
         },
+        Request::SclPoints {
+            request_id,
+            scl,
+            ied,
+            protocol,
+        } => match scl_points::points(protocol.as_deref(), &scl, ied.as_deref()) {
+            Ok(data) => Response::Ok { data, request_id },
+            Err(message) => Response::Error {
+                message,
+                bridge_id: None,
+                request_id,
+            },
+        },
+        Request::Browse { .. } => unreachable!("browse is answered on its own"),
         Request::Ping => Response::ok(serde_json::json!({"pong": true})),
         Request::Shutdown => Response::ok(serde_json::json!({"shutdown": true})),
     }

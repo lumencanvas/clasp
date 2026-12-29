@@ -30,6 +30,10 @@ pub(super) struct Drain {
     pub persist: Option<PathBuf>,
     #[cfg(feature = "nats")]
     pub nats_bus: super::cluster::NatsBus,
+    /// The relay's bridges, stopped first so they give back their ports
+    /// and devices while the router still delivers.
+    #[cfg(feature = "bridges")]
+    pub bridges: Option<Arc<crate::bridges::Hosting>>,
 }
 
 /// Serve `multi_config` until it fails or a shutdown signal arrives. On a
@@ -61,6 +65,11 @@ async fn graceful_drain(router: &Router, drain: Drain) {
 
     // Mark as not ready so load balancers stop sending traffic
     drain.health.ready.store(false, Ordering::Relaxed);
+
+    #[cfg(feature = "bridges")]
+    if let Some(ref bridges) = drain.bridges {
+        bridges.shutdown().await;
+    }
 
     // Stop the router: the accept loops stop accepting and every connection
     // task closes its transport and tears its session down (subscriptions,
@@ -149,12 +158,24 @@ async fn shutdown_signal() {
         tokio::select! {
             _ = ctrl_c => {}
             _ = sigterm.recv() => {}
+            _ = restart_requested() => {}
         }
     }
     #[cfg(not(unix))]
     {
-        ctrl_c.await.ok();
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = restart_requested() => {}
+        }
     }
+}
+
+/// A restart asked for from the console drains as a signal does.
+async fn restart_requested() {
+    #[cfg(feature = "console")]
+    crate::managed::restart::wait().await;
+    #[cfg(not(feature = "console"))]
+    std::future::pending::<()>().await;
 }
 
 #[cfg(test)]

@@ -35,7 +35,7 @@ The production relay (`deploy/droplet/`) runs behind Caddy on one domain. The ch
 ### Prerequisites
 
 - Node.js 20+ (for the frontend)
-- Rust 1.89+ (for the relay)
+- Rust 1.95+ (for the relay; 1.89 without its bridges)
 
 ### Frontend
 
@@ -156,7 +156,7 @@ services:
       RELAY_DOMAIN: ${RELAY_DOMAIN}
 
   relay:
-    image: ${RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.1.0}
+    image: ${RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.2.0}
     ports:
       - "1883:1883"   # MQTT, not proxied by Caddy
     command:
@@ -224,7 +224,7 @@ Caddy provides:
 `deploy/relay/Dockerfile` (shortened):
 
 ```dockerfile
-FROM rust:1.89-slim-bookworm AS builder
+FROM rust:1.95-slim-bookworm AS builder
 WORKDIR /app
 COPY Cargo.toml Cargo.lock* ./
 COPY src ./src

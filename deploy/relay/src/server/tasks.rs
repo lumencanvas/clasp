@@ -1,64 +1,24 @@
-//! Tasks the relay runs beside the router: interval rules, the federation
-//! leaf, and the slow-consumer report of the signal bus.
+//! Tasks the relay runs beside the router: the federation leaf and the
+//! slow-consumer report of the signal bus. Interval rules have their own
+//! module.
 
-#[cfg(any(feature = "rules", feature = "nats"))]
+#[cfg(feature = "nats")]
 use std::sync::Arc;
-#[cfg(feature = "rules")]
-use std::time::Duration;
 
-#[cfg(any(feature = "rules", feature = "federation"))]
+#[cfg(feature = "federation")]
 use clasp_router::Router;
-#[cfg(feature = "rules")]
-use clasp_router::RouterState;
 
 #[cfg(feature = "federation")]
 use crate::config::RelayConfig;
 
-/// Run each interval rule on its period, on this pod only.
-#[cfg(feature = "rules")]
-pub(super) fn spawn_interval_rules(
-    router: &Router,
-    state: &Arc<RouterState>,
-    interval_rules: super::app_rules::IntervalRules,
-) {
-    if interval_rules.is_empty() {
-        return;
-    }
-    let Some(rules_engine) = router.rules_engine().cloned() else {
-        return;
-    };
-    for (rule_id, seconds) in interval_rules {
-        if seconds == 0 {
-            // A zero period would panic the timer, as it did in 4.5.
-            tracing::warn!(
-                "Rule '{rule_id}' has on_interval seconds 0 and never runs: give at least 1"
-            );
-            continue;
-        }
-        let engine = Arc::clone(&rules_engine);
-        let state = Arc::clone(state);
-        let deliverer = router.deliverer();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(seconds));
-            loop {
-                interval.tick().await;
-                let actions = engine
-                    .lock()
-                    .evaluate_interval(&rule_id, |addr| state.get(addr));
-                if !actions.is_empty() {
-                    deliverer.execute_rule_actions(actions);
-                }
-            }
-        });
-    }
-}
-
-/// Join the federation hub as a leaf, if `--federation-hub` is set.
+/// Join the federation hub as a leaf, if `--federation-hub` is set, and
+/// return how the link is doing.
 #[cfg(feature = "federation")]
-pub(super) fn spawn_federation_leaf(router: &Router, config: &RelayConfig) {
-    let Some(ref hub_url) = config.federation_hub else {
-        return;
-    };
+pub(super) fn spawn_federation_leaf(
+    router: &Router,
+    config: &RelayConfig,
+) -> Option<std::sync::Arc<crate::federation_status::LinkStatus>> {
+    let hub_url = config.federation_hub.as_ref()?;
     let fed_config = clasp_federation::FederationConfig {
         mode: clasp_federation::FederationMode::Leaf {
             hub_endpoint: hub_url.clone(),
@@ -76,6 +36,12 @@ pub(super) fn spawn_federation_leaf(router: &Router, config: &RelayConfig) {
         auth_token: config.federation_token.clone(),
         ..Default::default()
     };
+    let status = crate::federation_status::LinkStatus::new(
+        hub_url,
+        &fed_config.router_id,
+        &fed_config.owned_namespaces,
+        fed_config.auth_token.is_some(),
+    );
     let fed_deliverer = router.deliverer();
     tracing::info!(
         "Federation: leaf mode, hub={}, id={}, namespaces={:?}",
@@ -83,9 +49,11 @@ pub(super) fn spawn_federation_leaf(router: &Router, config: &RelayConfig) {
         fed_config.router_id,
         fed_config.owned_namespaces
     );
+    let link = std::sync::Arc::clone(&status);
     tokio::spawn(async move {
-        crate::federation::run_federation_leaf(fed_config, fed_deliverer).await;
+        crate::federation::run_federation_leaf(fed_config, fed_deliverer, link).await;
     });
+    Some(status)
 }
 
 /// How often the slow-consumer counter of the signal bus is checked.

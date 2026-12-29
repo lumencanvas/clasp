@@ -202,7 +202,6 @@ impl BusInterest {
 
     /// The bus connection's health and how many bus subjects this pod
     /// holds, or `None` for the in-process bus.
-    #[cfg(any(feature = "metrics", test))]
     pub(crate) fn health(&self) -> Option<(clasp_bus::BusHealth, usize)> {
         if self.bus.is_local() {
             return None;

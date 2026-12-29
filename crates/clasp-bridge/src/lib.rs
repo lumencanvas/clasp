@@ -66,7 +66,7 @@ pub use midi::{MidiBridge, MidiBridgeConfig};
 pub use artnet::{ArtNetBridge, ArtNetBridgeConfig};
 
 #[cfg(feature = "dmx")]
-pub use dmx::{DmxBridge, DmxBridgeConfig, DmxInterfaceType};
+pub use dmx::{DmxBridge, DmxBridgeConfig, DmxInterfaceType, PortInfo};
 
 #[cfg(feature = "sacn")]
 pub use sacn::{SacnBridge, SacnBridgeConfig, SacnMode};

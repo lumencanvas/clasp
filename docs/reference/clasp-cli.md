@@ -185,12 +185,14 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio` |
-| `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, MIDI port or serial port (table below) |
+| `-b`, `--bridge-type` | required (env `CLASP_BRIDGE_PROTOCOL`) | `osc`, `midi`, `artnet`, `sacn`, `dmx`, `mqtt`, `websocket`, `http`, `socketio`, `modbus`, `modbus-rtu`, `opcua`, `opcua-server`, `s7`, `melsec`, `fins`, `logix`, `ads`, `bacnet`, `knx`, `iec104`, `iec61850`, `iec61850-goose`, `can`, `j1939`, `canopen`, `mbus`, `sparkplug`, `sparkplug-edge`, `zigbee2mqtt`, `zwave-js-ui`, `chirpstack`, `ttn`, `mtconnect`, `opcua-pubsub` |
+| `-a`, `--addr` | per protocol (env `CLASP_BRIDGE_ADDR`) | The protocol side: bind address, URL, broker, device, MIDI port or serial port (table below) |
 | `--output` | none (env `CLASP_BRIDGE_OUTPUT`) | OSC, MIDI and Art-Net: where to send output of the same protocol. Without it OSC and Art-Net only receive; MIDI sends to the first output port. |
 | `-r`, `--router` | `ws://localhost:7330` (env `CLASP_ROUTER`) | CLASP router URL |
 | `--token` | env `CLASP_TOKEN` | Token for the router, if it requires one. `--help` does not print the variable's value. |
-| `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. JSON arrays, objects, `true`, `false` and plain numbers (`3`, `[1,2]`) are taken as JSON; anything else is a string (`007` stays a string). |
+| `--browse [NODE]` | off | OPC UA, Logix, ADS, BACnet, IEC 61850, M-Bus and CANopen: look through the device under `NODE` (a node id; a tag, structure or `Program:Name`; a TwinCAT program, list or symbol such as `MAIN`; a BACnet object; a logical device or node of an IED, `BAY1LD0/XCBR1`; `search`, or a meter, on an M-Bus; a node, `5`, on a CANopen network; the top when left out) and print what is there instead of running. Never connects to the router. See [Finding Points](../protocols/opcua.md#finding-points), [Finding the Tags](../protocols/logix.md#finding-the-tags), [Finding the Symbols](../protocols/ads.md#finding-the-symbols), [BACnet/IP](../protocols/bacnet.md#quick-start) and [Searching](../protocols/mbus.md#searching) an M-Bus, and [CANopen](../protocols/canopen.md#quick-start). OPC UA PubSub: listen for `browse_ms` (5 s) and list the publishers heard, a publisher's data sets (`2234`), or a data set's fields (`2234/Boiler`); see [OPC UA PubSub](../protocols/opcua-pubsub.md#quick-start). GOOSE: listen for `browse_ms` (5 s), or read a capture through, and list the streams heard, a stream's members (`LD0/LLN0$GO$gcbTrip`), or a member's parts; see [Finding Streams](../protocols/iec61850-goose.md#finding-streams). |
+| `--as-csv` | off | With `--browse`, print the variables found as a points CSV, for `-o points_csv=@points.csv` |
+| `-o`, `--opt` | none | Protocol option as `key=value`, repeatable. JSON arrays, objects, `true`, `false` and plain numbers (`3`, `[1,2]`) are taken as JSON; anything else is a string (`007` stays a string). A value starting with `@` is read from the file it names (`-o points=@points.json`), and taken the same way; `@@` starts a value that begins with `@`. |
 
 | Protocol | Namespace | `--addr` (default) | Options |
 |----------|-----------|--------------------|---------|
@@ -203,6 +205,32 @@ clasp bridge -b <PROTOCOL> [OPTIONS]
 | `websocket` | `/ws` | Bind address, or URL in client mode (`127.0.0.1:8080`; pass `-a 0.0.0.0:8080` to accept connections from other hosts) | `mode` (`server` or `client`) |
 | `http` | `/http` | Bind address (`127.0.0.1:3000`). An address other hosts can reach needs a `token` | `token` (clients send it as a bearer token), `allow_unauthenticated` (false), `base_path` (`/api`), `cors` (true), `cors_origins` |
 | `socketio` | `/socketio` | Socket.IO server URL (required) | `sio_namespace` (`/`), `events` (`["message"]`), `auth` |
+| `modbus` | `/modbus` | The device, `host` or `host:port` (port 502), required | `points` or `points_csv` (required), `unit` (1), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (1000), `write_multiple`, `framing` (`tcp` or `rtu`), `max_gap`, `max_block`. See [Modbus](../protocols/modbus.md). |
+| `modbus-rtu` | `/modbus` | Serial port (required) | As `modbus` without `framing`, plus `baud` (19200), `parity` (`even`), `data_bits` (8), `stop_bits` (1) |
+| `opcua` | `/opcua` | The server's endpoint, `opc.tcp://host:port/path` (`opc.tcp://` and port 4840 added if left out), required | `points` or `points_csv` (required), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (5000), `security_policy` (`None`), `security_mode`, `username`, `password`, `pki_dir` (`pki/opcua`), `trust` (`first`). See [OPC UA](../protocols/opcua.md). |
+| `opcua-server` | `/plant` | Where it listens (`127.0.0.1:4840`; `:4840` for every interface) | `writes` (false), `endpoint_host`, `security` (`none` or `encrypt`), `username`, `password`, `trust_clients` (false), `pki_dir` (`pki/opcua-server/<id>`), `namespace_uri` (`urn:clasp`). See [Serving the Router](../protocols/opcua.md#serving-the-router). |
+| `s7` | `/s7` | The PLC, `host` or `host:port` (port 102), required | `points` or `points_csv` (required; a TIA Portal tag table works), `rack` (0), `slot` (1), `connection` (`pg`, `op`, `basic`), `local_tsap` and `remote_tsap` (for a LOGO!, instead of rack and slot), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000), `max_gap`, `max_block` (222). See [Siemens S7](../protocols/s7.md) |
+| `melsec` | `/melsec` | The PLC, `host:port`, the port its Ethernet settings open for MC protocol, required | `points` or `points_csv` (required), `series` (`q`, `iqr` or `iqf`), `code` (`binary` or `ascii`), `transport` (`tcp` or `udp`), `frame` (`3e` or `4e`), `network` (0), `station` (255), `module_io` (`03FF`), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000), `max_gap`, `max_block` (960 words, 7168 bits). See [Mitsubishi MELSEC](../protocols/melsec.md) |
+| `fins` | `/fins` | The PLC, `host` or `host:port` (port 9600), required | `points` or `points_csv` (required), `transport` (`udp` or `tcp`), `node` (from the PLC's IP address, or told over TCP), `local_node`, `network` (0), `unit` (0), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000), `max_gap`, `max_block` (999). See [Omron FINS](../protocols/fins.md) |
+| `knx` | `/knx` | The KNX IP interface, `host` or `host:port` (port 3671); for routing this computer's interface, or empty | `points` or `points_csv` (required; an ETS group address export is taken), `connection` (`tunnel`, `tcp` or `routing`), `writes` (false), `read_on_start` (true), `read_gap_ms` (50), `individual_address` (15.15.250), `local_ip`, `timeout_ms` (5000). See [KNX](../protocols/knx.md) |
+| `can` | `/can` | An slcan adapter's serial port, `tcp://host:port` for one behind a serial server, or a SocketCAN interface (`can0`, Linux) | `dbc` (the DBC file, `@file.dbc`; with no points every signal is one), `points` or `points_csv` (`Message.Signal`, or `0x123 8\|16@1- (0.1,0)`), `writes` (false), `bitrate` (500000), `listen_only` (false), `stale_ms` (three DBC cycle times), `serial_baud` (115200), `timeout_ms` (2000). See [CAN](../protocols/can.md) |
+| `j1939` | `/j1939` | The same as `can` | The `can` options, with `bitrate` 250000, plus `address` (249, the source address requests and writes go from) and `request_s` (10). Sources: `EEC1.EngineSpeed`, `... from 0` for one node, `... request` to ask for it; `DM1`, `DM2`, `VIN`, `nodes`. With no points every DBC signal is one, and DM1. See [J1939](../protocols/j1939.md) |
+| `canopen` | `/canopen` | The same as `can` | `points` or `points_csv` (required; `5 6041`, `5 6000.1`, `5 Statusword` with an EDS file, `5 6064 sdo`, `5 state`, `5 emcy`), `eds` (`@file.eds`, or an object by node), `interval_ms` (1000), `groups`, `writes` (false), `start` (false), `sync_ms` (off), `pdo` (true), `bitrate` (125000), `sdo_timeout_ms` (500), `serial_baud` (115200), `timeout_ms` (2000). See [CANopen](../protocols/canopen.md) |
+| `mbus` | `/mbus` | A level converter's serial port, or `tcp://host:port` for an M-Bus gateway or serial server, required | `points` or `points_csv` (required; `5 energy`, `12345678 volume storage 1`, `5 record 3`, `5 status`, `5 meter`), `interval_ms` (60000), `groups`, `baud` (2400), `slack_ms` (50, or 300 over TCP), `retries` (2). Read only. See [M-Bus](../protocols/mbus.md) |
+| `iec104` | `/iec104` | The outstation, `host` or `host:port` (port 2404), required | `points` or `points_csv` (required; a written point names its command, `5000 single sbo`), `common_address` (1), `writes` (false), `interrogate` (true), `interrogation_s`, `counter_interrogation_s`, `timeout_ms` (10000). See [IEC 104](../protocols/iec104.md) |
+| `iec61850` | `/iec61850` | The IED, `host` or `host:port` (port 102), required | `points` or `points_csv` (required; `LD0/MMXU1.TotW.mag.f[MX]`, a control `LD0/CSWI1.Pos[CO]`), `reports` (report control blocks, `LD0/LLN0$BR$brcb01`), `logs` (log control blocks, entries as events at `_log/<block>`), `log_from` (`now`), `files` (an IED directory watched, new files as events at `_files`), `files_to` (where to save them), `interval_ms` (1000), `groups`, `writes` (false), `originator` (`clasp`), `origin` (`remote`), `timeout_ms` (5000). See [IEC 61850](../protocols/iec61850.md) |
+| `iec61850-goose` | `/goose` | The network interface the station bus arrives on (`eth0`), which takes root or `CAP_NET_RAW`; none with `capture` | `points` or `points_csv` (data set members by place, `LD0/LLN0$GO$gcbTrip[1]q[2]`), or `scl` (the station's SCD: every GOOSE member, and each stream's address), `ied`, `streams`, `capture` (a pcap file played instead), `simulation` (false), `wait_ms` (10000), `browse_ms` (5000). Read only. See [IEC 61850 GOOSE](../protocols/iec61850-goose.md) |
+| `logix` | `/logix` | The device in front of the controller, `host` or `host:port` (port 44818), required | `points` or `points_csv` (required; a Studio 5000 tag export works), `slot` (0) or `route` (`1,2,2,10.0.0.9,1,0`, or `direct` for a Micro800), `messaging` (`connected` or `unconnected`), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000). See [Allen-Bradley Logix](../protocols/logix.md) |
+| `ads` | `/ads` | The PLC, `host` or `host:port` (port 48898), required; it needs a route for this computer | `points` or `points_csv` (required), `ams_net_id` (this computer's address and `.1.1`), `target_net_id` (asked of the PLC), `ams_port` (851; 801 for TwinCAT 2), `notify` (false: the PLC sends changes), `interval_ms` (1000), `groups`, `writes` (false), `timeout_ms` (3000). See [Beckhoff TwinCAT (ADS)](../protocols/ads.md) |
+| `bacnet` | `/bacnet` | The device, `host` or `host:port` (UDP port 47808), required | `points` or `points_csv` (required), `device_id`, `priority` (16), `interval_ms` (1000), `groups`, `writes` (false), `cov` (false), `cov_lifetime_s` (300), `status_flags` (true), `batch` (20), `local_port` (any), `interface`, `timeout_ms` (3000), `retries` (1). See [BACnet/IP](../protocols/bacnet.md) |
+| `sparkplug` | `/sparkplug` | The MQTT broker, `host:port` (`localhost:1883`), `mqtts://` for TLS | `group` (one or a list; all when left out), `host_id` (`clasp-<id>`), `writes` (false), `rebirth` (true), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Sparkplug B](../protocols/sparkplug.md). |
+| `sparkplug-edge` | `/edge` | The MQTT broker, as for `sparkplug` | `group` (`CLASP`), `node` (the bridge's id, which changes at each run: give one), `primary_host`, `writes` (false), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Edge Node](../protocols/sparkplug.md#edge-node). |
+| `zigbee2mqtt` | `/zigbee` | The MQTT broker Zigbee2MQTT publishes to, as for `sparkplug` | `base_topic` (`zigbee2mqtt`), `writes` (false), `read_on_start` (true), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Zigbee2MQTT](../protocols/zigbee2mqtt.md). |
+| `zwave-js-ui` | `/zwave` | The MQTT broker Z-Wave JS UI's gateway publishes to | `prefix` (`zwave`), `gateway_name` (learned), `writes` (false), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [Z-Wave JS UI](../protocols/zwave-js-ui.md). |
+| `chirpstack` | `/lorawan` | The MQTT broker of ChirpStack's MQTT integration | `application` (every one), `stale_minutes`, `writes` (false, for downlinks), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. See [LoRaWAN](../protocols/lorawan.md). |
+| `ttn` | `/ttn` | The cluster's MQTT server (`mqtts://eu1.cloud.thethings.network`) | `username` (`<app id>@ttn`), `password` (an API key), `application` (the username), `stale_minutes`, `writes` (false, for downlinks), `client_id`, `keep_alive` (30), `tls_ca`. See [LoRaWAN](../protocols/lorawan.md). |
+| `mtconnect` | `/mtconnect` | The agent, a URL or `host:port` (port 5000), required | `devices` (all), `paths` (false), `agent` (false), `interval_ms` (1000), `stream` (false: the agent sends changes on one request), `count` (1000), `timeout_ms` (5000). Read only. See [MTConnect](../protocols/mtconnect.md). |
+| `opcua-pubsub` | `/pubsub` | Where publishers send: `opc.udp://239.0.0.1:4840` (a group, joined on every network), `opc.udp://0.0.0.0:4840` (this machine), or a broker, `mqtt://` or `mqtts://` | `interface` (UDP), `topics` (`opcua/#`, broker), `publishers` (all), `datasets`, `discovery` (true), `stale_ms`, `browse_ms` (5000), `username`, `password`, `client_id`, `keep_alive` (30), `tls_ca`. Read only. See [OPC UA PubSub](../protocols/opcua-pubsub.md). |
 
 ```bash
 # OSC from a mixer into the router
@@ -216,6 +244,72 @@ clasp bridge -b dmx -a /dev/tty.usbserial-EN123456 -o interface=enttec-pro -o un
 
 # MQTT sensors into the router
 clasp bridge -b mqtt -a broker.local:1883 -o 'topics=["sensors/#"]'
+
+# A PLC's registers as /plant/press1/*, points from a file
+clasp bridge -b modbus -a 10.0.0.5 -o namespace=/plant/press1 -o points=@points.json
+
+# An OPC UA server's nodes as /plant/line1/*, signed and encrypted
+clasp bridge -b opcua -a opc.tcp://10.0.0.7:4840 -o namespace=/plant/line1 -o security_policy=Basic256Sha256 -o points=@points.json
+
+# The router's /plant params served to SCADA as an OPC UA server, on every interface
+clasp bridge -b opcua-server -a :4840 -o namespace=/plant -o security=encrypt -o username=scada -o password=@scada.pw
+
+# An S7-300's data block 1 as /plant/oven/*, the CPU in slot 2
+clasp bridge -b s7 -a 10.0.0.8 -o slot=2 -o namespace=/plant/oven -o points=@points.json
+
+# An FX5's devices as /plant/press/*, on the port its SLMP settings open
+clasp bridge -b melsec -a 192.168.3.250:5000 -o series=iqf -o namespace=/plant/press -o points=@points.json
+
+# A KNX project's group addresses from an ETS export, as /home/*
+clasp bridge -b knx -a 10.0.0.40 -o namespace=/home -o points_csv=@group-addresses.csv
+
+# Every signal of a DBC file from a CANable adapter, as /car/*
+clasp bridge -b can -a /dev/ttyACM0 -o namespace=/car -o bitrate=500000 -o dbc=@engine.dbc
+
+# A truck's J1939 bus: every DBC signal and every node's trouble codes, as /truck/*
+clasp bridge -b j1939 -a /dev/ttyACM0 -o namespace=/truck -o dbc=@j1939.dbc
+
+# A CANopen I/O module at node 5, named from its EDS file, as /line/*
+clasp bridge -b canopen -a /dev/ttyACM0 -o namespace=/line -o eds=@io-module.eds \
+  -o 'points=[{"name":"inputs","source":"5 Read input 8 bit Input 1"},{"name":"state","source":"5 state"}]'
+
+# A heat meter on an M-Bus, by the number printed on it, as /plant/*
+clasp bridge -b mbus -a /dev/ttyUSB0 -o namespace=/plant \
+  -o 'points=[{"name":"heat","source":"12345678 energy"},{"name":"supply","source":"12345678 flow temperature"}]'
+
+# A substation RTU's breaker and feeder current as /grid/*, commands on
+clasp bridge -b iec104 -a 10.0.0.30 -o namespace=/grid -o writes=true \
+  -o 'points=[{"name":"breaker","source":"100"},{"name":"current","source":"200"},{"name":"trip","source":"5000 single sbo","access":"write"}]'
+
+# An Omron CJ2's memory as /plant/pack/*, over FINS/TCP
+clasp bridge -b fins -a 192.168.250.1 -o transport=tcp -o namespace=/plant/pack -o points=@points.json
+
+# A ControlLogix in slot 3 behind the 1756-EN2T at 10.0.0.20, its tags as /plant/line2/*
+clasp bridge -b logix -a 10.0.0.20 -o slot=3 -o namespace=/plant/line2 -o points=@points.json
+
+# A TwinCAT 3 PLC's symbols as /plant/press/*, after a route for this computer on it
+clasp bridge -b ads -a 10.0.0.30 -o namespace=/plant/press -o points=@points.json
+
+# An air handler's objects over BACnet/IP, its setpoint commanded at priority 8
+clasp bridge -b bacnet -a 10.0.0.40 -o priority=8 -o writes=true -o points=@ahu.json
+
+# Every edge node in the Sparkplug group Plant1 as /sparkplug/Plant1/*
+clasp bridge -b sparkplug -a 10.0.0.9:1883 -o group=Plant1
+
+# The router's /lights params as the Sparkplug edge node Show/Desk
+clasp bridge -b sparkplug-edge -a 10.0.0.9:1883 -o namespace=/lights -o group=Show -o node=Desk
+
+# Every Zigbee device and group from Zigbee2MQTT as /zigbee/<name>/*, settable
+clasp bridge -b zigbee2mqtt -a 10.0.0.9:1883 -o writes=true
+
+# A Things Network application's devices as /ttn/<device>/*, the API key read from a file
+clasp bridge -b ttn -a mqtts://eu1.cloud.thethings.network -o username=farm-sensors@ttn -o password=@ttn-key.txt
+
+# The machine tools behind an MTConnect agent as /shop/<machine>/*
+clasp bridge -b mtconnect -a http://10.0.0.20:5000 -o namespace=/shop
+
+# OPC UA PubSub data sets sent to a multicast group, as /line2/<publisher>/<data set>/*
+clasp bridge -b opcua-pubsub -a opc.udp://239.0.0.1:4840 -o namespace=/line2
 ```
 
 The router may echo a write back to the client that made it; the bridge does not send a value it just received back out through its protocol.

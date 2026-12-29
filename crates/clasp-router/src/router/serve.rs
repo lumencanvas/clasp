@@ -366,7 +366,8 @@ impl Router {
             }
             let adapter = adapter
                 .with_bus(Arc::clone(&self.bus_interest))
-                .with_deliverer(self.deliverer());
+                .with_deliverer(self.deliverer())
+                .with_router_stop(self.shutdown.subscribe());
             handles.push(tokio::spawn(async move { adapter.serve().await }));
         }
 
@@ -396,7 +397,8 @@ impl Router {
             }
             let adapter = adapter
                 .with_bus(Arc::clone(&self.bus_interest))
-                .with_deliverer(self.deliverer());
+                .with_deliverer(self.deliverer())
+                .with_router_stop(self.shutdown.subscribe());
             handles.push(tokio::spawn(async move { adapter.serve().await }));
         }
 

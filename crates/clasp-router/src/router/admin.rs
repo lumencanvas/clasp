@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use clasp_core::state::UpdateError;
-use clasp_core::{Address, SecurityMode, SetMessage, Value};
+use clasp_core::{Address, SecurityMode, SignalType, Value};
 use dashmap::DashMap;
 
 use super::teardown::{close_evicted, SharedHoldings};
@@ -23,9 +23,21 @@ use crate::delivery::Deliverer;
 use crate::session::{Peer, Session, SessionId};
 use crate::state::RouterState;
 use crate::subscription::SubscriptionManager;
-use crate::write_path::{self, WriteRefused};
 
+mod address;
+mod check;
+mod cluster;
+mod holders;
+#[cfg(feature = "rules")]
+mod rules;
+mod send;
 mod tap;
+
+pub use address::{Listener, PatternCount, Writers};
+pub use check::{CheckAction, CheckAnswer};
+pub use cluster::{BusView, ClusterView, FederationPeer, PodSeen};
+#[cfg(feature = "rules")]
+pub use rules::RuleInfo;
 pub use tap::{Tap, TapOptions};
 
 /// The feature a session made by [`RouterAdmin::tap`] lists, so tools can
@@ -59,6 +71,32 @@ pub struct SessionInfo {
     pub token_expires_at: Option<SystemTime>,
     /// A session this router opened for itself, such as a signal tap.
     pub internal: bool,
+    /// Frames it has sent the router since it connected.
+    pub frames_in: u64,
+    /// Frames the router has sent it since it connected.
+    pub frames_out: u64,
+    /// Frames waiting in its send queue, and their bytes, when the
+    /// transport keeps a queue.
+    pub queued: Option<(usize, usize)>,
+    /// [`dropped`](Self::dropped) by signal type.
+    pub drops: DropCounts,
+    /// How many of its requests the router refused with an ERROR.
+    pub refused: u64,
+    /// The last of them.
+    pub last_refusal: Option<crate::Refusal>,
+}
+
+/// Messages dropped for a session that fell behind, by signal type. When
+/// its send queue is full a value waiting for an address is replaced by
+/// the newer one, which is not counted; an event is refused, and a stream,
+/// gesture or timeline frame pushes out the oldest one waiting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DropCounts {
+    pub param: u64,
+    pub event: u64,
+    pub stream: u64,
+    pub gesture: u64,
+    pub timeline: u64,
 }
 
 /// One subscription of a session.
@@ -139,6 +177,10 @@ pub struct RouterAdmin {
     holdings: SharedHoldings,
     deliverer: Deliverer,
     transforms: Option<Arc<dyn SignalTransform>>,
+    write_validator: Option<Arc<dyn super::WriteValidator>>,
+    event_log: Option<Arc<crate::event_log::EventLog>>,
+    #[cfg(feature = "rules")]
+    rules: Option<Arc<parking_lot::Mutex<clasp_rules::RulesEngine>>>,
     name: String,
     pod_id: String,
     security_mode: SecurityMode,
@@ -157,6 +199,10 @@ impl Router {
             holdings: self.shared_holdings(),
             deliverer: self.deliverer(),
             transforms: self.transforms.clone(),
+            write_validator: self.write_validator.clone(),
+            event_log: self.event_log.clone(),
+            #[cfg(feature = "rules")]
+            rules: self.rules_engine().cloned(),
             name: self.config.name.clone(),
             pod_id: self.pod_id.clone(),
             security_mode: self.config.security_mode,
@@ -165,14 +211,27 @@ impl Router {
     }
 }
 
+/// A console tap, which holds a session but is no client.
+fn tap(session: &Session) -> bool {
+    session.features.iter().any(|f| f == TAP_FEATURE)
+}
+
 impl RouterAdmin {
+    pub(crate) fn is_tap(&self, id: &SessionId) -> bool {
+        self.sessions.get(id).is_some_and(|s| tap(s.value()))
+    }
+
     /// Counts for an overview of this pod.
     pub fn stats(&self) -> RouterStats {
         RouterStats {
             name: self.name.clone(),
             pod_id: self.pod_id.clone(),
             security_mode: self.security_mode,
-            sessions: self.sessions.len(),
+            sessions: self
+                .sessions
+                .iter()
+                .filter(|entry| !tap(entry.value()))
+                .count(),
             max_sessions: self.max_sessions,
             subscriptions: self.subscriptions.len(),
             params: self.state.len(),
@@ -235,8 +294,20 @@ impl RouterAdmin {
         pattern: &str,
         limit: usize,
     ) -> Result<(Vec<ParamInfo>, usize), AdminError> {
+        self.params_starting(pattern, "", limit)
+    }
+
+    /// [`params`](Self::params), of the addresses that start with `prefix`
+    /// (text, not segments: "/lum" finds "/lumen/a").
+    pub fn params_starting(
+        &self,
+        pattern: &str,
+        prefix: &str,
+        limit: usize,
+    ) -> Result<(Vec<ParamInfo>, usize), AdminError> {
         Address::parse(pattern).map_err(|e| AdminError::InvalidAddress(e.to_string()))?;
         let mut matched = self.state.get_matching(pattern);
+        matched.retain(|(address, _)| address.starts_with(prefix));
         let total = matched.len();
         matched.sort_by(|a, b| a.0.cmp(&b.0));
         let params = matched
@@ -261,31 +332,7 @@ impl RouterAdmin {
     /// do not apply; the console decides who may do this. Returns the
     /// revision it got.
     pub async fn set(&self, address: &str, value: Value, actor: &str) -> Result<u64, AdminError> {
-        Address::parse(address).map_err(|e| AdminError::InvalidAddress(e.to_string()))?;
-        let set = SetMessage {
-            address: address.to_string(),
-            value,
-            revision: None,
-            lock: false,
-            unlock: false,
-            ttl: None,
-        };
-        let set = write_path::transformed(self.transforms.as_ref(), &set).into_owned();
-        // A client's SET arrives in a frame, so it always fits in one; a
-        // console's value does not, and one too large would be stored but
-        // never reach a subscriber or another pod.
-        clasp_core::codec::encode(&clasp_core::Message::Set(set.clone()))
-            .map_err(|e| AdminError::TooLarge(e.to_string()))?;
-        let writer: SessionId = format!("console:{actor}");
-        let bus = Some(self.bus.as_ref());
-        match write_path::write_param(&set, &writer, None, bus, &self.deliverer).await {
-            Ok((revision, frame)) => {
-                write_path::after_param_write(&set, frame, &writer, bus, &self.deliverer).await;
-                Ok(revision)
-            }
-            Err(WriteRefused::Update(error)) => Err(AdminError::Refused(error)),
-            Err(WriteRefused::Unavailable(reason)) => Err(AdminError::Unavailable(reason)),
-        }
+        self.set_if(address, value, actor, None).await
     }
 
     fn info(&self, session: &Session) -> SessionInfo {
@@ -302,8 +349,32 @@ impl RouterAdmin {
             subscriptions: session.subscriptions().len(),
             dropped: session.total_drops(),
             token_expires_at: session.token_expires_at(),
-            internal: session.features.iter().any(|f| f == TAP_FEATURE),
+            internal: tap(session),
+            frames_in: session.outbox.frames().0,
+            frames_out: session.outbox.frames().1,
+            queued: session.outbox.queued().map(|q| (q.messages, q.bytes)),
+            drops: DropCounts {
+                param: session.drops_by_type(SignalType::Param),
+                event: session.drops_by_type(SignalType::Event),
+                stream: session.drops_by_type(SignalType::Stream),
+                gesture: session.drops_by_type(SignalType::Gesture),
+                timeline: session.drops_by_type(SignalType::Timeline),
+            },
+            refused: session.refused.count(),
+            last_refusal: session.refused.last(),
         }
+    }
+
+    /// The ERRORs the router has answered clients with since it started,
+    /// by code, lowest first (see [`crate::refusals`]).
+    pub fn refusals(&self) -> Vec<crate::RefusalCount> {
+        self.deliverer.refusals().by_code()
+    }
+
+    /// The handshakes it refused most recently, newest first, at most
+    /// [`REFUSED_HELLOS_KEPT`](crate::refusals::REFUSED_HELLOS_KEPT).
+    pub fn refused_hellos(&self) -> Vec<crate::RefusedHello> {
+        self.deliverer.refusals().hellos()
     }
 }
 

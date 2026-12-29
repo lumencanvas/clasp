@@ -9,11 +9,17 @@ use clasp_router::Deliverer;
 use clasp_transport::{Transport, WebSocketTransport};
 use std::sync::Arc;
 
+use crate::federation_status::LinkStatus;
+
 /// Run the federation leaf, connecting to a hub and bridging state.
 ///
 /// This function connects to the hub, runs the federation protocol, and
 /// processes events in a loop. On disconnect, it reconnects if configured.
-pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer) {
+pub async fn run_federation_leaf(
+    config: FederationConfig,
+    deliverer: Deliverer,
+    status: Arc<LinkStatus>,
+) {
     let mut manager = FederationManager::new(config.clone());
     let event_tx = manager.event_sender();
     let mut event_rx = manager
@@ -31,10 +37,12 @@ pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer)
     // Spawn connection task
     let conn_config = config.clone();
     let conn_tx = event_tx.clone();
+    let conn_status = Arc::clone(&status);
     tokio::spawn(async move {
         let mut attempt = 0u32;
         loop {
             tracing::info!("Federation: connecting to hub {}", hub_endpoint);
+            conn_status.connecting();
             match WebSocketTransport::connect(&hub_endpoint).await {
                 Ok((sender, receiver)) => {
                     attempt = 0;
@@ -43,17 +51,23 @@ pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer)
                         Arc::new(sender),
                         conn_tx.clone(),
                     );
-                    if let Err(e) = link.run(Box::new(receiver)).await {
-                        tracing::warn!("Federation link ended: {}", e);
+                    match link.run(Box::new(receiver)).await {
+                        Ok(()) => conn_status.ended("the hub closed the link".into()),
+                        Err(e) => {
+                            tracing::warn!("Federation link ended: {}", e);
+                            conn_status.ended(format!("the link ended: {e}"));
+                        }
                     }
                 }
                 Err(e) => {
                     tracing::warn!("Federation: connection failed: {}", e);
+                    conn_status.ended(format!("could not connect: {e}"));
                 }
             }
 
             if !conn_config.auto_reconnect {
                 tracing::info!("Federation: auto_reconnect disabled, stopping");
+                conn_status.stopped("reconnecting is off".into());
                 break;
             }
 
@@ -65,6 +79,10 @@ pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer)
                     "Federation: max reconnect attempts ({}) reached",
                     conn_config.max_reconnect_attempts
                 );
+                conn_status.stopped(format!(
+                    "gave up after {} attempts",
+                    conn_config.max_reconnect_attempts
+                ));
                 break;
             }
 
@@ -73,6 +91,7 @@ pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer)
                 conn_config.reconnect_delay,
                 attempt
             );
+            conn_status.waiting(conn_config.reconnect_delay);
             tokio::time::sleep(conn_config.reconnect_delay).await;
         }
     });
@@ -93,6 +112,7 @@ pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer)
                 // the relay's visibility policy let it see. The revision is
                 // the hub's, not this relay's, so it is no expected revision:
                 // the hub's writes apply in the order they arrive.
+                status.received();
                 match deliverer.write(&address, value, &origin, None) {
                     Ok(rev) => {
                         tracing::debug!(
@@ -113,6 +133,7 @@ pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer)
             LinkEvent::RemotePublish { message, origin } => {
                 // Extract address from the publish message for subscriber lookup
                 if let Message::Publish(ref pub_msg) = message {
+                    status.received();
                     deliverer.deliver(&message);
                     tracing::debug!(
                         "Federation: forwarded remote PUBLISH on {} from {}",
@@ -125,6 +146,7 @@ pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer)
             }
             LinkEvent::Connected { router_id } => {
                 tracing::info!("Federation: connected to hub {}", router_id);
+                status.connected(router_id);
             }
             LinkEvent::Disconnected { router_id, reason } => {
                 tracing::info!(
@@ -142,6 +164,7 @@ pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer)
                     router_id,
                     patterns
                 );
+                status.hub_namespaces(patterns);
             }
             LinkEvent::SyncComplete {
                 router_id,
@@ -154,6 +177,7 @@ pub async fn run_federation_leaf(config: FederationConfig, deliverer: Deliverer)
                     pattern,
                     revision
                 );
+                status.synced(pattern);
             }
         }
     }

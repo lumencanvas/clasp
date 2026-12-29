@@ -45,7 +45,8 @@ pub enum LinkEvent {
         router_id: String,
         reason: Option<String>,
     },
-    /// Peer connected and handshake complete
+    /// Peer connected and handshake complete: the peer's WELCOME arrived.
+    /// A snapshot, if one is asked for, ends later with `SyncComplete`.
     Connected { router_id: String },
 }
 
@@ -283,6 +284,20 @@ impl FederationLink {
                 // Declare our namespaces to the peer
                 self.declare_namespaces().await?;
                 self.state = PeerState::Syncing;
+
+                // The handshake is complete. A hub that is a relay sends no
+                // snapshot unless asked, so waiting for SyncComplete would
+                // leave the link looking unconnected while writes flow.
+                let _ = self
+                    .event_tx
+                    .send(LinkEvent::Connected {
+                        router_id: self
+                            .peer
+                            .as_ref()
+                            .map(|p| p.router_id.clone())
+                            .unwrap_or_default(),
+                    })
+                    .await;
             }
 
             Message::FederationSync(fed_msg) => {
@@ -458,17 +473,6 @@ impl FederationLink {
                         revision,
                     })
                     .await;
-
-                let _ = self
-                    .event_tx
-                    .send(LinkEvent::Connected {
-                        router_id: self
-                            .peer
-                            .as_ref()
-                            .map(|p| p.router_id.clone())
-                            .unwrap_or_default(),
-                    })
-                    .await;
             }
         }
 
@@ -484,3 +488,7 @@ impl FederationLink {
             .map_err(|e| FederationError::Transport(e.to_string()))
     }
 }
+
+#[cfg(test)]
+#[path = "link_tests.rs"]
+mod tests;

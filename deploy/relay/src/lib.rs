@@ -39,6 +39,7 @@
 pub mod announce;
 pub mod app_config;
 pub mod auth;
+pub mod bridges;
 pub mod config;
 #[cfg(feature = "console")]
 pub mod console;
@@ -46,6 +47,8 @@ pub mod cpsk;
 pub mod crypto;
 #[cfg(feature = "federation")]
 pub mod federation;
+#[cfg(feature = "federation")]
+pub mod federation_status;
 pub mod health;
 pub mod http_serve;
 #[cfg(feature = "metrics")]
@@ -56,7 +59,10 @@ pub mod lens;
 pub mod journal_api;
 #[cfg(feature = "journal")]
 pub mod journal_retention;
+pub mod log_control;
 pub mod logging;
+#[cfg(feature = "console")]
+pub mod managed;
 #[cfg(feature = "nats")]
 pub mod nats_connect;
 #[cfg(feature = "nats")]

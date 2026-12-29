@@ -39,6 +39,9 @@ pub struct OscBridge {
     osc_config: OscBridgeConfig,
     socket: Option<Arc<UdpSocket>>,
     running: Arc<Mutex<bool>>,
+    /// The receive task, which holds the socket; `stop` ends it so the
+    /// port is free again when `stop` returns.
+    receiving: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl OscBridge {
@@ -55,6 +58,7 @@ impl OscBridge {
             osc_config,
             socket: None,
             running: Arc::new(Mutex::new(false)),
+            receiving: None,
         }
     }
 
@@ -123,6 +127,15 @@ impl OscBridge {
     }
 }
 
+/// A bridge dropped without `stop` still gives its port back.
+impl Drop for OscBridge {
+    fn drop(&mut self) {
+        if let Some(task) = self.receiving.take() {
+            task.abort();
+        }
+    }
+}
+
 #[async_trait]
 impl Bridge for OscBridge {
     fn config(&self) -> &BridgeConfig {
@@ -149,7 +162,7 @@ impl Bridge for OscBridge {
         let namespace = self.osc_config.namespace.clone();
 
         // Spawn receiver task
-        tokio::spawn(async move {
+        self.receiving = Some(tokio::spawn(async move {
             let mut buf = vec![0u8; 65536];
 
             let _ = tx.send(BridgeEvent::Connected).await;
@@ -197,13 +210,19 @@ impl Bridge for OscBridge {
             }
 
             let _ = tx.send(BridgeEvent::Disconnected { reason: None }).await;
-        });
+        }));
 
         Ok(rx)
     }
 
     async fn stop(&mut self) -> Result<()> {
         *self.running.lock() = false;
+        // The task waits in a receive and would see the flag only when a
+        // packet came; ending it drops its handle on the socket.
+        if let Some(task) = self.receiving.take() {
+            task.abort();
+            let _ = task.await;
+        }
         self.socket = None;
         info!("OSC bridge stopped");
         Ok(())

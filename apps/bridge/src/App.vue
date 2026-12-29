@@ -13,6 +13,7 @@ import { useLogs } from './composables/useLogs'
 import { useDiagnostics } from './composables/useDiagnostics'
 import { useLearnMode } from './composables/useLearnMode'
 import { usePatch } from './composables/usePatch'
+import { useGateways } from './composables/useGateways'
 import { useStudio } from './composables/useStudio'
 import { useNotifications } from './composables/useNotifications'
 
@@ -27,6 +28,7 @@ const { addServerLog } = useLogs()
 const { checkBridgeStatus, updateStats, setBridgeReady, setBridgeProtocols } = useDiagnostics()
 const { handleSignal: handleLearnSignal } = useLearnMode()
 const patch = usePatch()
+const gateways = useGateways()
 const { ensureStudio } = useStudio()
 const { notify } = useNotifications()
 
@@ -45,6 +47,7 @@ onMounted(async () => {
   const handle = (signal: any) => {
     addSignal(signal)
     patch.onSignal(signal)
+    gateways.onSignal(signal)
     processSignal(signal)
   }
   cleanups.push(on('signals', (batch: { signals: any[]; count: number }) => {

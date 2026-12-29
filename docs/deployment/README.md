@@ -44,7 +44,7 @@ Or everything:
 cargo build --release --features full
 ```
 
-The default build includes `websocket` and `rendezvous` support. The relay needs Rust 1.89 or later (its SQLite library, rusqlite 0.44).
+The default build includes `websocket` and `rendezvous` support. The relay needs Rust 1.89 or later (its SQLite library, rusqlite 0.44), and 1.95 with the `bridges` feature, which `full` includes (the BACnet bridge's crates).
 
 ## Guides
 

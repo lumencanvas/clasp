@@ -1,0 +1,33 @@
+[package]
+name = "mtconnect"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["mtconnect", "cnc", "machine-tool", "manufacturing", "industrial"]
+categories = ["network-programming", "parser-implementations"]
+description = "MTConnect: an async client for an agent's probe, current and sample documents, their device model and observations, and a small agent in memory for tests"
+readme = "README.md"
+
+[features]
+# A small MTConnect agent in memory, for tests and simulators.
+server = ["tokio/rt", "tokio/net", "tokio/io-util"]
+
+[dependencies]
+thiserror = { workspace = true }
+roxmltree = "0.21"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1.38", default-features = false, features = ["time", "sync"] }
+
+[dev-dependencies]
+tokio = { version = "1.38", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
+
+[[test]]
+name = "client_agent_test"
+required-features = ["server"]
+
+[[example]]
+name = "agent"
+required-features = ["server"]

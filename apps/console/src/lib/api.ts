@@ -35,14 +35,16 @@ export const api = {
   del: <T>(path: string) => call<T>('DELETE', path),
 }
 
-export type Role = 'viewer' | 'operator' | 'admin'
+export type Role = 'viewer' | 'developer' | 'operator' | 'admin'
 
-export interface Me { name: string; role: Role; must_change: boolean }
+export interface Me { name: string; role: Role; must_change: boolean; namespaces?: string[] }
 
 export interface ConsoleState {
   setup: boolean
   setup_name: string | null
   me: Me | null
+  /** What the person signed in may do (see crates/clasp-console/src/actions.rs). */
+  actions: string[]
   product: string
   version: string
   password_min: number
@@ -51,7 +53,23 @@ export interface ConsoleState {
 
 export interface Note { level: 'warn' | 'info'; title: string; detail: string }
 
-export interface Sample { at: number; sessions: number; subscriptions: number; params: number }
+export interface Sample {
+  at: number
+  span: number
+  sessions: number
+  subscriptions: number
+  params: number
+  frames_in: number
+  frames_out: number
+  dropped: number
+  queue_max: number
+  cpu: number
+  rss: number
+}
+
+export type Window = '1h' | '24h' | '7d'
+
+export interface Change { at: number; actor: string; action: string; target: string; detail?: string }
 
 export interface Overview {
   name: string
@@ -64,6 +82,10 @@ export interface Overview {
   signals: number
   clustered: boolean
   history: Sample[]
+  since: number
+  latest: Sample | null
+  transports: Record<string, number>
+  slowest: { id: string; name: string; queued: number; dropped: number } | null
   product: string
   version: string
   notes: Note[]
@@ -74,6 +96,8 @@ export interface Session {
   name: string
   features: string[]
   subject: string | null
+  /** The label of the console key it connected with. */
+  key_label: string | null
   authenticated: boolean
   scopes: string[]
   transport: string | null
@@ -84,6 +108,10 @@ export interface Session {
   dropped: number
   token_expires_at: number | null
   internal: boolean
+  frames_in: number
+  frames_out: number
+  queued: number | null
+  queued_bytes: number | null
 }
 
 export interface SessionDetail extends Session {
@@ -109,7 +137,11 @@ export interface HostInfo {
   settings: { section: string; label: string; flag: string; value: string; changed: boolean }[]
   command_line: string | null
   notes: Note[]
+  /** Keys of what this host has turned on, such as `auth` or `journal`. */
+  capabilities: string[]
 }
+export interface Reach { host_name: string | null; addresses: string[] }
+export interface HostBody extends HostInfo { reach: Reach }
 
 export interface Person {
   name: string
@@ -120,6 +152,8 @@ export interface Person {
   failed: number
   created_at: number
   you: boolean
+  /** A developer's namespaces. */
+  namespaces: string[]
 }
 
 export interface AuditEntry {
@@ -129,4 +163,11 @@ export interface AuditEntry {
   target: string
   detail?: string
   ip?: string
+  /** Chains it to the entry before: unique in the log. */
+  hash: string
+}
+
+/** What to call a client: its key's label, its token's subject, or its name. */
+export function who(s: Pick<Session, 'key_label' | 'subject' | 'name'>): string {
+  return s.key_label ?? s.subject ?? s.name
 }

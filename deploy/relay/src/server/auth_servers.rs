@@ -32,6 +32,8 @@ pub(super) async fn start(
     router: &mut Router,
     config: &RelayConfig,
     #[cfg(feature = "journal")] journal: &super::journal::Journal,
+    #[cfg(feature = "console")] console_keys: Option<&Arc<clasp_console::Keys>>,
+    #[cfg(feature = "bridges")] bridge_tokens: Option<&Arc<clasp_bridge_host::BridgeTokens>>,
 ) -> Result<Option<Arc<dyn TokenValidator>>> {
     let Some(auth_port) = config.auth_port else {
         return Ok(None);
@@ -46,7 +48,19 @@ pub(super) async fn start(
         bootstrap_admin_token(&cpsk_validator, admin_token_path)?;
     }
 
-    let validators = validators(config, &cpsk_validator)?;
+    #[cfg_attr(not(any(feature = "console", feature = "bridges")), allow(unused_mut))]
+    let mut validators = validators(config, &cpsk_validator)?;
+    // Keys made in the console: a `ckey_` prefix of their own, checked
+    // after CPSK tokens.
+    #[cfg(feature = "console")]
+    if let Some(keys) = console_keys {
+        validators.chain.add(SharedValidator(Arc::clone(keys)));
+    }
+    // The relay's own bridges, each for its namespace: a `cbrg_` prefix.
+    #[cfg(feature = "bridges")]
+    if let Some(tokens) = bridge_tokens {
+        validators.chain.add(SharedValidator(Arc::clone(tokens)));
+    }
     let chain = Arc::new(validators.chain);
     router.set_validator(SharedValidator(Arc::clone(&chain)));
 

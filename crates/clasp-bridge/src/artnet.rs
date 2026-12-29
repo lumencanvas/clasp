@@ -45,6 +45,9 @@ pub struct ArtNetBridge {
     artnet_config: ArtNetBridgeConfig,
     socket: Option<Arc<UdpSocket>>,
     running: Arc<Mutex<bool>>,
+    /// The receive task, which holds the socket; `stop` ends it so the
+    /// port is free again when `stop` returns.
+    receiving: Option<tokio::task::JoinHandle<()>>,
     /// Current DMX values per universe (for delta detection)
     dmx_state: Arc<Mutex<std::collections::HashMap<u16, [u8; 512]>>>,
 }
@@ -63,6 +66,7 @@ impl ArtNetBridge {
             artnet_config,
             socket: None,
             running: Arc::new(Mutex::new(false)),
+            receiving: None,
             dmx_state: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
@@ -132,6 +136,15 @@ impl ArtNetBridge {
     }
 }
 
+/// A bridge dropped without `stop` still gives its port back.
+impl Drop for ArtNetBridge {
+    fn drop(&mut self) {
+        if let Some(task) = self.receiving.take() {
+            task.abort();
+        }
+    }
+}
+
 #[async_trait]
 impl Bridge for ArtNetBridge {
     fn config(&self) -> &BridgeConfig {
@@ -168,7 +181,7 @@ impl Bridge for ArtNetBridge {
         let dmx_state = self.dmx_state.clone();
 
         // Spawn receiver task
-        tokio::spawn(async move {
+        self.receiving = Some(tokio::spawn(async move {
             let mut buf = vec![0u8; 65536];
 
             let _ = tx.send(BridgeEvent::Connected).await;
@@ -205,13 +218,19 @@ impl Bridge for ArtNetBridge {
             }
 
             let _ = tx.send(BridgeEvent::Disconnected { reason: None }).await;
-        });
+        }));
 
         Ok(rx)
     }
 
     async fn stop(&mut self) -> Result<()> {
         *self.running.lock() = false;
+        // The task waits in a receive and would see the flag only when a
+        // packet came; ending it drops its handle on the socket.
+        if let Some(task) = self.receiving.take() {
+            task.abort();
+            let _ = task.await;
+        }
         self.socket = None;
         info!("Art-Net bridge stopped");
         Ok(())

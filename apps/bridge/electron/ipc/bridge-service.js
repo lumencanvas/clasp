@@ -37,11 +37,12 @@ function createBridgeOnService(message) {
  * Send a value out through a bridge's protocol. Resolves when the bridge
  * sent it; rejects with the service's error.
  */
-function sendSignalToBridge(bridgeId, address, value) {
+function sendSignalToBridge(bridgeId, address, value, held = false) {
   return signalReplies.request((requestId) => {
     if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
     sendToBridge({
       type: 'send_signal', bridge_id: bridgeId, address, value: value ?? null, request_id: requestId,
+      ...(held ? { held: true } : {}),
     });
   });
 }
@@ -51,6 +52,28 @@ function listMidiPortsFromService() {
   return signalReplies.request((requestId) => {
     if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
     sendToBridge({ type: 'list_midi_ports', request_id: requestId });
+  });
+}
+
+// The service gives a look at most 30 s, connecting included.
+const BROWSE_TIMEOUT_MS = 35000;
+
+/**
+ * Look through an industrial device (an OPC UA server, a Logix controller,
+ * a BACnet device) at `at`, its top when absent: what clasp_industrial::browse finds.
+ */
+function browseOnService({ protocol, addr, options, at }) {
+  return signalReplies.request((requestId) => {
+    if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
+    sendToBridge({ type: 'browse', request_id: requestId, protocol, addr, options, at: at ?? null });
+  }, BROWSE_TIMEOUT_MS);
+}
+
+/** The points an IED's SCL file gives, as the IEC 61850 gateway makes them. */
+function sclPointsOnService({ scl, ied, protocol }) {
+  return signalReplies.request((requestId) => {
+    if (!getBridgeService()?.stdin) throw new Error('The bridge service is not running');
+    sendToBridge({ type: 'scl_points', request_id: requestId, scl, ied: ied || null, protocol: protocol || null });
   });
 }
 
@@ -268,6 +291,8 @@ module.exports = {
   createBridgeOnService,
   sendSignalToBridge,
   listMidiPortsFromService,
+  browseOnService,
+  sclPointsOnService,
   handleBridgeMessage,
   startBridgeService,
   stopBridgeService,

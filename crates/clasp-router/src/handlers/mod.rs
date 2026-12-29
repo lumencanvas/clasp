@@ -126,6 +126,10 @@ pub(crate) async fn handle_message(
     ctx: &HandlerContext<'_>,
 ) -> Option<MessageResult> {
     crate::telemetry::received(frame.size());
+    match ctx.session {
+        Some(session) => session.outbox.received(),
+        None => ctx.outbox.received(),
+    }
     let msg_type = message_type_str(msg);
     let span = tracing::debug_span!("handle_message", msg_type);
 

@@ -353,6 +353,17 @@ impl SubscriptionManager {
             .collect()
     }
 
+    /// The pattern of every subscription, built-in sessions' included.
+    pub(crate) fn patterns(&self, skip: impl Fn(&SessionId) -> bool) -> Vec<String> {
+        self.inner
+            .read()
+            .subscriptions
+            .values()
+            .filter(|s| !skip(&s.session_id))
+            .map(|s| s.pattern.address().as_str().to_string())
+            .collect()
+    }
+
     /// Find all sessions subscribed to an address
     pub fn find_subscribers(
         &self,

@@ -1,5 +1,7 @@
 // Requests to the bridge service that are matched to their reply by a
-// `request_id` (send_signal), since several can be on their way at once.
+// `request_id` (send_signal, list_midi_ports, browse), since several can be
+// on their way at once. One tracker for all of them: each claims every
+// reply with an id, and ids count up per tracker.
 
 const REQUEST_TIMEOUT_MS = 5000;
 
@@ -15,14 +17,17 @@ function createRequestTracker(timeoutMs = REQUEST_TIMEOUT_MS) {
     return entry;
   }
 
-  /** Call `send(requestId)`; resolves with the reply's data or rejects. */
-  function request(send) {
+  /**
+   * Call `send(requestId)`; resolves with the reply's data or rejects. `ms`
+   * is how long to wait, for a request that takes longer than most.
+   */
+  function request(send, ms = timeoutMs) {
     const id = `r${++next}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         settle(id);
         reject(new Error('The bridge service did not answer'));
-      }, timeoutMs);
+      }, ms);
       pending.set(id, { resolve, reject, timer });
       try {
         send(id);

@@ -9,8 +9,8 @@ all-features = true
 
 [licenses]
 # Permissive licenses, plus MPL-2.0: its copyleft applies to changed files
-# of the MPL crate itself (colored, option-ext, serialport), which we use
-# unchanged from crates.io.
+# of the MPL crate itself (colored, option-ext, serialport, async-opcua),
+# which we use unchanged from crates.io.
 allow = [
     "MIT",
     "MIT-0",

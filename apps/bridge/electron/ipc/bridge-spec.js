@@ -7,6 +7,7 @@ const {
   withNamespace, socketIoBridgeConfig, webSocketAddr, socketIoUrl,
 } = require('./protocols');
 const { outputTarget } = require('./connection-io');
+const { INDUSTRIAL, industrialSpec } = require('./industrial');
 
 const RECEIVES = { target: 'clasp', target_addr: 'internal' };
 
@@ -66,6 +67,7 @@ const specs = {
     const addr = socketIoUrl(c);
     return { addr, options: socketIoBridgeConfig(c), port: portOf(addr, 3000), log: `Socket.IO connecting to ${addr}` };
   },
+  ...Object.fromEntries(INDUSTRIAL.map((type) => [type, industrialSpec])),
 };
 
 /**

@@ -155,9 +155,11 @@ impl Transform {
                 Value::Int(i) => Value::Float(*i as f64 * scale + offset),
                 _ => value.clone(),
             },
+            // Not f64::clamp, which panics when min is over max: a rule
+            // built in code may skip the file's check.
             Transform::Clamp { min, max } => match value {
-                Value::Float(f) => Value::Float(f.clamp(*min, *max)),
-                Value::Int(i) => Value::Float((*i as f64).clamp(*min, *max)),
+                Value::Float(f) => Value::Float(f.max(*min).min(*max)),
+                Value::Int(i) => Value::Float((*i as f64).max(*min).min(*max)),
                 _ => value.clone(),
             },
             Transform::Threshold { value: threshold } => match value {
@@ -229,6 +231,8 @@ mod tests {
         assert_eq!(t.apply(&Value::Float(1.5)), Value::Float(1.0));
         assert_eq!(t.apply(&Value::Float(-0.5)), Value::Float(0.0));
         assert_eq!(t.apply(&Value::Float(0.5)), Value::Float(0.5));
+        let upside_down = Transform::Clamp { min: 1.0, max: 0.0 };
+        assert_eq!(upside_down.apply(&Value::Float(0.5)), Value::Float(0.0));
     }
 
     #[test]

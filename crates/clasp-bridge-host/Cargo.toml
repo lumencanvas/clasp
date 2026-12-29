@@ -1,0 +1,72 @@
+[package]
+name = "clasp-bridge-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Run CLASP protocol bridges against a router: forwarding, echo suppression, restarts and status"
+readme = "README.md"
+keywords = ["clasp", "bridge", "osc", "dmx", "mqtt"]
+categories = ["network-programming"]
+
+[features]
+default = []
+osc = ["clasp-bridge/osc"]
+midi = ["clasp-bridge/midi"]
+artnet = ["clasp-bridge/artnet"]
+sacn = ["clasp-bridge/sacn"]
+dmx = ["clasp-bridge/dmx"]
+mqtt = ["clasp-bridge/mqtt"]
+websocket = ["clasp-bridge/websocket"]
+socketio = ["clasp-bridge/socketio"]
+http = ["clasp-bridge/http"]
+# Industrial protocols, from clasp-industrial.
+industrial = ["dep:clasp-industrial"]
+modbus = ["industrial", "clasp-industrial/modbus"]
+modbus-rtu = ["modbus", "clasp-industrial/modbus-rtu"]
+opcua = ["industrial", "clasp-industrial/opcua"]
+opcua-server = ["opcua", "clasp-industrial/opcua-server"]
+s7 = ["industrial", "clasp-industrial/s7"]
+melsec = ["industrial", "clasp-industrial/melsec"]
+fins = ["industrial", "clasp-industrial/fins"]
+mtconnect = ["industrial", "clasp-industrial/mtconnect"]
+# OPC UA PubSub subscribers, over UDP multicast or an MQTT broker.
+opcua-pubsub = ["industrial", "clasp-industrial/opcua-pubsub"]
+knx = ["industrial", "clasp-industrial/knx"]
+iec104 = ["industrial", "clasp-industrial/iec104"]
+# Needs Rust 1.90.
+iec61850 = ["industrial", "clasp-industrial/iec61850"]
+iec61850-goose = ["iec61850", "clasp-industrial/iec61850-goose"]
+can = ["industrial", "clasp-industrial/can"]
+mbus = ["industrial", "clasp-industrial/mbus"]
+logix = ["industrial", "clasp-industrial/logix"]
+ads = ["industrial", "clasp-industrial/ads"]
+bacnet = ["industrial", "clasp-industrial/bacnet"]
+sparkplug = ["industrial", "clasp-industrial/sparkplug"]
+# Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack.
+mqtt-profiles = ["industrial", "clasp-industrial/mqtt-profiles"]
+
+[dependencies]
+clasp-core = { workspace = true }
+clasp-bridge = { workspace = true }
+clasp-industrial = { workspace = true, optional = true }
+clasp-client = { workspace = true }
+tokio = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+rand = { workspace = true }
+base64 = { workspace = true }
+
+[dev-dependencies]
+# By path only, so they stay out of the published crate.
+clasp-bridge = { path = "../clasp-bridge", default-features = false, features = ["osc", "mqtt", "websocket", "dmx"] }
+clasp-test-utils = { path = "../clasp-test-utils" }
+clasp-router = { path = "../clasp-router" }
+async-trait = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

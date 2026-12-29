@@ -10,6 +10,7 @@ pub struct ClaspBuilder {
     token: Option<String>,
     reconnect: bool,
     reconnect_interval_ms: u64,
+    dialer: Option<crate::Dialer>,
     #[cfg(feature = "p2p")]
     p2p_config: Option<clasp_core::P2PConfig>,
 }
@@ -28,6 +29,7 @@ impl ClaspBuilder {
             token: None,
             reconnect: true,
             reconnect_interval_ms: 5000,
+            dialer: None,
             #[cfg(feature = "p2p")]
             p2p_config: None,
         }
@@ -63,6 +65,13 @@ impl ClaspBuilder {
         self
     }
 
+    /// Connect through `dialer` rather than a WebSocket to the URL, which
+    /// then only names the connection in logs. Reconnects dial again.
+    pub fn dialer(mut self, dialer: crate::Dialer) -> Self {
+        self.dialer = Some(dialer);
+        self
+    }
+
     /// Set P2P configuration (requires p2p feature)
     #[cfg(feature = "p2p")]
     pub fn p2p_config(mut self, config: clasp_core::P2PConfig) -> Self {
@@ -80,6 +89,10 @@ impl ClaspBuilder {
             self.reconnect,
             self.reconnect_interval_ms,
         );
+
+        if let Some(dialer) = self.dialer {
+            client.set_dialer(dialer);
+        }
 
         // Set P2P config if provided
         #[cfg(feature = "p2p")]

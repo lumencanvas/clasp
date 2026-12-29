@@ -44,6 +44,7 @@ impl RelayConfig {
         if self.app_config.is_none() {
             if let Some(found) = find_app_config(dirs, &mut warnings) {
                 self.app_config = Some(super::read_app_config(&found)?);
+                self.app_config_path = Some(found.clone());
                 warnings.push(format!(
                     "Using the app config {0}, found without --app-config as 4.5 did. \
                      Pass --app-config {0}: finding it is deprecated",

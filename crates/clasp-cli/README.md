@@ -18,6 +18,8 @@ cd clasp
 cargo install --path crates/clasp-cli
 ```
 
+It needs Rust 1.95 or later, for the BACnet bridge's crates.
+
 ## Commands
 
 ### Run a Router

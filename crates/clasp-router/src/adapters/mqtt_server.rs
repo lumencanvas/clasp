@@ -19,13 +19,13 @@ use mqttbytes::v4::{
     ConnAck, ConnectReturnCode, Packet, PingResp, Publish, SubAck, SubscribeReasonCode,
 };
 use mqttbytes::QoS;
-use parking_lot::RwLock;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+mod cleanup;
 mod config;
 mod conn;
 mod login;
@@ -70,8 +70,8 @@ pub struct MqttServerAdapter {
     state: Arc<RouterState>,
     /// MQTT sessions by client_id
     mqtt_sessions: Arc<DashMap<String, Arc<MqttSession>>>,
-    /// Running flag
-    running: Arc<RwLock<bool>>,
+    /// Running flag, which follows the router's stop once it serves this
+    running: super::Running,
     /// Token validator for authentication (if require_auth is true)
     validator: Option<Arc<dyn TokenValidator>>,
     /// The router's write validator (app-config rules) and signal
@@ -112,7 +112,7 @@ impl MqttServerAdapter {
             subscriptions,
             state,
             mqtt_sessions: Arc::new(DashMap::new()),
-            running: Arc::new(RwLock::new(false)),
+            running: Default::default(),
             validator: None,
             writes: Default::default(),
             bus: None,
@@ -129,6 +129,12 @@ impl MqttServerAdapter {
 
     /// Join the router's cross-pod bus (the router does this when it starts
     /// the adapter).
+    /// End with the router: its stop closes every MQTT connection.
+    pub(crate) fn with_router_stop(mut self, stop: tokio::sync::watch::Receiver<bool>) -> Self {
+        self.running.follow(stop);
+        self
+    }
+
     pub(crate) fn with_bus(mut self, bus: Arc<BusInterest>) -> Self {
         self.bus = Some(bus);
         self
@@ -184,7 +190,8 @@ impl MqttServerAdapter {
             .map_err(|e| RouterError::Transport(e.into()))?;
 
         info!("MQTT server listening on {}", self.config.bind_addr);
-        *self.running.write() = true;
+        self.running.set(true);
+        let mut stopping = self.running.clone();
 
         // Start session cleanup task
         self.start_cleanup_task();
@@ -194,8 +201,12 @@ impl MqttServerAdapter {
         let slots = (self.config.max_clients > 0)
             .then(|| Arc::new(tokio::sync::Semaphore::new(self.config.max_clients)));
 
-        while *self.running.read() {
-            match listener.accept().await {
+        while self.running.is_running() {
+            let accepted = tokio::select! {
+                accepted = listener.accept() => accepted,
+                _ = stopping.stopped() => break,
+            };
+            match accepted {
                 Ok((stream, peer_addr)) => {
                     let slot = match slots.as_ref().map(|s| Arc::clone(s).try_acquire_owned()) {
                         Some(Err(_)) => {
@@ -224,51 +235,6 @@ impl MqttServerAdapter {
         Ok(())
     }
 
-    /// Start background cleanup task for timed-out sessions
-    fn start_cleanup_task(&self) {
-        let mqtt_sessions = Arc::clone(&self.mqtt_sessions);
-        let clasp_sessions = Arc::clone(&self.sessions);
-        let subscriptions = Arc::clone(&self.subscriptions);
-        let running = Arc::clone(&self.running);
-        let timeout = Duration::from_secs(self.config.session_timeout_secs);
-        let bus = self.bus.clone();
-
-        tokio::spawn(async move {
-            let check_interval = Duration::from_secs(30);
-
-            loop {
-                tokio::time::sleep(check_interval).await;
-
-                if !*running.read() {
-                    break;
-                }
-
-                // Find timed-out sessions
-                let timed_out: Vec<String> = mqtt_sessions
-                    .iter()
-                    .filter(|entry| entry.value().idle_duration() > timeout)
-                    .map(|entry| entry.key().clone())
-                    .collect();
-
-                for client_id in timed_out {
-                    if let Some((_, mqtt_session)) = mqtt_sessions.remove(&client_id) {
-                        info!(
-                            "MQTT session {} timed out after {:?}",
-                            client_id,
-                            mqtt_session.idle_duration()
-                        );
-                        // Clean up CLASP session
-                        clasp_sessions.remove(&mqtt_session.clasp_session_id);
-                        subscriptions.remove_session(&mqtt_session.clasp_session_id);
-                        if let Some(ref bus) = bus {
-                            bus.remove_session(&mqtt_session.clasp_session_id).await;
-                        }
-                    }
-                }
-            }
-        });
-    }
-
     /// Spawn a connection handler for an MQTT client
     fn spawn_connection_handler(
         &self,
@@ -282,7 +248,7 @@ impl MqttServerAdapter {
         let subscriptions = Arc::clone(&self.subscriptions);
         let state = Arc::clone(&self.state);
         let mqtt_sessions = Arc::clone(&self.mqtt_sessions);
-        let running = Arc::clone(&self.running);
+        let running = self.running.clone();
         let validator = self.validator.clone();
         let writes = self.writes.clone();
         let bus = self.bus.clone();
@@ -328,7 +294,7 @@ impl MqttServerAdapter {
 
     /// Stop the MQTT server
     pub fn stop(&self) {
-        *self.running.write() = false;
+        self.running.set(false);
     }
 
     /// Get connected client count
@@ -347,7 +313,7 @@ async fn handle_mqtt_connection(
     subscriptions: Arc<SubscriptionManager>,
     state: Arc<RouterState>,
     mqtt_sessions: Arc<DashMap<String, Arc<MqttSession>>>,
-    running: Arc<RwLock<bool>>,
+    mut running: super::Running,
     validator: Option<Arc<dyn TokenValidator>>,
     writes: crate::write_path::WriteHooks,
     bus: Option<Arc<BusInterest>>,
@@ -361,7 +327,7 @@ async fn handle_mqtt_connection(
 
     // Wait for CONNECT packet
     let connect = loop {
-        if !*running.read() {
+        if !running.is_running() {
             return Ok(());
         }
 
@@ -444,11 +410,15 @@ async fn handle_mqtt_connection(
 
     // Main loop: handle incoming packets and outgoing messages
     loop {
-        if !*running.read() {
+        if !running.is_running() {
             break;
         }
 
         tokio::select! {
+            _ = running.stopped() => {
+                debug!("MQTT client {}: the router is stopping", client_id);
+                break;
+            }
             _ = &mut token_expiry => {
                 info!("MQTT client {}: token expired, disconnecting", client_id);
                 break;

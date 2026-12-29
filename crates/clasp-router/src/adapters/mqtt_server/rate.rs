@@ -40,6 +40,9 @@ pub(super) async fn refused(
     if cost == 0 {
         return Ok(false);
     }
+    // Every packet that carries a message passes here: count it for the
+    // console's client list.
+    session.outbox.received();
     let RateAdmit::Refused { first } = session.take_rate(cost) else {
         return Ok(false);
     };

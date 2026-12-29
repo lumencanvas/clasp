@@ -152,6 +152,9 @@ pub(super) fn multi_protocol_config(
         anyhow::bail!("No protocols enabled. Enable at least one of: WebSocket, QUIC, MQTT, OSC");
     }
 
+    // The rest default: a dependency such as clasp-console can turn on a
+    // router feature (WebSocket) that this build of the relay leaves off.
+    #[allow(clippy::needless_update)]
     let multi_config = MultiProtocolConfig {
         #[cfg(feature = "websocket")]
         websocket_addr,
@@ -165,6 +168,7 @@ pub(super) fn multi_protocol_config(
         mqtt: mqtt_config,
         #[cfg(feature = "osc-server")]
         osc: osc_config,
+        ..Default::default()
     };
     Ok((multi_config, protocols))
 }

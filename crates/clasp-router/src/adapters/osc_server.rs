@@ -143,8 +143,8 @@ pub struct OscServerAdapter {
     state: Arc<RouterState>,
     /// OSC sessions by peer address
     osc_sessions: Arc<DashMap<SocketAddr, Arc<OscSession>>>,
-    /// Running flag
-    running: Arc<RwLock<bool>>,
+    /// Running flag, which follows the router's stop once it serves this
+    running: super::Running,
     /// UDP socket for sending replies
     socket: Arc<RwLock<Option<Arc<UdpSocket>>>>,
     /// The router's cross-pod bus. With it, OSC auto-subscriptions register
@@ -184,12 +184,18 @@ impl OscServerAdapter {
             subscriptions,
             state,
             osc_sessions: Arc::new(DashMap::new()),
-            running: Arc::new(RwLock::new(false)),
+            running: Default::default(),
             socket: Arc::new(RwLock::new(None)),
             bus: None,
             deliverer,
             writes: Default::default(),
         }
+    }
+
+    /// End with the router: its stop ends the OSC sessions.
+    pub(crate) fn with_router_stop(mut self, stop: tokio::sync::watch::Receiver<bool>) -> Self {
+        self.running.follow(stop);
+        self
     }
 
     /// Join the router's cross-pod bus (the router does this when it starts
@@ -231,7 +237,8 @@ impl OscServerAdapter {
         *self.socket.write() = Some(Arc::clone(&socket));
 
         info!("OSC server listening on {}", self.config.bind_addr);
-        *self.running.write() = true;
+        self.running.set(true);
+        let mut stopping = self.running.clone();
 
         // Start session cleanup task
         self.start_cleanup_task();
@@ -241,8 +248,12 @@ impl OscServerAdapter {
 
         let mut buf = vec![0u8; 65535];
 
-        while *self.running.read() {
-            match socket.recv_from(&mut buf).await {
+        while self.running.is_running() {
+            let received = tokio::select! {
+                received = socket.recv_from(&mut buf) => received,
+                _ = stopping.stopped() => break,
+            };
+            match received {
                 Ok((len, peer_addr)) => {
                     let data = &buf[..len];
 
@@ -280,6 +291,20 @@ impl OscServerAdapter {
             }
         }
 
+        // Nothing routes to these peers now: leave no session behind for
+        // a graceful shutdown to wait on.
+        self.running.set(false);
+        let peers: Vec<SocketAddr> = self.osc_sessions.iter().map(|e| *e.key()).collect();
+        for peer in peers {
+            if let Some((_, osc_session)) = self.osc_sessions.remove(&peer) {
+                self.sessions.remove(&osc_session.clasp_session_id);
+                self.subscriptions
+                    .remove_session(&osc_session.clasp_session_id);
+                if let Some(ref bus) = self.bus {
+                    bus.remove_session(&osc_session.clasp_session_id).await;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -432,6 +457,9 @@ impl OscServerAdapter {
             debug!("OSC message from {} refused: {}", osc_session.peer_addr, e);
             return;
         }
+        if let Some(session) = self.sessions.get(&osc_session.clasp_session_id) {
+            session.outbox.received();
+        }
         if self.over_rate_limit(osc_session) {
             return;
         }
@@ -506,7 +534,7 @@ impl OscServerAdapter {
         let osc_sessions = Arc::clone(&self.osc_sessions);
         let clasp_sessions = Arc::clone(&self.sessions);
         let subscriptions = Arc::clone(&self.subscriptions);
-        let running = Arc::clone(&self.running);
+        let running = self.running.clone();
         let timeout = Duration::from_secs(self.config.session_timeout_secs);
         let bus = self.bus.clone();
 
@@ -516,7 +544,7 @@ impl OscServerAdapter {
             loop {
                 tokio::time::sleep(check_interval).await;
 
-                if !*running.read() {
+                if !running.is_running() {
                     break;
                 }
 
@@ -554,7 +582,7 @@ impl OscServerAdapter {
 
     /// Stop the OSC server
     pub fn stop(&self) {
-        *self.running.write() = false;
+        self.running.set(false);
     }
 
     /// Get connected session count

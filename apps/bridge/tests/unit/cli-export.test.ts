@@ -62,4 +62,20 @@ describe('exportCommands', () => {
     const known = (f: string) => new RegExp(`pub ${f.slice(2).replace(/-/g, '_')}:`).test(source) || source.includes(`long = "${f.slice(2)}"`)
     expect(flags.filter((f) => !known(f))).toEqual([])
   })
+
+  it('prints a PLC with its points and options, and its password left out', () => {
+    const { cli } = exportCommands({
+      routers: [{ id: 'l', name: 'Local', address: 'localhost:7330' }],
+      connections: [{
+        type: 'opcua', name: 'Plant', host: 'opc.tcp://10.0.0.7:4840', namespace: '/opcua/plant', routerId: 'l',
+        device: { username: 'op', password: 'SECRET' }, writes: true,
+        points: [{ name: 'temp', source: 'ns=2;s=Temp' }],
+      }],
+    })
+    expect(cli).not.toContain('SECRET')
+    expect(cli).toContain(
+      "clasp bridge -b opcua -a opc.tcp://10.0.0.7:4840 -o username=op -o password=YOUR_PASSWORD " +
+      `-o 'points=[{"name":"temp","source":"ns=2;s=Temp"}]' -o writes=true -o namespace=/opcua/plant -r ws://localhost:7330`
+    )
+  })
 })

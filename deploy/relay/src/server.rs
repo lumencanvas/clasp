@@ -6,6 +6,8 @@
 mod app_rules;
 mod auth_servers;
 mod cluster;
+#[cfg(feature = "rules")]
+mod interval_rules;
 #[cfg(feature = "journal")]
 mod journal;
 mod persist;
@@ -68,7 +70,7 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
     #[cfg(feature = "journal")]
     let (router, journal) = journal::attach(router, &config).await?;
     #[cfg(feature = "rules")]
-    let (router, interval_rules) = app_rules::attach_rules(router, &config)?;
+    let router = app_rules::attach_rules(router, &config)?;
     #[cfg(feature = "lens")]
     let router = app_rules::attach_lenses(router, &config)?;
     let mut router = router;
@@ -77,6 +79,12 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
     app_rules::attach_validators(&mut router, &config, write_validator, snapshot_filter);
     persist::restore(&router, &config)?;
 
+    // Keys made in the console, checked beside the other tokens.
+    #[cfg(feature = "console")]
+    let console_keys = crate::console::keys(&config)?;
+    crate::bridges::refuse_without_feature(&config)?;
+    #[cfg(feature = "bridges")]
+    let bridge_tokens = crate::bridges::tokens(&config);
     // The relay's token validator once auth is on, for other servers that
     // check tokens (rendezvous).
     #[cfg_attr(not(feature = "rendezvous"), allow(unused_variables))]
@@ -85,14 +93,36 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
         &config,
         #[cfg(feature = "journal")]
         &journal,
+        #[cfg(feature = "console")]
+        console_keys.as_ref(),
+        #[cfg(feature = "bridges")]
+        bridge_tokens.as_ref(),
     )
     .await?;
+    let router = Arc::new(router);
+    #[cfg(feature = "bridges")]
+    let bridges = crate::bridges::Hosting::start(&config, &router, bridge_tokens)?;
 
     let (multi_config, protocols) = protocols::multi_protocol_config(&config)?;
     protocols::log_banner(&config, &router, &protocols);
     persist::log_config(&config);
+    // The leaf link starts before the console, which shows how it is doing.
+    #[cfg(feature = "federation")]
+    #[cfg_attr(not(feature = "console"), allow(unused_variables))]
+    let federation_link = tasks::spawn_federation_leaf(&router, &config);
     #[cfg(feature = "console")]
-    crate::console::start(&config, &router, &protocols)?;
+    crate::console::start(
+        &config,
+        &router,
+        &protocols,
+        console_keys,
+        #[cfg(feature = "bridges")]
+        bridges.clone(),
+        #[cfg(feature = "journal")]
+        journal.clone(),
+        #[cfg(feature = "federation")]
+        federation_link,
+    )?;
     #[cfg(not(feature = "console"))]
     if config.console.console {
         anyhow::bail!("this relay was built without the console; rebuild with the `console` feature");
@@ -119,10 +149,8 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
 
     let state = router.shared_state();
     #[cfg(feature = "rules")]
-    tasks::spawn_interval_rules(&router, &state, interval_rules);
+    interval_rules::spawn(&router, &state);
     persist::spawn_interval_writes(&state, &config);
-    #[cfg(feature = "federation")]
-    tasks::spawn_federation_leaf(&router, &config);
     #[cfg(feature = "nats")]
     tasks::spawn_slow_consumer_log(&nats_bus);
 
@@ -134,6 +162,8 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
         crate::http_serve::spawn("Health", health_addr, app).await?;
     }
     health.ready.store(true, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(feature = "console")]
+    crate::managed::restart::serving();
 
     let drain = shutdown::Drain {
         health,
@@ -141,23 +171,16 @@ pub async fn run(mut config: RelayConfig) -> Result<()> {
         persist: config.persist.clone(),
         #[cfg(feature = "nats")]
         nats_bus,
+        #[cfg(feature = "bridges")]
+        bridges,
     };
     shutdown::serve_until_shutdown(&router, multi_config, drain).await
 }
 
 /// Reject flag combinations that cannot work, before anything connects.
 fn check(config: &RelayConfig) -> Result<()> {
-    config.validate_cluster().map_err(anyhow::Error::msg)?;
-    for warning in config.cluster_warnings() {
+    for warning in config.preflight().map_err(anyhow::Error::msg)? {
         tracing::warn!("{}", warning);
-    }
-    config.auth.check().map_err(anyhow::Error::msg)?;
-    config
-        .listen
-        .check(config.auth_port.is_some())
-        .map_err(anyhow::Error::msg)?;
-    if let Some(app_config) = &config.app_config {
-        app_config.validate().map_err(anyhow::Error::msg)?;
     }
     Ok(())
 }

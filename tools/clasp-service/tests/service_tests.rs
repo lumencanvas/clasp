@@ -40,12 +40,14 @@ fn parse_concatenated_json(s: &str) -> Vec<serde_json::Value> {
 }
 
 /// Find an available port for testing
+#[cfg(any(feature = "websocket", feature = "http"))]
 async fn find_available_port() -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     listener.local_addr().unwrap().port()
 }
 
 /// Verify a port is listening
+#[cfg(any(feature = "websocket", feature = "http"))]
 async fn wait_for_port(port: u16, max_wait: Duration) -> bool {
     let start = std::time::Instant::now();
     while start.elapsed() < max_wait {
@@ -61,6 +63,7 @@ async fn wait_for_port(port: u16, max_wait: Duration) -> bool {
 }
 
 /// Verify a port is NOT listening
+#[cfg(any(feature = "websocket", feature = "http"))]
 async fn verify_port_closed(port: u16) -> bool {
     tokio::net::TcpStream::connect(format!("127.0.0.1:{}", port))
         .await
@@ -218,6 +221,32 @@ async fn ready_lists_the_protocols_built_in() {
         ("websocket", cfg!(feature = "websocket")),
         ("socketio", cfg!(feature = "socketio")),
         ("http", cfg!(feature = "http")),
+        ("modbus", cfg!(feature = "modbus")),
+        ("modbus-rtu", cfg!(feature = "modbus-rtu")),
+        ("opcua", cfg!(feature = "opcua")),
+        ("opcua-server", cfg!(feature = "opcua-server")),
+        ("s7", cfg!(feature = "s7")),
+        ("melsec", cfg!(feature = "melsec")),
+        ("fins", cfg!(feature = "fins")),
+        ("mtconnect", cfg!(feature = "mtconnect")),
+        ("knx", cfg!(feature = "knx")),
+        ("iec104", cfg!(feature = "iec104")),
+        ("iec61850", cfg!(feature = "iec61850")),
+        ("iec61850-goose", cfg!(feature = "iec61850-goose")),
+        ("can", cfg!(feature = "can")),
+        ("j1939", cfg!(feature = "can")),
+        ("canopen", cfg!(feature = "can")),
+        ("mbus", cfg!(feature = "mbus")),
+        ("logix", cfg!(feature = "logix")),
+        ("ads", cfg!(feature = "ads")),
+        ("bacnet", cfg!(feature = "bacnet")),
+        ("sparkplug", cfg!(feature = "sparkplug")),
+        ("sparkplug-edge", cfg!(feature = "sparkplug")),
+        ("zigbee2mqtt", cfg!(feature = "mqtt-profiles")),
+        ("zwave-js-ui", cfg!(feature = "mqtt-profiles")),
+        ("chirpstack", cfg!(feature = "mqtt-profiles")),
+        ("ttn", cfg!(feature = "mqtt-profiles")),
+        ("opcua-pubsub", cfg!(feature = "opcua-pubsub")),
     ]
     .into_iter()
     .filter(|(_, on)| *on)
@@ -297,6 +326,34 @@ async fn midi_ports_are_listed_with_the_request_id() {
     assert!(response["data"]["outputs"].is_array());
 
     harness.shutdown().await.expect("Shutdown should succeed");
+}
+
+/// A browse answers by its request id, with what the device holds.
+#[cfg(feature = "logix")]
+#[tokio::test]
+async fn a_device_is_looked_through_with_the_request_id() {
+    let plc = enip::server::Controller::new();
+    plc.add("Speed", enip::Value::Real(12.5)).unwrap();
+    let server = enip::server::Server::bind("127.0.0.1:0", plc)
+        .await
+        .unwrap();
+    let addr = server.local_addr().unwrap();
+    let task = tokio::spawn(server.run());
+    let mut harness = ServiceHarness::start().await.expect("Service should start");
+
+    let request = serde_json::json!({
+        "type": "browse", "request_id": "b1", "protocol": "logix", "addr": addr.to_string(),
+    });
+    let response = harness
+        .request(&request.to_string())
+        .await
+        .expect("Browsing should answer");
+    assert_eq!(response["type"], "ok", "{response}");
+    assert_eq!(response["request_id"], "b1");
+    assert_eq!(response["data"]["found"][0]["source"], "Speed");
+
+    harness.shutdown().await.expect("Shutdown should succeed");
+    task.abort();
 }
 
 #[tokio::test]
@@ -387,6 +444,7 @@ async fn test_get_diagnostics_nonexistent() {
 // WebSocket Server Tests
 // ============================================================================
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn test_websocket_server_startup() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
@@ -442,26 +500,43 @@ async fn test_websocket_server_startup() {
     harness.shutdown().await.expect("Shutdown should succeed");
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn test_websocket_server_diagnostics() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
-    let port = find_available_port().await;
 
-    // Create WebSocket server
-    let request = format!(
-        r#"{{"type":"create_bridge","id":"ws-diag","source":"websocket","source_addr":"127.0.0.1:{}","target":"clasp","target_addr":"localhost:7330","config":{{"mode":"server"}}}}"#,
-        port
-    );
-    harness.request(&request).await.expect("Create should work");
-
-    // Wait for server to start
-    wait_for_port(port, Duration::from_secs(2)).await;
-
-    // Get diagnostics
-    let diag = harness
-        .request(r#"{"type":"get_diagnostics","bridge_id":"ws-diag"}"#)
-        .await
-        .expect("Diagnostics should work");
+    // A free port found here is given back before the bridge binds it, so a
+    // test running beside this one can take it first: then the bridge
+    // cannot listen, and the port answers for the other test. Wait for the
+    // bridge's own status, and try another port if it never runs.
+    let mut diag = serde_json::Value::Null;
+    for _ in 0..3 {
+        let port = find_available_port().await;
+        let request = format!(
+            r#"{{"type":"create_bridge","id":"ws-diag","source":"websocket","source_addr":"127.0.0.1:{}","target":"clasp","target_addr":"localhost:7330","config":{{"mode":"server"}}}}"#,
+            port
+        );
+        harness.request(&request).await.expect("Create should work");
+        wait_for_port(port, Duration::from_secs(2)).await;
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            diag = harness
+                .request(r#"{"type":"get_diagnostics","bridge_id":"ws-diag"}"#)
+                .await
+                .expect("Diagnostics should work");
+            if diag["data"]["status"] == "running" || std::time::Instant::now() > until {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if diag["data"]["status"] == "running" {
+            break;
+        }
+        harness
+            .request(r#"{"type":"delete_bridge","id":"ws-diag"}"#)
+            .await
+            .expect("Delete should work");
+    }
 
     assert_eq!(diag["type"], "ok");
     assert_eq!(diag["data"]["id"], "ws-diag");
@@ -483,6 +558,7 @@ async fn test_websocket_server_diagnostics() {
 // HTTP Server Tests
 // ============================================================================
 
+#[cfg(feature = "http")]
 #[tokio::test]
 async fn test_http_server_startup() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
@@ -519,6 +595,7 @@ async fn test_http_server_startup() {
 // Multiple Bridge Tests
 // ============================================================================
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn test_multiple_bridges() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");
@@ -591,6 +668,7 @@ async fn test_multiple_bridges() {
 // Bridge Info Tests
 // ============================================================================
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn test_bridge_info_has_metrics() {
     let mut harness = ServiceHarness::start().await.expect("Service should start");

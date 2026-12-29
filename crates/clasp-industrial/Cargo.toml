@@ -1,0 +1,181 @@
+[package]
+name = "clasp-industrial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords = ["modbus", "opcua", "s7", "melsec", "bacnet"]
+categories = ["network-programming", "hardware-support"]
+description = "Industrial protocol gateways for CLASP: PLC and device points as CLASP params (Modbus TCP and RTU, OPC UA client and server, Siemens S7, Mitsubishi MELSEC, Omron FINS, Allen-Bradley Logix, Beckhoff ADS, BACnet/IP, Sparkplug B), MTConnect machine tools, M-Bus meters, and the devices of Zigbee2MQTT, Z-Wave JS UI, ChirpStack and The Things Stack over MQTT"
+readme = "README.md"
+
+[features]
+default = ["modbus"]
+# Modbus TCP, and RTU framing over TCP for serial gateways.
+modbus = ["dep:tokio-modbus"]
+# Modbus RTU on a serial port.
+modbus-rtu = ["modbus", "dep:tokio-serial"]
+# OPC UA client: nodes on a server, read through subscriptions.
+opcua = ["dep:ua", "dep:futures"]
+# OPC UA server: the params under a namespace, as variables for SCADA.
+opcua-server = ["opcua", "ua/server"]
+# Siemens S7 PLCs over S7comm (PUT/GET).
+s7 = ["dep:s7comm"]
+# Mitsubishi MELSEC PLCs over the MC protocol (SLMP).
+melsec = ["dep:melsec"]
+# Omron PLCs over FINS/UDP and FINS/TCP.
+fins = ["dep:fins"]
+# MTConnect machine tools, read through their agent.
+mtconnect = ["dep:mtconnect"]
+# KNX building automation over KNXnet/IP, tunnelling or routing.
+knx = ["dep:knust"]
+# IEC 60870-5-104 telecontrol stations (substations, utilities).
+iec104 = ["dep:iec60870"]
+# CAN buses with DBC signals: slcan serial adapters everywhere, SocketCAN on Linux.
+can = ["dep:can-dbc", "dep:tokio-serial", "dep:socketcan"]
+# Wired M-Bus meters (heat, water, gas, electricity) through a level converter or a TCP gateway.
+mbus = ["dep:mbus-kit", "dep:tokio-serial"]
+# Allen-Bradley Logix controllers over EtherNet/IP.
+logix = ["dep:enip"]
+# Beckhoff TwinCAT PLCs over ADS.
+ads = ["dep:ads"]
+# IEC 61850 IEDs (protection relays, bay controllers) over MMS: reads,
+# reports, settings and controls. Needs Rust 1.90.
+iec61850 = ["dep:iec61850-kit"]
+# IEC 61850 GOOSE subscriber: the status and trip messages IEDs multicast on
+# the station or process bus, on a raw Ethernet socket (root or CAP_NET_RAW;
+# Linux, macOS and FreeBSD) or from a capture file. Needs Rust 1.90.
+iec61850-goose = ["iec61850", "iec61850-kit/goose", "iec61850-kit/net", "iec61850-kit/pcap"]
+# BACnet/IP devices, read by ReadPropertyMultiple or changes of value.
+bacnet = ["dep:bacnet-client", "dep:bacnet-transport", "dep:bacnet-types", "dep:bacnet-encoding", "dep:bytes"]
+# Sparkplug B host application: the edge nodes on an MQTT broker.
+sparkplug = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:srad-app", "dep:srad-client", "dep:srad-eon", "dep:srad-types"]
+# Devices other software puts on an MQTT broker: Zigbee2MQTT, Z-Wave JS UI,
+# ChirpStack and The Things Stack.
+mqtt-profiles = ["clasp-bridge/mqtt", "dep:rumqttc", "dep:base64", "dep:bytes"]
+# OPC UA PubSub subscriber: data sets sent over UDP multicast or an MQTT broker.
+opcua-pubsub = ["dep:opcua-pubsub", "dep:socket2", "dep:if-addrs", "clasp-bridge/mqtt", "dep:rumqttc", "dep:bytes"]
+
+[dependencies]
+clasp-core = { workspace = true }
+clasp-bridge = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "rtu"], optional = true }
+tokio-serial = { version = "5.4", default-features = false, optional = true }
+ua = { package = "async-opcua", version = "0.20.1", default-features = false, features = ["client"], optional = true }
+futures = { workspace = true, optional = true }
+s7comm = { version = "0.1", path = "../s7comm", optional = true }
+enip = { version = "0.1", path = "../enip", optional = true }
+melsec = { version = "0.1", path = "../melsec", optional = true }
+fins = { version = "0.1", path = "../fins", optional = true }
+mtconnect = { version = "0.1", path = "../mtconnect", optional = true }
+opcua-pubsub = { version = "0.1", path = "../opcua-pubsub", optional = true }
+knust = { version = "0.6", optional = true }
+iec60870 = { version = "0.6", optional = true, default-features = false, features = ["std", "cs104", "tokio"] }
+can-dbc = { version = "12", optional = true, default-features = false }
+mbus-kit = { version = "0.5", optional = true, default-features = false }
+bacnet-client = { version = "0.16", default-features = false, optional = true }
+bacnet-transport = { version = "0.16", optional = true }
+bacnet-types = { version = "0.16", optional = true }
+bacnet-encoding = { version = "0.16", optional = true }
+bytes = { workspace = true, optional = true }
+rumqttc = { version = "0.25", optional = true }
+socket2 = { workspace = true, optional = true }
+# Every network to join a PubSub multicast group on (as clasp-console has it).
+if-addrs = { version = "0.10", optional = true }
+srad-app = { version = "0.4", optional = true }
+srad-client = { version = "0.4", optional = true }
+srad-eon = { version = "0.6", optional = true }
+srad-types = { version = "0.4", optional = true }
+ads = { version = "0.4.4", optional = true }
+# Exact: its client is used on a worker thread and its errors read by kind.
+iec61850-kit = { version = "=0.9.0", default-features = false, features = ["client", "scl"], optional = true }
+base64 = { workspace = true, optional = true }
+
+[[example]]
+name = "s7_sim"
+required-features = ["s7"]
+
+[[example]]
+name = "logix_sim"
+required-features = ["logix"]
+
+[[example]]
+name = "sparkplug_sim"
+required-features = ["sparkplug"]
+
+[[example]]
+name = "ads_sim"
+required-features = ["ads"]
+
+[[example]]
+name = "iec61850_sim"
+required-features = ["iec61850"]
+
+[[example]]
+name = "goose_capture"
+required-features = ["iec61850-goose"]
+
+[[example]]
+name = "bacnet_sim"
+required-features = ["bacnet"]
+
+[[example]]
+name = "knx_sim"
+required-features = ["knx"]
+
+[[example]]
+name = "iec104_sim"
+required-features = ["iec104"]
+
+[[example]]
+name = "can_sim"
+required-features = ["can"]
+
+[[example]]
+name = "j1939_sim"
+required-features = ["can"]
+
+[[example]]
+name = "canopen_sim"
+required-features = ["can"]
+
+[[example]]
+name = "mbus_sim"
+required-features = ["mbus"]
+
+[[example]]
+name = "zigbee2mqtt_sim"
+required-features = ["mqtt-profiles"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+socketcan = { version = "4", optional = true, default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+tokio-modbus = { version = "0.17", default-features = false, features = ["tcp", "tcp-server"] }
+ua = { package = "async-opcua", version = "0.20.1", default-features = false, features = ["client", "server"] }
+tempfile = "3"
+s7comm = { version = "0.1", path = "../s7comm", features = ["server"] }
+melsec = { version = "0.1", path = "../melsec", features = ["server"] }
+fins = { version = "0.1", path = "../fins", features = ["server"] }
+mtconnect = { version = "0.1", path = "../mtconnect", features = ["server"] }
+knust = { version = "0.6", features = ["server"] }
+enip = { version = "0.1", path = "../enip", features = ["server"] }
+# An IED for the IEC 61850 tests and examples/iec61850_sim.rs.
+iec61850-kit = { version = "=0.9.0", default-features = false, features = ["client", "scl", "server"] }
+# A BACnet device for the BACnet tests and examples/bacnet_sim.rs.
+bacnet-server = "0.16"
+bacnet-objects = "0.16"
+# Its COV policy, for a device with room for more subscriptions.
+bacnet-device-core = "0.16"
+# The Sparkplug tests' in-process broker (srad-eon and rumqttc come with
+# the sparkplug feature, which those tests need).
+bytes = { workspace = true }

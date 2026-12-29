@@ -1,8 +1,35 @@
 //! What a bridge received, as the `signal` lines the app reads.
 
-use clasp_core::{Message, SignalType};
+use clasp_core::{Message, ParamValue, SetMessage, SignalType, SnapshotMessage, Value};
 
 use crate::{value_to_json, Response};
+
+/// What `send_signal` hands a bridge: a SET, or with `held` a value the
+/// router held from before, as a snapshot of one. A gateway never writes a
+/// held value to its device, and takes a quality reason left from an
+/// earlier run as published, so its next good read clears it.
+pub fn to_bridge(address: String, value: Value, held: bool) -> Message {
+    if held {
+        return Message::Snapshot(SnapshotMessage {
+            params: vec![ParamValue {
+                address,
+                value,
+                revision: 0,
+                writer: None,
+                timestamp: None,
+            }],
+            correlation_id: None,
+        });
+    }
+    Message::Set(SetMessage {
+        address,
+        value,
+        revision: None,
+        lock: false,
+        unlock: false,
+        ttl: None,
+    })
+}
 
 /// The `signal` responses for one bridge message: one for a SET or a
 /// PUBLISH, one per message for a bundle (an OSC sender may put several
@@ -48,7 +75,7 @@ fn collect(bridge_id: &str, message: &Message, out: &mut Vec<Response>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clasp_core::{BundleMessage, PublishMessage, SetMessage, Value};
+    use clasp_core::{BundleMessage, PublishMessage};
 
     fn set(address: &str, value: i64) -> Message {
         Message::Set(SetMessage {
@@ -117,5 +144,18 @@ mod tests {
         assert_eq!(signals[0]["signal_type"], "event");
         // A SET has no signal type.
         assert!(json(&set("/a", 1))[0].get("signal_type").is_none());
+    }
+
+    #[test]
+    fn a_held_value_goes_to_the_bridge_as_held() {
+        let Message::Snapshot(held) = to_bridge("/s7/sp".into(), Value::Int(5), true) else {
+            panic!("a held value is a snapshot");
+        };
+        assert_eq!(held.params.len(), 1);
+        assert_eq!(held.params[0].address, "/s7/sp");
+        assert!(matches!(
+            to_bridge("/s7/sp".into(), Value::Int(5), false),
+            Message::Set(_)
+        ));
     }
 }

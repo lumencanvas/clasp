@@ -33,7 +33,28 @@ impl Harness {
             ClientSubscription {
                 pattern: pattern.to_string(),
                 callback: Box::new(move |_, address| seen.lock().push((id, address.to_string()))),
+                held: None,
                 cursor: cursor.map(AtomicU64::new),
+                since: AtomicU64::new(u64::MAX),
+                limits: SubscribeLimits::NONE,
+            },
+        );
+    }
+
+    /// Register subscription `id` whose held values are noted apart, with
+    /// the id plus 1000.
+    fn subscribe_changes(&self, id: u32, pattern: &str) {
+        let seen = Arc::clone(&self.seen);
+        let held = Arc::clone(&self.seen);
+        self.subscriptions.insert(
+            id,
+            ClientSubscription {
+                pattern: pattern.to_string(),
+                callback: Box::new(move |_, address| seen.lock().push((id, address.to_string()))),
+                held: Some(Box::new(move |_, address| {
+                    held.lock().push((id + 1000, address.to_string()))
+                })),
+                cursor: None,
                 since: AtomicU64::new(u64::MAX),
                 limits: SubscribeLimits::NONE,
             },
@@ -308,4 +329,22 @@ fn a_plain_publish_reaches_resumable_subscriptions_unchanged() {
     }));
     assert_eq!(h.take(), vec![(1, "/chat/a".to_string())]);
     assert_eq!(h.cursor(1), Some(10));
+}
+
+/// A bridge to equipment keeps values the router held apart from new ones:
+/// the snapshot goes to the held callback, a later SET to the other.
+#[test]
+fn held_values_go_apart_from_changes() {
+    let h = Harness::new();
+    h.subscribe_changes(1, "/plc/**");
+    h.snapshot(&[("/plc/setpoint", Value::Int(40), 3)]);
+    h.set("/plc/setpoint", Value::Int(50), 4);
+    // After a reconnect the snapshot comes again, and is held again.
+    h.snapshot(&[("/plc/setpoint", Value::Int(50), 4)]);
+    assert_eq!(
+        h.take(),
+        vec![at(1001, "/plc/setpoint"), at(1, "/plc/setpoint")]
+    );
+    h.snapshot(&[("/plc/setpoint", Value::Int(60), 5)]);
+    assert_eq!(h.take(), vec![at(1001, "/plc/setpoint")]);
 }
