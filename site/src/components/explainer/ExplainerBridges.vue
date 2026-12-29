@@ -33,6 +33,13 @@ const bridges = [
     native: 'Topic: sensors/temp  Payload: 22.5',
     clasp: '/mqtt/sensors/temp  →  SET 22.5',
     desc: 'MQTT 3.1.1. Topics map to CLASP addresses under the /mqtt namespace.'
+  },
+  {
+    from: 'PLC',
+    to: 'CLASP',
+    native: 'Modbus holding register 40001 = 215 (x0.1)',
+    clasp: '/plant/press/temp  →  SET 21.5',
+    desc: 'Industrial gateways turn a PLC, meter or controller into named params with types, units and quality: Modbus, OPC UA, Siemens S7, Allen-Bradley Logix, BACnet, KNX, IEC 61850, IEC 104, CAN and J1939, CANopen, M-Bus, MTConnect and more. Nothing is written to a device until its writes are turned on.'
   }
 ]
 </script>

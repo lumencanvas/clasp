@@ -505,7 +505,7 @@ const features = [
         >
           <h3 @click="toggleSection(specSections[1])">1. What is CLASP?</h3>
           <div class="spec-content">
-            <p>CLASP is a <b>protocol bridge</b> for connected devices. It connects MIDI controllers, OSC apps, DMX lights, Art-Net fixtures, MQTT sensors, and WebSocket interfaces through a single unified address space.</p>
+            <p>CLASP is a <b>protocol bridge</b> for connected devices. It connects MIDI controllers, OSC apps, DMX lights, Art-Net fixtures, MQTT sensors, WebSocket interfaces, and PLCs and meters over industrial protocols (Modbus, OPC UA, S7, BACnet and more) through a single unified address space.</p>
 
             <p style="margin-top: 1rem;">Under the hood, it's a <b>pub/sub protocol</b> (like MQTT) optimized for real-time media. What sets it apart is that it <b>bridges the gear you already have</b>: with a rule that maps one address to another, your TouchOSC tablet can control your DMX lights while your MIDI controller adjusts your VJ software.</p>
 
