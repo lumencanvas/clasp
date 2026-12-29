@@ -28,9 +28,9 @@ CLASP is a server and a set of client libraries for sharing live state between a
 People use it for stage and installation control, multiplayer web pages, dashboards, and sensors and machines that have to talk to show equipment or to each other.
 
 <p align="center">
-  <img src="site/public/screenshots/patchbay.png" alt="CLASP Bridge: inputs on the left, outputs on the right, cables between them" width="860" />
+  <img src="site/public/screenshots/patchbay-plant.png" alt="CLASP Bridge patchbay: an iPad running TouchOSC and a Modbus PLC on the left, cabled to Resolume, Art-Net stage lights and a WebSocket dashboard on the right, with live values on every jack" width="900" />
 </p>
-<p align="center"><em>CLASP Bridge, the desktop patchbay: plug in what sends and what receives, and draw cables.</em></p>
+<p align="center"><em>CLASP Bridge, the desktop patchbay. An iPad's faders drive Resolume and the front wash, and a press line PLC's temperature turns the stage lights from blue to red, all live.</em></p>
 
 ## Try it
 
@@ -139,6 +139,17 @@ Bridges share addresses, they do not guess what should control what. To make a f
 | [HTTP](docs/protocols/http.md), [WebSocket](docs/protocols/websocket.md) | Yes | Yes | JSON |
 
 There is also a [desktop app](https://github.com/lumencanvas/clasp/releases/latest), CLASP Bridge, for macOS, Windows and Linux: a patchbay where you plug in what sends and what receives and draw cables between them, with a relay running on the same computer. See the [Bridge guide](docs/getting-started/bridge-app.md). The macOS app is signed and notarized; the Windows and Linux downloads are not signed yet, so Windows will warn you.
+
+<table>
+  <tr>
+    <td width="50%"><img src="site/public/screenshots/patchbay-cable.png" alt="A cable selected on the patchbay: the PLC's temperature, 18 to 26 C, mapped to the red channel, 0 to 255, with an S-curve feel and smoothing" /></td>
+    <td width="50%"><img src="site/public/screenshots/patchbay-night.png" alt="The same patch in the night skin" /></td>
+  </tr>
+  <tr>
+    <td><em>Click a cable to shape it: map the range, pick a feel, smooth or flip it.</em></td>
+    <td><em>The same patch in the night skin.</em></td>
+  </tr>
+</table>
 
 <p align="center">
   <img src="site/public/screenshots/industrial.png" alt="CLASP Bridge editing an OPC UA server's points, beside a Logix PLC, an S7 PLC and a Modbus meter" width="860" />
