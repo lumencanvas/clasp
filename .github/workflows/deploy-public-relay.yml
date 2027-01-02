@@ -1,0 +1,64 @@
+# Deploys relay.clasp.to on each push to main that changes the relay. See
+# deploy/public-relay/README.md. It never pushes :latest (see deploy-relay.yml).
+name: Deploy Public Relay
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "deploy/relay/**"
+      - "deploy/public-relay/**"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "Cargo.toml"
+      - ".github/workflows/deploy-public-relay.yml"
+  workflow_dispatch:
+
+# One at a time; a push during a deploy waits for it.
+concurrency:
+  group: deploy-public-relay
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push relay image
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile
+          target: relay
+          push: true
+          tags: ghcr.io/lumencanvas/clasp-relay:sha-${{ github.sha }}
+
+      - name: Deploy
+        env:
+          HOST: ${{ vars.PUBLIC_RELAY_HOST }}
+          KEY: ${{ secrets.PUBLIC_RELAY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PUBLIC_RELAY_KNOWN_HOSTS }}
+          IMAGE: ghcr.io/lumencanvas/clasp-relay@${{ steps.build.outputs.digest }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 \
+            "root@$HOST" "$GITHUB_SHA $IMAGE"
+
+      - name: Check the public address
+        run: curl -fsS --retry 10 --retry-delay 3 --retry-all-errors https://relay.clasp.to/healthz

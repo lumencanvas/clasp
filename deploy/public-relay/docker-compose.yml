@@ -1,0 +1,66 @@
+# The public relay, relay.clasp.to. See README.md.
+name: public-relay
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      # The directory, not the file: git replaces the file on a checkout, and
+      # a mount of the file alone would keep the old one.
+      - ./caddy:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    environment:
+      RELAY_DOMAINS: ${RELAY_DOMAINS:-relay.clasp.to}
+    networks:
+      default:
+        # Fixed, so the relay can trust X-Forwarded-For from Caddy only.
+        ipv4_address: 172.29.0.10
+    restart: unless-stopped
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
+
+  relay:
+    # Set by deploy.sh to the digest the workflow built.
+    image: ${RELAY_IMAGE:-ghcr.io/lumencanvas/clasp-relay:5.2.0}
+    environment:
+      RUST_LOG: info
+    command:
+      - "--ws-port"
+      - "7330"
+      - "--health-port"
+      - "7360"
+      # Caddy probes /healthz from its own container.
+      - "--health-host"
+      - "0.0.0.0"
+      - "--trusted-proxy"
+      - "172.29.0.10"
+      - "--name"
+      - "relay.clasp.to"
+      - "--app-config"
+      - "/etc/clasp/chat.json"
+      # The default is 1000. Caddy costs up to 230 KB a client, so 12000
+      # clients fit in 4 GB (docs/deployment/capacity.md).
+      - "--max-sessions"
+      - "12000"
+    restart: unless-stopped
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
+
+volumes:
+  caddy-data:
+  caddy-config:
